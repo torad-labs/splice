@@ -121,6 +121,34 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
     await expect(grokLane.locator('[data-act="grip"]')).toHaveCount(0);
     await expect(southLane.locator('[data-act="grip"]')).toHaveCount(1);
 
+    // 3-dots menu and drag handle sit inline right beside the account mark (not pinned to the far right edge)
+    const inlineGeom = await southLane.evaluate((el) => {
+      const mark = el.querySelector(".mark")!;
+      const figs = mark.querySelector(".figs") || mark.querySelector(".who")!;
+      const menu = mark.querySelector('[data-act="menu"]')!;
+      const grip = mark.querySelector('[data-act="grip"]')!;
+      const laneBox = el.getBoundingClientRect();
+      const figsBox = figs.getBoundingClientRect();
+      const menuBox = menu.getBoundingClientRect();
+      const gripBox = grip.getBoundingClientRect();
+      return {
+        insideMark: mark.contains(menu) && mark.contains(grip),
+        menuGapFromAccount: Math.round(menuBox.left - figsBox.right),
+        gripGapFromMenu: Math.round(gripBox.left - menuBox.right),
+        rightMarginToLaneEdge: Math.round(laneBox.right - gripBox.right),
+        menuOpacity: Number(getComputedStyle(menu).opacity),
+        gripOpacity: Number(getComputedStyle(grip).opacity),
+      };
+    });
+    bunExpect(inlineGeom.insideMark).toBe(true);
+    bunExpect(inlineGeom.menuGapFromAccount).toBeGreaterThanOrEqual(0);
+    bunExpect(inlineGeom.menuGapFromAccount).toBeLessThan(48);
+    bunExpect(inlineGeom.gripGapFromMenu).toBeGreaterThanOrEqual(0);
+    bunExpect(inlineGeom.gripGapFromMenu).toBeLessThan(24);
+    bunExpect(inlineGeom.rightMarginToLaneEdge).toBeGreaterThan(100);
+    bunExpect(inlineGeom.menuOpacity).toBeGreaterThan(0);
+    bunExpect(inlineGeom.gripOpacity).toBeGreaterThan(0);
+
     // per-provider order: Move to the top on South GPT writes to /api/auth/acme/order
     await southLane.locator('[data-act="menu"]').click();
     await page.getByRole("menuitem", { name: /Move to the top/ }).click();

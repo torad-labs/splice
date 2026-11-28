@@ -473,29 +473,39 @@
       if (figs.childElementCount) mark.append(figs);
     }
     const tools = h('div', 'lane-tools');
-    /* what a change on this lane did: Saving, then what splice answered, in the kit's one place for it */
-    r.sv = Deck.saveState({ rest: () => '' }); r.sv.classList.add('lane-sv');
-    const told = TOLD.get(a.key);
-    if (told && (!told.until || told.until > Date.now())) { r.sv.set(told.state, told.word); lane.classList.add('is-saving'); }
-    tools.append(r.sv);
-    if ((a.state === 'next' || a.state === 'ready') && a.pool > 1) { const u = h('button', 'btn press', 'Use now'); u.type = 'button'; u.dataset.act = 'use'; tools.append(u); }
     const more = iconBtn('more', 'More for ' + a.name); more.dataset.act = 'menu';
     tools.append(more);
     if (a.pool > 1) {
       const grip = iconBtn('grip', 'Drag to reorder'); grip.classList.add('grip'); grip.dataset.act = 'grip';
       tools.append(grip);
     }
-    lane.append(mark, tools);
+    if ((a.state === 'next' || a.state === 'ready') && a.pool > 1) { const u = h('button', 'btn press', 'Use now'); u.type = 'button'; u.dataset.act = 'use'; tools.append(u); }
+    /* what a change on this lane did: Saving, then what splice answered, in the kit's one place for it */
+    r.sv = Deck.saveState({ rest: () => '' }); r.sv.classList.add('lane-sv');
+    const told = TOLD.get(a.key);
+    if (told && (!told.until || told.until > Date.now())) { r.sv.set(told.state, told.word); lane.classList.add('is-saving'); }
+    tools.append(r.sv);
+    mark.append(tools);
+    lane.append(mark);
     refs[a.id] = r;
     return lane;
   }
   function placeFlips() {
     if (lanesEl.hidden) return;
-    const W = centre.clientWidth;
+    const W = centre.clientWidth, lampW = px('--lamp');
     for (const id of order) {
-      const r = refs[id]; if (!r) continue; r.mark.classList.remove('flip');
+      const r = refs[id]; if (!r) continue;
+      r.mark.classList.remove('flip');
+      r.mark.style.removeProperty('--mark-dx');
       const x = tOf(byId[id]) * W, w = r.mark.getBoundingClientRect().width;
-      if (x + w > W) r.mark.classList.add('flip');
+      const flip = x + w > W && x > W - x;
+      if (flip) {
+        r.mark.classList.add('flip');
+        const overLeft = (w - lampW) - x;
+        if (overLeft > 0) r.mark.style.setProperty('--mark-dx', Math.ceil(overLeft) + 'px');
+      } else if (x + w > W) {
+        r.mark.style.setProperty('--mark-dx', -Math.ceil(Math.min(x, x + w - W)) + 'px');
+      }
     }
   }
   function renderLanes() {
@@ -1175,6 +1185,7 @@
       if (k === 'resets') { e.stopPropagation(); return openLens(id); }
       if (k === 'grip') return;
     }
+    if (e.target.closest('.lane-tools')) return;
     if (refs[id].nm.isContentEditable) return;
     if (e.target.closest('.mark')) openId === id ? closeLens() : openLens(id);
   });

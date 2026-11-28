@@ -82,12 +82,16 @@ async function namesOn(open: (page: Page) => Promise<string[]>) {
 }
 
 const EXPECTED = ["Account 1", "Account 2", "Account 3", "Work"];
-/** the names Accounts gives: its Claude lanes, and the other providers' logins in its right rail (Night Deck) */
+/** the names Accounts gives: every login on the multi-provider timeline, and the other providers' logins in the right rail */
 async function accountsNames(page: Page) {
   await page.goto(`http://127.0.0.1:${server.port}/accounts.html`);
-  await expect(page.locator(".lane .mark .nm")).toHaveCount(3, { timeout: 15_000 });
+  await expect(page.locator(".lane .mark .nm")).toHaveCount(4, { timeout: 15_000 });
   await expect(page.locator(".rail-r .acct")).toHaveCount(1, { timeout: 15_000 });
-  return [...(await page.locator(".lane .mark .nm").allInnerTexts()), ...(await page.locator(".rail-r .acct > span:first-child").allInnerTexts())];
+  const lanes = await page.locator(".lane .mark .nm").allInnerTexts();
+  const rail = await page.locator(".rail-r .acct > span:first-child").allInnerTexts();
+  // the right-rail login carries the exact same roster-wide name as its lane on the timeline
+  expect(lanes).toContain(rail[0]);
+  return lanes;
 }
 
 test("Accounts reads each unnamed login by one ordinal from the whole roster, a named one by its name", async () => {

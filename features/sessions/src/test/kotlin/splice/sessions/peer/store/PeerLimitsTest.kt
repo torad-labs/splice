@@ -54,4 +54,14 @@ class PeerLimitsTest {
         assertEquals("submitted", outbox.find("tell-7")?.outcome)
         assertTrue(Files.exists(dir.resolve("outbox.jsonl")))
     }
+
+    @Test
+    fun `peer registration enforces no per-user count cap`(@TempDir dir: Path) = runBlocking {
+        val store = PeerStore(dir.resolve("settings"))
+        for (i in 1..25) {
+            val answer = store.register(PeerRequest("agent-$i", dir.toString(), listOf("*")), emptySet())
+            assertTrue(answer is PeerRegistration.Registered, "peer $i refused: $answer")
+        }
+        assertEquals(25, store.list().size)
+    }
 }

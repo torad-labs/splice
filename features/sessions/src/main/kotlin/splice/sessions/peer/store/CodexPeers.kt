@@ -1,8 +1,8 @@
 // NEW: Oct 27, 2026 (docs/peers.md, "A Codex thread as a peer"): what an attach does to the store. A codex peer is
 // named `codex-<thread id>` and takes the thread's id as its session id, so a sender can name either. Its send scope is
-// anyone. It does not count against the 16 peers a user registers by hand: a Codex thread attaches on its own each time
-// its hooks run, so the store holds at most 64 of them. An attach that finds the peer already there brings its home,
-// owner and working directory up to date and keeps its key; an attach that names no owner keeps the one it has.
+// anyone. A Codex thread attaches on its own each time its hooks run, so the store holds at most 64 of them. An attach
+// that finds the peer already there brings its home, owner and working directory up to date and keeps its key; an
+// attach that names no owner keeps the one it has.
 package splice.sessions.peer.store
 
 import splice.sessions.peer.PeerConfig

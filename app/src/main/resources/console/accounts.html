@@ -13,20 +13,28 @@
 <body>
 <main class="field" id="field">
   <div class="marks" id="marks" aria-hidden="true"></div>
-  <section class="centre" id="centre" aria-label="Claude accounts">
+  <section class="centre" id="centre" aria-label="Accounts">
     <header class="head">
       <div>
-        <div class="eyebrow"><span class="lamp kick-lamp"></span>&nbsp; <span id="kick">Claude</span></div>
-        <h1>When each account is usable again</h1>
-        <p class="sub">Drag a lane to change the order Splice moves through them.</p>
+        <div class="eyebrow"><span class="lamp kick-lamp"></span>&nbsp; <span id="kick">Accounts</span></div>
+        <h1 id="heading">When each account is usable again</h1>
+        <p class="sub" id="sub">Drag a lane to change the order Splice moves through them.</p>
       </div>
-      <div class="status"><span class="lamp live status-lamp"></span><span>Live</span><span class="faint">·</span><span id="clock"></span></div>
+      <div class="head-acts">
+        <div class="status"><span class="lamp live status-lamp"></span><span>Live</span><span class="faint">·</span><span id="clock"></span></div>
+        <button class="btn primary press head-add" id="addBtn" type="button" data-act="add">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Add account</span>
+        </button>
+      </div>
     </header>
+    <div class="prov-mixer" id="mixer" role="group" aria-label="Timeline providers" hidden></div>
     <div class="scale" id="scale"></div>
     <div class="lanes" id="lanes" role="list"></div>
+    <section class="starter" id="starter" aria-label="Get started" hidden></section>
   </section>
 </main>
-<aside class="glass rail rail-l" data-lens aria-label="Claude now">
+<aside class="glass rail rail-l" data-lens aria-label="Serving now">
   <section class="sec" id="serving"></section>
   <section class="sec" id="today"></section>
   <section class="sec">
@@ -35,7 +43,7 @@
   </section>
 </aside>
 <aside class="glass rail rail-r" data-lens aria-label="Other providers">
-  <!-- the other providers, drawn by page.js -->
+  <!-- the other providers, drawn by deck-accounts.js -->
 </aside>
 <script src="api.js"></script>
 <script src="deck-lens.js"></script>

@@ -22,6 +22,9 @@ const ROWS = [
   login("dock", "Dock home", "dock@made-up.invalid"),
 ];
 const KINDS: Record<string, unknown> = {
+  harbor: { label: "harbor", offered: true, kinds: [
+    { kind: "5-hour", name: "5-hour reset", left: 2, total: 2, usable_now: false, not_now: "A 5-hour reset can be used only once this login reaches a limit it clears." },
+  ] },
   pier: { label: "pier", offered: true, kinds: [
     { kind: "fable", name: "Fable reset", left: 0, total: 1, usable_now: false, not_now: "This login has no Fable reset left." },
     { kind: "weekly", name: "weekly reset", left: 1, total: 1, usable_now: true, ends_at: "2099-01-01T00:00:00Z" },
@@ -101,6 +104,45 @@ test("a login with no resets says what splice answered, and offers nothing to pr
     const resets = page.locator(".lens:not([hidden]) .resets");
     await expect(resets).toContainText("This login's plan has no limit resets.", { timeout: 5_000 });
     await expect(resets.locator("button")).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("available limit resets appear inline on the main timeline without opening the glass, and clicking the badge opens the lens safely", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${s.url}/accounts.html`);
+    await expect(page.locator(".lane")).toHaveCount(3, { timeout: 10_000 });
+    const pier = page.locator(".lane", { has: page.locator(".mark .nm", { hasText: "Pier spare" }) });
+    const harbor = page.locator(".lane", { has: page.locator(".mark .nm", { hasText: "Harbor work" }) });
+    const dock = page.locator(".lane", { has: page.locator(".mark .nm", { hasText: "Dock home" }) });
+
+    // usable reset appears immediately on Pier spare with .is-usable, without opening any glass
+    const pierBadge = pier.locator(".reset-badge");
+    await expect(pierBadge).toBeVisible({ timeout: 5_000 });
+    await expect(pierBadge).toHaveText("1 reset");
+    await expect(pierBadge).toHaveClass(/is-usable/);
+
+    // banked-only resets appear quietly on Harbor work without .is-usable
+    const harborBadge = harbor.locator(".reset-badge");
+    await expect(harborBadge).toBeVisible({ timeout: 5_000 });
+    await expect(harborBadge).toHaveText("2 resets");
+    await expect(harborBadge).not.toHaveClass(/is-usable/);
+
+    // Dock home has no resets, so no badge is rendered
+    await expect(dock.locator(".reset-badge")).toHaveCount(0);
+
+    // left rail Coming back also surfaces the reset badge
+    await expect(page.locator("#backList li", { hasText: "Pier spare" }).locator(".back-rs.is-usable")).toHaveText("1 reset");
+
+    // clicking the inline badge opens Pier spare's glass lens directly and never spends on single click
+    const beforeSpends = spends().length;
+    await pierBadge.click();
+    const resets = page.locator(".lens:not([hidden]) .resets");
+    await expect(resets.locator(".rs")).toHaveCount(3, { timeout: 5_000 });
+    await expect(resets.locator('[data-act="reset-arm"]')).toHaveText("Use one");
+    expect(spends().length).toBe(beforeSpends);
   } finally {
     await page.close();
   }

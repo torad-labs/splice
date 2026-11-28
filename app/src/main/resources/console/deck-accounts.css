@@ -18,6 +18,8 @@
   --ac-pill-tint: 16%;
   --ac-code-pad-y: 0.12rem;
   --ac-code-pad-x: 0.42rem;
+  --ac-tools-rest: 0.55;
+  --mark-dx: 0px;
 }
 
 .marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; filter: blur(var(--marks-blur));
@@ -54,8 +56,8 @@
 .lane { position: relative; height: var(--lane-h); outline: none; transition: transform var(--dur) var(--ease); }
 .lane.is-dragging { transition: none; z-index: var(--z-drag); }
 .lane.is-dim { opacity: var(--dim); }
-.mark { position: absolute; width: max-content; top: 50%; left: calc(var(--t) * 100%); transform: translateY(calc(-1 * 50%)); display: flex; align-items: center; gap: var(--label-gap); cursor: pointer; border-radius: var(--r-btn); padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; margin-left: calc(-1 * var(--lamp-half)); }
-.mark.flip { flex-direction: row-reverse; transform: translate(calc(var(--lamp) - 100%), calc(-1 * 50%)); padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); }
+.mark { position: absolute; width: max-content; top: 50%; left: calc(var(--t) * 100%); transform: translate(var(--mark-dx), calc(-1 * 50%)); display: flex; align-items: center; gap: var(--label-gap); cursor: pointer; border-radius: var(--r-btn); padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; margin-left: calc(-1 * var(--lamp-half)); }
+.mark.flip { flex-direction: row-reverse; transform: translate(calc(var(--lamp) - 100% + var(--mark-dx)), calc(-1 * 50%)); padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); }
 .mark { filter: drop-shadow(0 var(--float-y) var(--float-blur) var(--float-shadow)); }
 .mark .lamp { position: relative; }
 /* each lamp lights the floor under it: a wide, low ellipse reads as a plane below the account */
@@ -91,8 +93,11 @@
 .reset-badge.is-usable i { background: var(--verdigris); }
 .reset-badge.is-usable:hover { background: color-mix(in srgb, var(--verdigris) var(--ac-rs-hover), transparent); }
 
-.lane-tools { position: absolute; right: 0; top: 50%; transform: translateY(calc(-1 * 50%)); display: flex; align-items: center; gap: var(--sp-1); opacity: 0; transition: opacity var(--dur-fast); }
-.lane:hover .lane-tools, .lane:focus-within .lane-tools, .lane.is-open .lane-tools, .lane.is-saving .lane-tools { opacity: 1; }
+.lane-tools { display: inline-flex; align-items: center; gap: var(--sp-1); cursor: default; }
+.mark.flip .lane-tools { flex-direction: row-reverse; }
+.lane-tools [data-act="menu"], .lane-tools [data-act="grip"] { opacity: var(--ac-tools-rest); transition: opacity var(--dur-fast); }
+.lane-tools [data-act="use"] { opacity: 0; transition: opacity var(--dur-fast); }
+.lane:hover .lane-tools [data-act], .lane:focus-within .lane-tools [data-act], .lane.is-open .lane-tools [data-act], .lane.is-saving .lane-tools [data-act] { opacity: 1; }
 .grip { cursor: grab; touch-action: none; }
 .grip:active { cursor: grabbing; }
 
@@ -117,9 +122,8 @@
 .back .back-rs.is-usable { color: var(--verdigris-text); }
 .back .when { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); white-space: nowrap; }
 
-/* a change on a lane says what it did, at the lane's end, for a moment */
+/* a change on a lane says what it did, beside its account, for a moment */
 .lane:not(.is-saving) .lane-sv { display: none; }
-.lane.is-saving .lane-tools { opacity: 1; }
 
 /* the header's lamps: provider colour beside its name, and the live lamp, vermilion once splice stops answering */
 .kick-lamp { display: inline-block; --c: var(--p-claude); }

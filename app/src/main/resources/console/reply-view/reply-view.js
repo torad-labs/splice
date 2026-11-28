@@ -150,7 +150,46 @@ function codeBlock(src, lang) {
   );
 }
 
-// ---------- tools ----------
+// ---------- tools: semantic families, crisp SVG icons, glass chips & shared detail drawer ----------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICON_PATHS = {
+  read: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6", "M9 17h4"],
+  search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"],
+  edit: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
+  shell: ["M4 17l6-6-6-6", "M12 19h8"],
+  web: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20", "M12 2a15 15 0 0 0 0 20"],
+  agent: ["M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z"],
+  other: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"],
+  check: ["M5 12.5l4.5 4.5L19 7"],
+  alert: ["M12 9v4", "M12 17h.01", "M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"],
+  close: ["M6 6l12 12", "M18 6L6 18"],
+};
+
+function svgIcon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICON_PATHS[name] ?? ICON_PATHS.other) {
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const TOOL_FAMILY = {
+  Read: "read", NotebookRead: "read",
+  Grep: "search", Glob: "search", LS: "search", ToolSearch: "search",
+  Edit: "edit", MultiEdit: "edit", Write: "edit", NotebookEdit: "edit",
+  Bash: "shell", BashOutput: "shell", KillShell: "shell", Monitor: "shell",
+  WebFetch: "web", WebSearch: "web",
+  Agent: "agent", Task: "agent",
+};
+
+function toolFamily(name) {
+  return TOOL_FAMILY[String(name ?? "")] ?? "other";
+}
 
 /** "mcp__harbor__lookup" is "harbor · lookup"; any other tool keeps its name. */
 function toolName(name) {
@@ -215,20 +254,45 @@ function mainArg(tool, input, text) {
   return { value: value ? value.replace(/\s+/g, " ").trim() : "", path: !!key && PATH_KEYS.has(key) };
 }
 
-/** The one line of a call: its name and what it ran on (a path keeps its file name whole and gives way at the left). */
-function toolSummary(tool, arg) {
-  const name = el("span", "rv-tool-name", toolName(tool));
-  const a = el("span", "rv-tool-arg");
-  if (arg.value) {
-    a.title = arg.value;
-    const cut = arg.path ? arg.value.lastIndexOf("/") + 1 : 0;
-    if (cut > 0 && cut < arg.value.length) {
-      a.append(el("span", "rv-arg-dir", arg.value.slice(0, cut)), el("span", "rv-arg-base", arg.value.slice(cut)));
-    } else {
-      a.append(el("span", "rv-arg-dir", arg.value));
-    }
+/** Concise shell command for a chip: drops leading `cd <dir> && ` boilerplate when another command follows. */
+function shellChipCommand(cmd) {
+  const clean = String(cmd ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const stripped = clean.replace(/^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s+/, "");
+  return stripped || clean;
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
   }
-  return [name, a];
+}
+
+/** How a chip names its tool: shell commands show their command in monospace; file tools show basename; others show pattern/query. */
+function chipDisplay(tool, input, text) {
+  const arg = mainArg(tool, input, text);
+  const family = toolFamily(tool);
+  const fullName = toolName(tool);
+  if (tool === "Bash" && arg.value) {
+    const cmd = shellChipCommand(arg.value);
+    return { family, label: cmd, subject: "", isCommand: true, tip: `${fullName}: ${arg.value}` };
+  }
+  let subject = arg.value;
+  if (arg.path && subject) {
+    const cut = subject.lastIndexOf("/");
+    if (cut >= 0 && cut < subject.length - 1) subject = subject.slice(cut + 1);
+  } else if (tool === "WebFetch" && subject) {
+    subject = hostOf(subject);
+  }
+  return {
+    family,
+    label: fullName,
+    subject,
+    isCommand: false,
+    tip: arg.value ? `${fullName} · ${arg.value}` : fullName,
+  };
 }
 
 const BLOCK_KEYS = new Set(["command", "content", "code", "script", "query", "new_source", "prompt"]);
@@ -326,21 +390,6 @@ const lineCount = (t) => (t ? t.split("\n").length : 0);
 const isLong = (t) => lineCount(t) > RESULT_LINES || t.length > RESULT_CHARS;
 const resultWords = (t) => (isLong(t) ? `Result · ${lineCount(t)} lines` : "Result");
 
-/** A result drawn inside its call: as it is when short, behind one more line when long. */
-function resultInside(m) {
-  const u = unwrap(m.text);
-  let e;
-  if (isLong(u.text)) {
-    e = fold("rv-result", resultWords(u.text));
-    e.append(resultBody(u.text, u.error));
-  } else {
-    e = el("div", "rv-result-in");
-    e.append(el("div", "rv-label", "Result"), resultBody(u.text, u.error));
-  }
-  e.dataset.index = String(m.index);
-  return { el: e, error: u.error };
-}
-
 /** A result whose call is not drawn: a line of its own naming the tool. */
 function resultAlone(m) {
   const u = unwrap(m.text);
@@ -351,11 +400,153 @@ function resultAlone(m) {
   return d;
 }
 
-function markError(call, error) {
-  const summary = call.querySelector(":scope > summary");
-  const had = summary?.querySelector(".rv-tool-err");
-  if (error && !had) summary?.append(el("span", "rv-tool-err", "Error"));
-  if (!error && had) had.remove();
+/** Metadata stored per tool-call row element, used to render its chip state and shared detail drawer. */
+const callMeta = new WeakMap();
+
+function renderChipState(rowEl) {
+  const meta = callMeta.get(rowEl);
+  if (!meta) return;
+  const btn = rowEl.querySelector(":scope > button.rv-chip");
+  const slot = btn?.querySelector(".rv-chip-state");
+  if (!btn || !slot) return;
+  btn.classList.toggle("is-running", !!meta.running);
+  btn.classList.toggle("is-failed", !meta.running && !!meta.result?.error);
+  btn.classList.toggle("is-done", !meta.running && !!meta.result && !meta.result.error);
+  if (meta.running) {
+    const spin = el("span", "rv-chip-spin");
+    spin.setAttribute("aria-label", "Running");
+    slot.replaceChildren(spin);
+  } else if (meta.result?.error) {
+    const fail = el("span", "rv-chip-fail");
+    fail.append(svgIcon("alert"), el("span", null, "Failed"));
+    slot.replaceChildren(fail);
+  } else if (meta.result) {
+    const ok = el("span", "rv-chip-ok");
+    ok.setAttribute("aria-label", "Done");
+    ok.append(svgIcon("check"));
+    slot.replaceChildren(ok);
+  } else {
+    slot.replaceChildren();
+  }
+}
+
+function makeToolStrip(key) {
+  const strip = el("div", "rv-tool-strip");
+  if (key != null) strip.dataset.stripKey = String(key);
+  strip.append(el("div", "rv-tool-row"), el("div", "rv-tool-drawer"));
+  strip.querySelector(".rv-tool-drawer").hidden = true;
+  return strip;
+}
+
+function closeDrawer(strip) {
+  if (!strip) return;
+  const drawer = strip.querySelector(":scope > .rv-tool-drawer");
+  const prev = strip._openRow;
+  if (prev) {
+    const btn = prev.querySelector(":scope > button.rv-chip");
+    if (btn) {
+      btn.classList.remove("is-open");
+      btn.setAttribute("aria-expanded", "false");
+    }
+  }
+  strip._openRow = null;
+  strip._openKey = null;
+  if (drawer) {
+    drawer.hidden = true;
+    drawer.replaceChildren();
+  }
+}
+
+function renderDrawer(strip, rowEl) {
+  const meta = callMeta.get(rowEl);
+  const drawer = strip?.querySelector(":scope > .rv-tool-drawer");
+  if (!meta || !drawer) return;
+  drawer.className = `rv-tool-drawer rv-chip-${meta.family}`;
+  const head = el("div", "rv-drawer-head");
+  const ico = el("span", "rv-drawer-icon");
+  ico.append(svgIcon(meta.family));
+  const titleText = meta.isCommand ? `${toolName(meta.tool)} · ${meta.label}` : meta.subject ? `${toolName(meta.tool)} · ${meta.subject}` : toolName(meta.tool);
+  const title = el("span", "rv-drawer-title", titleText);
+  title.title = meta.tip;
+  const stText = meta.running ? "Running…" : meta.result?.error ? "Failed" : meta.result ? "Done" : "Called";
+  const stCls = meta.result?.error ? "rv-drawer-status is-err" : meta.result ? "rv-drawer-status is-ok" : "rv-drawer-status";
+  const status = el("span", stCls, stText);
+  const acts = el("div", "rv-drawer-acts");
+  const copyText = meta.result ? meta.result.text : (meta.input && typeof meta.input.command === "string" ? meta.input.command : String(meta.text ?? ""));
+  if (copyText.trim()) {
+    const copyBtn = el("button", "rv-copy rv-copy-drawer", "Copy");
+    copyBtn.type = "button";
+    copyBtn._copyText = copyText;
+    acts.append(copyBtn);
+  }
+  const closeBtn = el("button", "rv-drawer-close");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close tool detail");
+  closeBtn.append(svgIcon("close"));
+  acts.append(closeBtn);
+  head.append(ico, title, status, acts);
+
+  const body = el("div", "rv-drawer-body");
+  const inBox = toolInput(meta.tool, meta.input, meta.text);
+  if (inBox.childElementCount) {
+    const secIn = el("div", "rv-drawer-sec");
+    secIn.append(el("h4", "rv-drawer-sec-h", "Input"), inBox);
+    body.append(secIn);
+  }
+  if (meta.result || meta.running) {
+    const secOut = el("div", "rv-drawer-sec");
+    secOut.append(el("h4", "rv-drawer-sec-h", meta.result?.error ? "Error" : "Output"));
+    if (meta.result) {
+      const outWrap = el("div", "rv-result-in");
+      if (meta.result.index !== undefined && meta.result.index !== null) outWrap.dataset.index = String(meta.result.index);
+      outWrap.append(resultBody(meta.result.text, meta.result.error));
+      secOut.append(outWrap);
+    } else {
+      secOut.append(el("span", "rv-field-none", "Running…"));
+    }
+    body.append(secOut);
+  }
+  drawer.replaceChildren(head, body);
+  drawer.hidden = false;
+}
+
+function openChip(strip, rowEl) {
+  if (!strip || !rowEl) return;
+  if (strip._openRow === rowEl) {
+    closeDrawer(strip);
+    return;
+  }
+  if (strip._openRow) {
+    const prevBtn = strip._openRow.querySelector(":scope > button.rv-chip");
+    if (prevBtn) {
+      prevBtn.classList.remove("is-open");
+      prevBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+  const btn = rowEl.querySelector(":scope > button.rv-chip");
+  const meta = callMeta.get(rowEl);
+  if (!btn || !meta) return;
+  btn.classList.add("is-open");
+  btn.setAttribute("aria-expanded", "true");
+  strip._openRow = rowEl;
+  strip._openKey = meta.callKey;
+  renderDrawer(strip, rowEl);
+}
+
+function buildChipRow(meta, rowEl) {
+  const btn = el("button", `rv-chip rv-chip-${meta.family}${meta.isCommand ? " rv-chip-cmd" : ""}${meta.arriving ? " is-arriving" : ""}`);
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", "false");
+  btn.title = meta.tip;
+  const ico = el("span", "rv-chip-icon");
+  ico.append(svgIcon(meta.family));
+  btn.append(ico, el("span", "rv-chip-name", meta.label));
+  if (meta.subject) btn.append(el("span", "rv-chip-subj", meta.subject));
+  btn.append(el("span", "rv-chip-state"));
+  rowEl.append(btn);
+  callMeta.set(rowEl, meta);
+  renderChipState(rowEl);
+  return rowEl;
 }
 
 // ---------- one message ----------
@@ -448,35 +639,42 @@ function drawReply(m) {
   return r;
 }
 
-/** The one line a tool call is, in history and live alike: appended to the row [r], its summary, its input when it is
- *  known ([inputBox], null while a live call's input has not arrived), and an empty slot its result is drawn into. */
-function callLine(r, tool, arg, inputBox) {
-  const d = fold("rv-tool", toolSummary(tool, arg));
-  const body = el("div", "rv-tool-body");
-  if (inputBox) body.append(inputBox);
-  body.append(el("div", "rv-tool-result"));
-  d.append(body);
-  r.append(d);
-  return r;
-}
-
-/** Draw a result ([drawn], from resultInside) in the slot of the call line in [callRow], in place of [old] when that
- *  is the result drawn there now (so a fold a person opened stays open), and mark the line when the result failed. */
-function fillResult(callRow, drawn, old) {
-  const slot = callRow.querySelector(".rv-tool-result");
-  if (old && old.isConnected && slot.contains(old)) swap(old, drawn.el);
-  else slot.replaceChildren(drawn.el);
-  markError(callRow.querySelector("details.rv-tool"), drawn.error);
-}
-
-/** A call: one closed line that opens to its input and, once it arrives, its result. */
+/** A call: a glass tool chip carrying its tool family icon, concise label/command, and status glyph. */
 function drawCall(m, result) {
   const input = parseInput(m.text);
+  const disp = chipDisplay(m.tool, input, m.text);
   const r = row(m, "call");
-  if (m.thinking) r.append(thinkingFold(m.thinking));
-  callLine(r, m.tool, mainArg(m.tool, input, m.text), toolInput(m.tool, input, m.text));
-  if (result) fillResult(r, result, null);
+  const meta = {
+    callKey: m.tool_use_id || `idx:${m.index}`,
+    tool: m.tool,
+    family: disp.family,
+    label: disp.label,
+    subject: disp.subject,
+    isCommand: disp.isCommand,
+    tip: disp.tip,
+    input,
+    text: m.text ?? "",
+    result: result ?? null,
+    running: false,
+    arriving: false,
+  };
+  buildChipRow(meta, r);
   return r;
+}
+
+function resultRecord(m) {
+  const u = unwrap(m.text);
+  return { index: m.index, text: u.text, error: u.error };
+}
+
+function attachResultToCall(callRow, res) {
+  const meta = callMeta.get(callRow);
+  if (!meta) return;
+  meta.running = false;
+  meta.result = res;
+  renderChipState(callRow);
+  const strip = callRow.closest(".rv-tool-strip");
+  if (strip && strip._openRow === callRow) renderDrawer(strip, callRow);
 }
 
 // ---------- live text: whole blocks only ----------
@@ -521,19 +719,21 @@ export function mount(container, { history = [], live = [] } = {}) {
   root.append(hist, liveBox);
   container.append(root);
 
-  /** Every transcript message handed in, by index: { m, key, el, top }. `top` when its element sits in the history
-   *  column itself (a result drawn inside its call does not). */
+  /** Every transcript message handed in, by index: { m, key, el, top, thinkingEl }. */
   const entries = new Map();
-  /** Indexes whose element sits in the column, in order. */
+  /** Indexes whose element sits in the history column (inside turn groups / tool strips), in order. */
   const tops = [];
   /** tool_use id -> index of the drawn call, and of its result. */
   const calls = new Map();
   const results = new Map();
+  /** Reused DOM containers for history turn groups and tool strips, so open drawers/folds persist across ticks. */
+  const groupPool = new Map();
+  const stripPool = new Map();
 
   /** Live turns by the feed's id, and the main-thread ones by the reply id they will settle into. */
   const turns = new Map();
   const byMessage = new Map();
-  /** tool_use id -> the live tool line that will hold its result. */
+  /** tool_use id -> { turn, block } for live tool chips. */
   const liveTools = new Map();
   let named = new Set();
   let endSeq = 0;
@@ -541,6 +741,7 @@ export function mount(container, { history = [], live = [] } = {}) {
   const timers = new Set();
   let holdTimer = null;
   let dirty = false;
+  let histDirty = false;
   let gone = false;
 
   // ----- the history column -----
@@ -555,36 +756,48 @@ export function mount(container, { history = [], live = [] } = {}) {
     }
     return lo;
   };
-  const insertTop = (index, e) => {
+  const addTopIndex = (index) => {
     const at = firstAfter(index);
-    const next = at < tops.length ? entries.get(tops[at]).el : null;
-    hist.insertBefore(e, next);
-    tops.splice(at, 0, index);
+    if (at === 0 || tops[at - 1] !== index) tops.splice(at, 0, index);
   };
   const removeTop = (index) => {
     const at = firstAfter(index) - 1;
     if (at >= 0 && tops[at] === index) tops.splice(at, 1);
   };
 
-  /** Place an entry's new element where its old one stood, or in index order. */
+  /** Place an entry's new element, keeping any open drawer or fold intact. */
   const place = (e, old, next) => {
     e.el = next;
     if (old?.el && old.top && next) {
+      const strip = old.el.closest(".rv-tool-strip");
+      const wasOpen = strip && strip._openRow === old.el;
       swap(old.el, next);
+      if (wasOpen) {
+        strip._openRow = next;
+        const btn = next.querySelector(":scope > button.rv-chip");
+        if (btn) {
+          btn.classList.add("is-open");
+          btn.setAttribute("aria-expanded", "true");
+        }
+        renderDrawer(strip, next);
+      }
       e.top = true;
+      histDirty = true;
       return;
     }
     if (old?.el) {
       if (old.top) removeTop(e.m.index);
       old.el.remove();
     }
+    if (old?.thinkingEl) old.thinkingEl.remove();
     if (next) {
-      insertTop(e.m.index, next);
+      addTopIndex(e.m.index);
       e.top = true;
+      histDirty = true;
     }
   };
 
-  /** A call's result, moved inside it (out of the column when it stood alone). */
+  /** A call's result, extracted as a record (removed from the column if it stood alone). */
   const resultFor = (id) => {
     const ri = results.get(id);
     const re = ri === undefined ? null : entries.get(ri);
@@ -592,11 +805,11 @@ export function mount(container, { history = [], live = [] } = {}) {
     if (re.el && re.top) {
       removeTop(re.m.index);
       re.el.remove();
+      histDirty = true;
     }
-    const drawn = resultInside(re.m);
-    re.el = drawn.el;
+    re.el = null;
     re.top = false;
-    return drawn;
+    return resultRecord(re.m);
   };
 
   const placeResult = (e, old) => {
@@ -605,13 +818,13 @@ export function mount(container, { history = [], live = [] } = {}) {
     const ci = id ? calls.get(id) : undefined;
     const call = ci === undefined ? null : entries.get(ci);
     if (call?.el) {
-      const drawn = resultInside(e.m);
       if (old?.el && old.top) {
         removeTop(e.m.index);
         old.el.remove();
+        histDirty = true;
       }
-      fillResult(call.el, drawn, old?.top ? null : old?.el);
-      e.el = drawn.el;
+      attachResultToCall(call.el, resultRecord(e.m));
+      e.el = null;
       e.top = false;
       return;
     }
@@ -628,7 +841,7 @@ export function mount(container, { history = [], live = [] } = {}) {
       if (old.m.role === "tool" && results.get(old.m.tool_use_id) === m.index) results.delete(old.m.tool_use_id);
       if (old.m.role === "assistant" && calls.get(old.m.tool_use_id) === m.index) calls.delete(old.m.tool_use_id);
     }
-    const e = { m, key, el: null, top: false };
+    const e = { m, key, el: null, top: false, thinkingEl: null };
     entries.set(m.index, e);
     if (m.role === "tool") {
       placeResult(e, old);
@@ -640,9 +853,137 @@ export function mount(container, { history = [], live = [] } = {}) {
     else if (m.role === "peer") next = drawPeer(m);
     else if (m.role === "assistant" && m.tool) {
       if (m.tool_use_id) calls.set(m.tool_use_id, m.index);
+      if (m.thinking) e.thinkingEl = old?.thinkingEl ?? thinkingFold(m.thinking);
       next = drawCall(m, m.tool_use_id ? resultFor(m.tool_use_id) : null);
     } else if (m.role === "assistant") next = drawReply(m);
     place(e, old, next);
+  };
+
+  /** Reconciles [parent]'s children to match [desired] in order, preserving any foreign markers (e.g. `.cv-mark`). */
+  const syncChildren = (parent, desired) => {
+    const keep = new Set(desired);
+    const foreign = new Map();
+    for (const child of [...parent.children]) {
+      if (!keep.has(child)) {
+        if (child.classList.contains("cv-mark")) {
+          const anchor = child.nextElementSibling;
+          if (anchor) foreign.set(anchor, child);
+        } else {
+          child.remove();
+        }
+      }
+    }
+    let cursor = parent.firstElementChild;
+    for (const node of desired) {
+      const mark = foreign.get(node);
+      if (mark) {
+        if (cursor === mark) cursor = cursor.nextElementSibling;
+        else parent.insertBefore(mark, cursor);
+      }
+      if (cursor === node) cursor = cursor.nextElementSibling;
+      else parent.insertBefore(node, cursor);
+    }
+  };
+
+  const updateLatestMark = () => {
+    const groups = [...hist.querySelectorAll(":scope > .rv-turn-group")];
+    const hasLive = turns.size > 0;
+    groups.forEach((g, i) => {
+      const want = !hasLive && i === groups.length - 1;
+      if (g.classList.contains("is-latest") !== want) g.classList.toggle("is-latest", want);
+    });
+  };
+
+  /** Groups history messages into turns (`.rv-turn-group`) and consecutive tool calls into horizontal chip strips (`.rv-tool-strip`). */
+  const layoutHistory = () => {
+    if (!histDirty) {
+      updateLatestMark();
+      return;
+    }
+    histDirty = false;
+    const usedGroups = new Set();
+    const usedStrips = new Set();
+    const topNodes = [];
+
+    let curGroupKey = null;
+    let curGroupItems = [];
+
+    const flushGroup = () => {
+      if (curGroupKey === null || !curGroupItems.length) return;
+      let g = groupPool.get(curGroupKey);
+      if (!g) {
+        g = el("div", "rv-turn-group");
+        g.dataset.turnKey = String(curGroupKey);
+        groupPool.set(curGroupKey, g);
+      }
+      usedGroups.add(curGroupKey);
+
+      const groupChildren = [];
+      let i = 0;
+      while (i < curGroupItems.length) {
+        const item = curGroupItems[i];
+        if (item.m.role === "assistant" && item.m.tool) {
+          if (item.thinkingEl) groupChildren.push(item.thinkingEl);
+          const stripKey = item.m.index;
+          const run = [item];
+          i++;
+          while (i < curGroupItems.length && curGroupItems[i].m.role === "assistant" && curGroupItems[i].m.tool && !curGroupItems[i].thinkingEl) {
+            run.push(curGroupItems[i]);
+            i++;
+          }
+          let strip = stripPool.get(stripKey);
+          if (!strip) {
+            strip = makeToolStrip(stripKey);
+            stripPool.set(stripKey, strip);
+          }
+          usedStrips.add(stripKey);
+          const rowBox = strip.querySelector(":scope > .rv-tool-row");
+          const chips = run.map((x) => x.el);
+          syncChildren(rowBox, chips);
+          // if the strip had an open drawer for a chip that is no longer in this strip, close it
+          if (strip._openRow && !rowBox.contains(strip._openRow)) {
+            const replacement = strip._openKey ? chips.find((c) => callMeta.get(c)?.callKey === strip._openKey) : null;
+            if (replacement) {
+              strip._openRow = null;
+              openChip(strip, replacement);
+            } else {
+              closeDrawer(strip);
+            }
+          }
+          groupChildren.push(strip);
+        } else {
+          groupChildren.push(item.el);
+          i++;
+        }
+      }
+      syncChildren(g, groupChildren);
+      topNodes.push(g);
+      curGroupKey = null;
+      curGroupItems = [];
+    };
+
+    for (const index of tops) {
+      const e = entries.get(index);
+      if (!e || !e.el) continue;
+      if (e.m.compact) {
+        flushGroup();
+        topNodes.push(e.el);
+        continue;
+      }
+      if (e.m.role === "user") {
+        flushGroup();
+        curGroupKey = index;
+      } else if (curGroupKey === null) {
+        curGroupKey = index;
+      }
+      curGroupItems.push(e);
+    }
+    flushGroup();
+
+    syncChildren(hist, topNodes);
+    for (const [k] of groupPool) if (!usedGroups.has(k)) groupPool.delete(k);
+    for (const [k] of stripPool) if (!usedStrips.has(k)) stripPool.delete(k);
+    updateLatestMark();
   };
 
   /** A quiet model line above each reply whose model differs from the reply drawn before it. */
@@ -651,7 +992,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     let reply = null;
     for (const index of tops) {
       const e = entries.get(index);
-      if (e.m.role !== "assistant") continue;
+      if (!e || e.m.role !== "assistant" || e.m.tool) continue;
       const id = e.m.message ?? `#${index}`;
       const line = e.el.querySelector(":scope > .rv-model");
       const first = id !== reply;
@@ -680,7 +1021,7 @@ export function mount(container, { history = [], live = [] } = {}) {
       return;
     }
     b.el = e;
-    const after = blockList(t).find((x) => x.index > b.index && x.el);
+    const after = blockList(t).find((x) => x.index > b.index && x.el && x.el.parentElement === t.body);
     t.body.insertBefore(e, after ? after.el : t.tail);
   };
 
@@ -698,7 +1039,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     const md = b.el?.querySelector(".rv-md") ?? el("div", "rv-md");
     md.innerHTML = markdown(b.text.slice(0, upto));
     if (!b.el) {
-      const a = el("div", "rv-assistant");
+      const a = el("div", t.snapshot ? "rv-assistant" : "rv-assistant is-fresh");
       a.append(md);
       seat(t, b, a);
     }
@@ -755,6 +1096,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     liveBox.append(t.el);
     turns.set(t.id, t);
     if (main && t.message) byMessage.set(t.message, t);
+    updateLatestMark();
     return t;
   };
 
@@ -768,7 +1110,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     if (t) {
       // joining again: the turn starts over, and the snapshot that follows replaces what was drawn
       dropTools(t);
-      for (const b of t.blocks.values()) b.el?.remove();
+      for (const child of [...t.body.children]) if (child !== t.tail) child.remove();
       t.blocks.clear();
       t.tail.replaceChildren();
       t.state = "live";
@@ -786,7 +1128,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     let b = t.blocks.get(index);
     if (b) return b;
     for (const x of t.blocks.values()) if (x.index < index) complete(t, x);
-    b = { index, kind, text: "", drawn: 0, marks: [], el: null, done: false, fresh: true, id: null };
+    b = { index, kind, text: "", drawn: 0, marks: [], el: null, rowEl: null, strip: null, done: false, fresh: true, id: null };
     t.blocks.set(index, b);
     if (t.state === "ended") b.done = true;
     return b;
@@ -822,16 +1164,53 @@ export function mount(container, { history = [], live = [] } = {}) {
     const b = block(t, d.index, "tool");
     b.done = true;
     b.id = d.id ?? null;
-    // the feed sends no input, so the line names the tool alone until the reply settles into its transcript message
-    const r = callLine(el("div", "rv-row rv-row-call"), d.name, { value: "", path: false }, null);
-    r.querySelector(".rv-tool-result").append(el("span", "rv-field-none", "Running…"));
-    seat(t, b, r);
+    const disp = chipDisplay(d.name, null, "");
+    const chipRow = el("div", "rv-row rv-row-call");
+    const meta = {
+      callKey: b.id || `live:${t.id}:${b.index}`,
+      tool: d.name,
+      family: disp.family,
+      label: disp.label,
+      subject: disp.subject,
+      isCommand: disp.isCommand,
+      tip: disp.tip,
+      input: null,
+      text: "",
+      result: null,
+      running: t.state === "live",
+      arriving: !t.snapshot,
+    };
+    buildChipRow(meta, chipRow);
+    b.rowEl = chipRow;
+    // consecutive live tool calls share one horizontal chip strip
+    const ordered = blockList(t);
+    const prevBlock = ordered.filter((x) => x.index < b.index).pop();
+    if (prevBlock && prevBlock.kind === "tool" && prevBlock.strip && prevBlock.strip.isConnected) {
+      b.strip = prevBlock.strip;
+      b.el = prevBlock.strip;
+      b.strip.querySelector(":scope > .rv-tool-row").append(chipRow);
+    } else {
+      const strip = makeToolStrip(`live:${t.id}:${b.index}`);
+      strip.querySelector(":scope > .rv-tool-row").append(chipRow);
+      b.strip = strip;
+      seat(t, b, strip);
+    }
     if (b.id) liveTools.set(b.id, { turn: t, block: b });
     dirty = true;
   };
 
   const endTurn = (t, error) => {
-    for (const b of t.blocks.values()) complete(t, b);
+    for (const b of t.blocks.values()) {
+      complete(t, b);
+      if (b.kind === "tool" && b.rowEl) {
+        const meta = callMeta.get(b.rowEl);
+        if (meta && meta.running) {
+          meta.running = false;
+          renderChipState(b.rowEl);
+          if (b.strip && b.strip._openRow === b.rowEl) renderDrawer(b.strip, b.rowEl);
+        }
+      }
+    }
     if (error) t.tail.replaceChildren(note(`The reply stopped: ${error}`, true));
     t.state = "ended";
     t.el.dataset.state = "ended";
@@ -866,7 +1245,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     dirty = true;
   };
 
-  /** A result whose call is a live tool line is drawn inside that line. */
+  /** A result whose call is a live tool chip updates that chip and its open drawer in place. */
   const attachLive = (m) => {
     const at = liveTools.get(m.tool_use_id);
     if (!at) return false;
@@ -874,7 +1253,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     const prev = t.results.get(m.tool_use_id);
     if (prev && JSON.stringify(prev) === JSON.stringify(m)) return true;
     t.results.set(m.tool_use_id, m);
-    fillResult(b.el, resultInside(m), b.el.querySelector(".rv-tool-result > [data-index]"));
+    if (b.rowEl) attachResultToCall(b.rowEl, resultRecord(m));
     dirty = true;
     return true;
   };
@@ -926,21 +1305,35 @@ export function mount(container, { history = [], live = [] } = {}) {
     root.dispatchEvent(new CustomEvent("replyview:change", { bubbles: true }));
   };
 
-  // ----- the one listener: copy buttons -----
+  // ----- the one delegated listener: tool chips, drawer close, and copy buttons -----
 
   /** Each copy button's timer that turns "Copied" back to "Copy". */
   const copied = new WeakMap();
 
   const onClick = (event) => {
-    const button = event.target instanceof Element ? event.target.closest("button.rv-copy") : null;
-    if (!button || !root.contains(button)) return;
-    const code = button.closest(".rv-code")?.querySelector("pre > code");
-    if (!code || !navigator.clipboard) return;
-    navigator.clipboard.writeText(code.textContent ?? "").then(
+    if (!(event.target instanceof Element)) return;
+    const chip = event.target.closest("button.rv-chip");
+    if (chip && root.contains(chip)) {
+      const rowEl = chip.closest(".rv-row-call");
+      const strip = chip.closest(".rv-tool-strip");
+      if (strip && rowEl) openChip(strip, rowEl);
+      return;
+    }
+    const closeBtn = event.target.closest("button.rv-drawer-close");
+    if (closeBtn && root.contains(closeBtn)) {
+      closeDrawer(closeBtn.closest(".rv-tool-strip"));
+      return;
+    }
+    const button = event.target.closest("button.rv-copy");
+    if (!button || !root.contains(button) || !navigator.clipboard) return;
+    const text = button.classList.contains("rv-copy-drawer")
+      ? (button._copyText ?? "")
+      : (button.closest(".rv-code")?.querySelector("pre > code")?.textContent ?? "");
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(
       () => {
         if (gone) return;
         button.textContent = "Copied";
-        // a second press restarts the 1.5 s: the button's earlier timer is cleared, not left to say "Copy" early
         const earlier = copied.get(button);
         if (earlier !== undefined) {
           clearTimeout(earlier);
@@ -984,6 +1377,7 @@ export function mount(container, { history = [], live = [] } = {}) {
       put(m);
     }
     for (const [t, ms] of settling) settle(t, ms);
+    layoutHistory();
     modelLines();
     changed();
   };
@@ -1000,6 +1394,7 @@ export function mount(container, { history = [], live = [] } = {}) {
       else if (ev.event === "tool") onTool(d);
       else if (ev.event === "end") onEnd(d);
     }
+    updateLatestMark();
     changed();
   };
 

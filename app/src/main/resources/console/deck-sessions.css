@@ -11,11 +11,14 @@
   --team-body-min: 4rem;
   --lamp-hit: 2.4rem;
   --say-lines: 2;
+  --say-lines-open: 4;
+  --srow-min-h: 3.6rem;
+  --srow-chev-s: 2rem;
+  --srow-chev-open: 180deg;
+  --srow-chip-h: 1.7rem;
+  --srow-act-h: 2.2rem;
+  --row-shut: 0fr;
   --drop-min: 6rem;
-  --band-label-w: 15rem;
-  --band-lane-h: 3.2rem;
-  --band-max: 11.2rem;
-  --band-fade: 84%;
   --read-w: 66rem;
   --q-w: 34rem;
   --req-h: 0.6rem;
@@ -25,14 +28,23 @@
   --rename-w: 100%;
   --rl-row-h: 2.9rem;
   --cols: 2;
+  --peer-h: 2.4rem;
+  --peer-lamp: 0.65rem;
+  --work-spin-w: 1.2rem;
+  --jump-bottom: calc(var(--edge) + var(--comp-stack-h) + var(--sp-3));
+  --jump-bottom-phone: calc(var(--phone-comp-clear) + var(--sp-2));
+  --jump-shadow: 0 0.7rem 1.8rem var(--float-shadow);
+  --conv-past-op: 0.78;
+  --conv-border-strong: color-mix(in srgb, var(--ink) 22%, transparent);
+  --conv-chip-open: var(--fill-hover);
+  --conv-drawer-bg: color-mix(in srgb, var(--fill) 85%, var(--ground));
+  --conv-need-bg: color-mix(in srgb, var(--vermilion) 14%, transparent);
+  --conv-work-pad: 0.45rem;
 }
 
 [hidden] { display: none !important; }
 
 /* ---------- the board: teams as columns; the count fits the width, so nothing scrolls sideways ---------- */
-/* a column is as wide as it gets on a 1920 px window and no wider: on a wider window more teams stand side by side,
-   and a board of few teams keeps to the left with room beside it, where it used to stretch three columns across
-   the whole of a 3840 px screen */
 .board { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, var(--team-max))); gap: var(--team-gap); align-items: start; padding: var(--sp-3) 0 var(--sp-6); }
 .team { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-3); min-width: 0; }
 .team.is-dragsrc { opacity: var(--dim); }
@@ -66,80 +78,102 @@
 .newteam { justify-self: start; font-size: var(--fs-name); }
 .team.new.is-over .newteam { background: var(--fill-on); }
 
-/* ---------- a session row in its column: its lamp, its name (it wraps, never cut), what it is on ---------- */
-.srow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: var(--sp-2); min-height: var(--lane-h); padding: var(--sp-3); border-radius: var(--r-inner); cursor: grab; outline: none; transition: background var(--dur-fast); }
+/* ---------- a session row: bird's-eye collapsed strip that expands smoothly to deep-dive details ---------- */
+.srow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0; min-height: var(--srow-min-h); padding: var(--sp-2) var(--sp-3); border: var(--hair) solid transparent; border-radius: var(--r-inner); cursor: grab; outline: none; transition: background var(--dur-fast), border-color var(--dur-fast); }
 .srow:hover, .srow:focus-visible { background: var(--fill); }
+.srow.is-expanded { background: var(--fill); border-color: var(--hairline); }
 .srow.is-open { background: var(--tab-on); }
 .srow.is-needs { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
 .srow.is-stalled { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
 .srow.is-dim, .srow.is-dragsrc { opacity: var(--dim); }
-/* the name and its state keep at least half the line; what the live request is doing takes the rest, trimmed with an ellipsis */
-.srow-top { display: flex; align-items: flex-start; gap: var(--sp-3); }
+
+.srow-top { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 .srow-lamp { flex: none; display: grid; place-items: center; width: var(--lamp-hit); height: var(--lamp-hit); }
-.srow-who { flex: 1 1 50%; display: grid; gap: var(--sp-1); min-width: 0; }
+.srow-who { flex: 1 1 50%; display: grid; gap: 0; min-width: 0; }
 .srow-nm { font-size: var(--fs-name); font-weight: var(--w-med); line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .srow-st { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); overflow-wrap: anywhere; }
 .srow.is-needs .srow-st, .srow.is-stalled .srow-st { color: var(--vermilion); }
-.srow-age { flex: 0 1 auto; max-width: 50%; min-width: 0; font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.srow-say { margin: 0; padding-left: calc(var(--lamp-hit) + var(--sp-3)); font-size: var(--fs-small); color: var(--ink-quiet); display: -webkit-box; -webkit-line-clamp: var(--say-lines); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.srow-ask { padding-left: calc(var(--lamp-hit) + var(--sp-3)); padding-top: var(--sp-1); cursor: default; }
+.srow-meta { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.srow-pdot { flex: none; width: var(--pdot); height: var(--pdot); border-radius: 50%; background: var(--pc, var(--ink-faint)); }
+.srow-urg { flex: none; padding: 0 var(--sp-2); border-radius: var(--r-btn); background: var(--conv-need-bg); color: var(--vermilion-text); font-family: var(--font-data); font-size: var(--fs-micro); line-height: var(--srow-chip-h); white-space: nowrap; }
+.srow-age { flex: 0 1 auto; min-width: 0; font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow-chev { flex: none; position: relative; overflow: hidden; display: grid; place-items: center; width: var(--srow-chev-s); height: var(--srow-chev-s); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
+.srow-chev:hover { background: var(--fill-hover); color: var(--ink); }
+.srow-chev .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
+.srow.is-expanded .srow-chev { color: var(--ink); }
+.srow.is-expanded .srow-chev .ico { transform: rotate(var(--srow-chev-open)); }
+
+.srow-ask { padding-left: calc(var(--lamp-hit) + var(--sp-3)); padding-top: var(--sp-2); cursor: default; }
+
+/* smooth 0fr -> 1fr expansion drawer inside the session card */
+.srow-detail { display: grid; grid-template-rows: var(--row-shut); opacity: 0; transition: grid-template-rows var(--dur) var(--ease), opacity var(--dur-fast) var(--ease); }
+.srow.is-expanded .srow-detail { grid-template-rows: 1fr; opacity: 1; }
+.srow-detail-in { overflow: hidden; min-height: 0; display: grid; gap: var(--sp-2); padding-left: calc(var(--lamp-hit) + var(--sp-3)); }
+.srow.is-expanded .srow-detail-in { padding-top: var(--sp-2); padding-bottom: var(--sp-1); }
+
+.srow-say { margin: 0; font-size: var(--fs-small); color: var(--ink-quiet); display: -webkit-box; -webkit-line-clamp: var(--say-lines-open); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.srow-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; }
+.srow-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--srow-chip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); max-width: 100%; overflow-wrap: anywhere; }
+.srow-chip .srow-pdot { width: var(--pdot); height: var(--pdot); }
+.srow-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding-top: var(--sp-1); cursor: default; }
+.srow-act { min-height: var(--srow-act-h); padding: 0 var(--sp-3); font-size: var(--fs-small); }
 
 /* the drag ghost */
 .drag-ghost { position: fixed; z-index: var(--z-menu); pointer-events: none; margin: 0; max-width: var(--ghost-w); padding: var(--sp-2); border-radius: var(--r-inner); background: var(--opaque-glass); color: var(--ink); opacity: var(--ghost-a); filter: drop-shadow(0 var(--float-y) var(--float-blur) var(--float-shadow)); }
 body.is-dragging { cursor: grabbing; user-select: none; }
 
-/* ---------- the header search, the new-team button ---------- */
+/* ---------- the header search, expand-all toggle ---------- */
 .head-l { min-width: 0; }
 .head-r { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-3); }
 .head h1 { overflow-wrap: anywhere; }
 .qwrap input { width: var(--q-w); height: var(--btn-h); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-small); outline: none; }
 .qwrap input::placeholder { color: var(--ink-faint); }
 .qwrap input:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
+#expandAll[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
 
-/* ---------- the conversation: a live band, the steering row, the reader, the question ---------- */
+/* ---------- the conversation: teammate pills, compact steering, reader, working line, jump pill ---------- */
 .conv { display: grid; align-content: start; min-width: 0; }
-.bd { position: sticky; top: var(--top-clear); z-index: var(--z-edge); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2) 0 var(--sp-3); background: linear-gradient(to bottom, var(--ground) var(--band-fade), transparent); }
-.bd-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding-left: var(--band-label-w); }
-.bd-head .eyebrow { padding-left: var(--sp-3); }
-.bd-axis { position: relative; height: var(--sp-4); margin-left: var(--band-label-w); }
-.bd-tl { position: absolute; top: 0; transform: translateX(calc(-1 * 50%)); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; }
-.bd-tl.edge-l { transform: none; }
-.bd-tl.edge-r { transform: translateX(calc(-1 * 100%)); color: var(--verdigris); }
-.bd-lanes { display: grid; gap: var(--sp-1); max-height: var(--band-max); overflow-y: auto; scrollbar-width: thin; }
-.bd-lane { display: grid; grid-template-columns: var(--band-label-w) minmax(0, 1fr); align-items: center; min-height: var(--band-lane-h); padding: 0; border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-.bd-lane:hover { background: var(--fill); }
-.bd-lane.is-cur { background: var(--tab-on); }
-.bd-nm { padding: 0 var(--sp-2) 0 var(--sp-3); font-size: var(--fs-small); font-weight: var(--w-med); line-height: var(--lh-tight); overflow-wrap: anywhere; }
-.bd-lane.is-cur .bd-nm { color: var(--ink); }
-.bd-lane:not(.is-cur) .bd-nm { color: var(--ink-quiet); }
-.bd-cv { display: block; width: 100%; height: var(--band-lane-h); }
-/* a phone: the lanes ride up with the page (held under the bar they left the conversation a slit of the screen), each
-   name takes less of its row, and the band's two labels keep to one line */
-@media (max-width: 48rem) {
-  :root { --band-label-w: 9rem; }
-  /* the search takes the header's width on its own row, and the status wraps under it */
-  .qwrap { flex: 1 1 100%; min-width: 0; }
-  .qwrap input { width: 100%; }
-  .bd { position: static; }
-  .bd-head { padding-left: 0; }
-  .bd-head > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bd-head .eyebrow { flex: none; }
-}
 
-.cv-steer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: var(--sp-2) 0 var(--sp-3); }
-.cv-redir { display: flex; gap: var(--sp-2); max-width: var(--read-w); padding-bottom: var(--sp-3); }
+/* slim teammate pill switcher (only shown when session has teammates) */
+.cv-peers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: 0 0 var(--sp-2); min-width: 0; }
+.cv-peer { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--peer-h); padding: 0 var(--sp-3); border: var(--hair) solid var(--hairline); border-radius: var(--r-btn); background: transparent; color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); font-weight: var(--w-med); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
+.cv-peer:hover { background: var(--fill); color: var(--ink); }
+.cv-peer.is-cur { background: var(--tab-on); border-color: var(--conv-border-strong); color: var(--ink); }
+.cv-peer .lamp { width: var(--peer-lamp); height: var(--peer-lamp); }
+.cv-peer-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cv-steer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: 0 0 var(--sp-2); border-bottom: var(--hair) solid var(--hairline); }
+.cv-redir { display: flex; gap: var(--sp-2); max-width: var(--read-w); padding: var(--sp-2) 0; }
 .cv-redir input { flex: 1; min-width: 0; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-body); outline: none; }
 .cv-redir input::placeholder { color: var(--ink-faint); }
 .cv-redir input:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
 
-/* the conversation: the shared session reader's (reply-view/), in the kit's dress (its .reader class), night and day,
-   and given the reading width. The page's own parts stand around it: the line that says
-   it is being read or why there is none, the door to earlier messages, and the mark of what is new. */
+/* the conversation: shared session reader mapped cleanly to Night/Day Deck tokens */
 .cv-thread { display: grid; gap: var(--sp-4); max-width: var(--read-w); padding: var(--sp-4) 0 0; }
 .cv-note { display: grid; gap: var(--sp-2); justify-items: start; }
 .cv-note:empty { display: none; }
 .cv-note .cv-mark { justify-self: stretch; }
-.cv-reader { min-width: 0; font-size: var(--fs-body); line-height: var(--lh); }
+.cv-reader {
+  min-width: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh);
+  --rv-past-opacity: var(--conv-past-op);
+  --rv-bubble-border: var(--hairline);
+  --rv-bubble-sheen: var(--vol-top);
+  --rv-border-strong: var(--conv-border-strong);
+  --rv-chip-bg: var(--fill);
+  --rv-chip-open: var(--conv-chip-open);
+  --rv-drawer-bg: var(--conv-drawer-bg);
+  --rv-done: var(--verdigris);
+  --rv-fresh: var(--ormolu);
+  --rv-tool-read: var(--prussian);
+  --rv-tool-search: var(--ormolu);
+  --rv-tool-edit: var(--p-claude);
+  --rv-tool-shell: var(--verdigris);
+  --rv-tool-web: var(--p-chatgpt);
+  --rv-tool-agent: var(--p-muse);
+  --rv-tool-other: var(--ink-quiet);
+}
 .cv-mark { display: flex; align-items: center; gap: var(--sp-3); }
 .cv-mark .rule { flex: 1; height: var(--hair); background: var(--hairline); }
 .cv-mark .mk-t { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; }
@@ -147,16 +181,38 @@ body.is-dragging { cursor: grabbing; user-select: none; }
 .cv-mark.is-new .mk-t { color: var(--prussian); }
 .cv-mark.is-new .rule { background: var(--prussian); }
 
+/* live working line at the bottom of the open thread */
+.cv-working { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--conv-work-pad) 0; font-size: var(--fs-small); color: var(--ink-quiet); }
+.cv-working-spin { display: inline-block; flex: none; width: var(--work-spin-w); text-align: center; color: var(--verdigris); }
+.cv-working.is-waiting .cv-working-spin { color: var(--ormolu); }
+.cv-working-verb { color: var(--ink-quiet); font-weight: var(--w-med); }
+.cv-working-secs { font-variant-numeric: tabular-nums; color: var(--ink-faint); font-size: var(--fs-micro); }
+
+/* floating "New messages below" glass pill above the composer */
+.cv-jump { position: fixed; z-index: var(--z-comp); left: 50%; bottom: var(--jump-bottom); transform: translateX(calc(-1 * 50%)); display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--btn-h); padding: 0 var(--sp-4); border: var(--hair) solid var(--conv-border-strong); border-radius: var(--r-btn); background: var(--opaque-glass); color: var(--ink); font: inherit; font-size: var(--fs-small); font-weight: var(--w-med); cursor: pointer; box-shadow: var(--jump-shadow); transition: background var(--dur-fast), transform var(--dur-fast) var(--ease); }
+.cv-jump:hover { background: var(--fill-hover); }
+.cv-jump-dot { width: var(--pdot); height: var(--pdot); border-radius: 50%; background: var(--verdigris); }
+
 .cv-door { display: flex; align-items: center; gap: var(--sp-3); max-width: 100%; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
 .cv-door:hover { background: var(--fill); color: var(--ink); }
 .cv-door .sum-t { overflow-wrap: anywhere; min-width: 0; }
 .cv-door .sum-x { flex: none; font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); }
 .cv-end { max-width: var(--read-w); padding-top: var(--sp-4); padding-bottom: var(--comp-clear); }
 /* a window wider than 1920 px: the conversation keeps its reading width and stands on the screen's middle, above the
-   composer, with the open session's actions over it. It kept to the left edge, beside two thirds of an empty screen. */
+   composer, with the open session's actions over it. */
 @media (min-width: 121rem) {
-  .cv-steer, .cv-redir, .cv-thread, .cv-end { max-width: var(--read-w); margin-left: var(--read-lead); }
+  .cv-peers, .cv-steer, .cv-redir, .cv-thread, .cv-end { max-width: var(--read-w); margin-left: var(--read-lead); }
 }
+@media (max-width: 48rem) {
+  /* the search takes the header's width on its own row, and the status wraps under it */
+  .qwrap { flex: 1 1 100%; min-width: 0; }
+  .qwrap input { width: 100%; }
+  .cv-jump { bottom: var(--jump-bottom-phone); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .srow-detail, .srow-chev .ico, .cv-peer, .cv-jump { transition: none; }
+}
+
 .cv-dock { display: grid; gap: var(--sp-2); }
 .cv-dock:empty { display: none; }
 .cv-dock .ask { max-width: var(--read-w); }
@@ -208,7 +264,7 @@ body.is-dragging { cursor: grabbing; user-select: none; }
 .rl-ended .rl-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rl-ended .rl-row .mono { color: var(--ink-faint); flex: none; }
 /* the stalled fix, on the stalled session's own row */
-.srow-fix { display: grid; gap: 0; justify-items: start; width: 100%; min-height: var(--btn-h); padding: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); border: 0; border-radius: var(--r-inner); background: var(--fill); color: var(--ink); text-align: left; cursor: pointer; position: relative; overflow: hidden; }
+.srow-fix { display: grid; gap: 0; justify-items: start; width: 100%; min-height: var(--btn-h); padding: var(--sp-2) var(--sp-3); margin-top: var(--sp-1); border: 0; border-radius: var(--r-inner); background: var(--fill); color: var(--ink); text-align: left; cursor: pointer; position: relative; overflow: hidden; }
 .srow-fix:hover { background: var(--fill-hover); }
 .srow-fix-nm { font-size: var(--fs-body); font-weight: var(--w-med); }
 .srow-fix-sub { font-size: var(--fs-small); color: var(--ink-faint); }

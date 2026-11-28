@@ -72,7 +72,7 @@ A name is 2 to 32 characters: a lowercase letter, then lowercase letters, digits
 reserved: `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console`.
 To reserve more, such as an inbox of your own that no peer should pose as, list them under `[daemon]` in `splice.toml`
 (`reserved_peer_names = ["inbox"]`) and restart splice. Each must itself be a peer name, or splice refuses to boot. A
-name a running session or another peer already carries is refused. One user may have 16 peers.
+name a running session or another peer already carries is refused. There is no cap on how many peers a user may register.
 
 Options:
 
@@ -334,8 +334,8 @@ response frames are capped at 1 MiB. Outgoing input remains bounded at 8 MiB. IP
 have deadlines. A partial write or desktop error after forwarding is recorded as `unconfirmed`, because the desktop
 may have accepted the input before its reply was lost.
 
-A codex peer does not count against the 16 peers a user registers by hand; at most 64 Codex threads are peers at
-once. `splice peer codex detach` revokes one at once, and `--purge` deletes its journal too.
+At most 64 Codex threads are peers at once. `splice peer codex detach` revokes one at once, and `--purge` deletes its
+journal too.
 
 ## Exit codes
 

@@ -413,7 +413,7 @@ suspend fun peerGuarded(call: ApplicationCall, block: suspend (PeerPrincipal) ->
 | Text size | 32,768 bytes | 413 |
 | Inbound rate, per claimed address, and per helper overall | 60 per minute with a burst of 20; 300 per minute overall | `refused` receipt with detail `"rate limit"`, not journaled |
 | Inbound text size | 32,768 bytes | `refused` receipt with detail `"too large"`, not journaled |
-| Peers per user | 16 | 409 on register |
+| Peers per user | none (removed Nov 28, 2026; was 16) | — |
 
 All of these are named constants, each with a `// why:` line, as the silent-constants ratchet requires.
 

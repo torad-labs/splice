@@ -9,10 +9,6 @@ import java.nio.file.Path
 // why: a sendTo entry is a name or a session id (a uuid); both fit this, and it keeps quotes and brackets out.
 private const val SEND_TO_ENTRY_PATTERN = "^[A-Za-z0-9-]{1,64}$"
 
-// why: the spec's peers-per-user limit (3.4). Since Oct 28, 2026 one host process serves every peer, each under an
-// anchor of about 1 MB, so the limit no longer stands for memory; it stays as the spec states it.
-private const val MAX_PEERS = 16
-
 internal const val ANY_TARGET = "*"
 
 /** What a register may ask for (2.1): the name, the cwd and the send scope, then whether the name is free.
@@ -35,7 +31,7 @@ internal class PeerRules(private val configured: Set<String> = emptySet()) {
         return reason?.let { PeerRegistration.Refused(PeerRefusal.INVALID, it) }
     }
 
-    /** Why [request]'s name is not free: reserved, registered, a running session's, or over the peer limit. */
+    /** Why [request]'s name is not free: reserved, registered, or a running session's. */
     fun taken(
         request: PeerRequest,
         liveNames: Set<String>,
@@ -47,7 +43,6 @@ internal class PeerRules(private val configured: Set<String> = emptySet()) {
             name in RESERVED.names || name in configured -> "'$name' is reserved"
             name in registered || Files.exists(folder.dir(name)) -> "a peer named '$name' already exists"
             name in liveNames -> "a running session is named '$name'"
-            registered.size >= MAX_PEERS -> "a user may have at most $MAX_PEERS peers"
             else -> null
         }
         return reason?.let { PeerRegistration.Refused(PeerRefusal.TAKEN, it) }

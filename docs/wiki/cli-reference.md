@@ -169,6 +169,29 @@ All forms below are prefixed with `splice server`. There is no bare default oper
 | `audit [--tail N] [--json]` | Newest audit entries, oldest-first within the slice; positive count, daemon default 100, capped at 2,000. Text or JSON. | [ServerAuditVerbs.kt](../../app/src/main/kotlin/splice/app/cli/server/ServerAuditVerbs.kt):14–26; [ServerAudit.kt](../../features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt):47–55, 75–78 |
 | `backup --now [--json]` | Required `--now`; create a server recovery backup and print its result, text or JSON. | [ServerBackupVerbs.kt](../../app/src/main/kotlin/splice/app/cli/server/ServerBackupVerbs.kt):14–29 |
 
+## Mod commands
+
+`splice mod` manages TypeScript Mods v2 on the local daemon (using the management key). [CommandParser.kt](../../app/src/main/kotlin/splice/app/cli/CommandParser.kt):257; [ModCommand.kt](../../app/src/main/kotlin/splice/app/cli/mod/ModCommand.kt):19–112
+
+| `splice mod …` | Arguments, defaults and effect |
+|---|---|
+| `install <folder\|tarball> [--link]` | Validate `mod.json` and `hooks/hooks.json`, copy files into Splice state with SHA-256 hashes (or link the folder in place without hashing when `--link` is passed), enable, and start the mod. |
+| `list` | List installed mods with state, errors, dropped event counts, Bun version, and load notices. |
+| `enable <name> [--accept]` | Enable and start an installed mod; `--accept` re-hashes modified files of a copied mod. |
+| `disable <name>` | Stop an enabled mod while keeping it installed. |
+| `remove <name>` | Stop and delete the installed copy (leaving a linked source folder, data store, and logs on disk). |
+
+## Plugin commands
+
+`splice plugin` works completely offline (no running daemon required) to manage the bundled Splice Claude Code plugin (`splice@skills-dir`, shipping `splice-mods`, `splice-usage`, and `splice-desktop-policy`) and standalone agent skills. [CommandParser.kt](../../app/src/main/kotlin/splice/app/cli/CommandParser.kt):258–261; [PluginCommand.kt](../../app/src/main/kotlin/splice/app/cli/plugin/PluginCommand.kt); [SplicePlugin.kt](../../app/src/main/kotlin/splice/app/plugin/SplicePlugin.kt)
+
+| `splice plugin …` | Arguments, defaults and effect |
+|---|---|
+| `install [--dir <path>]` | Lay or refresh `~/.claude/skills/splice` (`splice@skills-dir`) and `~/.agents/skills/{splice-mods,splice-usage,splice-desktop-policy}` (or `<path>/splice` with `--dir`). Never overwrites user-authored files. Also run automatically by `splice install --all` and refreshed by `splice upgrade --aftercare`. |
+| `uninstall [--dir <path>]` | Remove Splice-managed plugin and skill files (or `<path>/splice` with `--dir`), leaving user-authored and unrelated files untouched. Also run by `splice uninstall --all`. |
+| `status` | List the bundled skills and report whether `~/.claude/skills/splice` and `~/.agents/skills/splice-*` are `installed`, `outdated`, `not installed`, or `user-owned`. |
+| `show [skill]` | Bare lists available bundled skills; with a skill name (`splice-mods`, `splice-usage`, `splice-desktop-policy`) prints its `SKILL.md` to stdout. |
+
 ## MCP commands
 
 `splice mcp` is not on the root start menu, but all of these are registered. Bare `mcp` is a usage error; it does not imply `status`. [CommandParser.kt](../../app/src/main/kotlin/splice/app/cli/CommandParser.kt):170–176; [McpServiceCommand.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpServiceCommand.kt):13–68

@@ -431,6 +431,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/ModStage.kt" to mapOf("Files.move(" to 1),
     "app/src/main/kotlin/splice/app/mods/run/ModHostScript.kt" to mapOf("writeAtomic0600(" to 2),
+    // Bundled Splice Claude Code plugin and standalone agent skills laid into default or custom skill directories.
+    "app/src/main/kotlin/splice/app/plugin/SplicePlugin.kt" to mapOf("writeAtomic(" to 1),
     "app/src/main/kotlin/splice/app/mods/run/ModRunFiles.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/run/ModStartLock.kt" to mapOf("FileChannel.open(" to 1),
     "app/src/main/kotlin/splice/app/mods/run/ModLog.kt" to

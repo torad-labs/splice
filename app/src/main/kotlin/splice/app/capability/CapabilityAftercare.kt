@@ -3,6 +3,8 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
+import splice.app.plugin.PluginLayResult
+import splice.app.plugin.SplicePlugin
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
 import splice.app.seatd.SeatdConsent
@@ -30,7 +32,7 @@ internal class CapabilityAftercare(
 
     fun aftercare(output: TerminalOutput): UpgradeAftercare = UpgradeAftercare(
         output,
-        listOf(AftercareStep(::refreshSeatd), AftercareStep { shim() }, hub),
+        listOf(AftercareStep(::refreshSeatd), AftercareStep { shim() }, AftercareStep { plugin() }, hub),
         AftercareGaps { gaps().afterUpgrade().map { it.text } },
     )
 
@@ -50,6 +52,15 @@ internal class CapabilityAftercare(
         GeminiShimLaid.Current -> emptyList()
         is GeminiShimLaid.Written -> listOf("laid the Antigravity shim Claude Desktop runs for agy at ${laid.path}")
         is GeminiShimLaid.Failed -> listOf("could not lay the Antigravity shim (${laid.why})")
+    }
+
+    /** The bundled Splice plugin and standalone skills, refreshed where missing or stale. */
+    private fun plugin(): List<String> = SplicePlugin().layDefaults(env).all().mapNotNull { laid ->
+        when (laid) {
+            is PluginLayResult.Written -> "installed Splice plugin files at ${laid.dir}"
+            is PluginLayResult.Failed -> "could not install Splice plugin files at ${laid.dir} (${laid.why})"
+            is PluginLayResult.Current, is PluginLayResult.SkippedUserOwned -> null
+        }
     }
 
     /** Whether plain `claude` runs splice's launch shim: an older `splice setup` wrapped it. */

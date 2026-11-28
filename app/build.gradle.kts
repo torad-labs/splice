@@ -128,9 +128,29 @@ application {
 }
 
 tasks.named<ProcessResources>("processResources") {
+    val versionValue = project.version.toString()
+    inputs.property("pluginVersion", versionValue)
     from(rootProject.layout.projectDirectory.dir("mods/host")) {
         include("host.ts", "guardian.ts")
         into("splice/mods")
+    }
+    from(rootProject.layout.projectDirectory.dir("plugin")) {
+        exclude(".claude-plugin/plugin.json")
+        into("splice/plugin")
+    }
+    from(rootProject.layout.projectDirectory.file("plugin/.claude-plugin/plugin.json")) {
+        into("splice/plugin/.claude-plugin")
+        filter(
+            mapOf("tokens" to mapOf("SPLICE_VERSION" to versionValue)),
+            org.apache.tools.ant.filters.ReplaceTokens::class.java,
+        )
+    }
+    from(rootProject.layout.projectDirectory.file("mods/contract/index.ts")) {
+        into("splice/plugin/skills/splice-mods/references")
+        rename("index.ts", "contract.ts")
+    }
+    from(layout.projectDirectory.file("src/main/resources/claude-code-desktop-policy/ccd-policy.json")) {
+        into("splice/plugin/skills/splice-desktop-policy/references")
     }
 }
 

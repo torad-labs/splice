@@ -129,6 +129,12 @@ class CommandParserTest {
         assertEquals(Command.Uninstall("--all"), parser.parse(arrayOf("uninstall", "--all")))
         assertEquals(Command.Status, parser.parse(arrayOf("status")))
         assertEquals(Command.AddModel, parser.parse(arrayOf("add-model")))
+        assertEquals(Command.Plugin(listOf("status")), parser.parse(arrayOf("plugin", "status")))
+        assertEquals(
+            Command.Plugin(listOf("show", "splice-mods")),
+            parser.parse(arrayOf("plugin", "show", "splice-mods")),
+        )
+        assertEquals(null, parser.parse(arrayOf("plugin", "--help")))
     }
 
     // Key rotation (Oct 26, 2026): rotation day's first step is typed as `splice sessions relaunch`, and the listing

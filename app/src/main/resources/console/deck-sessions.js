@@ -29,6 +29,7 @@
   const NAMES_KEY = 'splice.sessions.names';
   const ORDER_KEY = 'splice.sessions.team-order';
   const EXPANDED_KEY = 'splice.sessions.expanded';
+  const FOLDED_KEY = 'splice.sessions.folded';
 
   /* ---------- small helpers ---------- */
   const setTxt = (el, v) => { if (el && el._t !== v) { el._t = v; el.textContent = v; } };
@@ -106,6 +107,12 @@
       question: (screen && screen.asked) || row.waiting_for, choices: offered.map(c => c.label), picks: offered.map(c => c.choice),
     };
   }
+  function workSummaryOf(row) {
+    if (!reading || !row.last || row.last.tool || !row.last.text) return null;
+    const first = String(row.last.text).split(/\r?\n/).map(x => x.trim()).find(Boolean);
+    if (!first) return null;
+    return first.length <= 80 ? first : first.slice(0, 79).trimEnd() + '…';
+  }
   function sessionOf(row, lives, waits) {
     const id = row.session_id, turn = lives.get(id) || null, head = heads.find(x => x.key === row.head);
     const { state, stall } = stateOf(row, turn, head);
@@ -115,7 +122,7 @@
     const wt = row.repo && row.repo.worktree ? row.repo.worktree.split('/').filter(Boolean).pop() : null;
     const wait = waits.get(id);
     return Object.assign(was, {
-      id, row, head: row.head, name: names.get(id) || row.name || row.title || id.slice(0, 8),
+      id, row, head: row.head, name: names.get(id) || row.name || row.title || workSummaryOf(row) || id.slice(0, 8),
       project: row.project ? row.project.name || row.project.label || null : null, worktree: wt, place: row.cwd || '',
       command: head ? head.label || head.key : null, route: row.route,
       model: (turn && turn.model) || row.model || row.served_model || null, account: row.account || null,
@@ -321,6 +328,27 @@
   const redir = $('#redir'), redirIn = $('#redirIn'), stRedir = $('#stRedir');
   const ins = Deck.inspector(document.body);
 
+  /* ---------- collapsed / expanded state for project & team columns (persisted across redraws and reloads) ---------- */
+  const foldedCols = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FOLDED_KEY) || '{}');
+      return raw && typeof raw === 'object' ? new Map(Object.entries(raw).filter(([, v]) => typeof v === 'boolean')) : new Map();
+    } catch { return new Map(); }
+  })();
+  function saveFolded() {
+    try { localStorage.setItem(FOLDED_KEY, JSON.stringify(Object.fromEntries(foldedCols))); } catch { /* storage off */ }
+  }
+  function isColFolded(id, quiet) {
+    return foldedCols.has(id) ? foldedCols.get(id) : quiet;
+  }
+  function toggleColFold(col) {
+    const id = col && col.dataset.team; if (id === undefined) return;
+    const next = !isColFolded(id, col.classList.contains('is-quiet'));
+    foldedCols.set(id, next);
+    saveFolded();
+    paintTeam(col);
+  }
+
   /* ---------- collapsed / expanded state for board rows (persisted across ticks and reloads) ---------- */
   const expandedSaved = (() => {
     try {
@@ -516,11 +544,10 @@
   }
   function renderBoard() {
     boardKey = teams.map(t => t.id + ':' + t.name + ':' + t.members.join('.')).join('|') + '#' + looseIds().join('.');
-    const folds = new Map([...board.querySelectorAll('.team[data-lane]')].map(c => [c.dataset.lane, c._open]));
     const lanes = [{ id: 'loose', name: 'Not in a team', kind: 'loose', project: null, members: [] }, ...teams];
     const cols = lanes.map(t => makeCol(t));
     board.replaceChildren(...cols, makeNewCol());
-    cols.forEach((col, i) => { col._open = folds.get(lanes[i].id); col._p.body.replaceChildren(...membersOf(lanes[i].id).map(rowFor)); col._p.key = membersOf(lanes[i].id).join(','); paintTeam(col); });
+    cols.forEach((col, i) => { col._p.body.replaceChildren(...membersOf(lanes[i].id).map(rowFor)); col._p.key = membersOf(lanes[i].id).join(','); paintTeam(col); });
     fitBoard();
   }
   /* the number of columns that fit the width; the rest reflow onto the next row, never sideways */
@@ -558,12 +585,15 @@
     const stripSlot = h('div', 'team-stripslot');
     vit.append(spark.el, stripSlot);
     const doing = h('p', 'team-doing');
-    const fold = h('button', 'team-fold'); fold.type = 'button';
-    fold.addEventListener('click', e => { e.stopPropagation(); col._open = !col._open; paintTeam(col); });
+    const fold = h('button', 'team-fold press'); fold.type = 'button';
+    const foldIco = h('span', 'team-fold-ico'); foldIco.setAttribute('aria-hidden', 'true'); foldIco.innerHTML = ICON.chev;
+    const foldTxt = h('span', 'team-fold-txt');
+    fold.append(foldIco, foldTxt);
+    fold.addEventListener('click', e => { e.stopPropagation(); toggleColFold(col); });
     hd.append(top, counts, vit, doing, fold);
     const body = h('div', 'team-rows');
     col.append(hd, body);
-    col._p = { kick, nm, lamp, counts, spark, stripSlot, doing, fold, body, key: null, n: 0 };
+    col._p = { kick, nm, lamp, counts, spark, stripSlot, doing, fold, foldTxt, body, key: null, n: 0 };
     setTxt(kick, kindLabel(t));
     return col;
   }
@@ -592,12 +622,16 @@
     const worst = worstOf(ms);
     if (col._worst !== worst) { col._worst = worst; p.lamp.replaceChildren(Deck.lamp(worst)); }
     const quiet = !c.needs && !c.stalled && !c.working;
+    const folded = ms.length > 0 && isColFolded(id, quiet);
     col.classList.toggle('is-quiet', quiet);
+    col.classList.toggle('is-folded', folded);
     col.classList.toggle('has-needs', c.needs > 0);
     setTxt(p.kick, kindLabel(t || { kind: 'loose' }));
-    setHidden(p.body, quiet && !col._open);
-    setHidden(p.fold, !quiet);
-    setTxt(p.fold, col._open ? 'Fold' : 'Folded · ' + ms.length + (ms.length === 1 ? ' session' : ' sessions') + ' · show');
+    setHidden(p.body, folded);
+    setHidden(p.fold, ms.length === 0);
+    const expAttr = String(!folded);
+    if (p.fold.getAttribute('aria-expanded') !== expAttr) p.fold.setAttribute('aria-expanded', expAttr);
+    setTxt(p.foldTxt, folded ? 'Folded · ' + Deck.count(ms.length, 'session') + ' · show' : 'Collapse');
     setTxt(p.doing, doingOf(ms, loose));
     p.spark.update(actOf(ids));
     if (p.n % 5 === 0 || !p.stripped) { p.stripped = true; Deck.stripInto(p.stripSlot, segsOf(ids)); }
@@ -717,6 +751,7 @@
     if (p.pdot.title !== pt) p.pdot.title = pt;
     setHidden(p.urg, !(s.state === 'needs' && !exp));
     setTxt(p.nm, s.name);
+    if (p.nm.title !== s.name) p.nm.title = s.name;
     setTxt(p.st, wordOf(s));
     setTxt(p.age, ageOf(s)); if (p.age.title !== p.age.textContent) p.age.title = p.age.textContent;
     setTxt(p.say, sayOf(s));

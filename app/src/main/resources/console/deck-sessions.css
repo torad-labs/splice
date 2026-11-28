@@ -67,8 +67,11 @@
 .team-vitals .strip { height: var(--strip-h); }
 .team-doing { margin: 0; font-size: var(--fs-small); color: var(--ink-quiet); display: -webkit-box; -webkit-line-clamp: var(--say-lines); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .team.has-needs .team-doing { color: var(--ink); }
-.team-fold { justify-self: start; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-faint); font: inherit; font-family: var(--font-data); font-size: var(--fs-small); cursor: pointer; }
+.team-fold { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: start; min-height: var(--btn-h); padding: 0 var(--sp-3); margin-left: calc(var(--sp-3) * -1); border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-faint); font: inherit; font-family: var(--font-data); font-size: var(--fs-small); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
 .team-fold:hover { background: var(--fill); color: var(--ink); }
+.team-fold .ico { width: var(--chev); height: var(--chev); transition: transform var(--dur-fast) var(--ease); }
+.team:not(.is-folded) .team-fold .ico { transform: rotate(var(--srow-chev-open)); }
+.team.is-folded .team-hd { border-bottom-color: transparent; }
 .team-rows { display: grid; align-content: start; gap: var(--sp-2); min-height: var(--team-body-min); border-radius: var(--r-inner); }
 .team-rows:empty::after { content: "Drop a session here"; padding: var(--sp-3); font-size: var(--fs-small); color: var(--ink-faint); }
 .team-rename { width: var(--rename-w); height: var(--btn-h); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-ctl); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-name); font-weight: var(--w-med); outline: none; }
@@ -210,7 +213,7 @@ body.is-dragging { cursor: grabbing; user-select: none; }
   .cv-jump { bottom: var(--jump-bottom-phone); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .srow-detail, .srow-chev .ico, .cv-peer, .cv-jump { transition: none; }
+  .srow-detail, .srow-chev .ico, .team-fold .ico, .cv-peer, .cv-jump { transition: none; }
 }
 
 .cv-dock { display: grid; gap: var(--sp-2); }

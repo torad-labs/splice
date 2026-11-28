@@ -273,3 +273,67 @@ test("session rows default collapsed, toggle expanded in place without navigatin
     await page.close();
   }
 }, 30_000);
+
+test("active project and team columns can collapse and expand in place, persisting across reload, and unnamed sessions display their title summary", async () => {
+  const savedExtra = [
+    row("p-1", "temple-new-voice", {
+      status: "working",
+      cwd: "/work/reef/voice",
+      project: { id: "/work/reef", name: "reef", label: "reef" },
+    }),
+    row("p-2", "", {
+      name: null,
+      title: "Refactor audio capture pipeline",
+      status: "idle",
+      cwd: "/work/reef/audio",
+      project: { id: "/work/reef", name: "reef", label: "reef" },
+    }),
+  ];
+  const prevEnded = ended;
+  const origHandler = s.url;
+  void origHandler;
+  const localStub = stub({
+    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
+    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
+    "/api/sessions": () => ({ reading: true, sessions: savedExtra }),
+    "/api/teams": () => ({ teams: [] }),
+    "/api/sessions/history": { sessions: [] },
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  try {
+    void prevEnded;
+    await page.goto(`${localStub.url}/sessions.html`);
+    const reef = column(page, "reef");
+    await expect(reef).toBeVisible({ timeout: 10_000 });
+
+    // Named session keeps its given name; unnamed session displays its transcript title/summary
+    await expect(reef.locator(".srow .srow-nm")).toHaveText(["temple-new-voice", "Refactor audio capture pipeline"]);
+
+    // Active project column shows Collapse button and folds its session rows on click
+    const foldBtn = reef.locator(".team-fold");
+    await expect(foldBtn).toBeVisible();
+    await expect(foldBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(foldBtn).toHaveText("Collapse");
+    await foldBtn.click();
+
+    await expect(reef).toHaveClass(/is-folded/);
+    await expect(foldBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(foldBtn).toHaveText("Folded · 2 sessions · show");
+    await expect(reef.locator(".team-rows")).toBeHidden();
+
+    // Collapsed project preference persists across reload
+    await page.reload();
+    await expect(column(page, "reef")).toHaveClass(/is-folded/, { timeout: 10_000 });
+    await expect(column(page, "reef").locator(".team-rows")).toBeHidden();
+
+    // Clicking again expands the project back open
+    await column(page, "reef").locator(".team-fold").click();
+    await expect(column(page, "reef")).not.toHaveClass(/is-folded/);
+    await expect(column(page, "reef").locator(".team-rows")).toBeVisible();
+  } finally {
+    await context.close();
+    localStub.stop();
+  }
+}, 30_000);

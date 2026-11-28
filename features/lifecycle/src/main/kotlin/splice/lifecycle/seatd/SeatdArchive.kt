@@ -28,14 +28,19 @@ internal class SeatdArchive {
     }
 
     private fun unpack(input: InputStream, staging: Path): Boolean {
-        val missing = mutableSetOf(SEATD_PIPE_BINARY, "LICENSE", "THIRD_PARTY_NOTICES.md")
+        val targets = linkedMapOf(
+            SEATD_PIPE_BINARY to staging.resolve(SEATD_PIPE_BINARY),
+            "LICENSE" to staging.resolve("LICENSE"),
+            "THIRD_PARTY_NOTICES.md" to staging.resolve("THIRD_PARTY_NOTICES.md"),
+        )
         var header = input.readNBytes(DEFAULT_RCDSIZE)
         while (!zeroRecord(header)) {
             val entry = regularFile(header) ?: return false
-            if (!missing.remove(entry.name) || !copy(input, staging.resolve(entry.name), entry.size)) return false
+            val target = targets.remove(entry.name)
+            if (target == null || !copy(input, target, entry.size)) return false
             header = input.readNBytes(DEFAULT_RCDSIZE)
         }
-        return missing.isEmpty() && zeroRecord(input.readNBytes(DEFAULT_RCDSIZE)) && onlyZerosRemain(input)
+        return targets.isEmpty() && zeroRecord(input.readNBytes(DEFAULT_RCDSIZE)) && onlyZerosRemain(input)
     }
 
     private fun regularFile(header: ByteArray): TarArchiveEntry? {

@@ -19,7 +19,7 @@
 // The jar is BUILT here, through the slot, exactly as verify-OSS-D.sh did: this verb runs in the
 // gate's post-slot phase, where the slot is free, and a rehearsal that assumes someone else's
 // artifact is rehearsing someone else's release.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ALL_PLATFORMS, SUMS, enumerationProblem, readManifest } from "../lib/dist.ts";
@@ -154,13 +154,37 @@ async function stageAndAccept(repoRoot: string, version: string, workflow: Workf
   }
 
   leg("rehearse companion installation from the exact release");
-  const installed = gradle(repoRoot, [
-    "-q", "--no-parallel", ":features-lifecycle:test",
-    "--tests", "splice.lifecycle.seatd.SeatdInstallerTest",
-  ], { SPLICE_SEATD_REHEARSAL_DIST: distDir });
+  const testResultsDir = join(repoRoot, "features", "lifecycle", "build", "test-results", "test");
+  const priorReports = snapshotXmlReports(testResultsDir);
+  let installed: Ran;
+  try {
+    installed = gradle(repoRoot, [
+      "-q", "--no-parallel", ":features-lifecycle:test",
+      "--tests", "splice.lifecycle.seatd.SeatdInstallerTest",
+    ], { SPLICE_SEATD_REHEARSAL_DIST: distDir });
+  } finally {
+    restoreXmlReports(testResultsDir, priorReports);
+  }
   if (!installed.ok) return fail(`release verify: companion installation tests failed\n${installed.output}`);
 
   return verifyStaged(repoRoot, version, workflow, distDir, pin.repository);
+}
+
+function snapshotXmlReports(dir: string): Map<string, Buffer> {
+  const reports = new Map<string, Buffer>();
+  if (!existsSync(dir)) return reports;
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith(".xml")) reports.set(name, readFileSync(join(dir, name)));
+  }
+  return reports;
+}
+
+function restoreXmlReports(dir: string, prior: ReadonlyMap<string, Buffer>): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith(".xml") && !prior.has(name)) rmSync(join(dir, name), { force: true });
+  }
+  for (const [name, content] of prior) writeFileSync(join(dir, name), content);
 }
 
 function verifyStaged(repoRoot: string, version: string, workflow: Workflow, distDir: string, repository: string): number {

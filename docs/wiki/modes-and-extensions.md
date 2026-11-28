@@ -56,6 +56,8 @@ The manifest's keys, the handler contract (`splice.modes.api.Mode`, `ModeAnswer.
 
 Add a `[[mods.jar]]` entry in `splice.toml` with a unique archive name, exactly one of `path` or `url`, and the trusted SHA-256 of the exact JAR. Replace the example hash with the publisher's trusted 64-digit hex digest. Relative paths start in `[mods].dir`, which defaults to `mods/` beside the configuration.
 
+For agent-assisted authoring of both external JAR modes and TypeScript Mods v2 without a Splice source checkout, Splice bundles the `splice-mods` skill inside its Claude Code plugin (`splice@skills-dir`) in `splice.jar` (`splice plugin show splice-mods` prints it offline; `splice install --all` and `splice plugin install` install the plugin into `~/.claude/skills/splice` and standalone skills into `~/.agents/skills/`, and `splice upgrade` refreshes them automatically).
+
 ```toml
 [[mods.jar]]
 name = "inventory-release"

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "splice",
+  "version": "@SPLICE_VERSION@",
+  "description": "Splice gateway skills for using Splice, authoring Splice mods and modes, and configuring Claude Desktop policy.",
+  "author": {
+    "name": "Splice",
+    "url": "https://github.com/torad-labs/splice"
+  },
+  "repository": "https://github.com/torad-labs/splice",
+  "keywords": ["splice", "claude-code", "claude-desktop", "mods", "modes", "mcp"]
+}

@@ -81,6 +81,8 @@ Your Code tab still reads Claude Code's MCP configuration, permission rules and 
 | Desktop's own configuration | `on` writes splice's configuration whole. Later publishes fill unset policy and add missing marketplaces, including in a configuration you made that points at the door. Values you set there, including false, stay put unless you explicitly override them in splice's console. |
 | Gateway connection and model list | Splice owns the door address, credential helper, standing 3P policy and generated `inferenceModels`; they're not console-editable policy overrides. |
 
+For agent-assisted Desktop policy inspection and configuration, Splice also bundles the `splice-desktop-policy` skill (with the full key catalog and `ccd-policy.json`) inside its Claude Code plugin: run `splice plugin show splice-desktop-policy` to print it offline or `splice plugin install` to install `splice@skills-dir`.
+
 The Code tab's Claude Code transcripts live with the terminal's and those sessions see one another as peers. Desktop's own list shows sessions it started. **Settings → Import & export** can copy terminal Claude Code sessions into that list; it doesn't create a live mirror. The shipped policy enables the import offer (`claudeAiImport.bannerBehavior: "show"`, with up to 10 dismissals).
 
 On setup and when the 3P configuration is published, splice fills missing non-auth setup in the gateway profile's `Claude-3p` data. This sync is separate from [terminal launch profiles](door-and-launchers.md#filtered-launch-profiles). It doesn't copy account sessions, cookies or the keyring.

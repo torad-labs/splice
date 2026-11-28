@@ -166,4 +166,4 @@ internal object InstallWiring {
 }
 
 // The target `splice install` and `uninstall` take for the whole of splice, not one head's command.
-private const val ALL_OF_SPLICE = "--all"
+internal const val ALL_OF_SPLICE = "--all"

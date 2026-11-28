@@ -57,6 +57,11 @@ public sealed class Command {
         override suspend fun run(): Int = splice.app.cli.mod.ModCommand().run(args)
     }
 
+    /** Offline management of the bundled Splice Claude Code plugin and standalone agent skills. */
+    public data class Plugin(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.plugin.PluginCommand().run(args)
+    }
+
     public data class Mcp(val args: List<String>) : Command() {
         override suspend fun run(): Int = splice.app.cli.mcp.McpServiceCommand().run(args)
     }
@@ -126,7 +131,10 @@ public sealed class Command {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
             val result = InstallWiring.command().install(target, env)
-            if (result == InstallResult.Linked) InstallWiring.layUnits(target, env)
+            if (result == InstallResult.Linked) {
+                InstallWiring.layUnits(target, env)
+                splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(target, env)
+            }
             return when (result) {
                 InstallResult.Linked -> 0
                 InstallResult.Declined -> 1
@@ -140,6 +148,7 @@ public sealed class Command {
             val removed = InstallWiring.command().uninstall(target, env)
             if (removed) InstallWiring.retireUnits(target, env)
             if (removed) InstallWiring.retireLogin(target, env)
+            if (removed) splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(target, env)
             if (removed) InstallWiring.retireDesktop(target, env)
             return outcomeExitCode(removed)
         }

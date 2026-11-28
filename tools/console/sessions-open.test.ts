@@ -70,7 +70,9 @@ const LOG = {
     { index: 1, role: "user", text: "Read the tide table and fix the parser.", ts: Date.now() - 8 * MIN },
     { index: 2, role: "assistant", tool: "Bash", tool_use_id: "toolu_1", text: JSON.stringify({ description: "Run the parser tests", command: "bun test parser" }), ts: Date.now() - 7 * MIN },
     { index: 3, role: "tool", tool: "Bash", tool_use_id: "toolu_1", text: "4 pass", ts: Date.now() - 7 * MIN },
-    { index: 4, role: "assistant", text: "The parser reads the new column now.", ts: Date.now() - 6 * MIN },
+    { index: 4, role: "assistant", tool: "Read", tool_use_id: "toolu_2", text: JSON.stringify({ file_path: "/work/harbor/tide.ts" }), ts: Date.now() - 7 * MIN },
+    { index: 5, role: "tool", tool: "Read", tool_use_id: "toolu_2", text: "export function parseTide() {}", ts: Date.now() - 7 * MIN },
+    { index: 6, role: "assistant", text: "The parser reads the new column now.", ts: Date.now() - 6 * MIN },
   ],
   earlier: null,
 };
@@ -113,20 +115,73 @@ async function at(hash: string, width = 1440): Promise<Page> {
 }
 const posts = (path: string) => s.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
 
-test("the conversation is the reader's: a compaction's summary opens in place, and a tool call is one line that opens to its result", async () => {
+test("the conversation has no top live band, opens compaction summaries in place, and groups tool calls into a horizontal chip strip with a swappable shared detail drawer", async () => {
   const page = await at("#s-talk");
   try {
     const thread = page.locator("#thread .rv");
     await expect(thread).toContainText("The parser reads the new column now.", { timeout: 10_000 });
+    await expect(page.locator("#band")).toHaveCount(0);
     await expect(thread).not.toContainText("zebra tail detail", { useInnerText: true });
     await thread.locator("summary", { hasText: "Conversation compacted" }).click();
     await expect(thread).toContainText("zebra tail detail", { useInnerText: true });
-    const call = thread.locator("details.rv-tool");
-    await expect(call).toHaveCount(1);
-    await expect(call.locator("summary")).toContainText("Bash");
+
+    const strip = thread.locator(".rv-tool-strip");
+    await expect(strip).toHaveCount(1);
+    const chips = strip.locator("button.rv-chip");
+    await expect(chips).toHaveCount(2);
+    await expect(chips.nth(0)).toContainText("bun test parser");
+    await expect(chips.nth(1)).toContainText("Read");
+    await expect(chips.nth(1)).toContainText("tide.ts");
     await expect(thread).not.toContainText("4 pass", { useInnerText: true });
-    await call.locator("summary").first().click();
-    await expect(thread).toContainText("4 pass", { useInnerText: true });
+    await expect(thread).not.toContainText("parseTide", { useInnerText: true });
+
+    // Clicking first chip opens the shared detail drawer
+    await chips.nth(0).click();
+    const drawer = strip.locator(".rv-tool-drawer");
+    await expect(drawer).toBeVisible();
+    await expect(chips.nth(0)).toHaveAttribute("aria-expanded", "true");
+    await expect(drawer).toContainText("4 pass");
+
+    // Clicking second chip swaps the drawer content in place
+    await chips.nth(1).click();
+    await expect(chips.nth(0)).toHaveAttribute("aria-expanded", "false");
+    await expect(chips.nth(1)).toHaveAttribute("aria-expanded", "true");
+    await expect(drawer).toContainText("parseTide");
+    await expect(drawer).not.toContainText("4 pass");
+
+    // Clicking active chip closes the drawer
+    await chips.nth(1).click();
+    await expect(drawer).toBeHidden();
+    await expect(chips.nth(1)).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a working open session displays an animated working line with spinner, verb, and elapsed seconds", async () => {
+  const page = await at("#s-live");
+  try {
+    const work = page.locator("#cvWorking");
+    await expect(work).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("#cvWorkVerb")).toHaveText(/Working|Streaming|Thinking/);
+    await expect(page.locator("#cvWorkSecs")).toHaveText(/^\d+(?:s|m \d{2}s)$/);
+    const firstFrame = await page.locator("#cvWorkSpin").textContent();
+    await expect.poll(() => page.locator("#cvWorkSpin").textContent(), { timeout: 3_000 }).not.toBe(firstFrame);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("scrolling up during streaming reveals the New messages below pill and clicking it returns to the bottom", async () => {
+  const page = await at("#s-grow");
+  try {
+    await expect(page.locator("#thread .rv-turn")).toContainText("Paragraph 12 of the long report", { timeout: 10_000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const jump = page.locator("#cvJump");
+    await expect(jump).toBeVisible({ timeout: 10_000 });
+    await expect(jump).toContainText("New messages below");
+    await jump.click();
+    await expect(jump).toBeHidden({ timeout: 5_000 });
   } finally {
     await page.close();
   }

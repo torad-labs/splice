@@ -22,20 +22,14 @@
       </div>
       <div class="head-r">
         <div class="qwrap" id="qwrap"><input type="search" id="q" placeholder="Search names, projects, what they are on" aria-label="Search sessions"></div>
+        <button class="btn quiet press" id="expandAll" type="button" aria-pressed="false">Expand all</button>
         <button class="btn quiet press" id="back" type="button" hidden>Back to teams</button>
         <div class="status"><span class="lamp live status-lamp"></span><span>Live</span><span class="faint">·</span><span id="clock"></span></div>
       </div>
     </header>
     <div class="board" id="board"></div>
     <div class="conv" id="conv" hidden>
-      <div class="bd" id="band" aria-label="Live lanes, last 30 minutes">
-        <div class="bd-head">
-          <span class="eyebrow" id="bdTitle">Live · last 30 min</span>
-          <span class="faint small mono" id="bdCount"></span>
-        </div>
-        <div class="bd-axis" id="bdAxis"></div>
-        <div class="bd-lanes" id="bdLanes"></div>
-      </div>
+      <div class="cv-peers" id="peers" role="navigation" aria-label="Teammates" hidden></div>
       <div class="cv-steer" id="steer">
         <button class="btn quiet press" id="stMsg" type="button">Message</button>
         <button class="btn quiet press" id="stRedir" type="button" aria-expanded="false">Redirect</button>
@@ -50,7 +44,16 @@
       <div class="cv-thread" id="thread">
         <div class="cv-note" id="cvNote"></div>
         <div class="cv-reader reader" id="cvReader"></div>
+        <div class="cv-working" id="cvWorking" role="status" aria-live="polite" hidden>
+          <span class="cv-working-spin mono" id="cvWorkSpin" aria-hidden="true"></span>
+          <span class="cv-working-verb" id="cvWorkVerb"></span>
+          <span class="cv-working-secs mono" id="cvWorkSecs"></span>
+        </div>
       </div>
+      <button class="cv-jump press" id="cvJump" type="button" hidden>
+        <span class="cv-jump-dot" aria-hidden="true"></span>
+        <span>New messages below</span>
+      </button>
       <div class="cv-end">
         <div class="cv-dock" id="dock"></div>
       </div>

@@ -222,3 +222,54 @@ test("on a phone the need float keeps its words, clear of the switch beside it",
     await page.close();
   }
 }, 30_000);
+
+test("session rows default collapsed, toggle expanded in place without navigating, support Expand all / Collapse all, and persist across redraw ticks", async () => {
+  const page = await open();
+  try {
+    const lead = page.locator(".srow", { hasText: "chart-lead" });
+    const mate = page.locator(".srow", { hasText: "chart-mate" });
+    const toggleLead = lead.locator('[data-act="toggle"]');
+    const expandAll = page.locator("#expandAll");
+
+    // Collapsed bird's-eye default
+    await expect(lead).not.toHaveClass(/is-expanded/);
+    await expect(toggleLead).toHaveAttribute("aria-expanded", "false");
+    await expect(expandAll).toHaveText("Expand all");
+
+    // Clicking the chevron expands in place without opening the conversation
+    await toggleLead.click();
+    await expect(lead).toHaveClass(/is-expanded/);
+    await expect(toggleLead).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#conv")).toBeHidden();
+    await expect(lead.locator(".srow-say")).toContainText("chart-lead finished a step.");
+    await expect(lead.locator(".srow-acts")).toContainText("Open chat");
+    await expect(lead.locator('[data-act="stop"]')).toBeVisible();
+
+    // Expanded state survives a 5-second live redraw tick
+    const beforeReads = reads;
+    await expect.poll(() => reads, { timeout: 10_000 }).toBeGreaterThan(beforeReads);
+    await expect(lead).toHaveClass(/is-expanded/);
+    await expect(toggleLead).toHaveAttribute("aria-expanded", "true");
+    await expect(mate).not.toHaveClass(/is-expanded/);
+
+    // Expand all opens every row, Collapse all closes them all
+    await expandAll.click();
+    await expect(expandAll).toHaveText("Collapse all");
+    await expect(lead).toHaveClass(/is-expanded/);
+    await expect(mate).toHaveClass(/is-expanded/);
+
+    await expandAll.click();
+    await expect(expandAll).toHaveText("Expand all");
+    await expect(lead).not.toHaveClass(/is-expanded/);
+    await expect(mate).not.toHaveClass(/is-expanded/);
+
+    // Quick action Open chat opens the conversation screen
+    await toggleLead.click();
+    await lead.locator('[data-act="open"]').click();
+    await expect(page.locator("#conv")).toBeVisible();
+    await expect(page.locator("#title")).toHaveText("chart-lead");
+    await expect(expandAll).toBeHidden();
+  } finally {
+    await page.close();
+  }
+}, 30_000);

@@ -98,7 +98,8 @@ public class SpeedHookRoute(
                 set(key, session, Speed.STANDARD)
                 if (now == Speed.STANDARD) "This session runs at standard speed." else BACK_TO_STANDARD
             }
-            model == null -> "${LaunchModelSelection.UNAVAILABLE}; this session's speed is unchanged (${now.title})."
+            model == null ->
+                "${LaunchModelSelection.PINNED_MODEL_UNAVAILABLE}; this session's speed is unchanged (${now.title})."
             else -> sped(key, session, model, command, now)
         }
     }

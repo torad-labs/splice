@@ -22,7 +22,7 @@ public class HeadlessLaunch(private val service: LaunchService) {
         service.loginGuard?.refusal(wrapped?.configDir ?: spec.trees.own)?.let { return LaunchOutcome.Refused(it) }
         val launched = spec.currentFor(target.catalog)
         return if (launched == null) {
-            LaunchOutcome.Refused(LaunchModelSelection.UNAVAILABLE)
+            LaunchOutcome.Refused(LaunchModelSelection.PINNED_MODEL_UNAVAILABLE)
         } else {
             service.launchOutcome(
                 launched.copy(effort = null),

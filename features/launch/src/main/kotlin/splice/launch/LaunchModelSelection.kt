@@ -4,7 +4,7 @@ import splice.core.model.ModelCatalog
 
 /** One default for a launch and the surfaces that act before a session has named a model. */
 public object LaunchModelSelection {
-    public const val UNAVAILABLE: String = "no live published model is available for pinned_model"
+    public const val PINNED_MODEL_UNAVAILABLE: String = "no live published model is available for pinned_model"
 
     /** Read from one current, filtered [catalog]; null means a required published pin is unavailable.
      *  A literal or client-owned default keeps its boot spelling, including an intentionally empty one. */

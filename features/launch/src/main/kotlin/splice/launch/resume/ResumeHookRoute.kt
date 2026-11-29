@@ -194,7 +194,8 @@ public class ResumeHookRoute(
     }
 
     private fun rewrite(managed: LaunchHead, transcript: Path, boot: LaunchSpec, sessionId: String): String? {
-        val spec = boot.currentFor(managed.catalog)?.heldByClient() ?: return LaunchModelSelection.UNAVAILABLE
+        val spec = boot.currentFor(managed.catalog)?.heldByClient()
+            ?: return LaunchModelSelection.PINNED_MODEL_UNAVAILABLE
         val pinnedModel = spec.models.pinnedModel
         val rewritten = Cancellables.runCatchingCancellable {
             val offered = spec.models.availableModelIds.takeUnless { spec.gateway.clientModels }

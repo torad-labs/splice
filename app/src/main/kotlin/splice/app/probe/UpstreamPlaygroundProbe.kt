@@ -110,7 +110,7 @@ internal class UpstreamPlaygroundProbe(
             )
         val provider = target.provider
         val selected = model ?: LaunchModelSelection.pinned(provider.pinnedModel, provider.catalog.live())
-            ?: return PlaygroundFailure(LaunchModelSelection.UNAVAILABLE)
+            ?: return PlaygroundFailure(LaunchModelSelection.PINNED_MODEL_UNAVAILABLE)
         return withCredentials(head, target, prompt, selected)
     }
 

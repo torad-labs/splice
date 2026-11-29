@@ -7,9 +7,11 @@ package splice.app.control.mount
 
 import io.ktor.server.routing.Route
 import splice.app.control.ConsolePorts
+import splice.app.control.gateway.GatewayMount
 import splice.app.control.server.ServerMount
 import splice.app.modes.ModesMount
 import splice.app.mods.ModsMount
+import splice.core.config.ConfigService
 
 internal fun interface ControlMount {
     fun register(route: Route)
@@ -23,17 +25,19 @@ internal fun interface ControlMount {
  *  [rows] register among splice's own routes, in this order. [last] registers after every other route, the MCP host's
  *  included: each mode's own routes are checked against the routes already there, and a path taken refuses the
  *  daemon. */
-internal class StandaloneMounts(ports: ConsolePorts, guard: ControlGuard) {
+internal class StandaloneMounts(ports: ConsolePorts, guard: ControlGuard, config: ConfigService) {
     private val consolePilot = ConsolePilotMount(guard)
     private val modes = ModesMount(ports, guard)
     private val mods = ModsMount(ports, guard)
     private val serverMode = ServerMount(ports, guard)
+    private val gateway = GatewayMount(ports, guard, config)
 
     val rows: List<ControlMount> = listOf(
         ControlMount(consolePilot::register),
         ControlMount(modes::register),
         ControlMount(mods::register),
         ControlMount(serverMode::register),
+        ControlMount(gateway::register),
     )
     val last: ControlMount = ControlMount(modes::registerRoutes)
 }

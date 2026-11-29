@@ -34,4 +34,7 @@ internal data class CatalogModel(
 
 /** The whole catalog: one entry per (provider, id), in the order [CatalogBuild] was given the signed-in providers. */
 @Serializable
-internal data class ProviderCatalog(val models: List<CatalogModel> = emptyList())
+internal data class ProviderCatalog(
+    val models: List<CatalogModel> = emptyList(),
+    @Transient val modelPolicy: GatewayModelPolicy = GatewayModelPolicy(),
+)

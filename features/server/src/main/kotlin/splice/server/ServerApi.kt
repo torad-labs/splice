@@ -60,7 +60,7 @@ public class KeyApi(
     }
 
     /** Imports an existing key hash without ever receiving the key, optionally recording its team and device label. */
-    internal suspend fun importKey(body: JsonObject?, actor: String): ServerAnswer {
+    public suspend fun importKey(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
         val asked = KeyImportReader.read(body) ?: return refused(
             "send a person, a key prefix (4-64 ASCII letters, digits, _ or -) and its SHA-256 hex hash; " +
                 "expires_at and revoked_at may be UTC times, and team, device and name may be single-line labels",

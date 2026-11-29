@@ -12,6 +12,8 @@
 // `() -> Boolean`. Naming the question is the only thing that keeps them apart.
 package splice.app.control
 
+import splice.core.server.UpstreamStateReading
+import splice.core.topology.Topology
 import splice.server.ServerMode
 
 /**
@@ -87,12 +89,42 @@ public fun interface MgmtRoute {
     public suspend operator fun invoke()
 }
 
+/** Outcome of a live in-process start or stop of team server mode from the control plane. */
+internal data class ServerLifecycleOutcome(
+    val started: Boolean,
+    val running: Boolean,
+    val restartRequired: Boolean,
+    val reason: String? = null,
+)
+
 /** Nov 15, 2026: how the `/api/server` routes reach the daemon's server mode: asked at each request, since the daemon opens it after the control
- *  server is built, and a daemon whose splice.toml has no `[server]` never has one. */
+ *  server is built, and a daemon whose splice.toml has no `[server]` never has one until configured and started. */
 internal interface ServerModeSource {
     /** The running server mode, or null when this daemon has none. */
     fun mode(): ServerMode?
 
     /** Why [mode] is null, in words an operator can act on. */
     fun absent(): String
+
+    /** Live external `[server.state]` reading when server mode is running and configured, else null. */
+    fun availability(): UpstreamStateReading? = null
+
+    /** The topology this server mode currently holds (booted or last started), or null in bare test fixtures. */
+    fun configuredTopology(): Topology? = null
+
+    /** Starts or restarts server mode live in-process against [topology]. */
+    suspend fun startLive(topology: Topology): ServerLifecycleOutcome = ServerLifecycleOutcome(
+        started = false,
+        running = mode() != null,
+        restartRequired = true,
+        reason = "restart splice to start team server mode",
+    )
+
+    /** Stops the running server mode live in-process without shutting down the daemon. */
+    suspend fun stopLive(): ServerLifecycleOutcome = ServerLifecycleOutcome(
+        started = false,
+        running = mode() != null,
+        restartRequired = false,
+        reason = "this daemon does not support stopping server mode live",
+    )
 }

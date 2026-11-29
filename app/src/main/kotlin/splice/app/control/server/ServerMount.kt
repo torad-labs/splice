@@ -10,10 +10,12 @@ import splice.app.control.mount.ControlGuard
 
 internal class ServerMount(ports: ConsolePorts, guard: ControlGuard) {
     private val replies = ServerModeReplies(ports)
+    private val lifecycle = ServerLifecycleRoutes(ports, guard)
     private val mode = ServerModeRoutes(replies, guard)
     private val ledger = ServerLedgerRoutes(replies, guard)
 
     fun register(route: Route) {
+        lifecycle.register(route)
         mode.register(route)
         ledger.register(route)
     }

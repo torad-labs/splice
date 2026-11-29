@@ -38,6 +38,10 @@ private const val NO_ANSWER = "no answer"
 /** `doctor --json` shipped in 0.4.0. */
 private const val JSON_DOCTOR_MINOR = 4
 
+private const val MISSING_ATTESTATION_GAP = "no attestation published for this Cloudflare-only release"
+private val MISSING_ATTESTATION_RE =
+    Regex("no attestations? found|no matching attestations?|404 not found", RegexOption.IGNORE_CASE)
+
 internal object ReleaseUrls {
     /** The installer's override wins; otherwise an exact tag or the newest stable release. */
     fun base(to: String?, override: String? = null): String =
@@ -61,6 +65,8 @@ internal class UpgradeRelease(
     private val platform: PlatformJarName = PlatformJarName(),
     /** A person at a terminal, who can answer the release's fix session (CandidateConfigFix, below). */
     terminal: Boolean = false,
+    /** When true, missing GitHub attestations on Cloudflare-only releases are refused instead of warning. */
+    private val requireAttestation: Boolean = false,
 ) {
     private val fix = CandidateConfigFix(output, process, java, terminal)
 
@@ -77,10 +83,13 @@ internal class UpgradeRelease(
         return fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
             val fetching = Fetching(base, staging, String(sums), remote, gap, attest)
-            stageAssets(fetching).then {
+            stageAssets(fetching).then { missingAttestation ->
                 listOf(SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(staging::resolve).filter { Files.exists(it) }
                     .forEach { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString(SHIM_MODE)) }
-                validate(staging.resolve(JAR_ASSET), repair).then { version -> Upgraded.Ok(Staged(version, gap)) }
+                val effectiveGap = gap ?: if (missingAttestation) MISSING_ATTESTATION_GAP else null
+                validate(staging.resolve(JAR_ASSET), repair).then { version ->
+                    Upgraded.Ok(Staged(version, effectiveGap))
+                }
             }
         }
     }
@@ -125,7 +134,7 @@ internal class UpgradeRelease(
      *  THE JAR IS THIS PLATFORM'S OWN WHEN THE RELEASE LISTS ONE (Nov 12, 2026): about 210 MB where splice.jar, which
      *  holds the code-mode isolate of all four platforms, is about 476 MB. A release before that, and a platform no
      *  jar is cut for, take splice.jar as every upgrade did. */
-    private fun stageAssets(fetching: Fetching): Upgraded<Unit> {
+    private fun stageAssets(fetching: Fetching): Upgraded<Boolean> {
         val hub = listOf(HUB_HOLDER, HUB_FRONT)
         val os = System.getProperty("os.name").orEmpty()
         val arch = System.getProperty("os.arch").orEmpty()
@@ -137,30 +146,40 @@ internal class UpgradeRelease(
         }
         val jar = Published(platform.jar()?.takeIf(fetching::lists) ?: JAR_ASSET, lands = JAR_ASSET)
         val rest = listOf(SHIM_ASSET) + hub.takeIf { onPlatform && listed }.orEmpty()
-        for (asset in listOf(jar) + rest.map { Published(it) }) {
-            val refused = stageAsset(fetching, asset)
-            if (refused is Upgraded.Refused) return refused
-        }
-        return Upgraded.Ok(Unit)
+        return stageAll(fetching, listOf(jar) + rest.map { Published(it) })
     }
 
-    private fun stageAsset(fetching: Fetching, published: Published): Upgraded<Unit> =
+    private fun stageAll(fetching: Fetching, assets: List<Published>): Upgraded<Boolean> {
+        var missingAttestation = false
+        for (asset in assets) {
+            when (val outcome = stageAsset(fetching, asset)) {
+                is Upgraded.Refused -> return outcome
+                is Upgraded.Ok -> if (outcome.value) missingAttestation = true
+            }
+        }
+        return Upgraded.Ok(missingAttestation)
+    }
+
+    private fun stageAsset(fetching: Fetching, published: Published): Upgraded<Boolean> =
         downloaded(fetching, published).then { file ->
             val asset = published.name
             val attested = if (fetching.attests) {
                 attest(file, asset)
             } else {
-                Upgraded.Ok(Unit)
+                Upgraded.Ok(false)
             }
-            attested.then {
+            attested.then { missingAttestation ->
                 val how = when {
                     !fetching.remote -> "sha256 ok (local release base, no attestation)"
                     !fetching.attest -> "sha256 ok (auto-update checks the release sums only)"
+                    missingAttestation ->
+                        "sha256 ok, no GitHub attestation published (Cloudflare-only release)"
                     fetching.gap == null -> "sha256 ok, attestation ok"
                     else -> "sha256 ok, provenance not checked (gh ${fetching.gap})"
                 }
-                output.line("  $GREEN✓$RESET ${asset.padEnd(UPGRADE_PAD)} $how")
-                Upgraded.Ok(Unit)
+                val mark = if (missingAttestation) "$YELLOW!$RESET" else "$GREEN✓$RESET"
+                output.line("  $mark ${asset.padEnd(UPGRADE_PAD)} $how")
+                Upgraded.Ok(missingAttestation)
             }
         }
 
@@ -204,12 +223,16 @@ internal class UpgradeRelease(
         }
     }
 
-    private fun attest(file: Path, asset: String): Upgraded<Unit> {
+    /** Verifies build provenance; returns true when no attestation exists on a Cloudflare-only release and
+     *  [requireAttestation] is false, false when attestation succeeded, or [Upgraded.Refused] on any verification error. */
+    private fun attest(file: Path, asset: String): Upgraded<Boolean> {
         val command = listOf("gh", "attestation", "verify", file.toString(), "--repo", GITHUB_REPO)
-        return if (process(command, false).code == 0) {
-            Upgraded.Ok(Unit)
-        } else {
-            Upgraded.Refused("attestation verification FAILED for $asset")
+        val result = process(command, false)
+        val missing = !requireAttestation && MISSING_ATTESTATION_RE.containsMatchIn(result.stdout)
+        return when {
+            result.code == 0 -> Upgraded.Ok(false)
+            missing -> Upgraded.Ok(true)
+            else -> Upgraded.Refused("attestation verification FAILED for $asset")
         }
     }
 

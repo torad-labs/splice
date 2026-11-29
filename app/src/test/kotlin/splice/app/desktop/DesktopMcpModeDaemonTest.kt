@@ -424,9 +424,10 @@ class DesktopMcpModeDaemonTest {
     }
 
     private suspend fun post(mgmt: String, path: String) {
+        val body = if (path == "/api/desktop/on") """{"allow_without_seatd":true}""" else "{}"
         val response = client.post("http://127.0.0.1:$controlPort$path") {
             header("Authorization", "Bearer $mgmt")
-            setBody("{}")
+            setBody(body)
         }
         assertEquals(200, response.status.value, response.bodyAsText())
     }

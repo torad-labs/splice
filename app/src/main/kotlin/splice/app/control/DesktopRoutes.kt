@@ -120,8 +120,10 @@ internal class DesktopRoutes(
     }
 
     private suspend fun on(call: ApplicationCall) {
-        val model = JsonScalars.str(jsonBody.parse(call), "model")?.ifEmpty { null }
-        act(call) { it.switch.on(model) }
+        val body = jsonBody.parse(call)
+        val model = JsonScalars.str(body, "model")?.ifEmpty { null }
+        val allowWithoutSeatd = JsonScalars.str(body, "allow_without_seatd") == "true"
+        act(call) { it.switch.on(model, allowWithoutSeatd) }
     }
 
     private suspend fun publish(call: ApplicationCall) {
@@ -134,14 +136,27 @@ internal class DesktopRoutes(
     private suspend fun act(call: ApplicationCall, of: DoorState = DESKTOP, doing: DesktopDoing) {
         val desktop = opened(call) ?: return
         when (val done = doing(desktop)) {
-            is DesktopAct.Refused ->
-                JsonReply(HttpStatusCode.fromValue(done.status), ControlBodies.errorJson(done.why)).send(call)
+            is DesktopAct.Refused -> {
+                val payload = refusalPayload(done)
+                JsonReply(HttpStatusCode.fromValue(done.status), payload).send(call)
+            }
             is DesktopAct.Done -> {
                 val said = mapOf("said" to JsonPrimitive(done.said), "default_from" to JsonPrimitive(done.default))
                 JsonReply(HttpStatusCode.OK, JsonObject(of(desktop) + said).toString()).send(call)
             }
         }
     }
+
+    private fun refusalPayload(refused: DesktopAct.Refused): String =
+        if (refused.code != null || refused.remediation != null) {
+            buildJsonObject {
+                put("error", refused.why)
+                refused.code?.let { put("code", it) }
+                refused.remediation?.let { put("remediation", it) }
+            }.toString()
+        } else {
+            ControlBodies.errorJson(refused.why)
+        }
 
     /** The door a caller knocks at, or null with a 401 answered where this control plane has none. No key opens a door
      *  that is not there, so the caller is refused as one without the desktop key is at an open door: a route that

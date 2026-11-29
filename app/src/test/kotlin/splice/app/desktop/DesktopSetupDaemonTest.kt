@@ -99,6 +99,7 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("_meta.json"), meta)
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
+            refusedWithoutSeatd(mgmt)
             on(mgmt, library, theirs, statePaths)
             desktopAsks(statePaths, mgmt)
             off(mgmt, library, meta, theirs, statePaths)
@@ -245,8 +246,22 @@ class DesktopSetupDaemonTest {
         }
     }
 
+    private suspend fun refusedWithoutSeatd(mgmt: String) {
+        val response = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
+            header("Authorization", "Bearer $mgmt")
+            setBody("{}")
+        }
+        val body = response.bodyAsText()
+        assertEquals(409, response.status.value, body)
+        val parsed = json.parseToJsonElement(body).jsonObject
+        assertEquals("seatd_missing", parsed.str("code"), body)
+        assertTrue(parsed.str("error").contains("seatd"), body)
+        assertTrue(parsed.str("remediation").contains("POST /api/seatd/install"), body)
+        assertTrue(parsed.str("remediation").contains("splice desktop on"), body)
+    }
+
     private suspend fun on(mgmt: String, library: Path, theirs: String, statePaths: StatePaths) {
-        val answer = post(mgmt, "/api/desktop/on")
+        val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
         assertTrue(answer.str("said").contains("It replaces Work Bedrock while splice is on"), answer.toString())
         val meta = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject
         val ours = meta.str("appliedId")
@@ -323,14 +338,14 @@ class DesktopSetupDaemonTest {
         assertEquals("Work Bedrock", state.str("other"))
     }
 
-    private suspend fun post(key: String, path: String): JsonObject {
+    private suspend fun post(key: String, path: String, body: String = "{}"): JsonObject {
         val response = client.post("http://127.0.0.1:$controlPort$path") {
             header("Authorization", "Bearer $key")
-            setBody("{}")
+            setBody(body)
         }
-        val body = response.bodyAsText()
-        assertEquals(200, response.status.value, body)
-        return json.parseToJsonElement(body).jsonObject
+        val text = response.bodyAsText()
+        assertEquals(200, response.status.value, text)
+        return json.parseToJsonElement(text).jsonObject
     }
 
     private suspend fun patch(key: String, path: String, body: String): JsonObject {

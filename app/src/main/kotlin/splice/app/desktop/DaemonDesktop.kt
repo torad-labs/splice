@@ -33,6 +33,7 @@ import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.DesktopSettingsFile
 import splice.app.desktop.setup.DesktopSettingsTidy
 import splice.app.desktop.setup.DesktopSwitch
+import splice.app.desktop.setup.SeatdPresence
 import splice.app.provider.CredentialChanged
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -46,6 +47,7 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
@@ -148,7 +150,9 @@ internal class DaemonDesktop(
         val tiers = AnthropicTiers()
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
-        val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log)
+        val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log).also {
+            it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).installed() != null }
+        }
         switch.tidy()
         this.door = door
         publish(door, lineups.lineup())

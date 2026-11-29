@@ -27,8 +27,9 @@ internal class DesktopWrapper(
     private val env: EnvReader,
     private val out: TerminalOutput,
     private val err: TerminalOutput,
-    osName: String = System.getProperty(OS_NAME).orEmpty(),
+    private val osName: String = System.getProperty(OS_NAME).orEmpty(),
     private val managed: ManagedSettings = ManagedSettings(osName),
+    private val installer: ManagedSettingsInstaller = ManagedSettingsInstaller(env, osName, managed),
 ) {
     private val windows = osName.lowercase().startsWith("windows")
     private val launch: Path get() = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch
@@ -36,10 +37,44 @@ internal class DesktopWrapper(
     fun run(args: List<String>): Int = when (args) {
         emptyList<String>(), listOf(WRAPPER_PRINT_FLAG) -> print(settings())
         listOf(WRAPPER_CHECK_FLAG) -> check(settings())
+        listOf(WRAPPER_INSTALL_FLAG) -> install()
         else -> {
-            err.line("usage: splice desktop wrapper [$WRAPPER_PRINT_FLAG | $WRAPPER_CHECK_FLAG]")
+            err.line(
+                "usage: splice desktop wrapper [$WRAPPER_PRINT_FLAG | $WRAPPER_CHECK_FLAG | $WRAPPER_INSTALL_FLAG]",
+            )
             LAUNCH_USAGE_EXIT
         }
+    }
+
+    private fun install(): Int = when (val result = installer.install(launch)) {
+        is ManagedInstallResult.AlreadyCurrent -> {
+            out.line("splice: managed settings at ${result.file} already hold both Splice keys.")
+            0
+        }
+        is ManagedInstallResult.Installed -> printInstalled(result)
+        is ManagedInstallResult.ManualRequired -> printInstallError(
+            "automatic managed settings merge requires manual action: ${result.reason}",
+            result.commands,
+        )
+        is ManagedInstallResult.Failed -> printInstallError(
+            "failed to install managed settings at ${result.file}: ${result.reason}",
+            result.commands,
+        )
+    }
+
+    private fun printInstalled(result: ManagedInstallResult.Installed): Int {
+        val mode = if (result.usedSudo) "using sudo" else "directly"
+        val kind = if (result.dropIn) "drop-in " else ""
+        out.line("splice: installed managed settings ${kind}at ${result.file} ($mode).")
+        result.backup?.let { out.line("splice: backed up previous managed settings to $it.") }
+        out.line("splice: $AFTER_CHANGE.")
+        return 0
+    }
+
+    private fun printInstallError(message: String, commands: List<String>): Int {
+        err.line("splice: $message.")
+        commands.forEach { out.line("  $it") }
+        return 1
     }
 
     private fun settings() = WrapperSettings(managed.reading(env), launch)
@@ -87,3 +122,4 @@ private val PRETTY = Json { prettyPrint = true }
 
 private const val WRAPPER_PRINT_FLAG = "--print"
 private const val WRAPPER_CHECK_FLAG = "--check"
+private const val WRAPPER_INSTALL_FLAG = "--install"

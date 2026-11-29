@@ -49,15 +49,37 @@ elif command -v zypper >/dev/null 2>&1; then PKG="sudo zypper install -y"
 elif command -v brew >/dev/null 2>&1; then PKG="brew install"
 fi
 
+# has_tty — true when /dev/tty can be opened for interactive prompts even under piped `curl ... | bash`,
+# unless SPLICE_NONINTERACTIVE=1 disables prompts.
+has_tty() {
+  [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (: </dev/tty) 2>/dev/null
+}
+
+# read_prompt <prompt> — reads one answer into PROMPT_REPLY from stdin on a TTY or /dev/tty when piped to a terminal.
+PROMPT_REPLY=""
+read_prompt() {
+  local prompt="$1"
+  PROMPT_REPLY=""
+  if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ]; then
+    return 1
+  elif [ -t 0 ] && [ -t 1 ]; then
+    printf '%s' "$prompt"
+    read -r PROMPT_REPLY || return 1
+  elif [ -t 1 ] && has_tty; then
+    printf '%s' "$prompt" >/dev/tty
+    read -r PROMPT_REPLY </dev/tty || return 1
+  else
+    return 1
+  fi
+}
+
 # offer_fix <name> <fix-command> — print the exact fix; on an interactive terminal offer to run
-# it now (explicit consent, default No; piped installs only print). Returns 0 when the fix ran ok.
+# it now (explicit consent, default No; non-interactive installs only print). Returns 0 when the fix ran ok.
 offer_fix() {
-  local name="$1" fix="$2" answer=""
+  local name="$1" fix="$2"
   echo "splice:   fix: $fix"
-  if [ -t 0 ] && [ -t 1 ]; then
-    printf 'splice:   run that now to install %s? [y/N] ' "$name"
-    read -r answer
-    case "$answer" in
+  if read_prompt "splice:   run that now to install ${name}? [y/N] "; then
+    case "$PROMPT_REPLY" in
       y | Y | yes | YES)
         if bash -c "$fix"; then
           echo "splice:   $name installed"
@@ -380,8 +402,12 @@ gh_attestation_gap() {
 # release, so whoever could swap the jar could swap the check. Local file:// mirrors are acceptance
 # fixtures assembled from the current checkout and cannot have a GitHub attestation.
 PROVENANCE_DEFERRED=""
+ATTESTATION_FALLBACK_ACCEPTED=0
+is_missing_attestation() {
+  printf '%s' "$1" | grep -Eiq 'no attestations? found|no matching attestations?|404 not found'
+}
 verify_attestation() {
-  local file="$1" name="$2" release_base="$3" gap
+  local file="$1" name="$2" release_base="$3" gap att_out rc
   case "$release_base" in
     file://*)
       echo "splice: local release base — skipping Sigstore attestation for ${name} (dev/acceptance artifact)" >&2
@@ -395,11 +421,33 @@ verify_attestation() {
     return 0
   fi
   echo "splice: verifying build provenance attestation for ${name}"
-  if ! gh attestation verify "$file" --repo torad-labs/splice; then
-    echo "splice: attestation verification FAILED for ${name} — aborting" >&2
-    exit 1
+  rc=0
+  att_out="$(gh attestation verify "$file" --repo torad-labs/splice 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "${name} attestation: OK"
+    return 0
   fi
-  echo "${name} attestation: OK"
+  # Cloudflare-only (--dist) releases have verified SHA-256 sums without a GitHub attestation record.
+  # A forged signature, digest mismatch, empty error (acceptance stub), or SPLICE_REQUIRE_ATTESTATION=1 still hard-fails.
+  if [ "${SPLICE_REQUIRE_ATTESTATION:-0}" != 1 ] && is_missing_attestation "$att_out"; then
+    echo "splice: warning: no GitHub build attestation found for ${name} (Cloudflare-only release); SHA-256 matched sha256sums.txt" >&2
+    if [ "$ATTESTATION_FALLBACK_ACCEPTED" != 1 ]; then
+      if read_prompt "splice: continue installing using verified SHA-256? [Y/n] "; then
+        case "$PROMPT_REPLY" in
+          n | N | no | NO)
+            echo "splice: aborted — attestation required by user" >&2
+            exit 1
+            ;;
+        esac
+      fi
+      ATTESTATION_FALLBACK_ACCEPTED=1
+    fi
+    PROVENANCE_DEFERRED="no attestation published for this Cloudflare-only release"
+    return 0
+  fi
+  [ -z "$att_out" ] || printf '%s\n' "$att_out" >&2
+  echo "splice: attestation verification FAILED for ${name} — aborting" >&2
+  exit 1
 }
 
 # 0. Java. On a machine with no Java 21+, splice's own runtime: this platform's Temurin JRE, checked against its pinned
@@ -726,6 +774,11 @@ run_jar() {
   SPLICE_BIN_DIR="$BIN_DIR" SPLICE_SHARE_DIR="$SHARE_DIR" "$JAVA_BIN" -Duser.home="$HOME" -jar "$@"
 }
 
+# Snapshot whether a splice.toml already existed before `init` materializes one for new installs.
+CONFIG_FILE="${SPLICE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/splice/splice.toml}"
+HAD_CONFIG=0
+[ -f "$CONFIG_FILE" ] && HAD_CONFIG=1
+
 # 3. Materialize the topology + atomically link the wrapper commands (+ the `splice` command).
 # A CLI/preflight failure rolls the jar and shim back as one installation generation.
 if ! run_jar "$JAR_DST" init ||
@@ -829,14 +882,33 @@ else
   echo "splice: the ✗/! checks above are next steps with their fixes — the install itself landed."
 fi
 
-# The installed jar owns the explanation, the prompt and the consent record. Piped installs only show the advice,
-# even when their output reaches a terminal.
+# The installed jar owns the explanation, the prompt and the consent record.
+# When piped (`curl ... | bash`) with a live /dev/tty, attach stdin to /dev/tty so interactive consent works;
+# fall back to --show under SPLICE_NONINTERACTIVE=1 or when no controlling terminal is available.
 seatd_offer=(offer-seatd-pipe)
-if ! [ -t 0 ] || ! [ -t 1 ]; then
+seatd_rc=0
+if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
+  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" || seatd_rc=$?
+elif [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 1 ] && has_tty; then
+  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" </dev/tty || seatd_rc=$?
+else
   seatd_offer+=(--show)
+  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" || seatd_rc=$?
 fi
-if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
-  echo "splice: to add seatd-pipe later, run: splice setup --update"
+if [ "$seatd_rc" != 0 ]; then
+  echo "splice: to add seatd later, run: splice setup --update"
+fi
+
+# Offer to restart an already-running daemon for existing users on an interactive terminal.
+if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
+  if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
+    case "$PROMPT_REPLY" in
+      "" | y | Y | yes | YES)
+        SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
+          echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+        ;;
+    esac
+  fi
 fi
 
 # A command left linked to the shim after its head was renamed or removed (`install --all` links
@@ -845,15 +917,23 @@ fi
 # stood here told an operator whose topology names `command = "claudeor"` to delete a working
 # head (2026-09-23).
 
+if [ "$HAD_CONFIG" = 1 ]; then
+  NEXT_CMD="splice setup --update"
+  NEXT_HINT="# pick up new features and check existing settings"
+else
+  NEXT_CMD="splice setup"
+  NEXT_HINT="# connect the plan you pay for"
+fi
+
 case ":$PATH:" in
   *":$BIN_DIR:"*)
     echo
-    echo "Next:  splice setup     # connect the plan you pay for"
+    echo "Next:  ${NEXT_CMD}     ${NEXT_HINT}"
     echo "       (splice doctor checks the install and prints the fix for anything wrong)"
     ;;
   *)
     echo
-    echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  splice setup"
+    echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  ${NEXT_CMD}"
     echo "(splice doctor checks the install and prints the fix for anything wrong)"
     ;;
 esac

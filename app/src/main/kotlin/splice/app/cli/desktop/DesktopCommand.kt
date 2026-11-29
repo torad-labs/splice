@@ -1,29 +1,11 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decision 4); desktop-full (docs/specs/desktop-full.md). `splice
 // desktop`: put Claude Desktop on splice, or take it back off, and say what is so. The daemon holds the door, the key and
-// the heads, so every verb but `credential` and `launch` asks the running daemon (DoorClient) and prints its answer:
-// what changed, which model Desktop starts on and why, or what made it refuse.
-//
-//   splice desktop [--json]                        the mode Desktop is in, whether it was reopened since splice changed
-//                                                  it, the door, Desktop's default model, its picker, the heads left
-//                                                  out and why, and the last turn through the door
-//   splice desktop on [--model <id>] [--yes]       put all of Claude Desktop on splice, with nothing to paste: splice
-//                                                  writes Desktop's configuration itself. It says first what that
-//                                                  costs, and asks on a terminal; --yes goes on without asking
-//   splice desktop off                             take back out exactly what `on` put in
-//   splice desktop rotate-key                      replace the desktop key
-//   splice desktop credential                      Desktop's credential helper: prints the desktop key to the program
-//                                                  that runs it, never to a terminal; needs no daemon
-//   splice desktop launch <command> [args...]      what a managed processWrapper starts the Code tab through: runs the
-//                                                  command, with the desktop key where Desktop stripped it when it
-//                                                  launches on this door; needs no daemon
-//   splice desktop acp [claude args...]            what Desktop's launcher runs in place of `claude` for an Antigravity
-//                                                  model: the session runs on `agy acp` (DesktopAcpCommand); needs no
-//                                                  daemon
-//   splice desktop wrapper [--print | --check]     the processWrapper (and parentSettingsBehavior "merge") Claude Code's
-//                                                  managed settings need to start the Code tab through desktop-launch:
-//                                                  shown as they should read, or checked
+// the heads, so every verb but `credential`, `launch`, `acp`, and `wrapper` asks the running daemon (DoorClient) and
+// prints its answer: what changed, which model Desktop starts on and why, or what made it refuse.
 package splice.app.cli.desktop
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import splice.app.LifecycleWiring
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
@@ -34,12 +16,13 @@ import splice.app.seatd.SeatdConsent
 import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 
 internal const val DESKTOP_USAGE =
     "[--json] | on [--model <id>] [--yes] | off | rotate-key | credential | launch <command> [args...] | " +
-        "acp [claude args...] | wrapper [--print | --check]"
+        "acp [claude args...] | wrapper [--print | --check | --install]"
 
 /** Whether the person said yes to a question asked on the terminal. */
 internal fun interface DesktopConfirm {
@@ -52,16 +35,21 @@ internal class DesktopCommand(
     private val err: TerminalOutput = TerminalOutput(System.err::println),
     daemon: DaemonUp = DaemonUp(LifecycleWiring::ensureDaemon),
     private val stdin: StreamTerminal = StreamDevice(),
-    private val confirm: DesktopConfirm = DesktopConfirm { question ->
-        System.console()?.readLine(question)?.trim()?.lowercase() in setOf("y", "yes")
-    },
+    private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
 ) {
-    private val client = DoorClient("desktop", env, err, daemon)
+    internal var hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, err, stdin, seatd)
+    private val said = DesktopSaid(out)
+    private var lastError: String? = null
+    private val trackingErr = TerminalOutput { line ->
+        lastError = line
+        err.line(line)
+    }
+    private val client = DoorClient("desktop", env, trackingErr, daemon)
     private val verbs = DoorVerbs(
         client,
         out,
-        DesktopSaid(out),
+        said,
         opens = "on",
         plain = setOf("off", "rotate-key"),
         usage = "splice desktop $DESKTOP_USAGE",
@@ -76,26 +64,49 @@ internal class DesktopCommand(
         else -> verbs.run(args)
     }
 
-    private fun on(args: List<String>): Int {
+    private suspend fun on(args: List<String>): Int {
         val open = args - "--yes"
         if (!verbs.canOpen(open)) return verbs.run(open)
-        val blocked = if (seatd.installed() == null) installCompanion() else null
-        return blocked ?: if ("--yes" in args) verbs.run(open) else asked(open)
+        return when (val gate = resolveCompanion()) {
+            is CompanionGate.Stop -> gate.exitCode
+            is CompanionGate.Proceed -> confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd)
+        }
     }
 
-    /** A skipped or refused install ends the command before it tries to enable Desktop. */
-    private fun installCompanion(): Int? {
-        if (!acceptCompanion()) {
-            out.line(
-                "splice desktop: left Desktop unchanged. To install the companion and enable Desktop later, " +
-                    "run `${SeatdAdvice.DESKTOP}` in a terminal.",
-            )
-            return 0
-        }
+    private fun resolveCompanion(): CompanionGate {
+        if (seatd.installed() != null) return CompanionGate.Proceed(allowWithoutSeatd = false)
+        if (!acceptCompanion()) return recoverCompanion(failedMessage = null)
+        return runCompanionInstall()
+    }
+
+    private fun runCompanionInstall(): CompanionGate {
         val result = seatd.install(SeatdAdvice.DESKTOP)
-        if (result is SeatdInstaller.Result.Failed) return client.refused(result.message)
+        if (result is SeatdInstaller.Result.Failed) {
+            return recoverCompanion(failedMessage = result.message)
+        }
         SeatdAdvice.lines(result).forEach(out::line)
-        return null
+        return CompanionGate.Proceed(allowWithoutSeatd = false)
+    }
+
+    private fun recoverCompanion(failedMessage: String?): CompanionGate {
+        if (!stdin.isTerminal()) return stopCompanion(failedMessage)
+        return when (hooks.chooseCompanionRecovery(failedMessage)) {
+            0 -> {
+                SeatdConsent(env).save(SeatdChoice.OPTED_IN)?.let(err::line)
+                runCompanionInstall()
+            }
+            1 -> CompanionGate.Proceed(allowWithoutSeatd = true)
+            else -> stopCompanion(failedMessage)
+        }
+    }
+
+    private fun stopCompanion(failedMessage: String?): CompanionGate {
+        if (failedMessage != null) return CompanionGate.Stop(client.refused(failedMessage))
+        out.line(
+            "splice desktop: left Desktop unchanged. To install seatd and enable Desktop later, " +
+                "run `${SeatdAdvice.DESKTOP}` in a terminal.",
+        )
+        return CompanionGate.Stop(0)
     }
 
     /** The Desktop mode confirmation cannot authorize installing another program. */
@@ -103,22 +114,44 @@ internal class DesktopCommand(
         out.line(SeatdAdvice.about)
         out.line(SeatdAdvice.WITHOUT)
         if (!stdin.isTerminal()) return false
-        val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [y/N] ")
+        val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [Y/n] ")
         val choice = if (accepted) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
         SeatdConsent(env).save(choice)?.let(err::line)
         return accepted
     }
 
-    /** `on` without `--yes`: what it costs said first, then asked on a terminal. With no terminal to ask on, nothing
-     *  changes and the person is told to say `--yes`. */
-    private fun asked(args: List<String>): Int {
-        out.line("splice: $APP_COSTS")
-        if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_TO_ASK)
-        if (!confirm.yes(DESKTOP_QUESTION)) {
-            out.line("splice: nothing was changed.")
-            return 1
+    private suspend fun confirmAndEnable(open: List<String>, skipPrompt: Boolean, allowWithoutSeatd: Boolean): Int {
+        if (!skipPrompt) {
+            out.line("splice: $APP_COSTS")
+            if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_TO_ASK)
+            if (!confirm.yes(DESKTOP_QUESTION)) {
+                out.line("splice: nothing was changed.")
+                return 1
+            }
         }
-        return verbs.run(args)
+        return postDesktopOn(open.drop(1), allowWithoutSeatd)
+    }
+
+    private suspend fun postDesktopOn(rest: List<String>, allowWithoutSeatd: Boolean): Int {
+        val model = rest.takeIf { it.size == 2 && it.first() == "--model" }?.last()
+        val body = buildJsonObject {
+            if (model != null) put("model", model)
+            if (allowWithoutSeatd) put("allow_without_seatd", true)
+        }.toString()
+        lastError = null
+        val reply = client.posted("on", body) ?: return hooks.recoverRefusal(lastError.orEmpty(), out)
+        val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
+        JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
+        JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
+        said.acted(state)
+        hooks.afterEnabled()
+        return 0
+    }
+
+    private sealed class CompanionGate {
+        data class Proceed(val allowWithoutSeatd: Boolean) : CompanionGate()
+
+        data class Stop(val exitCode: Int) : CompanionGate()
     }
 }
 

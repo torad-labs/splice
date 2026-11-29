@@ -16,6 +16,8 @@
 // one: a bundle of named values is not a wide function.
 package splice.app.cli.setup
 
+import splice.app.cli.hook.StreamTerminal
+import splice.core.terminal.TerminalOutput
 import splice.terminal.ConsolePresence
 import splice.terminal.KeyReader
 import splice.terminal.MultiSelectPrompt
@@ -48,4 +50,14 @@ internal data class SetupPrompts(
     val spinner: Spinner = Spinner(),
     /** Whether anyone is watching: it decides which heads start ticked, never what is offered. */
     val hasConsole: ConsolePresence = ConsolePresence { System.console() != null },
-)
+) {
+    /** Reads numbered menu choices on a terminal; returns null when no console is attached. */
+    internal var readLine: LineReader = ConsoleLineReader
+
+    /** Numbered interactive choice helper wired to this prompt bundle's frame and console. */
+    fun recovery(): SetupRecovery = SetupRecovery(
+        out = TerminalOutput { frame.step(it) },
+        interactive = StreamTerminal { hasConsole() },
+        readLine = readLine,
+    )
+}

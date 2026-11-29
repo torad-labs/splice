@@ -30,13 +30,24 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 
+/** Whether the local `seatd` companion is installed for Claude Desktop Code-tab support. */
+internal fun interface SeatdPresence {
+    operator fun invoke(): Boolean
+}
+
 /** What one of the switch's acts ended in. */
 internal sealed class DesktopAct {
     /** Done: [said] is what changed, in words, and [default] which model a session starts on and why it is that one. */
     data class Done(val said: String, val default: String? = null) : DesktopAct()
 
-    /** Refused with nothing changed: [status], and [reason], which [why] says with that. */
-    data class Refused(val status: Int, val reason: String) : DesktopAct() {
+    /** Refused with nothing changed: [status], [reason] (which [why] says with that), and optional structured
+     *  [code] and [remediation] for API callers. */
+    data class Refused(
+        val status: Int,
+        val reason: String,
+        val code: String? = null,
+        val remediation: String? = null,
+    ) : DesktopAct() {
         val why: String get() = "$reason; nothing was changed"
     }
 }
@@ -53,10 +64,20 @@ internal class DesktopSwitch(
     private val settingsTidy: DesktopSettingsTidy,
     private val log: LogSink,
 ) {
+    /** Whether `seatd` is installed; defaults to true for isolated unit tests and wired to SeatdInstaller in production. */
+    internal var seatdInstalled: SeatdPresence = SeatdPresence { true }
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
 
-    suspend fun on(model: String?): DesktopAct = lock.withLock {
+    suspend fun on(model: String?, allowWithoutSeatd: Boolean = false): DesktopAct = lock.withLock {
+        if (!allowWithoutSeatd && !seatdInstalled()) {
+            return@withLock DesktopAct.Refused(
+                status = HttpStatus.CONFLICT,
+                reason = SEATD_MISSING_REASON,
+                code = SEATD_MISSING_CODE,
+                remediation = SEATD_MISSING_REMEDIATION,
+            )
+        }
         val lineup = providers.lineup()
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named)?.let { return@withLock it }
@@ -162,3 +183,10 @@ private const val NOT_CURRENT = "Claude Desktop's configuration could not be kep
 
 // What `off` says of a door an older splice opened through Desktop's environment variables.
 private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's turns."
+
+internal const val SEATD_MISSING_CODE = "seatd_missing"
+private const val SEATD_MISSING_REASON =
+    "seatd is not installed; Claude Desktop needs seatd for Code-tab Gemini and live model switching"
+private const val SEATD_MISSING_REMEDIATION =
+    "Install seatd with `splice desktop on`, `splice setup --update`, or `POST /api/seatd/install`, " +
+        "or pass {\"allow_without_seatd\": true} to enable Desktop without seatd"

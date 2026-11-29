@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -60,6 +61,29 @@ internal class ServerReadinessDaemonTest {
                 server.close()
                 old.stop()
                 replacement.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `opted out pool is ready and serves native and translated models without roster evidence`() = runTest {
+        withContext(Dispatchers.Default) {
+            val box = ChatBoxServer("legacy", onModels = { """{"data":[{"id":"other-model"}]}""" })
+            val server = DynamicUpstreamsServer(dir, headless = true, disableDiscovery = true)
+            try {
+                server.writeUpstreams(memberAt(box.baseUrl))
+                server.start()
+                val member = awaitModels(server, server.mint("ops@team.example"), JsonNull)
+                assertEquals(JsonPrimitive("ready"), member["readiness"])
+                val reply = server.turn("/v1/chat/completions", model = "team-model")
+                assertEquals(200, reply.statusCode(), reply.body())
+                assertTrue("answer from legacy" in reply.body(), reply.body())
+                val translated = server.doorTurn("team-model")
+                assertEquals(200, translated.statusCode(), translated.body())
+                assertTrue("answer from legacy" in translated.body(), translated.body())
+            } finally {
+                server.close()
+                box.stop()
             }
         }
     }

@@ -22,6 +22,7 @@ import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
+import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.ServerUpstreamSource
@@ -300,6 +301,34 @@ class UpstreamPoolsTest {
         val empty = checkNotNull(pools.modelSnapshot("box")).members.single()
         assertTrue(empty.probe.healthy)
         assertTrue(empty.models?.isEmpty() == true)
+    }
+
+    @Test
+    fun `explicitly disabled discovery leaves checked health and no automatic model request`() = runTest {
+        val pools = pools()
+        val member = box.upstreams.first()
+        val provider = box.copy(
+            upstreams = emptyList(),
+            discovery = ModelDiscoveryConfig(exclude = listOf("*")),
+        )
+        pools.configure(ServerProbe(), dir, dynamic = setOf("box"))
+        answers[member.healthUrl] = 200
+        var listed = false
+        listings["${member.base}/models"] = {
+            listed = true
+            LocalHttpReply(200, """{"data":[{"id":"must-not-be-published"}]}""")
+        }
+        pools.update("box", listOf(member))
+        val pool = checkNotNull(pools.of("box", provider, ready) { emptyMap() })
+        advanceTimeBy(60_000)
+        runCurrent()
+        val observed = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertTrue(observed.probe.ready)
+        assertNull(observed.models)
+        assertFalse(listed)
+        val legacy = checkNotNull(pool.lease())
+        assertEquals(member.name, legacy.name)
+        legacy.release()
     }
 
     private fun membersJson(vararg members: UpstreamConfig): String = members.joinToString(",", "[", "]") {

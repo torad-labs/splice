@@ -46,7 +46,9 @@ internal class DaemonServerUpstreams(
 
     override fun ofProvider(provider: String): UpstreamPool? = pools.named(provider)
 
-    override fun modelSnapshot(provider: String): PoolObservation? = pools.modelSnapshot(provider)?.forServer(provider)
+    override fun modelSnapshot(provider: String): PoolObservation? =
+        topology.providers[provider]?.takeUnless { it.discovery.disabledByExclude }
+            ?.let { pools.modelSnapshot(provider)?.forServer(provider) }
 
     override fun providerChat(provider: String): ProviderChat? = direct[provider]?.chat
 

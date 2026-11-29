@@ -186,6 +186,7 @@ public class Daemon(
         log,
     ).also { it.compaction = compactionInstructions }
 
+    private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
     private val controlPlane = ControlPlane(
         DaemonEnvironment(statePaths, config, mgmtKey, log),
         shutdownDaemon,
@@ -197,7 +198,10 @@ public class Daemon(
         BootedTopology(
             digest = topologyDigest,
             path = topologyPath,
-            models = BootedModelSources(declaredHeads(), BooksKeys(topology).poolCatalogKeys()),
+            models = BootedModelSources(
+                declaredHeads(),
+                poolCatalogKeys.filterValues { topology.providers[it]?.discovery?.disabledByExclude != true },
+            ),
             running = topologyWindows,
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
@@ -394,7 +398,7 @@ public class Daemon(
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
-        val rosterProviders = rosterProviders(legacySolo).filterKeys { !controlPlane.poolCatalogRosters.owns(it) }
+        val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
         controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
         // Start heads BEFORE opening the control plane so a launch-shim that sees /health and

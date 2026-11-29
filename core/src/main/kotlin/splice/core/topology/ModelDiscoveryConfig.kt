@@ -29,9 +29,12 @@ public data class ModelDiscoveryConfig(
     /** Ask a local endpoint for a model roster. Absent keeps the provider/head picker's existing opt-in. */
     val local: Boolean? = null,
 ) {
+    /** A universal exclusion requests no model discovery from a pool, not an authoritative empty roster. */
+    public val disabledByExclude: Boolean get() = "*" in exclude
+
     /** Whether this endpoint contributes a roster, independently of its reasoning or runtime quirks. */
     public fun enabled(provider: ProviderConfig, head: HeadConfig? = null): Boolean =
-        "*" !in exclude && (!provider.isLocal || (local ?: head?.picker ?: provider.picker) == true)
+        !disabledByExclude && (!provider.isLocal || (local ?: head?.picker ?: provider.picker) == true)
 
     /** Client-auth rosters can contain metadata but do not select the client's own models. */
     internal fun selectsModels(provider: ProviderConfig, head: HeadConfig): Boolean =

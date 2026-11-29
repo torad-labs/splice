@@ -158,13 +158,17 @@ internal class UpstreamPools(
                 allowUnhealthyFallback = check is PoolCheck.Health,
                 recheckSeconds = (check.everyMs / MS_PER_SECOND).coerceAtLeast(1),
             )
-            val models = UpstreamModelProbe(
-                provider,
-                ready,
-                trust,
-                http,
-                singleUrl = single && provider.upstreams.isEmpty(),
-            )
+            val models = if (provider.discovery.disabledByExclude) {
+                null
+            } else {
+                UpstreamModelProbe(
+                    provider,
+                    ready,
+                    trust,
+                    http,
+                    singleUrl = single && provider.upstreams.isEmpty(),
+                )
+            }
             registerWatch(key, Watched(pool, check, models))
             pool
         }
@@ -203,17 +207,19 @@ internal class UpstreamPools(
         val active = watched.pool.probeStates.map { it.identity }
         (watched.members.keys - active.toSet()).forEach { watched.members.remove(it)?.cancel() }
         active.filterNot(watched.members::containsKey).forEach { identity ->
-            val models = MemberModelWatch(
-                scope,
-                modelDispatcher,
-                identity,
-                watched.models,
-                modelTicker,
-                ModelPublication(watched, identity),
-            )
+            val models = watched.models?.let { probe ->
+                MemberModelWatch(
+                    scope,
+                    modelDispatcher,
+                    identity,
+                    probe,
+                    modelTicker,
+                    ModelPublication(watched, identity),
+                )
+            }
             val health = watch(watched, identity, waitFirst = false)
             watched.members[identity] = MemberWatch(health, models)
-            models.start()
+            models?.start()
             health.start()
         }
     }
@@ -293,7 +299,7 @@ internal class UpstreamPools(
                 // A health check or a refused lease can end an epoch while a sample is in flight.
                 if (!identity.isReady(epoch)) return
                 val before = if (dynamic) usableRows() else null
-                member.models.record(epoch, models)
+                checkNotNull(member.models).record(epoch, models)
                 before != null && before != usableRows()
             }
             if (changed) modelRevision.update { it + 1 }
@@ -309,15 +315,15 @@ internal class UpstreamPools(
     }
 
     /** One pool, and how its servers are checked. */
-    private data class Watched(val pool: UpstreamPool, val check: PoolCheck, val models: UpstreamModelProbe) {
+    private data class Watched(val pool: UpstreamPool, val check: PoolCheck, val models: UpstreamModelProbe?) {
         // Read and written under the pool monitor, the same lock that guards checked-ready epochs.
         val members = HashMap<UpstreamIdentity, MemberWatch>()
     }
 
-    private class MemberWatch(var health: Job, val models: MemberModelWatch) {
+    private class MemberWatch(var health: Job, val models: MemberModelWatch?) {
         fun cancel() {
             health.cancel()
-            models.cancel()
+            models?.cancel()
         }
     }
 }

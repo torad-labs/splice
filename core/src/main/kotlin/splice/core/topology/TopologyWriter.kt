@@ -588,7 +588,7 @@ private class TopologyChecks(
             refusal?.let { TopologyFinding("providers.$key.model_slots", it) }
         } + topology.heads.mapNotNull { (key, head) ->
             topology.providers[head.provider]?.let { provider ->
-                val pooled = head.provider in topology.server.upstreams
+                val pooled = head.provider in topology.server.upstreams && !provider.discovery.disabledByExclude
                 provider.catalogRefusal(head, discovered.forHead(key), publishedOnly = pooled)?.let { refusal ->
                     val field = if (head.modelSlots.isEmpty()) "models" else "model_slots"
                     TopologyFinding("heads.$key.$field", refusal)

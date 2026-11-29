@@ -23,6 +23,7 @@ import splice.app.cli.server.ServerCommand
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
+import splice.core.config.FileHeldKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
@@ -276,6 +277,7 @@ internal class DynamicUpstreamsServer(
     private val dir: Path,
     private val headless: Boolean = false,
     private val maxAtMember: Int = 0,
+    private val disableDiscovery: Boolean = false,
 ) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
@@ -310,6 +312,7 @@ internal class DynamicUpstreamsServer(
             local = false
             auth = { kind = "api-key", file = "$providerKey" }
             health_seconds = 1
+            ${if (disableDiscovery) """discovery = { exclude = ["*"] }""" else ""}
             [[providers.box.models]]
             id = "team-model"
             context_window = 131072
@@ -344,6 +347,18 @@ internal class DynamicUpstreamsServer(
         )
         assertEquals(0, command.run(listOf("key", "create", "--person", person)), printed.toString())
         return printed.lines().first()
+    }
+
+    fun doorTurn(model: String): HttpResponse<String> {
+        val key = FileHeldKey(paths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
+        val body = """{"model":"claude-box--$model","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}"""
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$control/door/v1/messages"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+        return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
     fun readiness(admin: String): HttpResponse<String> {

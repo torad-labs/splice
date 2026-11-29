@@ -11,7 +11,7 @@ internal const val FIRST_PUBLISHED_MODEL = "@first"
 internal class FirstModelSelection(private val head: HeadConfig) {
     fun refusal(provider: ProviderConfig, publishedOnly: Boolean = false): String? {
         val canList = if (publishedOnly) {
-            "*" !in provider.discovery.exclude
+            !provider.discovery.disabledByExclude
         } else {
             provider.discovery.selectsModels(provider, head)
         }

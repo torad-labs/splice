@@ -61,10 +61,11 @@ const KOTLIN_DAEMON_GC = "-XX:MaxMetaspaceSize=512m -Xms256m -XX:G1PeriodicGCInt
  *  daemon's has to hold every compilation running at that moment. At 1536m on the box it did not: on Nov 29, 2026 a pre-push build
  *  failed with `Incremental compilation failed: Java heap space` while a campaign's builds compiled beside it, and that daemon had
  *  spent 1007 s in 911 full collections in under six hours. Four builds compiling at once on a 1536m daemon of their own left it
- *  3 MB free after 80 full collections, and the app's compile never finished; at 5376m the same four built with no full collection
- *  and a 4.2 GB peak, with two gradle workers each. So its cap is an eighth of the machine's memory, which leaves room for more
- *  builds or workers than that, and never below one build's. It costs only what it holds: -Xms256m and the periodic GC hand an idle
- *  daemon's heap back. */
+ *  3 MB free after 80 full collections, and the app's compile never finished. With two gradle workers each they peaked at 4.2 GB;
+ *  with six each, on the idle box, at 9.4 GB of a 10.5 GB cap, with no full collection. So its cap is an eighth of the machine's
+ *  memory, never below one build's. It costs only what it holds: -Xms256m and the
+ *  periodic GC hand an idle daemon's heap back. A build that asks for less compiles on a larger daemon already running, so one
+ *  build with this cap moves every build on the machine onto it. */
 const KOTLIN_HEAP_FLOOR_MB = 1536;
 const KOTLIN_HEAP_SHARE = 8;
 const KOTLIN_HEAP_STEP_MB = 256;

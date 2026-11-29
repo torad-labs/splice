@@ -31,6 +31,8 @@ splice puts Claude Code in front of the backend you choose.
 
 Choosing a different model shouldn't mean rebuilding your coding workflow around a different client. splice is one local gateway between Claude Code (and Claude Desktop) and every backend you use: ChatGPT, Grok, Kimi and Muse subscriptions, pay-per-token APIs such as OpenRouter or DeepSeek, a local runtime, or your own Claude plan. Type `claude` as you always have, pick a model with `/model`, and keep Claude Code itself: its tools, permission checks and terminal, your hooks, skills, agents, commands, CLAUDE.md and permissions.
 
+splice is built by [Torad Labs](https://torad.ai/). See the [Splice project page](https://splice.torad.ai/) for installation and documentation.
+
 The gateway runs on your machine. Model requests go to the provider you chose, signing in happens on each company's own page, and credentials stay on your machine. Subscription connections run on the plan you already pay for; API-key connections use ordinary pay-per-token access.
 
 OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/keys.toml`, and Claude Code's own login in `~/.claude`. Splice uses `splice.torad.ai` for release downloads and update checks, and GitHub for release attestation or the rig installer if you choose a local model in `splice setup`. Features you configure, such as MCP, exports and alerts, can contact other destinations. [Credential locations](docs/wiki/providers-and-accounts.md#credential-locations) and [What splice keeps on your disk](docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk) have the details.

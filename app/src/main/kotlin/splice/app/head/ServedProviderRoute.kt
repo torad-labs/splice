@@ -34,6 +34,8 @@ internal class ServedProviderRoute(
     override val pinnedModel: String?
         get() = ctx.providerCfg.pinnedModel ?: ctx.catalog.live().models.firstOrNull()?.id
 
+    override val configuredPinnedModel: String? get() = ctx.providerCfg.pinnedModel
+
     override val dialect: String? get() = DialectWires.name(ctx.providerCfg.dialect)
 
     override val effortVocabulary: ChatEffortVocabularyConfig? get() = ctx.providerCfg.quirks.chatEffortVocabulary

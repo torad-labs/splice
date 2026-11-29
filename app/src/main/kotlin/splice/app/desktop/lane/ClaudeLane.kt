@@ -104,6 +104,21 @@ internal class ClaudeLane(
             "`claude` session starts there, and sessions already on the Splice gateway keep running on it"
         DesktopAct.Done(listOfNotNull(moved, login.removed()).joinToString("; "))
     }
+
+    /** Updates or clears the terminal `claude` starting model without switching lanes. */
+    suspend fun setDefaultModel(model: String?): DesktopAct = lock.withLock {
+        if (model == null) {
+            records.update { it.copy(defaultModel = null) }
+            return@withLock DesktopAct.Done("terminal starting model reset to default")
+        }
+        val lineup = lineup()
+        val resolved = lineup.find(model)?.second?.model ?: model
+        chain.refusal(lineup, resolved)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
+        records.update { it.copy(defaultModel = resolved) }
+        window(lineup)
+        val (chosen, why) = chain.of(lineup, resolved)
+        DesktopAct.Done("terminal starting model set to $resolved", chosen?.let { "$it ($why)" } ?: why)
+    }
 }
 
 /** What `splice claude door` adds on a machine whose `claude` has a head to run Claude's models on (decision 9). */

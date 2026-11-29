@@ -9,8 +9,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
-/** One model agy offers: its id, its name, the reasoning levels it takes and the one a session starts it at. */
-internal data class AgyModel(val id: String, val label: String, val efforts: List<String>, val defaultEffort: String?)
+/** One model agy offers: its id, its name, optional description, reasoning levels and starting level. */
+internal data class AgyModel(
+    val id: String,
+    val label: String,
+    val efforts: List<String>,
+    val defaultEffort: String?,
+    val description: String = "",
+)
 
 /** What agy offers this account: its models, the context window it gives every one of them, and the model a new
  *  session starts on. */
@@ -23,24 +29,56 @@ internal class AgyRosterReader {
         val options = (session["configOptions"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val model = options.firstOrNull { JsonScalars.str(it, "id") == MODEL_OPTION }
         val thought = options.firstOrNull { JsonScalars.str(it, "id") == THOUGHT_OPTION }
-        val levels = valuesOf(thought).map { it.first }
-        val listed = ((session["models"] as? JsonObject)?.get("availableModels") as? JsonArray).orEmpty()
-            .mapNotNull { JsonScalars.str(it as? JsonObject, "modelId") }
-            .toSet()
+        val levels = valuesOf(thought).map { it.value }
+        val availableObjects = ((session["models"] as? JsonObject)?.get("availableModels") as? JsonArray)
+            .orEmpty()
+            .mapNotNull { it as? JsonObject }
+        val listed = availableObjects.mapNotNull { JsonScalars.str(it, "modelId") }.toSet()
+        val availableDescriptions = descriptionsByModelId(availableObjects)
         val startsAt = JsonScalars.str(thought, "currentValue")
-        val models = valuesOf(model).map { (id, label) ->
-            val efforts = levels.filter { "$id-$it" in listed }
-            AgyModel(id, label, efforts, startsAt?.takeIf { it in efforts })
+        val models = valuesOf(model).map { entry ->
+            val efforts = levels.filter { "${entry.value}-$it" in listed }
+            val description = entry.description.ifBlank {
+                availableDescriptionFor(entry.value, efforts, availableDescriptions)
+            }
+            AgyModel(entry.value, entry.name, efforts, startsAt?.takeIf { it in efforts }, description)
         }
         return AgyRoster(models, contextWindow, JsonScalars.str(model, "currentValue"))
     }
 
-    /** [option]'s values, each with its name. */
-    private fun valuesOf(option: JsonObject?): List<Pair<String, String>> =
+    private fun descriptionsByModelId(available: List<JsonObject>): Map<String, String> =
+        available.mapNotNull { row ->
+            val id = JsonScalars.str(row, "modelId")
+            val desc = JsonScalars.str(row, "description")?.trim()?.takeIf { it.isNotEmpty() }
+            if (id != null && desc != null) id to desc else null
+        }.toMap()
+
+    private fun availableDescriptionFor(
+        id: String,
+        efforts: List<String>,
+        descriptions: Map<String, String>,
+    ): String = descriptions[id]
+        ?: efforts.firstNotNullOfOrNull { level -> descriptions["$id-$level"] }
+        ?: ""
+
+    /** [option]'s values, each with its name and optional wire description. */
+    private fun valuesOf(option: JsonObject?): List<OptionValue> =
         (option?.get("options") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { value ->
-            JsonScalars.str(value, "value")?.let { it to (JsonScalars.str(value, "name") ?: it) }
+            JsonScalars.str(value, "value")?.let { id ->
+                OptionValue(
+                    value = id,
+                    name = JsonScalars.str(value, "name") ?: id,
+                    description = JsonScalars.str(value, "description")?.trim().orEmpty(),
+                )
+            }
         }
 }
+
+private data class OptionValue(
+    val value: String,
+    val name: String,
+    val description: String,
+)
 
 internal const val MODEL_OPTION: String = "model"
 internal const val THOUGHT_OPTION: String = "thought_level"

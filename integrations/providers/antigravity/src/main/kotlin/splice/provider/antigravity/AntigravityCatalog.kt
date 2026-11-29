@@ -34,6 +34,7 @@ internal class AntigravityCatalog {
 
     private fun entry(model: AgyModel, window: Long): ModelEntry {
         val listing = ModelListing(
+            description = model.description,
             efforts = model.efforts,
             defaultEffort = model.defaultEffort,
             reasons = model.efforts.isNotEmpty(),
@@ -41,6 +42,7 @@ internal class AntigravityCatalog {
         return ModelEntry(
             id = model.id,
             label = model.label,
+            description = model.description,
             contextWindow = window,
             discovered = true,
             listed = DiscoveredModel(

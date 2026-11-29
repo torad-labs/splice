@@ -16,8 +16,23 @@
   const { $, $$, h, px } = Deck, SP = window.SPLICE;
   const tm = $('#tm'), ins = Deck.inspector(tm);
   const enc = encodeURIComponent;
-  const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY;
+  const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY, CO_ACTIVE_MS = 30 * 60000;
+  const DISMISSED_KEY = 'splice.teams.dismissed-suggestions';
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
+  const projAccent = key => (SP.projectAccent ? SP.projectAccent(key) : null);
+  const normPath = p => String(p || '').trim().replace(/\/+$/, '').toLowerCase();
+  const baseName = p => { const s = String(p || '').trim().replace(/\/+$/, ''); return s ? (s.split('/').filter(Boolean).pop() || s) : ''; };
+  const parentDir = p => { const s = String(p || '').trim().replace(/\/+$/, ''); const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : ''; };
+  const epoch = v => (typeof v === 'number' ? v : Date.parse(v || '')) || 0;
+  const dismissed = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter(x => typeof x === 'string') : []);
+    } catch { return new Set(); }
+  })();
+  function saveDismissed() {
+    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed])); } catch { /* storage off */ }
+  }
 
   /* ---------- words and figures ---------- */
   const provOf = head => SP.providerOf(head);
@@ -40,7 +55,7 @@
   const clockNow = () => Deck.clock();
 
   /* ---------- the live read, in the page's shape ---------- */
-  let T = { teams: [], loose: [], ended: [], repos: [] }, rows = [], sessions = new Map(), accounts = [], readOk = null, readAt = 0;
+  let T = { teams: [], loose: [], ended: [], repos: [], projects: [], suggestions: [] }, rows = [], sessions = new Map(), accounts = [], projects = [], readOk = null, readAt = 0;
   const today = () => { const f = new Date(); f.setHours(0, 0, 0, 0); return [+f, +f + DAY]; };
   const labelOn = (r, head) => (r.account_labels && r.account_labels[head]) || r.label;
   /** a login by the label a member's session runs on, with the week it has used */
@@ -82,12 +97,15 @@
     };
   }
   async function read() {
-    const [tr, sr, ar] = await Promise.all([API.get('/api/teams'), API.get('/api/sessions'), API.get('/api/accounts')]);
+    const [tr, sr, ar, pr] = await Promise.all([
+      API.get('/api/teams'), API.get('/api/sessions'), API.get('/api/accounts'), API.get('/api/projects'),
+    ]);
     readOk = tr.ok;
     if (!tr.ok) { paintHead(); return; }
     rows = (tr.body && tr.body.teams) || [];
     if (sr.ok) sessions = new Map(((sr.body && sr.body.sessions) || []).map(s => [s.session_id, s]));
     if (ar.ok) accounts = (ar.body && ar.body.accounts) || [];
+    if (pr.ok) projects = (pr.body && Array.isArray(pr.body.projects) ? pr.body.projects : []);
     const live = rows.filter(r => !r.archived), [from, to] = today();
     const per = await Promise.all(live.map(r => Promise.all([
       API.get('/api/teams/' + enc(r.id) + '/economics'), API.get('/api/teams/' + enc(r.id) + '/chat?from=' + from + '&to=' + to),
@@ -113,7 +131,9 @@
     }));
     T.ended = rows.filter(r => r.archived).map(r => ({ id: r.id, name: r.name, repo: r.repo, members: (r.slots || []).length, endedMs: r.updated_epoch_millis || 0 }))
       .sort((a, b) => b.endedMs - a.endedMs);
-    T.repos = [...new Set([...rows.map(r => r.repo), ...[...sessions.values()].map(s => s.repo && s.repo.root)].filter(Boolean))];
+    T.repos = [...new Set([...rows.map(r => r.repo), ...projects.map(p => p.root || p.id), ...[...sessions.values()].map(s => s.repo && s.repo.root)].filter(Boolean))];
+    T.projects = projects;
+    T.suggestions = computeSuggestions(bound);
     readAt = Date.now();
     // The open glass is drawn again only when the field under it was: its anchor is then a new element, and what it
     // shows may have moved. A read that changed nothing leaves it as the person has it. It was drawn again after
@@ -144,10 +164,11 @@
     // again each time, every lamp in them was always just coming alive. The wires are drawn again when the bands
     // changed, or what they draw did: who is working, and how many messages passed between whom.
     const placed = Deck.put($('#bands'), order.length ? order.map(band) : [h('p', 'faint', readOk === false ? 'splice is not answering' : 'No teams')]);
+    const sugChanged = drawSuggestions();
     const under = more();
     const wired = JSON.stringify(order.map(t => [t.id, t.members.map(m => m.id + ':' + m.state), t.messages.map(x => x.from_slot + '>' + x.to_slot)]));
     if (placed || wired !== drawnWires) { drawnWires = wired; requestAnimationFrame(wiresAll); }
-    return placed || under;
+    return placed || sugChanged || under;
   }
   let drawnWires = '';
   const rank = t => t.members.some(m => m.state === 'needs') * 100 + t.members.filter(m => m.state === 'working').length;
@@ -161,6 +182,8 @@
   const fresh = new Set();
   function teamCard(t) {
     const c = h('button', 'pt tc press'); c.type = 'button'; c.dataset.open = 'team'; c.dataset.team = t.id;
+    const accent = projAccent(t.repo || t.name);
+    if (accent) { c.classList.add('has-proj'); c.style.setProperty('--proj-accent', accent); }
     const needs = t.members.some(m => m.state === 'needs'), working = t.members.filter(m => m.state === 'working').length;
     const name = h('span', 'pt-name'); name.append(Deck.lamp(needs ? 'needs' : working ? 'working' : 'idle'), 'Team');
     const figs = h('div', 'tc-figs');
@@ -173,7 +196,13 @@
       i.style.setProperty('--u', (lg.weekPct || 0) / 100); bar.style.setProperty('--c', lg.weekPct >= 90 ? 'var(--vermilion)' : 'var(--prussian)'); bar.append(i);
       row.append(h('span', '', `Login ${lg.name}`), h('b', '', lg.weekPct == null ? 'week not read' : `${lg.weekPct}% of week`), bar); c.append(row);
     }
-    if (t.repo) c.append(h('span', 'tc-repo', t.repo));
+    if (t.repo) {
+      const rp = h('span', 'tc-repo');
+      if (accent) { const pd = h('span', 'proj-dot'); pd.setAttribute('aria-hidden', 'true'); rp.append(pd); }
+      rp.append(h('span', 'tc-repo-txt', t.repo));
+      rp.title = t.repo;
+      c.append(rp);
+    }
     return c;
   }
   function memberCard(t, m, lead) {
@@ -228,6 +257,310 @@
   }
   const wiresAll = () => $$('.map').forEach(wires);
   addEventListener('resize', () => requestAnimationFrame(wiresAll));
+
+  /* ---------- suggested teams: live/recent usage, project roots, worktrees, co-active repos ---------- */
+  const sessionRoot = s => (s.repo && s.repo.root) || (s.project && s.project.id) || '';
+  const sessionProject = s => (s.project && (s.project.name || s.project.label)) || baseName(sessionRoot(s)) || '';
+  const sessionWorktree = s => (s.repo && s.repo.worktree ? s.repo.worktree : '');
+  const sessionName = s => s.name || s.title || s.session_id.slice(0, 8);
+  const sessionActivityAt = s => Math.max(epoch(s.status_updated_at), epoch(s.updated_at), epoch(s.started_at), epoch(s.last && s.last.ts));
+  const isWorking = s => s.availability === 'live' && (s.status === 'working' || s.status === 'busy' || !!s.waiting_for);
+  function orderMembersForLead(list, projName) {
+    const pLower = (projName || '').toLowerCase();
+    return list.slice().sort((a, b) => {
+      const aLead = sessionName(a).toLowerCase() === pLower || /-lead$/i.test(sessionName(a)) ? 0 : 1;
+      const bLead = sessionName(b).toLowerCase() === pLower || /-lead$/i.test(sessionName(b)) ? 0 : 1;
+      if (aLead !== bLead) return aLead - bLead;
+      const aWork = isWorking(a) ? 0 : 1, bWork = isWorking(b) ? 0 : 1;
+      if (aWork !== bWork) return aWork - bWork;
+      return sessionName(a).localeCompare(sessionName(b));
+    });
+  }
+  function dominantHeadModel(list) {
+    const counts = new Map();
+    for (const s of list) {
+      if (!s.head) continue;
+      const k = s.head + '|' + (s.served_model || s.model || '');
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top) {
+      const [head, model] = top[0].split('|');
+      return { head, model: model || null };
+    }
+    const p0 = provOf('claude') || SP.providers[0];
+    return { head: p0 ? p0.key : 'claude', model: p0 && p0.models[0] ? p0.models[0][1] : null };
+  }
+  function computeSuggestions(bound) {
+    const now = Date.now(), weekAgo = now - WEEK_MS;
+    const existingRepos = new Set(T.teams.map(t => normPath(t.repo)).filter(Boolean));
+    const existingNames = new Set(T.teams.map(t => t.name.trim().toLowerCase()).filter(Boolean));
+    const allSessions = [...sessions.values()];
+    const liveFree = allSessions.filter(s => s.availability === 'live' && !bound.has(s.session_id));
+
+    // Per-project statistics across live + recent (7-day) sessions and /api/projects
+    const byRepo = new Map();
+    const ensureRepo = (root, name) => {
+      const k = normPath(root);
+      if (!k) return null;
+      if (!byRepo.has(k)) byRepo.set(k, { key: k, root, name: name || baseName(root), liveFree: [], weekSessions: [], liveTrees: new Set(), allTrees: new Set() });
+      const e = byRepo.get(k);
+      if (name && !e.name) e.name = name;
+      return e;
+    };
+    for (const p of projects) ensureRepo(p.root || p.id, p.name || p.label);
+    for (const s of allSessions) {
+      const root = sessionRoot(s);
+      const entry = ensureRepo(root, sessionProject(s));
+      if (!entry) continue;
+      const at = sessionActivityAt(s);
+      const tree = sessionWorktree(s);
+      if (s.availability === 'live' || !at || at >= weekAgo) {
+        entry.weekSessions.push(s);
+        if (tree) entry.allTrees.add(normPath(tree));
+      }
+      if (s.availability === 'live' && !bound.has(s.session_id)) {
+        entry.liveFree.push(s);
+        if (tree) entry.liveTrees.add(normPath(tree));
+      }
+    }
+
+    const raw = [];
+    const coveredRepos = new Set();
+
+    // 1. Multi-worktree or multi-session ungrouped project root (not yet covered by a live team)
+    for (const e of byRepo.values()) {
+      if (existingRepos.has(e.key)) continue;
+      const liveN = e.liveFree.length;
+      const treeN = e.liveTrees.size;
+      if (liveN < 2 && treeN < 2) continue;
+      const workingN = e.liveFree.filter(isWorking).length;
+      const weekN = e.weekSessions.length;
+      const nm = existingNames.has(e.name.toLowerCase()) ? `${e.name}-team` : e.name;
+      if (existingNames.has(nm.toLowerCase())) continue;
+      const ordered = orderMembersForLead(e.liveFree, e.name);
+      const whyParts = [];
+      if (treeN >= 2) whyParts.push(Deck.count(treeN, 'active worktree'));
+      else whyParts.push('Shared project root');
+      if (workingN > 0) whyParts.push(`${workingN} working now`);
+      else whyParts.push(Deck.count(liveN, 'ungrouped session'));
+      if (weekN > liveN) whyParts.push(`${Deck.count(weekN, 'session')} this week`);
+      raw.push({
+        key: 'repo:' + e.key,
+        name: nm,
+        project: e.name,
+        repo: e.root,
+        reason: whyParts.join(' · '),
+        members: ordered.map(s => ({ id: s.session_id, name: sessionName(s), head: s.head, worktree: baseName(sessionWorktree(s)) || null })),
+        sessionIds: ordered.map(s => s.session_id),
+        slots: null,
+        score: 100 + workingN * 25 + treeN * 20 + liveN * 10 + Math.min(20, weekN),
+      });
+      coveredRepos.add(e.key);
+    }
+
+    // 2. Shared worktree branch with 2+ ungrouped live sessions (even if the parent repo already has a team)
+    const byTree = new Map();
+    for (const s of liveFree) {
+      const tree = sessionWorktree(s);
+      const root = sessionRoot(s);
+      if (!tree || normPath(tree) === normPath(root)) continue;
+      const rk = normPath(root);
+      if (rk && coveredRepos.has(rk)) continue;
+      const tk = normPath(tree);
+      if (!byTree.has(tk)) byTree.set(tk, { key: tk, tree, root: root || tree, project: sessionProject(s), list: [] });
+      byTree.get(tk).list.push(s);
+    }
+    for (const e of byTree.values()) {
+      if (e.list.length < 2) continue;
+      const wtName = baseName(e.tree);
+      if (!wtName || existingNames.has(wtName.toLowerCase())) continue;
+      const workingN = e.list.filter(isWorking).length;
+      const ordered = orderMembersForLead(e.list, wtName);
+      const whyParts = ['Shared worktree', Deck.count(ordered.length, 'ungrouped session')];
+      if (workingN > 0) whyParts.push(`${workingN} working now`);
+      raw.push({
+        key: 'wt:' + e.key,
+        name: wtName,
+        project: e.project || wtName,
+        repo: e.root,
+        reason: whyParts.join(' · '),
+        members: ordered.map(s => ({ id: s.session_id, name: sessionName(s), head: s.head, worktree: wtName })),
+        sessionIds: ordered.map(s => s.session_id),
+        slots: null,
+        score: 90 + workingN * 20 + ordered.length * 10,
+      });
+    }
+
+    // 3. Co-active sibling repos: 2+ ungrouped live sessions working concurrently across distinct uncovered repos
+    const soloActive = [];
+    for (const e of byRepo.values()) {
+      if (existingRepos.has(e.key) || coveredRepos.has(e.key)) continue;
+      if (e.liveFree.length !== 1) continue;
+      const s = e.liveFree[0];
+      const at = sessionActivityAt(s);
+      if (isWorking(s) || (at && now - at <= CO_ACTIVE_MS)) soloActive.push({ repo: e, session: s, parent: normPath(parentDir(e.root)) });
+    }
+    if (soloActive.length >= 2) {
+      // prefer repos sharing a parent workspace directory; otherwise take the co-active group
+      const byParent = new Map();
+      for (const item of soloActive) {
+        const pk = item.parent || '*';
+        if (!byParent.has(pk)) byParent.set(pk, []);
+        byParent.get(pk).push(item);
+      }
+      const group = [...byParent.values()].sort((a, b) => b.length - a.length)[0];
+      if (group && group.length >= 2) {
+        const picked = group.slice(0, 4);
+        const repoNames = picked.map(x => x.repo.name).sort();
+        const coName = repoNames.length === 2 ? `${repoNames[0]}-${repoNames[1]}` : `${baseName(parentDir(picked[0].repo.root)) || repoNames[0]}-cross`;
+        if (!existingNames.has(coName.toLowerCase())) {
+          const ordered = orderMembersForLead(picked.map(x => x.session), '');
+          const workingN = ordered.filter(isWorking).length;
+          const whyParts = ['Co-active repos', `${Deck.count(picked.length, 'repo')} active together`];
+          if (workingN > 0) whyParts.push(`${workingN} working now`);
+          raw.push({
+            key: 'co:' + picked.map(x => x.repo.key).sort().join('+'),
+            name: coName,
+            project: repoNames.join(' + '),
+            repo: picked[0].repo.root,
+            reason: whyParts.join(' · '),
+            members: ordered.map(s => ({ id: s.session_id, name: sessionName(s), head: s.head, worktree: sessionProject(s) })),
+            sessionIds: ordered.map(s => s.session_id),
+            slots: null,
+            score: 65 + workingN * 15 + picked.length * 8,
+          });
+        }
+      }
+    }
+
+    // 4. High-usage project setup without a team (multiple worktrees or >= 3 sessions this week)
+    for (const e of byRepo.values()) {
+      if (existingRepos.has(e.key) || coveredRepos.has(e.key)) continue;
+      const weekN = e.weekSessions.length;
+      const treeN = e.allTrees.size;
+      const hasLive = e.liveFree.length > 0;
+      if (weekN < 3 && treeN < 2) continue;
+      const nm = existingNames.has(e.name.toLowerCase()) ? `${e.name}-team` : e.name;
+      if (existingNames.has(nm.toLowerCase())) continue;
+      const hm = dominantHeadModel(e.weekSessions);
+      const whyParts = [];
+      if (treeN >= 2) whyParts.push(Deck.count(treeN, 'worktree'));
+      whyParts.push(`${Deck.count(weekN, 'session')} this week`);
+      whyParts.push('no team yet');
+      const liveIds = e.liveFree.map(s => s.session_id);
+      const members = hasLive
+        ? [...e.liveFree.map(s => ({ id: s.session_id, name: sessionName(s), head: s.head, worktree: baseName(sessionWorktree(s)) || null })), { id: null, name: 'Builder slot', head: hm.head, worktree: null }]
+        : [{ id: null, name: 'Lead', head: hm.head, worktree: null }, { id: null, name: 'Builder', head: hm.head, worktree: null }];
+      const slots = hasLive
+        ? [...e.liveFree.map((s, i) => ({ id: i ? 'member-' + i : 'lead', role: i ? 'Builder' : 'Lead', head: s.head, lead: !i })),
+          { id: 'builder-1', role: 'Builder', head: hm.head, model: hm.model || undefined, lead: false }]
+        : [{ id: 'lead', role: 'Lead', head: hm.head, model: hm.model || undefined, lead: true },
+          { id: 'builder-1', role: 'Builder', head: hm.head, model: hm.model || undefined, lead: false }];
+      raw.push({
+        key: 'proj:' + e.key,
+        name: nm,
+        project: e.name,
+        repo: e.root,
+        reason: whyParts.join(' · '),
+        members,
+        sessionIds: liveIds,
+        slots,
+        score: 40 + Math.min(30, weekN * 4) + treeN * 10 + (hasLive ? 15 : 0),
+      });
+    }
+
+    raw.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    return raw;
+  }
+
+  async function createSuggestedTeam(sg) {
+    if (!sg.slots && sg.sessionIds && sg.sessionIds.length) {
+      return makeTeam(sg.name, sg.repo, sg.sessionIds);
+    }
+    const slots = sg.slots || [];
+    const res = await API.put('/api/teams', { name: sg.name, goal: '', repo: sg.repo, slots }, { 'Idempotency-Key': once() });
+    if (!res.ok) return res;
+    fresh.add(res.body.id);
+    if (sg.sessionIds && sg.sessionIds.length) {
+      const bindings = Object.fromEntries(sg.sessionIds.map((sid, i) => [slots[i].id, sid]));
+      return API.put('/api/teams/' + enc(res.body.id) + '/sessions', { bindings });
+    }
+    return res;
+  }
+
+  let drawnSuggestSig = '';
+  function drawSuggestions() {
+    const sec = $('#suggested');
+    if (!sec) return false;
+    const all = T.suggestions || [];
+    const visible = all.filter(sg => !dismissed.has(sg.key)).slice(0, 4);
+    const dismissedCount = all.filter(sg => dismissed.has(sg.key)).length;
+    const sig = JSON.stringify({ d: dismissedCount, v: visible.map(x => [x.key, x.name, x.project, x.reason, x.members.map(m => m.name + ':' + (m.worktree || ''))]) });
+    if (sig === drawnSuggestSig) return false;
+    drawnSuggestSig = sig;
+    if (!visible.length) {
+      sec.hidden = true;
+      sec.replaceChildren();
+      return true;
+    }
+    sec.hidden = false;
+    const head = h('div', 'sg-head');
+    const headL = h('div', 'sg-head-l');
+    headL.append(h('span', 'eyebrow', 'Suggested teams'), h('span', 'sg-sub', `${Deck.count(visible.length, 'suggestion')} from active sessions and projects`));
+    head.append(headL);
+    if (dismissedCount > 0) {
+      head.append(btn('btn quiet', `Show ${dismissedCount} dismissed`, () => {
+        for (const sg of all) dismissed.delete(sg.key);
+        saveDismissed();
+        drawSuggestions();
+      }));
+    }
+    const grid = h('div', 'sg-grid');
+    for (const sg of visible) {
+      const card = h('article', 'sg-card');
+      card.dataset.suggest = sg.key;
+      const accent = projAccent(sg.repo || sg.project || sg.name);
+      if (accent) { card.classList.add('has-proj'); card.style.setProperty('--proj-accent', accent); }
+      const top = h('div', 'sg-top');
+      const proj = h('span', 'sg-proj');
+      if (accent) { const pd = h('span', 'proj-dot'); pd.setAttribute('aria-hidden', 'true'); proj.append(pd); }
+      proj.append(h('span', 'sg-proj-txt', sg.project || baseName(sg.repo) || 'Workspace'));
+      top.append(proj);
+      const title = h('h2', 'sg-title', sg.name);
+      const whyEl = h('p', 'sg-why', sg.reason);
+      const membersEl = h('div', 'sg-members');
+      sg.members.slice(0, 6).forEach(m => {
+        const chip = h('span', 'sg-chip');
+        const dot = h('i'); dot.style.setProperty('--pc', pc(m.head));
+        const label = m.worktree && m.worktree !== sg.project ? `${m.name} · ${m.worktree}` : m.name;
+        chip.append(dot, h('span', 'sg-chip-nm', label));
+        membersEl.append(chip);
+      });
+      if (sg.members.length > 6) membersEl.append(h('span', 'sg-chip', `+${sg.members.length - 6}`));
+      const acts = h('div', 'sg-acts');
+      const sv = Deck.saveState({ rest: () => '' });
+      const createBtn = btn('btn primary', 'Create team', () => {
+        createBtn.disabled = true;
+        commit(sv, async () => {
+          const res = await createSuggestedTeam(sg);
+          if (!res.ok) createBtn.disabled = false;
+          return res;
+        }, 'Created');
+      });
+      const dismissBtn = btn('btn quiet', 'Dismiss', () => {
+        dismissed.add(sg.key);
+        saveDismissed();
+        drawSuggestions();
+      });
+      acts.append(createBtn, dismissBtn, sv);
+      const hdr = h('div'); hdr.append(top, title);
+      card.append(hdr, whyEl, membersEl, acts);
+      grid.append(card);
+    }
+    sec.replaceChildren(head, grid);
+    return true;
+  }
 
   /* ---------- under the teams ---------- */
   function more() {

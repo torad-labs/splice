@@ -53,6 +53,13 @@ internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClie
         val on = onText(mode)
         val tools = list(mode["tools"]).mapNotNull { JsonScalars.str(it as? JsonObject, "offered_as") }
             .joinToString(", ")
+        val hooks = list(mode["hooks"]).mapNotNull { JsonScalars.str(it as? JsonObject, "moment") }
+            .joinToString(", ")
+        val surface = when {
+            tools.isNotEmpty() -> tools
+            hooks.isNotEmpty() -> "hooks: $hooks"
+            else -> ""
+        }
         val callers = list(mode["callers_off"]).mapNotNull(JsonScalars::str)
         val notFor = if (callers.isEmpty()) "" else "  not for ${callers.joinToString(", ")}"
         val name = JsonScalars.str(mode, "name").orEmpty()
@@ -60,7 +67,7 @@ internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClie
         val taken = (mode["server_taken"] as? JsonPrimitive)?.booleanOrNull == true
         val server = JsonScalars.str(mode, "server").orEmpty()
         val yours = if (taken) "  not served: your MCP server '$server' has the name" else ""
-        return "  mode  $name  $on  ${JsonScalars.str(mode, "kind").orEmpty()}  $tools$notFor$yours"
+        return "  mode  $name  $on  ${JsonScalars.str(mode, "kind").orEmpty()}  $surface$notFor$yours"
     }
 
     private fun list(value: JsonElement?): List<JsonElement> = (value as? JsonArray).orEmpty()

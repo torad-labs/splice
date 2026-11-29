@@ -77,13 +77,28 @@ internal class DoorCatalog(
     /** Claude's tiers, the one listed first between two models of one version. */
     private val tierOrder = listOf("fable", "opus", "sonnet", "haiku")
 
-    /** Each catalog model a provider in the door serves: Claude's models first, newest version to oldest (a tier's
-     *  order, fable, opus, sonnet, haiku, between two of one version), then every other model in the catalog's order.
-     *  Until Nov 21, 2026 all of them kept the catalog's order, and Claude's models sat in the middle of each list. */
-    val served: List<ServedModel> = lineup.catalog.models.mapNotNull(::served).let { all ->
+    /** Every discovered catalog model a provider in the door can run (before per-provider serving policy filtering):
+     *  Claude's models first, newest version to oldest (a tier's order, fable, opus, sonnet, haiku, between two of one
+     *  version), then every other model in the catalog's order. */
+    val discovered: List<ServedModel> = lineup.catalog.models.mapNotNull(::served).let { all ->
         val (claude, others) = all.partition { it.claude != null }
         claude.sortedWith(::newestFirst) + others
     }
+
+    /** Every discovered catalog model of a provider only Desktop runs (before per-provider serving policy filtering). */
+    val discoveredDesktopOnly: List<ServedModel> = lineup.catalog.models.mapNotNull { fact ->
+        val id = ModelTierSuffix.strip(fact.id)
+        val rows = lineup.desktopModels
+            .filter { it.provider == fact.provider && ModelTierSuffix.strip(it.upstream) == id }
+        lineup.desktopOnly.firstOrNull { it.key == fact.provider }
+            ?.takeIf { rows.isNotEmpty() }
+            ?.let { ServedModel(fact, it, rows, null, codeWindows.codeWindow1m) }
+    }
+
+    /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. Unconfigured
+     *  providers default to LATEST (newest version per family plus configured slots, explicit pins, and declared
+     *  static models on non-login providers). */
+    val served: List<ServedModel> = lineup.catalog.modelPolicy.filterServed(discovered)
 
     /** Each tier's newest Claude model served: the one that tier's alias runs. */
     private val newest: Map<String, String> = served.mapNotNull { it.claude }.distinct()
@@ -98,7 +113,8 @@ internal class DoorCatalog(
 
     /** Claude Desktop's list: the door's, then the models of the providers only Desktop runs (desktop-antigravity),
      *  which are in this list alone. */
-    private val desktop: List<ServedModel> = (door + desktopOnly).distinctBy { it.desktopId }
+    private val desktop: List<ServedModel> =
+        (door + lineup.catalog.modelPolicy.filterServed(discoveredDesktopOnly)).distinctBy { it.desktopId }
 
     /** Both paths use the same model-list format, with each caller's selector for each model. */
     fun discovery(
@@ -158,17 +174,6 @@ internal class DoorCatalog(
                 put("command", row.provider)
             }
         }
-    }
-
-    /** Each catalog model of a provider only Desktop runs, with that provider's rows of it. None is Claude's: those
-     *  providers list no Claude id (AntigravityCatalog). */
-    private val desktopOnly: List<ServedModel> get() = lineup.catalog.models.mapNotNull { fact ->
-        val id = ModelTierSuffix.strip(fact.id)
-        val rows = lineup.desktopModels
-            .filter { it.provider == fact.provider && ModelTierSuffix.strip(it.upstream) == id }
-        lineup.desktopOnly.firstOrNull { it.key == fact.provider }
-            ?.takeIf { rows.isNotEmpty() }
-            ?.let { ServedModel(fact, it, rows, null, codeWindows.codeWindow1m) }
     }
 
     private fun served(fact: CatalogModel): ServedModel? {

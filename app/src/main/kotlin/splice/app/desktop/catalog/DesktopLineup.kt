@@ -89,7 +89,7 @@ internal data class DesktopLineup(
             providers = serving,
             models = models.filter { it.provider in kept },
             leftOut = leftOut.filter { it.provider in kept },
-            catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }),
+            catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }, catalog.modelPolicy),
             desktopOnly = desktop,
             desktopModels = desktopModels.filter { it.provider in kept },
         )
@@ -138,9 +138,10 @@ internal class DesktopProviders(
     private val desktopOnly: ServingProviders,
     private val aliases: SelectorAliases,
     private val published: PublishedCatalog,
+    private val modelPolicy: GatewayModelPolicySource = GatewayModelPolicySource { GatewayModelPolicy() },
 ) {
-    /** The door now, with the catalog published last. */
-    suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog())
+    /** The door now, with the catalog published last and the live gateway model serving policy. */
+    suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog().copy(modelPolicy = modelPolicy()))
 
     /** The catalog published last; empty before the first [publish]. */
     fun catalog(): ProviderCatalog = published.current

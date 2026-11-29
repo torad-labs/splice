@@ -12,6 +12,7 @@ import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelServeWindows
 import splice.core.topology.ChatEffortVocabularyConfig
+import splice.provider.antigravity.ANTIGRAVITY_KEY
 
 /** One signed-in, configured provider's live catalog, as the caller reads it: [provider] is the key splice.toml (or
  *  the provider's own name) gives it, [catalog] the model catalog of the head the caller chose to read it from, and
@@ -39,14 +40,18 @@ internal class CatalogBuild {
         val id = catalog.stripSuffixes(entry.id)
         val listing = entry.listed?.listing ?: ModelListing()
         val known = KnownModelMetadata.find(catalog.vendorBaseUrl, id)
+            ?: KnownModelMetadata.findByProvider(source.provider, id)
         val label = label(id, entry, known)
-        val description = listing.description.ifBlank { entry.description }.ifBlank { known?.description.orEmpty() }
+        val contextWindow = ModelServeWindows.forRow(catalog, entry.id)
         val unreasoning = noReasoning(listing)
         val declared = source.effortVocabulary?.takeIf { !unreasoning && declaredMatches(it, id) }
         val declaredLevels = declared?.let { declaredLevels(it, id) }.orEmpty()
         val knownLevels = known?.reasoningLevels.orEmpty().takeUnless { unreasoning }.orEmpty()
         val levels = listing.efforts.ifEmpty { declaredLevels }.ifEmpty { knownLevels }
         val declaredDefault = declared?.default?.takeIf { it in levels }
+        val description = listing.description.ifBlank { entry.description }
+            .ifBlank { known?.description.orEmpty() }
+            .ifBlank { fallbackDescription(source.provider, contextWindow, levels) }
         return CatalogModel(
             provider = source.provider,
             id = id,
@@ -56,9 +61,21 @@ internal class CatalogBuild {
             defaultReasoningLevel =
             listing.defaultEffort ?: declaredDefault ?: known?.defaultEffort?.takeIf { it in levels },
             reasons = listing.reasons || levels.isNotEmpty(),
-            contextWindow = ModelServeWindows.forRow(catalog, entry.id),
+            contextWindow = contextWindow,
             source = listing.source,
         )
+    }
+
+    private fun fallbackDescription(provider: String, contextWindow: Long, levels: List<String>): String {
+        if (!provider.equals(ANTIGRAVITY_KEY, ignoreCase = true)) return ""
+        val window = when {
+            contextWindow >= ONE_MILLION_WINDOW -> "1M context window"
+            contextWindow >= ONE_THOUSAND_WINDOW -> "${contextWindow / ONE_THOUSAND_WINDOW}K context window"
+            else -> null
+        }
+        val effort = "adjustable reasoning effort".takeIf { levels.isNotEmpty() }
+        val traits = listOfNotNull(window, effort).joinToString(" and ")
+        return if (traits.isEmpty()) "Antigravity model." else "Antigravity model with $traits."
     }
 
     /** Whether a provider-declared vocabulary speaks for [id]: the same model scope the wire honours
@@ -117,3 +134,9 @@ private val REVISION_SUFFIX = Regex("(?i)[-_](?=[0-9a-f]{8,16}$)(?=[0-9a-f]*[a-f
 /** The effort rungs in ascending order, for a declared vocabulary's words, which arrive keyed by client level and so
  *  in no order of their own. A word the ladder doesn't rank keeps its first-seen place after the ranked ones. */
 private val EFFORT_LADDER = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+// Context window threshold for formatting 1M windows in fallback Antigravity descriptions.
+private const val ONE_MILLION_WINDOW: Long = 1_000_000L
+
+// Context window divisor for formatting K-token windows in fallback Antigravity descriptions.
+private const val ONE_THOUSAND_WINDOW: Long = 1_000L

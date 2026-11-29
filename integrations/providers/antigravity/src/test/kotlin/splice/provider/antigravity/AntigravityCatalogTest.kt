@@ -75,4 +75,39 @@ internal class AntigravityCatalogTest {
         assertEquals(setOf(1_048_576L), catalog.models.map { it.contextWindow }.toSet())
         assertEquals("gemini-4-neon", catalog.pinnedModel)
     }
+
+    @Test
+    fun `wire descriptions from configOptions and availableModels are parsed and forwarded`() {
+        val described = Json.parseToJsonElement(
+            """
+            {
+              "sessionId": "s-desc",
+              "models": {
+                "availableModels": [
+                  {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)", "description": "Fallback"},
+                  {"modelId": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)", "description": "Flash wire"}
+                ],
+                "currentModelId": "gemini-4-neon-high"
+              },
+              "configOptions": [
+                {"id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon", "options": [
+                  {"value": "gemini-4-neon", "name": "Gemini 4 Neon", "description": "Primary option description"},
+                  {"value": "gemini-3.8-flash", "name": "Gemini 3.8 Flash"}
+                ]},
+                {"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [
+                  {"value": "low", "name": "Low"},
+                  {"value": "high", "name": "High"}
+                ]}
+              ]
+            }
+            """,
+        ).jsonObject
+        val built = AntigravityCatalog().of(AgyRosterReader().of(described, 1_048_576))
+            ?: error("expected catalog")
+        val byId = built.models.associateBy { it.id }
+        assertEquals("Primary option description", byId.getValue("gemini-4-neon").description)
+        assertEquals("Primary option description", byId.getValue("gemini-4-neon").listed?.listing?.description)
+        assertEquals("Flash wire", byId.getValue("gemini-3.8-flash").description)
+        assertEquals("Flash wire", byId.getValue("gemini-3.8-flash").listed?.listing?.description)
+    }
 }

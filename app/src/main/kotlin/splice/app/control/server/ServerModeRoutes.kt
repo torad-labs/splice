@@ -33,6 +33,7 @@ internal class ServerModeRoutes(private val replies: ServerModeReplies, private 
     fun register(route: Route) {
         route.get("/api/server/keys") { guard.guarded(call) { listKeys(call) } }
         route.post("/api/server/keys") { guard.guarded(call) { createKey(call) } }
+        route.post("/api/server/keys/import") { guard.guarded(call) { importKey(call) } }
         route.delete("/api/server/keys/{$PREFIX_PARAM}") { guard.guarded(call) { revokeKey(call) } }
         route.delete("/api/server/people/{$PERSON_PARAM}/keys") { guard.guarded(call) { revokePerson(call) } }
         route.put("/api/server/people/{$PERSON_PARAM}") { guard.guarded(call) { setPerson(call) } }
@@ -50,6 +51,11 @@ internal class ServerModeRoutes(private val replies: ServerModeReplies, private 
     private suspend fun createKey(call: ApplicationCall) {
         val mode = running(call) ?: return
         say(call, mode.keyApi.create(jsonBody.parse(call)))
+    }
+
+    private suspend fun importKey(call: ApplicationCall) {
+        val mode = running(call) ?: return
+        say(call, mode.keyApi.importKey(jsonBody.parse(call)))
     }
 
     private suspend fun revokeKey(call: ApplicationCall) {

@@ -41,13 +41,16 @@ const FEED = [
 const feed = () => new Response(new ReadableStream({
   start(c) { for (const [event, data] of FEED) c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); },
 }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
-// a reply longer than any screen here, written a paragraph at a time
+// a reply longer than any screen here, written a paragraph at a time; a test that scrolls up mid-stream can hold
+// the second half behind holdGrow so slow runners never finish all 40 chunks before scrollTo(0, 0) runs
+let holdGrow: Promise<void> | null = null;
 const growing = () => new Response(new ReadableStream({
   async start(c) {
     const say = (event: string, data: unknown) => c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
     say("hello", { session: "s-grow", live: ["t9"] });
     say("turn", { turn: "t9", message: "msg_grow", agent: null, model: "acme-1", head: "acme", compact: false, at: Date.now() });
     for (let i = 1; i <= 40; i++) {
+      if (i === 21 && holdGrow) await holdGrow;
       await Bun.sleep(30);
       say("text", { turn: "t9", index: 0, delta: `Paragraph ${i} of the long report about the harbor chart.\n\n` });
     }
@@ -173,16 +176,21 @@ test("a working open session displays an animated working line with spinner, ver
 }, 30_000);
 
 test("scrolling up during streaming reveals the New messages below pill and clicking it returns to the bottom", async () => {
+  let release!: () => void;
+  holdGrow = new Promise<void>((r) => { release = r; });
   const page = await at("#s-grow");
   try {
     await expect(page.locator("#thread .rv-turn")).toContainText("Paragraph 12 of the long report", { timeout: 10_000 });
     await page.evaluate(() => window.scrollTo(0, 0));
+    release();
     const jump = page.locator("#cvJump");
     await expect(jump).toBeVisible({ timeout: 10_000 });
     await expect(jump).toContainText("New messages below");
     await jump.click();
     await expect(jump).toBeHidden({ timeout: 5_000 });
   } finally {
+    release();
+    holdGrow = null;
     await page.close();
   }
 }, 30_000);
@@ -356,3 +364,72 @@ test("a session splice cannot find opens on No transcript, an unreadable one on 
     await page.close();
   }
 }, 40_000);
+
+test("when a session is open the composer aligns with the chat history container across viewports and shows the active target bar", async () => {
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+    { width: 3840, height: 2160 },
+    { width: 390, height: 844 },
+  ]) {
+    const page = await browser.newPage({ viewport });
+    try {
+      await page.goto(`${s.url}/sessions.html#s-talk`);
+      await expect(page.locator("#thread .rv")).toContainText("The parser reads the new column now.", { timeout: 10_000 });
+      await expect(page.locator("body")).toHaveClass(/is-conv/);
+      const bar = page.locator("#cvCompBar");
+      await expect(bar).toBeVisible();
+      await expect(bar).toContainText("Replying to");
+      await expect(bar).toContainText("chart-writer");
+      await expect(bar.locator(".cv-comp-proj")).toContainText("harbor");
+
+      const geom = await page.evaluate(() => {
+        const t = document.querySelector("#thread")!.getBoundingClientRect();
+        const c = document.querySelector("#compWrap")!.getBoundingClientRect();
+        return {
+          leftDiff: Math.abs(Math.round(c.left - t.left)),
+          widthDiff: Math.abs(Math.round(c.width - t.width)),
+          bottomGap: Math.abs(Math.round(innerHeight - c.bottom)),
+        };
+      });
+      bunExpect(geom.leftDiff).toBeLessThanOrEqual(2);
+      bunExpect(geom.widthDiff).toBeLessThanOrEqual(2);
+      bunExpect(geom.bottomGap).toBeLessThanOrEqual(2);
+
+      // Returning to the board restores the overview mode and hides the conversation target bar
+      await page.locator("#back").click();
+      await expect(page.locator("body")).not.toHaveClass(/is-conv/);
+      await expect(bar).toBeHidden();
+    } finally {
+      await page.close();
+    }
+  }
+}, 60_000);
+
+test("starting the manager from the overview composer on a fresh install selects the first ready head when m.head is null", async () => {
+  const localStub = stub({
+    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
+    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
+    "/api/sessions": { reading: true, sessions: [] },
+    "/api/teams": { teams: [] },
+    "/api/manager": { state: "off", head: null, session_id: null, heads: [{ key: "acme", label: "claude-acme", ready: true }] },
+    "POST /api/manager/start": { state: "live", head: "acme", session_id: "mgr-1" },
+    "POST /api/sessions/mgr-1/say": { ok: true },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${localStub.url}/sessions.html`);
+    const ta = page.locator("#compWrap textarea");
+    await expect(ta).toBeVisible({ timeout: 10_000 });
+    await ta.fill("Status check");
+    await ta.press("Enter");
+    await expect.poll(() => localStub.calls.find((c) => c.method === "POST" && c.path === "/api/manager/start")?.body, { timeout: 10_000 })
+      .toEqual({ head: "acme" });
+    await expect.poll(() => localStub.calls.find((c) => c.method === "POST" && c.path === "/api/sessions/mgr-1/say")?.body, { timeout: 10_000 })
+      .toEqual({ text: "Status check" });
+  } finally {
+    await page.close();
+    localStub.stop();
+  }
+}, 30_000);

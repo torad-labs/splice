@@ -39,6 +39,7 @@ internal enum class ReportBy(public val wire: String) {
     CURRENT_TEAM("current-team"),
     DAY("day"),
     MODEL("model"),
+    COMMAND("command"),
     DEVICE("device"),
 }
 
@@ -89,6 +90,7 @@ internal class UsageReport(
         ReportBy.CURRENT_TEAM -> teamKey(people.team(row.person, teams))
         ReportBy.DAY -> Instant.parse(row.at).atZone(zone).toLocalDate().toString()
         ReportBy.MODEL -> row.model ?: UNNAMED_MODEL
+        ReportBy.COMMAND -> row.command.ifBlank { UNNAMED_COMMAND }
         ReportBy.DEVICE -> row.device
     }
 
@@ -124,6 +126,7 @@ internal class UsageReport(
     }
 }
 
-// The key of the rows of a person with no team, and of a request refused before it named a model.
+// The key of the rows of a person with no team, and of a request refused before it named a model or command.
 private const val NO_TEAM = "(no team)"
 private const val UNNAMED_MODEL = "(no model)"
+private const val UNNAMED_COMMAND = "(no command)"

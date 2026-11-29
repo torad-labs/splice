@@ -19,8 +19,9 @@ modes/<name>/
 ```
 
 `modes/api` is `:modes-api`, the contract every mode implements and the catalog that finds and checks modes.
-`modes/template` is a working door mode to copy, and `modes/templateapp` a working mcp mode with an MCP App. Both
-ship off.
+`modes/template` is a working door mode to copy, `modes/templateapp` a working mcp mode with an MCP App, and
+`modes/gather` is the first shipped request-lifecycle-only mode (no tools, no UI; runs on `session_start`). All three
+ship off by default.
 
 ## The manifest
 
@@ -28,9 +29,9 @@ ship off.
 | --- | --- | --- | --- |
 | `name` | string | required | The mode's name: its folder's name. |
 | `summary` | string | required | One line on what the mode gives the model, shown in the console and the list. |
-| `server` | string | required | The model sees each tool as `mcp__<server>__<tool>`. |
+| `server` | string | required for mcp or tool modes (`name` for zero-tool door modes) | The model sees each tool as `mcp__<server>__<tool>`. |
 | `handler` | string | required | The class that answers the mode's calls, e.g. `splice.modes.template.TemplateMode`. |
-| `tools` | list of strings | required | The tools, in the order they are offered; each has `tools/<tool>.json` and `tools/<tool>.md`. |
+| `tools` | list of strings | `[]` (at least one tool, hook, or route required) | The tools, in the order they are offered; each has `tools/<tool>.json` and `tools/<tool>.md`. Omit or set `[]` for a request-lifecycle-only or API-only mode. |
 | `kind` | `"door"` or `"mcp"` | `"door"` | `"door"`: splice holds and answers each call inside itself, and the client never sees it. `"mcp"`: the mode is a real MCP server the daemon answers under `server`, so the client sees its tools and calls as any MCP tool's (see "An mcp mode"). |
 | `on` | boolean | `false` | Whether the mode is on for every session by default. splice.toml's `[modes.<name>]` overrides it. |
 | `on_for` | list of callers | `[]` | Callers the mode is on for by default while `on` is false. Today it takes `"desktop"` alone: on for Claude Desktop's own sessions and for no terminal's. A default like `on`, so splice.toml's `[modes.<name>] on` overrides it for every caller. `visual` says `["desktop"]`: Desktop draws, and a terminal draws nothing. |
@@ -200,7 +201,51 @@ worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "HOOK_K
 - **What it is not.** A request hook shapes what the provider sees; it cannot run a tool for the harness. The harness
   still runs its own tools, on its own machine, with its own permissions.
 
-`GET /api/modes` lists each mode's hooks with their moment, time limit, failure policy, order and worker.
+`GET /api/modes` lists each mode's hooks with their moment, time limit, failure policy, order and worker, and marks a
+zero-tool, zero-UI hook mode with `"lifecycle_only": true`.
+
+## Request-lifecycle-only (API-only) mods
+
+A mode does not need UI resources or model-callable tools. A **request-lifecycle-only** mode runs with `kind = "door"`,
+`tools = []` (or `tools` omitted), and zero `[[resources]]`, acting strictly on request lifecycle hooks
+(`session_start`, `before_tool_call`, `after_tool_call`, `on_stop`, `request`, `response`) and/or management and team
+server API routes (`/api/...`, `/server/mod/<name>/...`). Splice never injects empty MCP tool declarations or MCP
+server entries into launches or Claude Desktop configs for it.
+
+- **In-process example (`modes/gather`).** `modes/gather` is the first shipped request-lifecycle-only mode (off by
+  default; enable via `[modes.gather] on = true` or Settings > Modes). On `session_start`, it safely scans the session's
+  workspace folder inside strict symlink, secret, time, and 6 KiB byte bounds and returns `ModeHookAnswer.AddContext` so
+  Splice attaches the orientation brief to the first user message once and replays it byte-for-byte across subsequent
+  turns until compaction. It also exposes `GET /api/modes/gather/last[?session=<id>]` for inspecting the last gather
+  summary metadata.
+- **Building your own in-process lifecycle mod:**
+  1. Create `modes/<name>/build.gradle.kts` (`plugins { id("splice.mode") }`) and `modes/<name>/mode.toml` with
+     `kind = "door"`, `tools = []` (or omitted), and at least one `[hooks.<moment>]` table (or `routes` on the handler).
+     `server` may be omitted on zero-tool `door` modes and defaults to `name`.
+  2. Implement `Mode` and `ModeHooks` in `splice.modes.<name>.<Class>` (`Mode.answer` defaults to an error answer when
+     no tools are declared), override `hook(call: ModeHookCall)` to return `ModeHookAnswer`, and optionally expose
+     management `routes` or `serve(request)`.
+- **Out-of-process HTTP or MCP workers (no JVM hook logic required):**
+  Declare a `worker` under `[hooks.<moment>]` in `mode.toml` so Splice posts JSON (`moment`, `session`, `body`) to your
+  own local service or MCP server:
+
+```toml
+# mode.toml (request-lifecycle-only mode backed by an HTTP worker)
+name = "policy"
+summary = "Checks requests against an external HTTP policy service."
+handler = "splice.modes.policy.PolicyMode"
+kind = "door"
+tools = []
+on = false
+
+[hooks.request]
+timeout_s = 5
+on_failure = "closed"
+worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "POLICY_HOOK_KEY" }
+```
+
+`GET /api/modes` reports `"lifecycle_only": true` with `"tools": []` and `"resources": []`, and `splice status` shows
+its hook moments (`hooks: session_start`) in place of tools.
 
 ## The contract
 

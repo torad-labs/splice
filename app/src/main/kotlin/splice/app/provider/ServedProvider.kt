@@ -31,6 +31,9 @@ internal interface ServedProvider {
     /** The model a session that names none runs on: the one declared, else the first declared or listed. */
     val pinnedModel: String?
 
+    /** The model explicitly set via `pinned_model` in splice.toml, or null when only falling back to the first model. */
+    val configuredPinnedModel: String? get() = null
+
     /** The wire dialect as splice.toml spells it, which Desktop's web search, fetch and files read. */
     val dialect: String?
 

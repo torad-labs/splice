@@ -10,8 +10,9 @@ import splice.core.server.ModResponse
  *  `/server/mod/<name>/...`. A mode class has a public no-argument constructor, so the ServiceLoader can make it. */
 public interface Mode {
     /** The answer to [call], a text or an error the model reads. A handler that throws is answered for it:
-     *  "mode <name> failed: <exception class>", as an error. */
-    public fun answer(call: ModeCall): ModeAnswer
+     *  "mode <name> failed: <exception class>", as an error. A request-lifecycle-only mode with no tools may keep the
+     *  default error answer. */
+    public fun answer(call: ModeCall): ModeAnswer = ModeAnswer.Error("this mode declares no tool ${call.tool}")
 
     /** The content of the resource [uri], for one the manifest declares with no `file`; null when this mode has none
      *  to give for it. Only an mcp mode is asked, and only for a resource its manifest lists. */

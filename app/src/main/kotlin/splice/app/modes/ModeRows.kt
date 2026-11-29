@@ -69,6 +69,7 @@ internal class ModeRows(private val modes: DaemonModes) {
         put("server", manifest.server)
         if (manifest.kind == ModeKind.MCP) put("server_taken", modes.taken(mode))
         put("prompt", mode.prompt != null)
+        put("lifecycle_only", mode.lifecycleOnly)
         put("tools", tools(mode))
         put("resources", resources(mode))
         put("hooks", hooks(mode))

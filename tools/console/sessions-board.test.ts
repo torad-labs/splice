@@ -337,3 +337,105 @@ test("active project and team columns can collapse and expand in place, persisti
     localStub.stop();
   }
 }, 30_000);
+
+test("project columns and badges carry deterministic accent colours, header chevron collapses to a compact strip, and Collapse groups toggles all groups", async () => {
+  const multiSessions = [
+    row("r-1", "reef-voice", {
+      status: "working",
+      cwd: "/work/reef/voice",
+      repo: { root: "/work/reef", worktree: "/work/reef/voice" },
+      project: { id: "/work/reef", name: "reef", label: "reef" },
+    }),
+    row("r-2", "reef-audio", {
+      status: "idle",
+      cwd: "/work/reef/audio",
+      repo: { root: "/work/reef", worktree: "/work/reef/audio" },
+      project: { id: "/work/reef", name: "reef", label: "reef" },
+    }),
+    row("o-1", "orbit-api", {
+      status: "working",
+      cwd: "/work/orbit/api",
+      repo: { root: "/work/orbit", worktree: "/work/orbit/api" },
+      project: { id: "/work/orbit", name: "orbit", label: "orbit" },
+    }),
+    row("o-2", "orbit-ui", {
+      status: "idle",
+      cwd: "/work/orbit/ui",
+      repo: { root: "/work/orbit", worktree: "/work/orbit/ui" },
+      project: { id: "/work/orbit", name: "orbit", label: "orbit" },
+    }),
+  ];
+  const localStub = stub({
+    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
+    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
+    "/api/sessions": () => ({ reading: true, sessions: multiSessions }),
+    "/api/teams": () => ({ teams: [] }),
+    "/api/sessions/history": { sessions: [] },
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${localStub.url}/sessions.html`);
+    const reef = column(page, "reef");
+    const orbit = column(page, "orbit");
+    await expect(reef).toBeVisible({ timeout: 10_000 });
+    await expect(orbit).toBeVisible({ timeout: 10_000 });
+
+    // Project columns have deterministic accent tokens and visible accent dots; loose column has none
+    await expect(reef).toHaveClass(/has-proj/);
+    await expect(orbit).toHaveClass(/has-proj/);
+    await expect(reef.locator(".team-proj-dot")).toBeVisible();
+    await expect(page.locator("#board section.team.loose")).not.toHaveClass(/has-proj/);
+    const reefAccent = await reef.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--proj-accent"));
+    const orbitAccent = await orbit.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--proj-accent"));
+    bunExpect(reefAccent).toMatch(/^var\(--proj-[0-7]\)$/);
+    bunExpect(orbitAccent).toMatch(/^var\(--proj-[0-7]\)$/);
+
+    // Expanded session row shows an accented project badge
+    await reef.locator(".srow", { hasText: "reef-voice" }).locator('[data-act="toggle"]').click();
+    const projChip = reef.locator(".srow", { hasText: "reef-voice" }).locator(".srow-chip.is-proj");
+    await expect(projChip).toBeVisible();
+    await expect(projChip).toContainText("reef / voice");
+
+    // Header chevron collapses the repo into a compact summary strip (vitals, doing, and rows hidden; counts visible)
+    const chev = reef.locator(".team-chev");
+    await expect(chev).toHaveAttribute("aria-expanded", "true");
+    await chev.click();
+    await expect(reef).toHaveClass(/is-folded/);
+    await expect(chev).toHaveAttribute("aria-expanded", "false");
+    await expect(reef.locator(".team-rows")).toBeHidden();
+    await expect(reef.locator(".team-vitals")).toBeHidden();
+    await expect(reef.locator(".team-doing")).toBeHidden();
+    await expect(reef.locator(".team-counts")).toHaveText("1 working · 1 idle");
+
+    // Clicking the collapsed summary header expands it back in one click
+    await reef.locator(".team-hd .team-counts").click();
+    await expect(reef).not.toHaveClass(/is-folded/);
+    await expect(reef.locator(".team-rows")).toBeVisible();
+
+    // Collapse groups button collapses every non-empty group and flips to Expand groups; persists across reload
+    const foldGroups = page.locator("#foldGroups");
+    await expect(foldGroups).toHaveText("Collapse groups");
+    await foldGroups.click();
+    await expect(foldGroups).toHaveText("Expand groups");
+    await expect(foldGroups).toHaveAttribute("aria-pressed", "true");
+    await expect(reef).toHaveClass(/is-folded/);
+    await expect(orbit).toHaveClass(/is-folded/);
+
+    await page.reload();
+    await expect(column(page, "reef")).toHaveClass(/is-folded/, { timeout: 10_000 });
+    await expect(column(page, "orbit")).toHaveClass(/is-folded/);
+    await expect(page.locator("#foldGroups")).toHaveText("Expand groups");
+
+    // Expand all unfolds all groups and expands every session row
+    await page.locator("#expandAll").click();
+    await expect(column(page, "reef")).not.toHaveClass(/is-folded/);
+    await expect(column(page, "orbit")).not.toHaveClass(/is-folded/);
+    await expect(page.locator("#expandAll")).toHaveText("Collapse all");
+    await expect(page.locator("#foldGroups")).toHaveText("Collapse groups");
+  } finally {
+    await context.close();
+    localStub.stop();
+  }
+}, 30_000);

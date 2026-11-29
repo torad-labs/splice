@@ -202,3 +202,111 @@ test("the sessions on no team are counted and become a team; an ended team is re
     await page.close();
   }
 }, 30_000);
+
+test("team cards carry deterministic project accents and Suggested teams proposes teams from worktrees, co-active repos, and usage without duplicating existing teams", async () => {
+  const sugNow = Date.now();
+  const makeSess = (id: string, name: string, repoRoot: string, projName: string, over: Record<string, unknown> = {}) => ({
+    session_id: id, name, head: "claude", route: "head", availability: "live", status: "idle", cwd: repoRoot,
+    repo: { root: repoRoot }, project: { id: repoRoot, name: projName, label: projName },
+    status_updated_at: sugNow - 2 * MIN, updated_at: new Date(sugNow - 2 * MIN).toISOString(), ...over,
+  });
+  let teamsList: Record<string, unknown>[] = [TEAM];
+  const sugStub = stub({
+    "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }, { key: "codex", label: "codex", gate: {} }] },
+    "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }, { key: "codex", label: "codex", family: "openai" }] },
+    "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }] }, { head: "codex", models: [{ id: "made-up-gpt", label: "Made GPT" }] }] },
+    "/api/projects": {
+      projects: [
+        { id: "/work/harbor", name: "harbor", label: "harbor", root: "/work/harbor" },
+        { id: "/work/reef", name: "reef", label: "reef", root: "/work/reef" },
+        { id: "/work/orbit", name: "orbit", label: "orbit", root: "/work/orbit" },
+      ],
+    },
+    "/api/sessions": {
+      reading: true,
+      sessions: [
+        ...SESSIONS,
+        // Multi-worktree active project without a team -> should be suggested
+        makeSess("r-1", "reef-lead", "/work/reef", "reef", { status: "working", repo: { root: "/work/reef", worktree: "/work/reef/feat-a" } }),
+        makeSess("r-2", "reef-ui", "/work/reef", "reef", { status: "idle", head: "codex", repo: { root: "/work/reef", worktree: "/work/reef/feat-b" } }),
+        makeSess("r-past", "reef-old", "/work/reef", "reef", { availability: "gone", status_updated_at: sugNow - 2 * 86_400_000 }),
+        // Two co-active sibling repos working concurrently -> should be suggested
+        makeSess("a-1", "api-worker", "/work/api", "api", { status: "working" }),
+        makeSess("w-1", "web-worker", "/work/web", "web", { status: "working" }),
+        // High-usage project with 3 recent sessions this week and no team -> should be suggested
+        makeSess("o-1", "orbit-1", "/work/orbit", "orbit", { availability: "gone", status_updated_at: sugNow - 86_400_000 }),
+        makeSess("o-2", "orbit-2", "/work/orbit", "orbit", { availability: "gone", status_updated_at: sugNow - 2 * 86_400_000 }),
+        makeSess("o-3", "orbit-3", "/work/orbit", "orbit", { availability: "gone", status_updated_at: sugNow - 3 * 86_400_000 }),
+      ],
+    },
+    "/api/teams": () => ({ teams: teamsList }),
+    "/api/accounts": { accounts: [] },
+    "/api/teams/t1/economics": { slots: [] },
+    "/api/teams/t1/chat": { state: "on", messages: [] },
+    "/api/teams/t1/slots/reviewer/screen": TRUST,
+    "PUT /api/teams": (_u: URL, body: unknown) => {
+      const b = body as { name: string; repo: string; slots: { id: string; role: string; head: string; lead: boolean }[] };
+      const created = { id: "t-new", name: b.name, goal: "", repo: b.repo, archived: false, slots: b.slots };
+      teamsList = [...teamsList, created];
+      return created;
+    },
+    "PUT /api/teams/t-new/sessions": { id: "t-new" },
+    "/api/teams/t-new/economics": { slots: [] },
+    "/api/teams/t-new/chat": { state: "on", messages: [] },
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${sugStub.url}/teams.html`);
+    const harborCard = page.locator('.band[data-team="t1"] .tc');
+    await expect(harborCard).toHaveClass(/has-proj/, { timeout: 10_000 });
+    await expect(harborCard.locator(".tc-repo .proj-dot")).toBeVisible();
+    const harborAccent = await harborCard.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--proj-accent"));
+    bunExpect(harborAccent).toMatch(/^var\(--proj-[0-7]\)$/);
+
+    // Suggested teams section renders meaningful suggestions and never duplicates existing harbor team
+    const suggested = page.locator("#suggested");
+    await expect(suggested).toBeVisible();
+    await expect(suggested.locator(".sg-card")).toHaveCount(3);
+    await expect(suggested.locator('.sg-card[data-suggest="repo:/work/harbor"]')).toHaveCount(0);
+
+    const reefCard = suggested.locator('.sg-card[data-suggest="repo:/work/reef"]');
+    await expect(reefCard).toHaveClass(/has-proj/);
+    await expect(reefCard.locator(".sg-title")).toHaveText("reef");
+    await expect(reefCard.locator(".sg-why")).toContainText("2 active worktrees");
+    await expect(reefCard.locator(".sg-why")).toContainText("1 working now");
+    await expect(reefCard.locator(".sg-why")).toContainText("3 sessions this week");
+    await expect(reefCard.locator(".sg-members")).toContainText("reef-lead");
+    await expect(reefCard.locator(".sg-members")).toContainText("reef-ui");
+
+    const coCard = suggested.locator('.sg-card[data-suggest="co:/work/api+/work/web"]');
+    await expect(coCard).toBeVisible();
+    await expect(coCard.locator(".sg-why")).toContainText("Co-active repos");
+
+    const orbitCard = suggested.locator('.sg-card[data-suggest="proj:/work/orbit"]');
+    await expect(orbitCard).toBeVisible();
+    await expect(orbitCard.locator(".sg-why")).toContainText("3 sessions this week");
+
+    // Dismissing a suggestion hides it and persists across reload, with a button to restore dismissed
+    await orbitCard.getByRole("button", { name: "Dismiss" }).click();
+    await expect(orbitCard).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('#suggested .sg-card[data-suggest="proj:/work/orbit"]')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator("#suggested")).toContainText("Show 1 dismissed");
+    await page.locator("#suggested").getByRole("button", { name: "Show 1 dismissed" }).click();
+    await expect(page.locator('#suggested .sg-card[data-suggest="proj:/work/orbit"]')).toHaveCount(1);
+
+    // One-click Create team calls PUT /api/teams and binds the suggested live sessions
+    await page.locator('#suggested .sg-card[data-suggest="repo:/work/reef"]').getByRole("button", { name: "Create team" }).click();
+    await expect.poll(() => sugStub.calls.find((c) => c.method === "PUT" && c.path === "/api/teams")?.body, { timeout: 10_000 })
+      .toMatchObject({ name: "reef", repo: "/work/reef" });
+    await expect.poll(() => sugStub.calls.find((c) => c.method === "PUT" && c.path === "/api/teams/t-new/sessions")?.body, { timeout: 10_000 })
+      .toEqual({ bindings: { lead: "r-1", "member-1": "r-2" } });
+    // Once created, reef is now a live team band and no longer suggested
+    await expect(page.locator('.band[data-team="t-new"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#suggested .sg-card[data-suggest="repo:/work/reef"]')).toHaveCount(0);
+  } finally {
+    await context.close();
+    sugStub.stop();
+  }
+}, 40_000);

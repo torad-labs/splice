@@ -19,6 +19,42 @@ internal object KnownModelMetadata {
         return models[host]?.get(id)
     }
 
+    /** Provider-keyed metadata for local IPC providers (such as Antigravity ACP) with no HTTP base URL. */
+    fun findByProvider(provider: String, id: String): KnownModel? =
+        providerModels[provider.lowercase()]?.get(id)
+
+    private val providerModels = mapOf(
+        "antigravity" to mapOf(
+            "gemini-4-neon" to KnownModel(
+                description = "Flagship Gemini 4 model for complex coding, reasoning, and long-horizon agent work.",
+            ),
+            "gemini-4-carbon" to KnownModel(
+                description = "Balanced Gemini 4 model for everyday software engineering, analysis, and agent tasks.",
+            ),
+            "gemini-4-argon" to KnownModel(
+                description = "Fast, capable Gemini 4 model for interactive coding and reasoning workflows.",
+            ),
+            "gemini-4-hydrogen" to KnownModel(
+                description = "High-throughput Gemini 4 model with adjustable reasoning effort for rapid iteration.",
+            ),
+            "gemini-pro-orchestrator-neon" to KnownModel(
+                description = "Multi-step orchestrator backed by Gemini 4 Neon for autonomous planning.",
+            ),
+            "gemini-pro-orchestrator" to KnownModel(
+                description = "Multi-step orchestrator backed by Gemini 4 Carbon for structured agent workflows.",
+            ),
+            "gemini-pro-orchestrator-argon" to KnownModel(
+                description = "Multi-step orchestrator backed by Gemini 4 Argon for fast multi-step workflows.",
+            ),
+            "gemini-3.8-flash" to KnownModel(
+                description = "Fast, low-latency Gemini 3.8 Flash model for quick edits and routine tasks.",
+            ),
+            "gpt-oss-120b-medium" to KnownModel(
+                description = "Open-weight 120B model served through Antigravity for general coding and reasoning.",
+            ),
+        ),
+    )
+
     private val models = mapOf(
         "api.meta.ai" to mapOf(
             "muse-wonder-full-1.0" to KnownModel(

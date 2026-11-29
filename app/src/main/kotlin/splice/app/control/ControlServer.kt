@@ -195,7 +195,7 @@ internal class ControlServer(
 
     // Nov 21, 2026: the capabilities that need only the ports and the guard (the console's pilot, the modes, a
     // server's keys and budgets) are built beside the mount shape, so adding one is not an edit of this file.
-    private val standalone = StandaloneMounts(ports, guard)
+    private val standalone = StandaloneMounts(ports, guard, config)
 
     // The order the rows register in: MCP last, and only when the daemon hosts MCP at all (null keeps the control
     // plane exactly as before). The MCP host is the one bound resource: the server starts it after the bind.

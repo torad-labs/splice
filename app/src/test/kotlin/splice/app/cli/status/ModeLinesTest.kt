@@ -77,4 +77,14 @@ class ModeLinesTest {
             printed,
         )
     }
+
+    @Test
+    fun `a request-lifecycle-only mode with no tools prints its hook moments`(@TempDir tmp: Path) {
+        val hook = """{"moment":"session_start","timeout_s":5,"on_failure":"open","order":10,"worker":"in-process"}"""
+        val row = """{"name":"gather","kind":"door","server":"gather","lifecycle_only":true,"tools":[],""" +
+            """"hooks":[$hook],"callers_off":[],"on":{"value":false,"from":"manifest"},""" +
+            """"heads":{"acme":{"on":false,"from":"manifest"}}}"""
+        val printed = lines(tmp, row)
+        assertEquals(listOf("  mode  gather  off  door  hooks: session_start"), printed)
+    }
 }

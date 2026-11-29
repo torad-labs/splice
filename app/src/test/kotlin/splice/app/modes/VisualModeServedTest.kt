@@ -63,6 +63,28 @@ class VisualModeServedTest {
         val resource = row.getValue("resources").jsonArray.single().jsonObject
         assertEquals("ui://visual/reply.html", resource.getValue("uri").jsonPrimitive.content)
         assertEquals(NO_ORIGIN, resource.getValue("_meta").toString())
+        assertEquals("Visual Stage", row.getValue("display_name").jsonPrimitive.content)
+        assertEquals("false", row.getValue("is_template").toString())
+    }
+
+    @Test
+    fun `GET api-modes supplies human-readable display names and separates starter templates`() {
+        val modeRows = ModeRows(daemon(on = null))
+        val rows = modeRows.all().getValue("modes").jsonArray
+            .map { it.jsonObject }
+            .associateBy { it.getValue("name").jsonPrimitive.content }
+        fun nameOf(key: String) = rows.getValue(key).getValue("display_name").jsonPrimitive.content
+        fun isTpl(key: String) = rows.getValue(key).getValue("is_template").toString()
+        assertEquals("Claude Desktop Sessions", nameOf("ccdsession"))
+        assertEquals("false", isTpl("ccdsession"))
+        assertEquals("Interactive Tables", nameOf("tableapp"))
+        assertEquals("false", isTpl("tableapp"))
+        assertEquals("Door Mod Template", nameOf("template"))
+        assertEquals("true", isTpl("template"))
+        assertEquals("MCP App Mod Template", nameOf("templateapp"))
+        assertEquals("true", isTpl("templateapp"))
+        assertEquals("Context Gatherer", modeRows.displayName("gather"))
+        assertEquals("Custom MCP Helper", modeRows.displayName("custom_mcp-helper"))
     }
 
     @Test

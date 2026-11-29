@@ -91,29 +91,103 @@ window.SETTINGS_LIVE = (() => {
   S.addFolder = (key, path) => (listOf(key).includes(path) ? Promise.resolve({ state: 'applied' }) : S.save(key, [...listOf(key), path].join(':')));
   S.removeFolder = (key, path) => S.save(key, listOf(key).filter(p => p !== path).join(':'));
   S.projectsUnder = path => S.projects.list.filter(p => p.root !== path && p.root.startsWith(path + '/')).length;
-  /** A mode turned on or off for one command: PUT /api/modes/<name> writes [modes.<name>] in splice.toml, and the next
-   *  request follows it with no restart. A press back to the mode's own value for every command clears the command's
+  const KNOWN_MOD_NAMES = {
+    ccdsession: 'Claude Desktop Sessions',
+    tableapp: 'Interactive Tables',
+    visual: 'Visual Stage',
+    gather: 'Context Gatherer',
+    template: 'Door Mod Template',
+    templateapp: 'MCP App Mod Template',
+  };
+  const TEMPLATE_MODS = new Set(['template', 'templateapp']);
+  const MOD_ACRONYMS = { mcp: 'MCP', ui: 'UI', api: 'API', ccd: 'CCD', cli: 'CLI', id: 'ID', sql: 'SQL', url: 'URL', http: 'HTTP', sse: 'SSE' };
+  const ALL_CALLERS = ['door', 'head', 'desktop'];
+
+  /** Human-readable display name for a Splice Mod: backend display_name, known built-in map, or smart title-case. */
+  S.modeDisplayName = m => {
+    if (m && typeof m.display_name === 'string' && m.display_name.trim()) return m.display_name.trim();
+    const slug = typeof m === 'string' ? m : (m && m.name) || '';
+    if (KNOWN_MOD_NAMES[slug]) return KNOWN_MOD_NAMES[slug];
+    return slug.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[_\-\s]+/).filter(Boolean)
+      .map(w => { const lo = w.toLowerCase(); return MOD_ACRONYMS[lo] || lo[0].toUpperCase() + lo.slice(1); })
+      .join(' ') || slug;
+  };
+  /** Whether a Splice Mod is developer starter scaffolding rather than an everyday capability. */
+  S.isTemplateMode = m => (m && typeof m.is_template === 'boolean' ? m.is_template : TEMPLATE_MODS.has((m && m.name) || ''));
+  /** Why a Splice Mod cannot be enabled right now (server_taken or all callers blocked), or null when eligible. */
+  S.modeBlockedReason = m => {
+    if (!m) return null;
+    if (m.server_taken === true) return 'Server name taken by your MCP server';
+    const off = Array.isArray(m.callers_off) ? m.callers_off : [];
+    if (ALL_CALLERS.every(c => off.includes(c))) return 'Disabled for all callers ([callers] off)';
+    const callers = m.callers && typeof m.callers === 'object' ? Object.values(m.callers) : [];
+    if (callers.length && callers.every(st => st && st.from === 'never')) return 'Disabled for all callers ([callers] off)';
+    const heads = m.heads && typeof m.heads === 'object' ? Object.values(m.heads) : [];
+    if (heads.length && heads.every(st => st && st.from === 'never') && (off.includes('desktop') || (m.callers && m.callers.desktop && m.callers.desktop.from === 'never'))) {
+      return 'Never offered on any provider or caller';
+    }
+    return null;
+  };
+  /** The callers a Splice Mod is on for while it is off for every command, as its manifest's on_for leaves it when
+   *  splice.toml says nothing (GET /api/modes' callers; none from a splice that does not say). */
+  S.modeOnlyFor = m => (m.on && m.on.value ? [] : Object.entries(m.callers || {}).filter(([, st]) => st && st.on).map(([c]) => c));
+  /** Whether a Splice Mod is currently active for at least one provider or caller (and not blocked). */
+  S.isModeOn = m => {
+    if (!m || S.modeBlockedReason(m)) return false;
+    const heads = Object.values(m.heads || {});
+    return heads.some(st => st && st.on) || S.modeOnlyFor(m).length > 0 || (!heads.length && !!(m.on && m.on.value));
+  };
+  /** Whether an eligible Splice Mod is enabled across every session and every offerable provider. */
+  S.isModeFullyOn = m => {
+    if (!m || S.modeBlockedReason(m)) return false;
+    if (!(m.on && m.on.value)) return false;
+    const offerable = Object.values(m.heads || {}).filter(st => st && st.from !== 'never');
+    return !offerable.length || offerable.every(st => st.on);
+  };
+  /** A Splice Mod turned on or off for one command: PUT /api/modes/<name> writes [modes.<name>] in splice.toml, and the
+   *  next request follows it with no restart. A press back to the mod's own value for every command clears the command's
    *  entry instead of pinning it. The row splice answers replaces the one held, so the switch shows what holds. */
   S.setMode = async (name, cmd, on) => {
     const m = (S.modes || []).find(x => x.name === name);
-    if (!m) return { state: 'refused', why: 'No such mode' };
+    if (!m) return { state: 'refused', why: 'No such mod' };
     const res = await API.put('/api/modes/' + encodeURIComponent(name), { heads: { [cmd]: m.on && on === m.on.value ? null : on } });
     if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: why(res) };
     S.modes = S.modes.map(x => (x.name === name ? res.body : x));
     return { state: 'applied' };
   };
-  /** A mode turned on (true) or off (false) for every session, Claude Desktop's included, or back to its manifest's
+  /** A Splice Mod turned on (true) or off (false) for every session, Claude Desktop's included, or back to its manifest's
    *  default (null): PUT /api/modes/<name> writes or clears [modes.<name>] on, the daemon gives Claude Desktop the
-   *  mode or takes it away in its configuration, and the row splice answers replaces the one held. */
-  S.setModeEvery = async (name, on) => {
-    const res = await API.put('/api/modes/' + encodeURIComponent(name), { on });
+   *  mod or takes it away in its configuration, and the row splice answers replaces the one held. When [clearHeadOverrides]
+   *  is true, any explicit per-head overrides (from === 'head') are also cleared so every offerable provider follows [on]. */
+  S.setModeEvery = async (name, on, clearHeadOverrides = false) => {
+    const m = (S.modes || []).find(x => x.name === name);
+    const body = { on };
+    if (clearHeadOverrides && m && m.heads) {
+      const clear = {};
+      for (const [cmd, st] of Object.entries(m.heads)) if (st && st.from === 'head') clear[cmd] = null;
+      if (Object.keys(clear).length) body.heads = clear;
+    }
+    const res = await API.put('/api/modes/' + encodeURIComponent(name), body);
     if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: why(res) };
     S.modes = S.modes.map(x => (x.name === name ? res.body : x));
     return { state: 'applied' };
   };
-  /** The callers a mode is on for while it is off for every command, as its manifest's on_for leaves it when splice.toml
-   *  says nothing (GET /api/modes' callers; none from a splice that does not say) */
-  S.modeOnlyFor = m => (m.on && m.on.value ? [] : Object.entries(m.callers || {}).filter(([, st]) => st && st.on).map(([c]) => c));
+  /** Turn all eligible real Splice Mods on or off at once (skipping Starter Templates and blocked mods). Runs
+   *  sequentially so splice.toml writes never race. */
+  S.setAllRealModes = async on => {
+    const eligible = (S.modes || []).filter(m => !S.isTemplateMode(m) && !S.modeBlockedReason(m));
+    if (!eligible.length) return { state: 'refused', why: 'No eligible Splice Mods to update' };
+    const want = !!on;
+    const targets = eligible.filter(m => (want ? !S.isModeFullyOn(m) : (S.isModeOn(m) || !!(m.on && m.on.value))));
+    if (!targets.length) return { state: 'applied', word: want ? 'All on' : 'All off' };
+    const failures = [];
+    for (const m of targets) {
+      const res = await S.setModeEvery(m.name, want, true);
+      if (res.state === 'refused') failures.push(`${S.modeDisplayName(m)}: ${res.why}`);
+    }
+    if (failures.length) return { state: 'refused', why: failures.join('; ') };
+    return { state: 'applied', word: want ? 'All on' : 'All off' };
+  };
   /** MCP servers shared (one instance for all sessions) or one per session: [daemon] mcp_share, mcp_hosting cleared when on */
   S.setShare = async on => {
     const t = structuredClone(S.topology || {}); t.daemon = { ...(t.daemon || {}), mcp_share: on }; if (on) delete t.daemon.mcp_hosting;

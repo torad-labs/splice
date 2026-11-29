@@ -1,6 +1,7 @@
-/* Settings' Desktop policy (window.DESKTOP_POLICY), for deck-settings.js: the Claude Desktop policy keys a person sets
-   from splice, in the five groups the daemon gives, each saved the moment it is picked, with Reset where the console
-   holds a value of its own. Every word, value, default and group is the daemon's; the page only draws them.
+/* Settings' Claude Code Desktop Policy (window.DESKTOP_POLICY), for deck-settings.js: the Claude Code Desktop policy
+   keys a person sets from splice, in the five groups the daemon gives, each saved the moment it is picked, with Reset
+   where the console holds a value of its own. Every word, value, default and group is the daemon's; the page only draws
+   them.
 
    Reads: GET /api/desktop/policy ({ groups: [{ id, title, keys: [{ key, label, description, type, options?, min?, max?,
    default, effective, override, overridden }] }], restart_required, overrides_error, ignored }).
@@ -55,7 +56,7 @@ window.DESKTOP_POLICY = (() => {
   P.summary = () => {
     if (!P.data) return { fig: '—', cap: P.status === 503 ? 'Opens once the door is up' : 'Not read' };
     const set = keys().filter(k => k.overridden).length;
-    const cap = P.data.overrides_error ? 'Overrides file unreadable' : P.data.restart_required ? 'Reopen Claude Desktop to apply' : 'Claude Desktop policy';
+    const cap = P.data.overrides_error ? 'Overrides file unreadable' : P.data.restart_required ? 'Reopen Claude Desktop to apply' : 'Claude Code Desktop Policy';
     return { fig: String(set), unit: 'set here', cap, waiting: !!P.data.restart_required, changed: set > 0 };
   };
 
@@ -64,7 +65,7 @@ window.DESKTOP_POLICY = (() => {
    *  and reopen (the glass drawn again from what splice holds now) */
   P.lens = (body, kit) => {
     if (!P.data) {
-      const { r, sv } = line('desktopPolicy', 'Claude Desktop policy', P.status === 503 ? 'Opens once the daemon\'s door is up' : 'Not read');
+      const { r, sv } = line('desktopPolicy', 'Claude Code Desktop Policy', P.status === 503 ? 'Opens once the daemon\'s door is up' : 'Not read');
       sv.set('idle', ''); body.append(r); return;
     }
     if (P.data.restart_required) body.append(note('dp-need', 'var(--ormolu)', 'Quit Claude Desktop and open it again', 'Desktop reads its policy only when it starts'));

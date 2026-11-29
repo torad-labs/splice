@@ -1,43 +1,168 @@
-// Settings' Modes part (Night Deck; modes/README.md), through the real page against a stub daemon with made-up modes:
-// the part's figure is how many modes are on of how many splice carries; its glass names each mode, how it is answered,
-// the callers it leaves out and the tools it adds as the model sees them; a command's On or Off saves at once with
-// PUT /api/modes/<name> and the switch shows the row splice answered; a press back to the mode's own value clears the
-// command's entry; a command the mode is never offered on has no switch; a refused save says why and goes back.
-// (The mods lane built these switches on the old Settings page, which the Night Deck replaced; Nov 21, 2026.)
+// Settings' Splice Mods modal (Night Deck; modes/README.md), through the real page against a stub daemon:
+// the tile is named Splice Mods and counts real mods separately from Starter Templates; clicking it opens a full
+// spacious modal dialog (not the narrow inspector lens) that closes on Escape or backdrop click; mods are grouped by
+// mod with human-readable display names (never raw slugs as headings), split into Splice Mods and Starter Templates;
+// hooks-only request-lifecycle mods render Request Lifecycle badges and hook moments; the master "Enable all Splice
+// Mods" toggle switches all eligible real mods on/off at once while skipping templates and blocked mods (server_taken
+// or [callers] off); per-mod Every session / All sessions and per-provider switches save at once and revert on refusal.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, stub, type Stub } from "./deck-stub.ts";
 
 type HeadRow = { on: boolean; from: string };
-type Mode = { name: string; on: { value: boolean; from: string }; heads: Record<string, HeadRow>; [k: string]: unknown };
-const fresh = (): Mode[] => [
-  {
-    name: "template", summary: "Says back the text it is given: a mode to copy.", kind: "door", server: "template", prompt: true,
-    tools: [{ name: "say_back", offered_as: "mcp__template__say_back", description: "Say the text back." }], resources: [], callers_off: ["desktop"],
-    on: { value: false, from: "manifest" }, heads: { acme: { on: false, from: "manifest" }, beta: { on: false, from: "manifest" } },
-  },
-  {
-    name: "notes", summary: "Keeps a made-up note beside the session.", kind: "door", server: "notes", prompt: false,
-    tools: [{ name: "keep", offered_as: "mcp__notes__keep", description: "Keep a note." }], resources: [], callers_off: [],
-    on: { value: true, from: "manifest" }, heads: { acme: { on: true, from: "manifest" }, beta: { on: false, from: "never" } },
-  },
-];
-let modes = fresh();
-/** canvas's row with splice.toml's [modes.canvas] on at [on] (null: no table) */
-const canvasRow = (on: boolean | null) => {
+type CallerRow = { on: boolean; from: string };
+type Mode = {
+  name: string;
+  display_name?: string;
+  is_template?: boolean;
+  external?: boolean;
+  summary: string;
+  kind: string;
+  server: string;
+  server_taken?: boolean;
+  prompt: boolean;
+  tools: { name: string; offered_as: string; description: string }[];
+  resources: { uri: string; name: string; mimeType: string }[];
+  hooks?: { moment: string; timeout_s: number; on_failure: string; worker: string | { kind: string } }[];
+  callers_off: string[];
+  on_for?: string[];
+  on: { value: boolean; from: string };
+  callers?: Record<string, CallerRow>;
+  heads: Record<string, HeadRow>;
+};
+
+const state = (on: boolean, from = "manifest"): HeadRow => ({ on, from });
+/** visual's row with splice.toml's [modes.visual] on at [on] (null: no table) */
+const visualState = (on: boolean | null) => {
   const from = on === null ? "manifest" : "splice.toml";
-  const st = (v: boolean) => ({ on: v, from });
   return {
-    on: { value: on === true, from }, heads: { acme: st(on === true), beta: st(on === true) },
-    callers: { door: st(on === true), head: st(on === true), desktop: st(on !== false) },
+    on: { value: on === true, from },
+    heads: { acme: state(on === true, from), beta: state(on === true, from) },
+    callers: { door: state(on === true, from), head: state(on === true, from), desktop: state(on !== false, from) },
   };
 };
-const canvas = (): Mode => ({
-  name: "canvas", summary: "Draws a made-up canvas.", kind: "mcp", server: "canvas", prompt: false, server_taken: false,
-  tools: [{ name: "draw", offered_as: "mcp__canvas__draw", description: "Draw." }], resources: [], callers_off: [], on_for: ["desktop"],
-  ...canvasRow(null),
+const visualMod = (): Mode => ({
+  name: "visual",
+  summary: "Lets the model draw charts, diagrams, small tools and whole pages.",
+  kind: "mcp",
+  server: "visual",
+  server_taken: false,
+  prompt: true,
+  tools: [{ name: "show_widget", offered_as: "mcp__visual__show_widget", description: "Draw an inline widget." }],
+  resources: [{ uri: "ui://visual/reply.html", name: "reply", mimeType: "text/html;profile=mcp-app" }],
+  hooks: [],
+  callers_off: [],
+  on_for: ["desktop"],
+  ...visualState(null),
 });
-let refuse = "";
+const fresh = (): Mode[] => [
+  {
+    name: "template",
+    summary: "Says back the text it is given: a mode to copy.",
+    kind: "door",
+    server: "template",
+    prompt: true,
+    tools: [{ name: "say_back", offered_as: "mcp__template__say_back", description: "Say the text back." }],
+    resources: [],
+    hooks: [],
+    callers_off: ["desktop"],
+    on: { value: false, from: "manifest" },
+    callers: { door: state(false), head: state(false), desktop: state(false, "never") },
+    heads: { acme: state(false), beta: state(false) },
+  },
+  {
+    name: "templateapp",
+    summary: "Shows a note as a page beside the conversation: an mcp mode to copy.",
+    kind: "mcp",
+    server: "templateapp",
+    server_taken: false,
+    prompt: true,
+    tools: [{ name: "show_note", offered_as: "mcp__templateapp__show_note", description: "Show a note." }],
+    resources: [{ uri: "ui://templateapp/note", name: "note", mimeType: "text/html;profile=mcp-app" }],
+    hooks: [],
+    callers_off: [],
+    on: { value: false, from: "manifest" },
+    callers: { door: state(false), head: state(false), desktop: state(false) },
+    heads: { acme: state(false), beta: state(false) },
+  },
+  {
+    name: "ccdsession",
+    summary: "Suggested follow-up tasks and session chapters for sessions on the door.",
+    kind: "door",
+    server: "ccd_session",
+    prompt: false,
+    tools: [{ name: "spawn_task", offered_as: "mcp__ccd_session__spawn_task", description: "Suggest a follow-up task." }],
+    resources: [],
+    hooks: [],
+    callers_off: ["desktop"],
+    on: { value: true, from: "manifest" },
+    callers: { door: state(true), head: state(true), desktop: state(false, "never") },
+    heads: { acme: state(true), beta: state(false, "never") },
+  },
+  {
+    name: "tableapp",
+    summary: "Renders a Markdown table as an interactive sortable MCP App.",
+    kind: "mcp",
+    server: "tableapp",
+    server_taken: false,
+    prompt: true,
+    tools: [{ name: "render_table", offered_as: "mcp__tableapp__render_table", description: "Render a sortable table." }],
+    resources: [{ uri: "ui://tableapp/table", name: "table", mimeType: "text/html;profile=mcp-app" }],
+    hooks: [],
+    callers_off: [],
+    on: { value: false, from: "manifest" },
+    callers: { door: state(false), head: state(false), desktop: state(false) },
+    heads: { acme: state(false), beta: state(false) },
+  },
+  {
+    name: "gather",
+    summary: "Gathers workspace context automatically before each request.",
+    kind: "door",
+    server: "gather",
+    prompt: false,
+    tools: [],
+    resources: [],
+    hooks: [{ moment: "before_request", timeout_s: 5, on_failure: "open", worker: "in-process" }],
+    callers_off: [],
+    on: { value: false, from: "manifest" },
+    callers: { door: state(false), head: state(false), desktop: state(false) },
+    heads: { acme: state(false), beta: state(false) },
+  },
+];
+
+let modes: Mode[] = fresh();
+let refuseFor: Record<string, string> = {};
+
+function applyPut(name: string, body: unknown): Mode | Response {
+  if (refuseFor[name]) return Response.json({ error: refuseFor[name] }, { status: 409 });
+  const m = modes.find((x) => x.name === name);
+  if (!m) return Response.json({ error: `no mode ${name}` }, { status: 404 });
+  const b = (body ?? {}) as { on?: boolean | null; heads?: Record<string, boolean | null> };
+  if ("on" in b) {
+    if (m.on_for && m.on_for.length) {
+      Object.assign(m, visualState(b.on ?? null));
+    } else {
+      const next = b.on === null ? false : !!b.on;
+      const from = b.on === null ? "manifest" : "splice.toml";
+      m.on = { value: next, from };
+      for (const h of Object.keys(m.heads)) {
+        if (m.heads[h]!.from !== "never" && m.heads[h]!.from !== "head") m.heads[h] = state(next, from);
+      }
+      if (m.callers) {
+        for (const c of Object.keys(m.callers)) {
+          if (m.callers[c]!.from !== "never") m.callers[c] = state(next, from);
+        }
+      }
+    }
+  }
+  if (b.heads) {
+    for (const [h, v] of Object.entries(b.heads)) {
+      if (m.heads[h]?.from === "never") continue;
+      m.heads[h] = v === null ? state(m.on.value, m.on.from) : state(v, "head");
+    }
+  }
+  return m;
+}
 
 let s: Stub;
 let browser: Browser;
@@ -48,18 +173,14 @@ beforeAll(async () => {
     "/api/config": { effective: { effort: "high" }, layers: { perHead: {} }, knobs: {} },
     "/api/upgrade": { installed: "1.2.3", latest: "1.2.3", rollback_target: null },
     "/api/modes": () => ({ modes }),
-    // the daemon's rule for a mode whose manifest says on_for = ["desktop"]: splice.toml's on, else Desktop alone
-    "PUT /api/modes/canvas": (_u: URL, body: unknown) => {
-      const on = (body as { on: boolean | null }).on;
-      return Object.assign(modes.find((x) => x.name === "canvas")!, canvasRow(on));
-    },
-    "PUT /api/modes/template": (_u: URL, body: unknown) => {
-      if (refuse) return Response.json({ error: refuse }, { status: 409 });
-      const heads = (body as { heads: Record<string, boolean | null> }).heads;
-      const m = modes.find((x) => x.name === "template")!;
-      for (const [h, v] of Object.entries(heads)) m.heads[h] = v === null ? { on: m.on.value, from: "manifest" } : { on: v, from: "splice.toml" };
-      return m;
-    },
+    "PUT /api/modes/visual": (_u: URL, body: unknown) => applyPut("visual", body),
+    "PUT /api/modes/template": (_u: URL, body: unknown) => applyPut("template", body),
+    "PUT /api/modes/templateapp": (_u: URL, body: unknown) => applyPut("templateapp", body),
+    "PUT /api/modes/ccdsession": (_u: URL, body: unknown) => applyPut("ccdsession", body),
+    "PUT /api/modes/tableapp": (_u: URL, body: unknown) => applyPut("tableapp", body),
+    "PUT /api/modes/gather": (_u: URL, body: unknown) => applyPut("gather", body),
+    "PUT /api/modes/takenapp": (_u: URL, body: unknown) => applyPut("takenapp", body),
+    "PUT /api/modes/blockedmod": (_u: URL, body: unknown) => applyPut("blockedmod", body),
   });
   browser = await launch();
 }, 30_000);
@@ -67,7 +188,7 @@ afterAll(async () => {
   await browser?.close();
   s?.stop();
 });
-beforeEach(() => { modes = fresh(); refuse = ""; s.calls.length = 0; });
+beforeEach(() => { modes = fresh(); refuseFor = {}; s.calls.length = 0; });
 
 async function at(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -75,120 +196,214 @@ async function at(): Promise<Page> {
   await expect(page.locator('[data-part="splice"]')).toContainText("1.2.3", { timeout: 10_000 });
   return page;
 }
-const glass = (page: Page) => page.locator(".lens:not([hidden])").first();
-const row = (page: Page, mode: string, cmd: string) => glass(page).locator(`[data-mode="${mode}"][data-cmd="${cmd}"]`);
-const puts = () => s.calls.filter((c) => c.method === "PUT" && c.path === "/api/modes/template").map((c) => c.body);
+const modal = (page: Page) => page.locator('.mods-modal[role="dialog"][aria-modal="true"]');
+const card = (page: Page, mode: string) => modal(page).locator(`[data-mod-card="${mode}"]`);
+const cmdRow = (page: Page, mode: string, cmd: string) => card(page, mode).locator(`[data-mode="${mode}"][data-cmd="${cmd}"]`);
+const putsFor = (name: string) => s.calls.filter((c) => c.method === "PUT" && c.path === `/api/modes/${name}`).map((c) => c.body);
 
-test("the part counts the modes that are on, and its glass names each mode, what it adds and who it leaves out", async () => {
+test("Splice Mods tile counts real mods separately from templates and opens a full spacious modal with display names and split sections", async () => {
   const page = await at();
   try {
     const part = page.locator('[data-part="modes"]');
-    await expect(part).toContainText("Modes");
-    await expect(part).toContainText("1");
-    await expect(part).toContainText("of 2 on");
+    await expect(part.locator(".pt-name")).toHaveText("Splice Mods");
+    await expect(part.locator(".pt-fig")).toHaveText("1 of 3 on");
+    await expect(part).toContainText("2 templates");
+
     await part.click();
-    const g = glass(page);
-    await expect(g).toContainText("Says back the text it is given: a mode to copy.");
-    await expect(g).toContainText("Answered inside Splice");
-    await expect(g).toContainText("Not offered to Claude Desktop's own sessions");
-    await expect(g).toContainText("mcp__template__say_back");
-    await expect(g).toContainText("mcp__notes__keep");
+    const m = modal(page);
+    await expect(m).toBeVisible();
+    // opens the spacious full modal, NOT the narrow inspector lens
+    await expect(page.locator(".lens:not([hidden])")).toHaveCount(0);
+    const box = await m.boundingBox();
+    bunExpect(box).not.toBeNull();
+    bunExpect(box!.width).toBeGreaterThan(800);
+    await expect(m.locator("#modsModalTitle")).toHaveText("Splice Mods");
+
+    // real Splice Mods section uses human-readable display names, never raw slugs as primary headings
+    const realSec = m.locator('[data-section="real"]');
+    await expect(realSec.locator(".mod-name")).toHaveText([
+      "Claude Desktop Sessions",
+      "Context Gatherer",
+      "Interactive Tables",
+    ]);
+    // Starter Templates section is split out cleanly with human-readable display names
+    const tplSec = m.locator('[data-section="templates"]');
+    await expect(tplSec.locator(".mod-name")).toHaveText([
+      "Door Mod Template",
+      "MCP App Mod Template",
+    ]);
+
+    // badges & hook lifecycle details render properly, including hooks-only gather mod
+    await expect(card(page, "gather")).toContainText("Request Lifecycle");
+    await expect(card(page, "gather")).toContainText("before_request");
+    await expect(card(page, "tableapp")).toContainText("MCP App");
+    await expect(card(page, "tableapp")).toContainText("mcp__tableapp__render_table");
+    await expect(card(page, "ccdsession")).toContainText("Door Tools");
+    await expect(card(page, "ccdsession")).toContainText("Not offered to Claude Desktop's own sessions");
+
+    // Escape closes the modal
+    await page.keyboard.press("Escape");
+    await expect(m).toBeHidden();
+
+    // Backdrop click also closes the modal
+    await part.click();
+    await expect(m).toBeVisible();
+    await page.locator(".mods-backdrop").click({ position: { x: 10, y: 10 } });
+    await expect(m).toBeHidden();
   } finally {
     await page.close();
   }
 }, 30_000);
 
-test("a mode on for Claude Desktop alone says what Desktop and the terminal get, and its switch sets every session", async () => {
-  modes = [...fresh(), canvas()];
+test("Enable all Splice Mods turns all eligible real mods on and off in one click, skipping templates and blocked mods", async () => {
+  modes = [
+    ...fresh(),
+    visualMod(),
+    {
+      name: "takenapp",
+      summary: "Conflicts with a user MCP server.",
+      kind: "mcp",
+      server: "takenapp",
+      server_taken: true,
+      prompt: false,
+      tools: [{ name: "ping", offered_as: "mcp__takenapp__ping", description: "Ping." }],
+      resources: [],
+      hooks: [],
+      callers_off: [],
+      on: { value: false, from: "manifest" },
+      callers: { door: state(false), head: state(false), desktop: state(false) },
+      heads: { acme: state(false), beta: state(false) },
+    },
+    {
+      name: "blockedmod",
+      summary: "Turned off for every caller.",
+      kind: "door",
+      server: "blockedmod",
+      prompt: false,
+      tools: [{ name: "noop", offered_as: "mcp__blockedmod__noop", description: "Noop." }],
+      resources: [],
+      hooks: [],
+      callers_off: ["door", "head", "desktop"],
+      on: { value: false, from: "manifest" },
+      callers: { door: state(false, "never"), head: state(false, "never"), desktop: state(false, "never") },
+      heads: { acme: state(false, "never"), beta: state(false, "never") },
+    },
+  ];
   const page = await at();
-  const every = () => glass(page).locator('[data-mode="canvas"][data-every]');
-  const now = () => glass(page).locator('[data-item="mode:canvas:every"] .lr-now');
-  const sent = () => s.calls.filter((c) => c.method === "PUT" && c.path === "/api/modes/canvas").map((c) => c.body);
+  try {
+    await page.locator('[data-part="modes"]').click();
+    const master = modal(page).locator('[data-item="mods:all"]');
+    await expect(master).toContainText("Enable all Splice Mods");
+    await expect(master).toContainText("skips Starter Templates");
+    await expect(master).toContainText("2 blocked");
+    await expect(card(page, "takenapp")).toContainText("Server name taken by your MCP server");
+    await expect(card(page, "blockedmod")).toContainText("Disabled for all callers");
+
+    // Click On: enables all eligible real mods (tableapp, gather, visual; ccdsession is already fully on)
+    await master.getByRole("radio", { name: "On" }).click();
+    await expect(master.locator(".sv")).toContainText("All on");
+    const putPaths = s.calls.filter((c) => c.method === "PUT").map((c) => c.path);
+    bunExpect(putPaths).toContain("/api/modes/tableapp");
+    bunExpect(putPaths).toContain("/api/modes/gather");
+    bunExpect(putPaths).toContain("/api/modes/visual");
+    bunExpect(putPaths).not.toContain("/api/modes/template");
+    bunExpect(putPaths).not.toContain("/api/modes/templateapp");
+    bunExpect(putPaths).not.toContain("/api/modes/takenapp");
+    bunExpect(putPaths).not.toContain("/api/modes/blockedmod");
+    await expect(page.locator('[data-part="modes"] .pt-fig')).toHaveText("4 of 6 on");
+
+    // Click Off: turns off all 4 eligible real mods without touching templates or blocked mods
+    s.calls.length = 0;
+    await master.getByRole("radio", { name: "Off" }).click();
+    await expect(master.locator(".sv")).toContainText("All off");
+    const offPaths = s.calls.filter((c) => c.method === "PUT").map((c) => c.path);
+    bunExpect(offPaths.sort()).toEqual(["/api/modes/ccdsession", "/api/modes/gather", "/api/modes/tableapp", "/api/modes/visual"]);
+    await expect(page.locator('[data-part="modes"] .pt-fig')).toHaveText("0 of 6 on");
+
+    // Partial refusal on Enable all shows inline error feedback while keeping mods that succeeded
+    refuseFor.gather = "splice.toml locked";
+    await master.getByRole("radio", { name: "On" }).click();
+    await expect(master.locator(".lr-why")).toContainText("Context Gatherer: splice.toml locked");
+    await expect(page.locator('[data-part="modes"] .pt-fig')).toHaveText("3 of 6 on");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a mod on for Claude Desktop alone says what Desktop and the terminal get, and its switch sets every session", async () => {
+  modes = [...fresh(), visualMod()];
+  const page = await at();
+  const every = () => card(page, "visual").locator('[data-mode="visual"][data-every]');
+  const now = () => card(page, "visual").locator('[data-item="mode:visual:every"] .lr-now');
   try {
     const part = page.locator('[data-part="modes"]');
-    await expect(part).toContainText("2");
-    await expect(part).toContainText("of 3 on");
+    await expect(part.locator(".pt-fig")).toHaveText("2 of 4 on");
     await part.click();
-    // the default: on in Claude Desktop alone, off in the terminal and on every command
+    await expect(card(page, "visual").locator(".mod-name")).toHaveText("Visual Stage");
     await expect(every().getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true");
     await expect(now()).toContainText("Now on in Claude Desktop, off in claude in a terminal. Default: on in Claude Desktop only.");
-    await expect(glass(page)).toContainText("In the terminal, by command");
-    await expect(row(page, "canvas", "acme").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    await expect(card(page, "visual")).toContainText("In the terminal, by command");
+    await expect(cmdRow(page, "visual", "acme").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
 
-    // On: every session, and every command's switch shows it
     await every().getByRole("radio", { name: "On" }).click();
-    await expect.poll(sent).toEqual([{ on: true }]);
+    await expect.poll(() => putsFor("visual")).toEqual([{ on: true }]);
     await expect(now()).toContainText("Now on in Claude Desktop, on in claude in a terminal.");
-    await expect(row(page, "canvas", "acme").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator('[data-part="modes"]')).toContainText("2");
+    await expect(cmdRow(page, "visual", "acme").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
 
-    // Off: no session, Claude Desktop's included, and the mode no longer counts as on
     await every().getByRole("radio", { name: "Off" }).click();
-    await expect.poll(sent).toEqual([{ on: true }, { on: false }]);
+    await expect.poll(() => putsFor("visual")).toEqual([{ on: true }, { on: false }]);
     await expect(now()).toContainText("Now off in Claude Desktop, off in claude in a terminal.");
-    await expect(row(page, "canvas", "acme").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator('[data-part="modes"]')).toContainText("1");
+    await expect(part.locator(".pt-fig")).toHaveText("1 of 4 on");
 
-    // Default: the table cleared, Claude Desktop alone again
     await every().getByRole("radio", { name: "Default" }).click();
-    await expect.poll(sent).toEqual([{ on: true }, { on: false }, { on: null }]);
+    await expect.poll(() => putsFor("visual")).toEqual([{ on: true }, { on: false }, { on: null }]);
     await expect(now()).toContainText("Now on in Claude Desktop, off in claude in a terminal.");
-    bunExpect(modes.find((x) => x.name === "canvas")!.callers).toEqual(canvasRow(null).callers);
   } finally {
     await page.close();
   }
 }, 30_000);
 
-test("a mode without on_for has no switch for every session, as before", async () => {
+test("per-provider switch saves at once, clears overrides back to default, marks never-offered providers, and reverts on refusal", async () => {
   const page = await at();
   try {
     await page.locator('[data-part="modes"]').click();
-    await expect(glass(page).locator("[data-every]")).toHaveCount(0);
-    await expect(glass(page)).not.toContainText("In the terminal, by command");
-  } finally {
-    await page.close();
-  }
-}, 30_000);
-
-test("On for one command saves at once and says Applied; back to the mode's own value clears the command's entry", async () => {
-  const page = await at();
-  try {
-    await page.locator('[data-part="modes"]').click();
-    const acme = row(page, "template", "acme");
-    await acme.getByRole("radio", { name: "On" }).click();
-    await expect.poll(puts).toEqual([{ heads: { acme: true } }]);
-    await expect(acme.locator(".sv")).toContainText("Applied");
-    await expect(page.locator('[data-part="modes"]')).toContainText("2");
-    await row(page, "template", "acme").getByRole("radio", { name: "Off" }).click();
-    await expect.poll(puts).toEqual([{ heads: { acme: true } }, { heads: { acme: null } }]);
-  } finally {
-    await page.close();
-  }
-}, 30_000);
-
-test("a command the mode is never offered on has no switch, and says so", async () => {
-  const page = await at();
-  try {
-    await page.locator('[data-part="modes"]').click();
-    const beta = row(page, "notes", "beta");
+    // beta is never offered ccdsession
+    const beta = cmdRow(page, "ccdsession", "beta");
     await expect(beta).toContainText("Never offered on this command");
     await expect(beta.getByRole("radio")).toHaveCount(0);
-    await expect(row(page, "notes", "acme").getByRole("radio")).toHaveCount(2);
+
+    // toggle acme on tableapp (On -> override, Off -> clears override)
+    const acme = cmdRow(page, "tableapp", "acme");
+    await acme.getByRole("radio", { name: "On" }).click();
+    await expect.poll(() => putsFor("tableapp")).toEqual([{ heads: { acme: true } }]);
+    await expect(cmdRow(page, "tableapp", "acme").locator(".sv")).toContainText("Applied");
+    await expect(page.locator('[data-part="modes"] .pt-fig')).toHaveText("2 of 3 on");
+
+    await cmdRow(page, "tableapp", "acme").getByRole("radio", { name: "Off" }).click();
+    await expect.poll(() => putsFor("tableapp")).toEqual([{ heads: { acme: true } }, { heads: { acme: null } }]);
+
+    // refusal reverts switch and displays inline reason
+    refuseFor.template = "splice.toml could not be written";
+    const tplAcme = cmdRow(page, "template", "acme");
+    await tplAcme.getByRole("radio", { name: "On" }).click();
+    await expect(tplAcme.locator(".lr-why")).toHaveText("splice.toml could not be written");
+    await expect(tplAcme.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   } finally {
     await page.close();
   }
 }, 30_000);
 
-test("a save splice refuses says why on the row, and the switch goes back", async () => {
+test("search input filters Splice Mods and Starter Templates cleanly", async () => {
   const page = await at();
   try {
-    refuse = "splice.toml could not be written";
     await page.locator('[data-part="modes"]').click();
-    const acme = row(page, "template", "acme");
-    await acme.getByRole("radio", { name: "On" }).click();
-    await expect(acme.locator(".lr-why")).toHaveText("splice.toml could not be written");
-    await expect(acme.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
-    bunExpect(modes[0]!.heads.acme!.on).toBe(false);
+    const search = modal(page).locator(".mods-search");
+    await search.fill("before_request");
+    await expect(modal(page).locator(".mod-name")).toHaveText(["Context Gatherer"]);
+    await expect(modal(page).locator('[data-section="templates"]')).toHaveCount(0);
+
+    await search.fill("not-a-real-mod");
+    await expect(modal(page)).toContainText('No Splice Mods match "not-a-real-mod"');
   } finally {
     await page.close();
   }

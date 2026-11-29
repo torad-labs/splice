@@ -96,6 +96,7 @@ internal class LoadedMods(
     val findings: List<TopologyFinding>,
     jars: List<LoadedMod>,
 ) {
+    val externalNames: Set<String> = jars.flatMap { it.catalog.modes }.mapTo(LinkedHashSet()) { it.name }
     private val paths = jars.map { it.path to it.mod.sha256 }
     private val downloads = jars.mapNotNull { mod -> mod.download?.let { mod.mod to it } }.toMutableList()
 

@@ -161,8 +161,8 @@ internal class GatewaySnapshot {
         desktopOnly: Boolean,
     ): ProviderSummary {
         val candidateIds = models.map { ModelTierSuffix.strip(it.fact.id) }
-        val latestIds = latestSelector.select(candidateIds)
-        val servedIds = lineup.catalog.modelPolicy.servedIds(provider.key, candidateIds, latestSelector)
+        val latestIds = lineup.catalog.modelPolicy.latestIds(provider, models, latestSelector)
+        val servedIds = lineup.catalog.modelPolicy.servedIds(provider, models, latestSelector)
         val rule = lineup.catalog.modelPolicy.forProvider(provider.key)
         val family = familyOf(daemon, provider.key)
         val full = provider.quotaFull()

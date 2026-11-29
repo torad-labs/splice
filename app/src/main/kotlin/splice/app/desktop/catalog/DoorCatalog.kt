@@ -95,8 +95,9 @@ internal class DoorCatalog(
             ?.let { ServedModel(fact, it, rows, null, codeWindows.codeWindow1m) }
     }
 
-    /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. When unconfigured
-     *  (the default), this equals [discovered] verbatim. */
+    /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. Unconfigured
+     *  providers default to LATEST (newest version per family plus configured slots, explicit pins, and declared
+     *  static models on non-login providers). */
     val served: List<ServedModel> = lineup.catalog.modelPolicy.filterServed(discovered)
 
     /** Each tier's newest Claude model served: the one that tier's alias runs. */

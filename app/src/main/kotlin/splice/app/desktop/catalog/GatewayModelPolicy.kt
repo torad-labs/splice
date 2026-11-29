@@ -7,6 +7,7 @@ package splice.app.desktop.catalog
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.app.desktop.record.StateRecords
+import splice.app.provider.ServedProvider
 import splice.core.model.ModelTierSuffix
 import splice.core.util.LogSink
 import java.nio.file.Path
@@ -41,17 +42,63 @@ internal data class GatewayModelPolicy(
     fun forProvider(providerKey: String): ProviderModelPolicy =
         providers[providerKey] ?: ProviderModelPolicy(ModelServeMode.LATEST)
 
-    /** The canonical model IDs served for [providerKey] out of [candidateIds]. */
+    /** Canonical model IDs that default `latest` mode must always keep for [provider]: explicitly assigned tier
+     *  slots (`model_slots`), an explicitly configured `pinned_model`, and explicitly declared static models on
+     *  non-login (API-key / custom / local) providers. Only IDs present in [models] are returned. */
+    fun preservedIds(provider: ServedProvider, models: List<ServedModel>): Set<String> {
+        val available = models.map { ModelTierSuffix.strip(it.fact.id) }.filter { it.isNotEmpty() }.toSet()
+        if (available.isEmpty()) return emptySet()
+        val configured = buildSet {
+            provider.tiers.values.forEach { add(ModelTierSuffix.strip(it)) }
+            provider.configuredPinnedModel?.let { add(ModelTierSuffix.strip(it)) }
+            if (!provider.usesLogin) {
+                models.filter { model -> model.rows.any { !it.discovered } }
+                    .forEach { add(ModelTierSuffix.strip(it.fact.id)) }
+            }
+        }
+        return configured.filterTo(LinkedHashSet()) { it in available }
+    }
+
+    /** The canonical model IDs chosen by `latest` mode for [provider], combining [LatestModelSelector] with
+     *  [preservedIds] so configured slots, explicit pins, and manually declared static models are never hidden. */
+    fun latestIds(
+        provider: ServedProvider,
+        models: List<ServedModel>,
+        selector: LatestModelSelector = LatestModelSelector(),
+    ): Set<String> {
+        val canonical = models.map { ModelTierSuffix.strip(it.fact.id) }.filter { it.isNotEmpty() }
+        return selector.select(canonical) + preservedIds(provider, models)
+    }
+
+    /** The canonical model IDs served for [provider] out of [models]. */
+    fun servedIds(
+        provider: ServedProvider,
+        models: List<ServedModel>,
+        selector: LatestModelSelector = LatestModelSelector(),
+    ): Set<String> = servedIds(
+        providerKey = provider.key,
+        candidateIds = models.map { it.fact.id },
+        selector = selector,
+        preservedIds = preservedIds(provider, models),
+    )
+
+    /** The canonical model IDs served for [providerKey] out of [candidateIds], preserving [preservedIds] in `latest`
+     *  mode so explicitly slotted, pinned, or manually declared static models are never hidden from `/v1/models`. */
     fun servedIds(
         providerKey: String,
         candidateIds: List<String>,
         selector: LatestModelSelector = LatestModelSelector(),
+        preservedIds: Set<String> = emptySet(),
     ): Set<String> {
         val canonical = candidateIds.map { ModelTierSuffix.strip(it) }.filter { it.isNotEmpty() }
+        val canonicalSet = canonical.toSet()
         val rule = forProvider(providerKey)
         return when (rule.mode) {
-            ModelServeMode.ALL -> canonical.toSet()
-            ModelServeMode.LATEST -> selector.select(canonical)
+            ModelServeMode.ALL -> canonicalSet
+            ModelServeMode.LATEST -> {
+                val preserved = preservedIds.map { ModelTierSuffix.strip(it) }.filter { it in canonicalSet }
+                selector.select(canonical) + preserved
+            }
             ModelServeMode.CUSTOM -> {
                 val allowed = rule.enabledIds.map { ModelTierSuffix.strip(it) }.toSet()
                 canonical.filter { it in allowed }.toSet()
@@ -63,8 +110,8 @@ internal data class GatewayModelPolicy(
     fun filterServed(models: List<ServedModel>): List<ServedModel> {
         if (models.isEmpty()) return models
         val selector = LatestModelSelector()
-        val allowedByProvider = models.groupBy { it.provider.key }.mapValues { (provider, group) ->
-            servedIds(provider, group.map { it.fact.id }, selector)
+        val allowedByProvider = models.groupBy { it.provider.key }.mapValues { (_, group) ->
+            servedIds(group.first().provider, group, selector)
         }
         return models.filter { model ->
             val allowed = allowedByProvider[model.provider.key]

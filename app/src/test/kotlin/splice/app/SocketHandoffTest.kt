@@ -29,6 +29,15 @@ class SocketHandoffTest {
     }
 
     @Test
+    fun `container mode refuses missing team descriptors instead of binding its own port`() {
+        val env = mapOf("LISTEN_PID" to "4242", "LISTEN_FDS" to "1", "LISTEN_FDNAMES" to "control")
+        val withServer = Topology(server = ServerConfig(listen = "0.0.0.0:3443", commands = listOf("team")))
+        val refused = SocketHandoff(EnvReader(env::get), pid = 4242)
+            .resolve(withServer, 7000, SocketMode.Container) as Handoff.Refused
+        assertTrue(refused.reasons.any { "missing" in it && "server" in it }, refused.reasons.toString())
+    }
+
+    @Test
     fun `a hand-off without names is refused before anything is bound`() {
         val refused = resolve(7000, topology, "LISTEN_PID" to "4242", "LISTEN_FDS" to "1") as Handoff.Refused
         assertTrue(refused.reasons.single().startsWith("malformed"))

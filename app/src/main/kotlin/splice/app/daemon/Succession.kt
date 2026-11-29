@@ -49,7 +49,7 @@ internal class Generations(private val env: EnvReader = EnvReader(System::getenv
     /** Whether that launcher is this build's own. A launcher from an earlier build may run a daemon of this one
      *  after an upgrade; this daemon then neither hands over nor asks it for a next one, so its next restart is
      *  the unit's, which starts the installed launcher. */
-    fun supervised(): Boolean = launcher() == SHIM_VERSION
+    fun supervised(): Boolean = launcher() == SHIM_VERSION || !env(CONTAINER_RUN).isNullOrBlank()
 }
 
 /** #523: the launcher's shell that started this daemon, and the one thing a daemon asks of it: the next daemon.
@@ -86,6 +86,7 @@ internal class Succession(
     private val env: EnvReader,
     private val lockWait: DaemonLockWait,
     private val err: TerminalOutput,
+    private val container: ContainerWorker? = null,
     private val ask: HandOverAsk = HandOverAsk { port ->
         (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.let { read ->
             ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/retire", "POST", read.key)
@@ -103,6 +104,7 @@ internal class Succession(
     }
 
     private fun succeed(lock: DaemonLock, controlPort: Int): LockOutcome {
+        container?.requestingRetirement()
         val status = ask.ask(controlPort)
         if (status == HTTP_ACCEPTED) return lockWait.awaitHandOver(lock)
         err.line(

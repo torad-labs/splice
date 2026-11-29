@@ -1,0 +1,71 @@
+package splice.app.daemon
+
+import splice.app.Handoff
+import splice.app.SocketHandoff
+import splice.app.SocketMode
+import splice.app.StartState
+import splice.core.config.StatePaths
+import splice.core.util.EnvReader
+import splice.core.util.SecureFile
+import splice.core.wire.HttpStatus
+import splice.daemonclient.ControlPlaneClient
+import splice.server.ServerTlsPreflight
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Private status between a Linux socket owner and the JVMs it starts. Only the serving worker records readiness;
+ * a candidate that fails its read-only preflight never records a handover request.
+ */
+internal class ContainerWorker(private val env: EnvReader) {
+    private val directory = Path.of(requireNotNull(env(CONTAINER_RUN)) { "socket-worker requires a container owner" })
+    private val predecessor = env(SPLICE_SUCCEEDS)?.isNotBlank() == true
+    private val pid = ProcessHandle.current().pid()
+    private val parent = ProcessHandle.current().parent().orElseThrow()
+    private val stateAnchor = directory.resolve("state")
+
+    init {
+        require(directory.isAbsolute && Files.isDirectory(directory)) { "container owner status directory is missing" }
+    }
+
+    fun preflight(start: StartState, controlPort: Int): Handoff.Adopted {
+        checkState(start.statePaths)
+        val topology = start.loaded.topology
+        val handoff = SocketHandoff(env).resolve(topology, controlPort, SocketMode.Container)
+        if (handoff is Handoff.Refused) {
+            val findings = handoff.reasons.joinToString("\n")
+            error("container socket activation refused:\n$findings")
+        }
+        require(handoff is Handoff.Adopted) { "container socket owner must pass named endpoints" }
+        topology.server.pem(start.topologyPath.toAbsolutePath().parent)?.let(ServerTlsPreflight::validate)
+        return handoff
+    }
+
+    private fun checkState(paths: StatePaths) {
+        val state = location(paths)
+        if (predecessor || Files.exists(stateAnchor)) {
+            require(Files.readString(stateAnchor) == state) { "container worker must keep the owner's state directory" }
+        }
+    }
+
+    fun requestingRetirement() {
+        SecureFile.writeAtomic0600(directory.resolve("$pid.requested"), "")
+    }
+
+    fun ready(paths: StatePaths, controlPort: Int) {
+        val key = Files.readString(paths.mgmtKeyFile).trim()
+        val status = ControlPlaneClient.statusOf("http://127.0.0.1:$controlPort/api/server/upstreams", "GET", key)
+        check(status == HttpStatus.OK) { "container team listener not ready (control status $status)" }
+        check(parent.isAlive && ProcessHandle.current().parent().orElse(null) == parent) {
+            "container worker's socket owner exited"
+        }
+        if (!Files.exists(stateAnchor)) SecureFile.writeAtomic0600(stateAnchor, location(paths))
+        SecureFile.writeAtomic0600(directory.resolve("$pid.ready"), "")
+        ProcessBuilder("kill", "-USR1", parent.pid().toString()).start().waitFor()
+    }
+
+    private fun location(paths: StatePaths): String = paths.stateDir.toAbsolutePath().normalize().toString()
+}
+
+internal const val CONTAINER_RUN: String = "SPLICE_CONTAINER_RUN"
+internal const val SOCKET_WORKER_COMMAND: String = "socket-worker"

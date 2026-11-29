@@ -20,9 +20,6 @@ import io.netty.channel.epoll.Epoll
 import io.netty.channel.epoll.EpollServerSocketChannel
 import java.net.SocketAddress
 
-/** Every address splice listens on is loopback; a hand-off naming anything wider is refused. */
-private const val LOOPBACK = "127.0.0.1"
-
 /** The longest a pause waits for the event loop to take the listener out of its epoll set. */
 private const val PAUSE_WAIT_MS = 2_000L
 
@@ -96,41 +93,36 @@ private class AdoptedServer(private val fd: Int) : AdoptedBootstrap {
     }
 
     /** Waits for the deregister to land: it runs on the channel's event loop, and a connection that arrives before it
-     *  completes would still be accepted by the engine that is meant to be draining. */
+     *  completes would still be accepted by the engine that is meant to be draining. Idempotent when paused again. */
     override fun pauseAccepting() {
-        serving?.deregister()?.awaitUninterruptibly(PAUSE_WAIT_MS)
+        serving?.takeIf { it.isRegistered }?.deregister()?.awaitUninterruptibly(PAUSE_WAIT_MS)
     }
 }
 
 public class DescriptorAdoption {
-    private val inspector: DescriptorInspector = ProcDescriptors()
+    private val validation: EndpointValidation = EndpointValidation(ProcDescriptors())
 
     /**
-     * [fds] is listener name to descriptor number and [ports] is listener name to the port the boot parse resolved for
-     * it. Every defect is listed at once, and no descriptor is wrapped unless all of them pass. A loopback socket on a
-     * port other than the resolved one is no defect: it is left with the manager, and its listener binds its own port.
+     * [fds] is listener name to descriptor number and [ports] is listener name to the loopback port the boot parse
+     * resolved for it. Every defect is listed at once, and no descriptor is wrapped unless all of them pass. A
+     * loopback socket on a port other than the resolved one is no defect: it is left with the manager, and its
+     * listener binds its own port.
      */
-    public fun adopt(fds: Map<String, Int>, ports: Map<String, Int>): Adoption {
+    public fun adopt(fds: Map<String, Int>, ports: Map<String, Int>): Adoption =
+        adoptEndpoints(fds, ports.mapValues { ExpectedEndpoint(it.value) })
+
+    /**
+     * [fds] is listener name to descriptor number and [expected] is listener name to its expected endpoint (loopback
+     * for `control` and `head-*`, or the configured `[server] listen` host and port with non-loopback allowed for
+     * `server`). Every defect is listed at once, and no descriptor is wrapped unless all of them pass.
+     */
+    public fun adoptEndpoints(fds: Map<String, Int>, expected: Map<String, ExpectedEndpoint>): Adoption {
         val reasons = mutableListOf<String>()
-        val left = linkedMapOf<String, String>()
         if (!Epoll.isAvailable()) reasons += nativeUnavailable()
-        fds.forEach { (name, fd) ->
-            val facts = inspector.inspect(fd)
-            when {
-                facts == null -> reasons += "malformed: descriptor $fd for '$name' is not an IPv4 TCP socket"
-                facts.address != LOOPBACK ->
-                    reasons += "wrong_endpoint: '$name' is ${facts.address}:${facts.port}, " +
-                        "expected $LOOPBACK:${ports[name]}"
-                // A port splice.toml moved since `splice restart` last laid the sockets: the old socket stays with
-                // the manager, and the listener binds the port the file names now.
-                facts.port != ports[name] ->
-                    left[name] = "wrong_endpoint: '$name' is on port ${facts.port}, " +
-                        "splice.toml names ${ports[name]}, so it binds its own port"
-                !facts.listening -> reasons += "non_listening: '$name' on port ${facts.port} is not listening"
-            }
-        }
+        val checked = validation.validate(fds, expected)
+        reasons += checked.reasons
         if (reasons.isNotEmpty()) return Adoption.Refused(reasons)
-        return Adoption.Ready(AdoptedListeners(fds - left.keys), left.values.toList())
+        return Adoption.Ready(AdoptedListeners(fds - checked.left.keys), checked.left.values.toList())
     }
 
     /**

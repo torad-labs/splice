@@ -67,6 +67,28 @@ class ListenerInventoryTest {
     }
 
     @Test
+    fun `the server listener is listed with its configured non-loopback bind and port`(@TempDir root: Path) {
+        val withServer = demo + """
+            [server]
+            listen = "0.0.0.0:3443"
+            commands = ["one"]
+        """
+        val (code, out, _) = run(root, withServer)
+
+        assertEquals(0, code)
+        val rows = Json.parseToJsonElement(out).jsonObject.getValue("listeners").jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf("control", "head-one", "head-two", "server"),
+            rows.map { it.getValue("name").jsonPrimitive.content },
+        )
+        val serverRow = rows.last()
+        assertEquals("server", serverRow.getValue("role").jsonPrimitive.content)
+        assertEquals("0.0.0.0", serverRow.getValue("bind").jsonPrimitive.content)
+        assertEquals("3443", serverRow.getValue("port").jsonPrimitive.content)
+        assertNull(serverRow["head"])
+    }
+
+    @Test
     fun `a splice toml boot would refuse prints its findings and no inventory`(@TempDir root: Path) {
         val (code, out, err) = run(root, demo.replace("provider = \"demo\"", "provider = \"missing\""))
 

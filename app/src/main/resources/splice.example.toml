@@ -939,7 +939,9 @@ discovery_prefix = "claude--"
 #                              # an error event Claude Code retries; 0 (the default) waits however long, since a model
 #                              # may think in silence
 # drain_seconds = 0            # at stop, refuse new turns (503 + Retry-After, /health 503 "draining") and give the
-#                              # ones in flight this long to finish; 0 gives them the listener's one second; at most 45
+#                              # ones in flight this long to finish; 0 gives them the listener's one second; up to
+#                              # drain_max_seconds (default 900)
+# drain_max_seconds = 900      # configurable upper bound for drain_seconds (1 to 3600 seconds)
 # [server.limits]
 # inflight_per_person = 3      # 0, or no line, is no cap
 # inflight_total = 0           # the whole server's turns in flight at once, everyone's together

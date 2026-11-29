@@ -376,7 +376,8 @@ The daemon reads this table at startup. Restart it and reopen Desktop after chan
 | `admins` | string array | empty | Admin email identities. |
 | `admin_cidrs` | string array | empty (unrestricted) | Address/CIDR restriction on admin privilege. |
 | `keepalive_seconds` | integer | 0 | Server streamed-turn SSE keepalive interval; 0 sends none. |
-| `drain_seconds` | integer | 0 | At stop, refuse keyed requests with 503, answer `/health` `draining`, and give turns in flight up to this many seconds (45 at most). |
+| `drain_seconds` | integer | 0 | At stop, refuse keyed requests with 503, answer `/health` `draining`, and give turns in flight up to this many seconds (up to `drain_max_seconds`, default 900). |
+| `drain_max_seconds` | integer | 900 | Upper bound for `drain_seconds` (1 to 3600 seconds). |
 | `stream_idle_seconds` | integer | 0 | End a streamed answer silent this long after its last word with an error event; 0 never times it. |
 | `aliases` | map of strings | empty | `[server.aliases]`: a one-segment path (`"/v1"`) targeting a served head by key or command, or `"door"`. Use `"door"` for a provider served without a head; its provider key is not a valid alias target. |
 | `key_prefix` | string | `spk_` | Prefix for newly minted keys only. |

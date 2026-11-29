@@ -14,8 +14,6 @@ import splice.app.control.ServerModeSource
 import splice.app.share.ManagedSharedHeads
 import splice.core.config.ConfigService
 import splice.core.config.TurnKey
-import splice.core.model.TurnPrice
-import splice.core.perf.PerfKeys
 import splice.core.pool.UpstreamPool
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurnBoard
@@ -28,6 +26,7 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.http.listen.AdoptedBootstrap
 import splice.observability.served.ServedMetricsExport
 import splice.server.ChatServer
 import splice.server.HeadUpstreams
@@ -96,27 +95,20 @@ internal class DaemonServer(
     override fun forwarded(head: String): List<String> =
         topology.heads[head]?.let { topology.providers[it.provider] }?.forwarded?.carried.orEmpty()
 
-    override fun price(head: String, model: String, tokens: ServedTokens): Double? {
-        val catalog = heads[head]?.statusline?.catalog ?: return null
-        val billed = mapOf(
-            PerfKeys.IN_TOKENS to tokens.prompt,
-            PerfKeys.CACHED_TOKENS to tokens.cached,
-            PerfKeys.OUT_TOKENS to tokens.completion,
-            PerfKeys.CACHE_WRITE_TOKENS to 0L,
-        )
-        return TurnPrice(catalog).usd(model, billed)
-    }
+    override fun price(head: String, model: String, tokens: ServedTokens): Double? =
+        DaemonTurnPricing().usd(heads, head, model, tokens)
 
     override fun hourly(): Map<String, Double> = HourlyPrices(topology.providers).prices()
 
     /** Opens server mode when `[server]` names an address, serving [heads], which say how each turn went on [served].
-     *  [gateway] serves a team's turns at `/door` on the providers, with no head, and [mods] the modes that answer key
-     *  holders under `/server/mod/<name>/...`. */
+     *  [gateway] serves a team's turns at `/door` on the providers, with no head, [mods] the modes that answer key
+     *  holders under `/server/mod/<name>/...`, and [adopted] the listening socket handed over by a socket manager. */
     fun open(
         heads: Map<String, ManagedHead>,
         served: ServedTurnBoard,
         gateway: TeamGateway? = null,
         mods: ServerModRoutes? = null,
+        adopted: AdoptedBootstrap? = null,
     ) {
         val address = topology.server.address ?: return
         this.heads = heads
@@ -125,7 +117,7 @@ internal class DaemonServer(
             val folder = stateDir.resolve(SERVER_STATE)
             val env = EnvReader(System::getenv)
             val io = ProcessDispatchers().io()
-            val reach = ServerReach(turnKey, served, env, gateway, mods)
+            val reach = ServerReach(turnKey, served, env, gateway, mods, adopted)
             ServerBackupStore(
                 topology.server.backup,
                 folder,
@@ -153,8 +145,26 @@ internal class DaemonServer(
         return value
     }
 
-    suspend fun close() {
-        running?.close()
+    /** Hand-over step (#885): stops background exporters/pollers and pauses accepting on an adopted listener so the
+     *  next daemon takes new turns immediately while [finish] waits out in-flight answers; closes a self-bound
+     *  listener now so the next daemon can bind its port. */
+    suspend fun retire() {
+        availability?.close()
+        metricsExport?.close()
+        metricsExport = null
+        val kept = running?.retire() ?: false
+        if (!kept) running = null
+    }
+
+    /** Waits up to [withinMs] for answers retained on an adopted server listener, then closes it cleanly. */
+    suspend fun finish(withinMs: Long) {
+        running?.finish(withinMs)
+        running = null
+    }
+
+    /** Closes server mode; set [drain] to false when cutting a retired listener on forced stop. */
+    suspend fun close(drain: Boolean = true) {
+        running?.close(drain = drain)
         running = null
         availability?.close()
         metricsExport?.close()

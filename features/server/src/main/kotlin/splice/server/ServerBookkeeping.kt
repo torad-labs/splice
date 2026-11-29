@@ -92,6 +92,13 @@ public class ServerBookkeeping internal constructor(
         costMeters.open(configDir)
     }
 
+    /** Stops background sampling and scheduled exports during hand-over while keeping [turns] open for answers
+     *  already in flight to finish writing their ledger rows. */
+    internal suspend fun stopBackground() {
+        costMeters.close()
+        usageExport.close()
+    }
+
     /** Stops sampling and waits for any turn rows still being written, then stops the export. */
     internal suspend fun close() {
         costMeters.close()

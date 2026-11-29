@@ -14,6 +14,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.Reading
+import java.util.concurrent.TimeUnit
 
 /** Stopping the daemon: ask over the control plane, then escalate through OS signals until every
  *  port it owned is free. Constructed by the `restart` verb (Kotlin style law, 2026-08-15: main
@@ -27,7 +28,7 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
      *  The POST is fire-and-observe: a graceful teardown can drop the connection mid-response
      *  (read-timeout) before it 2xx's, so the POST outcome is NOT the signal — the stop poll is.
      *  Failure is reported only when the port is still bound after the whole poll budget. */
-    fun stopDaemon(port: Int, key: String, headPorts: List<Int> = emptyList()): Boolean {
+    fun stopDaemon(port: Int, key: String, headPorts: List<Int> = emptyList(), drainSeconds: Int = 0): Boolean {
         // F1: SEE the shutdown status — a 401/403 names the root cause (mgmt-key mismatch), which
         // the old fire-and-forget silently swallowed, then escalated as if the daemon were merely
         // slow (observed twice on 2026-08-11). statusOf does not gate on 2xx the way request() does.
@@ -47,20 +48,23 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         // Escalation ladder. Each rung advances only while a port is still bound (release is the
         // sole success signal — BS-4), and every kill is SCOPED to the process actually holding the
         // TARGET control port (F2): a bare cmdline match would SIGKILL every splice daemon on the
-        // box, production and a mid-run oracle daemon included. SIGTERM engages the daemon's own
-        // 55s cooperative stop + 57s halt(0) floor, so the SIGTERM rung waits past that floor.
-        //
-        // V4-74: SAY WHY IT IS QUIET. The daemon now drains in-flight turns for up to 45s before it
-        // stops, so a restart can sit here for the better part of a minute by design — and a silent
-        // minute is exactly what reads as a hang and invites the operator's SIGKILL. Printed BEFORE
-        // the first rung, once, so the wait is never unexplained.
+        // box, production and a mid-run oracle daemon included. When `[server] drain_seconds` is
+        // configured, both graceful and SIGTERM rungs scale by that drain + close margin so the CLI
+        // never escalates mid-drain (#885).
+        val extraPolls = if (drainSeconds > 0) {
+            (TimeUnit.SECONDS.toMillis(drainSeconds.toLong() + SERVER_CLOSE_MARGIN_S) / POLL_INTERVAL_MS).toInt()
+        } else {
+            0
+        }
+        val gracefulPolls = GRACEFUL_POLLS + extraPolls
+        val sigtermPolls = SIGTERM_POLLS + extraPolls
         output.line(
-            "splice: waiting up to ${GRACEFUL_POLLS * POLL_INTERVAL_MS / 1000}s for in-flight turns " +
-                "to finish before the daemon stops (a held turn is the feature, not a hang).",
+            "splice: waiting up to ${TimeUnit.MILLISECONDS.toSeconds(gracefulPolls * POLL_INTERVAL_MS)}s " +
+                "for in-flight turns to finish before the daemon stops (a held turn is the feature, not a hang).",
         )
-        if (pollStopped(port, headPorts, GRACEFUL_POLLS)) return true
+        if (pollStopped(port, headPorts, gracefulPolls)) return true
         escalate(port, "SIGTERM", "ignored the shutdown request") { it.destroy() }
-        if (pollStopped(port, headPorts, SIGTERM_POLLS)) return true
+        if (pollStopped(port, headPorts, sigtermPolls)) return true
         escalate(port, "SIGKILL", "survived SIGTERM past the halt floor") { it.destroyForcibly() }
         return pollStopped(port, headPorts, SIGKILL_POLLS)
     }
@@ -147,3 +151,6 @@ private const val SIGKILL_POLLS = 12 // 3s: kernel teardown + port release
 private const val HTTP_OK = 200
 private const val HTTP_LAST_SUCCESS = 299
 private const val POLL_INTERVAL_MS = 250L
+
+// why: matches ServerListener's 5s Netty stop timeout so the CLI waits out listener teardown after drain_seconds.
+private const val SERVER_CLOSE_MARGIN_S = 5L

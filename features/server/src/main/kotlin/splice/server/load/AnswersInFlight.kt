@@ -24,8 +24,10 @@ import io.netty.channel.ChannelDuplexHandler
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelPipeline
 import io.netty.channel.ChannelPromise
+import io.netty.channel.group.DefaultChannelGroup
 import io.netty.handler.codec.http.HttpRequest
 import io.netty.handler.codec.http.LastHttpContent
+import io.netty.util.concurrent.GlobalEventExecutor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -38,10 +40,30 @@ internal class AnswersInFlight {
     // The listener's answers begun and not yet written, on every connection together.
     private val open = MutableStateFlow(0)
 
+    // Every accepted connection on this listener, auto-removed when closed; used to drop idle keep-alive sockets on
+    // socket-activated handover so clients reconnect onto the next daemon.
+    private val connections = DefaultChannelGroup(GlobalEventExecutor.INSTANCE, true)
+
+    @Volatile
+    private var leaving = false
+
     /** Counts the answers on the connection [pipeline] carries; the listener installs it on every connection. */
     fun watch(pipeline: ChannelPipeline) {
         // Before Ktor's own handler, which writes every answer from its place in the pipeline.
         pipeline.addBefore(KTOR_HTTP1_HANDLER, WATCH_HANDLER, Connection())
+        val _ = connections.add(pipeline.channel())
+    }
+
+    /** Closes every open connection with no unanswered request, and marks this listener as leaving so any connection
+     *  still finishing an answer closes right after its last part is written. */
+    fun closeIdleConnections() {
+        leaving = true
+        connections.forEach { channel ->
+            channel.eventLoop().execute {
+                val connection = channel.pipeline().get(WATCH_HANDLER) as? Connection
+                if (connection != null && connection.isIdle()) channel.close()
+            }
+        }
     }
 
     /** Gives [slot] back the moment the last part of [call]'s answer is handed to its connection, before its client
@@ -91,6 +113,8 @@ internal class AnswersInFlight {
          *  early. */
         fun newest(): Answer? = unanswered.peekLast()
 
+        fun isIdle(): Boolean = unanswered.isEmpty()
+
         override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
             if (msg is HttpRequest) {
                 unanswered.addLast(Answer())
@@ -108,7 +132,10 @@ internal class AnswersInFlight {
             answer.ending()
             // Written or failed, this answer is no longer the drain's to wait for.
             val done = promise.unvoid()
-            done.addListener { open.update { it - 1 } }
+            done.addListener {
+                open.update { it - 1 }
+                if (leaving && unanswered.isEmpty()) ctx.close()
+            }
             ctx.write(msg, done)
         }
 

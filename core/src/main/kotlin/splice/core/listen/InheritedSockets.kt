@@ -19,6 +19,7 @@ public const val LISTEN_FDNAMES: String = "LISTEN_FDNAMES"
 /** The names a socket manager passes the listeners under, and `splice listeners` prints: one source for both. */
 public class ListenerNames {
     public val control: String = "control"
+    public val server: String = "server"
 
     public fun head(key: String): String = "head-$key"
 }

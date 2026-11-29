@@ -13,6 +13,7 @@ import io.ktor.server.netty.NettyApplicationEngine
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
 import splice.core.util.LogSink
+import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.HttpListenerThreads
 import splice.server.load.ServerLoad
 import java.security.KeyStore
@@ -24,9 +25,13 @@ internal class ServerListener(
     private val load: ServerLoad,
     private val requests: ServerRequests,
     private val log: LogSink,
+    private val adopted: AdoptedBootstrap? = null,
 ) {
     @Volatile
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
+
+    /** Whether this listener serves on an inherited socket handed over by a socket manager (#885). */
+    val isAdopted: Boolean get() = adopted != null
 
     /** Opens the listener on [address], `[server] listen` as boot read it. */
     fun start(address: ServerAddress) {
@@ -47,6 +52,9 @@ internal class ServerListener(
                     port = address.port
                 }
             }
+            // An inherited socket brings its own channel and parent handler (AdoptedBootstrap): the engine serves on
+            // the listener the socket manager holds instead of binding the connector above.
+            adopted?.let { inherited -> configureBootstrap = { inherited.applyTo(this) } }
             shutdownGracePeriod = SERVER_STOP_GRACE_MS
             channelPipelineConfig = { pipeline -> load.answers.watch(pipeline) }
         }
@@ -57,13 +65,25 @@ internal class ServerListener(
         log("[server] serving $commands to key holders on $scheme://${address.host}:${address.port}\n")
     }
 
-    /** Drains, then closes the listener: new turns are refused and `/health` says draining from now, and the answers
-     *  in flight, the turns' among them, are given up to `[server] drain_seconds` to reach their clients before the
-     *  listener closes (#791). */
-    suspend fun stop() {
-        val engine = engine ?: return
-        val drainMs = TimeUnit.SECONDS.toMillis(server.drainSeconds.toLong())
+    /** Stops accepting new connections on the adopted socket so the next daemon accepts them, closes idle keep-alive
+     *  connections so clients reconnect to the next daemon, and refuses any further request on already-open
+     *  connections while in-flight answers keep streaming (#885). */
+    fun pauseAccepting() {
         load.refuseNew()
+        adopted?.pauseAccepting()
+        load.answers.closeIdleConnections()
+    }
+
+    /** Drains, then closes the listener: new turns are refused and `/health` says draining from now, and the answers
+     *  in flight, the turns' among them, are given up to [drainMs] (defaulting to `[server] drain_seconds`) to reach
+     *  their clients before the listener closes (#791, #885). */
+    suspend fun stop(drainMs: Long = TimeUnit.SECONDS.toMillis(server.drainSeconds.toLong())) {
+        val engine = engine ?: return
+        load.refuseNew()
+        if (adopted != null) {
+            adopted.pauseAccepting()
+            load.answers.closeIdleConnections()
+        }
         if (!load.answers.written(maxOf(drainMs, SERVER_STOP_GRACE_MS)) && drainMs > 0) {
             val left = load.answers.unwritten()
             val turns = load.inflight()

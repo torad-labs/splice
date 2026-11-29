@@ -15,6 +15,7 @@ import splice.share.RefusalVoice
 import splice.share.RelayClock
 import splice.share.RelaySpeaker
 import splice.share.ShareRelay
+import splice.share.SharedHead
 import splice.share.SharedHeads
 import splice.upstream.Waiter
 import java.nio.file.Path
@@ -66,7 +67,7 @@ internal class ServerListenerWiring(
         val browser = browserSignin(cli, reach.env)
         val optional = OptionalRoutes(ListenerSignins(cli, browser, clock), reach.mods)
         val requests = ServerRequests(server, parts, tls != null, stores.admin, io, log, optional)
-        return ServerListener(server, tls, parts.limits.load, requests, log)
+        return ServerListener(server, tls, parts.limits.load, requests, log, reach.adopted)
     }
 
     private fun signin(policy: ServerSignin, secret: String?): SigninParts {
@@ -87,3 +88,10 @@ internal class ServerListenerWiring(
 }
 
 private const val SERVER_LOG_TAG = "server"
+
+/** Of the heads this machine can offer, the ones `[server] commands` names, by command or by head key. */
+internal class ServedHeads(private val all: SharedHeads, private val server: ServerConfig) : SharedHeads {
+    override val machine: String get() = all.machine
+
+    override fun offered(): List<SharedHead> = all.offered().filter { server.serves(it.key, it.command) }
+}

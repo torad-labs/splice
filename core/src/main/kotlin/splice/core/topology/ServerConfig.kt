@@ -40,6 +40,9 @@ public data class ServerConfig(
     /** How long a stop waits for the turns in flight to finish, refusing new ones and answering `/health` as draining,
      *  before it closes the listener (#791). 0 gives them the listener's one second of grace, as before. */
     @SerialName("drain_seconds") val drainSeconds: Int = 0,
+    /** Upper bound for [drainSeconds], in seconds (#885). Defaults to [DEFAULT_SERVER_DRAIN_MAX_SECONDS] (900 s) and
+     *  may be configured up to [MAX_SERVER_DRAIN_MAX_SECONDS] (3600 s) for long agentic turns. */
+    @SerialName("drain_max_seconds") val drainMaxSeconds: Int = DEFAULT_SERVER_DRAIN_MAX_SECONDS,
     /** What the same tokens would cost on a hosted model, beside each report's own cost (F5). */
     val reference: ServerReference = ServerReference(),
     /** Which team a person is on when the operator set none for them (decision 5). */
@@ -157,6 +160,12 @@ public data class OtlpIdentityAttributes(
 
 /** The literal every server Prometheus series starts with when `[server] metrics_prefix` is absent. */
 public const val DEFAULT_SERVER_METRICS_PREFIX: String = "splice_server_"
+
+/** Default upper bound for `[server] drain_seconds` (15 minutes), enough for long agentic turns (#885). */
+internal const val DEFAULT_SERVER_DRAIN_MAX_SECONDS: Int = 900
+
+/** Hard ceiling for `[server] drain_max_seconds` (1 hour) (#885). */
+internal const val MAX_SERVER_DRAIN_MAX_SECONDS: Int = 3_600
 
 /** `[server.cost_meters.<name>]`: one opt-in hourly meter. Exactly one source, [file], [url] or [argv], must be set.
  *  [hourlyUsd] reads as TOML dollars, so `hourly_usd = 3` is as good as `3.0`. */

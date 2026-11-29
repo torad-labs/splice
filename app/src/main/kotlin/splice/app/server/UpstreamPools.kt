@@ -13,32 +13,22 @@
 // that provider's server carry: server mode relays an OpenAI-style client's requests with them (F4, openai-route).
 package splice.app.server
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import splice.app.models.UpstreamModelProbe
 import splice.app.models.UpstreamModelSnapshot
 import splice.app.probe.MS_PER_SECOND
 import splice.app.provider.local.JdkHealthHttp
-import splice.app.server.PoolModelObservations.MemberWatch
-import splice.app.server.PoolModelObservations.Watched
+import splice.app.server.PoolMemberObservations.Watched
 import splice.core.pool.UpstreamDiff
-import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamPool
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
-import splice.core.util.Cancellables
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
-import splice.upstream.readiness.ReadinessReading
 import splice.upstream.transport.LocalHttp
 import java.nio.file.Path
 import java.time.Duration
@@ -70,16 +60,16 @@ internal fun interface CheckHttp {
 
 internal class UpstreamPools(
     /** The daemon's own scope, which its stop cancels: the check loops end with it. */
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val log: LogSink,
     private val http: CheckHttp = CheckHttp { trust, timeout -> JdkHealthHttp(trust, timeout) },
-    private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
-    private val ticker: Ticker = ProcessTicker(),
+    dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
+    ticker: Ticker = ProcessTicker(),
     modelTicker: Ticker = ProcessTicker(),
     modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()
-    private val observations = PoolModelObservations(scope, modelDispatcher, modelTicker)
+    private val observations = PoolMemberObservations(scope, dispatcher, ticker, modelDispatcher, modelTicker)
 
     /** A coalescing notice to reread [modelSnapshot]; the flow owns no model facts. */
     val modelChanges = observations.changes
@@ -174,7 +164,7 @@ internal class UpstreamPools(
         }
         val diff = watched.pool.updateServers(servers)
         if (diff.changed) {
-            reconcile(watched)
+            watched.reconcile()
             watched.membershipChanged()
         }
         diff
@@ -184,21 +174,9 @@ internal class UpstreamPools(
         synchronized(watchLock) {
             watchedByProvider[key] = watched
             val pending = pendingUpstreams.remove(key)?.let(watched.pool::updateServers)
-            reconcile(watched)
+            watched.reconcile()
             val hasMembership = pending?.changed == true || watched.pool.upstreams.isNotEmpty()
             if (hasMembership) watched.membershipChanged()
-        }
-    }
-
-    private fun reconcile(watched: Watched) = synchronized(watched.pool) {
-        val active = watched.pool.probeStates.map { it.identity }
-        (watched.members.keys - active.toSet()).forEach { watched.members.remove(it)?.cancel() }
-        active.filterNot(watched.members::containsKey).forEach { identity ->
-            val models = watched.watchModels(identity)
-            val health = watch(watched, identity, waitFirst = false)
-            watched.members[identity] = MemberWatch(health, models)
-            models?.start()
-            health.start()
         }
     }
 
@@ -215,45 +193,4 @@ internal class UpstreamPools(
 
     /** Every pool, in the order they were made. */
     fun all(): List<UpstreamPool> = pools.values.sortedBy { order[it.provider] }
-
-    /** One server's loop: a check at once (or, for a loop started again, one interval later), then one every
-     *  interval. A loop that died of a failure no check expects would leave its server's reading frozen, up or down,
-     *  so the server reads down from then and the loop is started again: supervision owns that class, as in
-     *  LocalRuntimeWatch, and the daemon's stop, which cancels the scope, restarts nothing. */
-    private fun watch(watched: Watched, upstream: UpstreamIdentity, waitFirst: Boolean): Job {
-        val everyMs = watched.check.everyMs
-        val loop = scope.launch(dispatcher, start = CoroutineStart.LAZY) {
-            if (waitFirst && !ticker.awaitTick(everyMs)) return@launch
-            while (isActive) {
-                ask(watched, upstream)
-                if (!ticker.awaitTick(everyMs)) return@launch
-            }
-        }
-        loop.invokeOnCompletion { cause ->
-            if (cause == null || cause is CancellationException) return@invokeOnCompletion
-            val why = "its health check stopped (${SafeFailureText.render(cause)})"
-            watched.pool.checked(upstream, healthy = false, said = why)
-            if (scope.isActive) restartWatch(watched, upstream, loop)
-        }
-        return loop
-    }
-
-    private fun restartWatch(watched: Watched, upstream: UpstreamIdentity, died: Job) {
-        synchronized(watched.pool) {
-            val member = watched.members[upstream] ?: return
-            if (member.health !== died) return
-            val health = watch(watched, upstream, waitFirst = true)
-            member.health = health
-            health.start()
-        }
-    }
-
-    /** One check of [upstream]. A check that could not be made is read as one that failed. */
-    private suspend fun ask(watched: Watched, upstream: UpstreamIdentity) {
-        val reading = Cancellables.runCatchingCancellable { watched.check.ask(upstream.config) }.fold(
-            onSuccess = { it },
-            onFailure = { ReadinessReading(false, "the check failed: ${SafeFailureText.render(it)}") },
-        )
-        watched.pool.checked(upstream, reading.ready, reading.said)
-    }
 }

@@ -179,7 +179,7 @@ internal class ServerRequests(
         // A request refused before its route is known is still refused in the shape its client reads.
         val chat = path?.let { openAi.api(call, it) }
         val voiced = if (chat == null) voice else openAi.voice
-        if (delegated.answered(call, path, chat, voiced) || answeredOpen(call, path)) return
+        if (answeredBeforeAdmission(call, path, chat, voiced)) return
         val key = keyAdmission.admitted(call, voiced) ?: return
         when {
             drain.refused(call, voiced) -> Unit
@@ -189,10 +189,21 @@ internal class ServerRequests(
         parts.keys.keepUse()
     }
 
+    private suspend fun answeredBeforeAdmission(
+        call: ApplicationCall,
+        path: List<String>?,
+        chat: OpenAiRoute.Api?,
+        voiced: RefusalVoice,
+    ): Boolean = (!isLiveness(call, path) && drain.refusesRetiringAuth(call, voiced)) ||
+        delegated.answered(call, path, chat, voiced) || answeredOpen(call, path)
+
+    private fun isLiveness(call: ApplicationCall, path: List<String>?): Boolean =
+        call.request.httpMethod == HttpMethod.Get && path?.singleOrNull() == SERVER_HEALTH_ROUTE
+
     /** Routes answering before consuming key admission, including authenticated readiness and open liveness. */
     private suspend fun answeredOpen(call: ApplicationCall, path: List<String>?): Boolean = when {
         path == null -> false
-        call.request.httpMethod == HttpMethod.Get && path == listOf(SERVER_HEALTH_ROUTE) -> {
+        isLiveness(call, path) -> {
             if (parts.limits.load.draining) {
                 call.respondText(DRAINING_BODY, ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             } else {

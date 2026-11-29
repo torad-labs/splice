@@ -124,7 +124,7 @@ internal data class DesktopLineup(
 
     /** Resolves a qualified selector without claiming that its provider currently lists the model. */
     fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
-        val named = aliases.of(discovery.selectorOf(selector) ?: selector) ?: return null
+        val named = aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of) ?: return null
         val model = ModelTierSuffix.strip(named.model).takeIf(String::isNotBlank) ?: return null
         return providers.firstOrNull { it.key == named.provider }?.let { it to model }
     }

@@ -151,7 +151,11 @@ internal class ServerP3DurableStateTest {
     private fun respondS3Get(ex: HttpExchange, data: ByteArray?, failReads: Boolean) {
         when {
             failReads -> ex.sendResponseHeaders(500, -1)
-            data == null -> ex.sendResponseHeaders(404, -1)
+            data == null -> {
+                val missing = "<Error><Code>NoSuchKey</Code><Message>not found</Message></Error>".toByteArray()
+                ex.sendResponseHeaders(404, missing.size.toLong())
+                ex.responseBody.use { it.write(missing) }
+            }
             else -> {
                 ex.sendResponseHeaders(200, data.size.toLong())
                 ex.responseBody.use { it.write(data) }

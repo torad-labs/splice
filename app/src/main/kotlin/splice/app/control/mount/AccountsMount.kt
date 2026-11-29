@@ -30,6 +30,7 @@ import splice.app.control.AccountRoster
 import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.RosterAccountNames
+import splice.app.control.api.AccountsAvailabilityBuilder
 import splice.app.control.api.HeadResolver
 import splice.app.observability.PerfAccountNames
 import splice.configuration.add.AddDaemonRestart
@@ -80,6 +81,7 @@ internal class AccountsMount(
 
     // Read at CALL time, like [loginRoutes]' port: ConsoleWiring assigns [ConsolePorts.keys] after construction.
     private val keyRoutes = KeyRoutes(accountHeads, KeyStoreSource { ports.keys }, log)
+    private val availabilityBuilder = AccountsAvailabilityBuilder(heads, ports)
 
     /** The /api/auth body, for the daemon's own doctor (V4-230). */
     suspend fun authJson(): String = authStatusRoutes.authJson()
@@ -112,6 +114,11 @@ internal class AccountsMount(
         route.get("/api/accounts") {
             guard.guarded(call) {
                 ControlReplies.respond(call, accountsJson())
+            }
+        }
+        route.get("/api/accounts/availability") {
+            guard.guarded(call) {
+                ControlReplies.respond(call, availabilityBuilder.buildJson(accountsJson()))
             }
         }
         route.post("/api/auth/{head}/login") { guard.guarded(call) { loginRoutes.startLogin(call) } }

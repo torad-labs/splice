@@ -76,10 +76,10 @@ public class Cli {
  *  answer to a command splice cannot read, and the end of the start screen. Broken into lines a
  *  terminal of 80 columns shows whole; as one line of 470 characters it wrapped in the middle of a word. */
 private const val VERBS_USAGE =
-    "usage: splice [setup|launch <claude|claude-desktop>|add <profile>|add-model|models [provider]|upgrade|status|\n" +
-        "  feed <name> [--follow]|\n" +
-        "  sessions [relaunch]|perf|usage --json|wire <head> [--last N] [--json]|\n" +
-        "  peer <verb>|server <key|person> <verb>|\n" +
+    "usage: splice [setup|launch <claude|claude-desktop>|add <profile>|add-model|models [provider]|\n" +
+        "  accounts [--available] [--json]|upgrade|status|feed <name> [--follow]|\n" +
+        "  session <list|read|screen|stop|resume>|sessions [relaunch|--json]|perf|usage --json|\n" +
+        "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +
         "  claude [door|head]|restart [--now]|console [<action>]|\n" +
         "  trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +

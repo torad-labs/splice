@@ -220,6 +220,15 @@ public sealed class Command {
         override suspend fun run(): Int = outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
     }
 
+    /** `splice accounts [--available] [--json]`: live availability of logged-in providers and ready models. */
+    public data class Accounts(
+        val availableOnly: Boolean = false,
+        val json: Boolean = false,
+    ) : Command() {
+        override suspend fun run(): Int =
+            outcomeExitCode(splice.app.cli.accounts.AccountsCommand().run(availableOnly, json))
+    }
+
     public data object Status : Command() { override suspend fun run(): Int = success { StatusCommand().status() } }
 
     /** `splice console`: opens the console in the browser, signed in; `--no-browser` prints the sign-in page's address
@@ -255,6 +264,7 @@ public sealed class Command {
                 TerminalOutput(::println),
                 TerminalOutput(System.err::println),
                 DaemonSessionAccounts(),
+                DaemonSessionAvailability(),
             )
             return outcomeExitCode(verb.sessions(EnvReader(System::getenv)))
         }
@@ -274,8 +284,10 @@ public sealed class Command {
     /** Oct 27, 2026: `splice sessions --json`, the same sessions as one JSON document, for a program to read. */
     internal data object SessionsAsJson : Command() {
         override suspend fun run(): Int {
-            val registry = LocalSessions(TerminalOutput(System.err::println)).joined(EnvReader(System::getenv))
-            return outcomeExitCode(SessionsJson(TerminalOutput(::println)).print(registry))
+            val env = EnvReader(System::getenv)
+            val registry = LocalSessions(TerminalOutput(System.err::println)).joined(env)
+            val availability = DaemonSessionAvailability().availabilityJson(env)
+            return outcomeExitCode(SessionsJson(TerminalOutput(::println)).print(registry, availability))
         }
     }
 

@@ -4,10 +4,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -88,6 +90,24 @@ class SessionsJsonTest {
         assertEquals(false, ok)
         assertEquals(0, document.getValue("sessions").jsonArray.size)
         assertTrue(document.text("error").orEmpty().contains(notADirectory.toString()), "$document")
+    }
+
+    @Test
+    fun `sessions json includes additive availability object when provided while preserving existing fields`(
+        @TempDir dir: Path,
+    ) {
+        Files.writeString(dir.resolve("11.json"), """{"pid":11,"name":"alpha","updatedAt":$now}""")
+        val registry = SessionRegistry(dir, { SessionRoute.Direct }, pidAlive = { true }, clock = { now })
+        val availability = buildJsonObject { put("version", 1) }
+        val lines = mutableListOf<String>()
+
+        val ok = SessionsJson(TerminalOutput { lines += it }).print(registry, availability)
+
+        assertTrue(ok)
+        val document = Json.parseToJsonElement(lines.single()).jsonObject
+        assertEquals(1, document.getValue("sessions").jsonArray.size)
+        assertEquals(JsonNull, document["error"])
+        assertEquals(availability, document["availability"])
     }
 
     private fun JsonObject.pid(): Long = getValue("pid").jsonPrimitive.long

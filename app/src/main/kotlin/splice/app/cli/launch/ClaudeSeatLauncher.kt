@@ -1,6 +1,8 @@
 // NEW: seatd-backed Claude Code launcher with native peer env handoff, human-vs-agent brief routing, and profiles.
 package splice.app.cli.launch
 
+import splice.accounts.availability.LaunchAvailabilityCheck
+import splice.accounts.availability.LaunchAvailabilityWarning
 import splice.app.cli.peer.PEER_NAME_ENV
 import splice.app.cli.session.PeerLookupOutcome
 import splice.app.cli.session.PeerSendOutcome
@@ -12,6 +14,7 @@ import splice.app.cli.session.SeatdReply
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.JsonScalars
+import splice.core.util.LocalTimeText
 import java.nio.file.Path
 
 /** Runs `splice launch claude ...` as a named `seatd` seat with native peer binding, or falls back directly. */
@@ -19,8 +22,10 @@ internal class ClaudeSeatLauncher(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     private val deps: LaunchDependencies,
+    private val times: LocalTimeText = LocalTimeText(),
 ) {
     private val parser = LaunchArgsParser()
+    private val availabilityCheck = LaunchAvailabilityCheck(times)
 
     fun launch(args: List<String>): Int = when (val parsed = parser.parse(args)) {
         is LaunchParseResult.Invalid -> {
@@ -42,18 +47,38 @@ internal class ClaudeSeatLauncher(
                 err.line("splice: launch shim not found at ${deps.shims.expectedPath()} (run install.sh)")
                 1
             }
-            else -> {
-                val workDir = options.seat.workDir
-                    ?.let { Path.of(it).toAbsolutePath().normalize() }
-                    ?: deps.runtime.defaultWorkDir
-                dispatch(shim, workDir, options)
-            }
+            else -> launchWithAvailabilityCheck(shim, options)
         }
     }
 
-    private fun dispatch(shim: Path, workDir: Path, options: ClaudeLaunchOptions): Int = when {
+    private fun launchWithAvailabilityCheck(shim: Path, options: ClaudeLaunchOptions): Int {
+        val warning = checkAvailability(options)
+        if (warning != null) {
+            err.line("splice launch: warning: ${warning.message}")
+            if (options.failIfExhausted) {
+                if (options.seat.json) out.line(LaunchOutput.formatExhaustedRefusalJson(warning))
+                return 1
+            }
+        }
+        val workDir = options.seat.workDir
+            ?.let { Path.of(it).toAbsolutePath().normalize() }
+            ?: deps.runtime.defaultWorkDir
+        return dispatch(shim, workDir, options, warning)
+    }
+
+    private fun checkAvailability(options: ClaudeLaunchOptions): LaunchAvailabilityWarning? {
+        val report = deps.availability.read() ?: return null
+        return availabilityCheck.check(report, options.model)
+    }
+
+    private fun dispatch(
+        shim: Path,
+        workDir: Path,
+        options: ClaudeLaunchOptions,
+        warning: LaunchAvailabilityWarning?,
+    ): Int = when {
         options.seat.direct -> launchDirect(shim, workDir, options)
-        deps.seatd.binary() != null -> launchSeat(shim, workDir, options)
+        deps.seatd.binary() != null -> launchSeat(shim, workDir, options, warning)
         options.seat.requiresSeatd() -> {
             err.line("splice launch: $SEATD_MISSING_MESSAGE")
             1
@@ -85,7 +110,12 @@ internal class ClaudeSeatLauncher(
         return result.exitCode
     }
 
-    private fun launchSeat(shim: Path, workDir: Path, options: ClaudeLaunchOptions): Int {
+    private fun launchSeat(
+        shim: Path,
+        workDir: Path,
+        options: ClaudeLaunchOptions,
+        warning: LaunchAvailabilityWarning?,
+    ): Int {
         val seatName = options.seat.name ?: deps.names.generate(workDir)
         val peerCaller = deps.runtime.caller.isPeerBound()
         val useClaudeProfile = deps.shims.claudeOnPathIsSplice()
@@ -110,7 +140,7 @@ internal class ClaudeSeatLauncher(
         return if (attachNow) {
             exitForReply(deps.seatd.start(request))
         } else {
-            launchBackground(request, options, peerBrief, openingPrompt != null)
+            launchBackground(request, options, peerBrief, openingPrompt != null, warning)
         }
     }
 
@@ -119,6 +149,7 @@ internal class ClaudeSeatLauncher(
         options: ClaudeLaunchOptions,
         peerBrief: String?,
         hadPromptArg: Boolean,
+        warning: LaunchAvailabilityWarning?,
     ): Int {
         val started = deps.seatd.start(request)
         if (started !is SeatdReply.Ok) return exitForReply(started)
@@ -137,7 +168,7 @@ internal class ClaudeSeatLauncher(
         } else {
             deps.peers.lookup(request.name)
         }
-        emitDetached(DetachedLaunchSummary(request.name, request.workDir, options, pid, peer, brief))
+        emitDetached(DetachedLaunchSummary(request.name, request.workDir, options, pid, peer, brief, warning))
         return if (brief is BriefDelivery.PeerFailed) {
             err.line("splice launch: peer brief failed: ${brief.reason}")
             1

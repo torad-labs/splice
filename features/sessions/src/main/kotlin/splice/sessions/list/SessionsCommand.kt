@@ -36,6 +36,7 @@ public class SessionsCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
     private val accounts: SessionAccounts = SessionAccounts { emptyMap() },
+    private val providerAvailability: SessionProviderAvailability? = null,
 ) {
     private val local = LocalSessions(errors)
 
@@ -58,6 +59,10 @@ public class SessionsCommand(
         output.line("")
         output.line("  ${DIM}gone = the process exited · stale = alive, no registry update for 30 min · $RESET")
         output.line("  ${DIM}headless `claude -p` runs never register here$RESET")
+        providerAvailability?.summaryLine(envReader)?.let { line ->
+            output.line("")
+            output.line("  $line")
+        }
         return listing.error == null
     }
 

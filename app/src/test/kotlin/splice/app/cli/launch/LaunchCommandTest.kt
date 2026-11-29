@@ -2,6 +2,7 @@ package splice.app.cli.launch
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,6 +10,15 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.availability.AccountCounts
+import splice.accounts.availability.AvailabilityReport
+import splice.accounts.availability.AvailabilityStatus
+import splice.accounts.availability.ProviderAvailability
+import splice.accounts.availability.ProviderModelAvailability
+import splice.accounts.availability.ProviderTarget
+import splice.accounts.availability.UnavailableProvider
+import splice.app.cli.accounts.AvailabilitySource
+import splice.app.cli.accounts.NoAvailability
 import splice.app.cli.session.PeerBridgeOutcome
 import splice.app.cli.session.PeerLookupOutcome
 import splice.app.cli.session.PeerSendOutcome
@@ -251,6 +261,91 @@ class LaunchCommandTest {
         assertTrue(rig.stderr.single().contains("daemon offline"))
     }
 
+    @Test
+    fun `exhausted default model warns with working alternatives and still launches`(@TempDir tmp: Path) {
+        val availability = fixedAvailability(exhaustedClaudeReport())
+        val calls = mutableListOf<SeatdInvocation>()
+        val warnRig = createRig(tmp, availability = availability) { invocation ->
+            calls += invocation
+            SeatdCommandResult(0, """{"ok":true,"result":{"pid":42}}""", "")
+        }
+
+        assertEquals(0, warnRig.command.run(listOf("claude", "--name", "w1", "--detach", "--json")))
+        assertEquals(1, calls.size)
+        val stderrMsg = warnRig.stderr.single()
+        assertTrue(stderrMsg.contains("claude-opus-5-5") && stderrMsg.contains("0 of 6 logins open"), stderrMsg)
+        assertTrue(stderrMsg.contains("try --model claude-codex--gpt-6.2-sol"), stderrMsg)
+        val doc = Json.parseToJsonElement(warnRig.stdout.single()).jsonObject
+        assertTrue(doc["ok"]!!.jsonPrimitive.boolean)
+        assertTrue(JsonScalars.str(doc, "availabilityWarning").orEmpty().contains("0 of 6 logins open"))
+        assertEquals(
+            listOf("claude-codex--gpt-6.2-sol"),
+            doc.getValue("availableModels").jsonArray.mapNotNull(JsonScalars::str),
+        )
+    }
+
+    @Test
+    fun `fail-if-exhausted refuses launch before starting seatd and emits json warning`(@TempDir tmp: Path) {
+        val failRig = createRig(tmp, availability = fixedAvailability(exhaustedClaudeReport())) {
+            error("seatd must not start when --fail-if-exhausted trips")
+        }
+        val failArgs = listOf(
+            "claude",
+            "--name",
+            "w2",
+            "--model",
+            "claude-opus-5-5",
+            "--detach",
+            "--json",
+            "--fail-if-exhausted",
+        )
+
+        assertEquals(1, failRig.command.run(failArgs))
+        val refusal = Json.parseToJsonElement(failRig.stdout.single()).jsonObject
+        assertFalse(refusal["ok"]!!.jsonPrimitive.boolean)
+        assertTrue(JsonScalars.str(refusal, "availabilityWarning").orEmpty().contains("claude-opus-5-5"))
+        assertEquals(
+            listOf("claude-codex--gpt-6.2-sol"),
+            refusal.getValue("availableModels").jsonArray.mapNotNull(JsonScalars::str),
+        )
+    }
+
+    private fun exhaustedClaudeReport(): AvailabilityReport = AvailabilityReport(
+        providers = listOf(
+            ProviderAvailability(
+                target = ProviderTarget("claude", "claude-splice"),
+                status = AvailabilityStatus.EXHAUSTED,
+                counts = AccountCounts(0, 6),
+                models = ProviderModelAvailability(),
+                earliestResetEpochSeconds = 1_800_086_400L,
+                reason = "0 of 6 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",
+            ),
+            ProviderAvailability(
+                target = ProviderTarget("codex", "claudex"),
+                status = AvailabilityStatus.AVAILABLE,
+                counts = AccountCounts(1, 2),
+                models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
+                earliestResetEpochSeconds = null,
+                reason = "1 of 2 logins open (Work, 7d 41%)",
+            ),
+        ),
+        availableModels = listOf("claude-codex--gpt-6.2-sol"),
+        unavailableProviders = listOf(
+            UnavailableProvider(
+                provider = "claude",
+                head = "claude-splice",
+                status = AvailabilityStatus.EXHAUSTED,
+                earliestResetEpochSeconds = 1_800_086_400L,
+                reason = "0 of 6 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",
+            ),
+        ),
+        defaultModel = "claude-opus-5-5",
+    )
+
+    private fun fixedAvailability(report: AvailabilityReport): AvailabilitySource = object : AvailabilitySource {
+        override fun read(): AvailabilityReport = report
+    }
+
     private data class RigOptions(
         val seatdPresent: Boolean = true,
         val claudeOnPathIsSplice: Boolean = true,
@@ -272,6 +367,7 @@ class LaunchCommandTest {
     private fun createRig(
         tmp: Path,
         options: RigOptions = RigOptions(),
+        availability: AvailabilitySource = NoAvailability,
         seatdRunner: SeatdRunner,
     ): TestRig {
         val stdout = mutableListOf<String>()
@@ -320,6 +416,7 @@ class LaunchCommandTest {
                     }
                 },
             ),
+            availability = availability,
         )
         val command = LaunchCommand(
             env = EnvReader { null },

@@ -9,7 +9,8 @@ import splice.core.util.EnvReader
 
 internal const val LAUNCH_USAGE: String =
     "claude [--name <seat>] [--cwd|--work-dir <dir>] [--model <model>] [--profile <name>] " +
-        "[--detach] [--brief <text>] [--json] [--direct] [--] [args...] | claude-desktop [args...]"
+        "[--detach] [--brief <text>] [--json] [--direct] [--fail-if-exhausted] [--] [args...] | " +
+        "claude-desktop [args...]"
 
 internal class LaunchCommand(
     private val env: EnvReader = EnvReader(System::getenv),

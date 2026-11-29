@@ -173,6 +173,17 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "add-model" to CommandRegistration("", CommandFactory.Alone(Command.AddModel)),
     // 2026-09-22: `splice models [provider]` — the endpoint's own roster beside the declared one.
     "models" to CommandRegistration("[provider] [--all]", CommandFactory { a -> Command.Models(a.drop(1)) }),
+    "accounts" to CommandRegistration(
+        "[$ACCOUNTS_AVAILABLE_FLAG] [$CLI_JSON_FLAG]",
+        CommandFactory { a ->
+            val rest = a.drop(1)
+            val available = rest.count { it == ACCOUNTS_AVAILABLE_FLAG }
+            val json = rest.count { it == CLI_JSON_FLAG }
+            val unknown = rest.any { it != ACCOUNTS_AVAILABLE_FLAG && it != CLI_JSON_FLAG }
+            val duplicates = available > 1 || json > 1
+            if (unknown || duplicates) null else Command.Accounts(available == 1, json == 1)
+        },
+    ),
     "upgrade" to CommandRegistration(
         "[--to vX.Y.Z] [--wait] [--now] [--rollback]",
         CommandFactory { a -> Command.Upgrade(a.drop(1)) },
@@ -213,12 +224,12 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: `sessions relaunch` relaunches each session holding a planted turn key (SessionsRelaunchCommand).
     // Oct 27, 2026: `sessions --json` prints the same sessions as one JSON document (SessionsJson).
     "sessions" to CommandRegistration(
-        "[relaunch | --json]",
+        "[relaunch | $CLI_JSON_FLAG]",
         CommandFactory { a ->
             when {
                 a.size == 1 -> Command.Sessions
                 a.size == 2 && a[1] == "relaunch" -> Command.SessionsRelaunch
-                a.size == 2 && a[1] == "--json" -> Command.SessionsAsJson
+                a.size == 2 && a[1] == CLI_JSON_FLAG -> Command.SessionsAsJson
                 else -> null
             }
         },
@@ -236,8 +247,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Nov 13, 2026: `usage --json` prints every command's logins and their plan windows as one JSON document
     // (UsageJson). The bare verb is refused: only the document exists yet.
     "usage" to CommandRegistration(
-        "--json",
-        CommandFactory { a -> Command.UsageAsJson.takeIf { a.drop(1) == listOf("--json") } },
+        CLI_JSON_FLAG,
+        CommandFactory { a -> Command.UsageAsJson.takeIf { a.drop(1) == listOf(CLI_JSON_FLAG) } },
     ),
     // Nov 13, 2026: a Claude command's limit resets, listed, or one spent on the person's word (LimitResetCommand).
     "limit-reset" to CommandRegistration(
@@ -315,3 +326,6 @@ private const val FEED_FOLLOW_FLAG = "--follow"
 
 // `splice setup --update`: offer only what a new release adds.
 private const val SETUP_UPDATE_FLAG = "--update"
+
+private const val ACCOUNTS_AVAILABLE_FLAG = "--available"
+private const val CLI_JSON_FLAG = "--json"

@@ -2,8 +2,11 @@
 package splice.app.cli.launch
 
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import splice.accounts.availability.LaunchAvailabilityWarning
 import splice.app.cli.session.PeerLookupOutcome
 import java.nio.file.Path
 
@@ -24,6 +27,7 @@ internal data class DetachedLaunchSummary(
     val pid: Long?,
     val peer: PeerLookupOutcome,
     val brief: BriefDelivery,
+    val availabilityWarning: LaunchAvailabilityWarning? = null,
 )
 
 internal object LaunchOutput {
@@ -47,6 +51,17 @@ internal object LaunchOutput {
         summary.pid?.let { put("pid", it) }
         putBriefFields(this, summary.brief)
         if (summary.peer is PeerLookupOutcome.Unavailable) put("peerWarning", summary.peer.reason)
+        summary.availabilityWarning?.let { warning ->
+            put("availabilityWarning", warning.message)
+            putJsonArray("availableModels") { warning.availableModels.forEach { add(it) } }
+        }
+    }.toString()
+
+    fun formatExhaustedRefusalJson(warning: LaunchAvailabilityWarning): String = buildJsonObject {
+        put("ok", false)
+        put("error", warning.message)
+        put("availabilityWarning", warning.message)
+        putJsonArray("availableModels") { warning.availableModels.forEach { add(it) } }
     }.toString()
 
     fun missingProfileMessage(profile: String, known: Set<String>): String = if (known.isEmpty()) {

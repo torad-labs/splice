@@ -25,3 +25,8 @@ public object SessionAccountKeys {
 public fun interface SessionAccounts {
     public fun read(envReader: EnvReader): Map<SessionAccountKey, SessionAccountLine>
 }
+
+/** Optional one-line live provider availability footer for `splice sessions`; null when the daemon cannot be asked. */
+public interface SessionProviderAvailability {
+    public fun summaryLine(envReader: EnvReader): String?
+}

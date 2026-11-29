@@ -162,6 +162,19 @@ class CommandParserTest {
     }
 
     @Test
+    fun `accounts parses --available and --json in any order and refuses unknown or duplicate flags`() {
+        assertEquals(Command.Accounts(false, false), parser.parse(arrayOf("accounts")))
+        assertEquals(Command.Accounts(true, false), parser.parse(arrayOf("accounts", "--available")))
+        assertEquals(Command.Accounts(false, true), parser.parse(arrayOf("accounts", "--json")))
+        assertEquals(Command.Accounts(true, true), parser.parse(arrayOf("accounts", "--available", "--json")))
+        assertEquals(Command.Accounts(true, true), parser.parse(arrayOf("accounts", "--json", "--available")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--available", "--available")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--unknown")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--help")))
+        assertEquals("usage: splice accounts [--available] [--json]", parser.help(arrayOf("accounts", "--help")))
+    }
+
+    @Test
     fun `every verb 0_4_0 ships still parses`() {
         val shipped = listOf(
             "setup", "add", "add-model", "models", "upgrade", "status", "sessions", "perf", "wire", "trace",

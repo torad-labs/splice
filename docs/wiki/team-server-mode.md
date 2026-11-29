@@ -834,7 +834,7 @@ Each read is bounded: a file, URL answer or command output over 16 KiB, or a rea
   "last_error": null, "last_checked": "2026-11-29T10:15:00Z"}}
 ```
 
-The daemon asks each member for its ordered OpenAI model rows as soon as it passes a check, then refreshes the roster every 60 seconds after a sample (with a 5-second request deadline). This is a background check; model and readiness requests do not poll the upstream. Replacing a member's address discards that generation's roster. Losing health also clears model evidence, and recovery needs a fresh roster. A failed model poll is unknown, not an empty list or a retained last-good list; that is separate from retaining the last good directory of member addresses.
+Unless the provider opts out with `discovery = { exclude = ["*"] }`, the daemon asks each member for its ordered OpenAI model rows when it first passes a check, then waits 60 seconds between samples (each has a 5-second deadline). This runs in the background; model and readiness requests do not poll the upstream. A failed `/models` fetch keeps the last successful roster of that member's uninterrupted checked-healthy period, or stays unknown if none has succeeded. A successful empty list replaces it. Replacing a member's address or losing health invalidates that evidence; the replacement or recovered member needs a fresh successful fetch.
 
 Use `[server.probe]` to check whether members of an `openai-chat` pool, or a provider on a single `base_url`, can
 actually complete a request rather than just answer `/health`.
@@ -880,13 +880,13 @@ handling and exact retry rules.
 
 Use `GET /server/readiness` on the team listener with a live admin key in `Authorization: Bearer` or `x-api-key`. Normal `admin_cidrs` and trusted-proxy rules apply. An invalid key gets 401; a live non-admin key or denied admin address gets 403. The response has `Cache-Control: no-store`. This check does not probe upstreams, admit turns, record key use or trigger first-use rotation.
 
-For an authorized caller, the JSON gives `ready`, `draining` and `pools`. **200** means the listener is not draining and every registered pool has at least one checked healthy member. An empty pool is not ready. With no registered pools, 200 only means the listener is not draining. **503** returns the same JSON shape with `ready: false`, including during drain while the listener can still reply. This aggregate does not check capacity, external admission state or whether a particular model is available.
+For an authorized caller, the JSON gives `ready`, `draining` and `pools`. **200** means the listener is not draining and every registered pool is ready. With authoritative model discovery, a pool needs at least one checked-healthy member with a known, nonempty roster of usable models. An opted-out pool (`discovery.exclude = ["*"]`) needs only a checked-healthy member. An empty pool is never ready. With no registered pools, 200 only means the listener is not draining. **503** returns the same JSON shape with `ready: false`, including during drain while the listener can still reply. The aggregate does not guarantee capacity, external admission state, or any particular model.
 
 - A pool includes its `provider`, its own `ready` flag and `members`, in current pool order.
 - A member includes its `name`, process-local `generation`, `readiness`, `healthy` and `models`. Generation stays the same through reordering and checks, and changes if the member is replaced or removed and re-added.
 - `readiness` is `not_checked`, `down`, or `ready` (checked healthy). Optimistic startup can show `healthy: true` before a check has passed. `models: null` means no reportable roster; `models: []` is a known empty answer. Nonempty lists show safe, distinct model IDs in upstream order, not raw model fields, URLs or credentials.
 
-A health check alone does not prove a generation can run a model. Before scheduling work on a newly provisioned member, check that the expected member has the intended generation, is `ready`, and lists the expected model IDs. Recheck after replacement or loss of health. Use a completion probe if you also need evidence that the member can complete a request for the configured probe model. The unauthenticated `GET /health` remains a liveness check. See the [readiness response example](../specs/server-readiness.md).
+A health check alone does not prove a generation can run a model. Before scheduling work on a newly provisioned member, check that it has the intended generation, is `ready`, and lists the expected model IDs; if discovery is disabled, verify the models separately. Recheck after replacement or loss of health. Use a completion probe if you also need evidence that the member can complete a request for the configured probe model. The unauthenticated `GET /health` remains a liveness check. See the [readiness response example](../specs/server-readiness.md).
 
 ### Pool limits, draining and stalled streams
 
@@ -954,14 +954,14 @@ Set the OpenAI client's base URL to `http://127.0.0.1:3443/v1` and supply its te
 | Broken-off answer | A stream ends, after the chunks already relayed, with one `data: {"error": {…}}` event and no `[DONE]` (the OpenAI SDKs raise it); a non-streamed answer is a 502 with an error body. The log names the server that broke off |
 | Refusals | OpenAI's error shape: 401 without a live key, 429 with `Retry-After` at a cap, 503 naming the upstreams when none is up |
 | Keepalive | With `keepalive_seconds`, as a streamed turn: when the answer hasn't started within a second the stream opens and gets SSE comments, which the OpenAI SDKs skip; it ends with `data: [DONE]`. A refusal or failure after that arrives as one error event, the model server's own where it gave one. A non-streamed completion gets one JSON body and no keepalive |
-| Models | A non-pooled provider relays its own list and lookup. A pooled provider answers from its current checked-healthy members, as below. Requests carrying `anthropic-version` do not use these native model routes |
+| Models | Providers without a pool or with pool discovery disabled relay their list and lookup. A discovery-enabled pool answers from its checked-healthy members, as below. Requests carrying `anthropic-version` do not use these native model routes |
 | Caps | A chat completion counts against its owner's caps like any turn. A pool applies capacity limits to the members eligible for that model |
 
 ### Native OpenAI models in a pool
 
 The list preserves the pool's member order and each member's published row order. The first row for each ID supplies the upstream's public model fields, not a synthesized picker row. If at least one ready member has a known roster but the union has no rows, the endpoint returns an empty list. If no ready member has a known roster, it returns 503. An ID lookup returns 404 when the ID is absent from all ready members and their rosters are all known, or 503 if there is no known roster or some ready member's roster is unknown.
 
-Pooled Chat Completions require a model ID. Admission and retries can only choose checked-healthy members that currently list that ID. An unknown roster is not evidence that a member serves a model. If all members that serve the model are full, the request is busy even when members for a different model have room. See [native OpenAI routes on a pool](../specs/server-readiness.md#native-openai-routes-on-a-pool) for details.
+With authoritative model discovery, pooled Chat Completions require a model ID. Admission and retries can only choose checked-healthy members with a current roster listing that ID. An unknown roster is not evidence that a member serves a model. If all members that serve the model are full, the request is busy even when members for a different model have room. See [native OpenAI routes on a pool](../specs/server-readiness.md#native-openai-routes-on-a-pool) for details.
 
 A command whose provider speaks another dialect answers no native Chat Completions.
 

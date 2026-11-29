@@ -24,6 +24,31 @@
   --three: 3;
   --dim-a: 0.55;
   --wire-out: 1.87rem;
+  /* deterministic project/repo accent palette derived from Night Deck kit pigments (matches Sessions) */
+  --proj-0: var(--prussian);
+  --proj-1: var(--verdigris);
+  --proj-2: var(--p-claude);
+  --proj-3: var(--p-grok);
+  --proj-4: var(--p-muse);
+  --proj-5: var(--p-chatgpt);
+  --proj-6: var(--p-deepseek);
+  --proj-7: var(--ormolu);
+  --proj-text-mix: 86%;
+  --proj-bg-mix: 14%;
+  --proj-border-mix: 34%;
+  --proj-rail-mix: 65%;
+  --proj-bar-w: 0.22rem;
+  --proj-dot-s: 0.5rem;
+  --sg-cols: 3;
+  --sg-cols-wide: 6;
+  --sg-gap: 1.6rem;
+  --sg-chip-h: 1.75rem;
+}
+:root[data-theme="day"] {
+  --proj-text-mix: 48%;
+  --proj-bg-mix: 12%;
+  --proj-border-mix: 38%;
+  --proj-rail-mix: 72%;
 }
 
 /* the frame: a wide screen draws the same page larger */
@@ -48,7 +73,16 @@
 .band.is-new { animation: band-in var(--dur-mat) var(--spring) both; }
 @keyframes band-in { from { opacity: 0; transform: translateY(var(--sp-5)); } }
 .tc { gap: var(--sp-3); }
+.tc.has-proj, .sg-card.has-proj {
+  --proj-accent-text: color-mix(in oklab, var(--proj-accent) var(--proj-text-mix), var(--ink));
+  --proj-accent-bg: color-mix(in srgb, var(--proj-accent) var(--proj-bg-mix), transparent);
+  --proj-accent-border: color-mix(in srgb, var(--proj-accent) var(--proj-border-mix), transparent);
+  --proj-accent-rail: color-mix(in srgb, var(--proj-accent) var(--proj-rail-mix), transparent);
+}
+.tc.has-proj { padding-left: calc(var(--pt-pad) + var(--sp-1)); box-shadow: inset var(--proj-bar-w) 0 0 var(--proj-accent-rail); }
+.tc.has-proj:hover, .tc.has-proj[aria-expanded="true"] { box-shadow: inset var(--proj-bar-w) 0 0 var(--proj-accent), var(--pt-shadow); }
 .tc-title { font-size: var(--fs-figure); font-weight: var(--w-med); line-height: var(--lh-tight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: var(--go-s); }
+.tc.has-proj .tc-title { color: var(--proj-accent-text); }
 .tc-goal { font-size: var(--fs-small); color: var(--ink-quiet); line-height: var(--lh); }
 .tc-figs { display: grid; grid-template-columns: repeat(var(--two), minmax(0, 1fr)); column-gap: var(--fig-gap); row-gap: var(--sp-4); margin-top: var(--sp-2); }
 .tc-fig { display: grid; gap: var(--sp-1); }
@@ -57,7 +91,10 @@
 .tc-login { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); font-size: var(--fs-small); color: var(--ink-quiet); }
 .tc-login b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); }
 .tc-login .mtr { grid-column: 1 / -1; }
-.tc-repo { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-repo { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: start; max-width: 100%; padding: 0 var(--sp-2); min-height: var(--sg-chip-h); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow: hidden; }
+.tc.has-proj .tc-repo { background: var(--proj-accent-bg); color: var(--proj-accent-text); box-shadow: inset 0 0 0 var(--hair) var(--proj-accent-border); }
+.tc-repo-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.proj-dot { flex: none; width: var(--proj-dot-s); height: var(--proj-dot-s); border-radius: 50%; background: var(--proj-accent); }
 .mtr { position: relative; height: var(--mtr-h); border-radius: var(--mtr-h); background: var(--hairline); }
 .mtr i { position: absolute; inset: 0 auto 0 0; width: calc(var(--u) * 100%); border-radius: inherit; background: var(--c, var(--prussian)); transition: width var(--dur) var(--spring); }
 
@@ -78,6 +115,29 @@
 .msg { position: absolute; left: var(--x); top: var(--y); transform: translate(calc(-1 * 50%), calc(-1 * 50%)); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1); min-width: var(--msg-w); height: var(--msg-h); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-btn); background: var(--ground); color: var(--ink-quiet); font: inherit; font-family: var(--font-data); font-size: var(--fs-micro); cursor: pointer; transition: color var(--dur-fast), background var(--dur-fast); }
 .msg:hover, .msg[aria-expanded="true"] { color: var(--ink); background: var(--fill-hover); }
 .msg .ico { width: var(--pick-s); height: var(--pick-s); }
+
+/* suggested teams: derived from live/recent session usage, project roots, and active worktrees */
+.tm-suggest { display: grid; gap: var(--sp-4); padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
+.sg-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
+.sg-head-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.sg-sub { font-size: var(--fs-small); color: var(--ink-faint); }
+.sg-grid { display: grid; grid-template-columns: repeat(var(--sg-cols), minmax(0, 1fr)); gap: var(--sg-gap); align-items: stretch; }
+.sg-card { position: relative; display: grid; grid-template-rows: auto auto 1fr auto; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: var(--hair) solid var(--hairline); border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); transition: background var(--dur-fast), border-color var(--dur-fast); }
+.sg-card:hover { background: var(--pt-hover); }
+.sg-card.has-proj { padding-left: calc(var(--pt-pad) + var(--sp-1)); border-color: var(--proj-accent-border); box-shadow: inset var(--proj-bar-w) 0 0 var(--proj-accent-rail); }
+.sg-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
+.sg-proj { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sg-chip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); max-width: 100%; overflow: hidden; }
+.sg-card.has-proj .sg-proj { background: var(--proj-accent-bg); color: var(--proj-accent-text); box-shadow: inset 0 0 0 var(--hair) var(--proj-accent-border); }
+.sg-proj-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sg-title { margin: 0; font-size: var(--fs-name); font-weight: var(--w-med); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.sg-card.has-proj .sg-title { color: var(--proj-accent-text); }
+.sg-why { margin: 0; font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); line-height: var(--lh); }
+.sg-members { display: flex; flex-wrap: wrap; align-content: start; gap: var(--sp-1); padding-top: var(--sp-1); }
+.sg-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sg-chip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); max-width: 100%; overflow: hidden; }
+.sg-chip i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc, var(--ink-faint)); }
+.sg-chip-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2); border-top: var(--hair) solid var(--hairline); }
+.sg-acts .sv { margin-left: auto; min-width: 0; }
 
 /* under the teams: running sessions on no team, a new team, the ended teams */
 .tm-more { display: grid; grid-template-columns: repeat(var(--sys-cols), minmax(0, 1fr)); gap: var(--sys-gap); padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
@@ -109,10 +169,14 @@
 .dimmed { opacity: var(--dim-a); }
 .lens .lr-ctl.auto-col { grid-column: auto; }
 
+@media (max-width: 48rem) {
+  .sg-grid { grid-template-columns: 1fr; }
+}
 /* a window of 2560 px or more: two teams stand side by side, each as wide as the page is on a 1920 px window, so a
    3840 px screen shows twice the teams. The cards under them keep their width. */
 @media (min-width: 160rem) {
   .tm { max-width: var(--tm-wide); }
   .tm-bands { grid-template-columns: repeat(var(--two), minmax(0, 1fr)); column-gap: var(--band-gap); }
+  .sg-grid { grid-template-columns: repeat(var(--sg-cols-wide), minmax(0, 1fr)); }
   .tm-more { grid-template-columns: repeat(var(--sys-cols-wide), minmax(0, 1fr)); }
 }

@@ -289,20 +289,19 @@ busy_retry_after = 5         # seconds
 busy_message = ""            # blank: splice's own sentence naming the cap
 ```
 
-- A turn past `inflight_total`, or on a provider whose healthy upstreams each hold `inflight_per_upstream`, is
-  refused at once with `busy_status`, `Retry-After: busy_retry_after` and `busy_message` or a sentence naming the
-  cap. These caps are asked after the person's token cap and before their turns in flight and turns a minute, so a
-  turn they refuse spends none of its person's `rpm_per_person`. One slot holds both places, so a turn's end and its
-  client's hang-up each give both back, once. A turn that runs to its end gives them back as the last part of its
-  answer is handed to the client's connection, after its upstream has answered in full and before the client can have
-  the whole answer, so a client that asks again only once it has its answer is never refused for the turn before. With `inflight_per_upstream` each admitted turn reserves a place in the pool at
-  admission, counted against the servers' room together with every lease, so turns admitted before any of them leased
-  never add up past the cap; the turn's first lease takes its place. No lease is ever given on a server that is
-  full, and a lease that holds no reserved place never takes one that is reserved: a turn that finds no place (every
-  server full, or the one with room gone down after admission) is sent nowhere and told every upstream holds its cap,
-  as a retryable overload on a command's turn and a 503 on the OpenAI route. The pool places every turn on a server with room:
-  a session whose own server is full goes to the least busy healthy one with room and keeps its home, and a person's
-  preferred server that is full gives a new session's turn to the least busy with room.
+- After the token cap, the server takes an `inflight_total` place, then a refundable `inflight_per_person` place
+  for the effective person (the target on a delegated turn). If the person is capped, the server gives back the
+  total place before answering. For model-aware pooled Chat, both places are held before the body is read. The
+  server parses the model, then takes a per-upstream lease on a checked-healthy member that lists it. Only after
+  placement succeeds does it charge `rpm_per_person`. Invalid bodies and placement refusals give back the held
+  places without spending RPM.
+- A turn past a shared capacity limit is refused without queuing, with `busy_status`, `Retry-After: busy_retry_after`
+  and `busy_message` or a sentence naming the cap. When the model does not narrow placement, `inflight_per_upstream`
+  reserves room in the pool, counted together with leases; the turn's first lease takes its reserved place. A full
+  member or one that does not serve the requested model cannot take the turn. On the pool's usual routing path,
+  if a session's home or a person's preferred member is full, the pool uses a healthy member with room without
+  moving an existing session's home. A turn returns its places once, on hang-up or as the last part of the answer
+  is handed to the client's connection.
 - `drain_seconds`: from a stop's first moment every keyed request, a turn on any route (a command's, the OpenAI route,
   the team's door) or anything else a key asks, `/server/forward-auth` included, is a 503 with `Retry-After` in its
   client's shape, and `GET /health`
@@ -316,6 +315,12 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   listener is adoptable by name (`LISTEN_FDNAMES` entry `server`) on its configured non-loopback IPv4/IPv6 address,
   allowing zero-cut handover where the retiring daemon pauses accepting and drains in-flight turns while the new daemon
   takes new connections immediately.
+
+  In a Linux container socket-owner roll, a turn still finishing on the retiring worker can commit its usage row
+  after the successor starts serving. The successor folds complete, durably committed rows from the shared
+  journal before deciding a subsequent budget or token-cap check; it does not need a usage or budget read to
+  refresh that accounting. A client seeing the last SSE frame does not establish that the row has been committed.
+
 - `stream_idle_seconds`: a streamed answer silent that long after its last word is hung up on at the upstream, and the
   stream ends with an error event (504 in the ledger), on the Messages route and the OpenAI route alike, never with an
   ending. The relay passes a stream on event by event, so that error always follows a whole event; and a stream whose

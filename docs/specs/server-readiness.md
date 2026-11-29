@@ -60,9 +60,11 @@ returns an empty list. Lookup of an absent ID returns 404 when all ready member 
 503 with `Retry-After` when coverage is incomplete. Providers without a pool, or with model discovery explicitly
 disabled, keep their native metadata relay.
 
-After the normal grant and model-independent admission checks, a Chat completion's parsed model narrows
-admission and retries to checked,
-healthy members that list that model. The server takes a place on an eligible member before charging the
-caller's per-person allowance. An exhausted cohort is busy even if a server for a different model has room.
+After the normal grant and model-independent admission checks, pooled Chat first takes a place against
+`inflight_total` and then a refundable `inflight_per_person` place for the effective person (the target on a
+delegated turn). The server returns the total place if the person cap refuses, before reading the request body.
+Once the model is parsed, placement and retries are limited to checked-healthy members that list it. The server
+takes a lease on an eligible member before charging `rpm_per_person`. An exhausted cohort is busy even if a
+server for a different model has room; a parse or placement refusal releases the held places without spending RPM.
 The member identity and checked-health period are revalidated before forwarding; replacement or recovery does
 not let an old lease cross onto a newly eligible member. Native request and response wire formats are unchanged.

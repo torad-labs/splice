@@ -201,7 +201,7 @@ Default OAuth files: `~/.config/splice/auth/codex.json`, `grok.json`, `kimi.json
 
 `[providers.<id>.discovery]` (`ModelDiscoveryConfig.kt`): `include` (string array, empty for no allowlist) and `exclude` (string array, empty) are full-ID patterns with `*` wildcards; exclude wins, and `exclude = ["*"]` turns discovery off. They govern discovered rows, never authored ones. `family` (string, unset) overrides the provider family shown in the console, such as a remote runtime reached through a loopback tunnel; otherwise splice infers it from the auth kind, provider key and local-runtime settings.
 
-`discovery.local` is an optional boolean for local providers. When unset, they use the declared list unless the effective `picker` is explicitly true. Set `local = true` inside `discovery` to query the local model list, or `local = false` there to keep it off even with `picker = true`. This is separate from the provider-level `local` classification.
+Local model discovery is off unless explicitly enabled. Set `discovery.local = true` to query the local model list. When `discovery.local` is unset, only an explicit `picker = true` on the effective head or provider enables it; `discovery.local = false` keeps it off even then. This is separate from the provider-level `local` classification.
 
 `"@first"` is valid only in provider or head `pinned_model` and `model_slots`, and requires enabled discovery. It uses the first usable current published ID after discovery filters and any head allowlist. If there is no such ID, that default or tier is unavailable, not a literal model named `@first`; a declared row or stale publication cannot satisfy it. See [the provider example](providers-and-accounts.md#follow-a-providers-live-model).
 
@@ -563,13 +563,13 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `commands` | string array | empty | Commands served to key holders, by a head's command or key, or by a provider key. A head-free `openai-chat` provider can serve native OpenAI routes. At least one; none may be `server`, and none may sign in with a personal plan login. |
 | `tls_cert`, `tls_key` | string | unset | PEM certificate chain and unencrypted PKCS#8 private key, both or neither; relative to the config directory. |
 | `trusted_proxies` | string array | empty | Addresses or CIDR prefixes whose `X-Forwarded-For` names the client. |
-| `admins` | string array | empty | Admin owner IDs (emails or explicitly named plain IDs). |
+| `admins` | string array | empty | Admin owner IDs (emails or explicitly named [plain IDs](team-server-mode.md#owners-without-an-email)). |
 | `admin_cidrs` | string array | empty (unrestricted) | Addresses or prefixes allowed to use admin privilege. |
 | `keepalive_seconds` | integer | 0 | SSE keepalive interval on a silent streamed turn; 0 sends none. |
 | `stream_idle_seconds` | integer | 0 | End a streamed answer that falls silent this long after its last word, with an error event; 0 never does. |
-| `drain_seconds` | integer | 0 | At stop, refuse keyed requests with 503 and `Retry-After`, answer `/health` `draining`, and give answers in flight up to this many seconds. 0 to `drain_max_seconds`. |
+| `drain_seconds` | integer | 0 | At stop, refuse ordinary keyed requests with 503 and `Retry-After`, answer `/health` `draining`, and give answers in flight up to this many seconds. During an ordinary drain, [forward-auth checks](team-server-mode.md#forward-auth-for-your-dashboards) remain available while the listener serves; browser sign-in does not. 0 to `drain_max_seconds`. |
 | `drain_max_seconds` | integer | 900 | Upper bound for `drain_seconds`, 1 to 3600. |
-| `aliases` | map of string | empty | `[server.aliases]`: a quoted one-segment path such as `"/v1"` to a served head (key or command), a native head-free provider, or `"door"`. An alias may not be `/server`, `/health`, a dot segment, a served name, or written twice. |
+| `aliases` | map of string | empty | `[server.aliases]`: a quoted one-segment path such as `"/v1"` to a served head (key or command), a [native head-free provider](team-server-mode.md#use-a-provider-without-a-head), or `"door"`. An alias may not be `/server`, `/health`, a dot segment, a served name, or written twice. |
 | `key_prefix` | string | `spk_` | Prefix of newly minted keys: a letter first, `_` last, at most 24 ASCII letters, digits, `-` and `_`. Stored keys keep working when it changes. |
 | `metrics_prefix` | string | `splice_server_` | Literal prefix of every server Prometheus series: letters, digits, `_` or `:`, not starting with `__`. |
 | `limits`, `reference`, `teams`, `export`, `budgets`, `client`, `signin`, `telemetry`, `forward_auth`, `backup` | table | as below | Server controls. |

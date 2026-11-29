@@ -973,7 +973,7 @@ Every `splice server` verb is a call on the running daemon's control plane with 
 splice server key create --person ann@team.example --name laptop --expires 90d [--json]
 splice server key list [--person ann@team.example] [--json]
 splice server key revoke <prefix>
-splice server key revoke-person <email>
+splice server key revoke-person <owner-id>
 splice server person set <email> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] [--commands a,b|all]
 splice server team set <team> --commands a,b
 splice server budget set --person <email> | --team <name> [--daily-usd N] [--monthly-usd N] [--action block|warn]

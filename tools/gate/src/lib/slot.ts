@@ -15,7 +15,7 @@
 //     session, a CI cancel and a supervisor all stop a run, and the shell script dies of it in
 //     milliseconds. That is why gradle is orchestrated asynchronously below (:98-131).
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism, loadavg } from "node:os";
+import { availableParallelism, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { gradleElsewhere } from "./elsewhere.ts";
 import { takeExclusive } from "./flock.ts";
@@ -40,8 +40,12 @@ export function prePushWorkers(machine: Machine): number {
   return Math.min(PRE_PUSH_WORKER_CAP, Math.max(PRE_PUSH_WORKER_FLOOR, Math.floor(machine.cores - machine.load)));
 }
 
+/** A container's memory limit is what its JVMs may use, not the RAM of the host it runs on: the build box is a container capped at
+ *  91.5 GB on a 125 GB host. Where there is no limit, the runtime reports none or the machine's RAM. */
 function readMachine(): Machine {
-  return { cores: availableParallelism(), load: loadavg()[0] ?? 0 };
+  const ram = totalmem();
+  const limit = process.constrainedMemory();
+  return { cores: availableParallelism(), load: loadavg()[0] ?? 0, memory: limit > 0 && limit < ram ? limit : ram };
 }
 /** -Xms256m: with no -Xms a JVM's starting heap is 1/64 of the machine's RAM, which on a large machine is past the 1536m cap, so
  *  each daemon started at its whole cap and a host build wrapper measured it as anon memory however little it held. The periodic GC hands
@@ -51,15 +55,33 @@ const HEAP_CAPS = "-Xmx1536m -XX:MaxMetaspaceSize=512m -Xms256m -XX:G1PeriodicGC
  *  (-XX:+UseParallelGC), which has no periodic GC, so the interval above did nothing there: on Nov 18, 2026 an idle Kotlin daemon
  *  held 1.38 GB of its 1.5 GB heap committed and 3.0 GB resident, beside a Gradle daemon on G1 that had handed half of its heap
  *  back. */
-const KOTLIN_DAEMON_ARGS = `${HEAP_CAPS} -XX:+UseG1GC`;
+const KOTLIN_DAEMON_GC = "-XX:MaxMetaspaceSize=512m -Xms256m -XX:G1PeriodicGCInterval=30000 -XX:+UseG1GC";
+/** One Kotlin daemon serves every build on a machine that asks for the same JVM arguments: on the build box, every Splice build of
+ *  every worktree and campaign at once. A Gradle daemon serves one build at a time, so its 1536m cap is one build's; the Kotlin
+ *  daemon's has to hold every compilation running at that moment. At 1536m on the box it did not: on Nov 29, 2026 a pre-push build
+ *  failed with `Incremental compilation failed: Java heap space` while a campaign's builds compiled beside it, and that daemon had
+ *  spent 1007 s in 911 full collections in under six hours. Four builds compiling at once on a 1536m daemon of their own left it
+ *  3 MB free after 80 full collections, and the app's compile never finished. With two gradle workers each they peaked at 4.2 GB;
+ *  with six each, on the idle box, at 9.4 GB of a 10.5 GB cap, with no full collection. So its cap is an eighth of the machine's
+ *  memory, never below one build's. It costs only what it holds: -Xms256m and the
+ *  periodic GC hand an idle daemon's heap back. A build that asks for less compiles on a larger daemon already running, so one
+ *  build with this cap moves every build on the machine onto it. */
+const KOTLIN_HEAP_FLOOR_MB = 1536;
+const KOTLIN_HEAP_SHARE = 8;
+const KOTLIN_HEAP_STEP_MB = 256;
+/** The Kotlin daemon's heap in MB: an eighth of the machine's memory, in steps of 256 MB, never below 1536. */
+export function kotlinDaemonHeapMb(machine: Machine): number {
+  const share = machine.memory / 2 ** 20 / KOTLIN_HEAP_SHARE;
+  return Math.max(KOTLIN_HEAP_FLOOR_MB, Math.floor(share / KOTLIN_HEAP_STEP_MB) * KOTLIN_HEAP_STEP_MB);
+}
 /** The warm daemon's own caps, on the command line because ~/.gradle/gradle.properties (a host wrapper's 2 GB heap and 5 minute idle
  *  timeout) outranks the project's gradle.properties and only the command line outranks both. The worker cap stays the host wrapper's. */
-function localDaemon(label: string): string[] {
+function localDaemon(label: string, machine: Machine): string[] {
   const marker = label === PRE_PUSH_LABEL ? " -Dsplice.daemon=pre-push" : "";
   return [
     `-Dorg.gradle.jvmargs=${HEAP_CAPS}${marker}`,
     "-Dorg.gradle.daemon.idletimeout=1800000",
-    `-Pkotlin.daemon.jvmargs=${KOTLIN_DAEMON_ARGS}`,
+    `-Pkotlin.daemon.jvmargs=-Xmx${kotlinDaemonHeapMb(machine)}m ${KOTLIN_DAEMON_GC}`,
   ];
 }
 export const NO_TASKS_EXIT = 2;
@@ -84,14 +106,16 @@ export interface SlotOptions {
   readonly pollMs?: number;
   /** How long a signalled build's process group has to leave before it is killed outright. */
   readonly groupGraceMs?: number;
-  /** The machine's hardware threads and one-minute load average, read when gradle starts. Overridable so the tests can name a machine. */
+  /** The machine's hardware threads, one-minute load average and memory, read when gradle starts. Overridable so the tests can name a machine. */
   readonly machine?: () => Machine;
 }
 
-/** What sizes the pre-push tree's gradle workers: the machine's hardware threads and its one-minute load average. */
+/** What sizes the pre-push tree's gradle workers (hardware threads, one-minute load average) and the Kotlin daemon's heap (memory). */
 export interface Machine {
   readonly cores: number;
   readonly load: number;
+  /** Bytes the machine's JVMs may use: its memory limit when it has one, else its RAM. */
+  readonly memory: number;
 }
 
 /**
@@ -298,15 +322,17 @@ export async function runUnderSlot(options: SlotOptions): Promise<number> {
   try {
     if (joint) console.error(`gradle-slot: ${label} waits for buildgate admission`);
     else console.error(`gradle-slot: ${label} holds the slot — gradle busy`);
+    const machine = (options.machine ?? readMachine)();
     let maxWorkers: number | undefined;
     if (label === PRE_PUSH_LABEL) {
-      const machine = (options.machine ?? readMachine)();
       maxWorkers = prePushWorkers(machine);
       console.error(`gradle-slot: ${label} runs ${maxWorkers} gradle workers (${machine.cores} threads, load ${machine.load.toFixed(1)})`);
     } else if (label === "gate-of-record") {
       maxWorkers = GATE_OF_RECORD_WORKERS;
     }
-    child = spawnGradle(options.layout.buildRoot, args, env, buildgate, label, joint ? { lock, label } : undefined, maxWorkers);
+    // Locally the daemon stays warm inside the gate; CI is one build per runner.
+    const daemon = env.CI ? ["--no-daemon"] : localDaemon(label, machine);
+    child = spawnGradle(options.layout.buildRoot, [...daemon, ...args], env, buildgate, label, joint ? { lock, label } : undefined, maxWorkers);
     if (received) signalGroup(child, received);
     await child.exited;
     // The first process ending is not the build ending. After a signal, hold the slot until the group is empty.
@@ -363,9 +389,7 @@ function spawnGradle(
   // what took every gradle leg on CI down with `command not found` (gradle-slot.sh:37-42).
   const gradlew = `${buildRoot}/gradlew`;
   if (!existsSync(gradlew)) throw new Error(`gate: no gradle wrapper at ${gradlew}`);
-  // Locally the daemon stays warm inside the gate (heap, metaspace and Kotlin-daemon caps live in gradle.properties); CI is one build per runner.
-  const daemon = childEnv.CI ? ["--no-daemon"] : localDaemon(label);
-  const gradleArgs = [...parallel, ...daemon, ...args];
+  const gradleArgs = [...parallel, ...args];
   let argv = buildgate ? [buildgate, gradlew, ...gradleArgs] : [gradlew, ...gradleArgs];
   if (buildgate && admission) {
     childEnv.BUILDGATE_LOCK = admission.lock;

@@ -144,21 +144,22 @@ A person is a lowercased email. Their team comes from `[server.teams] by_domain`
 
 ### Key format and import
 
-A key is `<key_prefix><8 lowercase letters or digits>_<secret>`. splice mints 40-character secrets and admits secrets of 32 to 128 letters and digits, so a key imported from another splice server verifies by the same rule.
+Keys minted by splice use `<key_prefix><8 lowercase letters or digits>_<secret>`, with a 40-character secret. Imported keys from another gateway may keep their original shape: any prefix of 4 to 64 ASCII letters, digits, `_` and `-` (for example `ri_Ab12Cd`), verified by the SHA-256 hash of the complete presented key (16 to 256 printable ASCII characters without whitespace).
 
 | Setting | Rule |
 | --- | --- |
 | `[server] key_prefix` | Default `spk_`. A letter first, `_` last, at most 24 characters of ASCII letters, digits, `-` and `_`. Only new keys use it; stored keys keep working |
 | Existing `spk_` keys | All keep working |
+| Imported prefixes | 4 to 64 ASCII letters, digits, `_` and `-`; presented keys of 16 to 256 printable non-whitespace ASCII characters verify by whole-key SHA-256 hash |
 
-To move keys from another server without moving secrets, an admin posts to `POST /server/api/keys/import` over the listener:
+To move keys from another server or gateway without moving secrets, an admin posts to `POST /server/api/keys/import` over the listener:
 
 ```json
-{"person": "ann@team.example", "prefix": "spk_ab12cd34", "hash": "<64 hex: SHA-256 of the complete key>",
- "expires_at": "2027-03-01T00:00:00Z"}
+{"person": "ann@team.example", "prefix": "ri_Ab12Cd", "hash": "<64 hex: SHA-256 of the complete key>",
+ "expires_at": "2027-03-01T00:00:00Z", "team": "platform", "device": "work-laptop"}
 ```
 
-`revoked_at` is optional too. The answer never includes the hash or the key. A duplicate hash or prefix, revoked rows included, is a 409. There is no CLI verb for import.
+`expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. The answer never includes the hash or the key. A duplicate hash or prefix, revoked rows included, is a 409. There is no CLI verb for import.
 
 ### Keys never leave the server
 
@@ -167,7 +168,7 @@ A key is the server's secret on the way out too:
 - A turn never forwards the caller's own `Authorization` or `x-api-key` to the provider.
 - A head sends its provider the headers that provider's `forward_headers` names ([Headers for a gateway in front of a provider](configuration-reference.md#headers-for-a-gateway-in-front-of-a-provider)). One whose value holds a key the server issued, the person's own or anyone else's, anywhere in it, is not sent: the turn is answered without that header, streamed or not, and the daemon log names the header and never the key. The same holds for a browser forward-auth cookie.
 - A query parameter carrying a key is dropped, and the log says so without repeating it.
-- Any key-shaped text is checked against the stored hashes, so only real keys are withheld; text that merely looks like one is sent.
+- Any key-shaped text — including imported keys anchored on their stored prefix — is checked against the stored hashes, so only real keys are withheld; text that merely looks like one is sent.
 
 ## Sign in with your identity provider
 

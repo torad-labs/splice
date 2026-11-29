@@ -15,6 +15,7 @@ package splice.app.cli.setup
 
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.CliSignIn
+import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.topology.AuthKind
@@ -143,7 +144,7 @@ internal class SetupSignIn(
 
     /** What to type in `claude` for [head]'s models: `/model <its pinned selector>`, or its key with none pinned. */
     private fun selector(key: String, head: HeadConfig): String =
-        head.pinnedModel.takeIf { it.isNotBlank() }?.let { "/model ${head.discoveryPrefix}$it" } ?: key
+        ConfiguredHeadSelector.of(head)?.let { "/model $it" } ?: key
 
     /** A head that can launch as-is: the client's own login, or a credential splice can find. */
     private fun credentialed(key: String, provider: ProviderConfig): Boolean =

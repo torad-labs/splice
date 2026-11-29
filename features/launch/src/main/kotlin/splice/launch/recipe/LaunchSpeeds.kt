@@ -30,7 +30,9 @@ public class LaunchSpeeds(
      *  when the head is signed in with ChatGPT; null for any other head, which keeps Claude Code's own /fast. Read at
      *  each launch, so a catalog refresh reaches the next one. */
     public fun offered(headKey: String): List<ServiceTier>? =
-        chatGpt.pinnedModel(headKey)?.let { catalog.tiersOf(headKey, it) }
+        pinnedForHead(headKey)?.let { catalog.tiersOf(headKey, it) }
+
+    internal fun pinnedForHead(headKey: String): String? = chatGpt.pinnedModel(headKey)
 
     /** The ChatGPT-authenticated targets currently served on the door, in lineup order. */
     public fun doorTargets(): List<DoorSpeedTarget> = door.targets()

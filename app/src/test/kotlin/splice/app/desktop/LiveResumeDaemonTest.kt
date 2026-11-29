@@ -96,11 +96,38 @@ class LiveResumeDaemonTest {
             assertEquals(200, speed.status.value)
             val reason = speed.bodyAsText()
             assertTrue("$NEW_MODEL does not offer" in reason, reason)
+            val door = rig.speed(target = "door", prompt = "/ultrafast on")
+            assertEquals(200, door.status.value)
+            val doorReason = door.bodyAsText()
+            assertTrue("$NEW_MODEL does not offer" in doorReason, doorReason)
 
             rig.upstream.roster = emptyList()
             rig.awaitLaunch(null)
             val unavailable = rig.speed().bodyAsText()
             assertTrue("no live published model is available for pinned_model" in unavailable, unavailable)
+        }
+    }
+
+    @Test
+    fun `a remote launch refuses when its first published model disappears`() = runBlocking {
+        ResumeRig(root, serverLaunch = true).use { rig ->
+            rig.start()
+            val key = rig.serverKey()
+            rig.awaitLaunch(OLD_MODEL)
+            val started = rig.serverLaunch(key, "?models=$OLD_MODEL")
+            val payload = started.bodyAsText()
+            assertEquals(200, started.status.value, payload)
+            val models = Json.parseToJsonElement(payload).jsonObject.getValue("models").jsonObject
+            assertEquals(OLD_MODEL, models.getValue("pinned").jsonPrimitive.content)
+
+            rig.upstream.roster = listOf(FILTERED_MODEL)
+            rig.awaitLaunch(null)
+            for (query in listOf("", "?models=$OLD_MODEL")) {
+                val refused = rig.serverLaunch(key, query)
+                val error = refused.bodyAsText()
+                assertEquals(404, refused.status.value, error)
+                assertTrue("launches nothing" in error, error)
+            }
         }
     }
 
@@ -111,12 +138,17 @@ class LiveResumeDaemonTest {
     }
 }
 
-private class ResumeRig(root: Path, private val format: Format = Format.CHAT) : AutoCloseable {
+private class ResumeRig(
+    root: Path,
+    private val format: Format = Format.CHAT,
+    serverLaunch: Boolean = false,
+) : AutoCloseable {
     val upstream = FormatProvider(format, OLD_MODEL, "answer")
     val log = CopyOnWriteArrayList<String>()
     private val client = HttpClient(CIO)
     private val control = TestPorts.reserve()
     private val port = TestPorts.reserve()
+    private val serverPort = if (serverLaunch) TestPorts.reserve() else null
     private val config = root.resolve("calling-head")
     private val state = StatePaths(baseOverride = root.resolve("state"))
     private val key = MgmtKey(state).get()
@@ -129,6 +161,7 @@ private class ResumeRig(root: Path, private val format: Format = Format.CHAT) : 
     suspend fun start() {
         daemon.start()
         awaitListening(control, port)
+        serverPort?.let { awaitListening(it) }
     }
 
     suspend fun awaitLaunch(model: String?) {
@@ -183,8 +216,19 @@ private class ResumeRig(root: Path, private val format: Format = Format.CHAT) : 
         }.toString(),
     )
 
-    suspend fun speed(): HttpResponse =
-        post("hooks/speed/box", """{"session_id":"$SESSION","prompt":"/fast on"}""")
+    suspend fun speed(target: String = "box", prompt: String = "/fast on"): HttpResponse =
+        post("hooks/speed/$target", """{"session_id":"$SESSION","prompt":"$prompt"}""")
+
+    suspend fun serverKey(): String {
+        val reply = post("api/server/keys", """{"person":"guest@example.com"}""")
+        assertEquals(201, reply.status.value)
+        return Json.parseToJsonElement(reply.bodyAsText()).jsonObject.getValue("key").jsonPrimitive.content
+    }
+
+    suspend fun serverLaunch(key: String, query: String): HttpResponse =
+        client.get("http://127.0.0.1:${checkNotNull(serverPort)}/claude-box/launch$query") {
+            header("Authorization", "Bearer $key")
+        }
 
     private suspend fun post(path: String, body: String = ""): HttpResponse =
         client.post("http://127.0.0.1:$control/$path") {
@@ -202,6 +246,9 @@ private class ResumeRig(root: Path, private val format: Format = Format.CHAT) : 
         }
         val auth = Files.writeString(root.resolve("auth.json"), fixture)
         val dialect = if (chat) "openai-chat" else "openai-responses"
+        val server = serverPort?.let {
+            "\n[server]\nlisten = '127.0.0.1:$it'\ncommands = ['claude-box']\n"
+        }.orEmpty()
         return """
             [daemon]
             control_port = $control
@@ -220,7 +267,7 @@ private class ResumeRig(root: Path, private val format: Format = Format.CHAT) : 
             discovery_prefix = "claude-box--"
             pinned_model = "@first"
             claude = { command = "claude-box", config_dir = '$config' }
-        """.trimIndent()
+        """.trimIndent() + server
     }
 
     override fun close() {

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
+import splice.core.head.DeprecatedHeads
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
@@ -170,6 +171,41 @@ class SetupCommandTest {
         assertTrue("/model test--test-model" in inClaude, "a ready plan is named by its selector: $log")
         assertTrue("splice login openrouter" in log, "the keyless head must name the command that fixes it: $log")
         assertEquals(1, Regex("/model ").findAll(inClaude).count(), "a keyless head is not ready: $log")
+    }
+
+    @Test
+    fun `setup and deprecation hints never offer the first-model sentinel as a selector`(@TempDir tmp: Path) {
+        val bin = Files.createDirectory(tmp.resolve("bin"))
+        Files.createSymbolicLink(bin.resolve("claude-dynamic"), tmp.resolve("splice-launch"))
+        Files.createSymbolicLink(bin.resolve("claude-fixed"), tmp.resolve("splice-launch"))
+        val topology = Topology(
+            providers = mapOf(
+                "box" to ProviderConfig(
+                    Dialect.OPENAI_CHAT,
+                    "https://example.invalid",
+                    AuthConfig("api-key", env = CLOSE_KEY),
+                ),
+            ),
+            heads = linkedMapOf(
+                "dynamic" to closeHead("box", "claude-dynamic").copy(pinnedModel = "@first"),
+                "fixed" to closeHead("box", "claude-fixed").copy(modelSlots = mapOf("opus" to "@first")),
+            ),
+        )
+        val env = EnvReader { name ->
+            when (name) {
+                "SPLICE_BIN_DIR" -> bin.toString()
+                CLOSE_KEY -> "fixture-key"
+                else -> null
+            }
+        }
+        val setup = captureStdout {
+            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(topology)
+        }
+        val notices = DeprecatedHeads(topology, env).all(onGateway = true).associateBy { it.command }
+        assertFalse("test--@first" in setup, setup)
+        assertTrue("/model test--test-model" in setup, setup)
+        assertTrue("type `/model`" in notices.getValue("claude-dynamic").text)
+        assertTrue("/model test--test-model" in notices.getValue("claude-fixed").text)
     }
 
     private fun closeHead(provider: String, command: String) = HeadConfig(

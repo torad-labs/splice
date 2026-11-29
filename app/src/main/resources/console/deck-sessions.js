@@ -1195,7 +1195,7 @@
   function scrollToEnd(force) {
     if (!force && !nearEnd()) return;
     const dy = belowRest();
-    if (dy > 0) window.scrollBy(0, dy);
+    if (dy > 0) { window.scrollBy(0, dy); lastScrollY = window.scrollY; }
   }
   const noteEl = $('#cvNote'), readerEl = $('#cvReader');
   let readerMods = null;
@@ -1205,15 +1205,17 @@
   /** the open conversation: its view and connector, what splice said of its transcript, and whether older pages remain */
   let rd = null;
   /** whether the newest line was in view before the conversation last grew: a reply that streams in keeps it there */
-  let atEnd = true, hasUnseen = false;
+  let atEnd = true, hasUnseen = false, lastScrollY = 0;
   function clearUnseen() { hasUnseen = false; setHidden(jumpBtn, true); }
   addEventListener('scroll', () => {
     if (!openId) return;
+    lastScrollY = window.scrollY;
     atEnd = nearEnd();
     if (atEnd && hasUnseen) clearUnseen();
   }, { passive: true });
   if (jumpBtn) jumpBtn.addEventListener('click', () => {
     atEnd = true;
+    lastScrollY = 0;
     clearUnseen();
     const dy = belowRest();
     if (dy > 0) window.scrollBy({ top: dy, behavior: REDUCE_MOTION() ? 'auto' : 'smooth' });
@@ -1295,6 +1297,7 @@
     const mine = rd = { id, view: null, conn: null, state: none ? 'gone' : null, more: false, drawn: false, holding: false,
       marked: false, newFrom: null, newCount: 0, newPlaced: false, seenAt: s ? s.seenAt : 0 };
     atEnd = true;
+    lastScrollY = 0;
     clearUnseen();
     paintNote();
     if (none || !reading) return;
@@ -1321,6 +1324,9 @@
     const first = !rd.drawn; rd.drawn = true;
     placeNewMark(rd);
     if (openId && S.has(openId)) paintWorking(S.get(openId));
+    // Re-check scroll position before auto-scrolling: if the reader scrolled up before the async scroll event
+    // fired, honour that scroll immediately instead of yanking the viewport back to the bottom.
+    if (!first && atEnd && window.scrollY < lastScrollY - 4) { atEnd = nearEnd(); lastScrollY = window.scrollY; }
     if (first) { paintNote(); requestAnimationFrame(revealNewest); }
     else if (atEnd && !rd.holding) scrollToEnd(true);
     else if (!atEnd && !rd.holding && !nearEnd()) { hasUnseen = true; setHidden(jumpBtn, false); }
@@ -1666,12 +1672,13 @@
   function revealNewest() {
     const last = newest();
     window.scrollTo(0, 0);
-    if (!last) return;
+    if (!last) { lastScrollY = 0; return; }
     const gap = Deck.px('--sp-4');
     const r = last.getBoundingClientRect();
     const roof = Deck.px('--top-clear');
     const dy = Math.min(r.bottom - (footTop() - footGap()), r.top - (roof + gap));
     if (dy > 0) window.scrollTo(0, dy);
+    lastScrollY = window.scrollY;
   }
 
   function openSession(id, held) {

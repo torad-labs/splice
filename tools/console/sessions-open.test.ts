@@ -41,14 +41,17 @@ const FEED = [
 const feed = () => new Response(new ReadableStream({
   start(c) { for (const [event, data] of FEED) c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); },
 }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
-// a reply longer than any screen here, written a paragraph at a time
+// a reply longer than any screen here, written a paragraph at a time; a test that scrolls up mid-stream can hold
+// the second half behind holdGrow so slow runners never finish all 40 chunks before scrollTo(0, 0) runs
+let holdGrow: Promise<void> | null = null;
 const growing = () => new Response(new ReadableStream({
   async start(c) {
     const say = (event: string, data: unknown) => c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
     say("hello", { session: "s-grow", live: ["t9"] });
     say("turn", { turn: "t9", message: "msg_grow", agent: null, model: "acme-1", head: "acme", compact: false, at: Date.now() });
     for (let i = 1; i <= 40; i++) {
-      await Bun.sleep(45);
+      if (i === 21 && holdGrow) await holdGrow;
+      await Bun.sleep(30);
       say("text", { turn: "t9", index: 0, delta: `Paragraph ${i} of the long report about the harbor chart.\n\n` });
     }
   },
@@ -173,16 +176,21 @@ test("a working open session displays an animated working line with spinner, ver
 }, 30_000);
 
 test("scrolling up during streaming reveals the New messages below pill and clicking it returns to the bottom", async () => {
+  let release!: () => void;
+  holdGrow = new Promise<void>((r) => { release = r; });
   const page = await at("#s-grow");
   try {
     await expect(page.locator("#thread .rv-turn")).toContainText("Paragraph 12 of the long report", { timeout: 10_000 });
     await page.evaluate(() => window.scrollTo(0, 0));
+    release();
     const jump = page.locator("#cvJump");
     await expect(jump).toBeVisible({ timeout: 10_000 });
     await expect(jump).toContainText("New messages below");
     await jump.click();
     await expect(jump).toBeHidden({ timeout: 5_000 });
   } finally {
+    release();
+    holdGrow = null;
     await page.close();
   }
 }, 30_000);

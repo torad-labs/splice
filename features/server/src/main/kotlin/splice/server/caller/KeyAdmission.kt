@@ -28,8 +28,7 @@ internal class KeyAdmission(
      *  which of missing, unknown, revoked and expired it was and never repeat the key. */
     suspend fun admitted(call: ApplicationCall, voice: RefusalVoice): ServerKey? {
         val headers = call.request.headers
-        val presented = headers[API_KEY_HEADER]?.trim()?.takeIf(String::isNotEmpty)
-            ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
+        val presented = presented(call)
         val why = when (val verdict = keys.admit(presented)) {
             is KeyVerdict.Admitted -> return verdict.key
             is KeyVerdict.Revoked -> revoked(verdict.key)
@@ -40,6 +39,15 @@ internal class KeyAdmission(
         refused.refused(addresses.of(call.request.origin.remoteAddress, forwarded), why)
         voice.refuse(call, HttpStatus.UNAUTHORIZED, why)
         return null
+    }
+
+    /** The live key for a read-only check, with no admission, use timestamp, or rotation. */
+    fun verified(call: ApplicationCall): ServerKey? = (keys.verify(presented(call)) as? KeyVerdict.Admitted)?.key
+
+    private fun presented(call: ApplicationCall): String? {
+        val headers = call.request.headers
+        return headers[API_KEY_HEADER]?.trim()?.takeIf(String::isNotEmpty)
+            ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
     }
 
     private fun revoked(key: ServerKey): String = when (val newer = key.supersededBy) {

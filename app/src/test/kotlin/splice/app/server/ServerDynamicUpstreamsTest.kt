@@ -207,7 +207,7 @@ class ServerDynamicUpstreamsTest {
     }
 }
 
-private class ChatBoxServer(
+internal class ChatBoxServer(
     private val label: String,
     private val onChat: () -> Unit = {},
     private val onModels: () -> String = { """{"data":[]}""" },
@@ -271,7 +271,7 @@ private class ChatBoxServer(
     }
 }
 
-private class DynamicUpstreamsServer(private val dir: Path) {
+internal class DynamicUpstreamsServer(private val dir: Path) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val upstreamsFile = dir.resolve("upstreams.json")
@@ -291,6 +291,7 @@ private class DynamicUpstreamsServer(private val dir: Path) {
             [server]
             listen = "127.0.0.1:$listen"
             commands = ["claude-dyn"]
+            admins = ["ops@team.example"]
             [server.upstreams.box]
             file = "upstreams.json"
             every_seconds = 1
@@ -318,6 +319,10 @@ private class DynamicUpstreamsServer(private val dir: Path) {
     suspend fun start() {
         daemon.start()
         awaitListening(control, listen)
+        key = mint("ola@example.com")
+    }
+
+    fun mint(person: String): String {
         val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
         val printed = StringBuilder()
         val command = ServerCommand(
@@ -325,8 +330,16 @@ private class DynamicUpstreamsServer(private val dir: Path) {
             TerminalOutput { },
             EnvReader { env[it] },
         )
-        assertEquals(0, command.run(listOf("key", "create", "--person", "ola@example.com")), printed.toString())
-        key = printed.lines().first()
+        assertEquals(0, command.run(listOf("key", "create", "--person", person)), printed.toString())
+        return printed.lines().first()
+    }
+
+    fun readiness(admin: String): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/server/readiness"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer $admin")
+            .build()
+        return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
     fun writeUpstreams(json: String) {

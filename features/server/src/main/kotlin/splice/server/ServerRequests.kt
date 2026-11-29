@@ -97,6 +97,7 @@ import splice.server.telemetry.TelemetryRelay
 import splice.server.web.BrowserForwardAuth
 import splice.server.web.ForwardAuthRoute
 import splice.server.web.ServerPublicRoutes
+import splice.server.web.ServerReadinessRoute
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
 import java.util.concurrent.TimeUnit
@@ -137,6 +138,13 @@ internal class ServerRequests(
     private val forwardAuth = ForwardAuthRoute(server, parts.keys, parts.people, adminAccess, browser, voice, drain)
     private val publicRoutes = ServerPublicRoutes(server, addresses, secure, voice, forwardAuth)
     private val keyAdmission = KeyAdmission(parts.keys, addresses, log)
+    private val readiness = ServerReadinessRoute(
+        keyAdmission,
+        adminAccess,
+        parts.limits.load,
+        parts.upstreams::observations,
+        voice,
+    )
     private val watched = WatchedRelay(parts.limits.load.answers)
     private val paths = RequestPaths()
     private val admission = TurnAdmission(parts, voice, catalog, watched)
@@ -178,7 +186,7 @@ internal class ServerRequests(
         parts.keys.keepUse()
     }
 
-    /** Routes that handle their own auth or need none: health, sign-in, forward_auth, and install script. */
+    /** Routes answering before consuming key admission, including authenticated readiness and open liveness. */
     private suspend fun answeredOpen(call: ApplicationCall, path: List<String>?): Boolean = when {
         path == null -> false
         call.request.httpMethod == HttpMethod.Get && path == listOf(SERVER_HEALTH_ROUTE) -> {
@@ -193,7 +201,7 @@ internal class ServerRequests(
             signins.answer(call, path)
             true
         }
-        else -> publicRoutes.answered(call, path)
+        else -> readiness.answered(call, path) || publicRoutes.answered(call, path)
     }
 
     /** [path] asked with a live [key]: what the server offers, its own API, or one of its commands. */

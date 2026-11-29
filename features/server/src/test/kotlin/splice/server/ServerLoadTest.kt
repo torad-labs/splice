@@ -262,8 +262,9 @@ internal class ServerLoadTest {
 
     @Test
     fun `a stop drains, health says draining, new turns are a 503 with Retry-After, and the turn in flight finishes`() {
-        serve(rig.config.copy(drainSeconds = 20))
+        serve(rig.config.copy(drainSeconds = 20, admins = listOf("ops")))
         val ada = rig.keyFor("ada@team.example")
+        val admin = rig.keyFor("ops")
         assertEquals(200, health().statusCode())
         assertEquals("""{"status":"ok"}""", health().body())
         val inFlight = turnHeld(ada)
@@ -272,6 +273,12 @@ internal class ServerLoadTest {
         val stopping = CompletableFuture.runAsync({ rig.close() }, workers)
         awaitUntil("health says the server is draining") { health().statusCode() == 503 }
         assertEquals("""{"status":"draining"}""", health().body())
+        val readiness = ask(admin, "/server/readiness")
+        assertEquals(503, readiness.statusCode(), readiness.body())
+        val state = Json.parseToJsonElement(readiness.body()).jsonObject
+        assertEquals("true", state.getValue("draining").jsonPrimitive.content)
+        assertEquals("false", state.getValue("ready").jsonPrimitive.content)
+        assertEquals(403, ask(ada, "/server/readiness").statusCode())
         val refused = turn(ada)
         assertEquals(503, refused.statusCode(), refused.body())
         val wait = refused.headers().firstValue("retry-after")

@@ -3,6 +3,9 @@ package splice.app.models
 import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamProbeState
 import splice.models.list.ListedModel
+import splice.server.PoolMemberObservation
+import splice.server.PoolModelRow
+import splice.server.PoolObservation
 
 /** The model list is unknown (null) until read during this member's current checked-healthy period. */
 internal data class UpstreamMemberSnapshot(val probe: UpstreamProbeState, val models: List<ListedModel>?)
@@ -12,6 +15,14 @@ internal data class UpstreamModelSnapshot(val members: List<UpstreamMemberSnapsh
     /** Known healthy rows, in member then endpoint order. The first occurrence supplies the public fields.
      *  The union can be partial; an unknown member list is not a published empty list. */
     val models: List<ListedModel> by lazy { members.flatMap { it.models.orEmpty() }.distinctBy { it.id } }
+
+    /** The listener receives the snapshot, never the provider configuration, credentials or its watcher. */
+    fun forServer(provider: String): PoolObservation = PoolObservation(
+        provider,
+        members.map { member ->
+            PoolMemberObservation(member.probe, member.models?.map { PoolModelRow(it.id, it.fields) })
+        },
+    )
 
     /** Exact member generations known to serve [id] in this snapshot, in pool order. */
     fun eligibleMembers(id: String): List<UpstreamIdentity> =

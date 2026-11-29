@@ -11,6 +11,7 @@ import splice.core.topology.HourlyPrices
 import splice.core.topology.Topology
 import splice.server.ChatServer
 import splice.server.HeadUpstreams
+import splice.server.PoolObservation
 import splice.server.ProviderChat
 
 /** The server's view of the daemon's live providers and pools. Opening this view builds no runtime or poller. */
@@ -44,6 +45,8 @@ internal class DaemonServerUpstreams(
     override fun of(head: String): UpstreamPool? = topology.heads[head]?.provider?.let(pools::named)
 
     override fun ofProvider(provider: String): UpstreamPool? = pools.named(provider)
+
+    override fun modelSnapshot(provider: String): PoolObservation? = pools.modelSnapshot(provider)?.forServer(provider)
 
     override fun providerChat(provider: String): ProviderChat? = direct[provider]?.chat
 

@@ -33,6 +33,9 @@ public interface HeadUpstreams {
     /** The pool of a provider named directly, independent of any head key. */
     public fun ofProvider(provider: String): UpstreamPool? = null
 
+    /** Current checked model evidence, or null when there is no roster observer for this provider. */
+    public fun modelSnapshot(provider: String): PoolObservation? = null
+
     /** A native Chat provider and the names its grants may use, independent of any head. */
     public fun providerChat(provider: String): ProviderChat? = null
 
@@ -107,6 +110,14 @@ public class UpstreamApi(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val policy = state?.let(::UpstreamStatePolicy)
+
+    internal val observations: List<PoolObservation>
+        get() = upstreams.all().map { pool ->
+            upstreams.modelSnapshot(pool.provider) ?: PoolObservation(
+                pool.provider,
+                pool.probeStates.map { PoolMemberObservation(it, models = null) },
+            )
+        }
 
     /** Every upstream as it reads now: `{"upstreams": [{"provider", "name", "url", "healthy", "inflight"}]}`. */
     public fun list(): ServerAnswer {

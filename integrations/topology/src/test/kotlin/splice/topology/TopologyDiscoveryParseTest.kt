@@ -250,6 +250,17 @@ class TopologyDiscoveryParseTest {
     }
 
     @Test
+    fun `flat chat quirks preserve explicit false and still read the retired effort ceiling`() {
+        val quirks = provider(
+            """quirks = { replay_reasoning = false, reasoning_effort = true, effort_ceiling = "max" }""",
+        ).quirks
+        assertEquals(false, quirks.replayReasoning)
+        assertEquals(true, quirks.reasoningEffort)
+        assertEquals("max", quirks.effortCeiling)
+        assertEquals(null, provider("").quirks.replayReasoning)
+    }
+
+    @Test
     fun `local discovery is explicit and first cannot stand for a declared-only model`(@TempDir dir: Path) {
         val baseline = """
             [providers.box]

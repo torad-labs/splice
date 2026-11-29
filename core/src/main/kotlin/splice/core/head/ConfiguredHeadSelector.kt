@@ -1,7 +1,7 @@
 package splice.core.head
 
-import splice.core.topology.FIRST_PUBLISHED_MODEL
 import splice.core.topology.HeadConfig
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 
 /** The selector an offline command can suggest without knowing the head's published models. */
 public object ConfiguredHeadSelector {

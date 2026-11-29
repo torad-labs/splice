@@ -18,7 +18,8 @@
 // DENOMINATOR, FROM THE SOURCE (§24), on both planes:
 //   · SCHEMA — the primary constructor of each of the five operator-facing config types, parsed on
 //     disk: Topology, DaemonConfig, HeadConfig, ProviderConfig, QuirksConfig. Each parameter yields
-//     its TOML key (@SerialName when present, else the property name). The classes are LOCATED by
+//     its TOML key (@SerialName when present, else the property name). Explicit @SerialName body
+//     properties are also keys. The classes are LOCATED by
 //     searching the tree for their declaration rather than by a recorded path, so moving one
 //     between files does not drop it.
 //   · KNOBS — every enum constant of `Knob`, with its key string.
@@ -290,6 +291,10 @@ internal object SchemaKeysConsumed {
         val attributed = collectParams(site, scan)
         val drift = driftProblem(site, attributed)
         if (drift != null) scan.problems += drift
+        for (field in SerializedBodyFields.after(text, span)) {
+            scan.keys += Key("schema", site.name, field.property, field.key, site.rel, site.line)
+            scan.shapes[site.name] = scan.shapes.getValue(site.name) + Shape(field.property, field.key, field.type)
+        }
     }
 
     /** Every parameter of [site], appended to [scan]; returns how many carried a @SerialName. */
@@ -633,6 +638,25 @@ class SchemaKeysConsumedLawTest {
         fun violations(with: SchemaKeysConsumed.Policy = policy) = SchemaKeysConsumed.violations(files(), with)
 
         fun allow(vararg entries: Pair<String, String>) = policy.copy(allowlist = entries.toList())
+    }
+
+    @Test
+    fun `wire compatibility in a class body still needs an explicit disposition`(@TempDir root: File) {
+        with(Tree(root)) {
+            write()
+            val source = files().getValue("$PKG/Schema.kt").replace(
+                "require(compactEffort == null) { \"compact_effort is retired\" }\n    }",
+                """
+                    |require(compactEffort == null) { "compact_effort is retired" }
+                    |    }
+                    |    @SerialName("legacy_wire") var legacyWire: String? = null
+                    |        private set
+                """.trimMargin(),
+            )
+            put("Schema.kt", source)
+            assertHit(violations(), "TOML key `legacy_wire`") { "the serialized key must be graded" }
+            assertEquals(emptyList<String>(), violations(allow("legacy_wire" to "2026-11-29: loads old files")))
+        }
     }
 
     @Test

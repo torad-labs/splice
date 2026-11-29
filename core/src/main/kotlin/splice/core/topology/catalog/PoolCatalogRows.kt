@@ -1,8 +1,10 @@
-package splice.core.topology
+package splice.core.topology.catalog
 
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.model.ModelTierSuffix
+import splice.core.topology.HeadConfig
+import splice.core.topology.ProviderConfig
 
 /** A checked publication owns the IDs and order. Declarations can constrain and decorate it, not add to it. */
 internal class PoolCatalogRows(

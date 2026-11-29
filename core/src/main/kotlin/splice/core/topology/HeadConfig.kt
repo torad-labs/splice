@@ -10,6 +10,7 @@ import kotlinx.serialization.Transient
 import splice.core.model.ModelRates
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.util.TopologySlotsFailure
 import java.nio.file.Path
 

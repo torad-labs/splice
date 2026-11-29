@@ -1,9 +1,12 @@
-package splice.core.topology
+package splice.core.topology.catalog
 
 import splice.core.model.DiscoveredModel
 import splice.core.model.FirstModelDefaults
 import splice.core.model.ModelEntry
 import splice.core.model.ModelTierSuffix
+import splice.core.topology.HeadConfig
+import splice.core.topology.ModelDiscoveryConfig
+import splice.core.topology.ProviderConfig
 
 internal const val FIRST_PUBLISHED_MODEL = "@first"
 

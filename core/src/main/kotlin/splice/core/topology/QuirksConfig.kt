@@ -31,12 +31,6 @@ public data class QuirksConfig(
      *  Responses fixes: setup writes no quirks, so its heads went without it); `false` keeps it off. */
     @SerialName("account_id_header") val accountIdHeader: Boolean? = null,
     @SerialName("cache_key") val cacheKey: String? = null,
-    /** RETIRED 2026-10-21: each Responses provider applies its verified model ceiling. This generic
-     *  setting never reached that policy, in 0.3.2 or since, so no value of it changes a turn. It is
-     *  still read, and ignored, because 0.3.2's published example config sets it: refusing it made
-     *  every upgrade from that config roll back (Oct 22), and an upgrade keeps the operator's config
-     *  as written (v0.4.0 spec §5). */
-    @SerialName("effort_ceiling") val effortCeiling: String? = null,
     @SerialName("summary_field") val summaryField: Boolean? = null,
     /** RETIRED 2026-09-05 (operator law): a compaction is built exactly like a turn and inherits
      *  the session's model and effort — any pin moves the reasoning off the session's and the
@@ -159,6 +153,12 @@ public data class QuirksConfig(
      *  is read only so boot can name that relay with what replaces it (RetiredRelays), never acted on. */
     @SerialName("forward_client_identity") val forwardClientIdentity: Boolean = false,
 ) {
+    /** Wire compatibility only. The published 0.3.2 example used this key; rejecting it blocked upgrades.
+     *  Responses providers apply their own ceilings, so the decoded value never enters the runtime policy. */
+    @SerialName("effort_ceiling")
+    public var effortCeiling: String? = null
+        private set
+
     /** An explicit false disables the runner. Absent keeps the auth/dialect shape's default. */
     internal fun codeModeEnabled(default: Boolean): Boolean = codeMode ?: default
 

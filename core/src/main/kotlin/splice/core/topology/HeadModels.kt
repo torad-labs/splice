@@ -2,6 +2,8 @@
 package splice.core.topology
 
 import splice.core.model.ModelEntry
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
+import splice.core.topology.catalog.FirstModelSelection
 
 /** The rows [head] serves from a provider roster: the roster as it stands for a forwarded login, otherwise the
  *  pinned model and the head's own list and tiers checked against what the provider declares or can list. A refusal

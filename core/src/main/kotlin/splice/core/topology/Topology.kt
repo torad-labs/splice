@@ -42,6 +42,10 @@ import splice.core.model.ModelTierSuffix
 import splice.core.model.PublishedRates
 import splice.core.model.WindowRule
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
+import splice.core.topology.catalog.FirstModelSelection
+import splice.core.topology.catalog.PoolCatalogRows
+import splice.core.topology.catalog.ProviderCatalogWindows
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.telemetry.TelemetryConfig
 import splice.core.util.TopologySlotsFailure

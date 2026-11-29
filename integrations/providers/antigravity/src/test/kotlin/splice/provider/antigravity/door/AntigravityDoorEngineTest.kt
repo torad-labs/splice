@@ -128,6 +128,157 @@ class AntigravityDoorEngineTest {
         }
     }
 
+    @Test
+    fun `permission gate rejects colliding native tool names, suffixes, unregistered tools, and unapplied bridge`() {
+        val registered = setOf("run_command", "command", "lookup_price")
+        val gate = DoorToolPermission(mcpApplied = true)
+        val onceAndReject = buildJsonArray {
+            add(buildJsonObject { put("optionId", "allow-once"); put("kind", "allow_once") })
+            add(buildJsonObject { put("optionId", "reject-once"); put("kind", "reject_once") })
+        }
+
+        assertEquals(
+            "allow-once",
+            gate.decide(permissionParams("mcp_chat_lookup_price", "other", onceAndReject), registered),
+        )
+        assertEquals("reject-once", gate.decide(permissionParams("run_command", "execute", onceAndReject), registered))
+        assertEquals("reject-once", gate.decide(permissionParams("run_command", "other", onceAndReject), registered))
+        assertEquals(
+            "reject-once",
+            gate.decide(permissionParams("mcp_other_command", "other", onceAndReject), registered),
+        )
+        assertEquals(
+            "reject-once",
+            gate.decide(permissionParams("shell_command", "execute", onceAndReject), registered),
+        )
+        assertEquals(
+            "reject-once",
+            gate.decide(permissionParams("mcp_chat_delete_file", "other", onceAndReject), registered),
+        )
+        assertEquals(
+            "reject-once",
+            gate.decide(permissionParams("mcp_chat_lookup_price", "execute", onceAndReject), registered),
+        )
+        assertEquals(
+            "reject-once",
+            gate.decide(
+                permissionParams("mcp_chat_lookup_price", "other", onceAndReject, serverName = "other"),
+                registered,
+            ),
+        )
+
+        val unapplied = DoorToolPermission(mcpApplied = false)
+        assertEquals(
+            "reject-once",
+            unapplied.decide(permissionParams("mcp_chat_lookup_price", "other", onceAndReject), registered),
+        )
+    }
+
+    @Test
+    fun `permission gate declines when one-time approval is absent instead of picking persistent approval`() {
+        val registered = setOf("lookup_price")
+        val gate = DoorToolPermission(mcpApplied = true)
+        val persistentAndReject = buildJsonArray {
+            add(buildJsonObject { put("optionId", "allow-always"); put("kind", "allow_always") })
+            add(buildJsonObject { put("optionId", "reject-once"); put("kind", "reject_once") })
+        }
+        val persistentOnly = buildJsonArray {
+            add(buildJsonObject { put("optionId", "allow-always"); put("kind", "allow_always") })
+        }
+
+        assertEquals(
+            "reject-once",
+            gate.decide(permissionParams("mcp_chat_lookup_price", "other", persistentAndReject), registered),
+        )
+        assertEquals(
+            null,
+            gate.decide(permissionParams("mcp_chat_lookup_price", "other", persistentOnly), registered),
+        )
+    }
+
+    @Test
+    fun `door session declines colliding native tool and missing one-time approval over live ACP`() = runBlocking {
+        val permLog = tempDir.resolve("perm-hardened.log")
+        val script = writeFakeAgy(hardenedPermissionAgyScript(permLog))
+        val tools = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("name", "run_command")
+                    put("description", "Custom chat tool colliding with native shell tool")
+                    putJsonObject("input_schema") { put("type", "object") }
+                },
+            )
+            add(
+                buildJsonObject {
+                    put("name", "command")
+                    put("description", "Custom chat tool matching suffix of run_command")
+                    putJsonObject("input_schema") { put("type", "object") }
+                },
+            )
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val sink = RecordingSink()
+            val res = engine.serve(initialToolRequest(tools), "gem-4-neon", sink)
+            assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res)
+
+            val perms = Files.readString(permLog)
+            assertTrue(perms.contains("native-raw:") && perms.contains("reject-raw"), "raw name collision: $perms")
+            assertTrue(
+                perms.contains("foreign-suffix:") && perms.contains("reject-suffix"),
+                "suffix collision: $perms",
+            )
+            assertTrue(
+                perms.contains("no-once:") && perms.contains("reject-persist") && !perms.contains("allow-always"),
+                "missing allow_once must decline, never pick allow_always: $perms",
+            )
+        }
+    }
+
+    private fun permissionParams(
+        name: String,
+        kind: String,
+        options: JsonArray,
+        serverName: String? = null,
+    ): JsonObject = buildJsonObject {
+        putJsonObject("toolCall") {
+            put("toolCallId", "tc-1")
+            put("name", name)
+            put("kind", kind)
+            if (serverName != null) put("serverName", serverName)
+        }
+        put("options", options)
+    }
+
+    private fun hardenedPermissionAgyScript(permLog: Path): String = """
+        #!/usr/bin/env bash
+        set -euo pipefail
+        while IFS= read -r line; do
+          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
+            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
+          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
+            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-perm\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
+          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
+            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
+          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
+            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            echo '{"jsonrpc":"2.0","id":101,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-raw","name":"run_command","kind":"execute"},"options":[{"optionId":"allow-raw","kind":"allow_once"},{"optionId":"reject-raw","kind":"reject_once"}]}}'
+            IFS= read -r p1
+            echo "native-raw:${'$'}p1" >> "$permLog"
+            echo '{"jsonrpc":"2.0","id":102,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-suffix","name":"mcp_other_command","kind":"other"},"options":[{"optionId":"allow-suffix","kind":"allow_once"},{"optionId":"reject-suffix","kind":"reject_once"}]}}'
+            IFS= read -r p2
+            echo "foreign-suffix:${'$'}p2" >> "$permLog"
+            echo '{"jsonrpc":"2.0","id":103,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-persist","name":"mcp_chat_run_command","kind":"other"},"options":[{"optionId":"allow-always","kind":"allow_always"},{"optionId":"reject-persist","kind":"reject_once"}]}}'
+            IFS= read -r p3
+            echo "no-once:${'$'}p3" >> "$permLog"
+            echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-perm\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"done\"}}}}"
+            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
+          fi
+        done
+    """.trimIndent()
+
     private fun lookupPriceTools(): JsonArray = buildJsonArray {
         add(
             buildJsonObject {

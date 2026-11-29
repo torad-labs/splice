@@ -151,14 +151,15 @@ internal class UpstreamRequest(
             RetryOutcome.Done(block(UpstreamResponse(resp)))
         } else {
             val text = UpstreamResponse(resp).bodyTextLimited(MAX_ERROR_BODY_BYTES)
-            recorder?.errorText(text)
+            val sent = ForeignCredential.sentKey(wire.creds)
+            recorder?.errorText(sent.mask(text))
             // Failure-handling slice 3: ONE reply, read ONCE, where its status, headers and body are all in hand.
             val reply = FailedReply(
                 status = resp.status.value,
                 headers = resp.headers.entries().associate { (name, values) -> name to values.joinToString() },
                 body = text,
                 owner = ctx.auth.owner,
-                sent = ForeignCredential.sentKey(wire.creds),
+                sent = sent,
                 answeredAt = Instant.ofEpochMilli(answeredAt),
                 // The Responses WebSocket peer already refused these exact bytes as too big (RFC 6455 1009), so a
                 // 4xx for them is the second refusal of the same body and its reader reads an overflow.
@@ -185,16 +186,17 @@ internal class UpstreamRequest(
         wire: AttemptWire,
     ): RetryOutcome.Failed {
         val cause = ctx.replies.http(reply)
+        val rawMessage = ErrorMessage.of(reply.body)
         return RetryOutcome.Failed(
             cause = cause,
             evidence = FailureEvidence(
-                // The provider's own message for the journal, as today's evidence kept it; its body rides whole below.
-                message = ErrorMessage.of(reply.body) ?: reply.body,
+                // The provider's own message for the journal, with any echoed sent credential masked out.
+                message = reply.sent.mask(rawMessage ?: reply.body),
                 status = reply.status,
                 // The perf row's provider_message (V4-444): the provider's own sentence whole, with the credential this
                 // attempt sent masked out. A line a person reads quotes the cause's filtered words instead.
-                said = ForeignCredential.upstreamsWords(ErrorMessage.of(reply.body), wire.creds),
-                body = reply.body,
+                said = ForeignCredential.upstreamsWords(rawMessage, wire.creds),
+                body = reply.sent.mask(reply.body),
                 // Read against the instant the answer came, as the reply's reader reads it.
                 retryAfterMs = ReplyFacts.retryAfterMs(reply),
             ),

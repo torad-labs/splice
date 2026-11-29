@@ -84,6 +84,12 @@ internal class DoorToolBridge : AutoCloseable {
         toolsRef.set(tools)
     }
 
+    /** Exact tool names currently registered on this virtual loopback bridge for the active session. */
+    fun registeredToolNames(): Set<String> = toolsRef.get().mapTo(HashSet()) { it.name }
+
+    /** True only when [name] is an exact tool registered on this virtual loopback bridge for the active session. */
+    fun hasRegisteredTool(name: String): Boolean = name.isNotEmpty() && toolsRef.get().any { it.name == name }
+
     fun beginTurn(onCall: ToolCallListener) {
         onCallRef.set(onCall)
     }
@@ -168,6 +174,12 @@ internal class DoorToolBridge : AutoCloseable {
 
     private fun handleToolCall(rpcId: JsonElement, params: JsonObject): JsonObject {
         val name = JsonScalars.str(params, "name").orEmpty()
+        if (!hasRegisteredTool(name)) {
+            return DoorToolRpc.result(
+                rpcId,
+                DoorToolRpc.toolContent("Tool '$name' is not registered for this chat turn", isError = true),
+            )
+        }
         val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
         val listener = onCallRef.get()
             ?: return DoorToolRpc.result(

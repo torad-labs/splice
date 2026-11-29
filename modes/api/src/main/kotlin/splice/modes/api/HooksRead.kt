@@ -49,7 +49,7 @@ internal class HooksRead(private val fault: ModeFaults) {
         val keys = ManifestKeys(table, fault, "hooks.${moment.wire}.")
         keys.unknown(MOMENT_KEYS)
         val timeout = timeout(moment, table)
-        val closed = failure(moment, table)
+        val closed = failure(moment, keys)
         val worker = keys.table("worker", WORKER_KEYS)?.let { worker(moment, it, table["worker"] as JsonObject) }
         if (fault.size > before) return null
         return ModeHook(moment, timeout, closed, worker)
@@ -65,8 +65,8 @@ internal class HooksRead(private val fault: ModeFaults) {
     }
 
     /** Whether a hook that errs or runs out of time refuses the turn. Absent or `open`: it goes on. */
-    private fun failure(moment: ModeHookMoment, table: JsonObject): Boolean {
-        val word = (table["on_failure"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+    private fun failure(moment: ModeHookMoment, keys: ManifestKeys): Boolean {
+        val word = keys.optionalString("on_failure") ?: return false
         return when (word) {
             "open" -> false
             "closed" -> true

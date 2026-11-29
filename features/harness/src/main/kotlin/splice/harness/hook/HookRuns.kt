@@ -72,14 +72,15 @@ internal class HookRuns(
         val attempt = Cancellables.runCatchingBestEffort {
             withTimeoutOrNull(spec.timeoutMs) { work(spec, moment, session, body, call) }
         }
-        val answer = attempt.getOrElse { failure ->
+        val outcome = attempt.getOrElse { failure ->
             return couldNot(spec, moment, "failed: ${SafeFailureText.render(failure)}")
-        } ?: return couldNot(spec, moment, "timed out after ${spec.timeoutMs} ms")
-        val valid = wire.valid(answer, moment)
-        if (valid == null) {
-            log("[$head] mode ${spec.mode}'s ${moment.wire} hook answered for another moment; the turn goes on\n")
         }
-        return valid ?: HookAnswer.Pass
+        return when (outcome) {
+            null -> couldNot(spec, moment, "timed out after ${spec.timeoutMs} ms")
+            is HookWireAnswer.Invalid -> couldNot(spec, moment, outcome.why)
+            is HookWireAnswer.Parsed -> wire.valid(outcome.answer, moment)
+                ?: couldNot(spec, moment, "answered for another moment")
+        }
     }
 
     private suspend fun work(
@@ -88,8 +89,8 @@ internal class HookRuns(
         session: AgentSession,
         body: JsonObject,
         call: HookCall,
-    ): HookAnswer = when (val worker = spec.worker) {
-        is HookWorker.InProcess -> worker.run.run(call)
+    ): HookWireAnswer = when (val worker = spec.worker) {
+        is HookWorker.InProcess -> HookWireAnswer.Parsed(worker.run.run(call))
         is HookWorker.Http -> {
             val target = CapabilityWorker.Http(worker.url, worker.authEnv)
             ended(http.call(target, payload(moment, session, body), WorkerProgress { }), spec.mode)
@@ -102,9 +103,9 @@ internal class HookRuns(
         }
     }
 
-    private fun ended(end: WorkerEnd, mode: String): HookAnswer = when (end) {
+    private fun ended(end: WorkerEnd, mode: String): HookWireAnswer = when (end) {
         is WorkerEnd.Result -> wire.answer(end.text, mode)
-        is WorkerEnd.Refusal -> HookAnswer.Refuse(end.reason)
+        is WorkerEnd.Refusal -> HookWireAnswer.Parsed(HookAnswer.Refuse(end.reason))
         is WorkerEnd.Failed -> throw HookFailure(end.why)
     }
 

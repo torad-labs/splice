@@ -8,18 +8,26 @@
 // the upstream refused. The comparison runs here, in-process, and the credential goes nowhere else.
 package splice.upstream.failure
 
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.auth.Credentials
 import splice.core.util.ERR_SNIPPET
+import splice.core.util.JsonWire
 
 /** Whether an upstream's authentication failure names a credential other than the one sent. */
 public object ForeignCredential {
     /** Whether a masked key a reply names could be the credential [sent], for the foreign-key rule every API type
-     *  shares (Replies). The comparison runs in this process and the secret goes nowhere else: a credential splice
-     *  does not hold ([Credentials.ClientForwarded], or none) could be any key, so it answers true to every mask, which
-     *  says nothing either way and leaves the reply read as its status. */
+     *  shares (Replies), and exact masking of that sent credential at the reply boundary. The comparison runs in this
+     *  process and the secret goes nowhere else: a credential splice does not hold ([Credentials.ClientForwarded], or
+     *  none) could be any key, so it answers true to every mask, which says nothing either way and leaves the reply
+     *  read as its status. */
     public fun sentKey(sent: Credentials?): SentKey {
         val secret = secretOf(sent)
-        return SentKey { head, tail -> secret == null || (secret.startsWith(head) && secret.endsWith(tail)) }
+        return object : SentKey {
+            override fun couldBe(head: String, tail: String): Boolean =
+                secret == null || (secret.startsWith(head) && secret.endsWith(tail))
+
+            override fun mask(text: String): String = maskSecret(text, secret)
+        }
     }
 
     /** V4-444: the words the UPSTREAM itself said, for a surface that labels them as its own (the console's Requests
@@ -27,15 +35,24 @@ public object ForeignCredential {
      *  it (ProviderWordsFilter, which reads the provider's own message field), so nothing splice wrote reaches this
      *  surface and no reading of the body happens twice (failure-handling slice 3). */
     public fun upstreamsWords(said: String?, sent: Credentials?): String? =
-        said?.trim()?.takeIf { it.isNotBlank() }?.let { withoutSentSecret(it, sent).take(ERR_SNIPPET) }
+        said?.trim()?.takeIf { it.isNotBlank() }?.let { maskSecret(it, secretOf(sent)).take(ERR_SNIPPET) }
 
-    /** V4-444: [text] with the credential that was SENT replaced by a mask, for a surface that shows the
-     *  upstream's own words (the console's Requests list). A provider that echoes a request header back into its
-     *  error body would otherwise carry our key onto that surface. EXACT, never a pattern: only the one secret in
-     *  hand is removed, so the provider's sentence survives whole and no key-shaped text of its own is eaten. */
-    private fun withoutSentSecret(text: String, sent: Credentials?): String {
-        val secret = secretOf(sent)?.takeIf { it.isNotBlank() } ?: return text
-        return text.replace(secret, SHORT_STARS)
+    /** V4-444: [text] with the credential that was SENT replaced by a mask, in both plain and JSON-escaped form.
+     *  A provider that echoes a request header back into its error body would otherwise carry our key onto client
+     *  error quotes or diagnostic surfaces. EXACT, never a pattern: only the one secret in hand is removed, so the
+     *  provider's sentence survives whole and no unrelated text is eaten. Short values (< [MIN_SUBSTRING_SECRET_CHARS])
+     *  require non-alphanumeric boundaries so a one-letter stub cannot mangle ordinary words like `keep`. */
+    private fun maskSecret(text: String, secret: String?): String {
+        val value = secret?.takeIf { it.isNotBlank() } ?: return text
+        val plain = replaceSecret(text, value)
+        val escaped = JsonWire.string(JsonPrimitive(value)).removeSurrounding("\"")
+        return if (escaped == value) plain else replaceSecret(plain, escaped)
+    }
+
+    private fun replaceSecret(text: String, needle: String): String {
+        if (needle.length >= MIN_SUBSTRING_SECRET_CHARS) return text.replace(needle, SHORT_STARS)
+        val bounded = Regex("""(?<![A-Za-z0-9])${Regex.escape(needle)}(?![A-Za-z0-9])""")
+        return bounded.replace(text, SHORT_STARS)
     }
 
     /** The secret splice sent, for comparing a body against it. Null when there is none to compare: a forwarded
@@ -47,4 +64,7 @@ public object ForeignCredential {
     }
 
     private const val SHORT_STARS = "****"
+
+    // why: secrets of 6+ chars are masked anywhere; shorter values require token boundaries to avoid mangling words.
+    private const val MIN_SUBSTRING_SECRET_CHARS = 6
 }

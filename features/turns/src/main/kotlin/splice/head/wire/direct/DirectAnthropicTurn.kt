@@ -7,6 +7,7 @@ package splice.head.wire.direct
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
+import kotlinx.coroutines.CancellationException
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
@@ -26,6 +27,7 @@ import splice.http.JsonReply
 import splice.http.SseResponse
 import splice.upstream.sse.WireSink
 import java.io.IOException
+import java.io.Writer
 
 /** Terminal outcome of a turn driven directly into a [WireSink]. */
 public data class DirectTurnOutcome(
@@ -80,26 +82,36 @@ public class DirectAnthropicTurn(
         usagePayload: UsagePayloadBuilder,
         drive: DirectTurnDrive,
     ) {
-        val response = SseResponse { out ->
-            val write = FrameWrite { frame ->
-                out.write(frame)
-                out.flush()
-            }
-            val emitter = emitters.create(
-                write = write,
-                model = model,
-                usagePayload = usagePayload,
-                voice = voice.anyTurn,
-            )
-            try {
-                finish(emitter, drive(emitter))
-            } catch (_: IOException) {
-                emitter.abandon()
-            } catch (_: IllegalStateException) {
-                emitter.abandon()
-            }
-        }
+        val response = SseResponse { out -> writeStream(out, model, usagePayload, drive) }
         call.respond(response)
+    }
+
+    internal suspend fun writeStream(
+        out: Writer,
+        model: String,
+        usagePayload: UsagePayloadBuilder,
+        drive: DirectTurnDrive,
+    ) {
+        val write = FrameWrite { frame ->
+            out.write(frame)
+            out.flush()
+        }
+        val emitter = emitters.create(
+            write = write,
+            model = model,
+            usagePayload = usagePayload,
+            voice = voice.anyTurn,
+        )
+        try {
+            finish(emitter, drive(emitter))
+        } catch (cancelled: CancellationException) {
+            emitter.abandon()
+            throw cancelled
+        } catch (_: IOException) {
+            emitter.abandon()
+        } catch (_: IllegalStateException) {
+            emitter.abandon()
+        }
     }
 
     private suspend fun serveCollected(

@@ -44,6 +44,7 @@ internal data class PeerParts(
     val services: PeerServiceSource,
     val log: LogSink,
     private val catalog: HarnessCatalog? = null,
+    val seatd: SeatdPeerBridge? = null,
 ) {
     val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
     val helpers: PeerHelpers? get() = services.services().helpers
@@ -78,6 +79,7 @@ internal class PeersMount(parts: PeerParts, private val guard: ControlGuard) {
         route.post("/api/peers/codex") { guard.guarded(call) { codex.attach(call) } }
         route.delete("/api/peers/codex/{thread}") { guard.guarded(call) { manage.detachCodex(call) } }
         route.get("/api/peers") { guard.guarded(call) { manage.list(call) } }
+        route.post("/api/peers/prune") { guard.guarded(call) { manage.prune(call) } }
         route.delete("/api/peers/{name}") { guard.guarded(call) { manage.revoke(call) } }
         route.post("/api/peers/{name}/rotate") { guard.guarded(call) { manage.rotate(call) } }
         route.put("/api/peers/{name}/limit") { guard.guarded(call) { limit.set(call) } }

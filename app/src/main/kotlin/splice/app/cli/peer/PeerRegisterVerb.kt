@@ -14,7 +14,8 @@ internal class PeerRegisterVerb(
     private val env: EnvReader = EnvReader(System::getenv),
 ) {
     fun run(args: List<String>): Int? {
-        val parsed = PeerArgsParser(setOf("--cwd", "--send-to", "--owner"), emptySet()).parse(args)
+        val flags = setOf("--cwd", "--send-to", "--owner", "--display-name", "--seat")
+        val parsed = PeerArgsParser(flags, emptySet()).parse(args)
         val name = parsed?.words?.singleOrNull() ?: return null
         val body = PeerRegistrationBody.build(name, parsed.values, env) ?: return notRunning(parsed.values["--owner"])
         return call.managementKey()?.let { registered(call.call("POST", "/api/peers", it, body)) } ?: PeerExit.REFUSED

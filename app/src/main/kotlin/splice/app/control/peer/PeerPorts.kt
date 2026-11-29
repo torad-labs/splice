@@ -80,6 +80,9 @@ internal interface PeerMail {
 
     /** A webhook was set or cleared: the next pusher starts at the journal's end, not at an older cursor. */
     fun webhookChanged(name: String)
+
+    /** Most recent activity timestamp (ms) recorded under `<state dir>/peers/<name>/`, or null when unknown. */
+    fun lastActivityAt(name: String): Long? = null
 }
 
 /** What packages B and C plug into the routes: the helper supervisor and the journal. Either may be absent, and the

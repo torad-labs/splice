@@ -130,6 +130,7 @@ internal class McpHarnessDiscovery(
         val root = readJsonObject(file) ?: return emptyList()
         val servers = root[DISCOVERY_SERVERS_KEY] as? JsonObject ?: return emptyList()
         return servers.entries.mapNotNull { (name, value) ->
+            if (name == PEER_MCP_SERVER) return@mapNotNull null
             val obj = value as? JsonObject ?: return@mapNotNull null
             val canonical = normalizer.normalize(obj, agyShape) ?: return@mapNotNull null
             DiscoveredMcpServer(name, source, file, canonical)

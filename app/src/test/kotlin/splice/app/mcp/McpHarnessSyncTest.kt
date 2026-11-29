@@ -43,6 +43,7 @@ class McpHarnessSyncTest {
         assertFalse("agy:off-server" in found)
         assertFalse("agy:loopback-hosted" in found)
         assertFalse("agy:ipv6-hosted" in found)
+        assertFalse("agy:splice-peers" in found, "splice-peers must be skipped during JSON discovery")
         assertTrue("codex:hotswan" in found)
         assertTrue("codex:docs" in found)
         assertFalse("codex:disabled_one" in found)
@@ -347,6 +348,7 @@ class McpHarnessSyncTest {
                 """"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"off-server":{"serverUrl":"https://off.example/mcp","disabled":true},""" +
                 """"ipv6-hosted":{"serverUrl":"http://[::1]:3096/mcp/ast-grep"},""" +
+                """"splice-peers":{"command":"/usr/local/bin/splice","args":["peer","mcp"]},""" +
                 """"loopback-hosted":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep",""" +
                 """"headers":{"Authorization":"Bearer K","x-splice-head":"agy"}}}}""",
         )
@@ -405,6 +407,9 @@ class McpHarnessSyncTest {
         assertEquals("http://127.0.0.1:3096/mcp/ast-grep", astGrep.getValue("serverUrl").jsonPrimitive.content)
         val astAuth = astGrep.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content
         assertEquals("Bearer TEST-MCP-BEARER", astAuth)
+        val agyPeers = agyDoc.getValue("splice-peers").jsonObject
+        assertTrue(agyPeers.getValue("command").jsonPrimitive.content.endsWith("splice"))
+        assertEquals("""["peer","mcp"]""", agyPeers.getValue("args").toString())
 
         val codexText = Files.readString(home.resolve(".codex").resolve("config.toml"))
         assertTrue("""model = "o3"""" in codexText, codexText)

@@ -29,8 +29,8 @@ internal const val PEER_NAME_ENV: String = "SPLICE_PEER_NAME"
 
 /**
  * One control-plane call for `splice peer`: which key it presents, and how the answer becomes an exit code. The
- * management verbs present the management key; the `--as` verbs present the peer's own key, read from its file and
- * sent only as a bearer header, never in argv or output.
+ * management verbs present the management key; the peer verbs present the caller's bound peer key, refusing cross-peer
+ * `--as` impersonation from inside a bound session or by an unprivileged caller.
  */
 internal class PeerCall(
     private val env: EnvReader,
@@ -42,6 +42,8 @@ internal class PeerCall(
     private val json = Json { ignoreUnknownKeys = true }
     private val codexNames = CodexNames()
 
+    private data class BoundPeer(val name: String, val keyFile: Path, val fromEnvKeyFile: Boolean)
+
     /** The management key, or null with the reason printed. */
     fun managementKey(): String? = when (val read = AdminSupport.readMgmtKey(env)) {
         is MgmtKeyRead.Present -> read.key
@@ -49,44 +51,81 @@ internal class PeerCall(
         is MgmtKeyRead.Unreadable -> fail("the management key is unreadable: ${read.reason}")
     }
 
-    /** The peer key: explicit `--as <name>` first, else `SPLICE_PEER_KEY_FILE`, else `SPLICE_PEER_NAME`, else an
-     *  ancestor-owned peer registered in `<settings dir>/peers/`, else `CODEX_THREAD_ID`. Null once printed. */
+    /**
+     * Resolves the peer key while preventing cross-peer impersonation:
+     * 1. Inside a bound peer session (kernel ancestor, `SPLICE_PEER_KEY_FILE`, `SPLICE_PEER_NAME`, or
+     *    `CODEX_THREAD_ID`), `--as <other>` differing from the bound peer is refused.
+     * 2. Outside a bound session (e.g. operator shell), `--as <name>` requires a readable management key.
+     */
     fun peerKey(asOption: String?): String? {
         val explicit = asOption?.takeIf(String::isNotBlank)
-        val envKeyFile = if (explicit == null) {
-            env(PEER_KEY_FILE_ENV)?.takeIf(String::isNotBlank)?.let(Path::of)
-        } else {
-            null
-        }
-        val path = envKeyFile ?: keyFileOf(explicit)
-            ?: return fail(
+        val bound = boundPeer()
+        return when {
+            bound != null && explicit != null && !matchesBound(explicit, bound) -> fail(
+                "cannot act as '$explicit' from session bound to '${bound.name}'; " +
+                    "cross-peer impersonation is not allowed",
+            )
+            bound != null -> readKeyFile(bound.keyFile, bound.fromEnvKeyFile)
+            explicit == null -> fail(
                 "--as <name>, $PEER_KEY_FILE_ENV, $PEER_NAME_ENV, an owner-bound harness peer, or a Codex " +
                     "conversation names the peer to act as",
             )
-        return try {
-            Files.readString(path).trim().takeIf { it.isNotEmpty() } ?: fail("the peer key file $path is empty")
-        } catch (_: NoSuchFileException) {
-            fail(
-                if (envKeyFile == null) {
-                    "${path.parent?.fileName} is not a registered peer: there is no key file at $path " +
-                        "(splice peer list shows them)"
-                } else {
-                    "no registered peer has the key file $path: it was never registered, or it was revoked"
-                },
+            AdminSupport.readMgmtKey(env) !is MgmtKeyRead.Present -> fail(
+                "cannot act as '$explicit' without a bound peer identity or readable management key " +
+                    "(set $PEER_KEY_FILE_ENV or run as an authorized operator)",
             )
-        } catch (unreadable: IOException) {
-            fail("cannot read the peer key file $path: ${SafeFailureText.render(unreadable)}")
+            else -> readKeyFile(peerKeyPath(resolvePeerName(explicit)), fromEnvKeyFile = false)
         }
     }
 
-    /** `<settings dir>/peers/<name>/peer.key`, resolved from explicit `--as`, `SPLICE_PEER_NAME`, an ancestor-owned
-     *  peer, or `CODEX_THREAD_ID`; null when none identifies a peer. */
-    private fun keyFileOf(asOption: String?): Path? {
-        val name = asOption
-            ?: env(PEER_NAME_ENV)?.takeIf(String::isNotBlank)
-            ?: ancestorOwnedPeer()
-            ?: env(CODEX_THREAD_ENV)?.let(codexNames::thread)?.let(codexNames::peer)
-        return name?.let { settingsDir().resolve("peers").resolve(it).resolve("peer.key") }
+    private fun boundPeer(): BoundPeer? {
+        val ancestor = ancestorOwnedPeer()
+        if (ancestor != null) return BoundPeer(ancestor, peerKeyPath(ancestor), fromEnvKeyFile = false)
+        val envKeyFile = env(PEER_KEY_FILE_ENV)?.takeIf(String::isNotBlank)?.let(Path::of)
+        val envName = env(PEER_NAME_ENV)?.takeIf(String::isNotBlank)
+        if (envKeyFile != null) {
+            val filePeer = envKeyFile.parent?.fileName?.toString()?.takeIf(String::isNotBlank)
+            val boundName = envName ?: filePeer ?: envKeyFile.toString()
+            return BoundPeer(boundName, envKeyFile, fromEnvKeyFile = true)
+        }
+        val named = envName ?: env(CODEX_THREAD_ENV)?.let(codexNames::thread)?.let(codexNames::peer)
+        return named?.let { BoundPeer(it, peerKeyPath(it), fromEnvKeyFile = false) }
+    }
+
+    private fun matchesBound(explicit: String, bound: BoundPeer): Boolean {
+        if (explicit == bound.name) return true
+        val store = PeerStore(settingsDir())
+        val label = store.labels[bound.name]
+        val config = store.get(bound.name)
+        return explicit == label?.seat || explicit == label?.displayName || explicit == config?.sessionId
+    }
+
+    private fun resolvePeerName(query: String): String {
+        val store = PeerStore(settingsDir())
+        if (store.get(query) != null) return query
+        val labels = store.labels
+        return store.list().singleOrNull { it.sessionId == query }?.name
+            ?: store.list().singleOrNull { labels[it.name]?.seat == query }?.name
+            ?: store.list().singleOrNull { labels[it.name]?.displayName == query }?.name
+            ?: query
+    }
+
+    private fun peerKeyPath(name: String): Path =
+        settingsDir().resolve("peers").resolve(name).resolve("peer.key")
+
+    private fun readKeyFile(path: Path, fromEnvKeyFile: Boolean): String? = try {
+        Files.readString(path).trim().takeIf { it.isNotEmpty() } ?: fail("the peer key file $path is empty")
+    } catch (_: NoSuchFileException) {
+        fail(
+            if (!fromEnvKeyFile) {
+                "${path.parent?.fileName} is not a registered peer: there is no key file at $path " +
+                    "(splice peer list shows them)"
+            } else {
+                "no registered peer has the key file $path: it was never registered, or it was revoked"
+            },
+        )
+    } catch (unreadable: IOException) {
+        fail("cannot read the peer key file $path: ${SafeFailureText.render(unreadable)}")
     }
 
     /** The single peer owned by the nearest matching ancestor process in `<settings dir>/peers/`, or null. */

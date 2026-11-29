@@ -1,19 +1,50 @@
 package splice.app.peer.owner
 
+import splice.app.control.peer.SeatdPeerBridge
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 
-/** A native owner's death retires its registration, so a detached helper is never resurrected for a dead harness. */
-internal class PeerOwnerRetirement(private val store: PeerStore, private val log: LogSink) {
-    private val processes = PeerOwnerProcesses()
+/** A dead/zombie/orphaned owner or gone seatd seat retires its registration so stale slots never linger. */
+internal class PeerOwnerRetirement(
+    private val store: PeerStore,
+    private val log: LogSink,
+    private val seatd: SeatdPeerBridge? = null,
+    private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
+) {
+    suspend fun retired(name: String, liveSeats: Set<String>? = null): Boolean =
+        retireDeadOwner(name) || retireGoneSeat(name, liveSeats)
 
-    suspend fun retired(name: String): Boolean {
+    private suspend fun retireDeadOwner(name: String): Boolean {
         val owner = store.nativeOwners[name] ?: return false
         if (processes.live(owner)) return false
-        val retired = store.revoke(name, expectedOwner = owner)
-        if (retired) log("[peers] ${LogSafe.str(name)}: its native owner ended, so the peer is revoked\n")
-        return retired
+        val revoked = store.revoke(name, expectedOwner = owner)
+        if (revoked) {
+            log("[peers] ${LogSafe.str(name)}: its native owner ended or became orphaned, so it is revoked\n")
+        }
+        return revoked
     }
+
+    private suspend fun retireGoneSeat(name: String, liveSeats: Set<String>?): Boolean {
+        val seat = store.labels[name]?.seat ?: return false
+        val seats = liveSeats ?: fetchLiveSeats()
+        if (seats == null || seat in seats) return false
+        val revoked = store.revoke(name)
+        if (revoked) {
+            log("[peers] ${LogSafe.str(name)}: seatd seat '${LogSafe.str(seat)}' is no longer live; peer revoked\n")
+        }
+        return revoked
+    }
+
+    /** Sweeps every registered peer once using a single `seatd list` probe and returns the retired peer names. */
+    suspend fun sweep(): List<String> {
+        val liveSeats = fetchLiveSeats()
+        return store.list().mapNotNull { peer ->
+            peer.name.takeIf { retired(it, liveSeats) }
+        }
+    }
+
+    private suspend fun fetchLiveSeats(): Set<String>? =
+        seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
 }

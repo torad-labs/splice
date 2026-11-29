@@ -60,6 +60,8 @@ internal object PeerRegistrationBody {
             }
         }
         values["--cwd"]?.let { put("cwd", Path.of(it).toAbsolutePath().normalize().toString()) }
+        values["--display-name"]?.takeIf(String::isNotBlank)?.let { put("displayName", it) }
+        values["--seat"]?.takeIf(String::isNotBlank)?.let { put("seat", it) }
         values["--send-to"]?.let { list ->
             val names = list.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             putJsonArray("sendTo") { names.forEach { add(JsonPrimitive(it)) } }

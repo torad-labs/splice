@@ -89,7 +89,7 @@ class AgyMcpRegressionTest {
         assertTrue(report.allOk)
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject.getValue("mcpServers").jsonObject
-        assertEquals(setOf("eli-brain"), servers.keys)
+        assertEquals(setOf("eli-brain", "splice-peers"), servers.keys)
     }
 
     @Test
@@ -135,7 +135,7 @@ class AgyMcpRegressionTest {
             assertTrue(autoSync.checkForChanges())
             val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject
                 .getValue("mcpServers").jsonObject
-            assertEquals(setOf("eli-brain"), servers.keys)
+            assertEquals(setOf("eli-brain", "splice-peers"), servers.keys)
 
             // Subsequent tick is a silent no-op once settled.
             assertFalse(autoSync.checkForChanges())

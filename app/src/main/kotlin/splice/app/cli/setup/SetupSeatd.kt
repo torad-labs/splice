@@ -13,19 +13,21 @@ internal class SetupSeatd(
     private val env: EnvReader,
     private val installer: SeatdCompanion,
 ) {
+    private val recovery = prompts.recovery()
+
     fun installed(): Boolean = installer.installed() != null
 
-    fun offer(): SeatdChoice? {
+    fun offer(defaultYes: Boolean = false): SeatdChoice? {
         if (!prompts.hasConsole() || installed()) return null
         prompts.frame.step(SeatdAdvice.about)
         prompts.frame.step(SeatdAdvice.WITHOUT)
-        val yes = prompts.frame.confirm(SeatdAdvice.SEATD_INSTALL_QUESTION, false)
+        val yes = prompts.frame.confirm(SeatdAdvice.SEATD_INSTALL_QUESTION, defaultYes)
         return if (yes) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
     }
 
     fun summary(choice: SeatdChoice?): List<String> = when (choice) {
-        SeatdChoice.OPTED_IN -> listOf("Install the optional seatd-pipe companion")
-        SeatdChoice.DECLINED -> listOf("Leave the optional seatd-pipe companion uninstalled")
+        SeatdChoice.OPTED_IN -> listOf("Install the optional seatd companion")
+        SeatdChoice.DECLINED -> listOf("Leave the optional seatd companion uninstalled")
         null -> emptyList()
     }
 
@@ -52,8 +54,27 @@ internal class SetupSeatd(
         val frame = prompts.frame
         SeatdConsent(env).save(choice)?.let(frame::step)
         if (choice != SeatdChoice.OPTED_IN) return true
-        val result = installer.install(SeatdAdvice.SETUP)
-        SeatdAdvice.lines(result).forEach(frame::step)
-        return result !is SeatdInstaller.Result.Failed
+        return installWithRecovery()
+    }
+
+    private fun installWithRecovery(): Boolean {
+        val frame = prompts.frame
+        while (true) {
+            val result = installer.install(SeatdAdvice.SETUP)
+            SeatdAdvice.lines(result).forEach(frame::step)
+            if (result !is SeatdInstaller.Result.Failed) return true
+            val picked = recovery.choose(
+                "seatd install failed. How would you like to continue?",
+                SEATD_SETUP_RECOVERY,
+                defaultIndex = 0,
+            )
+            if (picked != 0) return false
+        }
     }
 }
+
+private val SEATD_SETUP_RECOVERY = listOf(
+    RecoveryOption("Retry download"),
+    RecoveryOption("Continue without seatd (terminal-only)"),
+    RecoveryOption("Cancel"),
+)

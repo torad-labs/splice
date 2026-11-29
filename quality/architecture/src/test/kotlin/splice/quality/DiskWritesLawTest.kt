@@ -351,6 +351,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Which program each Desktop session runs on, in the desktop-harnesses.json disk page row.
     "app/src/main/kotlin/splice/app/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 3),
+    // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
+    "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopHooks.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/peer/PeerHookExports.kt" to mapOf("Files.newBufferedWriter(" to 1),

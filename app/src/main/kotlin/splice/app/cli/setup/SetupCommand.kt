@@ -5,8 +5,11 @@
 package splice.app.cli.setup
 
 import splice.app.InstallWiring
+import splice.app.capability.DesktopFacts
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.LoginCommand
+import splice.app.cli.desktop.APP_COSTS
+import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonUpProbe
 import splice.core.terminal.TerminalOutput
@@ -22,7 +25,7 @@ import java.nio.file.Path
 /** The `setup` verb, and `setup --update` (SetupUpdate). Production constructs with defaults. */
 internal class SetupCommand(
     loginHead: HeadSignIn = HeadSignIn { key -> LoginCommand().login(key) },
-    /** V4-176: the six terminal seams as one collaborator — see SetupPrompts for why they were
+    /** V4-176: the terminal seams as one collaborator — see SetupPrompts for why they were
      *  always one. A test replaces the bundle; production takes its defaults. */
     private val prompts: SetupPrompts = SetupPrompts(),
     private val detect: SetupProbe = SetupProbe {
@@ -39,6 +42,7 @@ internal class SetupCommand(
     private val localModel: SetupLocalModel = SetupLocalModel(prompts, env, effects.restart),
 ) {
     private val frame = prompts.frame
+    private val stepOut = TerminalOutput { frame.step(it) }
     private val menu = SetupMenu(frame, profiles)
     private val mcpShare = SetupMcpShare(prompts, InstallWiring.units(env), env)
     private val codexHooks = SetupCodexHooks(prompts)
@@ -46,6 +50,15 @@ internal class SetupCommand(
     private val modes = SetupModes(prompts, env)
     private val autoUpdate = SetupAutoUpdate(prompts, env)
     private val seatd = SetupSeatd(prompts, env, effects.seatd)
+    private val managedPolicy = SetupManagedPolicy(env, stepOut, prompts.recovery(), effects.desktop.managed)
+    private val agyCheck = SetupAgyCheck(
+        env,
+        stepOut,
+        prompts.recovery(),
+        effects.seatd,
+        effects.desktop.managed,
+        effects.restart,
+    )
 
     /** The post-install OAuth tail, in splice.app.cli.setup since V4-156 (concentration). */
     private val signIn = SetupSignIn(loginHead, env)
@@ -65,11 +78,9 @@ internal class SetupCommand(
         val facts = detect()
         menu.printDetected(facts)
         val path = TopologyLoader.configPath(env)
-        val bin = InstallLayout().localBin(env)
         val launchers = effects.launchers()
         val picker = effects.heads(profiles, prompts, env)
-        // The list of plans is the first question, so leaving it with Escape or Ctrl-C ends setup. While a "Starting
-        // point" menu came first, leaving the list meant "none of these" and the wizard went on to its next question.
+        // The list of plans is the first question, so leaving it with Escape or Ctrl-C ends setup.
         val heads = picker.offer(facts, path) ?: return WizardAnswer.Cancelled("cancelled")
         val choices = headChoices.ask(heads)
         val launcherChoice = launchers.offer(prompts, facts.capabilities?.desktop)
@@ -91,24 +102,46 @@ internal class SetupCommand(
     ): WizardAnswer {
         val bin = InstallLayout().localBin(env)
         val launchers = effects.launchers()
+        val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop)
         val local = localModel.offer(path)
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)
+        val agyBinary = facts.capabilities?.harness?.agy
+        val wantsSeatd = enableDesktop || launcherChoice.desktopApp || agyBinary != null
         val extras = SetupExtras(
             local,
             share,
             modes.offer(path).orEmpty(),
             autoUpdate.offer(path),
             hooksChoice,
-            seatd.offer(),
+            seatd.offer(defaultYes = wantsSeatd),
+            enableDesktop,
         )
+        val desktopLine = listOf("Enable Claude Desktop gateway (splice desktop on)").filter { enableDesktop }
         val summary = menu.summaryLines(path, bin, selection.heads, launchers.summaryLines(launcherChoice)) +
-            selection.choices.values.map { it.summary } + localModel.summary(local) + mcpShare.summary(share) +
-            codexHooks.summary(hooksChoice) + modes.summary(extras.modes) + autoUpdate.summary(extras.autoUpdate)
+            selection.choices.values.map { it.summary } + desktopLine + localModel.summary(local) +
+            mcpShare.summary(share) + codexHooks.summary(hooksChoice) + modes.summary(extras.modes) +
+            autoUpdate.summary(extras.autoUpdate)
         frame.note("Summary", summary + seatd.summary(extras.seatd))
         if (!frame.confirm("Install now?", true)) return WizardAnswer.Cancelled("not installing")
         effects.choose(selection.choices)
-        return WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras)
+        return WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras, agyBinary)
+    }
+
+    private fun offerDesktopGateway(desktop: DesktopFacts?): Boolean {
+        val eligible = prompts.hasConsole() &&
+            desktop?.program != null &&
+            (desktop.mode == DesktopMode.OFF || desktop.mode == DesktopMode.STANDARD)
+        val wantsDesktop = eligible && frame.confirm(
+            "Put all of Claude Desktop (Chat, Cowork, Code) on splice now (`splice desktop on`)?",
+            false,
+        )
+        return if (!wantsDesktop) {
+            false
+        } else {
+            frame.step(APP_COSTS)
+            frame.confirm("Confirm putting Claude Desktop on splice?", true)
+        }
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {
@@ -123,24 +156,33 @@ internal class SetupCommand(
         codexHooks.apply(plan.extras.codexHooks)
         modes.save(plan.path, plan.extras.modes)
         autoUpdate.save(plan.path, plan.extras.autoUpdate)
-        // A running daemon read splice.toml before the modes were turned on; restart it so the doctor below and the
-        // next session see them. auto_update needs none: the updater reads it live.
         if (plan.extras.modes.isNotEmpty()) effects.restart()
+        applyDesktopAndAgy(plan)
         val ok = signIn.signInPendingHeads(topology)
         headChoices.checkLive(landed, topology, env)
-        // The checkup runs with no plan connected too: `claude` on splice's door is a whole setup, and until Nov 23,
-        // 2026 that setup skipped the doctor and closed on "Not set up yet." over a working install.
         effects.checkup(env)
         signIn.printNextSteps(topology, if (plan.launcherChoice.cliShortcut) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
-        // The ONE completion line on the last screen — printNextSteps deliberately has none. "You're
-        // set." rather than "Toolkit ready!": splice is not called a toolkit anywhere else.
         frame.outro("You're set.")
         return ok
     }
 
-    /** The install step under its spinner: true when every wrapper is linked. The installer's own lines wait for the
-     *  spinner to stop: said while it spun, the first one ran into the spinner's line ("Installingsplice: wrote
-     *  starter topology to ..."). */
+    private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan) {
+        if (plan.extras.enableDesktop) {
+            val enabled = Cancellables.runCatchingBestEffort { effects.desktop.on() }.getOrDefault(false)
+            if (enabled) {
+                managedPolicy.offer()
+            } else {
+                frame.step("Could not enable Claude Desktop gateway now; run `splice desktop on` after setup.")
+            }
+        } else if (plan.launcherChoice.desktopApp && prompts.hasConsole()) {
+            managedPolicy.offer()
+        }
+        if (plan.agyBinary != null) {
+            agyCheck.check(plan.agyBinary)
+        }
+    }
+
+    /** The install step under its spinner: true when every wrapper is linked. */
     private fun linked(): Boolean {
         val said = mutableListOf<String>()
         prompts.spinner.start("Installing")
@@ -148,14 +190,12 @@ internal class SetupCommand(
         val installed = result.fold(onSuccess = { it is InstallResult.Linked }, onFailure = { false })
         if (installed) prompts.spinner.stop("Installed wrappers") else prompts.spinner.fail("Install failed")
         said.forEach { frame.step(it.removePrefix("splice: ")) }
-        // A refusal prints its sentence on one line, as the install verb does, after the spinner has stopped.
         result.getOrNull()?.let { if (it is InstallResult.Refused) System.err.println("splice: ${it.sentence}") }
         result.exceptionOrNull()?.let { throw it }
         return installed
     }
 
-    /** The starter file, then every command the topology names. `install --all` links `splice` itself with them, so
-     *  no second link is made here: the one that was said "installed 'splice'" twice. */
+    /** The starter file, then every command the topology names. */
     private fun runInstall(output: TerminalOutput): InstallResult {
         InstallWiring.init(env, output)
         return InstallCommand(output, TerminalOutput(System.err::println)).install("--all", env)

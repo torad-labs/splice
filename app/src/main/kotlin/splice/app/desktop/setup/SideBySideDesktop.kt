@@ -32,14 +32,16 @@ internal class SideBySideDesktop(
     private val err: TerminalOutput,
     private val daemon: DaemonUp = DaemonUp(LifecycleWiring::ensureDaemon),
     private val osName: String = System.getProperty("os.name").orEmpty(),
-    private val starter: DesktopProcessStarter = ProcessBuilderDesktopStarter,
+    private val starter: DesktopProcessStarter = DesktopProcessStarter(DefaultSideBySideUi::startProcess),
+    private val ui: SideBySideUi = DefaultSideBySideUi.create(env, out),
 ) {
     private val paths = StatePaths(envReader = env)
+    private val mac: Boolean get() = osName.startsWith("Mac", ignoreCase = true)
 
     /** The isolated config root (`~/.config/claude-splice` on Linux, `~/Library/Application Support/claude-splice` on
      *  macOS) that `DesktopAppConfig.beside()` discovers automatically. */
     fun profileDir(): Path {
-        val base = if (isMac()) {
+        val base = if (mac) {
             UserHome.dir(env).resolve("Library/Application Support")
         } else {
             env(SIDE_BY_SIDE_XDG_CONFIG_HOME)?.takeIf { it.isNotBlank() }?.let(Path::of)
@@ -75,25 +77,48 @@ internal class SideBySideDesktop(
         return profile
     }
 
-    /** Ensures the daemon is running, prepares the isolated profile, and launches Claude Desktop side-by-side. */
+    /** Checks seatd, ensures daemon + Desktop binary (with recovery menus), prepares profile, checks managed policy,
+     *  and launches Claude Desktop side-by-side. */
     fun launch(extraArgs: List<String>): Int {
+        if (!ui.ensureSeatdBeforeLaunch(env, out)) return 0
         val port = AdminSupport.controlPort(env)
-        if (!daemon.ensure(port)) {
-            err.line("splice: the daemon is not running and could not be started on port $port")
-            return 1
+        val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
+        if (daemonOutcome != null) return daemonOutcome
+        return when (val resolved = resolveDesktopBinary()) {
+            is BinaryResolution.Stop -> resolved.exitCode
+            is BinaryResolution.Found -> startDesktop(resolved.path, port, extraArgs)
         }
-        val executable = findClaudeDesktop()
-        if (executable == null) {
-            err.line("splice: Claude Desktop was not found on this machine")
-            return 1
-        }
+    }
+
+    private fun startDesktop(executable: Path, port: Int, extraArgs: List<String>): Int {
         val door = "http://127.0.0.1:$port$DOOR_PATH"
         val profile = prepareProfile(door)
         publishBestEffort(port)
-        val command = buildCommand(executable, profile, extraArgs)
-        val extraEnv = buildEnv(profile)
+        ui.offerManagedPolicy(DesktopPrograms(paths.stateDir, env).launch)
+        val command = if (mac) {
+            listOf(executable.toString(), "--user-data-dir=${profile.resolve("Claude-3p")}") + extraArgs
+        } else {
+            listOf(executable.toString(), "--class=$SIDE_BY_SIDE_WM_CLASS") + extraArgs
+        }
+        val extraEnv = buildMap {
+            if (!mac) {
+                put(SIDE_BY_SIDE_XDG_CONFIG_HOME, profile.toString())
+                put("CHROME_DESKTOP", SIDE_BY_SIDE_DESKTOP_FILE)
+            }
+            put(CLAUDE_SPLICE_DESKTOP_ENV, "1")
+        }
         out.line("splice: launching Claude (Splice) on $door (profile $profile)")
         return starter.start(command, extraEnv)
+    }
+
+    private fun resolveDesktopBinary(): BinaryResolution {
+        while (true) {
+            val found = findClaudeDesktop()
+            if (found != null) return BinaryResolution.Found(found)
+            err.line("splice: Claude Desktop was not found on this machine")
+            val stop = ui.recoverMissingBinary(out)
+            if (stop != null) return BinaryResolution.Stop(stop)
+        }
     }
 
     private fun publishBestEffort(port: Int) {
@@ -103,50 +128,30 @@ internal class SideBySideDesktop(
         }
     }
 
-    private fun buildCommand(executable: Path, profile: Path, extraArgs: List<String>): List<String> = when {
-        isMac() -> listOf(executable.toString(), "--user-data-dir=${profile.resolve("Claude-3p")}") + extraArgs
-        else -> listOf(executable.toString(), "--class=$SIDE_BY_SIDE_WM_CLASS") + extraArgs
-    }
-
-    private fun buildEnv(profile: Path): Map<String, String> = buildMap {
-        if (!isMac()) {
-            put(SIDE_BY_SIDE_XDG_CONFIG_HOME, profile.toString())
-            put("CHROME_DESKTOP", SIDE_BY_SIDE_DESKTOP_FILE)
-        }
-        put(CLAUDE_SPLICE_DESKTOP_ENV, "1")
-    }
-
     internal fun findClaudeDesktop(): Path? {
-        val candidates = if (isMac()) macCandidates() else linuxCandidates()
+        val candidates = if (mac) {
+            listOf(
+                Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
+                UserHome.dir(env).resolve("Applications/Claude.app/Contents/MacOS/Claude"),
+            )
+        } else {
+            val fromPath = env("PATH").orEmpty()
+                .split(':')
+                .filter { it.isNotBlank() }
+                .map { Path.of(it, "claude-desktop") }
+            fromPath + listOf(
+                Path.of("/usr/bin/claude-desktop"),
+                Path.of("/usr/local/bin/claude-desktop"),
+                Path.of("/opt/Claude/claude-desktop"),
+            )
+        }
         return candidates.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
     }
 
-    private fun macCandidates(): List<Path> = listOf(
-        Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
-        UserHome.dir(env).resolve("Applications/Claude.app/Contents/MacOS/Claude"),
-    )
+    private sealed class BinaryResolution {
+        data class Found(val path: Path) : BinaryResolution()
 
-    private fun linuxCandidates(): List<Path> {
-        val fromPath = env("PATH").orEmpty()
-            .split(':')
-            .filter { it.isNotBlank() }
-            .map { Path.of(it, "claude-desktop") }
-        return fromPath + listOf(
-            Path.of("/usr/bin/claude-desktop"),
-            Path.of("/usr/local/bin/claude-desktop"),
-            Path.of("/opt/Claude/claude-desktop"),
-        )
-    }
-
-    private fun isMac(): Boolean = osName.startsWith("Mac", ignoreCase = true)
-}
-
-private object ProcessBuilderDesktopStarter : DesktopProcessStarter {
-    override fun start(command: List<String>, env: Map<String, String>): Int {
-        val builder = ProcessBuilder(command).inheritIO()
-        builder.environment().putAll(env)
-        builder.start()
-        return 0
+        data class Stop(val exitCode: Int) : BinaryResolution()
     }
 }
 

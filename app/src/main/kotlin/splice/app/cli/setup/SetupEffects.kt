@@ -6,7 +6,9 @@ import splice.app.AddWiring
 import splice.app.LifecycleWiring
 import splice.app.cli.claude.ClaudeRetire
 import splice.app.cli.desktop.DaemonUp
+import splice.app.cli.desktop.DesktopCommand
 import splice.app.cli.desktop.DoorClient
+import splice.client.ManagedSettings
 import splice.configuration.add.AddDoctor
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonRestart
@@ -22,6 +24,12 @@ internal fun interface DesktopOn {
     suspend operator fun invoke(): Boolean
 }
 
+/** Desktop-gateway and managed-settings seams bundled for [SetupEffects]. */
+internal data class DesktopEffects(
+    val on: DesktopOn,
+    val managed: ManagedSettings = ManagedSettings(),
+)
+
 /** The steps of `setup` that change the machine, beside install: the profile add (and retiring the command it links),
  *  the daemon restart and the launchers. Not prompts, which is the line SetupPrompts draws. Each reads through [env],
  *  not a fresh `EnvReader(System::getenv)`, so a test's hermetic environment is the one every step sees (V4-177). */
@@ -33,6 +41,9 @@ internal class SetupEffects(
     val restart: DaemonRestart = DaemonRestart { LifecycleWiring.restart() },
     private val launchers: SetupLaunchers = SetupLaunchers(env),
     val seatd: SeatdCompanion = SeatdInstaller(env),
+    val desktop: DesktopEffects = DesktopEffects(
+        on = DesktopOn { DesktopCommand(env).run(listOf("on", "--yes")) == 0 },
+    ),
 ) {
     fun heads(profiles: AddProfiles, prompts: SetupPrompts, env: EnvReader): SetupHeads =
         SetupHeads(profiles, prompts.pickHeads, add, restart, prompts.hasConsole, env, prompts.frame)

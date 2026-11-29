@@ -35,7 +35,7 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
 
     private fun seatd(): Gap? = Gap(
         GapKind.SEATD,
-        "seatd-pipe is not installed. ${SeatdAdvice.about} ${SeatdAdvice.how}",
+        "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.how}",
     ).takeIf { facts.seatd == null }
 
     private fun desktop(): Gap? = Gap(

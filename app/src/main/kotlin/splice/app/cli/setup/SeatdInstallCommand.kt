@@ -24,7 +24,7 @@ internal class SeatdInstallCommand(
         }
         val installed = seatd.apply(choice)
         if (choice != SeatdChoice.OPTED_IN) {
-            prompts.frame.step("To add seatd-pipe later, run: ${SeatdAdvice.SETUP}")
+            prompts.frame.step("To add seatd later, run: ${SeatdAdvice.SETUP}")
         }
         return if (installed) 0 else 1
     }

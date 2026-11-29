@@ -341,6 +341,9 @@ server.telemetry.identity_attributes
 server.telemetry.identity_attributes.email	
 server.telemetry.identity_attributes.person	
 server.telemetry.identity_attributes.team	
+server.telemetry.lane_attributes	
+server.telemetry.lane_attributes.*.attribute	
+server.telemetry.lane_attributes.*.values	
 server.tls_cert	
 server.tls_key	
 server.trusted_proxies	

@@ -18,30 +18,23 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import splice.app.models.MemberModelPublication
-import splice.app.models.MemberModelWatch
-import splice.app.models.UpstreamMemberSnapshot
 import splice.app.models.UpstreamModelProbe
 import splice.app.models.UpstreamModelSnapshot
 import splice.app.probe.MS_PER_SECOND
 import splice.app.provider.local.JdkHealthHttp
+import splice.app.server.PoolModelObservations.MemberWatch
+import splice.app.server.PoolModelObservations.Watched
 import splice.core.pool.UpstreamDiff
 import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamPool
-import splice.core.pool.UpstreamReadyEpoch
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.models.list.ListedModel
-import splice.models.list.ModelList
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
@@ -82,14 +75,14 @@ internal class UpstreamPools(
     private val http: CheckHttp = CheckHttp { trust, timeout -> JdkHealthHttp(trust, timeout) },
     private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
     private val ticker: Ticker = ProcessTicker(),
-    private val modelTicker: Ticker = ProcessTicker(),
-    private val modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
+    modelTicker: Ticker = ProcessTicker(),
+    modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()
-    private val modelRevision = MutableStateFlow(0L)
+    private val observations = PoolModelObservations(scope, modelDispatcher, modelTicker)
 
     /** A coalescing notice to reread [modelSnapshot]; the flow owns no model facts. */
-    val modelChanges = modelRevision.asStateFlow()
+    val modelChanges = observations.changes
 
     // The native endpoint and its pool are registered by the same canonical provider build.
     val nativeChat = NativeChatProviders()
@@ -107,10 +100,6 @@ internal class UpstreamPools(
     @Volatile
     private var singles = emptySet<String>()
 
-    // Providers whose servers come from `[server.upstreams.<provider>]` at runtime; always given a pool even when empty.
-    @Volatile
-    private var dynamicProviders = emptySet<String>()
-
     // Guards the pool registry and directory reconciliation. Each pool guards its own member publications.
     private val watchLock = Any()
     private val watchedByProvider = HashMap<String, Watched>()
@@ -121,7 +110,7 @@ internal class UpstreamPools(
     fun configure(probe: ServerProbe, configDir: Path?, dynamic: Set<String> = emptySet()) {
         checks = PoolCheck.Plan(http, log, probe, configDir)
         singles = probe.singleUrl.toSet()
-        dynamicProviders = dynamic.toSet()
+        observations.configureDirectoryProviders(dynamic)
     }
 
     /** Each server of every pool made from now takes at most [most] turns at once, server mode's
@@ -139,7 +128,7 @@ internal class UpstreamPools(
      *  headers of the last call from then. */
     fun of(key: String, provider: ProviderConfig, ready: PoolReadiness, headers: ServerHeaders): UpstreamPool? {
         carried[key] = headers
-        val dynamic = key in dynamicProviders
+        val dynamic = observations.isDirectoryBacked(key)
         val single = !dynamic && key in singles && provider.baseUrl.isNotBlank()
         val one = UpstreamConfig(key, provider.baseUrl)
         val servers = provider.upstreams.ifEmpty { listOfNotNull(one.takeIf { single }) }
@@ -169,7 +158,7 @@ internal class UpstreamPools(
                     singleUrl = single && provider.upstreams.isEmpty(),
                 )
             }
-            registerWatch(key, Watched(pool, check, models))
+            registerWatch(key, observations.Watched(pool, check, models))
             pool
         }
     }
@@ -186,7 +175,7 @@ internal class UpstreamPools(
         val diff = watched.pool.updateServers(servers)
         if (diff.changed) {
             reconcile(watched)
-            if (key in dynamicProviders) modelRevision.update { it + 1 }
+            watched.membershipChanged()
         }
         diff
     }
@@ -197,9 +186,7 @@ internal class UpstreamPools(
             val pending = pendingUpstreams.remove(key)?.let(watched.pool::updateServers)
             reconcile(watched)
             val hasMembership = pending?.changed == true || watched.pool.upstreams.isNotEmpty()
-            if (key in dynamicProviders && hasMembership) {
-                modelRevision.update { it + 1 }
-            }
+            if (hasMembership) watched.membershipChanged()
         }
     }
 
@@ -207,16 +194,7 @@ internal class UpstreamPools(
         val active = watched.pool.probeStates.map { it.identity }
         (watched.members.keys - active.toSet()).forEach { watched.members.remove(it)?.cancel() }
         active.filterNot(watched.members::containsKey).forEach { identity ->
-            val models = watched.models?.let { probe ->
-                MemberModelWatch(
-                    scope,
-                    modelDispatcher,
-                    identity,
-                    probe,
-                    modelTicker,
-                    ModelPublication(watched, identity),
-                )
-            }
+            val models = watched.watchModels(identity)
             val health = watch(watched, identity, waitFirst = false)
             watched.members[identity] = MemberWatch(health, models)
             models?.start()
@@ -226,15 +204,7 @@ internal class UpstreamPools(
 
     /** Current ordered pool model union and member health/model evidence, without upstream I/O. */
     fun modelSnapshot(key: String): UpstreamModelSnapshot? = synchronized(watchLock) {
-        watchedByProvider[key]?.let(::snapshotOf)
-    }
-
-    private fun snapshotOf(watched: Watched): UpstreamModelSnapshot = synchronized(watched.pool) {
-        val members = watched.pool.probeStates.map { state ->
-            val models = watched.members[state.identity]?.models?.current(state.readyEpoch)
-            UpstreamMemberSnapshot(state, models)
-        }
-        UpstreamModelSnapshot(members)
+        watchedByProvider[key]?.snapshot()
     }
 
     /** The pool of the provider [key], when one was built. */
@@ -285,45 +255,5 @@ internal class UpstreamPools(
             onFailure = { ReadinessReading(false, "the check failed: ${SafeFailureText.render(it)}") },
         )
         watched.pool.checked(upstream, reading.ready, reading.said)
-    }
-
-    private inner class ModelPublication(
-        private val watched: Watched,
-        private val identity: UpstreamIdentity,
-    ) : MemberModelPublication {
-        private val dynamic get() = watched.pool.provider in dynamicProviders
-
-        override fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>) {
-            val changed = synchronized(watched.pool) {
-                val member = watched.members[identity] ?: return
-                // A health check or a refused lease can end an epoch while a sample is in flight.
-                if (!identity.isReady(epoch)) return
-                val before = if (dynamic) usableRows() else null
-                checkNotNull(member.models).record(epoch, models)
-                before != null && before != usableRows()
-            }
-            if (changed) modelRevision.update { it + 1 }
-        }
-
-        override fun epochInvalidated() {
-            // Retirement is already signaled by the directory change; only a retained member can lose readiness.
-            if (dynamic && watched.pool.probeStates.any { it.identity === identity }) modelRevision.update { it + 1 }
-        }
-
-        // Compare the actual ordered union: an earlier row can shadow another member's row of the same ID.
-        private fun usableRows() = ModelList.discoveryModels(snapshotOf(watched).models)
-    }
-
-    /** One pool, and how its servers are checked. */
-    private data class Watched(val pool: UpstreamPool, val check: PoolCheck, val models: UpstreamModelProbe?) {
-        // Read and written under the pool monitor, the same lock that guards checked-ready epochs.
-        val members = HashMap<UpstreamIdentity, MemberWatch>()
-    }
-
-    private class MemberWatch(var health: Job, val models: MemberModelWatch?) {
-        fun cancel() {
-            health.cancel()
-            models?.cancel()
-        }
     }
 }

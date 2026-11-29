@@ -8,7 +8,7 @@ import splice.server.PoolMemberObservation
 import splice.server.PoolModelRow
 import splice.server.PoolObservation
 
-/** The model list is unknown (null) until read during this member's current checked-healthy period. */
+/** The last successful list in this member's checked-healthy period; null until that period has a successful read. */
 internal data class UpstreamMemberSnapshot(val probe: UpstreamProbeState, val models: List<ListedModel>?)
 
 /** One reconciled view of all current members, in pool order, and the model rows they currently attest to. */

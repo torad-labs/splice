@@ -271,7 +271,7 @@ class UpstreamPoolsTest {
     }
 
     @Test
-    fun `model refresh distinguishes unknown and empty and does not change member health`() = runTest {
+    fun `model refresh retains known rows only for this checked ready period`() = runTest {
         val pools = pools()
         val member = box.upstreams.first()
         val provider = box.copy(upstreams = listOf(member))
@@ -284,10 +284,9 @@ class UpstreamPoolsTest {
         listings[url] = { LocalHttpReply(200, """{"data":[{"not":"a model"}]}""") }
         advanceTimeBy(60_000)
         runCurrent()
-        val unknown = checkNotNull(pools.modelSnapshot("box")).members.single()
-        assertTrue(unknown.probe.healthy)
-        assertTrue(unknown.probe.checked)
-        assertNull(unknown.models)
+        val kept = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertTrue(kept.probe.ready)
+        assertEquals(listOf("old"), kept.models?.map { it.id })
 
         answers[member.healthUrl] = 503
         nextCheck.send(true)
@@ -295,12 +294,17 @@ class UpstreamPoolsTest {
         assertFalse(down.probe.healthy)
         assertNull(down.models)
 
-        listings[url] = { LocalHttpReply(200, """{"data":[]}""") }
         answers[member.healthUrl] = 200
         nextCheck.send(true)
+        val recovered = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertTrue(recovered.probe.ready)
+        assertNull(recovered.models, "a failed first read in a new ready period cannot inherit the old roster")
+
+        listings[url] = { LocalHttpReply(200, """{"data":[]}""") }
+        advanceTimeBy(60_000)
+        runCurrent()
         val empty = checkNotNull(pools.modelSnapshot("box")).members.single()
-        assertTrue(empty.probe.healthy)
-        assertTrue(empty.models?.isEmpty() == true)
+        assertEquals(emptyList<String>(), empty.models?.map { it.id })
     }
 
     @Test

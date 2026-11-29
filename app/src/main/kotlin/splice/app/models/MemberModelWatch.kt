@@ -19,7 +19,7 @@ private const val MODEL_REFRESH_SECONDS = 60
 
 /** Applies model facts only while the member and its checked-ready period still belong to the pool. */
 internal interface MemberModelPublication {
-    fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>?)
+    fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>)
 
     fun epochInvalidated()
 }
@@ -56,7 +56,7 @@ internal class MemberModelWatch(
     }
 
     /** Called by the pool publication under the same lock that protects [epoch]. */
-    fun record(epoch: UpstreamReadyEpoch, models: List<ListedModel>?) {
+    fun record(epoch: UpstreamReadyEpoch, models: List<ListedModel>) {
         observed = Observation(epoch, models)
     }
 
@@ -66,9 +66,10 @@ internal class MemberModelWatch(
         do {
             val models = probe.sample(url)
             currentCoroutineContext().ensureActive()
-            if (observed?.models != models) publication.roster(epoch, models)
+            // A failed fetch says nothing about a successful list from this same ready epoch.
+            if (models != null && observed?.models != models) publication.roster(epoch, models)
         } while (ticker.awaitTick(MODEL_REFRESH_SECONDS.seconds.inWholeMilliseconds))
     }
 
-    private data class Observation(val epoch: UpstreamReadyEpoch, val models: List<ListedModel>?)
+    private data class Observation(val epoch: UpstreamReadyEpoch, val models: List<ListedModel>)
 }

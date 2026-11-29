@@ -32,7 +32,7 @@ internal class UpstreamModelProbe(
         modelsUrl = provider.modelsUrl.takeIf { singleUrl },
     ).rosterUrl
 
-    /** Failure or timeout means unknown, not empty. No credential or response diagnostics leave this probe. */
+    /** Null is a failed sample, distinct from a successful empty list. No credential or response diagnostics leave. */
     suspend fun sample(url: String): List<ListedModel>? = withTimeoutOrNull(timeout.toMillis()) {
         Cancellables.runCatchingBestEffort {
             val client = http.with(ModelList.headers(provider.dialect, readiness.headers()))

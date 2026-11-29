@@ -293,7 +293,7 @@ internal class UpstreamPools(
     ) : MemberModelPublication {
         private val dynamic get() = watched.pool.provider in dynamicProviders
 
-        override fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>?) {
+        override fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>) {
             val changed = synchronized(watched.pool) {
                 val member = watched.members[identity] ?: return
                 // A health check or a refused lease can end an epoch while a sample is in flight.

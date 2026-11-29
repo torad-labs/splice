@@ -386,7 +386,8 @@ quirks = { cache_key = "session-id", summary_field = true, tool_choice = true, r
 # start while the vendor is down still offers it. `splice models`
 # shows both halves. A model the endpoint says cannot run a turn (no text output, no tools, hidden)
 # stays out by itself; xAI lists its image and video models with nothing to tell them apart, so they
-# are named out here — `include` narrows the same way, and `exclude = ["*"]` turns discovery off.
+# are named out here — `include` narrows the same way. `exclude = ["*"]` keeps every discovered row
+# out of the picker. A static hosted provider still reads model facts such as service tiers.
 discovery = { exclude = ["grok-imagine-*"] }
 # Windows from docs.x.ai/developers/models (each model's max prompt length, read 2026-09-25). The
 # build row is the concrete grok-build-0.1: the endpoint resolves grok-build-latest to grok-4.5 now.

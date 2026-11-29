@@ -162,7 +162,11 @@ was tested. vLLM is documented, not tested, in 0.4.0: its tool calling needs `--
 
 A local provider normally keeps its declared model list. If its `/models` publishes the IDs you want to
 use, set `discovery = { local = true }`. An existing `picker = true` still opts in unless
-`discovery.local = false` is explicit. `exclude = ["*"]` disables discovery.
+`discovery.local = false` is explicit.
+
+`exclude = ["*"]` keeps discovered rows out of the picker. It stops model-list probes for local
+endpoints and dynamic pools. A static hosted provider still reads its list for runtime facts such
+as Codex service tiers; those reads do not add picker rows.
 
 ```toml
 [providers.box]
@@ -180,6 +184,8 @@ the first usable ID in the live publication's order after the discovery filters 
 allowlist. A declared row or a list kept from a failed probe does not supply the default. After
 refresh, the next launch or mapped tier turn uses the new ID; an explicit request for the old ID is not
 rewritten. While no live model is known, an explicit dynamic default or tier remains unavailable.
+For static endpoints, opted-in local discovery and eligible `@first` selectors use a 10-second
+refresh interval. Other hosted rosters keep their hourly cadence.
 
 `quirks.replay_reasoning` is separate from discovery and applies to translated Chat requests.
 Set it to `true` on a non-local endpoint whose chat template accepts earlier assistant

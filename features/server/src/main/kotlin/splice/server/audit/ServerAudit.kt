@@ -25,16 +25,27 @@ public class ServerAudit(
     private val io: CoroutineDispatcher,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** Records one admin [action] by [actor] against [target] with optional structured [details]. */
+    /** Records an action from the local control API; [actor] is its existing operator label. */
     public suspend fun record(
         actor: String,
         action: String,
         target: String,
         details: JsonObject = JsonObject(emptyMap()),
     ) {
+        record(AuditActor.Control(actor), action, target, details)
+    }
+
+    /** An authenticated route supplies its source explicitly; an actor ID alone never proves a source. */
+    internal suspend fun record(
+        actor: AuditActor,
+        action: String,
+        target: String,
+        details: JsonObject = JsonObject(emptyMap()),
+    ) {
         val row = buildJsonObject {
             put("ts", Instant.ofEpochMilli(clock.millis()).toString())
-            put("actor", actor)
+            put("actor", actor.id)
+            put("actor_kind", actor.kind)
             put("action", action)
             put("target", target)
             if (details.isNotEmpty()) put("details", details)
@@ -48,7 +59,7 @@ public class ServerAudit(
     /** A verified delegated principal, recorded before any model work and kept out of usage exports. */
     internal suspend fun delegated(principal: TurnPrincipal.Delegated, turnId: String, command: String) {
         record(
-            principal.actor.person,
+            AuditActor.Service(principal.actor.person),
             "turn.delegate",
             principal.person,
             buildJsonObject {

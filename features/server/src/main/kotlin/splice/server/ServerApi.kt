@@ -14,6 +14,7 @@ import splice.core.topology.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.server.audit.AuditActor
 import splice.server.audit.CONTROL_ACTOR
 import splice.server.audit.ServerAudit
 import splice.server.keys.KeyImport
@@ -42,23 +43,27 @@ public class KeyApi(
     private val people: ServerPeople? = null,
 ) {
     private val nameShape = Regex("""^[^\p{Cntrl}]{1,$NAME_MAX}$""")
+    private val invalidOwner = refused("person must be an email or a plain owner ID such as docs-bot")
 
     /** Every key, or only [person]'s when one is named: `{"keys": [...]}`, no secret in it. */
     public fun list(person: String?): ServerAnswer {
-        val who = person?.let { ServerOwnerIds.read(it) ?: return invalidOwner() }
+        val who = person?.let { ServerOwnerIds.read(it) ?: return invalidOwner }
         val rows = keys.list(who)
         return done(buildJsonObject { put("keys", buildJsonArray { rows.forEach { add(row(it)) } }) })
     }
 
     /** Mints a key from `{"person": owner_id, "name"?: text, "expires"?: "30d"}` and answers it with the key, once. */
-    public suspend fun create(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
+    public suspend fun create(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer =
+        create(body, AuditActor.Control(actor))
+
+    internal suspend fun create(body: JsonObject?, actor: AuditActor): ServerAnswer {
         val person = JsonScalars.str(body, PERSON)?.let(ServerOwnerIds::read)
         val name = JsonScalars.str(body, "name")?.trim()?.takeIf(String::isNotEmpty)
         val expires = JsonScalars.str(body, "expires")
         val lifetime = expires?.let(ServerDurations::read)
         val scope = ServiceGrantReader.read(body)
         return when {
-            person == null -> invalidOwner()
+            person == null -> invalidOwner
             expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
             name != null && !nameShape.matches(name) -> refused("name must be one line of at most $NAME_MAX characters")
             scope !is GrantRequest.Valid ->
@@ -69,10 +74,14 @@ public class KeyApi(
 
     /** Imports a hash on the local control plane without allowing identity mapping. */
     public suspend fun importKey(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer =
-        importKey(body, actor, ImportTargetPolicy { false })
+        importKey(body, AuditActor.Control(actor), ImportTargetPolicy { false })
 
     /** Imports a hash; a mapping may only name an existing person the admin import route allows. */
-    internal suspend fun importKey(body: JsonObject?, actor: String, mayMapTo: ImportTargetPolicy): ServerAnswer {
+    internal suspend fun importKey(
+        body: JsonObject?,
+        actor: AuditActor,
+        mayMapTo: ImportTargetPolicy = ImportTargetPolicy { false },
+    ): ServerAnswer {
         val asked = KeyImportReader.read(body) ?: return refused(
             "send a person (email or plain owner ID), a key prefix (4-64 ASCII letters, digits, _ or -) and its " +
                 "SHA-256 hex hash; expires_at and revoked_at may be UTC times, and team, device and name " +
@@ -93,7 +102,7 @@ public class KeyApi(
         else -> null
     }
 
-    private suspend fun keepImport(asked: KeyImport, actor: String): ServerAnswer {
+    private suspend fun keepImport(asked: KeyImport, actor: AuditActor): ServerAnswer {
         val row = keys.importKey(asked)
             ?: return ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
         asked.team?.let { team -> people?.set(row.person, PersonSettings(team = team)) }
@@ -120,10 +129,10 @@ public class KeyApi(
     internal suspend fun signedIn(person: String, device: String, days: Int): ServerAnswer {
         val lifetime = Duration.ofDays(days.toLong()).toMillis()
         val request = KeyRequest(person, lifetimeMs = lifetime, source = SIGNIN_SOURCE, device = device)
-        return minted(request, HttpStatusCode.OK, person)
+        return minted(request, HttpStatusCode.OK, AuditActor.User(person))
     }
 
-    private suspend fun minted(request: KeyRequest, status: HttpStatusCode, actor: String): ServerAnswer {
+    private suspend fun minted(request: KeyRequest, status: HttpStatusCode, actor: AuditActor): ServerAnswer {
         val minted = keys.mint(request)
         val how = request.device?.let { " by a sign-in on the device ${LogSafe.str(it)}" }.orEmpty()
         log("[server] key ${minted.row.prefix} issued to ${LogSafe.str(request.person)}$how\n")
@@ -146,7 +155,10 @@ public class KeyApi(
     }
 
     /** Revokes the key [prefix] names; 404 when no key has that prefix. */
-    public suspend fun revoke(prefix: String, actor: String = CONTROL_ACTOR): ServerAnswer {
+    public suspend fun revoke(prefix: String, actor: String = CONTROL_ACTOR): ServerAnswer =
+        revoke(prefix, AuditActor.Control(actor))
+
+    internal suspend fun revoke(prefix: String, actor: AuditActor): ServerAnswer {
         val key = keys.revoke(prefix)
             ?: return ServerAnswer.Refused(HttpStatusCode.NotFound, "no key has the prefix ${LogSafe.str(prefix)}")
         log("[server] key ${key.prefix} of ${LogSafe.str(key.person)} revoked\n")
@@ -156,7 +168,7 @@ public class KeyApi(
 
     /** Offboarding: revokes every live key of [person] and answers how many, `{"person", "revoked": N}`. */
     public suspend fun revokePerson(person: String, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val who = ServerOwnerIds.read(person) ?: return invalidOwner()
+        val who = ServerOwnerIds.read(person) ?: return invalidOwner
         val count = keys.revokePerson(who)
         log("[server] $count keys of ${LogSafe.str(who)} revoked\n")
         audit?.record(actor, "key.revoke_person", who, buildJsonObject { put("revoked", count) })
@@ -174,21 +186,17 @@ public class KeyApi(
         put("name", key.name)
         put("source", key.source)
         put("device", key.device)
-        put("created_at", at(key.createdAt))
-        put("expires_at", key.expiresAt?.let(::at))
-        put("last_used_at", key.lastUsedAt?.let(::at))
-        put("revoked_at", key.revokedAt?.let(::at))
+        put("created_at", Instant.ofEpochMilli(key.createdAt).toString())
+        put("expires_at", key.expiresAt?.let(Instant::ofEpochMilli)?.toString())
+        put("last_used_at", key.lastUsedAt?.let(Instant::ofEpochMilli)?.toString())
+        put("revoked_at", key.revokedAt?.let(Instant::ofEpochMilli)?.toString())
         put("superseded_by", key.supersededBy)
         key.service?.describe(this)
     }
 
-    private fun at(millis: Long): String = Instant.ofEpochMilli(millis).toString()
-
     private fun done(body: JsonObject): ServerAnswer = ServerAnswer.Done(HttpStatusCode.OK, body)
 
     private fun refused(why: String): ServerAnswer = ServerAnswer.Refused(HttpStatusCode.BadRequest, why)
-
-    private fun invalidOwner(): ServerAnswer = refused("person must be an email or a plain owner ID such as docs-bot")
 }
 
 // why: a key's name is a label an operator reads in a list ("laptop", "ci"); 64 characters hold any such label.

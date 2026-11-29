@@ -64,6 +64,7 @@ internal class DelegatedLedgerTest {
                 val entry = assertInstanceOf(ServerAnswer.Done::class.java, listed).body.getValue("entries")
                     .jsonArray.single().jsonObject
                 assertEquals("fixture-service", entry.getValue("actor").jsonPrimitive.content)
+                assertEquals("service", entry.getValue("actor_kind").jsonPrimitive.content)
                 assertEquals("alice", entry.getValue("target").jsonPrimitive.content)
                 assertEquals(turn.id, entry.getValue("details").jsonObject.getValue("turn_id").jsonPrimitive.content)
                 assertFalse(service.reveal() in entry.toString())

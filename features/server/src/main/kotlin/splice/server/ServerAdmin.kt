@@ -17,6 +17,7 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respondText
 import splice.core.wire.HttpStatus
 import splice.http.JsonBody
+import splice.server.audit.AuditActor
 import splice.server.audit.DEFAULT_AUDIT_TAIL
 import splice.server.audit.ServerAudit
 import splice.server.backup.ServerBackupStore
@@ -56,12 +57,12 @@ internal class ServerAdmin(
             !access.allowsAddress(call) ->
                 voice.refuse(call, HttpStatus.FORBIDDEN, "the server's admin routes are not allowed from this address")
             metrics -> call.respondText(reads.metrics.prometheus(), ContentType.parse(PROMETHEUS_TEXT))
-            else -> say(call, asked(call, key.person, rest.drop(1)))
+            else -> say(call, asked(call, AuditActor.User(key.person), rest.drop(1)))
         }
     }
 
     /** What an admin's request for [path], the path after `/server/api`, comes to; null for a path that is none. */
-    private suspend fun asked(call: ApplicationCall, actor: String, path: List<String>): ServerAnswer? {
+    private suspend fun asked(call: ApplicationCall, actor: AuditActor, path: List<String>): ServerAnswer? {
         if (path == listOf(KEYS_ROUTE, "import") && call.request.httpMethod == HttpMethod.Post) {
             return keys.importKey(jsonBody.parse(call), actor) { person -> !access.names(person) }
         }
@@ -80,18 +81,19 @@ internal class ServerAdmin(
         else -> null
     }
 
-    private suspend fun keyAction(call: ApplicationCall, actor: String, prefix: String?): ServerAnswer? = when {
+    private suspend fun keyAction(call: ApplicationCall, actor: AuditActor, prefix: String?): ServerAnswer? = when {
         prefix == null -> everyKey(call, actor)
         call.request.httpMethod == HttpMethod.Delete -> keys.revoke(prefix, actor)
         else -> null
     }
 
     /** `/server/api/keys` itself: the list, or a new key. */
-    private suspend fun everyKey(call: ApplicationCall, actor: String): ServerAnswer? = when (call.request.httpMethod) {
-        HttpMethod.Get -> keys.list(call.request.queryParameters["person"])
-        HttpMethod.Post -> keys.create(jsonBody.parse(call), actor)
-        else -> null
-    }
+    private suspend fun everyKey(call: ApplicationCall, actor: AuditActor): ServerAnswer? =
+        when (call.request.httpMethod) {
+            HttpMethod.Get -> keys.list(call.request.queryParameters["person"])
+            HttpMethod.Post -> keys.create(jsonBody.parse(call), actor)
+            else -> null
+        }
 
     private suspend fun say(call: ApplicationCall, answer: ServerAnswer?) {
         when (answer) {

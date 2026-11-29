@@ -80,7 +80,7 @@ internal class ServerDelegatedIdentityTest {
         val importBody = JsonObject(
             grant(TARGET) + ("prefix" to JsonPrimitive("fixture-import")) + ("hash" to JsonPrimitive("a".repeat(64))),
         )
-        assertInstanceOf(ServerAnswer.Refused::class.java, api.importKey(importBody, "fixture-admin"))
+        assertInstanceOf(ServerAnswer.Refused::class.java, api.importKey(importBody))
         assertEquals(emptyList<ServerKey>(), keys.list())
         val ordinary = issued(api, buildJsonObject { put("person", ACTOR) })
         assertInstanceOf(KeyVerdict.Admitted::class.java, keys.verify(ordinary))

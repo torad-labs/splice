@@ -101,6 +101,7 @@ internal class ServerDelegatedRoutesTest {
         assertEquals(3, audits.size)
         audits.forEach {
             assertEquals(ACTOR, it.getValue("actor").jsonPrimitive.content)
+            assertEquals("service", it.getValue("actor_kind").jsonPrimitive.content)
             assertEquals(TARGET, it.getValue("target").jsonPrimitive.content)
             assertFalse(service in it.toString())
         }
@@ -221,7 +222,7 @@ internal class ServerDelegatedRoutesTest {
 }
 
 private const val NATIVE = "native"
-private const val ACTOR = "ops"
+private const val ACTOR = "control"
 private const val TARGET = "alice"
 private const val SCOPE = "X-SpLiCe-On-BeHaLf-Of"
 private const val EXTRA_KEY = "x-fixture-key"

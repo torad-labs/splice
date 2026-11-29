@@ -23,6 +23,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal class ServerP3AuthDistAuditTest {
@@ -125,6 +126,34 @@ internal class ServerP3AuthDistAuditTest {
         assertEquals(listOf("key.create", "key.create", "key.revoke", "person.set", "team.set", "budget.set"), actions)
         assertEquals("ops@team.example", entries[1]["actor"]!!.jsonPrimitive.content)
         assertEquals("ops@team.example", entries[2]["actor"]!!.jsonPrimitive.content)
+        val kinds = entries.map { it.getValue("actor_kind").jsonPrimitive.content }
+        assertEquals(listOf("control", "user", "user", "control", "control", "control"), kinds)
+    }
+
+    @Test
+    fun `a real admin named control is distinct from local control and old rows stay unchanged`(): Unit = runBlocking {
+        val legacy = """{"ts":"2026-01-01T00:00:00Z","actor":"control","action":"key.create","target":"earlier"}"""
+        val file = state.resolve("server/audit.jsonl")
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "$legacy\n")
+        val mode = rig.open(state, emptyList(), rig.config.copy(admins = listOf("control")))
+        val admin = mintKey(mode, "control")
+        val issued = send(
+            "POST",
+            "/server/api/keys",
+            "x-api-key" to admin,
+            body = """{"person":"control","actor_kind":"control"}""",
+        )
+        assertEquals(201, issued.statusCode())
+        val audit = send("GET", "/server/api/audit", "x-api-key" to admin)
+        assertEquals(200, audit.statusCode())
+        val rows = Json.parseToJsonElement(audit.body()).jsonObject.getValue("entries").jsonArray
+        assertEquals(Json.parseToJsonElement(legacy), rows[0])
+        assertTrue(rows.all { it.jsonObject.getValue("actor").jsonPrimitive.content == "control" })
+        val sources = rows.drop(1).map { it.jsonObject.getValue("actor_kind").jsonPrimitive.content }
+        assertEquals(listOf("control", "user"), sources)
+        val newKey = Json.parseToJsonElement(issued.body()).jsonObject.getValue("key").jsonPrimitive.content
+        assertTrue(admin !in audit.body() && newKey !in audit.body())
     }
 
     private suspend fun mintKey(mode: ServerMode, person: String): String {

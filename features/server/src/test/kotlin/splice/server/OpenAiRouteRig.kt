@@ -243,7 +243,7 @@ internal class OpenAiRig(
             put("prefix", prefix)
             put("hash", digest)
         }
-        assertTrue(runBlocking { mode.keyApi.importKey(body, "test") } is ServerAnswer.Done)
+        assertTrue(runBlocking { mode.keyApi.importKey(body) } is ServerAnswer.Done)
     }
 
     /** Sets the upstream [person]'s turns prefer, as `splice server person set --upstream` does. */

@@ -49,9 +49,13 @@ internal class UsageJournal(private val file: Path) {
     /** One stat when unchanged. A torn tail is outside the immutable prefix and may be replaced at the same size. */
     inline fun follow(accept: (String) -> Unit) {
         if (length() == cursor) return
-        val end = locked { FileChannel.open(file, READ, NOFOLLOW_LINKS).use(::completeEnd) }
+        val end = snapshotEnd()
         if (end < cursor) throw IOException("the usage journal was truncated while serving")
         if (end > cursor) readFromCursor(end, accept)
+    }
+
+    private fun snapshotEnd(): Long = locked {
+        FileChannel.open(file, READ, NOFOLLOW_LINKS).use(::completeEnd)
     }
 
     private fun completeEnd(channel: FileChannel): Long {

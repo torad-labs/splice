@@ -120,18 +120,16 @@ public class ServerMode(
      *  closes the listener now so the next daemon can bind the port, returning false. */
     public suspend fun retire(): Boolean {
         val active = listener
+        active?.pauseAccepting()
+        keys.sealForHandover()
         if (active == null || !active.isAdopted) {
             close()
             return false
         }
-        active.pauseAccepting()
         books.stopBackground()
         if (transfersOwnership) {
             people.sealForHandover()
             books.budgetApi.sealForHandover()
-            keys.sealForHandover()
-        } else {
-            keys.keepUse(olderThanMs = 0)
         }
         backup.close()
         return true
@@ -143,7 +141,6 @@ public class ServerMode(
         listener?.stop(withinMs)
         listener = null
         books.close()
-        keys.keepUse(olderThanMs = 0)
         backup.close()
     }
 

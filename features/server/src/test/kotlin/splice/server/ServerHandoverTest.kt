@@ -19,6 +19,7 @@ import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -39,6 +40,7 @@ import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
 import splice.share.SharedHead
 import splice.share.SharedHeads
+import java.io.BufferedReader
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -149,6 +151,28 @@ internal class ServerHandoverTest {
         assertTrue(String(buf, 0, n).startsWith("HTTP/1.1 200"))
     }
 
+    private fun assertFeedDisconnects(port: Int, key: String, retire: () -> Unit) {
+        HttpClient.newHttpClient().use { events ->
+            openRevocationFeed(events, port, key).use { feed ->
+                retire()
+                assertNull(feed.readLine(), "a retiring worker must disconnect subscribers before the successor")
+            }
+        }
+    }
+
+    private fun openRevocationFeed(http: HttpClient, port: Int, key: String): BufferedReader {
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/server/keys/events"))
+            .header("x-api-key", key)
+            .build()
+        val events = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        assertEquals(200, events.statusCode())
+        return events.body().bufferedReader().also { stream ->
+            assertEquals("event: resync", stream.readLine())
+            assertEquals("data: {}", stream.readLine())
+            assertEquals("", stream.readLine())
+        }
+    }
+
     private fun openMode(config: ServerConfig, port: Int, adopted: AdoptedListeners): ServerMode {
         val machine = object : SharedHeads {
             override val machine: String = "gpu-box"
@@ -188,12 +212,25 @@ internal class ServerHandoverTest {
     }
 
     @Test
-    fun `adopted team server hands new turns to the next daemon while finishing an in-flight turn whole`() {
+    fun `container handover closes the revocation feed and keeps the in-flight turn whole`() = handOver(checked = true)
+
+    @Test
+    fun `systemd handover closes the revocation feed and keeps the in-flight turn whole`() = handOver(checked = false)
+
+    private fun config(port: Int): ServerConfig = ServerConfig(
+        listen = "0.0.0.0:$port",
+        commands = listOf("claude-team"),
+        drainSeconds = 300,
+        admins = listOf("ada@team.example"),
+        adminCidrs = listOf("127.0.0.1"),
+    )
+
+    private fun handOver(checked: Boolean) {
         assertTrue(Epoll.isAvailable(), "epoll unavailable: ${Epoll.unavailabilityCause()}")
         val (loops, channel) = openManager()
         val (port, adopted) = adoptServer(channel)
-        val config = ServerConfig(listen = "0.0.0.0:$port", commands = listOf("claude-team"), drainSeconds = 300)
-        val retiring = adopted.withCheckedRetirement()
+        val config = config(port)
+        val retiring = if (checked) adopted.withCheckedRetirement() else adopted
         val oldMode = openMode(config, port, retiring)
         var newMode: ServerMode? = null
         try {
@@ -209,7 +246,9 @@ internal class ServerHandoverTest {
             val stream = oldAnswer.body().bufferedReader()
             assertEquals("event: message_start", stream.readLine())
 
-            retireChecked(oldMode, retiring)
+            assertFeedDisconnects(port, key) {
+                if (checked) retireChecked(oldMode, retiring) else assertTrue(runBlocking { oldMode.retire() })
+            }
             idle.use { assertEquals(-1, it.getInputStream().read(), "idle keep-alive connection must close on retire") }
 
             connectDuringTransfer(port, key).use { queued ->

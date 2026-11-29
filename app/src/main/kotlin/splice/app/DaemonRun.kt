@@ -144,7 +144,7 @@ internal class DaemonRun(
         process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
             if (container == null) {
                 startup.join()
-                boundary.runCatchingDaemonBoundary { daemon.retire() }
+                daemon.retire()
                 release(lock)
             } else {
                 startup.await()

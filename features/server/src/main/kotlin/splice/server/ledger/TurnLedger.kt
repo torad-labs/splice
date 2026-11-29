@@ -171,6 +171,7 @@ internal class TurnLedger(
             it.answered.isCompleted && !parts.board.holds(it.id) && (it.person == person || onTeam(it, team))
         }
         withTimeoutOrNull(HEAD_WORD_MS) { theirs.forEach { it.row.join() } }
+        parts.ledger.refreshForEligibility()
     }
 
     /** Whether [turn] counts toward [team]'s budget, as the turn of someone on it when it arrived; never when there

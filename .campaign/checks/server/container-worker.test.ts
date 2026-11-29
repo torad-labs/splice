@@ -230,6 +230,14 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     const budget = budgets.budgets.find((row) => row.name === person);
     expect(budget?.state).toBe("over");
     expect(budget?.spent_today_usd).toBeCloseTo(0.001296, 9);
+    const block = await s.api("/api/server/budgets", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope: "person", name: person, action: "block" }),
+    });
+    expect(block.status).toBe(200);
+    const spent = await turn(nextKey, requestBody(false));
+    expect(spent.status).toBe(400);
+    expect(await spent.text()).toContain("budget");
     expect(completedUsage(await personRows(s))).toEqual(counted);
     expect((await health(s))?.pid).toBe(b);
 

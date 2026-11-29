@@ -82,6 +82,9 @@ internal class UsageLedger(
 
     fun refresh(): Unit = synchronized(state) { fold() }
 
+    /** Include predecessor rows written while local completed turns were settling. */
+    suspend fun refreshForEligibility(): Unit = withContext(io) { refresh() }
+
     private fun flush() {
         while (unwritten.isNotEmpty()) {
             journal.write(unwritten.first())

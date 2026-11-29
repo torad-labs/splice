@@ -106,7 +106,7 @@ internal class ChatArm(
     private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {
         if (!ctx.roster.discovered.rosterFor(ctx.key).authoritative) return null
         val provider = ctx.head.provider
-        return ChatPoolModels { model -> pools.modelSnapshot(provider)?.candidates(model) }
+        return ChatPoolModels { model -> pools.modelSnapshot(provider)?.translatedCandidates(model) }
     }
 
     private fun registerNativeChat(ctx: ProviderBuild, ready: PoolReadiness) {

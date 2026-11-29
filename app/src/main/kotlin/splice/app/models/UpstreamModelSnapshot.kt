@@ -37,6 +37,12 @@ internal data class UpstreamModelSnapshot(val members: List<UpstreamMemberSnapsh
         },
     )
 
+    /** For translated turns, absence is definitive only when every current member has a checked list. */
+    fun translatedCandidates(id: String): UpstreamCandidates? =
+        candidates(id).takeUnless { eligible ->
+            eligible.isEmpty && (members.isEmpty() || members.any { it.models == null })
+        }
+
     private fun serving(id: String): List<UpstreamMemberSnapshot> =
         members.filter { member -> member.models.orEmpty().any { it.id == id } }
 }

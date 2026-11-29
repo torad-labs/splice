@@ -296,15 +296,17 @@ class UpstreamPoolsTest {
 
         answers[member.healthUrl] = 200
         nextCheck.send(true)
-        val recovered = checkNotNull(pools.modelSnapshot("box")).members.single()
-        assertTrue(recovered.probe.ready)
-        assertNull(recovered.models, "a failed first read in a new ready period cannot inherit the old roster")
+        val recovered = checkNotNull(pools.modelSnapshot("box"))
+        assertTrue(recovered.members.single().probe.ready)
+        assertNull(recovered.members.single().models, "a new ready period cannot inherit the old roster")
+        assertNull(recovered.translatedCandidates("old"), "an unobserved member cannot prove the model is absent")
 
         listings[url] = { LocalHttpReply(200, """{"data":[]}""") }
         advanceTimeBy(60_000)
         runCurrent()
-        val empty = checkNotNull(pools.modelSnapshot("box")).members.single()
-        assertEquals(emptyList<String>(), empty.models?.map { it.id })
+        val empty = checkNotNull(pools.modelSnapshot("box"))
+        assertEquals(emptyList<String>(), empty.members.single().models?.map { it.id })
+        assertTrue(empty.translatedCandidates("old")?.isEmpty == true)
     }
 
     @Test

@@ -2,6 +2,9 @@ package splice.core.pool
 
 /** The checked-health observations that make particular member generations eligible for one request. */
 public class UpstreamCandidates(private val epochs: Map<UpstreamIdentity, UpstreamReadyEpoch>) {
+    /** Whether this observation named any candidates, regardless of whether their epochs are still current. */
+    public val isEmpty: Boolean get() = epochs.isEmpty()
+
     internal fun allows(identity: UpstreamIdentity): Boolean = epochs[identity]?.let(identity::isReady) == true
 
     public fun stillAllows(lease: UpstreamLease): Boolean =

@@ -51,7 +51,8 @@ internal class TranslatedDynamicPoolTest {
                 rig.publish(a, replacement)
                 rig.awaitModels("model-a", "model-c")
                 rig.expectAnswer("model-c", "answer from replacement")
-                val (_, gone) = rig.ask("model-b")
+                val (status, gone) = rig.ask("model-b")
+                assertEquals(400, status, gone)
                 assertTrue("\"error\"" in gone, gone)
                 assertFalse("answer from " in gone, gone)
             } finally {

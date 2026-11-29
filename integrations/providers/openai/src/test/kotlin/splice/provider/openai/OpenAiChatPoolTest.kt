@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
+import splice.core.pool.UpstreamCandidates
 import splice.core.pool.UpstreamPool
 import splice.core.testing.TestPorts
 import splice.core.topology.UpstreamConfig
@@ -105,7 +106,7 @@ class OpenAiChatPoolTest {
         UpstreamPool("box", servers.map { (name, url) -> UpstreamConfig(name, url) }, LogSink { })
 
     /** A head whose provider's turns go where [pool] says, and the port it listens on. */
-    private fun serving(pool: UpstreamPool): Int = runBlocking {
+    private fun serving(pool: UpstreamPool, models: ChatPoolModels? = null): Int = runBlocking {
         val provider = OpenAiChatProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "box", label = "box"),
@@ -121,6 +122,7 @@ class OpenAiChatPoolTest {
             ),
             quirks = ChatQuirks(providerTag = "box"),
             pool = pool,
+            poolModels = models,
         )
         val started = HeadServer(provider = provider, listenPort = 0, deps = headDeps(tmp))
         started.start()
@@ -139,6 +141,24 @@ class OpenAiChatPoolTest {
             preferred?.let { header(PREFERRED_UPSTREAM_HEADER, it) }
             setBody(body)
         }
+
+    private suspend fun modelTurn(port: Int): HttpResponse =
+        asked(port, TURN.replace("\"stream\":true", "\"stream\":false"))
+
+    private suspend fun expectUnavailable(port: Int) {
+        val reply = modelTurn(port)
+        val body = reply.bodyAsText()
+        assertEquals(OVERLOADED_STATUS, reply.status.value, body)
+        assertTrue("\"overloaded_error\"" in body, body)
+        assertFalse("does not serve" in body || "from-" in body, body)
+        assertFalse(reply.headers["x-should-retry"] == "false")
+    }
+
+    private fun checkedFirst(pool: UpstreamPool): UpstreamCandidates {
+        val identity = pool.probeStates.first().identity
+        pool.checked(identity, healthy = true, said = "healthy")
+        return UpstreamCandidates(mapOf(identity to checkNotNull(pool.probeStates.first().readyEpoch)))
+    }
 
     @AfterEach
     fun stop() = runBlocking {
@@ -209,6 +229,44 @@ class OpenAiChatPoolTest {
         val said = answer.bodyAsText()
         assertEquals(OVERLOADED_STATUS, answer.status.value, said)
         assertTrue("\"type\":\"error\"" in said && NONE_UP in said, said)
+    }
+
+    @Test
+    fun `a listed translated model is retryable when its member loses readiness before the lease`() = runBlocking {
+        val pool = pool("a" to a.url, "b" to b.url)
+        val published = checkedFirst(pool)
+        val port = serving(pool) {
+            pool.checked("a", healthy = false, said = "lost readiness")
+            published
+        }
+        expectUnavailable(port)
+    }
+
+    @Test
+    fun `a translated lease invalidated before dispatch is retryable`() = runBlocking {
+        val pool = pool("a" to a.url, "b" to b.url)
+        val published = checkedFirst(pool)
+        val port = serving(pool) {
+            if (pool.readings().first().inflight > 0) pool.checked("a", healthy = false, said = "lost readiness")
+            published
+        }
+        expectUnavailable(port)
+    }
+
+    @Test
+    fun `incomplete model evidence is retryable even when another member is healthy`() = runBlocking {
+        val port = serving(pool("a" to a.url, "b" to b.url)) { null }
+        expectUnavailable(port)
+    }
+
+    @Test
+    fun `a model definitely absent from the pool remains a bad model`() = runBlocking {
+        val port = serving(pool("a" to a.url)) { UpstreamCandidates(emptyMap()) }
+        val reply = modelTurn(port)
+        val body = reply.bodyAsText()
+        assertEquals(400, reply.status.value, body)
+        assertTrue("does not serve" in body, body)
+        assertEquals("false", reply.headers["x-should-retry"])
     }
 
     @Test

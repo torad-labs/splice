@@ -22,7 +22,7 @@ import splice.upstream.transport.TurnDeclined
 import splice.upstream.transport.UpstreamEnding
 import java.net.ConnectException
 
-/** Live model evidence for an authoritative Chat pool; null means no current observation. */
+/** Live evidence for an authoritative Chat pool: null is uncertain, a known empty set proves absence. */
 public fun interface ChatPoolModels {
     public fun candidates(model: String): UpstreamCandidates?
 }
@@ -94,22 +94,27 @@ private class ModelLeaseSource(
     private val served: String?,
     private val model: PoolTurnModel,
 ) : UpstreamLeaseSource {
-    private var full = false
+    private var decline: Decline? = null
 
     override fun take(): UpstreamLease? {
-        val offered = model.observation.candidates(model.id)?.let { allowed ->
-            pool.offer(allowed, preferred, session = session, turn = served)
-        } ?: UpstreamOffer.Unavailable
-        full = offered == UpstreamOffer.Full
+        val allowed = model.observation.candidates(model.id)
+        val offered = allowed?.let { pool.offer(it, preferred, session = session, turn = served) }
+        decline = when {
+            offered == UpstreamOffer.Full -> pool.full()
+            allowed?.isEmpty == true -> Decline.UnknownModel(model.id)
+            else -> null
+        }
         return (offered as? UpstreamOffer.Held)?.lease
     }
 
-    fun refusal(lease: UpstreamLease?): UpstreamEnding? {
-        val allowed = lease != null && model.observation.candidates(model.id)?.stillAllows(lease) == true
-        return when {
-            allowed -> null
-            full -> TurnDeclined(FailureCause.Splice.Declined(pool.full()))
-            else -> TurnDeclined(FailureCause.Splice.Declined(Decline.UnknownModel(model.id)))
-        }
+    fun refusal(lease: UpstreamLease?): UpstreamEnding? = when {
+        lease == null -> decline?.let { TurnDeclined(FailureCause.Splice.Declined(it)) } ?: unavailable()
+        model.observation.candidates(model.id)?.stillAllows(lease) == true -> null
+        // A held place lost its eligibility, not the client's model selector.
+        else -> unavailable()
     }
+
+    // Other members can still be up for other models; do not name them all as down.
+    private fun unavailable(): NoPlaceLeft =
+        NoPlaceLeft(ConnectException("no eligible upstream of ${pool.provider} is available"), emptyList())
 }

@@ -50,7 +50,8 @@ Draw one visual per point, and never draw the same thing twice in one reply.
   its scripts run in order. Write styles first, then the markup, then the scripts, and make the first state visible
   without any script.
 - **It talks back only through the host.** `sendPrompt(text)` offers the person a message to send you, which they may
-  send or not; `openLink(url)` and any `<a href>` open outside the frame; `watchFeed(name, onData)` and `readFeed(name)`
+  send or not; `updateContext(text)` reports view state or interaction context back to the host for the model;
+  `openLink(url)` and any `<a href>` open outside the frame; `watchFeed(name, onData)` and `readFeed(name)`
   read a feed through it (module `live`). Forms do not submit, dialogs such as `alert`
   do not show, and storage may not be there: keep state in memory.
 - **It can be read by everyone.** Label axes and units, give SVG a `<title>` or an `aria-label`, keep text contrast

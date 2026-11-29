@@ -9,6 +9,7 @@
   It reaches nothing: its policy is the empty CSP (inline code only, no network), its origin opaque. The widget's own
   scripts run here, in that frame, and nowhere else. It reports its height with size-changed and follows the host's light
   or dark and its theme variables. A widget may call sendPrompt(text), which the host shows the person to send or not,
+  updateContext(text), which reports view interaction/state context back to the host via ui/update-model-context,
   openLink(url), and watchFeed(name, onData, everyMs) or readFeed(name), which ask the host to call the mode's feed tool
   (its own server) for a small named value a script or the model wrote, so a card can stay up to date with no network.
 -->
@@ -202,6 +203,7 @@
   // Desktop refuses a single block. A host that answers but says isError did not deliver, so that is a false too.
   const went = (result) => !(result && result.isError);
   window.sendPrompt = (text) => ask("ui/message", { role: "user", content: [{ type: "text", text: String(text) }] }).then(went, () => false);
+  window.updateContext = (text) => ask("ui/update-model-context", { content: [{ type: "text", text: String(text) }] }).then(went, () => false);
   window.openLink = (url) => ask("ui/open-link", { url: String(url) }).then(went, () => false);
 
   // ---- Feeds: a small named value the visual mode holds, which a card reads through the host (a card reaches no

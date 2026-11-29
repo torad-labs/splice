@@ -206,7 +206,7 @@ What only an administrator can change, or what needs a program splice doesn't in
 | --- | --- |
 | `splice desktop on` (all of Claude Desktop on Splice) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
 | Gemini through Antigravity and live `set_model` switching in the Code tab | both stay off; `splice doctor` and `splice setup --update` say that `seatd` is missing |
-| The seat launcher behind `splice launch claude` (a named seat with peer registration, and the `--name`, `--detach`, `--brief` and `--json` options). The installed `splice` command starts a plain door launch and does not reach it in this release; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options) | a plain launch through the seat launcher prints `seatd is not installed (run 'splice setup --update' or 'splice desktop on'); launching claude directly` and runs Claude Code directly; the four options refuse with `seatd is not installed` and exit 1. `--direct` always skips `seatd` |
+| `splice launch claude` (a named seat with peer registration), and its `--name`, `--detach`, `--brief` and `--json` options; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options) | plain `splice launch claude` prints `seatd is not installed (run 'splice setup --update' or 'splice desktop on'); launching claude directly` and runs Claude Code directly; the four options refuse with `seatd is not installed` and exit 1. `--direct` always skips `seatd` |
 | `splice session list`, `read`, `screen`, `stop` and `resume` | each prints `seatd is not installed; run 'splice setup --update' or 'splice desktop on' to install it` and exits 1 |
 | `splice launch claude-desktop` | in a terminal it asks first (`Install seatd now`, `Launch basic side-by-side without seatd`, `Cancel`); without a terminal it launches the basic side-by-side app and says how to install it |
 
@@ -305,7 +305,7 @@ If the daemon is already running, finish pending work before a full `splice rest
 | Command | What it starts |
 | --- | --- |
 | `claude` | plain Claude Code; on Splice's door when you chose that in setup or with `splice claude door` |
-| `splice launch claude [--profile <name>] [args...]` | Claude Code through the Splice gateway, side by side with your usual `claude`, which stays as it is. `splice setup` can also link it as `claude-splice`. See [Door and launchers](door-and-launchers.md#run-claude-code-beside-your-usual-launch) for profiles and for the seat options |
+| `splice launch claude [--profile <name>] [args...]` | Claude Code through the Splice gateway, side by side with your usual `claude`, which stays as it is. `splice setup` can also link a `claude-splice` command, which starts the same door launch directly with no seat. With `seatd`, `splice launch claude` runs as a named seat; see [Door and launchers](door-and-launchers.md#seat-and-availability-options) for every option |
 | `splice launch claude-desktop [args...]` | Claude Desktop through the gateway in an isolated profile, separate from your normal Desktop |
 | `claudex`, `claude-grok`, `claude-openrouter`, … | a provider head's own command (deprecated; kept for heads you already have) |
 

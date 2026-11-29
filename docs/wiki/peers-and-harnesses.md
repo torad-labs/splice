@@ -374,7 +374,7 @@ From inside a session, an agent uses the `read_peer_session`, `stop_peer_session
 
 A detached launch prints `seat=<name> peer=<name>(attached|attaching|unavailable) workDir=… model=… pid=… brief=prompt|peer|failed`, or as JSON `{"ok", "seat", "peer", "peerAttached", "workDir", "model", "profile", "pid", "briefSent", "briefChannel", "briefMsgId", "briefError", "peerWarning", "availabilityWarning", "availableModels"}`. A brief that could not be delivered exits 1 and says to retry with `splice peer send <seat> <text>`. Without `seatd`, a launch with no seat options warns and runs Claude Code directly; one with seat options exits 1.
 
-On this build the installed `splice` command's launcher script handles `splice launch claude` itself, as a `claude-splice` launch, before the CLI sees it, so from that command the seat options above reach Claude Code as its own arguments. `splice session` and the session MCP tools manage seats however they were started.
+`claude-splice`, where you linked it, starts Claude Code on the door directly, with no seat: use `splice launch claude` when you want one. `splice session` and the session MCP tools manage seats however they were started.
 
 ## The harness catalog
 

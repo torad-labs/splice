@@ -106,11 +106,11 @@ splice launch claude
 
 `splice setup` and `splice setup --update` can link the optional `claude-splice` shortcut. Both forms go straight to the gateway regardless of plain `claude`'s lane, passing remaining arguments to Claude Code. Without a profile they use your usual Claude folder without installing anything in it. Sign-in hooks ride the launch's `--settings` overlay; without splice's `commands/login.md` already present, the unprofiled side-by-side launch leaves Claude Code's own `/login` available. Use `splice login` or `splice console` for splice's logins. For the graphical app, use [Claude (Splice)](claude-desktop.md).
 
-The installed `splice` command is a link to the launch shim, and the shim runs `splice launch claude [args...]` itself, exactly as `claude-splice [args...]`: every argument except one `--profile <name>` goes to Claude Code. Any other `splice launch` form (`splice launch claude-desktop`, or `splice launch` alone, which prints the usage and exits 2) goes to splice's CLI program.
+The installed `splice` command is a link to the launch shim, which hands every `splice ...` command to splice's CLI program. `splice launch claude [args...]` therefore goes to the CLI's seat launcher: it reads the options below, and every word it does not know goes to Claude Code. With `seatd` installed the session runs in a seat; without it, the launcher says so and runs Claude Code directly. The optional `claude-splice [args...]` command skips the CLI program: the shim starts Claude Code on the door itself, with no seat and no availability check, and every argument except one `--profile <name>` goes to Claude Code. `splice launch` alone prints the usage and exits 2.
 
 ### Seat and availability options
 
-splice's CLI program also has a seat launcher for `launch claude`, with these options before `--`:
+`splice launch claude` takes these options before `--`:
 
 | Option | What it does |
 | --- | --- |
@@ -132,7 +132,7 @@ splice launch: warning: model 'claude-opus-5-5' (anthropic) is currently exhaust
 
 With no model to check, it warns only when every provider is unavailable. Without `--fail-if-exhausted` the launch goes ahead, and a `--detach --json` launch adds `availabilityWarning` and `availableModels` to its JSON. With `--fail-if-exhausted` the launch exits 1 before any seat or process starts; with `--detach --json` it prints `{"ok":false,"error":"<warning>","availabilityWarning":"<warning>","availableModels":[...]}`. A daemon that doesn't answer within 1.5 seconds skips the check. An option given twice, a missing value or `--json` without `--detach` exits 2. Without `seatd` installed, a plain launch runs Claude Code directly with a notice, and a launch that needs a seat exits 1.
 
-**In 0.7.0 the installed `splice` command does not reach these options**, because the shim runs `splice launch claude` before the CLI program would read them, and Claude Code receives them as its own arguments. Until that changes, check before you launch with `splice accounts`:
+To check without launching, ask `splice accounts`:
 
 ```bash
 splice accounts --available                         # what can serve right now

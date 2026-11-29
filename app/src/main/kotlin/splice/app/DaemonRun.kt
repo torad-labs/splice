@@ -150,10 +150,8 @@ internal class DaemonRun(
                 startup.await()
                 daemon.retire()
                 daemon.adopted.requireDetached()
-                check(flushFileLane()) { "container handover could not flush the file lane" }
                 try {
-                    container.transferred()
-                    lock.close()
+                    release(lock, container)
                 } catch (failure: IOException) {
                     unrecorded = failure
                 }
@@ -188,21 +186,15 @@ internal class DaemonRun(
         }
     }
 
-    /** The lock is the last thing released, after the file lane's flush: a daemon waiting on it reads what this one
-     *  wrote. That flush is the last reportable signal before the halt watchdog: a false means daemon.log, usage or
-     *  economics writes were lost on the way out. Called at a hand-over and again at the stop, where it finds the
-     *  lock already released. */
-    private fun release(lock: DaemonLock) {
-        flushFileLane()
-        lock.close()
-    }
-
-    private fun flushFileLane(): Boolean {
-        val flushed = AsyncFileIo.drain()
-        if (!flushed) {
+    /** A live container transfer requires a successful flush and a receipt before the next worker gets the lock.
+     *  Without a transfer, a flush failure is the last reportable signal before the halt watchdog. */
+    private fun release(lock: DaemonLock, transfer: ContainerWorker? = null) {
+        if (!AsyncFileIo.drain()) {
+            check(transfer == null) { "container handover could not flush the file lane" }
             System.err.println("[daemon] file lane did not flush; telemetry writes may be lost\n")
         }
-        return flushed
+        transfer?.transferred()
+        lock.close()
     }
 }
 

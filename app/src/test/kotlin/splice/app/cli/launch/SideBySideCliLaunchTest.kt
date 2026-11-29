@@ -48,6 +48,8 @@ class SideBySideCliLaunchTest {
         assertEquals(Command.Launch(listOf("claude", "-p", "hi")), parser.parse(claudeArgs))
         assertEquals(Command.Launch(listOf("claude-desktop")), parser.parse(arrayOf("launch", "claude-desktop")))
         assertTrue(parser.help(arrayOf("launch", "--help"))?.contains("claude-desktop") == true)
+        assertTrue(parser.help(arrayOf("launch", "claude", "--help"))?.contains("--fail-if-exhausted") == true)
+        assertEquals(null, parser.help(arrayOf("launch", "claude", "--", "--help")))
     }
 
     @Test

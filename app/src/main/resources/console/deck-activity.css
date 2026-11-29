@@ -7,7 +7,7 @@
   --ac-strip-h: 13rem;
   --col-gap: 0.06rem;
   --fail-h: 0.3rem;
-  --day-rule: rgb(255 255 255 / 0.06);
+  --day-rule: var(--mark-hour);
   --now-w: 0.12rem;
   --share-h: 0.5rem;
   --share-gap: 0.12rem;
@@ -19,7 +19,7 @@
   --lx-row-h: 3.3rem;
   --rail-h: 1.6rem;
   --rail-seg-gap: 0.12rem;
-  --hover-col: rgb(255 255 255 / 0.1);
+  --hover-col: var(--fill-hover);
   --seg-a: 1;
   --seg-b: 0.7;
   --seg-c: 0.48;

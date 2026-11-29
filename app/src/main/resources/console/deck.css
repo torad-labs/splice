@@ -17,21 +17,22 @@
      factor (Nov 21, 2026, the person who uses it: "everything looks gigantic", and zoom "doesn't work"). */
   --root-size: 93.75%;
 
-  /* ground */
-  --ground: rgb(17 20 26);
-  /* the room: a lit space the deck floats in (light from the upper right, a cool pool low left, two orbits, a floor) */
-  --room-base: linear-gradient(155deg, rgb(21 25 32), rgb(24 29 37) 58%, rgb(10 12 16));
-  --room-wash-a: radial-gradient(ellipse at 80% 26%, rgb(96 96 104 / 0.34), transparent 48%);
-  --room-wash-b: radial-gradient(ellipse at 16% 74%, rgb(44 80 104 / 0.46), transparent 56%);
-  --room-wash-c: radial-gradient(ellipse at 50% 108%, rgb(150 120 90 / 0.16), transparent 50%);
-  --orbit-a: rgb(212 228 255 / 0.16);
-  --orbit-b: rgb(231 192 105 / 0.13);
-  --orbit-glow: rgb(167 213 238 / 0.03);
-  --floor-line: rgb(178 214 243 / 0.075);
+  /* ground: the night is black. Nothing tints it: the room's light is neutral and faint enough that the canvas stays
+     black between its pools, and depth comes from the surfaces (a near-black glass, its rim, a raised glass above it) */
+  --ground: rgb(0 0 0);
+  /* the room: a dark space the deck floats in (a faint light from the upper right, an ember at the floor, two orbits) */
+  --room-base: linear-gradient(rgb(0 0 0), rgb(0 0 0));
+  --room-wash-a: radial-gradient(ellipse at 80% 26%, rgb(255 255 255 / 0.04), transparent 48%);
+  --room-wash-b: radial-gradient(ellipse at 16% 74%, rgb(255 255 255 / 0.01), transparent 56%);
+  --room-wash-c: radial-gradient(ellipse at 50% 108%, rgb(231 192 105 / 0.03), transparent 50%);
+  --orbit-a: rgb(255 255 255 / 0.1);
+  --orbit-b: rgb(231 192 105 / 0.12);
+  --orbit-glow: rgb(255 255 255 / 0.012);
+  --floor-line: rgb(255 255 255 / 0.055);
   --floor-step-x: 8rem;
   --floor-step-y: 6.6rem;
-  --beam: rgb(198 231 225 / 0.16);
-  --beam-glow: rgb(177 227 221 / 0.04);
+  --beam: rgb(255 255 255 / 0.14);
+  --beam-glow: rgb(255 255 255 / 0.016);
   --room-persp: 900px;
   --floor-persp: 600px;
   --room-glow-r: 6rem;
@@ -40,15 +41,17 @@
   --orbit-b-w: 100vw; --orbit-b-h: 60vw; --orbit-b-x: 10%; --orbit-b-y: 33%; --orbit-b-rx: 66deg; --orbit-b-rz: 16deg;
   --floor-inset: 58% -20% -40%; --floor-rx: 62deg; --floor-mask: 65%; --floor-dir-x: 90deg; --floor-dir-y: 0deg;
   --beam-w: 46%; --beam-x: -4%; --beam-y: 86%; --beam-rz: -14deg;
-  --far-light-a: radial-gradient(80rem 52rem at 18% 10%, rgb(120 140 170 / 0.07), rgb(120 140 170 / 0.035) 30%, rgb(120 140 170 / 0.012) 60%, transparent);
-  --far-light-b: radial-gradient(90rem 60rem at 86% 96%, rgb(170 140 110 / 0.05), rgb(170 140 110 / 0.025) 30%, rgb(170 140 110 / 0.008) 60%, transparent);
-  --stage-light: radial-gradient(80rem 46rem at 52% 58%, rgb(255 255 255 / 0.03), transparent 70%);
-  --edge-dark: radial-gradient(140% 120% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.45));
-  --far-1: radial-gradient(95rem 60rem at 24% 26%, rgb(196 210 236 / 0.05), rgb(196 210 236 / 0.028) 30%, rgb(196 210 236 / 0.01) 60%, transparent);
-  --far-2: radial-gradient(110rem 70rem at 78% 70%, rgb(226 214 198 / 0.04), rgb(226 214 198 / 0.022) 30%, rgb(226 214 198 / 0.008) 60%, transparent);
-  --far-3: radial-gradient(80rem 50rem at 50% 115%, rgb(200 216 226 / 0.045), rgb(200 216 226 / 0.024) 30%, rgb(200 216 226 / 0.008) 60%, transparent);
+  --far-light-a: radial-gradient(80rem 52rem at 18% 10%, rgb(255 255 255 / 0.01), rgb(255 255 255 / 0.005) 30%, rgb(255 255 255 / 0.002) 60%, transparent);
+  --far-light-b: radial-gradient(90rem 60rem at 86% 96%, rgb(231 192 105 / 0.01), rgb(231 192 105 / 0.005) 30%, rgb(231 192 105 / 0.002) 60%, transparent);
+  --stage-light: radial-gradient(80rem 46rem at 52% 58%, rgb(255 255 255 / 0.008), transparent 70%);
+  --edge-dark: radial-gradient(140% 120% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.6));
+  --far-1: radial-gradient(95rem 60rem at 24% 26%, rgb(255 255 255 / 0.008), rgb(255 255 255 / 0.004) 30%, rgb(255 255 255 / 0.001) 60%, transparent);
+  --far-2: radial-gradient(110rem 70rem at 78% 70%, rgb(231 192 105 / 0.007), rgb(231 192 105 / 0.004) 30%, rgb(231 192 105 / 0.001) 60%, transparent);
+  --far-3: linear-gradient(transparent, transparent);
   --far-4: linear-gradient(transparent, transparent);
-  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.045 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");  --far-rate: 0.3;
+  /* no grain on the night ground: a film of noise is what turns a black screen grey. The day ground has a paper tooth. */
+  --grain: linear-gradient(transparent, transparent);
+  --far-rate: 0.3;
   --far-overscan: 40rem;
   --pool-w: 22rem;
   --pool-h: 3.4rem;
@@ -65,31 +68,32 @@
   --stop-4: 82%;
   --float-y: 0.7rem;
   --float-blur: 0.9rem;
-  --float-shadow: rgb(0 0 0 / 0.6);
+  --float-shadow: rgb(0 0 0 / 0.8);
 
   /* ink */
   --ink: rgb(255 255 255 / 0.96);
   --ink-quiet: rgb(255 255 255 / 0.7);
-  --ink-faint: rgb(255 255 255 / 0.54);
+  --ink-faint: rgb(255 255 255 / 0.56);
 
   /* field marks: what the glass bends */
-  --mark-hour: rgb(255 255 255 / 0.07);
-  --mark-day: rgb(255 255 255 / 0.18);
-  --mark-lane: rgb(255 255 255 / 0.09);
-  --mark-past: rgb(111 168 207 / 0.22);
+  --mark-hour: rgb(255 255 255 / 0.08);
+  --mark-day: rgb(255 255 255 / 0.2);
+  --mark-lane: rgb(255 255 255 / 0.1);
+  --mark-past: rgb(from var(--prussian) r g b / 0.24);
   --past-h: 34rem;
-  --mark-now: rgb(91 181 156 / 0.55);
-  --mark-zone: rgb(231 192 105 / 0.05);
+  --mark-now: rgb(from var(--verdigris) r g b / 0.6);
+  --mark-zone: rgb(from var(--ormolu) r g b / 0.06);
 
   /* pigments: each means one thing */
   --verdigris: rgb(91 181 156);
   --vermilion: rgb(226 86 59);
   --ormolu: rgb(231 192 105);
   --prussian: rgb(111 168 207);
-  /* a pigment as running text (highlighted code, an error's sentence): itself on the night ground, where each reads at
-     4:1 or more; on the day ground its day value below */
+  /* a pigment as running text (highlighted code, an error's sentence): itself on the night ground, where verdigris,
+     ormolu and prussian read at 5.7:1 or more on a fill on any glass. Vermilion reads at 4:1 there, so as text it is
+     lifted toward the ink, to 4.7:1. The day theme gives each pigment a day value, and its text a deeper one */
   --verdigris-text: var(--verdigris);
-  --vermilion-text: var(--vermilion);
+  --vermilion-text: color-mix(in oklab, var(--vermilion) 88%, var(--ink));
   --ormolu-text: var(--ormolu);
   --prussian-text: var(--prussian);
   /* a changed line's ground: taken out, put in */
@@ -107,18 +111,24 @@
   /* a provider with no colour of its own (a local server, a family the kit does not know) draws in none */
   --p-local: var(--ink-quiet);
 
-  /* glass: tint is graphite, dense in the middle and thin at the rim so the bent field shows at the edge */
-  --tint-core: rgb(26 28 32);
-  --tint-rim: rgb(44 47 53);
+  /* glass: near-black panels on the black ground. A shadow cannot lift a panel off black, so each panel is told from
+     the ground by its own tone and a hairline rim, and a panel that opens over the page (a menu, a lens, the composer)
+     is one step lighter with a brighter rim. Ground, then glass, then raised glass, then the rim: four tones, in order. */
+  --tint-core: rgb(13 13 14);
+  --tint-rim: rgb(32 32 34);
   --tint-core-a: 0.62;
   --tint-rim-a: 0.16;
-  --glass-shadow: rgb(0 0 0 / 0.5);
+  --glass-rim: rgb(255 255 255 / 0.09);
+  --glass-edge: rgb(255 255 255 / 0.07);
+  --raised-glass: rgb(21 21 23);
+  --raised-rim: rgb(255 255 255 / 0.14);
+  --glass-shadow: rgb(0 0 0 / 0.72);
   --glass-shadow-y: 1.4rem;
   --glass-shadow-blur: 3.6rem;
-  --glass-glow: rgb(255 255 255 / 0.045);
+  --glass-glow: rgb(255 255 255 / 0.04);
   --glass-glow-r: 16rem;
-  --vol-top: rgb(255 255 255 / 0.05);
-  --vol-bot: rgb(0 0 0 / 0.28);
+  --vol-top: rgb(255 255 255 / 0.04);
+  --vol-bot: rgb(0 0 0 / 0.34);
   --vol-top-y: 1.1rem;
   --vol-bot-y: 1.3rem;
   --vol-blur: 2.2rem;
@@ -134,7 +144,7 @@
   --press-r: 9rem;
   --fallback-frost: 1.2rem;
   --fallback-sat: 1.2;
-  --opaque-glass: rgb(26 27 31);
+  --opaque-glass: rgb(13 13 14);
 
   /* surface optics: bezel, depth and frost grow with the size of the surface */
   --nav-bezel: 2.2rem;  --nav-depth: 1.5rem;  --nav-frost: 0.36rem;  --nav-core-a: 0.5;
@@ -145,15 +155,16 @@
   --lens-sat: 1.14;
 
   /* fills on glass (never glass on glass) */
-  --fill: rgb(255 255 255 / 0.07);
-  --fill-hover: rgb(255 255 255 / 0.11);
-  --fill-on: rgb(255 255 255 / 0.15);
-  --tab-on: rgb(255 255 255 / 0.09);
-  --hairline: rgb(255 255 255 / 0.08);
-  --track: rgb(255 255 255 / 0.1);
-  --primary-bg: rgb(226 86 59 / 0.86);
+  --fill: rgb(255 255 255 / 0.08);
+  --fill-hover: rgb(255 255 255 / 0.12);
+  --fill-on: rgb(255 255 255 / 0.17);
+  --tab-on: rgb(255 255 255 / 0.11);
+  --hairline: rgb(255 255 255 / 0.11);
+  --track: rgb(255 255 255 / 0.13);
+  --primary-a: 0.86;
+  --primary-bg: rgb(from var(--vermilion) r g b / var(--primary-a));
   --primary-ink: rgb(255 255 255 / 0.98);
-  --focus-ring: rgb(111 168 207);
+  --focus-ring: var(--prussian);
 
   /* type: no light weights */
   --font-text: "Barlow", system-ui, sans-serif;
@@ -217,11 +228,11 @@
   --menu-max-h: 60vh;
   /* shared by the pages: small dots, a row flash, panel rows, wires, the search glass */
   --dot-s: 0.55rem;
-  --flash: rgb(111 168 207 / 0.16);
+  --flash: rgb(from var(--prussian) r g b / 0.16);
   --lr-pad: 1.1rem;
   --lr-gap: 0.7rem;
-  --wire: rgb(255 255 255 / 0.16);
-  --wire-live: rgb(91 181 156 / 0.55);
+  --wire: rgb(255 255 255 / 0.18);
+  --wire-live: rgb(from var(--verdigris) r g b / 0.6);
   --wire-w: 1.5;
   --wire-dash: 3 6;
   --wire-dot: 0.17rem;
@@ -230,10 +241,12 @@
   --find-list-h: 26rem;
   /* a pressable part on the field (Settings, Teams, Providers, Activity) */
   --pt-pad: 1.2rem;
-  --pt-rest: rgb(255 255 255 / 0.028);
-  --pt-hover: rgb(255 255 255 / 0.07);
+  --pt-rest: rgb(255 255 255 / 0.045);
+  --pt-hover: rgb(255 255 255 / 0.09);
+  --pt-rim: rgb(255 255 255 / 0.06);
+  --pt-rim-on: rgb(255 255 255 / 0.14);
   --pt-lift: -0.18rem;
-  --pt-shadow: 0 1.4rem 2.6rem -1.4rem rgb(0 0 0 / 0.55), 0 0.2rem 0.6rem rgb(0 0 0 / 0.18);
+  --pt-shadow: 0 1.4rem 2.6rem -1.4rem rgb(0 0 0 / 0.8), 0 0.2rem 0.6rem rgb(0 0 0 / 0.3);
   --go-s: 1.2rem;
   --go-a: 0.45;
   --menu-w: 17rem;
@@ -363,52 +376,85 @@
   --z-bar: 40;
   --z-menu: 50;
 }
+/* The day is warm cream paper: an ivory glass on a cream ground, a warm black ink, and warm hairlines and shadows (a
+   grey one reads as dirt on cream). No surface here is white, and no line or shadow is grey. */
 :root[data-theme="day"] {
-  --ground: rgb(234 234 230);
-  --room-base: linear-gradient(155deg, rgb(240 240 236), rgb(232 233 230) 58%, rgb(220 222 220));
-  --room-wash-a: radial-gradient(ellipse at 80% 26%, rgb(255 255 255 / 0.7), transparent 48%);
-  --room-wash-b: radial-gradient(ellipse at 16% 74%, rgb(150 180 205 / 0.3), transparent 56%);
-  --room-wash-c: radial-gradient(ellipse at 50% 108%, rgb(220 200 170 / 0.25), transparent 50%);
-  --orbit-a: rgb(40 60 90 / 0.12);
-  --orbit-b: rgb(160 120 50 / 0.12);
-  --orbit-glow: rgb(0 0 0 / 0.02);
-  --floor-line: rgb(40 60 90 / 0.06);
-  --beam: rgb(60 90 110 / 0.18);
-  --beam-glow: rgb(255 255 255 / 0.2);
-  --far-light-a: radial-gradient(60rem 40rem at 18% 12%, rgb(255 255 255 / 0.6), transparent 70%);
-  --far-light-b: radial-gradient(70rem 50rem at 84% 92%, rgb(210 200 185 / 0.4), transparent 70%);
-  --stage-light: radial-gradient(80rem 46rem at 52% 58%, rgb(255 255 255 / 0.5), transparent 70%);
-  --edge-dark: radial-gradient(140% 120% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.06));
+  --ground: rgb(246 241 231);
+  --room-base: linear-gradient(155deg, rgb(249 245 237), rgb(246 241 231) 58%, rgb(243 237 226));
+  --room-wash-a: radial-gradient(ellipse at 80% 26%, rgb(255 253 247 / 0.7), transparent 48%);
+  --room-wash-b: radial-gradient(ellipse at 16% 74%, rgb(236 224 204 / 0.16), transparent 56%);
+  --room-wash-c: radial-gradient(ellipse at 50% 108%, rgb(232 214 184 / 0.1), transparent 50%);
+  --orbit-a: rgb(84 60 24 / 0.13);
+  --orbit-b: rgb(170 120 30 / 0.16);
+  --orbit-glow: rgb(84 60 24 / 0.02);
+  --floor-line: rgb(84 60 24 / 0.06);
+  --beam: rgb(110 80 36 / 0.18);
+  --beam-glow: rgb(255 255 255 / 0.25);
+  --far-light-a: radial-gradient(60rem 40rem at 18% 12%, rgb(255 254 250 / 0.6), transparent 70%);
+  --far-light-b: radial-gradient(70rem 50rem at 84% 92%, rgb(236 224 204 / 0.14), transparent 70%);
+  --stage-light: radial-gradient(80rem 46rem at 52% 58%, rgb(255 254 250 / 0.45), transparent 70%);
+  --edge-dark: radial-gradient(140% 120% at 50% 50%, transparent 55%, rgb(84 60 24 / 0.035));
+  --far-1: radial-gradient(95rem 60rem at 24% 26%, rgb(255 254 250 / 0.3), rgb(255 254 250 / 0.15) 30%, rgb(255 254 250 / 0.05) 60%, transparent);
+  --far-2: radial-gradient(110rem 70rem at 78% 70%, rgb(255 254 250 / 0.2), rgb(255 254 250 / 0.1) 30%, rgb(255 254 250 / 0.03) 60%, transparent);
+  /* the paper's tooth: the same noise as a warm dark speck */
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.33 0 0 0 0 0.24 0 0 0 0 0.09 0 0 0 0.05 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   --pool-a: 0.1;
   --glint-a: 0.4;
-  --float-shadow: rgb(40 44 50 / 0.14);
-  --ink: rgb(14 16 18 / 0.94);
-  --ink-quiet: rgb(14 16 18 / 0.68);
-  --ink-faint: rgb(14 16 18 / 0.52);
-  /* on the day ground a pigment reads at under 2:1 as text (ormolu 1.3:1), so each is mixed toward the ink until it
-     reads at 5:1 on the ground code stands on (Nov 21, 2026, computed as the browser mixes them) */
-  --verdigris-text: color-mix(in oklab, var(--verdigris) 50%, var(--ink));
-  --vermilion-text: color-mix(in oklab, var(--vermilion) 60%, var(--ink));
-  --ormolu-text: color-mix(in oklab, var(--ormolu) 42%, var(--ink));
-  --prussian-text: color-mix(in oklab, var(--prussian) 50%, var(--ink));
-  --mark-hour: rgb(0 0 0 / 0.06);
-  --mark-day: rgb(0 0 0 / 0.14);
-  --mark-lane: rgb(0 0 0 / 0.07);
-  --tint-core: rgb(250 250 248);
-  --tint-rim: rgb(240 240 236);
+  --float-shadow: rgb(84 60 24 / 0.18);
+  --ink: rgb(28 22 14 / 0.94);
+  --ink-quiet: rgb(28 22 14 / 0.72);
+  --ink-faint: rgb(28 22 14 / 0.62);
+  /* The night's pigments are lights: on cream they read at under 2.2:1 (ormolu 1.5:1), as a lamp or as a word. So the
+     day has its own, each deep enough to read at 4.5:1 or more as a word on the cream ground and on the ivory glass,
+     and still a colour as a lamp or a meter. As running text on a fill (highlighted code, a badge) each is mixed a
+     little further toward the ink, to 4.8:1 or more on a fill laid on a fill. */
+  --verdigris: rgb(18 122 98);
+  --vermilion: rgb(196 50 26);
+  --ormolu: rgb(150 96 6);
+  --prussian: rgb(32 102 160);
+  --verdigris-text: color-mix(in oklab, var(--verdigris) 80%, var(--ink));
+  --vermilion-text: color-mix(in oklab, var(--vermilion) 84%, var(--ink));
+  --ormolu-text: color-mix(in oklab, var(--ormolu) 80%, var(--ink));
+  --prussian-text: color-mix(in oklab, var(--prussian) 86%, var(--ink));
+  /* a provider's colour by day: the same hue, deep enough for its dot, its meter and its line to stand on cream at
+     4.3:1 or more */
+  --p-claude: rgb(186 80 30);
+  --p-chatgpt: rgb(0 126 120);
+  --p-grok: rgb(52 92 214);
+  --p-muse: rgb(126 76 214);
+  --p-kimi: rgb(94 120 16);
+  --p-deepseek: rgb(196 52 118);
+  --p-openrouter: rgb(138 100 68);
+  --mark-hour: rgb(64 46 20 / 0.09);
+  --mark-day: rgb(64 46 20 / 0.17);
+  --mark-lane: rgb(64 46 20 / 0.09);
+  --tint-core: rgb(253 250 244);
+  --tint-rim: rgb(240 233 220);
   --tint-rim-a: 0.24;
-  --glass-shadow: rgb(40 44 50 / 0.18);
-  --glass-glow: rgb(255 255 255 / 0.3);
-  --vol-top: rgb(255 255 255 / 0.4);
-  --vol-bot: rgb(0 0 0 / 0.08);
-  --press-lift: rgb(255 255 255 / 0.4);
-  --opaque-glass: rgb(248 248 246);
-  --fill: rgb(0 0 0 / 0.05);
-  --fill-hover: rgb(0 0 0 / 0.08);
-  --fill-on: rgb(0 0 0 / 0.1);
-  --tab-on: rgb(0 0 0 / 0.06);
-  --hairline: rgb(0 0 0 / 0.08);
-  --track: rgb(0 0 0 / 0.1);
+  --glass-rim: rgb(64 46 20 / 0.1);
+  --glass-edge: rgb(255 255 255 / 0.9);
+  --raised-glass: rgb(255 253 249);
+  --raised-rim: rgb(64 46 20 / 0.13);
+  --glass-shadow: rgb(84 60 24 / 0.14);
+  --glass-glow: rgb(255 255 255 / 0.5);
+  --vol-top: rgb(255 255 255 / 0.6);
+  --vol-bot: rgb(120 90 40 / 0.06);
+  --press-lift: rgb(64 46 20 / 0.06);
+  --opaque-glass: rgb(253 250 244);
+  --fill: rgb(64 46 20 / 0.06);
+  --fill-hover: rgb(64 46 20 / 0.09);
+  --fill-on: rgb(64 46 20 / 0.13);
+  --tab-on: rgb(64 46 20 / 0.08);
+  --hairline: rgb(64 46 20 / 0.12);
+  --track: rgb(64 46 20 / 0.12);
+  --primary-a: 1;
+  --primary-ink: rgb(255 253 248);
+  --wire: rgb(64 46 20 / 0.22);
+  --pt-rest: rgb(255 253 249 / 0.62);
+  --pt-hover: rgb(255 253 249 / 0.96);
+  --pt-rim: rgb(64 46 20 / 0.07);
+  --pt-rim-on: rgb(64 46 20 / 0.14);
+  --pt-shadow: 0 1.4rem 2.6rem -1.4rem rgb(84 60 24 / 0.26), 0 0.2rem 0.6rem rgb(84 60 24 / 0.08);
 }
 @property --mat { syntax: "<number>"; inherits: false; initial-value: 1; }
 html { font-size: var(--root-size); background: var(--ground); color: var(--ink); color-scheme: dark; }
@@ -459,6 +505,8 @@ a.btn { text-decoration: none; }
 .glass {
   --mat: 1;
   --core-a: var(--tint-core-a);
+  --glass-bg: var(--opaque-glass);
+  --rim: var(--glass-rim);
   position: fixed;
   isolation: isolate;
   border: 0;
@@ -469,13 +517,17 @@ a.btn { text-decoration: none; }
      32 ms with neither, and the page at rest held a quarter of a core against none. The person who uses this console
      found it too slow to use. The solid panel is the one the kit already drew for people who ask for less
      transparency; its rim, its shadow and its light are unchanged. */
-  background: var(--opaque-glass);
+  background: var(--glass-bg);
+  /* the rim: a hairline round the panel and a lit top edge. On the black ground it is what draws the panel's shape */
+  box-shadow: 0 0 0 var(--hair) var(--rim), inset 0 var(--hair) 0 var(--glass-edge);
   /* a panel that opens comes in with its --mat, as the glass's tint did */
   opacity: var(--mat);
   transition: --mat var(--dur) var(--ease);
 }
 .glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; box-shadow: 0 var(--glass-shadow-y) var(--glass-shadow-blur) rgb(from var(--glass-shadow) r g b / calc(alpha * var(--mat))); }
 .glass::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; box-shadow: inset 0 var(--vol-top-y) var(--vol-blur) var(--vol-spread) var(--vol-top), inset 0 calc(-1 * var(--vol-bot-y)) var(--vol-blur) var(--vol-spread) var(--vol-bot); background: radial-gradient(circle var(--glass-glow-r) at var(--lx, var(--light-x0)) var(--ly, 0), var(--glass-glow), transparent var(--fade-stop)); }
+/* a panel that opens over the page stands one tone above the panels that hold it */
+.lens, .menu, .picker, .suggest, .find, .comp { --glass-bg: var(--raised-glass); --rim: var(--raised-rim); }
 /* top: two separate glasses, both capsules. Wordmark is a title: it sits on the field, not on glass. */
 .brand { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4); color: var(--ink); text-decoration: none; }
 .brand b { font-weight: var(--w-med); font-size: var(--fs-brand); letter-spacing: var(--track-brand); }
@@ -795,8 +847,8 @@ body.no-comp .scroll-edge.bottom { height: var(--nocomp-edge-h); }
 
 /* a part: content on the field you press to grow its glass. It rests on a faint fill, lifts on hover, and carries an
    open mark (Deck.ICON.open) in its corner, so it reads as pressable before it is pressed. */
-.pt { position: relative; display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
-.pt:hover, .pt[aria-expanded="true"] { background: var(--pt-hover); transform: translateY(var(--pt-lift)); box-shadow: var(--pt-shadow); }
+.pt { position: relative; display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); box-shadow: inset 0 0 0 var(--hair) var(--pt-rim); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
+.pt:hover, .pt[aria-expanded="true"] { background: var(--pt-hover); transform: translateY(var(--pt-lift)); box-shadow: inset 0 0 0 var(--hair) var(--pt-rim-on), var(--pt-shadow); }
 .pt:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
 .pt-name { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; }
 .pt-fig { font-family: var(--font-data); font-size: var(--fs-big); line-height: var(--lh-figure); white-space: nowrap; }

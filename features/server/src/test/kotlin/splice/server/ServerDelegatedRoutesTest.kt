@@ -51,7 +51,7 @@ internal class ServerDelegatedRoutesTest {
 
         override fun forwarded(head: String): List<String> = listOf(SCOPE.lowercase(), EXTRA_KEY)
     }
-    private val rig = ServerRig(upstreams = upstreams, gateway = door)
+    private val rig = ServerRig(clock = SetClock(), upstreams = upstreams, gateway = door)
 
     @AfterEach
     fun stop() {
@@ -74,7 +74,7 @@ internal class ServerDelegatedRoutesTest {
         assertTrue("data: [DONE]" in native.body(), native.body())
         assertTrue(native.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream"))
         assertEquals(HttpStatus.OK, turn("/claude-team/v1/%6dessages", service).statusCode())
-        assertEquals(DOOR_ANSWER, turn("/door/v1/messages", service).body())
+        assertEquals(DOOR_ANSWER, turn(DOOR_MESSAGES, service).body())
 
         val egress = box.asked.associateBy { it.path }
         assertEquals(setOf("/v1/chat/completions", "/v1/messages"), egress.keys)
@@ -120,6 +120,7 @@ internal class ServerDelegatedRoutesTest {
             "/server/api/keys" to null,
             "/server/mod/fixture/model" to "{}",
             "/server/profile" to null,
+            "/server/forward-auth" to null,
             "/server/readiness" to null,
             "/server/people/$TARGET/status" to null,
             "/door/v1/models" to null,
@@ -160,14 +161,34 @@ internal class ServerDelegatedRoutesTest {
             put("daily_usd", 0.25)
         }
         assertInstanceOf(ServerAnswer.Done::class.java, runBlocking { mode.books.budgetApi.set(budget) })
-        assertEquals(HttpStatus.OK, turn("/door/v1/messages", service).statusCode())
-        val refused = ask("/door/v1/messages", target, """{"model":"m"}""")
+        assertEquals(HttpStatus.OK, turn(DOOR_MESSAGES, service).statusCode())
+        val refused = ask(DOOR_MESSAGES, target, MESSAGE_BODY)
         assertEquals(HttpStatus.BAD_REQUEST, refused.statusCode(), refused.body())
         assertTrue("daily budget of $TARGET is spent" in refused.body(), refused.body())
 
         rig.close()
         assertEquals(0.5, ledger().sumOf { it.costUsd ?: 0.0 })
         assertTrue(ledger().none { it.person == ACTOR })
+    }
+
+    @Test
+    fun `delegated turns use the target rate limit even when the actor has no ordinary capacity left`() {
+        val mode = open()
+        val actor = rig.keyFor(ACTOR)
+        val target = rig.keyFor(TARGET)
+        val service = issue(actor)
+        setPerson(mode, ACTOR, """{"rpm":1}""")
+        setPerson(mode, TARGET, """{"rpm":1}""")
+
+        assertEquals(HttpStatus.OK, ask(DOOR_MESSAGES, actor, MESSAGE_BODY).statusCode())
+        assertEquals(HttpStatus.OK, turn(DOOR_MESSAGES, service).statusCode())
+        val refused = ask(DOOR_MESSAGES, target, MESSAGE_BODY)
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, refused.statusCode(), refused.body())
+        assertTrue(refused.headers().firstValue("Retry-After").isPresent)
+
+        rig.close()
+        val charged = ledger().filter { it.costUsd != null }
+        assertEquals(listOf(TARGET, ACTOR).sorted(), charged.map { it.person }.sorted())
     }
 
     private fun open(): ServerMode {
@@ -201,7 +222,7 @@ internal class ServerDelegatedRoutesTest {
     private fun recorded(file: String): List<String> =
         state.resolve("server").resolve(file).let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }
 
-    private fun turn(path: String, key: String, body: String = """{"model":"m"}"""): HttpResponse<String> =
+    private fun turn(path: String, key: String, body: String = MESSAGE_BODY): HttpResponse<String> =
         ask(path, key, body, listOf(TARGET))
 
     private fun ask(
@@ -226,3 +247,5 @@ private const val ACTOR = "control"
 private const val TARGET = "alice"
 private const val SCOPE = "X-SpLiCe-On-BeHaLf-Of"
 private const val EXTRA_KEY = "x-fixture-key"
+private const val DOOR_MESSAGES = "/door/v1/messages"
+private const val MESSAGE_BODY = """{"model":"m"}"""

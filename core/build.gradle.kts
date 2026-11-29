@@ -18,7 +18,7 @@ dependencies {
 
 // The installer and the explanatory link read the same pin the release tool reads.
 tasks.processResources {
-    from(rootProject.layout.projectDirectory.file("tools/release/seatd-pipe.json"))
+    from(rootProject.layout.projectDirectory.file("tools/release/seatd.json"))
 }
 
 // Fixture laws that must FAIL when the guard works. They live in their own source set: it is on the launcher test's classpath

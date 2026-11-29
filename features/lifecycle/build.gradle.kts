@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":integrations-topology"))
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.commons.compress)
+    testFixturesImplementation(libs.commons.compress)
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))
     testImplementation(libs.ktor.server.test.host) {

@@ -2,9 +2,11 @@ package splice.lifecycle.seatd
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarConstants.DEFAULT_RCDSIZE
+import org.apache.commons.compress.archivers.tar.TarConstants.LF_DIR
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_NORMAL
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_OFFSET
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_OLDNORM
+import org.apache.commons.compress.archivers.tar.TarConstants.LF_SYMLINK
 import org.apache.commons.compress.archivers.tar.TarConstants.NAMELEN
 import splice.lifecycle.upgrade.TRANSFER_BUFFER_BYTES
 import java.io.EOFException
@@ -15,11 +17,38 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipException
 
+private const val SYMLINK_OFFSET = LF_OFFSET + 1
+
+private val COMMON_REGULAR_FILES = setOf(SEATD_BINARY, "LICENSE", "THIRD_PARTY_NOTICES.md")
+private val LINUX_REGULAR_FILES = setOf(
+    "libseatd_screen.so",
+    "seatd.service",
+    "seatd-holder.service",
+    "seatd-web.service",
+    "seatd-agy-mirror.service",
+)
+private val DARWIN_REGULAR_FILES = setOf(
+    "libseatd_screen.dylib",
+    "ai.torad.seatd.plist",
+    "ai.torad.seatd-holder.plist",
+    "ai.torad.seatd-web.plist",
+)
+private val ALLOWED_SYMLINKS = setOf(
+    SEAT_BINARY,
+    SEATD_PIPE_BINARY,
+    "seatd-daemon",
+    "seatd-holder",
+    "seatd-attach",
+    "seatd-send",
+    "seatd-web",
+)
+private val REQUIRED_ENTRIES = COMMON_REGULAR_FILES + SEATD_PIPE_BINARY
+
 /** Reads raw records so metadata entries are rejected, not interpreted or hidden by a higher-level tar iterator. */
 internal class SeatdArchive {
-    fun unpack(archive: Path, staging: Path): Boolean = try {
+    fun unpack(archive: Path, staging: Path, version: String, platform: SeatdPlatform): Boolean = try {
         Files.newInputStream(archive).use { raw ->
-            GZIPInputStream(raw).use { input -> unpack(input, staging) }
+            GZIPInputStream(raw).use { input -> unpack(input, staging, version, platform) }
         }
     } catch (_: ZipException) {
         false
@@ -27,30 +56,57 @@ internal class SeatdArchive {
         false
     }
 
-    private fun unpack(input: InputStream, staging: Path): Boolean {
-        val targets = linkedMapOf(
-            SEATD_PIPE_BINARY to staging.resolve(SEATD_PIPE_BINARY),
-            "LICENSE" to staging.resolve("LICENSE"),
-            "THIRD_PARTY_NOTICES.md" to staging.resolve("THIRD_PARTY_NOTICES.md"),
-        )
+    private fun unpack(input: InputStream, staging: Path, version: String, platform: SeatdPlatform): Boolean {
+        val key = platform.key() ?: return false
+        val allowedRegular = COMMON_REGULAR_FILES + if (platform.linux) LINUX_REGULAR_FILES else DARWIN_REGULAR_FILES
+        val state = UnpackState("seatd-$version-$key/", allowedRegular, staging)
         var header = input.readNBytes(DEFAULT_RCDSIZE)
         while (!zeroRecord(header)) {
-            val entry = regularFile(header) ?: return false
-            val target = targets.remove(entry.name)
-            if (target == null || !copy(input, target, entry.size)) return false
+            if (!extractEntry(header, input, state)) return false
             header = input.readNBytes(DEFAULT_RCDSIZE)
         }
-        return targets.isEmpty() && zeroRecord(input.readNBytes(DEFAULT_RCDSIZE)) && onlyZerosRemain(input)
+        return state.complete() && zeroRecord(input.readNBytes(DEFAULT_RCDSIZE)) && onlyZerosRemain(input)
     }
 
-    private fun regularFile(header: ByteArray): TarArchiveEntry? {
-        if (header.size != DEFAULT_RCDSIZE || !normalType(header[LF_OFFSET])) return null
+    private fun extractEntry(header: ByteArray, input: InputStream, state: UnpackState): Boolean {
+        val entry = parseHeader(header) ?: return false
+        val type = header[LF_OFFSET]
+        return when {
+            type == LF_DIR -> acceptRootDir(entry, state)
+            normalType(type) -> extractRegular(entry, input, state)
+            type == LF_SYMLINK -> extractSymlink(header, entry, state)
+            else -> false
+        }
+    }
+
+    private fun parseHeader(header: ByteArray): TarArchiveEntry? {
+        if (header.size != DEFAULT_RCDSIZE) return null
         val rawName = header.decodeToString(endIndex = NAMELEN).substringBefore('\u0000')
         return try {
             TarArchiveEntry(header).takeIf { it.isCheckSumOK && it.size >= 0 && it.name == rawName }
         } catch (_: IllegalArgumentException) {
             null
         }
+    }
+
+    private fun acceptRootDir(entry: TarArchiveEntry, state: UnpackState): Boolean {
+        val ok = entry.size == 0L && entry.name == state.prefix && !state.seenRootDir
+        if (ok) state.seenRootDir = true
+        return ok
+    }
+
+    private fun extractRegular(entry: TarArchiveEntry, input: InputStream, state: UnpackState): Boolean {
+        val target = state.takeRegular(entry.name) ?: return false
+        return copy(input, target, entry.size)
+    }
+
+    private fun extractSymlink(header: ByteArray, entry: TarArchiveEntry, state: UnpackState): Boolean {
+        val rawLink = header.decodeToString(SYMLINK_OFFSET, SYMLINK_OFFSET + NAMELEN).substringBefore('\u0000')
+        val validTarget = entry.size == 0L && rawLink == SEATD_BINARY && entry.linkName == SEATD_BINARY
+        val target = if (validTarget) state.takeSymlink(entry.name) else null
+        if (target == null) return false
+        Files.createSymbolicLink(target, Path.of(SEATD_BINARY))
+        return true
     }
 
     private fun normalType(flag: Byte): Boolean = flag == LF_NORMAL || flag == LF_OLDNORM
@@ -82,5 +138,30 @@ internal class SeatdArchive {
             count = input.read(bytes)
         }
         return true
+    }
+
+    private class UnpackState(
+        val prefix: String,
+        allowedRegular: Set<String>,
+        staging: Path,
+    ) {
+        var seenRootDir: Boolean = false
+        private val regularTargets: MutableMap<String, Path> = allowedRegular.associateTo(LinkedHashMap()) { name ->
+            "$prefix$name" to staging.resolve(name)
+        }
+        private val symlinkTargets: MutableMap<String, Path> = ALLOWED_SYMLINKS.associateTo(LinkedHashMap()) { name ->
+            "$prefix$name" to staging.resolve(name)
+        }
+        private val remainingRequired: MutableSet<String> = REQUIRED_ENTRIES.mapTo(LinkedHashSet()) { "$prefix$it" }
+
+        fun takeRegular(entryName: String): Path? = regularTargets.remove(entryName)?.also {
+            remainingRequired.remove(entryName)
+        }
+
+        fun takeSymlink(entryName: String): Path? = symlinkTargets.remove(entryName)?.also {
+            remainingRequired.remove(entryName)
+        }
+
+        fun complete(): Boolean = remainingRequired.isEmpty()
     }
 }

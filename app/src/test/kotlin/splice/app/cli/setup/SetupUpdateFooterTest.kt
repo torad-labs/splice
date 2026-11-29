@@ -240,7 +240,7 @@ class SetupUpdateFooterTest {
     }
 
     @Test
-    fun `a failed seatd-pipe install leaves an open item instead of green Up to date`(@TempDir home: Path) {
+    fun `a failed seatd install leaves an open item instead of green Up to date`(@TempDir home: Path) {
         val said = StringBuilder()
         UserHome.within(home) {
             seedToml(home)
@@ -266,7 +266,7 @@ class SetupUpdateFooterTest {
             )
             runBlocking { runner.run() }
         }
-        assertTrue("seatd-pipe" in said && "splice setup --update" in said, said.toString())
+        assertTrue("seatd" in said && "splice setup --update" in said, said.toString())
         assertFalse("Up to date." in said, said.toString())
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said.toString())
     }

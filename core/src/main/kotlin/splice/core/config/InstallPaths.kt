@@ -31,14 +31,20 @@ public class InstallPaths(
         ?: envReader("SPLICE_SHARE_DIR")?.let { Paths.get(it) }
         ?: UserHome.dir(envReader).resolve(".local/share/splice")
 
-    /** The companion store shared by the installer and both launchers. */
+    /** The seatd bundle store shared by the installer and launchers. */
     public val seatdRoot: Path get() = shareDir.resolve("seatd").toAbsolutePath().normalize()
 
-    /** The bundled pin's path, even before installation; the launchers test it when they run. */
+    /** The bundled pin's main multi-call seatd binary path, even before installation. */
+    public val seatdBin: Path?
+        get() = seatdVersionDir()?.resolve("seatd")
+
+    /** The bundled pin's seatd-pipe symlink path, even before installation; the launchers test it when they run. */
     public val desktopPipe: Path?
-        get() = JsonScalars.str(seatdPipePinDocument, "version")
-            ?.takeIf(SEATD_VERSION_SEGMENT::matches)
-            ?.let { seatdRoot.resolve(it).resolve("seatd-pipe") }
+        get() = seatdVersionDir()?.resolve("seatd-pipe")
+
+    private fun seatdVersionDir(): Path? = JsonScalars.str(seatdPipePinDocument, "version")
+        ?.takeIf(SEATD_VERSION_SEGMENT::matches)
+        ?.let(seatdRoot::resolve)
 }
 
 // The pin is trusted release data, but a version must still be one path segment.

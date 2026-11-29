@@ -26,22 +26,32 @@ import java.util.HexFormat
 class SeatdInstallerTest(@TempDir scratch: Path) {
     private val home = scratch
     private val share = home.resolve("share with spaces")
-    private val installer = SeatdInstaller(EnvReader { key -> share.toString().takeIf { key == "SPLICE_SHARE_DIR" } })
+    private val bin = home.resolve("local bin")
+    private val installer = SeatdInstaller(
+        EnvReader { key ->
+            when (key) {
+                "SPLICE_SHARE_DIR" -> share.toString()
+                "SPLICE_BIN_DIR" -> bin.toString()
+                else -> null
+            }
+        },
+    )
     private val release = home.resolve("released-splice")
-    private val asset = release.resolve("seatd-pipe-renamed.tar.gz")
-    private val binary = "stand-in executable".toByteArray()
-    private val archives = SeatdArchiveFixture(binary)
-    private val archive = archives.bytes()
-    private val target = share.resolve("seatd/3.0.0/seatd-pipe")
-    private val retry = "splice desktop on"
     private val platform = SeatdPlatform()
+    private val asset = release.resolve("seatd-3.0.0-${requireNotNull(platform.key())}.tar.gz")
+    private val binary = "stand-in executable".toByteArray()
+    private val archives = SeatdArchiveFixture(binary, "3.0.0", platform)
+    private val archive = archives.bytes()
+    private val target = share.resolve("seatd/3.0.0/seatd")
+    private val targetPipe = share.resolve("seatd/3.0.0/seatd-pipe")
+    private val retry = "splice desktop on"
     private val pin = requireNotNull(SeatdPins.bundled).copy(
         version = "3.0.0",
         platforms = mapOf(requireNotNull(platform.key()) to SeatdAsset(asset.fileName.toString(), sha256(archive))),
     )
 
     @Test
-    fun `a verified download lands executable at the versioned path and can be found there`() = inHome {
+    fun `a verified download lands the full bundle and links seatd and seat in binDir`() = inHome {
         assertNull(installer.installed(pin, platform))
         publish(archive)
 
@@ -51,8 +61,51 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         assertEquals(result.location, installer.installed(pin, platform))
         assertArrayEquals(binary, Files.readAllBytes(target))
         assertEquals(PosixFilePermissions.fromString("rwxr-xr-x"), Files.getPosixFilePermissions(target))
+        assertTrue(Files.isSymbolicLink(targetPipe))
+        assertEquals(Path.of("seatd"), Files.readSymbolicLink(targetPipe))
+        assertTrue(Files.isExecutable(targetPipe))
         assertEquals(archives.license, Files.readString(target.resolveSibling("LICENSE")))
         assertEquals(archives.notices, Files.readString(target.resolveSibling("THIRD_PARTY_NOTICES.md")))
+        val screenLib = if (platform.linux) "libseatd_screen.so" else "libseatd_screen.dylib"
+        assertTrue(Files.isRegularFile(target.resolveSibling(screenLib)))
+        assertEquals(target, Files.readSymbolicLink(bin.resolve("seatd")))
+        assertEquals(target.resolveSibling("seat"), Files.readSymbolicLink(bin.resolve("seat")))
+    }
+
+    @Test
+    fun `binDir symlinks update splice-owned links without overwriting user-managed installs`() = inHome {
+        Files.createDirectories(bin)
+        val userManaged = home.resolve(".local/lib/seatd/seatd")
+        Files.createDirectories(userManaged.parent)
+        Files.writeString(userManaged, "user-managed")
+        Files.createSymbolicLink(bin.resolve("seatd"), userManaged)
+
+        val oldSpliceSeat = share.resolve("seatd/2.0.0/seat")
+        Files.createDirectories(oldSpliceSeat.parent)
+        Files.createSymbolicLink(bin.resolve("seat"), oldSpliceSeat)
+
+        publish(archive)
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, install())
+
+        assertEquals(userManaged, Files.readSymbolicLink(bin.resolve("seatd")))
+        assertEquals(target.resolveSibling("seat"), Files.readSymbolicLink(bin.resolve("seat")))
+    }
+
+    @Test
+    fun `a full install atomically replaces an older slim seatd-pipe directory of the same version`() = inHome {
+        val legacyPipe = share.resolve("seatd/3.0.0/seatd-pipe")
+        Files.createDirectories(legacyPipe.parent)
+        Files.writeString(legacyPipe, "legacy slim")
+        Files.setPosixFilePermissions(legacyPipe, PosixFilePermissions.fromString("rwxr-xr-x"))
+        assertNull(installer.installed(pin, platform))
+        assertTrue(installer.hasInstallation())
+
+        publish(archive)
+        val result = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, install())
+
+        assertEquals(SeatdInstaller.Location(target, "3.0.0"), result.location)
+        assertTrue(Files.isSymbolicLink(legacyPipe))
+        assertEquals(Path.of("seatd"), Files.readSymbolicLink(legacyPipe))
     }
 
     @Test
@@ -65,12 +118,13 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
                 name to sum
             }
         }
+        val bundledArchive = SeatdArchiveFixture(binary, bundled.version, platform).bytes()
         val reviewedAssets = bundled.platforms.mapValues { (_, row) ->
-            row.copy(sha256 = sums?.getValue(row.asset) ?: sha256(archive))
+            row.copy(sha256 = sums?.getValue(row.asset) ?: sha256(bundledArchive))
         }
         val reviewed = bundled.copy(platforms = reviewedAssets)
         val row = reviewed.platforms.getValue(requireNotNull(platform.key()))
-        val bytes = staged?.let { Files.readAllBytes(it.resolve(row.asset)) } ?: archive
+        val bytes = staged?.let { Files.readAllBytes(it.resolve(row.asset)) } ?: bundledArchive
         val fetch = UpgradeFetch { url ->
             assertEquals("https://splice.torad.ai/download/v$GATEWAY_VERSION/${row.asset}", url)
             bytes
@@ -78,9 +132,10 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
 
         val result = installer.install(reviewed, platform, retry, fetch)
         val installed = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
-        val path = share.resolve("seatd/${bundled.version}/seatd-pipe")
+        val path = share.resolve("seatd/${bundled.version}/seatd")
         assertEquals(SeatdInstaller.Location(path, bundled.version), installed.location)
         assertTrue(Files.isExecutable(path))
+        assertTrue(Files.isExecutable(path.resolveSibling("seatd-pipe")))
     }
 
     @Test
@@ -94,7 +149,18 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "path traversal", "absolute path", "symlink", "device", "extra file", "missing program", "pax metadata",
+            "path traversal",
+            "nested traversal",
+            "absolute path",
+            "wrong prefix",
+            "symlink escape",
+            "unexpected symlink",
+            "wrong platform file",
+            "device",
+            "extra file",
+            "missing program",
+            "missing pipe symlink",
+            "pax metadata",
         ],
     )
     fun `a verified archive with an invalid inventory installs nothing`(kind: String) = inHome {
@@ -118,7 +184,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         failed(
             install(),
             SeatdInstaller.Failure.DOWNLOAD_FAILED,
-            "No published Splice $GATEWAY_VERSION release with seatd-pipe",
+            "No published Splice $GATEWAY_VERSION release with seatd",
             "Install a released Splice",
             "https://splice.torad.ai/download",
             retry,
@@ -161,7 +227,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
                 UpgradeFetch { error("An unreleased pin must not download") },
             ),
             SeatdInstaller.Failure.NO_REVIEWED_RELEASE,
-            "No reviewed seatd-pipe release is pinned yet",
+            "No reviewed seatd release is pinned yet",
             seatdPipeRepository,
         )
         assertNull(installer.installed(placeholder, platform))
@@ -179,6 +245,20 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     }
 
     @Test
+    fun `a symlinked seatd root is never reported as installed`() = inHome {
+        val realRoot = Files.createDirectories(home.resolve("real-seatd"))
+        val dir = Files.createDirectories(realRoot.resolve("3.0.0"))
+        val binFile = Files.write(dir.resolve("seatd"), binary)
+        Files.setPosixFilePermissions(binFile, PosixFilePermissions.fromString("rwxr-xr-x"))
+        Files.createSymbolicLink(dir.resolve("seatd-pipe"), Path.of("seatd"))
+        Files.createDirectories(share)
+        Files.createSymbolicLink(share.resolve("seatd"), realRoot)
+
+        assertNull(installer.installed(pin, platform))
+        assertFalse(installer.hasInstallation())
+    }
+
+    @Test
     fun `a release with placeholder checksums refuses before it can fetch anything`() = inHome {
         val unreviewed = "0".repeat(64)
         val placeholder = pin.copy(platforms = pin.platforms.mapValues { (_, row) -> row.copy(sha256 = unreviewed) })
@@ -186,7 +266,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         failed(
             installer.install(placeholder, platform, retry, UpgradeFetch { error("A placeholder must not download") }),
             SeatdInstaller.Failure.NO_REVIEWED_RELEASE,
-            "No reviewed seatd-pipe release is pinned yet",
+            "No reviewed seatd release is pinned yet",
         )
         assertFalse(Files.exists(share))
     }
@@ -205,9 +285,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     @Test
     fun `an installed pinned version is kept without downloading or pruning again`() = inHome {
         val existing = version("1.0.0")
-        Files.createDirectories(target.parent)
-        Files.write(target, binary)
-        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwxr-xr-x"))
+        version("3.0.0")
 
         val result = assertInstanceOf(SeatdInstaller.Result.AlreadyInstalled::class.java, install())
 
@@ -221,7 +299,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         val rollback = version("2.10.0")
         val stale = version("2.9.0")
         val newer = version("4.0.0")
-        val running = share.resolve("seatd/1.0.0/seatd-pipe")
+        val running = share.resolve("seatd/1.0.0/seatd")
         Files.createDirectories(running.parent)
         val session = startSession(running)
         try {
@@ -283,11 +361,13 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     }
 
     private fun version(version: String): Path {
-        val path = share.resolve("seatd/$version/seatd-pipe")
-        Files.createDirectories(path.parent)
-        return Files.write(path, binary).also {
-            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwxr-xr-x"))
-        }
+        val dir = share.resolve("seatd/$version")
+        Files.createDirectories(dir)
+        val binPath = Files.write(dir.resolve("seatd"), binary)
+        Files.setPosixFilePermissions(binPath, PosixFilePermissions.fromString("rwxr-xr-x"))
+        Files.createSymbolicLink(dir.resolve("seatd-pipe"), Path.of("seatd"))
+        Files.createSymbolicLink(dir.resolve("seat"), Path.of("seatd"))
+        return binPath
     }
 
     private fun failed(result: SeatdInstaller.Result, kind: SeatdInstaller.Failure, vararg words: String) {

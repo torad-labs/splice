@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import type { StagedManifest } from "./dist.ts";
 
-const PIN = "tools/release/seatd-pipe.json";
+const PIN = "tools/release/seatd.json";
 const PLATFORMS = ["linux-x86_64", "linux-aarch64", "darwin-arm64", "darwin-x86_64"] as const;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 const SHA256 = /^[a-f0-9]{64}$/i;
@@ -32,8 +32,8 @@ export function readSeatdPin(repoRoot: string): SeatdPin {
     }
     for (const platform of PLATFORMS) {
       const row = pin.platforms[platform];
-      if (row?.asset !== `seatd-pipe-${pin.version}-${platform}.tar.gz`) {
-        throw new Error(`expected the slim archive for ${platform}`);
+      if (row?.asset !== `seatd-${pin.version}-${platform}.tar.gz`) {
+        throw new Error(`expected the release bundle archive for ${platform}`);
       }
       const url = new URL(assetUrl(pin, row));
       if (url.protocol !== "https:" || !url.pathname.endsWith(`/v${pin.version}/${row.asset}`)) {
@@ -42,7 +42,7 @@ export function readSeatdPin(repoRoot: string): SeatdPin {
     }
     return pin;
   } catch (error) {
-    throw new Error(`seatd-pipe: invalid ${PIN}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`seatd: invalid ${PIN}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -52,21 +52,21 @@ function assetUrl(pin: SeatdPin, row: Asset): string {
 }
 
 function reviewedRows(pin: SeatdPin): readonly Asset[] {
-  if (pin.version.endsWith("-unreleased")) throw new Error(`seatd-pipe: no reviewed release in ${PIN}`);
+  if (pin.version.endsWith("-unreleased")) throw new Error(`seatd: no reviewed release in ${PIN}`);
   const rows = PLATFORMS.map((platform) => pin.platforms[platform]);
   for (const { asset, sha256 } of rows) {
     if (!SHA256.test(sha256) || /^0+$/.test(sha256)) {
-      throw new Error(`seatd-pipe: no reviewed SHA-256 for ${asset} in ${PIN}; replace the placeholder with the reviewed release pin`);
+      throw new Error(`seatd: no reviewed SHA-256 for ${asset} in ${PIN}; replace the placeholder with the reviewed release pin`);
     }
   }
   return rows;
 }
 
-/** The CI step fetches only the reviewed slim assets. Nothing from the upstream sums list is fetched. */
+/** The CI step fetches only the reviewed bundle assets. Nothing from the upstream sums list is fetched. */
 export async function fetchSeatdAssets(pin: SeatdPin, output: string, get: (url: string) => Promise<Response> = fetch): Promise<void> {
   const rows = reviewedRows(pin);
   mkdirSync(output, { recursive: true });
-  if (readdirSync(output).length !== 0) throw new Error(`seatd-pipe: expected an empty staging directory at ${output}`);
+  if (readdirSync(output).length !== 0) throw new Error(`seatd: expected an empty staging directory at ${output}`);
   for (const row of rows) {
     try {
       const response = await get(assetUrl(pin, row));
@@ -78,7 +78,7 @@ export async function fetchSeatdAssets(pin: SeatdPin, output: string, get: (url:
       }
       writeFileSync(join(output, row.asset), bytes, { flag: "wx" });
     } catch (error) {
-      throw new Error(`seatd-pipe: ${row.asset}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`seatd: ${row.asset}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }
@@ -87,13 +87,13 @@ export async function fetchSeatdAssets(pin: SeatdPin, output: string, get: (url:
 export function requireSeatdAssets(dist: string, manifest: StagedManifest, pin: SeatdPin): void {
   const expected = new Set(reviewedRows(pin).map(({ asset, sha256 }) => {
     if (!existsSync(join(dist, asset)) || !manifest.sums.has(asset)) {
-      throw new Error(`seatd-pipe: required companion asset missing from the release: ${asset}`);
+      throw new Error(`seatd: required release asset missing from the release: ${asset}`);
     }
     if (manifest.sums.get(asset) !== sha256.toLowerCase()) {
-      throw new Error(`seatd-pipe: staged SHA-256 does not match the pin for ${asset}`);
+      throw new Error(`seatd: staged SHA-256 does not match the pin for ${asset}`);
     }
     return asset;
   }));
   const unexpected = manifest.assets.filter((name) => /^seatd-.*\.tar\.gz$/.test(name) && !expected.has(name));
-  if (unexpected.length > 0) throw new Error(`seatd-pipe: unpinned assets in the release: ${unexpected.join(", ")}`);
+  if (unexpected.length > 0) throw new Error(`seatd: unpinned assets in the release: ${unexpected.join(", ")}`);
 }

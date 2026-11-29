@@ -28,8 +28,8 @@ internal class SeatdConsent(env: EnvReader) {
         record.update { SeatdDecision(choice) }
         null
     } catch (_: IOException) {
-        "Could not save your seatd-pipe choice at $file. Make the state folder writable, then run " +
-            "`splice setup --update` to record a choice if the companion is still missing."
+        "Could not save your seatd choice at $file. Make the state folder writable, then run " +
+            "`splice setup --update` to record a choice if seatd is still missing."
     }
 }
 

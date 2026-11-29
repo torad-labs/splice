@@ -236,7 +236,7 @@ val bom = complianceDir.map { it.file("bom.cdx.json") }
 val licenses = complianceDir.map { it.file("dependency-licenses.json") }
 val thirdPartyLicenses = complianceDir.map { it.file("THIRD_PARTY_LICENSES.txt") }
 val thirdPartyNoticesSource = repositoryRoot.file("THIRD_PARTY_NOTICES.md")
-val seatdPipePin = repositoryRoot.file("tools/release/seatd-pipe.json")
+val seatdPinFile = repositoryRoot.file("tools/release/seatd.json")
 val thirdPartyNotices = complianceDir.map { it.file("THIRD_PARTY_NOTICES.md") }
 // Preserve each bundled dependency's own texts, including notices and shaded-library licenses.
 val runtimeLegalArtifacts = configurations.runtimeClasspath.get().incoming.artifactView {
@@ -362,14 +362,14 @@ val copyReleaseLicenses = tasks.register<splice.release.LicenseInventory>("copyR
 
 val generateThirdPartyNotices = tasks.register("generateThirdPartyNotices") {
     val noticesSource = thirdPartyNoticesSource
-    val seatdPin = seatdPipePin
+    val seatdPin = seatdPinFile
     val notices = thirdPartyNotices
     val legalTexts = runtimeLegalTexts
     inputs.file(thirdPartyNoticesSource).withPathSensitivity(PathSensitivity.NONE)
     inputs.file(seatdPin).withPathSensitivity(PathSensitivity.NONE)
     inputs.files(runtimeLegalArtifacts.artifactFiles).withNormalizer(ClasspathNormalizer::class.java)
     outputs.file(thirdPartyNotices)
-    outputs.cacheIf("a pure function of the notices source, the companion pin and the runtime jars") { true }
+    outputs.cacheIf("a pure function of the notices source, the seatd pin and the runtime jars") { true }
     doLast {
         val output = notices.get().asFile
         output.parentFile.mkdirs()
@@ -378,7 +378,7 @@ val generateThirdPartyNotices = tasks.register("generateThirdPartyNotices") {
                 val seatdRepository = (JsonSlurper().parse(seatdPin.asFile) as Map<*, *>)["repository"]
                 append(
                     noticesSource.asFile.readText().replace(
-                        "](tools/release/seatd-pipe.json) (see the release pin's `repository` field)",
+                        "](tools/release/seatd.json) (see the release pin's `repository` field)",
                         "]($seatdRepository)",
                     ),
                 )
@@ -638,8 +638,10 @@ tasks.register("stageRelease") {
     val licenses = licenses
     val distDir = providers.environmentVariable("SPLICE_RELEASE_DIST")
         .map { File(it) }.orElse(distDir.asFile)
-    val seatdAssets = providers.environmentVariable("SPLICE_SEATD_PIPE_ASSETS").map { File(it) }
-    val seatdPin = seatdPipePin
+    val seatdAssets = providers.environmentVariable("SPLICE_SEATD_ASSETS")
+        .orElse(providers.environmentVariable("SPLICE_SEATD_PIPE_ASSETS"))
+        .map { File(it) }
+    val seatdPin = seatdPinFile
     val launchShim = launchShim
     val installScript = installScript
     val licenseFile = licenseFile
@@ -665,8 +667,8 @@ tasks.register("stageRelease") {
         ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64",
     )
     inputs.files(hubHolder, hubFront).withPropertyName("mcpHubBinaries")
-    inputs.dir(seatdAssets).optional().withPropertyName("seatdPipeArchives")
-    inputs.file(seatdPin).withPropertyName("seatdPipePin")
+    inputs.dir(seatdAssets).optional().withPropertyName("seatdArchives")
+    inputs.file(seatdPin).withPropertyName("seatdPin")
     inputs.property("releaseTag", releaseTag)
     outputs.dir(distDir)
     val version = releaseVersionValue
@@ -748,7 +750,7 @@ tasks.register("stageRelease") {
             val names = platforms.values.map { (it as Map<*, *>)["asset"] as String }.toSortedSet()
             val files = dir.listFiles().orEmpty().associateBy { it.name }
             check(files.keys == names) {
-                "release stage: seatd-pipe assets differ from the pin; missing ${names - files.keys}, " +
+                "release stage: seatd assets differ from the pin; missing ${names - files.keys}, " +
                     "unexpected ${files.keys - names}"
             }
             names.associateWith(files::getValue)

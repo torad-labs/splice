@@ -150,7 +150,7 @@ class DesktopDoorAntigravityTest {
         listOf(
             "invalid_request_error",
             "claude-antigravity--gem-4-neon",
-            "seatd-pipe",
+            "seatd",
             "open-source",
             seatdPipeRepository,
             "splice setup --update",

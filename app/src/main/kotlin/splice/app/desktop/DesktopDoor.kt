@@ -195,4 +195,4 @@ private const val LIMIT_PARAM = "limit"
 private const val AFTER_ID = "after_id"
 private const val X_APP_HEADER = "x-app"
 private const val DESKTOP_CHAT_ONLY =
-    "runs in Claude Desktop Chat, or in the Code tab through seatd-pipe, not through Claude Code's HTTP loop"
+    "runs in Claude Desktop Chat, or in the Code tab through seatd, not through Claude Code's HTTP loop"

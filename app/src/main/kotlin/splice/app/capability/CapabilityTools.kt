@@ -15,9 +15,9 @@ internal class CapabilityTools(private val facts: Capabilities) {
 
     private fun seatd(): ToolReading {
         val installed = facts.seatd
-        if (installed != null) return ToolReading("seatd-pipe", ToolLevel.OK, "installed (${installed.version})")
+        if (installed != null) return ToolReading("seatd", ToolLevel.OK, "installed (${installed.version})")
         val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
-        return ToolReading("seatd-pipe", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
+        return ToolReading("seatd", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
     }
 
     /** Claude Desktop, said when splice has it on, or its Claude (Splice) app launcher is installed, or when it is

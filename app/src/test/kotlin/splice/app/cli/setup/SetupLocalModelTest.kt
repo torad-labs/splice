@@ -170,7 +170,7 @@ class SetupLocalModelTest {
             "ask Share MCP servers between sessions? It uses less memory.",
             "ask mode tableapp",
             "ask Install new splice releases automatically? The daemon installs each one itself.",
-            "ask Install seatd-pipe?",
+            "ask Install seatd?",
             "ask Install now?",
             "add codex",
             "restart",
@@ -198,7 +198,7 @@ class SetupLocalModelTest {
                         "ask mode " + question.removePrefix("Turn on ").substringBefore('?')
                     else -> "ask $question"
                 }
-                question != "Install seatd-pipe?" && !question.startsWith("Run one short live turn")
+                question != "Install seatd?" && !question.startsWith("Run one short live turn")
             },
         ),
         pickHeads = HeadPicker { _, _ ->

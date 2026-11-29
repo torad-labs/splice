@@ -26,8 +26,8 @@ internal class SetupSeatd(
     }
 
     fun summary(choice: SeatdChoice?): List<String> = when (choice) {
-        SeatdChoice.OPTED_IN -> listOf("Install the optional seatd companion")
-        SeatdChoice.DECLINED -> listOf("Leave the optional seatd companion uninstalled")
+        SeatdChoice.OPTED_IN -> listOf("Install the optional seatd runtime")
+        SeatdChoice.DECLINED -> listOf("Leave the optional seatd runtime uninstalled")
         null -> emptyList()
     }
 

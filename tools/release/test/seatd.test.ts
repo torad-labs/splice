@@ -19,7 +19,7 @@ function fixture() {
   return { ...seatdFixture(repoRoot, dir), staged: join(dir, "staged") };
 }
 
-test("only the four reviewed slim archives are carried through into the release", async () => {
+test("only the four reviewed seatd bundle archives are carried through into the release", async () => {
   const { pin, staged, upstream, fetcher } = fixture();
   await fetchSeatdAssets(pin, staged, fetcher);
 
@@ -58,5 +58,5 @@ test("missing archives or newly recomputed sums cannot pass release acceptance",
   manifest.sums.set(first, "f".repeat(64));
   expect(() => requireSeatdAssets(staged, manifest, pin)).toThrow(`staged SHA-256 does not match the pin for ${first}`);
   manifest.sums.delete(first);
-  expect(() => requireSeatdAssets(staged, manifest, pin)).toThrow(`required companion asset missing from the release: ${first}`);
+  expect(() => requireSeatdAssets(staged, manifest, pin)).toThrow(`required release asset missing from the release: ${first}`);
 });

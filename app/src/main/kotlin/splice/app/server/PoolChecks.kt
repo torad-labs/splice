@@ -24,6 +24,7 @@ import splice.upstream.transport.LocalHttpReply
 import splice.upstream.transport.UpstreamHeaders
 import java.nio.file.Path
 import java.time.Duration
+import javax.net.ssl.X509TrustManager
 
 /** What a pooled server is asked by a completion probe, as the head's arm knows it: its dialect's question
  *  ([readiness]), and what a turn of it carries, the login [auth] holds and the provider's [configured] headers. */
@@ -111,8 +112,15 @@ internal sealed class PoolCheck {
         private val probe: ServerProbe = ServerProbe(),
         private val configDir: Path? = null,
     ) {
-        fun of(key: String, provider: ProviderConfig, headers: ServerHeaders, ready: PoolReadiness): PoolCheck {
-            val trust = ProviderTrust(log).manager(key, provider.caFile, configDir)
+        fun trust(key: String, provider: ProviderConfig): X509TrustManager =
+            ProviderTrust(log).manager(key, provider.caFile, configDir)
+
+        fun of(
+            provider: ProviderConfig,
+            headers: ServerHeaders,
+            ready: PoolReadiness,
+            trust: X509TrustManager,
+        ): PoolCheck {
             if (probe.kind != COMPLETION_KIND) {
                 val timeout = Duration.ofSeconds(HEALTH_TIMEOUT_S)
                 return Health(provider.healthSeconds * MS_PER_SECOND, headers, timeout, http.of(trust, timeout))

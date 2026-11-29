@@ -280,17 +280,23 @@ class UpstreamPoolTest {
     }
 
     @Test
-    fun `a late health check for a replaced URL does not poison the new URL under the same name`() {
+    fun `a late health check does not poison a replacement even if the original address returns`() {
         val oldGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1")
         val newGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.99:8080/v1")
         val pool = UpstreamPool("box", listOf(oldGpu1), LogSink { logged += it })
 
+        val retired = pool.probeStates.single().identity
         pool.updateServers(listOf(newGpu1))
-        pool.checked(oldGpu1, healthy = false, said = "connection refused")
+        pool.checked(retired, healthy = false, said = "connection refused")
         assertTrue(pool.up, "a stale probe failure from the old URL must not mark the new URL unhealthy")
-        assertEquals(listOf(true), pool.readings().map { it.healthy })
 
-        pool.checked(newGpu1, healthy = false, said = "HTTP 503")
+        pool.updateServers(listOf(oldGpu1))
+        pool.checked(retired, healthy = false, said = "connection refused")
+        val current = pool.probeStates.single()
+        assertTrue(current.healthy)
+        assertFalse(current.checked)
+
+        pool.checked(current.identity, healthy = false, said = "HTTP 503")
         assertFalse(pool.up)
     }
 

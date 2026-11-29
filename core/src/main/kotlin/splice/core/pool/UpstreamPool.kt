@@ -25,6 +25,8 @@
 // ([UpstreamLease.refused]).
 package splice.core.pool
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import splice.core.failure.Decline
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
@@ -53,6 +55,14 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
     /** Whether a check of it has come back yet. */
     var asked: Boolean = false
     var inflight: Int = 0
+    private val readiness = MutableStateFlow<UpstreamReadyEpoch?>(null)
+    val identity = UpstreamIdentity(config, readiness.asStateFlow())
+
+    fun probeState(): UpstreamProbeState = UpstreamProbeState(identity, healthy, asked, readiness.value)
+
+    fun retire() {
+        readiness.value = null
+    }
 
     fun reading(provider: String): UpstreamReading =
         UpstreamReading(provider, config.name, config.url, healthy, inflight)
@@ -63,6 +73,7 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
             log("[$provider] upstream ${config.name} $why; $others until it passes a health check\n")
         }
         healthy = false
+        readiness.value = null
     }
 
     fun markChecked(provider: String, ready: Boolean, said: String, othersUp: Boolean, log: LogSink) {
@@ -73,6 +84,7 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
             if (!healthy) log("[$provider] upstream ${config.name} passed its health check; it takes turns$again\n")
             healthy = true
             held = false
+            if (readiness.value == null) readiness.value = UpstreamReadyEpoch()
         } else {
             // A server held out from the start says why at its first check, as one taken out does when it goes down.
             markDown(provider, "failed its health check ($said)", othersUp, log, loud = healthy || held && first)
@@ -115,6 +127,10 @@ public class UpstreamPool(
     public val up: Boolean
         @Synchronized get() = members.any { it.healthy }
 
+    /** Active member generations and their probe state, in directory order. */
+    public val probeStates: List<UpstreamProbeState>
+        @Synchronized get() = members.map { it.probeState() }
+
     /** Every server as it reads now, in the pool's current order. */
     @Synchronized
     public fun readings(): List<UpstreamReading> = members.map { it.reading(provider) }
@@ -134,7 +150,9 @@ public class UpstreamPool(
         val nextConfigSet = nextConfigs.toSet()
         members = nextConfigs.map { cfg -> previousByConfig[cfg] ?: UpstreamMember(cfg, startHealthy) }
         val added = nextConfigs.filter { it !in previousByConfig }
-        val removed = previous.map { it.config }.filter { it !in nextConfigSet }
+        val retired = previous.filter { it.config !in nextConfigSet }
+        retired.forEach(UpstreamMember::retire)
+        val removed = retired.map { it.config }
         return UpstreamDiff(added = added, removed = removed, changed = true)
     }
 
@@ -208,11 +226,10 @@ public class UpstreamPool(
     private fun room(servers: List<UpstreamMember>): Long =
         servers.sumOf { (each - it.inflight).coerceAtLeast(0).toLong() }
 
-    /** What a health check of the exact server [upstream] found; ignored if that server was removed or replaced by a
-     *  different address under the same name while the check was in flight. */
+    /** What a health watcher saw. A result from a retired generation cannot affect its replacement. */
     @Synchronized
-    public fun checked(upstream: UpstreamConfig, healthy: Boolean, said: String) {
-        val member = members.firstOrNull { it.config == upstream } ?: return
+    public fun checked(identity: UpstreamIdentity, healthy: Boolean, said: String) {
+        val member = members.firstOrNull { it.identity === identity } ?: return
         val othersUp = members.any { it !== member && it.healthy }
         member.markChecked(provider, healthy, said, othersUp, log)
     }

@@ -1,8 +1,11 @@
 package splice.app.server
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -10,16 +13,28 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.cli.server.ServerCommand
+import splice.core.auth.AuthDescription
+import splice.core.auth.AuthProvider
+import splice.core.auth.Credentials
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
+import splice.core.topology.AuthConfig
+import splice.core.topology.Dialect
+import splice.core.topology.ProviderConfig
+import splice.core.topology.ServerProbe
+import splice.core.topology.UpstreamConfig
 import splice.core.util.EnvReader
+import splice.core.util.LogSink
+import splice.dialect.chat.ChatReadinessProbe
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -32,7 +47,9 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** End-to-end test for Issue #885 Gap 2: `[server.upstreams.<provider>]` reloads server URLs at runtime without
  *  restarting the daemon; in-flight turns finish on the old address, session stickiness follows `name` to the new
@@ -100,6 +117,73 @@ class ServerDynamicUpstreamsTest {
             }
         }
 
+    @Test
+    fun `an outstanding model response cannot follow an address removed and added back under the same name`() =
+        runTest {
+            val pools = UpstreamPools(backgroundScope, LogSink {})
+            pools.configure(ServerProbe(), dir, dynamic = setOf("box"))
+            val provider = ProviderConfig(Dialect.OPENAI_CHAT, auth = AuthConfig(kind = "api-key"))
+            pools.of("box", provider, noLogin()) { emptyMap() }
+
+            val first = AtomicBoolean(true)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val exited = CountDownLatch(1)
+            val box = ChatBoxServer("restarted", onModels = {
+                if (first.getAndSet(false)) {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    exited.countDown()
+                    """{"data":[{"id":"stale"}]}"""
+                } else {
+                    """{"data":[{"id":"current"}]}"""
+                }
+            })
+            val member = UpstreamConfig("reused", box.baseUrl)
+            try {
+                withContext(Dispatchers.Default) {
+                    pools.update("box", listOf(member))
+                    assertTrue(entered.await(10, TimeUnit.SECONDS))
+                    val pending = checkNotNull(pools.modelSnapshot("box")).members.single()
+                    assertTrue(pending.probe.healthy)
+                    assertTrue(pending.probe.checked)
+                    assertNull(pending.models)
+
+                    pools.update("box", emptyList())
+                    assertTrue(checkNotNull(pools.modelSnapshot("box")).members.isEmpty())
+                    pools.update("box", listOf(member))
+                    val current = awaitModel(pools, "current")
+                    assertNotEquals(pending.probe.identity, current.members.single().probe.identity)
+
+                    release.countDown()
+                    assertTrue(exited.await(10, TimeUnit.SECONDS))
+                    assertEquals(current, pools.modelSnapshot("box"))
+                }
+            } finally {
+                release.countDown()
+                box.stop()
+            }
+        }
+
+    private suspend fun awaitModel(pools: UpstreamPools, id: String) = withTimeout(10_000) {
+        var snapshot = checkNotNull(pools.modelSnapshot("box"))
+        while (snapshot.models.map { it.id } != listOf(id)) {
+            delay(API_CHECK_INTERVAL_MS)
+            snapshot = checkNotNull(pools.modelSnapshot("box"))
+        }
+        snapshot
+    }
+
+    private fun noLogin() = PoolReadiness(
+        ChatReadinessProbe("max_tokens"),
+        object : AuthProvider {
+            override suspend fun credentials(): Credentials? = null
+
+            override suspend fun describe(): AuthDescription = AuthDescription(false, "api-key")
+        },
+        emptyMap(),
+    )
+
     private suspend fun verifyMalformedAndEmptyRecovery(server: DynamicUpstreamsServer, baseUrl: String) {
         // Malformed file preserves last-known-good server and keeps serving.
         server.writeUpstreams("{not valid json")
@@ -123,7 +207,12 @@ class ServerDynamicUpstreamsTest {
     }
 }
 
-private class ChatBoxServer(private val label: String, private val onChat: () -> Unit = {}) {
+private class ChatBoxServer(
+    private val label: String,
+    private val onChat: () -> Unit = {},
+    private val onModels: () -> String = { """{"data":[]}""" },
+) {
+    private val handlers = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/health") { exchange ->
             exchange.use {
@@ -147,7 +236,15 @@ private class ChatBoxServer(private val label: String, private val onChat: () ->
                 exchange.responseBody.write(bytes)
             }
         }
-        executor = java.util.concurrent.Executors.newCachedThreadPool()
+        createContext("/v1/models") { exchange ->
+            exchange.use {
+                val body = onModels().toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.write(body)
+            }
+        }
+        executor = handlers
         start()
     }
 
@@ -170,6 +267,7 @@ private class ChatBoxServer(private val label: String, private val onChat: () ->
 
     fun stop() {
         server.stop(0)
+        handlers.shutdownNow()
     }
 }
 

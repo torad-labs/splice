@@ -17,13 +17,8 @@ import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
-import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
 import java.time.Instant
-
-/** The Anthropic wire requires a version header on every request ([ANTHROPIC_VERSION_HEADER]); a provider that
- *  declares its own in `extra_headers` overrides this default. */
-private const val ANTHROPIC_VERSION_DEFAULT = "2023-06-01"
 
 // Why a provider that forwards the caller's own Claude login is not asked, before the URL it would have asked.
 private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
@@ -131,15 +126,12 @@ internal class ModelsProbe(
         }
     }
 
-    private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> = buildMap {
-        put("Accept", "application/json")
-        if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) {
-            put(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION_DEFAULT)
-            bearer?.let { put("x-api-key", it) }
-        }
-        bearer?.let { put("Authorization", "Bearer $it") }
-        // The operator's own declarations last: a vendor that needs a different version header, an
-        // account id or a beta flag says so once, in splice.toml, for turns AND for this.
-        putAll(provider.staticHeaders)
-    }
+    private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> =
+        ModelList.headers(
+            provider,
+            buildMap {
+                if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) bearer?.let { put("x-api-key", it) }
+                bearer?.let { put("Authorization", "Bearer $it") }
+            },
+        )
 }

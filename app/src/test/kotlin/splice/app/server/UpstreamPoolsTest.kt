@@ -7,10 +7,16 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
@@ -18,6 +24,7 @@ import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
+import splice.core.topology.ServerUpstreamSource
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
@@ -26,11 +33,17 @@ import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UpstreamPoolsTest {
     /** What each server's `/health` answers now, by its address: a status, or nothing for one that does not answer. */
     private val answers = mutableMapOf<String, Int?>()
+    private val listings = mutableMapOf<String, (Map<String, String>) -> LocalHttpReply>()
+
+    @TempDir
+    private lateinit var dir: Path
     private val asked = mutableListOf<String>()
     private val carried = mutableListOf<Map<String, String>>()
     private val waited = mutableListOf<Long>()
@@ -47,10 +60,12 @@ class UpstreamPoolsTest {
     )
 
     /** A completion probe's question and login, which a health check never asks. */
-    private val ready = PoolReadiness(
+    private val ready = readiness { null }
+
+    private fun readiness(credential: () -> Credentials?) = PoolReadiness(
         ChatReadinessProbe("max_tokens"),
         object : AuthProvider {
-            override suspend fun credentials(): Credentials? = null
+            override suspend fun credentials(): Credentials? = credential()
 
             override suspend fun describe(): AuthDescription = AuthDescription(false, "api-key")
         },
@@ -62,16 +77,21 @@ class UpstreamPoolsTest {
         scope = backgroundScope,
         log = LogSink { },
         dispatcher = UnconfinedTestDispatcher(testScheduler),
+        modelDispatcher = UnconfinedTestDispatcher(testScheduler),
         ticker = Ticker { everyMs ->
             waited += everyMs
             nextCheck.receive()
         },
         http = { _, _ ->
             HealthHttp { headers ->
-                carried += headers
                 LocalHttp { _, url, _ ->
-                    asked += url
-                    answers[url]?.let { LocalHttpReply(it, "{}") }
+                    if (url.endsWith("/models")) {
+                        listings[url]?.invoke(headers)
+                    } else {
+                        asked += url
+                        carried += headers
+                        answers[url]?.let { LocalHttpReply(it, "{}") }
+                    }
                 }
             }
         },
@@ -195,6 +215,96 @@ class UpstreamPoolsTest {
             nextCheck.send(true)
             assertEquals(listOf("http://10.0.0.99:8080/health"), asked)
         }
+
+    @Test
+    fun `validated directory members give a head-free pool its own ordered models and eligible servers`() = runTest {
+        val pools = pools()
+        pools.configure(ServerProbe(), dir, dynamic = setOf("box"))
+        val provider = box.copy(upstreams = emptyList(), modelsUrl = "http://unused.invalid/v1/models")
+        val first = box.upstreams[0]
+        val second = box.upstreams[1]
+        val key = "initial"
+        answers[first.healthUrl] = 200
+        answers[second.healthUrl] = 200
+        listings["${first.base}/models"] = { headers ->
+            if (headers["Authorization"] == "Bearer $key") {
+                LocalHttpReply(200, """{"data":[{"id":"shared","owned_by":"first"},{"id":"alpha"}]}""")
+            } else {
+                LocalHttpReply(401, "")
+            }
+        }
+        listings["${second.base}/models"] = {
+            LocalHttpReply(200, """{"models":[{"id":"beta"},{"id":"shared","owned_by":"second"}]}""")
+        }
+
+        val source = dir.resolve("members.json")
+        Files.writeString(source, membersJson(first, second))
+        val poll = UpstreamDirectoryPoll("box", ServerUpstreamSource(file = "members.json"), dir, pools, LogSink {})
+        try {
+            poll.refresh()
+            pools.of("box", provider, readiness { Credentials.Bearer(key) }) { emptyMap() }
+            val initial = checkNotNull(pools.modelSnapshot("box"))
+            assertEquals(listOf("shared", "alpha", "beta"), initial.models.map { it.id })
+            assertEquals(JsonPrimitive("first"), initial.models.first().fields["owned_by"])
+            assertEquals(listOf(first, second), initial.eligibleMembers("shared").map { it.config })
+
+            Files.writeString(source, membersJson(second, first))
+            poll.refresh()
+            val reordered = checkNotNull(pools.modelSnapshot("box"))
+            assertEquals(listOf("beta", "shared", "alpha"), reordered.models.map { it.id })
+            assertEquals(JsonPrimitive("second"), reordered.models[1].fields["owned_by"])
+            assertEquals(initial.eligibleMembers("shared").reversed(), reordered.eligibleMembers("shared"))
+
+            Files.writeString(source, "{bad update")
+            poll.refresh()
+            assertEquals(reordered, pools.modelSnapshot("box"))
+
+            Files.writeString(source, membersJson(second))
+            poll.refresh()
+            val removed = checkNotNull(pools.modelSnapshot("box"))
+            assertEquals(listOf("beta", "shared"), removed.models.map { it.id })
+            assertTrue(removed.eligibleMembers("alpha").isEmpty())
+        } finally {
+            poll.close()
+        }
+    }
+
+    @Test
+    fun `model refresh distinguishes unknown and empty and does not change member health`() = runTest {
+        val pools = pools()
+        val member = box.upstreams.first()
+        val provider = box.copy(upstreams = listOf(member))
+        val url = "${member.base}/models"
+        answers[member.healthUrl] = 200
+        listings[url] = { LocalHttpReply(200, """{"data":[{"id":"old"}]}""") }
+        pools.of("box", provider, ready) { emptyMap() }
+        assertEquals("old", checkNotNull(pools.modelSnapshot("box")).models.single().id)
+
+        listings[url] = { LocalHttpReply(200, """{"data":[{"not":"a model"}]}""") }
+        advanceTimeBy(60_000)
+        runCurrent()
+        val unknown = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertTrue(unknown.probe.healthy)
+        assertTrue(unknown.probe.checked)
+        assertNull(unknown.models)
+
+        answers[member.healthUrl] = 503
+        nextCheck.send(true)
+        val down = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertFalse(down.probe.healthy)
+        assertNull(down.models)
+
+        listings[url] = { LocalHttpReply(200, """{"data":[]}""") }
+        answers[member.healthUrl] = 200
+        nextCheck.send(true)
+        val empty = checkNotNull(pools.modelSnapshot("box")).members.single()
+        assertTrue(empty.probe.healthy)
+        assertTrue(empty.models?.isEmpty() == true)
+    }
+
+    private fun membersJson(vararg members: UpstreamConfig): String = members.joinToString(",", "[", "]") {
+        """{"name":"${it.name}","url":"${it.url}"}"""
+    }
 
     /** The upstream list as it reads now: each row's server and the turns in flight on it. */
     private fun rows(pools: UpstreamPools): List<Pair<String, Int>> =

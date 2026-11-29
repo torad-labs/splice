@@ -1,0 +1,42 @@
+package splice.app.models
+
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
+import splice.app.server.CheckHttp
+import splice.app.server.PoolReadiness
+import splice.core.topology.ProviderConfig
+import splice.core.topology.UpstreamConfig
+import splice.core.util.Cancellables
+import splice.core.wire.HttpStatus
+import splice.models.list.ListedModel
+import splice.models.list.ModelList
+import java.time.Duration
+import javax.net.ssl.X509TrustManager
+
+private const val MODEL_TIMEOUT_SECONDS = 5L
+
+/** One pool's model-list client uses the same trust as its health probe but never runs in its health loop. */
+internal class UpstreamModelProbe(
+    private val provider: ProviderConfig,
+    private val readiness: PoolReadiness,
+    trust: X509TrustManager,
+    http: CheckHttp,
+    private val singleUrl: Boolean,
+) {
+    private val timeout = Duration.ofSeconds(MODEL_TIMEOUT_SECONDS)
+    private val http = http.of(trust, timeout)
+
+    fun url(member: UpstreamConfig): String = provider.copy(
+        baseUrl = member.base,
+        modelsUrl = provider.modelsUrl.takeIf { singleUrl },
+    ).rosterUrl
+
+    /** Failure or timeout means unknown, not empty. No credential or response diagnostics leave this probe. */
+    suspend fun sample(url: String): List<ListedModel>? = withTimeoutOrNull(timeout.toMillis()) {
+        Cancellables.runCatchingBestEffort {
+            val client = http.with(ModelList.headers(provider, readiness.headers()))
+            val reply = runInterruptible { client("GET", url, null) }
+            if (reply?.status == HttpStatus.OK) ModelList.rows(reply.body) else null
+        }.getOrNull()
+    }
+}

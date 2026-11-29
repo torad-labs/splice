@@ -16,12 +16,18 @@ package splice.app.server
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import splice.app.models.MemberModelWatch
+import splice.app.models.UpstreamMemberSnapshot
+import splice.app.models.UpstreamModelProbe
+import splice.app.models.UpstreamModelSnapshot
 import splice.app.probe.MS_PER_SECOND
 import splice.app.provider.local.JdkHealthHttp
 import splice.core.pool.UpstreamDiff
+import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamPool
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
@@ -38,6 +44,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.X509TrustManager
+
+private const val MODEL_PROBE_LANES = 8
 
 /** The headers a request the daemon itself makes of a provider's server carries (a health check, an OpenAI-style
  *  client's request relayed as sent), read at each request: the provider's static headers and the key its turns
@@ -65,6 +73,9 @@ internal class UpstreamPools(
     private val http: CheckHttp = CheckHttp { trust, timeout -> JdkHealthHttp(trust, timeout) },
     private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
     private val ticker: Ticker = ProcessTicker(),
+    private val modelTicker: Ticker = ProcessTicker(),
+    // Model responses can stall independently of health traffic. Limit only their blocking I/O.
+    private val modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()
 
@@ -85,10 +96,9 @@ internal class UpstreamPools(
     @Volatile
     private var dynamicProviders = emptySet<String>()
 
-    // Guards per-provider watch bookkeeping (`watched`, `probeJobs`, `pendingUpstreams`) — never held across I/O.
+    // Guards per-provider watch bookkeeping; the checks themselves run on background jobs.
     private val watchLock = Any()
     private val watchedByProvider = HashMap<String, Watched>()
-    private val probeJobs = HashMap<String, MutableMap<UpstreamConfig, Job>>()
     private val pendingUpstreams = HashMap<String, List<UpstreamConfig>>()
 
     /** Set before any pool is made. Without this, a pool checks `/health` and starts each server up, and a provider on
@@ -121,7 +131,9 @@ internal class UpstreamPools(
         if (servers.isEmpty() && !dynamic) return null
         return pools.computeIfAbsent(key) {
             order[key] = order.size
-            val check = checks.of(key, provider, headers, ready)
+            val plan = checks
+            val trust = plan.trust(key, provider)
+            val check = plan.of(provider, headers, ready, trust)
             val pool = UpstreamPool(
                 key,
                 servers,
@@ -131,7 +143,14 @@ internal class UpstreamPools(
                 allowUnhealthyFallback = check is PoolCheck.Health,
                 recheckSeconds = (check.everyMs / MS_PER_SECOND).coerceAtLeast(1),
             )
-            registerWatch(key, Watched(pool, check))
+            val models = UpstreamModelProbe(
+                provider,
+                ready,
+                trust,
+                http,
+                singleUrl = single && provider.upstreams.isEmpty(),
+            )
+            registerWatch(key, Watched(pool, check, models))
             pool
         }
     }
@@ -146,27 +165,40 @@ internal class UpstreamPools(
             return null
         }
         val diff = watched.pool.updateServers(servers)
-        if (!diff.changed) return diff
-        val jobs = probeJobs.computeIfAbsent(key) { HashMap() }
-        diff.removed.forEach { upstream -> jobs.remove(upstream)?.cancel() }
-        diff.added.forEach { upstream ->
-            jobs.remove(upstream)?.cancel()
-            jobs[upstream] = watch(watched, upstream, waitFirst = false)
-        }
+        if (diff.changed) reconcile(watched)
         diff
     }
 
     private fun registerWatch(key: String, watched: Watched) {
         synchronized(watchLock) {
             watchedByProvider[key] = watched
-            val initial = pendingUpstreams.remove(key)?.also { watched.pool.updateServers(it) }
-                ?: watched.pool.upstreams
-            val jobs = probeJobs.computeIfAbsent(key) { HashMap() }
-            initial.forEach { upstream -> jobs[upstream] = watch(watched, upstream, waitFirst = false) }
+            pendingUpstreams.remove(key)?.let(watched.pool::updateServers)
+            reconcile(watched)
         }
     }
 
-    /** The pool of the provider [key], when a head of it was built. */
+    private fun reconcile(watched: Watched) {
+        val active = watched.pool.probeStates.map { it.identity }
+        (watched.members.keys - active.toSet()).forEach { watched.members.remove(it)?.cancel() }
+        active.filterNot(watched.members::containsKey).forEach { identity ->
+            val models = MemberModelWatch(scope, modelDispatcher, identity, watched.models, modelTicker)
+            val health = watch(watched, identity, waitFirst = false)
+            watched.members[identity] = MemberWatch(health, models)
+            health.start()
+        }
+    }
+
+    /** Current ordered pool model union and member health/model evidence, without upstream I/O. */
+    fun modelSnapshot(key: String): UpstreamModelSnapshot? = synchronized(watchLock) {
+        val watched = watchedByProvider[key] ?: return null
+        val members = watched.pool.probeStates.map { state ->
+            val models = watched.members[state.identity]?.models?.current(state.readyEpoch)
+            UpstreamMemberSnapshot(state, models)
+        }
+        UpstreamModelSnapshot(members)
+    }
+
+    /** The pool of the provider [key], when one was built. */
     fun named(key: String): UpstreamPool? = pools[key]
 
     /** What a request to the provider [key] carries now; nothing for a provider no chat head was built for. */
@@ -179,9 +211,9 @@ internal class UpstreamPools(
      *  interval. A loop that died of a failure no check expects would leave its server's reading frozen, up or down,
      *  so the server reads down from then and the loop is started again: supervision owns that class, as in
      *  LocalRuntimeWatch, and the daemon's stop, which cancels the scope, restarts nothing. */
-    private fun watch(watched: Watched, upstream: UpstreamConfig, waitFirst: Boolean): Job {
+    private fun watch(watched: Watched, upstream: UpstreamIdentity, waitFirst: Boolean): Job {
         val everyMs = watched.check.everyMs
-        val loop = scope.launch(dispatcher) {
+        val loop = scope.launch(dispatcher, start = CoroutineStart.LAZY) {
             if (waitFirst && !ticker.awaitTick(everyMs)) return@launch
             while (isActive) {
                 ask(watched, upstream)
@@ -197,17 +229,19 @@ internal class UpstreamPools(
         return loop
     }
 
-    private fun restartWatch(watched: Watched, upstream: UpstreamConfig, died: Job) {
+    private fun restartWatch(watched: Watched, upstream: UpstreamIdentity, died: Job) {
         synchronized(watchLock) {
-            val jobs = probeJobs[watched.pool.provider] ?: return
-            if (jobs[upstream] !== died) return
-            jobs[upstream] = watch(watched, upstream, waitFirst = true)
+            val member = watched.members[upstream] ?: return
+            if (member.health !== died) return
+            val health = watch(watched, upstream, waitFirst = true)
+            member.health = health
+            health.start()
         }
     }
 
     /** One check of [upstream]. A check that could not be made is read as one that failed. */
-    private suspend fun ask(watched: Watched, upstream: UpstreamConfig) {
-        val reading = Cancellables.runCatchingCancellable { watched.check.ask(upstream) }.fold(
+    private suspend fun ask(watched: Watched, upstream: UpstreamIdentity) {
+        val reading = Cancellables.runCatchingCancellable { watched.check.ask(upstream.config) }.fold(
             onSuccess = { it },
             onFailure = { ReadinessReading(false, "the check failed: ${SafeFailureText.render(it)}") },
         )
@@ -215,5 +249,14 @@ internal class UpstreamPools(
     }
 
     /** One pool, and how its servers are checked. */
-    private data class Watched(val pool: UpstreamPool, val check: PoolCheck)
+    private data class Watched(val pool: UpstreamPool, val check: PoolCheck, val models: UpstreamModelProbe) {
+        val members = HashMap<UpstreamIdentity, MemberWatch>()
+    }
+
+    private class MemberWatch(var health: Job, val models: MemberModelWatch) {
+        fun cancel() {
+            health.cancel()
+            models.cancel()
+        }
+    }
 }

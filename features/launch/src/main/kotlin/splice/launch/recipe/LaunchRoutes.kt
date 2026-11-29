@@ -114,7 +114,8 @@ public class LaunchRoutes(
         // Read both live windows and the native destination hold after body reception has finished.
         val catalog = target.catalog?.live()
         val launched = catalog?.let(spec::withWindows) ?: spec
-        if (catalog?.client?.firstModel?.pin == true && launched.models.pinnedModel.isBlank()) {
+        val livePin = catalog?.client?.firstModel?.pin == true || catalog?.client?.publishedOnly == true
+        if (livePin && launched.models.pinnedModel.isBlank()) {
             return refuse(
                 call,
                 key,

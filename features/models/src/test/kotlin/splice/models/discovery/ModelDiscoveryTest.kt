@@ -20,6 +20,7 @@ import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.models.list.ModelCredentialSource
+import splice.models.list.ModelList
 import splice.models.list.ProbedProvider
 import splice.models.list.UpstreamRoster
 import splice.models.list.UpstreamRosterParser
@@ -65,6 +66,19 @@ class ModelDiscoveryTest {
         assertEquals(256_000L, model.contextWindow)
         assertEquals(listOf("m-chat-latest"), model.aliases)
         assertEquals(2, found.ruledOut, "the image and hidden rows are counted, so daemon.log can say so")
+    }
+
+    @Test
+    fun `member list facts keep endpoint order, metadata and the same usable filter as discovery`() {
+        val wire = """{"data":[{"id":"image","output_modalities":["image"]},
+            {"id":"new","display_name":"New Model","aliases":["new-latest"],"context_length":64000},
+            {"id":"another"}]}"""
+        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire)))
+        val discovered = (answered(wire) as Discovery.Found).models
+        assertEquals(listOf("new", "another"), projected.map { it.id })
+        assertEquals(discovered, projected)
+        assertEquals("New Model", projected.first().label)
+        assertEquals(64000L, projected.first().contextWindow)
     }
 
     @Test

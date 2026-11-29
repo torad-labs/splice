@@ -5,12 +5,16 @@ import splice.core.topology.HeadModels
 import splice.core.topology.ProviderConfig
 
 /** A provider's own serving selection, shared by boot validation and gateway assembly. It binds no port. */
-public class GatewayProviderRoute(key: String, private val provider: ProviderConfig) {
+public class GatewayProviderRoute(
+    key: String,
+    private val provider: ProviderConfig,
+    private val publishedOnly: Boolean = false,
+) {
     public val assembly: HeadConfig = HeadConfig(
         provider = key,
         port = 0,
         discoveryPrefix = GatewaySelectorPrefixes.canonical(key),
-        pinnedModel = provider.pinnedModel ?: provider.models.firstOrNull()?.id.orEmpty(),
+        pinnedModel = provider.pinnedModel ?: provider.models.firstOrNull()?.id.takeUnless { publishedOnly }.orEmpty(),
         modelSlots = provider.modelSlots,
         contextWindow = provider.contextWindow,
         systemPrompt = provider.systemPrompt,
@@ -20,6 +24,9 @@ public class GatewayProviderRoute(key: String, private val provider: ProviderCon
     )
 
     /** Only authored model rows are known before discovery. The runtime uses the same model selection. */
-    internal fun rosterRefusal(): String? =
+    internal fun rosterRefusal(): String? = if (publishedOnly) {
+        provider.catalogRefusal(assembly, publishedOnly = true)
+    } else {
         (HeadModels(provider).select(assembly, provider.models) as? HeadModels.Roster.Refused)?.detail
+    }
 }

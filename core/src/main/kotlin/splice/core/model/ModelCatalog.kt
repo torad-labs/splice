@@ -141,7 +141,8 @@ public data class ModelCatalog(
     val vendorBaseUrl: String = "",
 ) {
     init {
-        require(client.open || client.firstModel != null || models.isNotEmpty()) {
+        val mayBeEmpty = client.open || client.firstModel != null || client.publishedOnly
+        require(mayBeEmpty || models.isNotEmpty()) {
             "a catalog needs at least one picker model"
         }
         require(discoveryPrefix.isNotEmpty()) { "discovery prefix is the picker namespace and is never empty" }
@@ -378,6 +379,8 @@ public data class ClientModelPolicy(
     val readable: ReadableIds? = null,
     /** Explicit dynamic defaults, including those not mapped while no live model is known. */
     val firstModel: FirstModelDefaults? = null,
+    /** Checked publication owns membership; an empty catalog is closed, not an open client roster. */
+    val publishedOnly: Boolean = false,
 )
 
 /** The settings that resolve against the first live published model, not positional fallback. */

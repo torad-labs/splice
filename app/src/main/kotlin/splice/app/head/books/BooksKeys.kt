@@ -18,6 +18,15 @@ internal class BooksKeys(private val topology: Topology) {
      *  state as the state of a head that is gone. */
     fun all(): Set<String> = topology.providers.keys.map(::forProvider).toSet()
 
+    /** Each catalog key backed by a dynamic pool, mapped to the pool's provider key. */
+    fun poolCatalogKeys(): Map<String, String> = buildMap {
+        val dynamic = topology.server.upstreams.keys
+        dynamic.forEach { provider -> put(forProvider(provider), provider) }
+        topology.heads.forEach { (head, config) ->
+            if (config.provider in dynamic) put(head, config.provider)
+        }
+    }
+
     private fun headNamedLikeServingAnother(provider: String): Boolean =
         topology.heads[provider]?.let { head -> head.provider != provider } == true
 }

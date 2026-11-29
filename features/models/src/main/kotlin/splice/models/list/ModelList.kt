@@ -1,9 +1,11 @@
 package splice.models.list
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.model.DiscoveredModel
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
+import splice.models.discovery.DiscoveryFacts
 import java.util.TreeMap
 
 private const val ANTHROPIC_VERSION_DEFAULT = "2023-06-01"
@@ -25,6 +27,10 @@ public object ModelList {
             putAll(carried)
             putAll(provider.staticHeaders)
         }
+
+    /** Published rows that can serve a turn, with the same facts as direct endpoint discovery. */
+    public fun discoveryModels(rows: List<ListedModel>): List<DiscoveredModel> =
+        rows.mapNotNull { DiscoveryFacts.usable(parser.model(it.fields)) }
 
     /** Null is an unreadable answer; a valid empty roster is an empty list. */
     public fun rows(body: String): List<ListedModel>? {

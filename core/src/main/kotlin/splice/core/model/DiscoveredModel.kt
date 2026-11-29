@@ -87,7 +87,12 @@ public fun interface HeadDiscoveredModels {
 }
 
 /** Retained discovery can inform the picker; only a current observation can supply a dynamic default. */
-public data class DiscoveredRoster(val models: List<DiscoveredModel>, val live: List<DiscoveredModel>)
+public data class DiscoveredRoster(
+    val models: List<DiscoveredModel>,
+    val live: List<DiscoveredModel>,
+    /** The live observations, not the declarations or a kept list, own membership. */
+    val authoritative: Boolean = false,
+)
 
 /** Which listed model stands for a model id, as Codex finds one (codex-rs models-manager manager.rs,
  *  find_model_by_longest_prefix): the listed model whose id or alias is the longest prefix of it. */

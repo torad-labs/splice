@@ -574,19 +574,22 @@ private class TopologyChecks(
         }
     } + HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
         val route = GatewayProviderRoute(key, provider).assembly
-        FirstModelSelection(route).refusal(provider)?.let { TopologyFinding("providers.$key", it) }
+        FirstModelSelection(route).refusal(provider, key in topology.server.upstreams)
+            ?.let { TopologyFinding("providers.$key", it) }
     } + topology.heads.mapNotNull { (key, head) ->
         val provider = topology.providers[head.provider] ?: return@mapNotNull null
-        FirstModelSelection(head.servedOn(provider)).refusal(provider)?.let { TopologyFinding("heads.$key", it) }
+        FirstModelSelection(head.servedOn(provider)).refusal(provider, head.provider in topology.server.upstreams)
+            ?.let { TopologyFinding("heads.$key", it) }
     }
 
     private fun rosters(): List<TopologyFinding> =
         HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
-            val refusal = GatewayProviderRoute(key, provider).rosterRefusal()
+            val refusal = GatewayProviderRoute(key, provider, key in topology.server.upstreams).rosterRefusal()
             refusal?.let { TopologyFinding("providers.$key.model_slots", it) }
         } + topology.heads.mapNotNull { (key, head) ->
             topology.providers[head.provider]?.let { provider ->
-                provider.catalogRefusal(head, discovered.forHead(key))?.let { refusal ->
+                val pooled = head.provider in topology.server.upstreams
+                provider.catalogRefusal(head, discovered.forHead(key), publishedOnly = pooled)?.let { refusal ->
                     val field = if (head.modelSlots.isEmpty()) "models" else "model_slots"
                     TopologyFinding("heads.$key.$field", refusal)
                 }

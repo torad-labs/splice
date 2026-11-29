@@ -130,7 +130,7 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         }
     }
 
-    private fun model(row: JsonObject): UpstreamModel = UpstreamModel(
+    internal fun model(row: JsonObject): UpstreamModel = UpstreamModel(
         fields = row,
         label = JsonScalars.str(row, "display_name")?.takeIf(String::isNotBlank)
             ?: JsonScalars.str(row, "name").orEmpty(),

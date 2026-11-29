@@ -53,8 +53,8 @@ internal class HeadBuildInputs(
         override suspend fun awaitCurrent(key: String) = discovered.awaitCurrent(key)
     }
 
-    private fun modelSource(head: HeadConfig, provider: ProviderConfig): HeadDiscoveredModels = when {
-        !provider.isLocal -> discovered
+    private fun modelSource(key: String, head: HeadConfig, provider: ProviderConfig): HeadDiscoveredModels = when {
+        !provider.isLocal || discovered.rosterFor(key).authoritative -> discovered
         provider.discovery.enabled(provider, head) -> localModels
         else -> localWindowModels
     }
@@ -142,8 +142,9 @@ internal class HeadBuildInputs(
         val resolvedHead = (if (legacyKnobsGovern) resolveHeadConfig(head, providerCfg, headCfg) else head)
             .servedOn(providerCfg)
         val resolvedProvider = if (legacyKnobsGovern) resolveProviderConfig(providerCfg, headCfg) else providerCfg
-        val source = modelSource(resolvedHead, resolvedProvider)
-        val localRows = if (resolvedProvider.isLocal && resolvedProvider.baseUrl.isNotBlank()) {
+        val source = modelSource(key, resolvedHead, resolvedProvider)
+        val staticLocal = resolvedProvider.isLocal && !source.rosterFor(key).authoritative
+        val localRows = if (staticLocal && resolvedProvider.baseUrl.isNotBlank()) {
             askRuntime(key, resolvedHead, resolvedProvider, headCfg).also { found ->
                 localModels.update(key, (found as? LocalRowsCheck.Checked)?.models.orEmpty())
             }
@@ -160,7 +161,7 @@ internal class HeadBuildInputs(
             stallReanchor = stallReanchorFor(resolvedProvider, headCfg),
         )
         val catalog = catalogFor(key, head, providerCfg, legacyKnobsGovern, configKey)
-        val selection = resolvedHead.takeIf(HeadConfig::selectsFirstModel)
+        val selection = resolvedHead.takeIf { it.selectsFirstModel || catalog.client.publishedOnly }
         return ProviderBuild(
             key = key,
             head = selection?.copy(pinnedModel = catalog.pinnedModel) ?: resolvedHead,
@@ -206,8 +207,14 @@ internal class HeadBuildInputs(
             .servedOn(providerCfg)
         val effective = effectiveProvider(key, providerCfg, legacyKnobsGovern)
         val resolvedProvider = servedWindows.applied(head.provider, key, effective)
-        val roster = modelSource(resolvedHead, resolvedProvider).rosterFor(key)
-        return resolvedProvider.catalogFor(resolvedHead, headCfg.contextWindowOverride, roster.models, roster.live)
+        val roster = modelSource(key, resolvedHead, resolvedProvider).rosterFor(key)
+        return resolvedProvider.catalogFor(
+            resolvedHead,
+            headCfg.contextWindowOverride,
+            roster.models,
+            roster.live,
+            publishedOnly = roster.authoritative,
+        )
     }
 
     /** The provider head [key]'s turns dial — the legacy knob remap applied exactly as

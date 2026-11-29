@@ -63,7 +63,10 @@ internal data class DesktopLineup(
      *  could not be picked at all; a key provider's own list still stays out where splice.toml names the models to
      *  show. */
     val picker: List<DoorModel>
-        get() = models.filter(::inPicker)
+        get() {
+            val pools = providers.filter { it.catalog.live().client.publishedOnly }.mapTo(HashSet()) { it.key }
+            return models.filter { it.provider in pools || inPicker(it) }
+        }
 
     private fun inPicker(model: DoorModel): Boolean {
         val provider = providers.firstOrNull { it.key == model.provider } ?: return false
@@ -76,7 +79,7 @@ internal data class DesktopLineup(
         val current = provider.catalog.live()
         val pin = pinnedId(provider, current)
         val exact = pin.takeIf(String::isNotEmpty)?.let(current::wrap)?.takeIf { find(it) != null }
-        return exact ?: if (current.client.firstModel?.pin == true) {
+        return exact ?: if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
             ""
         } else {
             models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
@@ -85,7 +88,7 @@ internal data class DesktopLineup(
 
     /** An unresolved explicit pin does not fall back to a declared row. */
     fun pinnedId(provider: ServedProvider, current: ModelCatalog = provider.catalog.live()): String =
-        if (current.client.firstModel?.pin == true) {
+        if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
             current.pinnedModel
         } else {
             provider.pinnedModel ?: current.models.firstOrNull()?.id.orEmpty()

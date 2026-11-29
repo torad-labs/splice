@@ -58,23 +58,25 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */
     internal fun answer(probed: ProbedProvider): Discovery = when (val roster = probed.roster) {
-        is UpstreamRoster.Published -> roster.models.mapNotNull(::usable).let { usable ->
+        is UpstreamRoster.Published -> roster.models.mapNotNull(DiscoveryFacts::usable).let { usable ->
             Discovery.Found(
                 probed.url,
                 usable,
                 ruledOut = roster.models.size - usable.size,
-                metadata = roster.models.filter { it.id.isNotBlank() }.map(::metadata),
+                metadata = roster.models.filter { it.id.isNotBlank() }.map(DiscoveryFacts::metadata),
             )
         }
         is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason)
         is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail)
     }
+}
 
-    private fun usable(model: UpstreamModel): DiscoveredModel? =
+internal object DiscoveryFacts {
+    fun usable(model: UpstreamModel): DiscoveredModel? =
         model.takeIf { it.unusable == null && it.id.isNotBlank() }
             ?.let(::metadata)
 
-    private fun metadata(model: UpstreamModel): DiscoveredModel = model.let {
+    fun metadata(model: UpstreamModel): DiscoveredModel = model.let {
         DiscoveredModel(
             it.id,
             it.label,

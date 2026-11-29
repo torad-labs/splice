@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
+import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.LaunchTopology
@@ -195,18 +196,7 @@ public class Daemon(
         BootedTopology(
             digest = topologyDigest,
             path = topologyPath,
-            declaredHeads = DeclaredHeads {
-                topology.heads.mapValues { (_, head) ->
-                    val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
-                    // One row per declared tier: a model behind two tiers is two declared slots.
-                    val tiers = head.tierModels()
-                    val declared = head.models?.flatMap { model ->
-                        tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
-                            .ifEmpty { listOf(model.copy(slot = null)) }
-                    } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
-                    DeclaredHead(head.provider, declared, family)
-                }
-            },
+            models = BootedModelSources(declaredHeads(), BooksKeys(topology).poolCatalogKeys()),
             running = topologyWindows,
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
@@ -403,7 +393,7 @@ public class Daemon(
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
-        val rosterProviders = rosterProviders(legacySolo)
+        val rosterProviders = rosterProviders(legacySolo).filterKeys { !controlPlane.poolCatalogRosters.owns(it) }
         controlPlane.modelRosters.resolve(rosterProviders)
         controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
         // Start heads BEFORE opening the control plane so a launch-shim that sees /health and
@@ -414,7 +404,7 @@ public class Daemon(
         // After the heads, which build the shared books first: one runtime per provider, serving the gateway.
         providers.open()
         headProbes.startRuntimeWatch(
-            topology,
+            topology.copy(heads = topology.heads.filterValues { it.provider !in topology.server.upstreams }),
             controlPlane.probeScope,
             log,
             LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
@@ -430,7 +420,6 @@ public class Daemon(
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         controlPlane.serverMode = server
-        // The desktop door, on the control port, choosing among these heads.
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
         controlPlane.desktop = desktop
         joinAntigravity()
@@ -462,6 +451,19 @@ public class Daemon(
 
     /** Assembles every head and starts each one as it is built (HeadBoot). #525: the first heads serve before the
      *  last is assembled, and no re-read of splice.toml runs until every head has attached to it. */
+
+    private fun declaredHeads(): DeclaredHeads = DeclaredHeads {
+        topology.heads.mapValues { (_, head) ->
+            val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
+            val tiers = head.tierModels()
+            // One row per declared tier: a model behind two tiers is two declared slots.
+            val declared = head.models?.flatMap { model ->
+                tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
+                    .ifEmpty { listOf(model.copy(slot = null)) }
+            } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
+            DeclaredHead(head.provider, declared, family)
+        }
+    }
 
     /** Every endpoint asked what it serves: each head's provider by head key, and each provider the gateway serves with
      *  no head by the key its books live under. */

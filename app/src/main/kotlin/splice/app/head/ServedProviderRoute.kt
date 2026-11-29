@@ -34,7 +34,7 @@ internal class ServedProviderRoute(
     override val pinnedModel: String?
         get() {
             val current = catalog.live()
-            return if (current.client.firstModel?.pin == true) {
+            return if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
                 current.pinnedModel.takeIf(String::isNotBlank)
             } else {
                 ctx.providerCfg.pinnedModel ?: current.models.firstOrNull()?.id

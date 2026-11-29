@@ -9,9 +9,15 @@ internal const val FIRST_PUBLISHED_MODEL = "@first"
 
 /** Resolves selectors only after the catalog has applied the head allowlist. */
 internal class FirstModelSelection(private val head: HeadConfig) {
-    fun refusal(provider: ProviderConfig): String? =
-        "@first in pinned_model or model_slots needs model discovery on ${head.provider}"
-            .takeIf { head.selectsFirstModel && !provider.discovery.selectsModels(provider, head) }
+    fun refusal(provider: ProviderConfig, publishedOnly: Boolean = false): String? {
+        val canList = if (publishedOnly) {
+            "*" !in provider.discovery.exclude
+        } else {
+            provider.discovery.selectsModels(provider, head)
+        }
+        return "@first in pinned_model or model_slots needs model discovery on ${head.provider}"
+            .takeIf { head.selectsFirstModel && !canList }
+    }
 
     fun resolve(
         discovery: ModelDiscoveryConfig,

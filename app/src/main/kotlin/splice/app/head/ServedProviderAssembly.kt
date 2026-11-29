@@ -43,7 +43,7 @@ internal class ServedProviderAssembly(
     }
 
     fun firstModels(): Set<String> = providers.mapNotNull { (key, provider) ->
-        keys.forProvider(key).takeIf { GatewayProviderRoute(key, provider).assembly.selectsFirstModel }
+        keys.forProvider(key).takeIf { selectionOf(key, provider).selectsFirstModel }
     }.toSet()
 
     /** Assembles and starts one runtime per provider. After the heads are assembled, since a head of the same identity
@@ -61,13 +61,16 @@ internal class ServedProviderAssembly(
     /** The direct routes join the heads in the daemon's drain and handover phases. */
     fun running(): List<ProviderRuntime> = runtimes.toList()
 
+    private fun selectionOf(key: String, config: ProviderConfig) =
+        GatewayProviderRoute(key, config, publishedOnly = key in topology.server.upstreams).assembly
+
     private fun serve(provider: String, config: ProviderConfig) {
         val key = keys.forProvider(provider)
         // the provider's own overrides, apart from every head key: the gateway reads no head block
         val layer = "$PROVIDER_LAYER_PREFIX$provider"
         val ctx = buildInputs.providerContext(
             key,
-            GatewayProviderRoute(provider, config).assembly,
+            selectionOf(provider, config),
             config,
             legacyKnobsGovern = false,
             configKey = layer,

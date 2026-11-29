@@ -32,6 +32,7 @@ import splice.app.DaemonBoundary
 import splice.app.auth.EndpointModels
 import splice.app.auth.HeadModelsSource
 import splice.app.auth.claude.AddedLoginHeaders
+import splice.app.models.PoolCatalogRosters
 import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
@@ -107,9 +108,11 @@ internal class ModelRosters(
     private val deadline: Duration = DISCOVERY_DEADLINE,
     private val ticker: Ticker = ProcessTicker(),
     private val credentialTicker: Ticker = ProcessTicker(),
+    private val poolRosters: PoolCatalogRosters? = null,
 ) : HeadDiscoveredModels {
 
     private val cache = RosterCache(statePaths)
+    private val emptyRoster = DiscoveredRoster(emptyList(), emptyList())
 
     private val byHead = ConcurrentHashMap<String, Observation>()
 
@@ -136,12 +139,13 @@ internal class ModelRosters(
 
     /** What [key]'s provider published most recently, or last published when it did not answer. Empty
      *  before [resolve], and for a head whose provider discovered nothing. */
-    override fun forHead(key: String): List<DiscoveredModel> = byHead[key]?.roster?.models.orEmpty()
+    override fun forHead(key: String): List<DiscoveredModel> = rosterFor(key).models
 
-    override fun rosterFor(key: String): DiscoveredRoster = byHead[key]?.roster
-        ?: DiscoveredRoster(emptyList(), emptyList())
+    override fun rosterFor(key: String): DiscoveredRoster =
+        poolRosters?.takeIf { it.owns(key) }?.rosterFor(key) ?: byHead[key]?.roster ?: emptyRoster
 
-    override fun metadataForHead(key: String): List<DiscoveredModel> = byHead[key]?.kept?.metadata.orEmpty()
+    override fun metadataForHead(key: String): List<DiscoveredModel> =
+        poolRosters?.takeIf { it.owns(key) }?.forHead(key) ?: byHead[key]?.kept?.metadata.orEmpty()
 
     /** Ask every head's provider at once — [heads] maps a head key to the provider AS THAT HEAD
      *  RESOLVES IT (legacy knobs applied), because that is the endpoint its turns dial — and hold the

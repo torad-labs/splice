@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.model.DiscoveredModel
+import splice.core.topology.HeadModel
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.Topology
 import splice.core.util.TopologyRefusal
@@ -196,6 +197,39 @@ class TopologyDiscoveryParseTest {
         val empty = provider.catalogFor(head)
         assertEquals("", empty.pinnedModel)
         assertEquals(mapOf("haiku" to "m1"), empty.client.tierModels)
+    }
+
+    @Test
+    fun `an authoritative catalog greets only the live model even with declared and kept rows`() {
+        val topology = withHead("""model_slots = { opus = "@first" }""")
+        val provider = topology.providers.getValue("p")
+        val head = topology.heads.getValue("one").copy(pinnedModel = "@first")
+        val retained = listOf(DiscoveredModel("m1"), DiscoveredModel("kept"))
+        val pending = provider.catalogFor(
+            head,
+            discovered = retained,
+            liveDiscovered = emptyList(),
+            publishedOnly = true,
+        )
+        assertFalse(pending.client.open)
+        assertEquals(emptyList<String>(), pending.availableModelIds())
+        assertEquals("", pending.pinnedModel)
+        val live = listOf(DiscoveredModel("@first"), DiscoveredModel("new"), DiscoveredModel("m1"))
+        val catalog = provider.catalogFor(head, discovered = live, publishedOnly = true)
+        assertEquals(listOf("new", "m1"), catalog.availableModelIds())
+        assertEquals("new", catalog.pinnedModel)
+        assertEquals(mapOf("opus" to "new"), catalog.client.tierModels)
+        assertFalse(catalog.contains("kept"))
+
+        val restricted = provider.catalogFor(
+            head.copy(models = listOf(HeadModel("m1"))),
+            discovered = live,
+            publishedOnly = true,
+        )
+        assertEquals(listOf("m1"), restricted.availableModelIds())
+        assertEquals("m1", restricted.pinnedModel)
+        val invalid = head.copy(models = listOf(HeadModel("m1"), HeadModel("m1")))
+        assertThrows<IllegalArgumentException> { provider.catalogFor(invalid, publishedOnly = true) }
     }
 
     @Test

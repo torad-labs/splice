@@ -16,19 +16,26 @@ internal class HeadModels(private val provider: ProviderConfig) {
     fun select(head: HeadConfig, roster: List<ModelEntry>): Roster =
         FirstModelSelection(head).refusal(provider)?.let { Roster.Refused(it) } ?: selectedRows(head, roster)
 
+    fun publishedRefusal(head: HeadConfig): String? = FirstModelSelection(head).refusal(provider, publishedOnly = true)
+        ?: authoredRefusal(head, emptyList(), publishedOnly = true)
+
     private fun selectedRows(head: HeadConfig, roster: List<ModelEntry>): Roster {
         // Legacy pins/allowlists never constrain a forwarded login. Provider rows are labels and rates,
         // not the client's model surface; launches and materialization leave that surface untouched.
         if (provider.clientPicksModels) return Roster.Rows(roster)
         val requested = head.models
-        val refusal = pinRefusal(head)
-            ?: slotRefusal(head, roster)
-            ?: requested?.let { listRefusal(it) ?: undeclaredRefusal(head, it, roster) }
+        val refusal = authoredRefusal(head, roster, publishedOnly = false)
+            ?: requested?.let { undeclaredRefusal(head, it, roster) }
         return when {
             refusal != null -> Roster.Refused(refusal)
             requested == null -> Roster.Rows(provider.withPinned(roster, head))
             else -> chosen(head, requested, roster)
         }
+    }
+
+    private fun authoredRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+        if (provider.clientPicksModels) return null
+        return pinRefusal(head) ?: slotRefusal(head, roster, publishedOnly) ?: head.models?.let(::listRefusal)
     }
 
     // The head's pinned model always has a row (2026-09-23): it is the one model the operator named, and a
@@ -40,14 +47,15 @@ internal class HeadModels(private val provider: ProviderConfig) {
             .takeIf { head.pinnedModel.isBlank() && !head.servedByGateway }
 
     /** The first model slot of [head] that names a model its allowlist or its provider does not carry. */
-    private fun slotRefusal(head: HeadConfig, roster: List<ModelEntry>): String? {
+    private fun slotRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+        val canList = publishedOnly || provider.discovery.selectsModels(provider, head)
         for ((slot, id) in head.modelSlots) {
             if (id == FIRST_PUBLISHED_MODEL) continue
             if (head.models != null && head.models.none { it.id == id }) {
                 return "model_slots.$slot names a model outside the head models allowlist; " +
                     "add it to models or remove the tier"
             }
-            if (roster.none { it.id == id } && !provider.discovery.selectsModels(provider, head)) {
+            if (!canList && roster.none { it.id == id }) {
                 return "model_slots.$slot names model '$id' neither declared nor discovered by " +
                     "provider '${head.provider}'"
             }

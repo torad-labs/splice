@@ -32,7 +32,13 @@ internal class LiveRosterCatalog(
 
     private fun catalog(roster: DiscoveredRoster, declared: ModelCatalog?): ModelCatalog {
         if (declared == null) {
-            return ctx.providerCfg.catalogFor(head, ctx.cfg.contextWindowOverride, roster.models, roster.live)
+            return ctx.providerCfg.catalogFor(
+                head,
+                ctx.cfg.contextWindowOverride,
+                roster.models,
+                roster.live,
+                publishedOnly = roster.authoritative,
+            )
         }
         // Only window declarations move with TOML. Rates, labels, auth and the declared roster remain boot decisions.
         // Rejoining discovery applies a head window to new models without raising their published ceilings.
@@ -46,7 +52,13 @@ internal class LiveRosterCatalog(
             defaultContextWindow = declared.defaultContextWindow,
         )
         val windowed = head.copy(contextWindow = declared.windows.headWindow)
-        return provider.catalogFor(windowed, declared.windows.headWindow ?: 0L, roster.models, roster.live)
+        return provider.catalogFor(
+            windowed,
+            declared.windows.headWindow ?: 0L,
+            roster.models,
+            roster.live,
+            publishedOnly = roster.authoritative,
+        )
     }
 
     private data class Snapshot(
@@ -56,6 +68,7 @@ internal class LiveRosterCatalog(
         val catalog: ModelCatalog,
     ) {
         fun matches(current: DiscoveredRoster, declared: ModelCatalog?, prices: RateTable): Boolean =
-            roster.models === current.models && roster.live === current.live && windows === declared && rates === prices
+            roster.authoritative == current.authoritative && roster.models === current.models &&
+                roster.live === current.live && windows === declared && rates === prices
     }
 }

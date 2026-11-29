@@ -33,11 +33,11 @@
     "promote": "bun tools/release promote"
   },
   "devDependencies": {
-    "@ast-grep/cli": "0.51.2",
+    "@ast-grep/cli": "0.51.3",
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
     "@playwright/test": "1.65.1",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@xterm/headless": "6.0.0",
     "typescript": "^6.0.3"

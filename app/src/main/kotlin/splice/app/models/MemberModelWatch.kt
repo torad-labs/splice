@@ -13,6 +13,8 @@ import splice.models.list.ListedModel
 import splice.upstream.Ticker
 import kotlin.time.Duration.Companion.seconds
 
+// why: readiness samples immediately; waiting a minute between later lists finds in-place model changes
+// without making more than one steady-state list GET per member per minute.
 private const val MODEL_REFRESH_SECONDS = 60
 
 /** Applies model facts only while the member and its checked-ready period still belong to the pool. */

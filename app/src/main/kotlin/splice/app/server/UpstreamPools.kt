@@ -52,6 +52,8 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.X509TrustManager
 
+// why: eight slots let a batch of newly ready members list together without giving every member a blocking I/O worker.
+// A model endpoint can hold its slot for the full probe timeout; health checks do not use these slots.
 private const val MODEL_PROBE_LANES = 8
 
 /** The headers a request the daemon itself makes of a provider's server carries (a health check, an OpenAI-style
@@ -81,7 +83,6 @@ internal class UpstreamPools(
     private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
     private val ticker: Ticker = ProcessTicker(),
     private val modelTicker: Ticker = ProcessTicker(),
-    // Model responses can stall independently of health traffic. Limit only their blocking I/O.
     private val modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()

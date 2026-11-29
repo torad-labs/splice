@@ -37,6 +37,7 @@ import splice.app.mods.run.ModCallRows
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
+import splice.app.provider.PoolAwareHeadModels
 import splice.app.provider.ProviderAssembly
 import splice.core.compaction.CompactionInstructions
 import splice.core.topology.LaunchDoors
@@ -121,8 +122,10 @@ internal class ControlPlane(
     internal val modelRosters = ModelRosters(
         statePaths,
         log,
-        EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
-        poolRosters = poolCatalogRosters,
+        PoolAwareHeadModels(
+            EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
+            poolCatalogRosters,
+        ),
     )
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).

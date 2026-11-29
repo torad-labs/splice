@@ -29,10 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
-import splice.app.auth.EndpointModels
 import splice.app.auth.HeadModelsSource
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.models.PoolCatalogRosters
 import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
@@ -60,6 +57,8 @@ private const val NONE_KEPT = "no list was kept, so the picker is splice.toml's 
 
 // why: a provider release joins every running head within an hour, without polling its endpoint per turn.
 private const val REFRESH_INTERVAL_MS = 3_600_000L
+
+// why: an opted-in endpoint can switch models between launches; only live defaults and local lists need this beat.
 private const val LIVE_REFRESH_INTERVAL_MS = 10_000L
 
 // why: a sign-in or a key lands as a file the daemon is never told about, so each head's credential is reread on this
@@ -97,18 +96,14 @@ internal fun interface CredentialChanged {
     suspend fun changed(head: String)
 }
 
-/** Each head's discovered models, kept under [statePaths] between starts. [source] is each head's own
- *  endpoint in the daemon; a test hands a fake. */
+/** Keeps the endpoint rosters under [statePaths]; live publications from [source] supersede those kept lists. */
 internal class ModelRosters(
     statePaths: StatePaths,
     private val log: LogSink,
-    /** Each head's endpoint, and the credential it presents, reread on [credentialTicker]'s beat and as a turn
-     *  arrives: a changed one is asked for its list at once. */
-    private val source: HeadModelsSource = EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir)),
+    private val source: HeadModelsSource,
     private val deadline: Duration = DISCOVERY_DEADLINE,
     private val ticker: Ticker = ProcessTicker(),
     private val credentialTicker: Ticker = ProcessTicker(),
-    private val poolRosters: PoolCatalogRosters? = null,
 ) : HeadDiscoveredModels {
 
     private val cache = RosterCache(statePaths)
@@ -142,10 +137,10 @@ internal class ModelRosters(
     override fun forHead(key: String): List<DiscoveredModel> = rosterFor(key).models
 
     override fun rosterFor(key: String): DiscoveredRoster =
-        poolRosters?.takeIf { it.owns(key) }?.rosterFor(key) ?: byHead[key]?.roster ?: emptyRoster
+        source.authoritativeRosterFor(key) ?: byHead[key]?.roster ?: emptyRoster
 
     override fun metadataForHead(key: String): List<DiscoveredModel> =
-        poolRosters?.takeIf { it.owns(key) }?.forHead(key) ?: byHead[key]?.kept?.metadata.orEmpty()
+        source.authoritativeRosterFor(key)?.models ?: byHead[key]?.kept?.metadata.orEmpty()
 
     /** Ask every head's provider at once — [heads] maps a head key to the provider AS THAT HEAD
      *  RESOLVES IT (legacy knobs applied), because that is the endpoint its turns dial — and hold the

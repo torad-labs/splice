@@ -22,7 +22,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 
 internal const val DESKTOP_USAGE =
     "[--json] | on [--model <id>] [--yes] | off | rotate-key | credential | launch <command> [args...] | " +
-        "acp [claude args...] | wrapper [--print | --check | --install]"
+        "acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
 
 /** Whether the person said yes to a question asked on the terminal. */
 internal fun interface DesktopConfirm {
@@ -61,7 +61,14 @@ internal class DesktopCommand(
         args.firstOrNull() == "launch" -> DesktopLaunch(env, err).run(args.drop(1))
         args.firstOrNull() == "wrapper" -> DesktopWrapper(env, out, err).run(args.drop(1))
         args.firstOrNull() == "on" -> on(args)
+        args == listOf("off") -> off(args)
         else -> verbs.run(args)
+    }
+
+    private fun off(args: List<String>): Int {
+        val code = verbs.run(args)
+        if (code == 0) hooks.afterDisabled(allowSudo = stdin.isTerminal())
+        return code
     }
 
     private suspend fun on(args: List<String>): Int {

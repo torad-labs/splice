@@ -15,7 +15,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.cli.desktop.BackupTimestamp
 import splice.app.cli.desktop.DesktopCredential
+import splice.app.cli.desktop.DirectWritableProbe
+import splice.app.cli.desktop.ManagedInstallResult
+import splice.app.cli.desktop.ManagedSettingsInstaller
+import splice.app.cli.hook.StreamTerminal
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
 import splice.app.desktop.setup.DesktopAppLibrary
@@ -25,6 +30,8 @@ import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopPolicyDefaults
 import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.DesktopRetire
+import splice.client.ManagedSettings
+import splice.client.PlatformPolicy
 import splice.client.desktop.DesktopAppConfig
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -245,6 +252,28 @@ class DesktopSetupTest {
         assertFalse(Files.exists(library))
         assertFalse(DesktopRecords(tmp.resolve("state/desktop.json")) {}.get().on)
         assertTrue(said.single().contains("took splice's configuration out of Claude Desktop"), said.toString())
+    }
+
+    @Test
+    fun `splice uninstall also reverts Splice managed settings wrapper when present`() = managedHere {
+        val managedDir = tmp.resolve("managed-code")
+        val managed = ManagedSettings("Linux", platformDir = managedDir, policy = PlatformPolicy("Linux"))
+        val installer = ManagedSettingsInstaller(
+            env = env,
+            osName = "Linux",
+            managed = managed,
+            timestamp = BackupTimestamp { "20261129-050000" },
+            directWritable = DirectWritableProbe { true },
+            stateDir = tmp.resolve("state"),
+        )
+        val launch = DesktopPrograms(tmp.resolve("state")).launch
+        assertTrue(installer.install(launch) is ManagedInstallResult.Installed)
+        assertTrue(Files.exists(managed.file))
+
+        val said = mutableListOf<String>()
+        DesktopRetire(env, TerminalOutput { said += it }, installer, StreamTerminal { false }).retire()
+        assertFalse(Files.exists(managed.file))
+        assertTrue(said.any { "removed managed settings" in it }, said.toString())
     }
 
     @Test

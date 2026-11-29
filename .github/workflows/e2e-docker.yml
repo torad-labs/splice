@@ -52,6 +52,9 @@ jobs:
         run: ./gradlew -q :app:shadowJar --no-daemon
       - name: fresh machine
         run: tools/e2e/docker/run.sh --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
+      - name: installer on Linux with no Java on PATH
+        if: ${{ !cancelled() }}
+        run: tools/e2e/docker/no-java.sh --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       - name: upgrade rehearsal from the greatest earlier stable release
         if: ${{ !cancelled() }}
         run: |

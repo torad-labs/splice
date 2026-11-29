@@ -97,7 +97,8 @@ internal class ModLines {
         val why = value(row, "why")
         val message = when {
             why == BUN_NOT_FOUND ->
-                "$BUN_NOT_FOUND. Install Bun from https://bun.sh, then run splice mod enable ${name(row)}.\n" +
+                "$BUN_NOT_FOUND. Install Bun from https://bun.sh or seatd via `splice setup --update`, " +
+                    "then run splice mod enable ${name(row)}.\n" +
                     "Once running, it will hear turns, including in sessions already running. $SESSION_NOTICE"
             value(row, MOD_RUNTIME_STATE_FIELD) == "failed" -> "It is not running: $why"
             value(row, MOD_RUNTIME_STATE_FIELD) == "starting" -> "Still loading. See splice mod list for its state."

@@ -17,6 +17,7 @@ import splice.app.mods.handover.ModHandover
 import splice.app.mods.handover.ModHandoverEvents
 import splice.app.mods.install.HashVerdict
 import splice.app.mods.install.InstalledMod
+import splice.app.mods.install.ModBunRuntime
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.upstream.Waiter
@@ -133,10 +134,10 @@ internal class ModSupervisor(
     }
 
     private suspend fun attempt(): Boolean {
-        val executable = executable() ?: return false
+        val runtime = runtime() ?: return false
         setup.records.awaitGone(mod.name)
-        bunPath = executable
-        val child = setup.launch(mod, executable, output, intake, shutdown) ?: return false
+        bunPath = runtime.executable
+        val child = setup.launch(mod, runtime, output, intake, shutdown) ?: return false
         if (current.state == ModRuntimeState.RESTARTING) crashes.restarted()
         process = child
         val exit = child.run(shutdown, this)
@@ -159,13 +160,13 @@ internal class ModSupervisor(
 
     private fun newPipe() = ModPipe(output.drops, output.log, output.clock, hub.deliveryLoss)
 
-    private fun executable(): Path? {
+    private fun runtime(): ModBunRuntime? {
         val verdict = mod.verify()
         if (verdict is HashVerdict.Refused) {
             fail(verdict.why)
             return null
         }
-        return setup.bun.forRun(mod.bunPath).also {
+        return setup.bun.runtimeFor(mod.bunPath).also {
             if (it == null) fail(setup.bun.missing(mod.name))
         }
     }

@@ -28,13 +28,13 @@ import java.nio.file.attribute.PosixFilePermission
 internal class ManagedSettingsInstaller(
     private val env: EnvReader = EnvReader(System::getenv),
     private val osName: String = System.getProperty(INSTALL_OS_NAME).orEmpty(),
-    private val managed: ManagedSettings = ManagedSettings(osName),
-    private val runner: PrivilegeRunner = PrivilegeRunner(ManagedSettingsOs::runPrivileged),
-    private val timestamp: BackupTimestamp = BackupTimestamp(ManagedSettingsOs::backupStampNow),
-    private val directWritable: DirectWritableProbe = DirectWritableProbe(ManagedSettingsOs::canWriteDirectly),
-    private val stateDir: Path = TopologyStatePaths(env).current().stateDir,
+    internal val managed: ManagedSettings = ManagedSettings(osName),
+    internal val runner: PrivilegeRunner = PrivilegeRunner(ManagedSettingsOs::runPrivileged),
+    internal val timestamp: BackupTimestamp = BackupTimestamp(ManagedSettingsOs::backupStampNow),
+    internal val directWritable: DirectWritableProbe = DirectWritableProbe(ManagedSettingsOs::canWriteDirectly),
+    internal val stateDir: Path = TopologyStatePaths(env).current().stateDir,
 ) {
-    private val windows = osName.lowercase().startsWith("windows")
+    internal val windows: Boolean = osName.lowercase().startsWith("windows")
 
     /** Installs or merges `processWrapper` and `parentSettingsBehavior: "merge"` for [launch]. */
     fun install(launch: Path): ManagedInstallResult {
@@ -46,6 +46,10 @@ internal class ManagedSettingsInstaller(
             is WritePlan.Ready -> applyPlan(plan, launch)
         }
     }
+
+    /** Reverts or removes Splice's managed wrapper keys for [launch], preserving all unrelated admin policy. */
+    fun uninstall(launch: Path, allowSudo: Boolean = true): ManagedUninstallResult =
+        ManagedSettingsUninstaller(this).uninstall(launch, allowSudo)
 
     /** Copy-pasteable commands to apply the managed settings manually later. */
     fun manualCommands(launch: Path): List<String> {
@@ -92,16 +96,16 @@ internal class ManagedSettingsInstaller(
     }
 
     private fun dropInPlan(launch: Path, mainBlocked: Boolean): WritePlan {
-        val dropInDir = managed.file.parent?.resolve(DROP_IN_FOLDER)
+        val dropInDir = managed.file.parent?.resolve(MANAGED_DROP_IN_FOLDER)
         if (dropInDir == null || !Files.isDirectory(dropInDir)) {
             val why = if (mainBlocked) {
-                "${managed.file} is unreadable or org-owned and no $DROP_IN_FOLDER directory exists"
+                "${managed.file} is unreadable or org-owned and no $MANAGED_DROP_IN_FOLDER directory exists"
             } else {
-                "an existing drop-in under $DROP_IN_FOLDER overrides Splice's keys"
+                "an existing drop-in under $MANAGED_DROP_IN_FOLDER overrides Splice's keys"
             }
             return WritePlan.Manual(managed.file, why)
         }
-        val target = dropInDir.resolve(SPLICE_DROP_IN)
+        val target = dropInDir.resolve(MANAGED_SPLICE_DROP_IN)
         val existing = if (Files.exists(target)) readJsonObject(target) else EMPTY_OBJECT
         return if (existing == null) {
             WritePlan.Manual(target, "$target exists but could not be parsed as a JSON object")
@@ -123,8 +127,8 @@ internal class ManagedSettingsInstaller(
 
     private fun writeDirectly(plan: WritePlan.Ready, launch: Path): ManagedInstallResult = try {
         val backup = plan.backup?.takeIf { Files.exists(plan.target) }
-        if (backup != null) writeFile(backup, Files.readString(plan.target))
-        writeFile(plan.target, plan.json)
+        if (backup != null) writeManagedFile(backup, Files.readString(plan.target))
+        writeManagedFile(plan.target, plan.json)
         ManagedInstallResult.Installed(plan.target, backup, usedSudo = false, dropIn = plan.dropIn)
     } catch (failure: IOException) {
         ManagedInstallResult.Failed(plan.target, SafeFailureText.render(failure), manualCommands(launch))
@@ -133,7 +137,7 @@ internal class ManagedSettingsInstaller(
     private fun writeWithSudo(plan: WritePlan.Ready, launch: Path): ManagedInstallResult {
         val staged = stateDir.resolve(".managed-settings-stage-${timestamp()}.json")
         return try {
-            writeFile(staged, plan.json)
+            writeManagedFile(staged, plan.json)
             val backup = plan.backup?.takeIf { Files.exists(plan.target) }
             val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, backup)
             val exit = runner(command)
@@ -158,19 +162,22 @@ internal class ManagedSettingsInstaller(
         val merged = LinkedHashMap<String, JsonElement>(existing)
         merged[PROCESS_WRAPPER_KEY] = JsonPrimitive(launch.toString())
         merged[PARENT_SETTINGS_KEY] = JsonPrimitive(PARENT_SETTINGS_MERGE)
-        return INSTALL_JSON.encodeToString(JsonObject.serializer(), JsonObject(merged)) + "\n"
+        return formatJson(JsonObject(merged))
     }
 
-    private fun readJsonObject(file: Path): JsonObject? = try {
+    internal fun formatJson(obj: JsonObject): String =
+        INSTALL_JSON.encodeToString(JsonObject.serializer(), obj) + "\n"
+
+    internal fun readJsonObject(file: Path): JsonObject? = try {
         JsonScalars.strictObjectOrNull(Json, Files.readString(file), lastKeyWins = true)
     } catch (_: IOException) {
         null
     }
 
-    private fun backupFor(target: Path): Path =
+    internal fun backupFor(target: Path): Path =
         target.resolveSibling("${target.fileName}$BACKUP_SUFFIX${timestamp()}")
 
-    private fun writeFile(path: Path, text: String) {
+    internal fun writeManagedFile(path: Path, text: String) {
         SecureFile.writeAtomic(path, text, MANAGED_FILE_MODE)
     }
 
@@ -198,6 +205,6 @@ private val MANAGED_FILE_MODE = setOf(
 )
 
 private const val INSTALL_OS_NAME = "os.name"
-private const val DROP_IN_FOLDER = "managed-settings.d"
-private const val SPLICE_DROP_IN = "99-splice.json"
+internal const val MANAGED_DROP_IN_FOLDER = "managed-settings.d"
+internal const val MANAGED_SPLICE_DROP_IN = "99-splice.json"
 private const val BACKUP_SUFFIX = ".splice-backup-"

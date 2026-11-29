@@ -7,6 +7,11 @@
 // is ever deleted.
 package splice.app.desktop.setup
 
+import splice.app.capability.AFTER_CHANGE
+import splice.app.cli.desktop.ManagedSettingsInstaller
+import splice.app.cli.desktop.ManagedUninstallResult
+import splice.app.cli.hook.StreamDevice
+import splice.app.cli.hook.StreamTerminal
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DESKTOP_ENV_PLACE
 import splice.client.desktop.DesktopAppConfig
@@ -18,11 +23,17 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 
-internal class DesktopRetire(env: EnvReader, private val output: TerminalOutput) {
+internal class DesktopRetire(
+    env: EnvReader,
+    private val output: TerminalOutput,
+    private val managedInstaller: ManagedSettingsInstaller = ManagedSettingsInstaller(env),
+    private val stdin: StreamTerminal = StreamDevice(),
+) {
     private val paths = StatePaths(envReader = env)
     private val config = DesktopAppConfig(env)
     private val records = DesktopRecords(paths.desktopFile, LogSink { output.line(it.trimEnd()) })
-    private val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(paths.stateDir))
+    private val programs = DesktopPrograms(paths.stateDir)
+    private val app = DesktopAppMode(records, DesktopAppLibrary(config), programs)
 
     fun retire() {
         val record = records.get()
@@ -33,6 +44,51 @@ internal class DesktopRetire(env: EnvReader, private val output: TerminalOutput)
                 DesktopEnvironment().names.forEach { output.line("  $it") }
             }
         }
+        retireManagedSettings()
+    }
+
+    /** Reverts Splice's managed settings wrapper if present; never fails uninstall. */
+    private fun retireManagedSettings() {
+        Cancellables.runCatchingCancellable {
+            managedInstaller.uninstall(programs.launch, allowSudo = stdin.isTerminal())
+        }.fold(
+            onSuccess = ::reportManagedRevert,
+            onFailure = {
+                output.line(
+                    "splice: could not check managed settings during uninstall: ${SafeFailureText.render(it)}; " +
+                        "run `splice desktop wrapper --uninstall` to revert manually",
+                )
+            },
+        )
+    }
+
+    private fun reportManagedRevert(result: ManagedUninstallResult) {
+        when (result) {
+            ManagedUninstallResult.NotInstalled -> Unit
+            is ManagedUninstallResult.Uninstalled -> reportUninstalled(result)
+            is ManagedUninstallResult.ManualRequired -> reportRevertCommands(
+                "splice: managed settings at ${result.file} still name Splice's wrapper (${result.reason}).",
+                result.commands,
+            )
+            is ManagedUninstallResult.Failed -> reportRevertCommands(
+                "splice: could not automatically revert managed settings at ${result.file} (${result.reason}).",
+                result.commands,
+            )
+        }
+    }
+
+    private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
+        val how = if (result.usedSudo) "using sudo" else "directly"
+        val kind = if (result.dropIn) "drop-in " else ""
+        val verb = if (result.removedFile) "removed" else "stripped Splice keys from"
+        output.line("splice: $verb managed settings ${kind}at ${result.file} ($how).")
+        result.backup?.let { output.line("splice: backed up previous managed settings to $it.") }
+        output.line("splice: $AFTER_CHANGE.")
+    }
+
+    private fun reportRevertCommands(headline: String, commands: List<String>) {
+        output.line(headline)
+        commands.forEach { output.line("  $it") }
     }
 
     /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off. */

@@ -38,12 +38,40 @@ internal class DesktopWrapper(
         emptyList<String>(), listOf(WRAPPER_PRINT_FLAG) -> print(settings())
         listOf(WRAPPER_CHECK_FLAG) -> check(settings())
         listOf(WRAPPER_INSTALL_FLAG) -> install()
+        listOf(WRAPPER_UNINSTALL_FLAG) -> uninstall()
         else -> {
             err.line(
-                "usage: splice desktop wrapper [$WRAPPER_PRINT_FLAG | $WRAPPER_CHECK_FLAG | $WRAPPER_INSTALL_FLAG]",
+                "usage: splice desktop wrapper [$WRAPPER_PRINT_FLAG | $WRAPPER_CHECK_FLAG | " +
+                    "$WRAPPER_INSTALL_FLAG | $WRAPPER_UNINSTALL_FLAG]",
             )
             LAUNCH_USAGE_EXIT
         }
+    }
+
+    private fun uninstall(): Int = when (val result = installer.uninstall(launch)) {
+        ManagedUninstallResult.NotInstalled -> {
+            out.line("splice: no Splice managed settings wrapper found to remove.")
+            0
+        }
+        is ManagedUninstallResult.Uninstalled -> printUninstalled(result)
+        is ManagedUninstallResult.ManualRequired -> printInstallError(
+            "automatic managed settings revert requires manual action: ${result.reason}",
+            result.commands,
+        )
+        is ManagedUninstallResult.Failed -> printInstallError(
+            "failed to revert managed settings at ${result.file}: ${result.reason}",
+            result.commands,
+        )
+    }
+
+    private fun printUninstalled(result: ManagedUninstallResult.Uninstalled): Int {
+        val mode = if (result.usedSudo) "using sudo" else "directly"
+        val kind = if (result.dropIn) "drop-in " else ""
+        val verb = if (result.removedFile) "removed" else "stripped Splice keys from"
+        out.line("splice: $verb managed settings ${kind}at ${result.file} ($mode).")
+        result.backup?.let { out.line("splice: backed up previous managed settings to $it.") }
+        out.line("splice: $AFTER_CHANGE.")
+        return 0
     }
 
     private fun install(): Int = when (val result = installer.install(launch)) {
@@ -123,3 +151,4 @@ private val PRETTY = Json { prettyPrint = true }
 private const val WRAPPER_PRINT_FLAG = "--print"
 private const val WRAPPER_CHECK_FLAG = "--check"
 private const val WRAPPER_INSTALL_FLAG = "--install"
+private const val WRAPPER_UNINSTALL_FLAG = "--uninstall"

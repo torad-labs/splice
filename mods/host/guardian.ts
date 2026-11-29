@@ -54,7 +54,9 @@ function spawnHost(protocol: number, life: Int32Array) {
   // The configured Bun can be a version-manager shim. Run the actual binary
   // with Splice's environment before passing any descriptors to the host.
   const command = [process.execPath, ...process.argv.slice(2), String(protocol)];
-  const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "SPLICE_MOD_NAME", "SPLICE_MOD_ROOT", "SPLICE_MOD_DATA"]);
+  const allowed = new Set([
+    "PATH", "HOME", "LANG", "TMPDIR", "BUN_BE_BUN", "SPLICE_MOD_NAME", "SPLICE_MOD_ROOT", "SPLICE_MOD_DATA",
+  ]);
   const encoder = new TextEncoder();
   function vector(strings: string[]) {
     const bytes = strings.map(s => encoder.encode(s + "\0"));

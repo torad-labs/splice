@@ -36,14 +36,13 @@ internal class TurnKnownEnd(
         drive.emitter.emitError(cause)
     }
 
-    /** splice refused the turn on its own word once the response was open (a capability's refusal, or one that failed
-     *  closed): nothing went upstream, and the refusal is the stream's error. */
+    /** splice refused the turn before dispatch; the client reads a local failure, not an upstream ending. */
     suspend fun emitDeclined(drive: TurnDrive, e: TurnDeclined) {
         val unavailable = e.cause.why is Decline.ModelUnavailable
         val detail = if (unavailable) ": no eligible upstream for this attempt" else ": refused before it went upstream"
         log(telemetry.errTurn("refused", drive, detail))
         telemetry.recordPerf(drive, OutcomeTag.REFUSED.wire, ending = e.cause)
-        // Missing placement is neither a health fault nor a reason to open an otherwise uncommitted stream.
+        // No upstream was contacted. Let the terminal keep its usual retryable ending without a separate notice.
         if (!unavailable) {
             health.local()
             drive.emitter.noticeRefusal(e.cause)

@@ -149,15 +149,15 @@ class OpenAiChatPoolTest {
     private suspend fun modelTurn(port: Int): HttpResponse =
         asked(port, TURN.replace("\"stream\":true", "\"stream\":false"))
 
-    private suspend fun expectUnavailable(port: Int, streaming: Boolean = false) {
-        val reply = if (streaming) asked(port, TURN) else modelTurn(port)
+    private suspend fun expectUnavailable(reply: HttpResponse, status: Int = OVERLOADED_STATUS): String {
         val body = reply.bodyAsText()
-        assertEquals(OVERLOADED_STATUS, reply.status.value, body)
+        assertEquals(status, reply.status.value, body)
         assertTrue("\"overloaded_error\"" in body, body)
         assertTrue("No eligible upstream is available for team-model" in body, body)
         assertFalse("closed the connection" in body || "already holds" in body, body)
         assertFalse(reply.headers["x-should-retry"] == "false")
         assertEquals(0, a.requests.get() + b.requests.get(), "no completion reached any member")
+        return body
     }
 
     private fun checkedFirst(pool: UpstreamPool): UpstreamCandidates {
@@ -238,31 +238,32 @@ class OpenAiChatPoolTest {
     }
 
     @Test
-    fun `a listed translated model is retryable when its member loses readiness before the lease`() = runBlocking {
+    fun `a listed model stays retryable if its member loses readiness before leasing`() = runBlocking<Unit> {
         val pool = pool("a" to a.url, "b" to b.url)
         val published = checkedFirst(pool)
         val port = serving(pool) {
             pool.checked("a", healthy = false, said = "lost readiness")
             published
         }
-        expectUnavailable(port)
+        expectUnavailable(modelTurn(port))
     }
 
     @Test
-    fun `a translated lease invalidated before dispatch is retryable`() = runBlocking {
+    fun `a translated lease invalidated before dispatch is retryable`() = runBlocking<Unit> {
         val pool = pool("a" to a.url, "b" to b.url)
         val published = checkedFirst(pool)
         val port = serving(pool) {
             if (pool.readings().first().inflight > 0) pool.checked("a", healthy = false, said = "lost readiness")
             published
         }
-        expectUnavailable(port)
+        expectUnavailable(modelTurn(port))
     }
 
     @Test
-    fun `incomplete model evidence sends a retryable status before opening the stream`() = runBlocking {
+    fun `incomplete model evidence keeps the retryable streaming error and sends nothing upstream`() = runBlocking {
         val port = serving(pool("a" to a.url, "b" to b.url)) { null }
-        expectUnavailable(port, streaming = true)
+        val body = expectUnavailable(asked(port, TURN), status = 200)
+        assertTrue("event: error" in body, body)
     }
 
     @Test

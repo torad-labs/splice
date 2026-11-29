@@ -71,7 +71,7 @@ function holdDiscovery(upstream: Upstream) {
   const asked = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const server = Bun.serve({
-    hostname: "127.0.0.1", port: 0,
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
       if (path.endsWith("/models")) {
@@ -99,7 +99,7 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     choices: [{ index: 0, delta: { role: "assistant", content: word }, finish_reason: finish }],
   })}\n\n`;
   const old = Bun.serve({
-    hostname: "127.0.0.1", port: 0,
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
     fetch: (req) => {
       if (new URL(req.url).pathname.endsWith("/models")) return Response.json({ data: [{ id: model }] });
       return new Response(new ReadableStream({

@@ -29,6 +29,7 @@ import splice.app.control.ServerModeSource
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
 import splice.app.head.LaunchSpeedWiring
+import splice.app.models.PoolAwareHeadModels
 import splice.app.models.PoolCatalogRosters
 import splice.app.models.PoolModelSnapshots
 import splice.app.modes.DaemonModes
@@ -37,7 +38,6 @@ import splice.app.mods.run.ModCallRows
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
-import splice.app.provider.PoolAwareHeadModels
 import splice.app.provider.ProviderAssembly
 import splice.core.compaction.CompactionInstructions
 import splice.core.topology.LaunchDoors

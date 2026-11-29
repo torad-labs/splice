@@ -1,4 +1,4 @@
-package splice.app.provider
+package splice.app.provider.local
 
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster

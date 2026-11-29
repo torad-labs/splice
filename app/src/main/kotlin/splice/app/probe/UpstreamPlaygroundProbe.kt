@@ -45,7 +45,6 @@ import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.parse.AnthropicParse
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
@@ -108,8 +107,7 @@ internal class UpstreamPlaygroundProbe(
                 "head '${head.key}' has no running provider to send through",
                 PlaygroundFailureKind.NO_PROVIDER,
             )
-        val provider = target.provider
-        val selected = model ?: LaunchModelSelection.pinned(provider.pinnedModel, provider.catalog.live())
+        val selected = PlaygroundTurn.model(target.provider, model)
             ?: return PlaygroundFailure(LaunchModelSelection.PINNED_MODEL_UNAVAILABLE)
         return withCredentials(head, target, prompt, selected)
     }
@@ -159,7 +157,7 @@ internal class UpstreamPlaygroundProbe(
         prompt: String,
     ): PlaygroundOutcome {
         val turn = Cancellables.runCatchingCancellable {
-            provider.buildTurn(AnthropicParse.parseAnthropicBody(PlaygroundTurn.of(model, prompt)), false, null)
+            PlaygroundTurn.build(provider, model, prompt)
         }.getOrElse { return PlaygroundFailure("building the request failed: ${SafeFailureText.render(it)}") }
         return send(provider, sender, turn)
     }

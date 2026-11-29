@@ -10,13 +10,29 @@ import splice.core.listen.InheritedSockets
 import splice.core.listen.ListenerNames
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
+import kotlin.system.exitProcess
 
 internal sealed class Handoff {
+    /** Turn the checked hand-off into serving ownership, or refuse before any listener binds. */
+    fun serving(log: LogSink): AdoptedServing = when (this) {
+        Nothing -> AdoptedServing()
+        is Adopted -> {
+            log("[daemon] $summary\n")
+            AdoptedServing(listeners)
+        }
+        is Refused -> {
+            val findings = reasons.joinToString("") { reason -> "  - $reason\n" }
+            log("[daemon] socket activation refused; nothing was bound:\n$findings")
+            exitProcess(1)
+        }
+    }
+
     /** Nothing was handed over: every listener binds its own port, exactly as without a manager. */
     data object Nothing : Handoff()
 

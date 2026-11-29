@@ -159,7 +159,7 @@ internal class DaemonProcess(
         // FAIL-CLOSED: a socket manager's hand-off is read and checked BEFORE anything binds, and a hand-off that
         // cannot be trusted refuses boot with every reason at once, the way a config finding does.
         val handoff = inherited ?: SocketHandoff(EnvReader(System::getenv)).resolve(topology, controlPort)
-        val serving = listenerOwnership(handoff, log)
+        val serving = handoff.serving(log)
         val daemon = Daemon(
             topology,
             statePaths,
@@ -182,19 +182,6 @@ internal class DaemonProcess(
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
             DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)
-        }
-    }
-
-    private fun listenerOwnership(handoff: Handoff, log: LogSink): AdoptedServing = when (handoff) {
-        Handoff.Nothing -> AdoptedServing()
-        is Handoff.Adopted -> {
-            log("[daemon] ${handoff.summary}\n")
-            AdoptedServing(handoff.listeners)
-        }
-        is Handoff.Refused -> {
-            val findings = handoff.reasons.joinToString("") { reason -> "  - $reason\n" }
-            log("[daemon] socket activation refused; nothing was bound:\n$findings")
-            exitProcess(1)
         }
     }
 

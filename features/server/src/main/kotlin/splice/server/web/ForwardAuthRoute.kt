@@ -13,24 +13,37 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.wire.HttpStatus
 import splice.server.KeyVerdict
+import splice.server.ListenerSignins
 import splice.server.ServerKey
-import splice.server.ServerKeys
-import splice.server.ServerPeople
+import splice.server.ServerParts
 import splice.server.caller.AdminAccess
 import splice.server.load.DrainGate
+import splice.server.signin.SigninAttempts
 import splice.share.RefusalVoice
 
 /** Reverse-proxy identity checks keep answering while the server drains. Browser sign-in is separate: it can
  *  mint a session and is refused once the drain begins. */
 internal class ForwardAuthRoute(
     private val server: ServerConfig,
-    private val keys: ServerKeys,
-    private val people: ServerPeople,
+    private val parts: ServerParts,
     private val access: AdminAccess,
-    private val browser: BrowserForwardAuth?,
+    signins: ListenerSignins,
+    attempts: SigninAttempts,
     private val voice: RefusalVoice,
     private val drain: DrainGate,
 ) {
+    private val browser = server.forwardAuth?.takeIf { it.browserOrigin != null }?.let { policy ->
+        BrowserForwardAuth(
+            policy,
+            checkNotNull(signins.browser),
+            parts.keys,
+            access,
+            attempts,
+            voice,
+            signins.clock,
+        )
+    }
+
     fun asks(call: ApplicationCall, path: List<String>): Boolean =
         browser?.asks(path) == true || (path == forwardAuthPath && call.request.httpMethod in checkMethods)
 
@@ -62,7 +75,7 @@ internal class ForwardAuthRoute(
             voice.refuse(call, HttpStatus.FORBIDDEN, "${key.person} is not allowed to open dashboards here")
             return
         }
-        val team = people.team(key.person, server.teams)
+        val team = parts.people.team(key.person, server.teams)
         call.response.header("X-Splice-Person", key.person)
         team?.let { call.response.header("X-Splice-Team", it) }
         call.response.header("X-Splice-Admin", admin.toString())
@@ -83,7 +96,7 @@ internal class ForwardAuthRoute(
     }
 
     private suspend fun checked(raw: String?, policy: ServerForwardAuth): KeyVerdict =
-        if (policy.recordKeyUse) keys.admit(raw) else keys.verify(raw)
+        if (policy.recordKeyUse) parts.keys.admit(raw) else parts.keys.verify(raw)
 }
 
 internal const val FORWARD_AUTH_SEGMENT = "forward-auth"

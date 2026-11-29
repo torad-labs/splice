@@ -21,10 +21,11 @@ class SplicePluginTest {
     @Test
     fun `all 11 bundled resources load, plugin json has real version, and copied refs match sources`() {
         assertEquals(
-            listOf("splice-mods", "splice-usage", "splice-desktop-policy", "splice-peer"),
+            listOf("splice", "splice-peer", "splice-mods", "splice-desktop-policy"),
             plugin.skillNames(),
         )
         assertNull(plugin.readSkill("nonexistent"))
+        assertNull(plugin.readSkill("splice-usage"))
 
         val loader = SplicePlugin::class.java.classLoader
         val manifestText = requireNotNull(loader.getResourceAsStream("splice/plugin/.claude-plugin/plugin.json"))
@@ -44,16 +45,16 @@ class SplicePluginTest {
 
         val expectedResources = listOf(
             ".claude-plugin/plugin.json",
+            "skills/splice/SKILL.md",
+            "skills/splice/references/cli-and-api.md",
+            "skills/splice-peer/SKILL.md",
             "skills/splice-mods/SKILL.md",
             "skills/splice-mods/references/ts-mod-v2.md",
             "skills/splice-mods/references/external-jar-mode.md",
             "skills/splice-mods/references/contract.ts",
-            "skills/splice-usage/SKILL.md",
-            "skills/splice-usage/references/cli-and-api.md",
             "skills/splice-desktop-policy/SKILL.md",
             "skills/splice-desktop-policy/references/policy-catalog.md",
             "skills/splice-desktop-policy/references/ccd-policy.json",
-            "skills/splice-peer/SKILL.md",
         )
         expectedResources.forEach { rel ->
             val bytes = loader.getResourceAsStream("splice/plugin/$rel")?.use { it.readBytes() }
@@ -87,16 +88,63 @@ class SplicePluginTest {
         assertEquals(PluginLayResult.Written(target), plugin.layPlugin(target))
         assertTrue(Files.isRegularFile(target.resolve(SPLICE_PLUGIN_MARKER)))
         assertTrue(Files.isRegularFile(target.resolve(".claude-plugin/plugin.json")))
-        assertTrue(Files.isRegularFile(target.resolve("skills/splice-mods/references/contract.ts")))
-        assertTrue(Files.isRegularFile(target.resolve("skills/splice-usage/references/cli-and-api.md")))
-        assertTrue(Files.isRegularFile(target.resolve("skills/splice-desktop-policy/references/ccd-policy.json")))
+        assertTrue(Files.isRegularFile(target.resolve("skills/splice/references/cli-and-api.md")))
         assertTrue(Files.isRegularFile(target.resolve("skills/splice-peer/SKILL.md")))
+        assertTrue(Files.isRegularFile(target.resolve("skills/splice-mods/references/contract.ts")))
+        assertTrue(Files.isRegularFile(target.resolve("skills/splice-desktop-policy/references/ccd-policy.json")))
 
         assertEquals(PluginLayResult.Current(target), plugin.layPlugin(target))
 
-        Files.writeString(target.resolve("skills/splice-usage/SKILL.md"), "$SPLICE_PLUGIN_SENTINEL\nstale\n")
+        Files.writeString(target.resolve("skills/splice/SKILL.md"), "$SPLICE_PLUGIN_SENTINEL\nstale\n")
         assertEquals(PluginLayResult.Written(target), plugin.layPlugin(target))
-        assertEquals(plugin.readSkill("splice-usage"), Files.readString(target.resolve("skills/splice-usage/SKILL.md")))
+        assertEquals(plugin.readSkill("splice"), Files.readString(target.resolve("skills/splice/SKILL.md")))
+    }
+
+    @Test
+    fun `upgrade from splice-usage to splice prunes managed legacy dir and protects user-authored files`(
+        @TempDir home: Path,
+    ) {
+        val env = EnvReader { if (it == "HOME") home.toString() else null }
+        UserHome.within(home) {
+            val pluginDir = home.resolve(".claude/skills/splice")
+            val agentsDir = home.resolve(".agents/skills")
+
+            // Seed a pre-rename managed install in both the plugin tree and standalone .agents/skills.
+            assertEquals(PluginLayResult.Written(pluginDir), plugin.layPlugin(pluginDir))
+            val legacyPluginDir = Files.createDirectories(pluginDir.resolve("skills/splice-usage/references"))
+            Files.writeString(
+                pluginDir.resolve("skills/splice-usage/SKILL.md"),
+                "---\nname: splice-usage\n---\n$SPLICE_PLUGIN_SENTINEL\nold\n",
+            )
+            Files.writeString(legacyPluginDir.resolve("cli-and-api.md"), "old ref\n")
+
+            val legacyAgentRefs = Files.createDirectories(agentsDir.resolve("splice-usage/references"))
+            Files.writeString(
+                agentsDir.resolve("splice-usage/SKILL.md"),
+                "---\nname: splice-usage\n---\n$SPLICE_PLUGIN_SENTINEL\nold\n",
+            )
+            Files.writeString(legacyAgentRefs.resolve("cli-and-api.md"), "old ref\n")
+
+            // Status notices the retired managed skill inside the plugin dir as outdated.
+            assertEquals(PluginTargetState.Outdated, plugin.statusDefaults(env).first().state)
+
+            val laid = plugin.layDefaults(env)
+            assertEquals(PluginLayResult.Written(pluginDir), laid.plugin)
+            assertFalse(Files.exists(pluginDir.resolve("skills/splice-usage")), "retired plugin skill must be removed")
+            assertFalse(Files.exists(agentsDir.resolve("splice-usage")), "retired standalone skill must be removed")
+            assertTrue(Files.isRegularFile(pluginDir.resolve("skills/splice/SKILL.md")))
+            assertTrue(Files.isRegularFile(agentsDir.resolve("splice/SKILL.md")))
+            assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.Installed })
+
+            // A user-authored splice-usage without the splice-managed sentinel must never be touched.
+            val userLegacyDir = Files.createDirectories(agentsDir.resolve("splice-usage"))
+            val userLegacyText = "---\nname: splice-usage\n---\n# My custom notes\n"
+            Files.writeString(userLegacyDir.resolve("SKILL.md"), userLegacyText)
+            plugin.layAgentSkills(agentsDir)
+            assertEquals(userLegacyText, Files.readString(userLegacyDir.resolve("SKILL.md")))
+            plugin.retireAgentSkills(agentsDir)
+            assertEquals(userLegacyText, Files.readString(userLegacyDir.resolve("SKILL.md")))
+        }
     }
 
     @Test
@@ -117,38 +165,38 @@ class SplicePluginTest {
     @Test
     fun `agent skills install, retire, and protect user-authored skills`(@TempDir root: Path) {
         val agentsSkills = root.resolve(".agents/skills")
-        val userDir = Files.createDirectories(agentsSkills.resolve("splice-usage"))
-        val userContent = "---\nname: splice-usage\n---\n# My own usage notes\n"
+        val userDir = Files.createDirectories(agentsSkills.resolve("splice"))
+        val userContent = "---\nname: splice\n---\n# My own splice notes\n"
         Files.writeString(userDir.resolve("SKILL.md"), userContent)
 
         val laid = plugin.layAgentSkills(agentsSkills)
         assertEquals(
             listOf(
-                PluginLayResult.Written(agentsSkills.resolve("splice-mods")),
                 PluginLayResult.SkippedUserOwned(userDir),
-                PluginLayResult.Written(agentsSkills.resolve("splice-desktop-policy")),
                 PluginLayResult.Written(agentsSkills.resolve("splice-peer")),
+                PluginLayResult.Written(agentsSkills.resolve("splice-mods")),
+                PluginLayResult.Written(agentsSkills.resolve("splice-desktop-policy")),
             ),
             laid,
         )
         assertEquals(userContent, Files.readString(userDir.resolve("SKILL.md")))
+        assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-peer/SKILL.md")))
         assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-mods/references/contract.ts")))
         assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-desktop-policy/references/ccd-policy.json")))
-        assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-peer/SKILL.md")))
 
         val retired = plugin.retireAgentSkills(agentsSkills)
         assertEquals(
             listOf(
-                PluginRetireResult.Removed(agentsSkills.resolve("splice-mods")),
                 PluginRetireResult.SkippedUserOwned(userDir),
-                PluginRetireResult.Removed(agentsSkills.resolve("splice-desktop-policy")),
                 PluginRetireResult.Removed(agentsSkills.resolve("splice-peer")),
+                PluginRetireResult.Removed(agentsSkills.resolve("splice-mods")),
+                PluginRetireResult.Removed(agentsSkills.resolve("splice-desktop-policy")),
             ),
             retired,
         )
+        assertFalse(Files.exists(agentsSkills.resolve("splice-peer")))
         assertFalse(Files.exists(agentsSkills.resolve("splice-mods")))
         assertFalse(Files.exists(agentsSkills.resolve("splice-desktop-policy")))
-        assertFalse(Files.exists(agentsSkills.resolve("splice-peer")))
         assertEquals(userContent, Files.readString(userDir.resolve("SKILL.md")))
     }
 

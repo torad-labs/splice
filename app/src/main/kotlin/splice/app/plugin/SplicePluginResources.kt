@@ -15,6 +15,8 @@ internal const val PLUGIN_MANIFEST_PATH = "$CLAUDE_PLUGIN_DIR/$PLUGIN_JSON_FILE"
 internal class SplicePluginResources(private val classLoader: ClassLoader? = null) {
     fun skillNames(): List<String> = SKILL_NAMES
 
+    fun retiredSkillFiles(): Map<String, List<String>> = RETIRED_SKILL_FILES
+
     fun readSkill(name: String): String? =
         if (name in SKILL_NAMES) readResource("$PLUGIN_SKILLS_DIR/$name/$PLUGIN_SKILL_MD") else null
 
@@ -42,19 +44,28 @@ internal class SplicePluginResources(private val classLoader: ClassLoader? = nul
 private const val RESOURCE_ROOT = "splice/plugin"
 private const val SPLICE_PLUGIN_MARKER_TEXT = "splice-plugin\n"
 
-private val SKILL_NAMES = listOf("splice-mods", "splice-usage", "splice-desktop-policy", "splice-peer")
+private val SKILL_NAMES = listOf("splice", "splice-peer", "splice-mods", "splice-desktop-policy")
+
+// Previously bundled skill folders renamed or retired across releases; cleaned up on install/upgrade/uninstall
+// ONLY when their SKILL.md carries SPLICE_PLUGIN_SENTINEL so user-authored skills are never touched.
+private val RETIRED_SKILL_FILES: Map<String, List<String>> = mapOf(
+    "splice-usage" to listOf(
+        PLUGIN_SKILL_MD,
+        "$PLUGIN_REFERENCES_DIR/cli-and-api.md",
+    ),
+)
 
 // Explicit manifest of every packaged plugin file so install/retire never scans JAR entries at runtime.
 private val PLUGIN_FILES = listOf(
     PLUGIN_MANIFEST_PATH,
+    "$PLUGIN_SKILLS_DIR/splice/$PLUGIN_SKILL_MD",
+    "$PLUGIN_SKILLS_DIR/splice/$PLUGIN_REFERENCES_DIR/cli-and-api.md",
+    "$PLUGIN_SKILLS_DIR/splice-peer/$PLUGIN_SKILL_MD",
     "$PLUGIN_SKILLS_DIR/splice-mods/$PLUGIN_SKILL_MD",
     "$PLUGIN_SKILLS_DIR/splice-mods/$PLUGIN_REFERENCES_DIR/ts-mod-v2.md",
     "$PLUGIN_SKILLS_DIR/splice-mods/$PLUGIN_REFERENCES_DIR/external-jar-mode.md",
     "$PLUGIN_SKILLS_DIR/splice-mods/$PLUGIN_REFERENCES_DIR/contract.ts",
-    "$PLUGIN_SKILLS_DIR/splice-usage/$PLUGIN_SKILL_MD",
-    "$PLUGIN_SKILLS_DIR/splice-usage/$PLUGIN_REFERENCES_DIR/cli-and-api.md",
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_SKILL_MD",
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_REFERENCES_DIR/policy-catalog.md",
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_REFERENCES_DIR/ccd-policy.json",
-    "$PLUGIN_SKILLS_DIR/splice-peer/$PLUGIN_SKILL_MD",
 )

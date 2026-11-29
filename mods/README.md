@@ -12,7 +12,7 @@ Where a mod's files live, what it is shown and what it can reach are on
 
 ### Bundled Splice plugin (`splice-mods`)
 
-Splice ships a bundled Claude Code plugin (`splice@skills-dir`) inside `splice.jar` containing the `splice-mods` skill (covering both TypeScript Mods v2 and External JAR Modes via `[[mods.jar]]`, plus a bundled copy of `contract/index.ts`), alongside `splice-usage` and `splice-desktop-policy`. Run `splice plugin show splice-mods` to print it offline, or `splice plugin install` (also run automatically by `splice install --all` and refreshed on `splice upgrade`) to install the plugin into `~/.claude/skills/splice` and standalone skills into `~/.agents/skills/` without needing a Splice source checkout.
+Splice ships a bundled Claude Code plugin (`splice@skills-dir`) inside `splice.jar` containing the `splice-mods` skill (covering TypeScript Mods v2, External JAR Modes via `[[mods.jar]]`, and request-lifecycle-only modes, plus a bundled copy of `contract/index.ts`), alongside `splice`, `splice-peer`, and `splice-desktop-policy`. Run `splice plugin show splice-mods` to print it offline, or `splice plugin install` (also run automatically by `splice install --all` and refreshed on `splice upgrade`) to install the plugin into `~/.claude/skills/splice` and standalone skills into `~/.agents/skills/` without needing a Splice source checkout.
 
 ## What runs today
 

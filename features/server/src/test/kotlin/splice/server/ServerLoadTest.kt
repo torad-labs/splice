@@ -287,11 +287,12 @@ internal class ServerLoadTest {
     }
 
     @Test
-    fun `while it drains every keyed request is a 503 with Retry-After, whatever its route`() {
+    fun `forward-auth still checks identities while other keyed routes drain`() {
         val dashboards = ServerForwardAuth(allow = listOf("ada@team.example"))
         serve(rig.config.copy(drainSeconds = 20, forwardAuth = dashboards))
         val ada = rig.keyFor("ada@team.example")
         assertEquals(200, ask(ada, "/server/forward-auth").statusCode(), "forward_auth does not admit Ada")
+        val other = rig.keyFor("other@team.example")
         val inFlight = turnHeld(ada)
         awaitHeld(turns = 1)
 
@@ -302,8 +303,15 @@ internal class ServerLoadTest {
             "a models list" to ask(ada, "/claude-team/v1/models"),
             "a turn on the team's door" to ask(ada, "/door/v1/messages", TURN),
             "the server's profile" to ask(ada, "/server/profile"),
-            "a dashboard's forward_auth" to ask(ada, "/server/forward-auth"),
         )
+        val accepted = ask(ada, "/server/forward-auth")
+        assertEquals(200, accepted.statusCode(), accepted.body())
+        assertEquals("ada@team.example", accepted.headers().firstValue("X-Splice-Person").orElse(""))
+        assertEquals("no-store", accepted.headers().firstValue("Cache-Control").orElse(""))
+        val denied = ask(other, "/server/forward-auth")
+        assertEquals(403, denied.statusCode(), denied.body())
+        val unknown = ask("not-a-valid-key", "/server/forward-auth")
+        assertEquals(401, unknown.statusCode(), unknown.body())
         for ((what, refused) in asked) {
             assertEquals(503, refused.statusCode(), "$what: ${refused.body()}")
             assertEquals("5", refused.headers().firstValue("retry-after").orElse(""), "$what has no Retry-After")

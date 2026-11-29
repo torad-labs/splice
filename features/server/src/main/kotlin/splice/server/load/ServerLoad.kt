@@ -20,6 +20,8 @@ import splice.server.LimitVerdict
 import splice.server.TurnSlot
 import splice.server.UpstreamApi
 
+private enum class ServingPhase { Serving, Draining, Retiring }
+
 internal class ServerLoad(private val limits: ServerLimits, private val upstreams: UpstreamApi) {
     /** The listener's answers on the wire: what a stop's drain waits for, and what gives a turn's place back as the
      *  last part of its answer goes out. */
@@ -29,10 +31,14 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
     @Volatile
     private var held = 0
 
-    /** Set once the listener starts to stop: from then on every new turn is refused. */
     @Volatile
-    var draining: Boolean = false
-        private set
+    private var phase = ServingPhase.Serving
+
+    /** From the first moment of drain or handover, every new turn is refused. */
+    val draining: Boolean get() = phase != ServingPhase.Serving
+
+    /** A successor is taking the socket: do not begin auth checks against this worker's departing state. */
+    val retiring: Boolean get() = phase == ServingPhase.Retiring
 
     /** Starts the turn named [turn] on the command [key] names, or says how the server's caps refuse it. An admitted
      *  turn's place must be given back when the turn ends, through the slot it holds. */
@@ -89,7 +95,12 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
     /** Refuses every new turn from now: the stop's drain has begun. */
     @Synchronized
     fun refuseNew() {
-        draining = true
+        if (phase == ServingPhase.Serving) phase = ServingPhase.Draining
+    }
+
+    @Synchronized
+    fun retire() {
+        phase = ServingPhase.Retiring
     }
 
     /** How many turns the server has in flight now. */

@@ -20,6 +20,7 @@ package splice.server.load
 
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.netty.NettyApplicationCall
+import io.netty.channel.Channel
 import io.netty.channel.ChannelDuplexHandler
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelPipeline
@@ -51,18 +52,23 @@ internal class AnswersInFlight {
     fun watch(pipeline: ChannelPipeline) {
         // Before Ktor's own handler, which writes every answer from its place in the pipeline.
         pipeline.addBefore(KTOR_HTTP1_HANDLER, WATCH_HANDLER, Connection())
-        val _ = connections.add(pipeline.channel())
+        val channel = pipeline.channel()
+        val _ = connections.add(channel)
+        // An accepted child can finish registering on its own event loop after the parent's accept pause.
+        if (leaving) closeIfIdle(channel)
     }
 
     /** Closes every open connection with no unanswered request, and marks this listener as leaving so any connection
      *  still finishing an answer closes right after its last part is written. */
     fun closeIdleConnections() {
         leaving = true
-        connections.forEach { channel ->
-            channel.eventLoop().execute {
-                val connection = channel.pipeline().get(WATCH_HANDLER) as? Connection
-                if (connection != null && connection.isIdle()) channel.close()
-            }
+        connections.forEach(::closeIfIdle)
+    }
+
+    private fun closeIfIdle(channel: Channel) {
+        channel.eventLoop().execute {
+            val connection = channel.pipeline().get(WATCH_HANDLER) as? Connection
+            if (connection != null && connection.isIdle()) channel.close()
         }
     }
 
@@ -107,13 +113,16 @@ internal class AnswersInFlight {
         // HTTP/1.1 answers them in the order they were asked.
         private val unanswered = ConcurrentLinkedDeque<Answer>()
 
+        // On this event loop only: dequeued answers still writing their last bytes are not idle.
+        private var writing = 0
+
         /** The answer to the request read last on this connection, while its last part is still to go; asked from a
          *  call's own thread. A call is that request's unless its client asked again before its answer (pipelining):
          *  then it is a later one, whose answer goes out after the call's own, so a slot it frees is never freed
          *  early. */
         fun newest(): Answer? = unanswered.peekLast()
 
-        fun isIdle(): Boolean = unanswered.isEmpty()
+        fun isIdle(): Boolean = unanswered.isEmpty() && writing == 0
 
         override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
             if (msg is HttpRequest) {
@@ -132,9 +141,11 @@ internal class AnswersInFlight {
             answer.ending()
             // Written or failed, this answer is no longer the drain's to wait for.
             val done = promise.unvoid()
+            writing++
             done.addListener {
+                writing--
                 open.update { it - 1 }
-                if (leaving && unanswered.isEmpty()) ctx.close()
+                if (leaving && isIdle()) ctx.close()
             }
             ctx.write(msg, done)
         }

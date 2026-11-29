@@ -50,6 +50,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
+private const val OLD_STREAM_TAIL = "event: content_block_delta\ndata: {\"text\":\"finished-on-old\"}\n\n" +
+    "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+
 @EnabledOnOs(OS.LINUX)
 @Timeout(60)
 internal class ServerHandoverTest {
@@ -64,14 +67,19 @@ internal class ServerHandoverTest {
         executor = workers
         createContext("/v1/messages") { exchange ->
             val asked = exchange.requestBody.use { it.readBytes() }.decodeToString()
-            val replyText = if ("hold-me" in asked) {
-                held.release()
-                release.await()
-                "finished-on-old"
-            } else {
-                "answered-on-new"
+            if ("hold-me" in asked) {
+                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { wire ->
+                    wire.write("event: message_start\ndata: {\"type\":\"message_start\"}\n\n".toByteArray())
+                    wire.flush()
+                    held.release()
+                    release.await()
+                    wire.write(OLD_STREAM_TAIL.toByteArray())
+                }
+                return@createContext
             }
-            val body = """{"type":"message","content":[{"type":"text","text":"$replyText"}]}""".toByteArray()
+            val body = """{"type":"message","content":[{"type":"text","text":"answered-on-new"}]}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -110,12 +118,22 @@ internal class ServerHandoverTest {
     }
 
     private fun turnRequest(port: Int, key: String, content: String): HttpRequest {
-        val body = """{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"$content"}]}"""
+        val stream = content == "hold-me"
+        val body = """{"model":"m","max_tokens":8,"stream":$stream,"messages":[{"role":"user","content":"$content"}]}"""
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/claude-team/v1/messages"))
             .header("Content-Type", "application/json")
             .header("x-api-key", key)
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
+    }
+
+    private fun connectDuringTransfer(port: Int, key: String): Socket = Socket("127.0.0.1", port).apply {
+        soTimeout = 10_000
+        val body = """{"model":"m","messages":[{"role":"user","content":"fresh"}]}"""
+        val request = "POST /claude-team/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+            "x-api-key: $key\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n" +
+            "Connection: close\r\n\r\n$body"
+        getOutputStream().write(request.toByteArray())
     }
 
     private fun openIdleKeepAlive(port: Int): Socket = Socket("127.0.0.1", port).apply {
@@ -156,23 +174,28 @@ internal class ServerHandoverTest {
             val key = createdBody.getValue("key").jsonPrimitive.content
             val idle = openIdleKeepAlive(port)
             val inFlight = HttpClient.newHttpClient()
-                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofString())
+                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofInputStream())
             assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
+            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
+            assertEquals(200, oldAnswer.statusCode())
+            val stream = oldAnswer.body().bufferedReader()
+            assertEquals("event: message_start", stream.readLine())
 
             assertTrue(runBlocking { oldMode.retire() }, "adopted server listener must retire without blocking")
             idle.use { assertEquals(-1, it.getInputStream().read(), "idle keep-alive connection must close on retire") }
 
-            newMode = openMode(config, port, adopted)
-            val fresh = HttpClient.newHttpClient()
-                .send(turnRequest(port, key, "fresh"), HttpResponse.BodyHandlers.ofString())
-            assertEquals(200, fresh.statusCode(), fresh.body())
-            assertTrue("answered-on-new" in fresh.body(), fresh.body())
+            connectDuringTransfer(port, key).use { queued ->
+                newMode = openMode(config, port, adopted)
+                val fresh = queued.getInputStream().readAllBytes().decodeToString()
+                assertTrue(fresh.startsWith("HTTP/1.1 200"), fresh)
+                assertTrue("answered-on-new" in fresh, fresh)
+            }
 
             val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
             release.countDown()
-            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
-            assertEquals(200, oldAnswer.statusCode(), oldAnswer.body())
-            assertTrue("finished-on-old" in oldAnswer.body(), oldAnswer.body())
+            val oldTail = stream.use { it.readText() }
+            assertTrue("finished-on-old" in oldTail, oldTail)
+            assertTrue(oldTail.endsWith("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"), oldTail)
             finishing.get(10, TimeUnit.SECONDS)
 
             assertTrue(channel.isActive, "manager's server socket must survive old daemon finish")

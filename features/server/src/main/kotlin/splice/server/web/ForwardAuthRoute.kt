@@ -20,8 +20,8 @@ import splice.server.caller.AdminAccess
 import splice.server.load.DrainGate
 import splice.share.RefusalVoice
 
-/** Reverse-proxy check for keys and, when enabled, signed dashboard sessions. While the server drains at stop, an
- *  admitted key or session is a 503 with `Retry-After`, as every keyed request is then (DrainGate, #791). */
+/** Reverse-proxy identity checks keep answering while the server drains. Browser sign-in is separate: it can
+ *  mint a session and is refused once the drain begins. */
 internal class ForwardAuthRoute(
     private val server: ServerConfig,
     private val keys: ServerKeys,
@@ -35,8 +35,17 @@ internal class ForwardAuthRoute(
         browser?.asks(path) == true || (path == forwardAuthPath && call.request.httpMethod in checkMethods)
 
     suspend fun answer(call: ApplicationCall, path: List<String>) {
-        if (browser != null && browser.asks(path)) return browser.answer(call, path)
+        if (browser != null && browser.asks(path)) {
+            // Login can mint a session; only the identity check stays open during a drain.
+            if (!drain.refused(call, voice)) browser.answer(call, path)
+            return
+        }
+        checkIdentity(call)
+    }
+
+    private suspend fun checkIdentity(call: ApplicationCall) {
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+        if (drain.refusesRetiringAuth(call, voice)) return
         val policy = server.forwardAuth
             ?: return voice.refuse(call, HttpStatus.NOT_FOUND, "forward_auth is not configured on this server")
         when (val verdict = presented(call)) {
@@ -48,8 +57,6 @@ internal class ForwardAuthRoute(
     }
 
     private suspend fun respondAdmitted(call: ApplicationCall, policy: ServerForwardAuth, key: ServerKey) {
-        // A key admitted while the server drains is answered as every keyed request then is (#791).
-        if (drain.refused(call, voice)) return
         val admin = access.allows(call, key.person)
         if (!policy.admits(key.person, admin)) {
             voice.refuse(call, HttpStatus.FORBIDDEN, "${key.person} is not allowed to open dashboards here")

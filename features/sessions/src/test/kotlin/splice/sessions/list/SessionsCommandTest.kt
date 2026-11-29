@@ -315,6 +315,28 @@ class SessionsCommandTest {
         assertFalse(beta.contains("pinned"), beta)
     }
 
+    @Test
+    fun `sessions appends concise provider availability footer when daemon reports it`(@TempDir dir: Path) {
+        val registry = SessionRegistry(
+            sessionsDir = dir,
+            routeOf = { SessionRoute.Unknown },
+            pidAlive = { true },
+            clock = { now },
+        )
+        val availability = object : SessionProviderAvailability {
+            override fun summaryLine(envReader: EnvReader): String =
+                "Providers: available: codex (claude-codex--gpt-6.2-sol) | exhausted: claude"
+        }
+        val command = SessionsCommand(
+            TerminalOutput(::println),
+            TerminalOutput(System.err::println),
+            providerAvailability = availability,
+        )
+
+        val out = capture { command.sessions({ null }, registry) { now } }
+        assertTrue(out.contains("Providers: available: codex (claude-codex--gpt-6.2-sol) | exhausted: claude"), out)
+    }
+
     private fun sessionsCommand() = SessionsCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
 
     private fun capture(block: () -> Boolean): String {

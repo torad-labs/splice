@@ -20,6 +20,7 @@ internal data class ClaudeLaunchOptions(
     val model: String? = null,
     val profile: String? = null,
     val extraArgs: List<String> = emptyList(),
+    val failIfExhausted: Boolean = false,
 )
 
 internal sealed class LaunchParseResult {
@@ -52,6 +53,8 @@ internal class LaunchArgsParser {
             token == FLAG_DETACH -> takeSwitch(state.detach, FLAG_DETACH, state) { state.detach = true }
             token == SEATD_JSON_FLAG -> takeSwitch(state.json, SEATD_JSON_FLAG, state) { state.json = true }
             token == FLAG_DIRECT -> takeSwitch(state.direct, FLAG_DIRECT, state) { state.direct = true }
+            token == FLAG_FAIL_IF_EXHAUSTED ->
+                takeSwitch(state.failIfExhausted, FLAG_FAIL_IF_EXHAUSTED, state) { state.failIfExhausted = true }
             else -> consumeValuedOrExtra(args, index, state)
         }
     }
@@ -128,6 +131,7 @@ internal class LaunchArgsParser {
         var brief: String? = null
         var json: Boolean = false
         var direct: Boolean = false
+        var failIfExhausted: Boolean = false
         val extraArgs: MutableList<String> = mutableListOf()
         var error: String? = null
 
@@ -136,6 +140,7 @@ internal class LaunchArgsParser {
             model = model,
             profile = profile,
             extraArgs = extraArgs.toList(),
+            failIfExhausted = failIfExhausted,
         )
     }
 }
@@ -148,6 +153,7 @@ private const val FLAG_PROFILE = "--profile"
 private const val FLAG_DETACH = "--detach"
 private const val FLAG_BRIEF = "--brief"
 private const val FLAG_DIRECT = "--direct"
+private const val FLAG_FAIL_IF_EXHAUSTED = "--fail-if-exhausted"
 
 private val VALUED_FLAGS = setOf(FLAG_NAME, FLAG_CWD, FLAG_WORK_DIR, FLAG_MODEL, FLAG_PROFILE, FLAG_BRIEF)
 private val SEAT_NAME_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")

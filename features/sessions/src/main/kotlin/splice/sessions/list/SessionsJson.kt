@@ -21,12 +21,14 @@ import splice.sessions.registry.SessionSource
 /** `splice sessions --json`: [output] takes the one document. */
 public class SessionsJson(private val output: TerminalOutput) {
 
-    /** Prints every registration [registry] reads; false when the registry could not be listed, which `error` says. */
-    public fun print(registry: SessionSource): Boolean {
+    /** Prints every registration [registry] reads; false when the registry could not be listed, which `error` says.
+     *  When [availability] is supplied, appends it as an additive top-level field without changing existing fields. */
+    public fun print(registry: SessionSource, availability: JsonObject? = null): Boolean {
         val listing = registry.list()
         val document = buildJsonObject {
             put("sessions", buildJsonArray { listing.sessions.forEach { add(row(it)) } })
             put("error", listing.error)
+            availability?.let { put("availability", it) }
         }
         output.line(JsonWire.string(document))
         return listing.error == null

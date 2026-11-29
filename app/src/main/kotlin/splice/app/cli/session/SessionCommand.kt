@@ -1,8 +1,11 @@
 // NEW: `splice session <list|read|screen|stop|resume>`: Splice-managed session inspection and lifecycle backed by seatd.
 package splice.app.cli.session
 
+import splice.app.cli.accounts.AvailabilitySource
+import splice.app.cli.accounts.DaemonAvailabilitySource
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.LocalTimeText
 
 internal const val SESSION_USAGE: String =
     "list [--json] | read|screen <name> [--since <hash>] [--capture] [--json] | " +
@@ -15,6 +18,8 @@ internal class SessionCommand(
     private val err: TerminalOutput = TerminalOutput(System.err::println),
     private val seatd: SeatdCli = SeatdCli(DefaultSeatdLocator(env)),
     private val peers: SessionPeerBridge = ControlPlanePeerBridge(env),
+    private val availability: AvailabilitySource = DaemonAvailabilitySource(env),
+    private val times: LocalTimeText = LocalTimeText(),
 ) {
     private val readResume = SessionReadResume(seatd, peers, out, err)
 
@@ -41,10 +46,11 @@ internal class SessionCommand(
             is SeatdReply.Failed -> failed(reply)
             is SeatdReply.Ok -> {
                 val rows = SessionFormatting.parseList(reply.result)
+                val liveAvailability = availability.read()
                 if (jsonOut) {
-                    out.line(SessionFormatting.formatListJson(rows))
+                    out.line(SessionFormatting.formatListJson(rows, liveAvailability))
                 } else {
-                    SessionFormatting.formatListText(rows).forEach(out::line)
+                    SessionFormatting.formatListText(rows, liveAvailability, times).forEach(out::line)
                 }
                 0
             }

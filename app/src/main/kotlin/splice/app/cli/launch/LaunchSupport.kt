@@ -1,6 +1,9 @@
 // NEW: default dependency wiring for `splice launch claude`.
 package splice.app.cli.launch
 
+import splice.app.cli.accounts.AvailabilitySource
+import splice.app.cli.accounts.DaemonAvailabilitySource
+import splice.app.cli.accounts.NoAvailability
 import splice.app.cli.session.ControlPlanePeerBridge
 import splice.app.cli.session.DefaultSeatdLocator
 import splice.app.cli.session.ProcessSeatdRunner
@@ -16,6 +19,7 @@ internal data class LaunchDependencies(
     val names: SeatNameGenerator,
     val shims: ShimLocator,
     val runtime: LaunchRuntime,
+    val availability: AvailabilitySource = NoAvailability,
 )
 
 internal object DefaultLaunchDependencies {
@@ -33,6 +37,7 @@ internal object DefaultLaunchDependencies {
                 caller = EnvCallerIdentity(env),
                 pause = ThreadPeerWaitPause(),
             ),
+            availability = DaemonAvailabilitySource(env),
         )
     }
 }

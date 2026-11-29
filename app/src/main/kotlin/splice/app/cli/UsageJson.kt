@@ -15,16 +15,26 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.accounts.availability.AccountAvailability
+import splice.accounts.availability.AccountStatusView
+import splice.accounts.availability.ProviderTarget
 import splice.app.cli.auth.CliSignIn
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonWire
+import splice.core.util.LocalTimeText
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
 import splice.topology.TopologyLoader
+import java.util.concurrent.TimeUnit
 
 /** `splice usage --json`: [output] takes the one document, [errors] the one line said when there is none. */
-internal class UsageJson(private val output: TerminalOutput, private val errors: TerminalOutput) {
+internal class UsageJson(
+    private val output: TerminalOutput,
+    private val errors: TerminalOutput,
+    times: LocalTimeText = LocalTimeText(),
+) {
+    private val availability = AccountAvailability(times)
 
     /** Asks the running daemon and prints its answer. False when it gave none, which one line on [errors] says, and
      *  then [output] gets nothing. */
@@ -53,7 +63,11 @@ internal class UsageJson(private val output: TerminalOutput, private val errors:
     /** The document of [accountsReply], the daemon's `GET /api/accounts`, or null when it is not that reply.
      *  [commands] names each head's command; a head it does not name is listed after them under its own key. A head
      *  with no login is left out. */
-    internal fun document(accountsReply: String, commands: Map<String, String>): JsonObject? {
+    internal fun document(
+        accountsReply: String,
+        commands: Map<String, String>,
+        nowSeconds: Long = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()),
+    ): JsonObject? {
         val reply = try {
             Json.parseToJsonElement(accountsReply) as? JsonObject
         } catch (_: SerializationException) {
@@ -68,7 +82,7 @@ internal class UsageJson(private val output: TerminalOutput, private val errors:
                 buildJsonArray {
                     (commands.keys + rows.flatMap(::headsOf)).forEach { head ->
                         val logins = rows.filter { head in headsOf(it) }
-                        if (logins.isNotEmpty()) add(command(head, commands[head] ?: head, logins, pools))
+                        if (logins.isNotEmpty()) add(command(head, commands[head] ?: head, logins, pools, nowSeconds))
                     }
                 },
             )
@@ -83,21 +97,37 @@ internal class UsageJson(private val output: TerminalOutput, private val errors:
      *  one. A login can be out of one model's week and still serve the others, so a turn of another model may go to
      *  another login: on Nov 17, 2026 `next` named a login held out of Fable while most turns asked for Opus, and
      *  read as Fable's next login. Which login a running session is on is that session's own fact, and is not here. */
-    private fun command(head: String, typed: String, logins: List<JsonObject>, pools: JsonObject?): JsonObject {
+    private fun command(
+        head: String,
+        typed: String,
+        logins: List<JsonObject>,
+        pools: JsonObject?,
+        nowSeconds: Long,
+    ): JsonObject {
         val pool = (pools?.get(head) as? JsonObject)?.get("account_pool") as? JsonObject
+        val evaluated = availability.evaluateHead(ProviderTarget(head, head), logins, pools, nowSeconds = nowSeconds)
         return buildJsonObject {
             put("head", head)
             put("command", typed)
             put("next", field(pool, "next_target_label"))
             put("next_model", field(pool, "usual_model"))
-            put("accounts", buildJsonArray { logins.forEach { add(account(it, head)) } })
+            put("status", evaluated.status.wire)
+            put("open_accounts", evaluated.counts.open)
+            put("total_accounts", evaluated.counts.total)
+            put("earliest_reset_epoch_seconds", evaluated.earliestResetEpochSeconds)
+            put(
+                "accounts",
+                buildJsonArray {
+                    logins.zip(evaluated.accounts).forEach { (row, status) -> add(account(row, head, status)) }
+                },
+            )
         }
     }
 
     /** One login of [head]: `label` is the name the command's pool knows it by, which is what `next` holds (null for
      *  a command with one login), `name` the one the console shows. `held` lists the models it cannot serve yet, and
      *  until when. */
-    private fun account(row: JsonObject, head: String): JsonObject = buildJsonObject {
+    private fun account(row: JsonObject, head: String, status: AccountStatusView): JsonObject = buildJsonObject {
         put("label", label(row, head))
         put("name", field(row, "display_name"))
         put("kind", field(row, "kind"))
@@ -107,6 +137,8 @@ internal class UsageJson(private val output: TerminalOutput, private val errors:
         put("models", buildJsonArray { objects(row, "seven_day_models").forEach { add(modelWeek(it)) } })
         put("held", buildJsonArray { objects(row, "models_held").forEach { add(hold(it)) } })
         put("observed_at_epoch_seconds", field(row, "observed_at_epoch_seconds"))
+        put("available", status.available)
+        put("unavailable_reason", status.unavailableReason)
     }
 
     /** The name [head]'s pool knows this login by: the head's own label for a login several commands share, then

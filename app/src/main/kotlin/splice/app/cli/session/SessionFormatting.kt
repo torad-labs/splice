@@ -8,7 +8,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.accounts.availability.AccountAvailabilityJson
+import splice.accounts.availability.AvailabilityReport
+import splice.accounts.availability.AvailabilitySummaryText
 import splice.core.util.JsonScalars
+import splice.core.util.LocalTimeText
 
 internal data class SessionSummary(
     val seat: String,
@@ -88,7 +92,10 @@ internal object SessionFormatting {
         )
     }
 
-    fun formatListJson(sessions: List<SessionSummary>): String = buildJsonObject {
+    fun formatListJson(
+        sessions: List<SessionSummary>,
+        availability: AvailabilityReport? = null,
+    ): String = buildJsonObject {
         put("ok", true)
         putJsonArray("sessions") {
             sessions.forEach { row ->
@@ -103,31 +110,41 @@ internal object SessionFormatting {
                 )
             }
         }
+        availability?.let { put("availability", AccountAvailabilityJson.encode(it)) }
     }.toString()
 
-    fun formatListText(sessions: List<SessionSummary>): List<String> {
-        if (sessions.isEmpty()) return listOf("no active sessions")
-        val seatW = maxOf("SEAT".length, sessions.maxOf { it.seat.length })
-        val statusW = maxOf("STATUS".length, sessions.maxOf { it.status.length })
-        val pidW = maxOf("PID".length, sessions.maxOf { (it.pid?.toString() ?: "-").length })
-        val modelW = maxOf("MODEL".length, sessions.maxOf { (it.model ?: "-").length })
-        val header = listOf(
-            "SEAT".padEnd(seatW),
-            "STATUS".padEnd(statusW),
-            "PID".padEnd(pidW),
-            "MODEL".padEnd(modelW),
-            "WORKDIR",
-        ).joinToString("  ")
-        val rows = sessions.map { row ->
-            listOf(
-                row.seat.padEnd(seatW),
-                row.status.padEnd(statusW),
-                (row.pid?.toString() ?: "-").padEnd(pidW),
-                (row.model ?: "-").padEnd(modelW),
-                row.workDir ?: "-",
+    fun formatListText(
+        sessions: List<SessionSummary>,
+        availability: AvailabilityReport? = null,
+        times: LocalTimeText = LocalTimeText(),
+    ): List<String> {
+        val footer = availability?.let { AvailabilitySummaryText(times).footerLine(it) }
+        val base = if (sessions.isEmpty()) {
+            listOf("no active sessions")
+        } else {
+            val seatW = maxOf("SEAT".length, sessions.maxOf { it.seat.length })
+            val statusW = maxOf("STATUS".length, sessions.maxOf { it.status.length })
+            val pidW = maxOf("PID".length, sessions.maxOf { (it.pid?.toString() ?: "-").length })
+            val modelW = maxOf("MODEL".length, sessions.maxOf { (it.model ?: "-").length })
+            val header = listOf(
+                "SEAT".padEnd(seatW),
+                "STATUS".padEnd(statusW),
+                "PID".padEnd(pidW),
+                "MODEL".padEnd(modelW),
+                "WORKDIR",
             ).joinToString("  ")
+            val rows = sessions.map { row ->
+                listOf(
+                    row.seat.padEnd(seatW),
+                    row.status.padEnd(statusW),
+                    (row.pid?.toString() ?: "-").padEnd(pidW),
+                    (row.model ?: "-").padEnd(modelW),
+                    row.workDir ?: "-",
+                ).joinToString("  ")
+            }
+            listOf(header) + rows
         }
-        return listOf(header) + rows
+        return if (footer != null) base + listOf("", footer) else base
     }
 
     fun formatReadJson(snapshot: SessionReadSnapshot): String = buildJsonObject {

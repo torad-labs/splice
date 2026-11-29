@@ -9,12 +9,23 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.availability.AccountCounts
+import splice.accounts.availability.AvailabilityReport
+import splice.accounts.availability.AvailabilityStatus
+import splice.accounts.availability.ProviderAvailability
+import splice.accounts.availability.ProviderModelAvailability
+import splice.accounts.availability.ProviderTarget
+import splice.accounts.availability.UnavailableProvider
 import splice.app.cli.Command
 import splice.app.cli.CommandParser
+import splice.app.cli.accounts.AvailabilitySource
+import splice.app.cli.accounts.NoAvailability
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.core.util.LocalTimeText
 import java.nio.file.Path
+import java.time.ZoneOffset
 
 class SessionCommandTest {
 
@@ -151,6 +162,57 @@ class SessionCommandTest {
     }
 
     @Test
+    fun `session list surfaces live provider availability in text footer and json`(@TempDir tmp: Path) {
+        val listJson = """{"ok":true,"command":"list","result":{"seats":[""" +
+            """{"seat":"worker-1","pid":101,"exited":false,"workDir":"/work/a","activity":"working"}]}}"""
+        val report = AvailabilityReport(
+            providers = listOf(
+                ProviderAvailability(
+                    target = ProviderTarget("codex", "claudex"),
+                    status = AvailabilityStatus.AVAILABLE,
+                    counts = AccountCounts(1, 1),
+                    models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
+                    earliestResetEpochSeconds = null,
+                    reason = "1 of 1 login open",
+                ),
+                ProviderAvailability(
+                    target = ProviderTarget("claude", "claude-splice"),
+                    status = AvailabilityStatus.EXHAUSTED,
+                    counts = AccountCounts(0, 2),
+                    models = ProviderModelAvailability(),
+                    earliestResetEpochSeconds = 1_800_086_400L,
+                    reason = "0 of 2 logins open · 7d at 100%",
+                ),
+            ),
+            availableModels = listOf("claude-codex--gpt-6.2-sol"),
+            unavailableProviders = listOf(
+                UnavailableProvider("claude", "claude-splice", AvailabilityStatus.EXHAUSTED, 1_800_086_400L, "0 of 2"),
+            ),
+        )
+        val rig = rig(
+            tmp,
+            availability = object : AvailabilitySource {
+                override fun read(): AvailabilityReport = report
+            },
+        ) { SeatdCommandResult(0, listJson, "") }
+
+        assertEquals(0, rig.command.run(listOf("list")))
+        assertTrue(rig.stdout.last().startsWith("Providers: "), rig.stdout.toString())
+        assertTrue(rig.stdout.last().contains("available: codex (claude-codex--gpt-6.2-sol)"), rig.stdout.last())
+        assertTrue(rig.stdout.last().contains("exhausted: claude"), rig.stdout.last())
+
+        rig.stdout.clear()
+        assertEquals(0, rig.command.run(listOf("list", "--json")))
+        val doc = Json.parseToJsonElement(rig.stdout.single()).jsonObject
+        val avail = doc.getValue("availability").jsonObject
+        assertEquals(1, JsonScalars.int(avail, "version"))
+        assertEquals(
+            listOf("claude-codex--gpt-6.2-sol"),
+            avail.getValue("available_models").jsonArray.mapNotNull(JsonScalars::str),
+        )
+    }
+
+    @Test
     fun `missing seatd binary prints actionable setup guidance`() {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
@@ -160,6 +222,7 @@ class SessionCommandTest {
             err = TerminalOutput(err::add),
             seatd = SeatdCli(fixedLocator(null), SeatdRunner { error("should not run") }),
             peers = FakePeers(),
+            availability = NoAvailability,
         )
         assertEquals(1, command.run(listOf("list")))
         assertTrue(err.single().contains("splice setup --update"))
@@ -193,7 +256,11 @@ class SessionCommandTest {
         val revokedPeers: List<String> get() = peers.revoked
     }
 
-    private fun rig(tmp: Path, runner: SeatdRunner): Rig {
+    private fun rig(
+        tmp: Path,
+        availability: AvailabilitySource = NoAvailability,
+        runner: SeatdRunner,
+    ): Rig {
         val stdout = mutableListOf<String>()
         val stderr = mutableListOf<String>()
         val peers = FakePeers()
@@ -203,6 +270,8 @@ class SessionCommandTest {
             err = TerminalOutput(stderr::add),
             seatd = SeatdCli(fixedLocator(tmp.resolve("seatd")), runner),
             peers = peers,
+            availability = availability,
+            times = LocalTimeText(ZoneOffset.UTC),
         )
         return Rig(command, stdout, stderr, peers)
     }

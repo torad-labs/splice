@@ -35,13 +35,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 
 internal class TelemetryRelay(
-    telemetry: ServerTelemetry,
+    private val telemetry: ServerTelemetry,
     private val voice: RefusalVoice,
     private val log: LogSink,
     private val credentials: ServerCredentials,
 ) {
-    private val collector = telemetry.collector
-    private val identity = telemetry.identityAttributes
+    // Normalize configured TOML header keys once, rather than on every export.
     private val laneHeaders = telemetry.laneHeaders
     private val bodies = CappedBodies(voice)
     private val json = JsonStamp()
@@ -79,7 +78,7 @@ internal class TelemetryRelay(
                 lane.attribute to value?.takeIf { lane.allows(it) && !credentials.inText(it) }
             }
         }
-        return ResourceStamp(person, team, identity, lanes)
+        return ResourceStamp(person, team, telemetry.identityAttributes, lanes)
     }
 
     /** Reads [call]'s body of [signal] in [type] (JSON when [asJson]), stamps it with [stamp] and forwards it. */
@@ -123,6 +122,7 @@ internal class TelemetryRelay(
 
     /** Posts [body] to the collector as [signal] in [type], and answers [call] with what the collector said. */
     private suspend fun forward(call: ApplicationCall, signal: OtlpSignal, type: String, body: ByteArray) {
+        val collector = telemetry.collector
         val request = HttpRequest.newBuilder(URI.create("$collector/$OTLP_VERSION/${signal.segment}"))
             .timeout(Duration.ofMillis(COLLECTOR_ANSWER_MS))
             .header(HttpHeaders.ContentType, type)
@@ -149,6 +149,7 @@ internal class TelemetryRelay(
     /** Answers [call] [status] for a collector that [why], said in the log when it starts failing. */
     private suspend fun failed(call: ApplicationCall, status: Int, why: String) {
         if (failing.compareAndSet(false, true)) {
+            val collector = telemetry.collector
             log("[server] the telemetry collector at $collector $why; laptops' telemetry waits until it answers\n")
         }
         voice.refuse(call, status, "the operator's telemetry collector $why")

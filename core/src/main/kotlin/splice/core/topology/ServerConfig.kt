@@ -9,6 +9,7 @@ package splice.core.topology
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import splice.core.topology.telemetry.OtlpLaneAttribute
 import splice.core.topology.toml.TomlKeys
 import java.net.URI
 import java.net.URISyntaxException

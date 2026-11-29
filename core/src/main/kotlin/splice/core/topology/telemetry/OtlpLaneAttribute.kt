@@ -1,6 +1,7 @@
-package splice.core.topology
+package splice.core.topology.telemetry
 
 import kotlinx.serialization.Serializable
+import splice.core.topology.ServerKeyFormat
 
 /** One header projected to [attribute], only when it exactly matches one of the operator's approved [values]. */
 @Serializable
@@ -19,7 +20,10 @@ public data class OtlpLaneAttribute(
             ServerKeyFormat.keysIn(value, scanVariableLengths = false).none()
 }
 
+// why: a few dozen stable labels cover lanes such as branches and environments without turning them into per-run IDs.
 internal const val MAX_OTLP_LANE_VALUES = 32
+
+// why: short branch and worktree names fit in 64 ASCII bytes, bounding the value copied onto every resource.
 internal const val MAX_OTLP_LANE_VALUE_LENGTH = 64
 
 private val valueShape = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,${MAX_OTLP_LANE_VALUE_LENGTH - 1}}")

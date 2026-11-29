@@ -49,25 +49,15 @@ elif command -v zypper >/dev/null 2>&1; then PKG="sudo zypper install -y"
 elif command -v brew >/dev/null 2>&1; then PKG="brew install"
 fi
 
-# has_tty — true when /dev/tty can be opened for interactive prompts even under piped `curl ... | bash`,
-# unless SPLICE_NONINTERACTIVE=1 disables prompts.
-has_tty() {
-  [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (: </dev/tty) 2>/dev/null
-}
-
-# read_prompt <prompt> — reads one answer into PROMPT_REPLY from stdin on a TTY or /dev/tty when piped to a terminal.
+# read_prompt <prompt> — reads one answer into PROMPT_REPLY when both stdin and stdout are terminals,
+# unless SPLICE_NONINTERACTIVE=1 disables prompts. Piped installs (`curl ... | bash`) never block on /dev/tty.
 PROMPT_REPLY=""
 read_prompt() {
   local prompt="$1"
   PROMPT_REPLY=""
-  if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ]; then
-    return 1
-  elif [ -t 0 ] && [ -t 1 ]; then
+  if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
     printf '%s' "$prompt"
     read -r PROMPT_REPLY || return 1
-  elif [ -t 1 ] && has_tty; then
-    printf '%s' "$prompt" >/dev/tty
-    read -r PROMPT_REPLY </dev/tty || return 1
   else
     return 1
   fi
@@ -883,19 +873,13 @@ else
 fi
 
 # The installed jar owns the explanation, the prompt and the consent record.
-# When piped (`curl ... | bash`) with a live /dev/tty, attach stdin to /dev/tty so interactive consent works;
-# fall back to --show under SPLICE_NONINTERACTIVE=1 or when no controlling terminal is available.
+# Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
+# never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
 seatd_offer=(offer-seatd-pipe)
-seatd_rc=0
-if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
-  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" || seatd_rc=$?
-elif [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 1 ] && has_tty; then
-  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" </dev/tty || seatd_rc=$?
-else
+if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
   seatd_offer+=(--show)
-  SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}" || seatd_rc=$?
 fi
-if [ "$seatd_rc" != 0 ]; then
+if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
   echo "splice: to add seatd later, run: splice setup --update"
 fi
 

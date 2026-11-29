@@ -15,6 +15,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.topology.DEFAULT_SERVER_KEY_PREFIX
 import splice.core.topology.ServerKeyFormat
+import splice.server.keys.ImportedKeyScan
+import splice.server.keys.KeyFile
 import splice.server.keys.KeyImport
 import splice.server.keys.KeyMint
 import splice.share.StateFile
@@ -32,7 +34,7 @@ public data class ServerKey(
     val person: String,
     val name: String? = null,
     val source: String = OPERATOR_SOURCE,
-    /** The device a sign-in minted this key for, as the laptop names itself; null for an operator's key. */
+    /** The device a sign-in minted or an import recorded this key for; null when unlabeled. */
     val device: String? = null,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("expires_at") val expiresAt: Long? = null,
@@ -54,9 +56,6 @@ public data class ServerKey(
     internal fun lapsedSession(nowMs: Long): Boolean =
         source == BROWSER_SOURCE && revokedAt == null && refusalAt(nowMs) != null
 }
-
-@Serializable
-internal data class KeyFile(val keys: List<ServerKey> = emptyList())
 
 /** What a mint asks for: the [person] (a lowercased email), a [name] for the key, how long it lives, and for a key a
  *  sign-in mints, the [device] it is for. */
@@ -100,7 +99,10 @@ public class ServerKeys(
     private val mutation = Mutex()
 
     @Volatile
-    private var byHash: Map<String, ServerKey> = store.read()?.keys.orEmpty().associateBy { it.hash }
+    private var snapshot: ImportedKeyScan =
+        ImportedKeyScan(store.read()?.keys.orEmpty().associateBy { it.hash })
+
+    private val byHash: Map<String, ServerKey> get() = snapshot.byHash
 
     /** When each key last admitted a request since this store was read, by prefix. */
     private val used = ConcurrentHashMap<String, Long>()
@@ -181,7 +183,7 @@ public class ServerKeys(
      *  sign-in key's first use supersedes the older live keys of its device before it answers, so the very next
      *  request on one of them is refused. */
     public suspend fun admit(presented: String?): KeyVerdict {
-        val key = presented?.takeIf(ServerKeyFormat::validKey)?.let { byHash[mint.hash(it)] }
+        val key = presented?.takeIf(ServerKeyFormat::validPresentedKey)?.let { byHash[mint.hash(it)] }
             ?.takeUnless { it.source == BROWSER_SOURCE } ?: return KeyVerdict.Unknown
         val now = clock.millis()
         key.refusalAt(now)?.let { return it }
@@ -231,12 +233,7 @@ public class ServerKeys(
      *  that admitted it is asked this before any of it leaves the machine: a person's key stays at the server. Each
      *  run with a key's shape is hashed and looked up, as [admit] does, so secrets of any admitted length match by
      *  hash, benign text sharing only a public prefix is never flagged, and nothing is marked used. */
-    internal fun heldIn(text: String): Boolean {
-        val snapshot = byHash
-        if (snapshot.isEmpty()) return false
-        val hasImported = snapshot.values.any { it.source == IMPORT_SOURCE }
-        return ServerKeyFormat.keysIn(text, scanVariableLengths = hasImported).any { mint.hash(it) in snapshot }
-    }
+    internal fun heldIn(text: String): Boolean = snapshot.heldIn(text, mint)
 
     /** Writes when each key was last used, if any was used since the last write and that write is [olderThanMs] old.
      *  The listener asks after a turn; the daemon's stop asks with 0, so nothing is lost at a restart. */
@@ -253,9 +250,10 @@ public class ServerKeys(
     private suspend fun publish(keys: Map<String, ServerKey>) {
         val observedUse = useVersion.get()
         val kept = keys.mapValues { (_, key) -> withUse(key) }
+        val next = ImportedKeyScan(kept)
         withContext(io) {
             store.write(KeyFile(kept.values.sortedBy { it.createdAt }))
-            byHash = kept
+            snapshot = next
             persistedUseVersion = observedUse
             useKeptAt = clock.millis()
         }

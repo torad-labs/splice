@@ -12,19 +12,31 @@ import splice.server.ServerKey
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-/** Authority to admit one existing Splice key, without revealing any part beyond its public prefix. */
+/** Optional human-readable labels carried alongside an imported key hash. */
+internal data class KeyImportLabels(
+    val device: String? = null,
+    val name: String? = null,
+    val team: String? = null,
+)
+
+/** Authority to admit one existing key, without revealing any part beyond its public prefix. */
 internal class KeyImport(
     private val person: String,
     private val prefix: String,
     private val hash: String,
-    private val expiresAt: Long?,
-    private val revokedAt: Long?,
+    private val expiresAt: Long? = null,
+    private val revokedAt: Long? = null,
+    private val labels: KeyImportLabels = KeyImportLabels(),
 ) {
+    val team: String? get() = labels.team
+
     fun row(now: Long): ServerKey = ServerKey(
         prefix = prefix,
         hash = hash,
         person = person,
+        name = labels.name,
         source = IMPORT_SOURCE,
+        device = labels.device,
         createdAt = now,
         expiresAt = expiresAt,
         revokedAt = revokedAt,
@@ -37,11 +49,8 @@ internal object KeyImportReader {
     fun read(body: JsonObject?): KeyImport? {
         val wire = body?.let(::decode) ?: return null
         val person = PersonEmails.read(wire.person) ?: return null
-        return if (ServerKeyFormat.validPrefix(wire.prefix) && digest.matches(wire.hash)) {
-            imported(wire, person)
-        } else {
-            null
-        }
+        val validIdentity = ServerKeyFormat.validImportedPrefix(wire.prefix) && digest.matches(wire.hash)
+        return readLabels(wire)?.takeIf { validIdentity }?.let { labels -> imported(wire, person, labels) }
     }
 
     private fun decode(body: JsonObject): Wire? = try {
@@ -50,8 +59,31 @@ internal object KeyImportReader {
         null
     }
 
-    private fun imported(wire: Wire, person: String): KeyImport? = try {
-        KeyImport(person, wire.prefix, wire.hash.lowercase(), epoch(wire.expiresAt), epoch(wire.revokedAt))
+    private fun readLabels(wire: Wire): KeyImportLabels? {
+        val device = parseLabel(wire.device)
+        val name = parseLabel(wire.name)
+        val team = parseTeam(wire.team)
+        return if (listOf(device, name, team).all(ParsedLabel::ok)) {
+            KeyImportLabels(device.value, name.value, team.value)
+        } else {
+            null
+        }
+    }
+
+    private fun parseLabel(raw: String?): ParsedLabel {
+        if (raw == null) return ParsedLabel(ok = true, value = null)
+        val parsed = raw.trim().takeIf { it.length in 1..IMPORT_LABEL_MAX && it.none(Char::isISOControl) }
+        return ParsedLabel(ok = parsed != null, value = parsed)
+    }
+
+    private fun parseTeam(raw: String?): ParsedLabel {
+        if (raw == null) return ParsedLabel(ok = true, value = null)
+        val parsed = raw.trim().takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }
+        return ParsedLabel(ok = parsed != null, value = parsed)
+    }
+
+    private fun imported(wire: Wire, person: String, labels: KeyImportLabels): KeyImport? = try {
+        KeyImport(person, wire.prefix, wire.hash.lowercase(), epoch(wire.expiresAt), epoch(wire.revokedAt), labels)
     } catch (_: DateTimeParseException) {
         null
     } catch (_: ArithmeticException) {
@@ -60,6 +92,8 @@ internal object KeyImportReader {
 
     private fun epoch(time: String?): Long? = time?.let { Instant.parse(it).toEpochMilli() }
 
+    private data class ParsedLabel(val ok: Boolean, val value: String?)
+
     @Serializable
     private data class Wire(
         val person: String,
@@ -67,7 +101,13 @@ internal object KeyImportReader {
         val hash: String,
         @SerialName("expires_at") val expiresAt: String? = null,
         @SerialName("revoked_at") val revokedAt: String? = null,
+        val team: String? = null,
+        val device: String? = null,
+        val name: String? = null,
     ) {
         override fun toString(): String = "KeyImportWire(<redacted>)"
     }
 }
+
+// why: key names and device labels are operator-facing single-line labels; 64 characters matches SigninRoute and KeyApi.
+private const val IMPORT_LABEL_MAX = 64

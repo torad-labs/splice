@@ -69,7 +69,7 @@ public class ServerMode(
     public val audit: ServerAudit = ServerAudit(folder.resolve(AUDIT_FILE), io, clock)
 
     /** The keys' operations, as the CLI and the control plane ask them. */
-    public val keyApi: KeyApi = KeyApi(keys, log, audit)
+    public val keyApi: KeyApi = KeyApi(keys, log, audit, people)
 
     /** The upstreams as they read now, as the control plane lists them. */
     public val upstreamApi: UpstreamApi = UpstreamApi(upstreams, server.state, clock)

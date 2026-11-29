@@ -135,8 +135,14 @@ internal class ServerMessagesHeadersTest {
         val olaPrefix = ola.substringBeforeLast('_')
         val key32 = "spk_short032_" + "d".repeat(32)
         val key64 = "team_longer64_" + "b".repeat(64)
+        val foreign = "ri_Ab12Cd_" + "q".repeat(40)
         val mismatchedActual = "legacy_actual99_" + "c".repeat(48)
-        val imports = listOf("spk_short032" to key32, "team_longer64" to key64, "spk_stored01" to mismatchedActual)
+        val imports = listOf(
+            "spk_short032" to key32,
+            "team_longer64" to key64,
+            "ri_Ab12Cd" to foreign,
+            "spk_stored01" to mismatchedActual,
+        )
         for ((prefix, secret) in imports) {
             val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()))
             val body = buildJsonObject {
@@ -147,11 +153,17 @@ internal class ServerMessagesHeadersTest {
             assertInstanceOf(ServerAnswer.Done::class.java, runBlocking { mode.keyApi.importKey(body, "test") })
         }
         val benign = "${olaPrefix}_${"z".repeat(40)}"
-        val cases = listOf("k=${key32}extraSuffix", "k=${key64}extraSuffix", "t=${mismatchedActual}extraSuffix")
-        cases.forEachIndexed { index, leaked ->
-            assertEquals(200, turn(ola, stream = false, USER to benign, NOTE to leaked).statusCode())
-            val seen = handedOn(from = index, ola, key32, key64, mismatchedActual)
-            assertEquals(benign, seen[USER])
+        val benignForeign = "ri_Ab12Cd_${"z".repeat(40)}"
+        val cases = listOf(
+            benign to "k=${key32}extraSuffix",
+            benign to "k=${key64}extraSuffix",
+            benignForeign to "token=$foreign; ok",
+            benign to "t=${mismatchedActual}extraSuffix",
+        )
+        cases.forEachIndexed { index, (safe, leaked) ->
+            assertEquals(200, turn(ola, stream = false, USER to safe, NOTE to leaked).statusCode())
+            val seen = handedOn(from = index, ola, key32, key64, foreign, mismatchedActual)
+            assertEquals(safe, seen[USER])
             assertNull(seen[NOTE])
         }
     }

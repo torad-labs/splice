@@ -119,7 +119,7 @@ internal class ServerRequests(
     private val addresses = ClientAddresses(server.trustedProxies)
     private val identity = optional.signins
     private val adminAccess = AdminAccess(server, addresses)
-    private val keys = KeyApi(parts.keys, log, reads.audit)
+    private val keys = KeyApi(parts.keys, log, reads.audit, parts.people)
     private val attempts = SigninAttempts(addresses, identity.clock)
     private val admin = ServerAdmin(adminAccess, keys, reads, voice)
     private val signins = SigninRoute(identity.cli, keys, attempts, voice, log)

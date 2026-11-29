@@ -235,6 +235,16 @@ internal class OpenAiRig(
     /** A key issued to [person]. */
     fun keyFor(person: String): String = rig.keyFor(person)
 
+    /** Imports an existing key hash for [person] under [prefix]. */
+    fun importKey(person: String, prefix: String, digest: String) {
+        val body = buildJsonObject {
+            put("person", person)
+            put("prefix", prefix)
+            put("hash", digest)
+        }
+        assertTrue(runBlocking { mode.keyApi.importKey(body, "test") } is ServerAnswer.Done)
+    }
+
     /** Sets the upstream [person]'s turns prefer, as `splice server person set --upstream` does. */
     fun prefer(person: String, upstream: String) {
         runBlocking { mode.personApi.set(person, buildJsonObject { put("upstream", upstream) }) }

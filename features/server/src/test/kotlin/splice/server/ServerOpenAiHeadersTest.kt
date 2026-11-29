@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal class ServerOpenAiHeadersTest {
@@ -142,5 +144,26 @@ internal class ServerOpenAiHeadersTest {
         val line = logged.single { "did not forward" in it }
         assertTrue("x-team-tag" in line && "x-trace" !in line, line)
         assertFalse(logged.any { key in it || other in it }, "the log never repeats a key")
+    }
+
+    @Test
+    fun `a foreign-shape imported key in a forwarded header or query parameter is withheld while benign text rides`() {
+        val rig = serve("x-team-tag", "x-trace")
+        val foreign = "ri_Ab12Cd_" + "Q".repeat(40)
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(foreign.toByteArray()))
+        rig.importKey("ola@example.com", "ri_Ab12Cd", digest)
+
+        val benign = "ri_Ab12Cd_${"Z".repeat(40)}"
+        val escaped = foreign.replace("_", "%5F")
+        val sent = listOf("x-team-tag" to "Bearer $foreign", "x-trace" to benign)
+        val query = "?api-key=$foreign&api-version=2&k=$escaped"
+        assertEquals(200, rig.chat(foreign, CHAT, query, sent).statusCode())
+
+        val asked = box.asked.single()
+        assertEquals("/v1/chat/completions?api-version=2", asked.path)
+        val headers = handedOn(from = 0, foreign)
+        assertNull(headers["x-team-tag"])
+        assertEquals(benign, headers["x-trace"])
+        assertFalse(logged.any { foreign in it || escaped in it }, "the log never repeats an imported key")
     }
 }

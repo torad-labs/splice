@@ -34,6 +34,7 @@ public class KeyApi(
     private val keys: ServerKeys,
     private val log: LogSink,
     private val audit: ServerAudit? = null,
+    private val people: ServerPeople? = null,
 ) {
     private val nameShape = Regex("""^[^\p{Cntrl}]{1,$NAME_MAX}$""")
 
@@ -58,15 +59,30 @@ public class KeyApi(
         }
     }
 
-    /** Imports an existing Splice key hash without ever receiving the key. */
+    /** Imports an existing key hash without ever receiving the key, optionally recording its team and device label. */
     internal suspend fun importKey(body: JsonObject?, actor: String): ServerAnswer {
         val asked = KeyImportReader.read(body) ?: return refused(
-            "send a person, a Splice key prefix and its SHA-256 hex hash; expires_at and revoked_at may be UTC times",
+            "send a person, a key prefix (4-64 ASCII letters, digits, _ or -) and its SHA-256 hex hash; " +
+                "expires_at and revoked_at may be UTC times, and team, device and name may be single-line labels",
         )
         val row = keys.importKey(asked)
             ?: return ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
-        audit?.record(actor, "key.import", row.person, buildJsonObject { put(KEY_PREFIX_FIELD, row.prefix) })
-        return ServerAnswer.Done(HttpStatusCode.Created, row(row))
+        asked.team?.let { team -> people?.set(row.person, PersonSettings(team = team)) }
+        audit?.record(
+            actor,
+            "key.import",
+            row.person,
+            buildJsonObject {
+                put(KEY_PREFIX_FIELD, row.prefix)
+                row.device?.let { put("device", it) }
+                asked.team?.let { put("team", it) }
+            },
+        )
+        val answer = buildJsonObject {
+            row(row).forEach { (field, value) -> put(field, value) }
+            asked.team?.let { put("team", it) }
+        }
+        return ServerAnswer.Done(HttpStatusCode.Created, answer)
     }
 
     /** [person]'s own key after their sign-in (F2): minted for [device] with the source `signin`, living [days],

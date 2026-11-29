@@ -1,16 +1,21 @@
 package splice.server
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.topology.PRESENTED_KEY_MAX_LENGTH
+import splice.core.topology.PRESENTED_KEY_MIN_LENGTH
 import splice.core.topology.ServerForwardAuth
 import splice.core.topology.ServerSignin
 import splice.core.util.EnvReader
@@ -19,6 +24,7 @@ import java.net.URLDecoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
@@ -94,21 +100,90 @@ internal class ServerIdentityPolicyTest {
     }
 
     @Test
-    fun `an imported key with a secret of 32 to 128 characters opens the server, and outside that range is no key`() {
+    fun `imported keys of any bounded shape verify by hash, and keys outside 16 to 256 chars are refused`() {
         val config = rig.config.copy(admins = listOf(ADMIN))
         rig.open(state, emptyList(), config)
         val admin = rig.keyFor(ADMIN)
-        for ((prefix, length) in listOf("spk_short032" to 32, "spk_longer64" to 64, "spk_max00128" to 128)) {
-            val key = prefix + "_" + "b".repeat(length)
+        val samples = listOf(
+            "spk_short032" to ("spk_short032_" + "b".repeat(32)),
+            "spk_longer64" to ("spk_longer64_" + "b".repeat(64)),
+            "spk_max00128" to ("spk_max00128_" + "b".repeat(128)),
+            "ri_Ab12Cd" to ("ri_Ab12Cd_" + "X".repeat(40)),
+            "gw-prod_1234" to ("gw-prod_1234_" + "m".repeat(PRESENTED_KEY_MAX_LENGTH - 13)),
+        )
+        for ((prefix, key) in samples) {
             val row = """{"person":"ada@team.example","prefix":"$prefix","hash":"${sha256(key)}"}"""
             assertEquals(201, send("/server/api/keys/import", admin, method = "POST", body = row).statusCode())
-            assertEquals(200, send("/", key).statusCode(), "an imported $length-character secret did not verify")
+            assertEquals(200, send("/", key).statusCode(), "imported key $prefix did not verify")
         }
-        val over = "spk_over0129_" + "b".repeat(129)
-        val overRow = """{"person":"ada@team.example","prefix":"spk_over0129","hash":"${sha256(over)}"}"""
-        assertEquals(201, send("/server/api/keys/import", admin, method = "POST", body = overRow).statusCode())
-        assertEquals(401, send("/", "spk_short032_" + "b".repeat(31)).statusCode())
-        assertEquals(401, send("/", over).statusCode())
+        val shortKey = "ri_short_" + "b".repeat(PRESENTED_KEY_MIN_LENGTH - 10)
+        val overKey = "spk_over0257_" + "b".repeat(PRESENTED_KEY_MAX_LENGTH - 12)
+        for ((prefix, key) in listOf("ri_short" to shortKey, "spk_over0257" to overKey)) {
+            val row = """{"person":"ada@team.example","prefix":"$prefix","hash":"${sha256(key)}"}"""
+            assertEquals(201, send("/server/api/keys/import", admin, method = "POST", body = row).statusCode())
+            assertEquals(401, send("/", key).statusCode(), "out-of-bounds key $prefix must not verify")
+        }
+    }
+
+    @Test
+    fun `key import carries team and device labels, preserves person settings, and validates inputs`() {
+        val config = rig.config.copy(admins = listOf(ADMIN))
+        val mode = rig.open(state, emptyList(), config)
+        val admin = rig.keyFor(ADMIN)
+        runBlocking { mode.personApi.set("ada@team.example", buildJsonObject { put("rpm", 42) }) }
+
+        val foreignKey = "ri_Ab12Cd_" + "Q".repeat(40)
+        val digest = sha256(foreignKey)
+        val importPath = "/server/api/keys/import"
+
+        val invalidBodies = listOf(
+            """{"person":"ada@team.example","prefix":"bad/slash","hash":"$digest"}""",
+            """{"person":"ada@team.example","prefix":"abc","hash":"$digest"}""",
+            """{"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest","team":"   "}""",
+            """{"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest","team":"core\nops"}""",
+            """{"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest","device":""}""",
+            """{"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest","device":"${"d".repeat(65)}"}""",
+        )
+        for (bad in invalidBodies) {
+            assertEquals(400, send(importPath, admin, method = "POST", body = bad).statusCode(), "should reject $bad")
+        }
+
+        val validBody = """
+            {"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest",
+             "team":"platform","device":"work-laptop","name":"legacy-gw"}
+        """.trimIndent()
+        val created = send(importPath, admin, method = "POST", body = validBody)
+        assertEquals(201, created.statusCode(), created.body())
+        val createdJson = Json.parseToJsonElement(created.body()).jsonObject
+        assertEquals("ri_Ab12Cd", createdJson.getValue("prefix").jsonPrimitive.content)
+        assertEquals("work-laptop", createdJson.getValue("device").jsonPrimitive.content)
+        assertEquals("legacy-gw", createdJson.getValue("name").jsonPrimitive.content)
+        assertEquals("platform", createdJson.getValue("team").jsonPrimitive.content)
+        assertFalse(digest in created.body())
+        assertFalse(foreignKey in created.body())
+
+        // The imported foreign-shape key opens the server and revokes cleanly by prefix.
+        assertEquals(200, send("/", foreignKey).statusCode())
+        val peopleFile = state.resolve("server").resolve("people.json")
+        val peopleJson = Json.parseToJsonElement(Files.readString(peopleFile)).jsonObject
+        val ada = peopleJson.getValue("people").jsonObject.getValue("ada@team.example").jsonObject
+        assertEquals("platform", ada.getValue("team").jsonPrimitive.content)
+        assertEquals("42", ada.getValue("rpm").jsonPrimitive.content)
+
+        // Audit records prefix, device, and team without hash or secret.
+        val audit = send("/server/api/audit", admin).body()
+        assertTrue("ri_Ab12Cd" in audit && "work-laptop" in audit && "platform" in audit, audit)
+        assertFalse(digest in audit || foreignKey in audit, "audit leaked hash or secret")
+
+        // Duplicate import returns 409 without overwriting team.
+        val dup = """{"person":"ada@team.example","prefix":"ri_Ab12Cd","hash":"$digest","team":"other"}"""
+        assertEquals(409, send(importPath, admin, method = "POST", body = dup).statusCode())
+        val afterDup = Json.parseToJsonElement(Files.readString(peopleFile)).jsonObject
+            .getValue("people").jsonObject.getValue("ada@team.example").jsonObject
+        assertEquals("platform", afterDup.getValue("team").jsonPrimitive.content)
+
+        assertEquals(200, send("/server/api/keys/ri_Ab12Cd", admin, method = "DELETE").statusCode())
+        assertEquals(401, send("/", foreignKey).statusCode())
     }
 
     @Test

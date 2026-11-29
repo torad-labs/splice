@@ -19,14 +19,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.topology.PRESENTED_KEY_MAX_LENGTH
+import splice.core.topology.PRESENTED_KEY_MIN_LENGTH
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerKeyFormat
 import splice.core.util.LogSink
 import splice.server.keys.KeyImport
+import splice.server.keys.KeyImportLabels
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -156,24 +160,27 @@ internal class ServerKeysTest {
         val key32 = "spk_short032_" + "d".repeat(32)
         val key64 = "team_longer64_" + "b".repeat(64)
         val key128 = "team_max00128_" + "e".repeat(128)
-        val over129 = "team_over0129_" + "f".repeat(129)
+        val over257 = "team_over0257_" + "f".repeat(PRESENTED_KEY_MAX_LENGTH - 13)
+        val foreign = "ri_Ab12Cd_" + "k".repeat(40)
         val mismatchedActual = "legacy_actual99_" + "c".repeat(48)
         runBlocking {
             assertNotNull(keys.importKey(KeyImport("ada@team.example", "spk_short032", sha256(key32), null, null)))
             assertNotNull(keys.importKey(KeyImport("ada@team.example", "team_longer64", sha256(key64), null, null)))
             assertNotNull(keys.importKey(KeyImport("ada@team.example", "team_max00128", sha256(key128), null, null)))
-            assertNotNull(keys.importKey(KeyImport("ada@team.example", "team_over0129", sha256(over129), null, null)))
+            assertNotNull(keys.importKey(KeyImport("ada@team.example", "team_over0257", sha256(over257), null, null)))
+            assertNotNull(keys.importKey(KeyImport("ada@team.example", "ri_Ab12Cd", sha256(foreign), null, null)))
             assertNotNull(
                 keys.importKey(KeyImport("bo@team.example", "spk_stored01", sha256(mismatchedActual), null, null)),
             )
         }
-        // Cold restart: reopen from disk with zero prior admissions and verify every admitted length (32/40/64/128).
+        // Cold restart: reopen from disk with zero prior admissions and verify every admitted length and foreign shape.
         val reopened = ServerKeys(file, Dispatchers.IO)
-        assertFalse(ServerKeyFormat.validKey(over129))
-        assertInstanceOf(KeyVerdict.Unknown::class.java, runBlocking { reopened.admit(over129) })
+        assertFalse(ServerKeyFormat.validPresentedKey(over257))
+        assertInstanceOf(KeyVerdict.Unknown::class.java, runBlocking { reopened.admit(over257) })
         assertFalse(reopened.heldIn("${minted.row.prefix}_${"z".repeat(40)}"))
         assertFalse(reopened.heldIn("ref=${minted.row.prefix}_${"0".repeat(32)}; ok"))
         assertFalse(reopened.heldIn("spk_stored01_${"c".repeat(48)}"))
+        assertFalse(reopened.heldIn("ref=ri_Ab12Cd_${"z".repeat(40)}; ok"))
         assertTrue(reopened.heldIn(mintedKey))
         assertTrue(reopened.heldIn("${mintedKey}extra"))
         assertTrue(reopened.heldIn("Bearer $key32"))
@@ -182,11 +189,51 @@ internal class ServerKeysTest {
         assertTrue(reopened.heldIn("${key64}extraSuffix"))
         assertTrue(reopened.heldIn("spk_aaaaaaaa_${"x".repeat(37)}${key64}tail99"))
         assertTrue(reopened.heldIn("${key128}extraSuffix"))
+        for (sample in listOf(foreign, "Bearer $foreign", "token=$foreign; ok", "k=${foreign}extraSuffix")) {
+            assertTrue(reopened.heldIn(sample), "foreign key not detected in $sample")
+        }
         assertTrue(reopened.heldIn("${mismatchedActual}extraSuffix"))
         assertInstanceOf(KeyVerdict.Admitted::class.java, runBlocking { reopened.admit(mismatchedActual) })
+        assertInstanceOf(KeyVerdict.Admitted::class.java, runBlocking { reopened.admit(foreign) })
         assertTrue(reopened.heldIn("header=$mismatchedActual;"))
-        runBlocking { reopened.revoke(minted.row.prefix) }
-        assertTrue(reopened.heldIn(mintedKey))
+        runBlocking {
+            reopened.revoke(minted.row.prefix)
+            reopened.revoke("ri_Ab12Cd")
+        }
+        assertTrue(reopened.heldIn(mintedKey) && reopened.heldIn(foreign))
+    }
+
+    @Test
+    fun `foreign-shape imported keys verify by hash, store device and name, reject duplicates, and revoke by prefix`() {
+        val file = folder.resolve("keys.json")
+        val keys = ServerKeys(file, Dispatchers.IO)
+        val foreign = "ri_Ab12Cd_" + "Q".repeat(40)
+        val wrongSecret = "ri_Ab12Cd_" + "Z".repeat(40)
+        val tooShort = "ri_Ab12_" + "x".repeat(PRESENTED_KEY_MIN_LENGTH - 9)
+        val labels = KeyImportLabels(device = "work-laptop", name = "migrated", team = "platform")
+        val row = runBlocking {
+            keys.importKey(KeyImport("ada@team.example", "ri_Ab12Cd", sha256(foreign), null, null, labels))
+        }
+        assertNotNull(row)
+        assertEquals("ri_Ab12Cd", row?.prefix)
+        assertEquals("work-laptop", row?.device)
+        assertEquals("migrated", row?.name)
+
+        // Duplicate prefix or duplicate hash is refused.
+        assertNull(runBlocking { keys.importKey(KeyImport("bo@team.example", "ri_Ab12Cd", sha256(wrongSecret))) })
+        assertNull(runBlocking { keys.importKey(KeyImport("bo@team.example", "ri_Other1", sha256(foreign))) })
+
+        assertNotNull(runBlocking { keys.importKey(KeyImport("bo@team.example", "ri_Ab12", sha256(tooShort))) })
+
+        val admitted = assertInstanceOf(KeyVerdict.Admitted::class.java, runBlocking { keys.admit(foreign) })
+        assertEquals("ri_Ab12Cd", admitted.key.prefix)
+        assertEquals("work-laptop", admitted.key.device)
+        assertInstanceOf(KeyVerdict.Unknown::class.java, runBlocking { keys.admit(wrongSecret) })
+        assertInstanceOf(KeyVerdict.Unknown::class.java, runBlocking { keys.admit(tooShort) })
+
+        val revoked = runBlocking { keys.revoke("ri_Ab12Cd") }
+        assertNotNull(revoked?.revokedAt)
+        assertInstanceOf(KeyVerdict.Revoked::class.java, runBlocking { keys.admit(foreign) })
     }
 
     @Test

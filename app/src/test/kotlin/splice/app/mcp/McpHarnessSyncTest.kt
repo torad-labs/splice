@@ -224,7 +224,7 @@ class McpHarnessSyncTest {
             original,
             mapOf(
                 "api" to buildJsonObject {
-                    put("url", "https://new.example/mcp")
+                    put("url", "https://old.example/mcp")
                     putJsonObject("http_headers") { put("X-Custom", "1") }
                 },
             ),
@@ -270,7 +270,10 @@ class McpHarnessSyncTest {
         val kept = cfg.pendingUpdates(
             existing,
             mapOf(
-                "http-srv" to buildJsonObject { put("url", "https://new.example/mcp") },
+                "http-srv" to buildJsonObject {
+                    put("url", "https://old.example/mcp")
+                    putJsonObject("http_headers") { put("X-Custom", "1") }
+                },
                 "stdio-srv" to buildJsonObject { put("command", "new") },
             ),
         )

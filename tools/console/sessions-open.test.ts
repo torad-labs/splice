@@ -246,11 +246,65 @@ test("the question a session waits on is a numbered answer, and pressing 2 sends
     await expect(ask).toContainText("Which tide table?", { timeout: 10_000 });
     await ask.focus();
     await page.keyboard.press("2");
-    await expect.poll(() => posts("/api/sessions/s-ask/answer")).toEqual([{ choice: 2 }]);
+    await expect.poll(() => posts("/api/sessions/s-ask/answer")).toEqual([{ choice: 2, label: "The old one" }]);
   } finally {
     await page.close();
   }
 }, 30_000);
+
+test("screen-backed permission answers include label from board and open dock, and failed /screen reads clear stale choices", async () => {
+  let screenFail = false;
+  const localStub = stub({
+    "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
+    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
+    "/api/sessions": () => ({
+      reading: true,
+      sessions: [
+        row("s-perm", "perm-runner", {
+          status: "waiting",
+          waiting_for: "permission",
+          last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "git status" }), ts: Date.now() - MIN },
+        }),
+      ],
+    }),
+    "/api/teams": { teams: [] },
+    "/api/sessions/s-perm/transcript": { messages: [], earlier: null },
+    "/api/sessions/s-perm/screen": () => (screenFail
+      ? Response.json({ error: "screen unreadable" }, { status: 503 })
+      : { asked: "Run git status?", choices: [{ choice: 1, label: "Allow once" }, { choice: 2, label: "Deny" }] }),
+    "/api/sessions/history": { sessions: [] },
+  });
+  const localPosts = (path: string) => localStub.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    // Board card answer posts { choice, label }
+    await page.goto(`${localStub.url}/sessions.html`);
+    const boardAsk = page.locator("#board .srow .ask");
+    await expect(boardAsk).toContainText("Run git status?", { timeout: 10_000 });
+    await boardAsk.locator(".opt", { hasText: "Allow once" }).click();
+    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([{ choice: 1, label: "Allow once" }]);
+
+    // Open session dock answer posts { choice, label }
+    await page.goto(`${localStub.url}/sessions.html#s-perm`);
+    const dockAsk = page.locator("#dock .ask");
+    await expect(dockAsk).toContainText("Run git status?", { timeout: 10_000 });
+    await dockAsk.locator(".opt", { hasText: "Deny" }).click();
+    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([
+      { choice: 1, label: "Allow once" },
+      { choice: 2, label: "Deny" },
+    ]);
+
+    // When a subsequent /screen read fails, stale choices are cleared and no longer clickable
+    screenFail = true;
+    await expect(page.locator("#dock .ask")).toHaveCount(0, { timeout: 10_000 });
+    await page.locator("#back").click();
+    await expect(page.locator("#board .srow .ask")).toHaveCount(0, { timeout: 10_000 });
+  } finally {
+    await page.close();
+    localStub.stop();
+  }
+}, 40_000);
 
 test("Stop, Continue on and Back each do their one move", async () => {
   const page = await at("#s-talk");

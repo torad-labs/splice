@@ -187,8 +187,13 @@
   /** the screens of the sessions that wait on him: what each offers to press */
   async function readScreens() {
     const ids = [...S.values()].filter(s => s.state === 'needs' && !(s.row.last && s.row.last.asks && s.row.last.asks.length)).map(s => s.id);
+    const wanted = new Set(ids);
+    for (const id of [...SCREEN.keys()]) if (!wanted.has(id)) SCREEN.delete(id);
     const got = await Promise.all(ids.map(id => API.get('/api/sessions/' + enc(id) + '/screen')));
-    ids.forEach((id, i) => { if (got[i].ok) SCREEN.set(id, got[i].body); const s = S.get(id); if (s) s.ask = askOf(s.row, SCREEN.get(id)); });
+    ids.forEach((id, i) => {
+      if (got[i].ok) SCREEN.set(id, got[i].body); else SCREEN.delete(id);
+      const s = S.get(id); if (s) s.ask = askOf(s.row, SCREEN.get(id));
+    });
   }
   /** each command's requests over the last hour, by session: the sparks, the strips and the band's ticks. They take the
    *  console's performance queue (api.js perfRequest), four at a time inside the daemon's admission, as every page's do. */
@@ -522,16 +527,17 @@
     if (box._k !== k) {
       box._k = k;
       const id = s.id;
-      box.replaceChildren(Deck.answer(s.ask, { compact: !!compact, waited: waitText(s), onAnswer: (i, label, typed) => answerSession(id, i, typed, k) }));
+      box.replaceChildren(Deck.answer(s.ask, { compact: !!compact, waited: waitText(s), onAnswer: (i, label, typed) => answerSession(id, i, label, typed, k) }));
     }
     const w = box.querySelector('.ask-wait'); if (w) setTxt(w, waitText(s));
   }
   /** presses the choice he picked, as the old console did (POST answer); words he typed go after it (POST say) */
-  async function answerSession(id, index, typed, key) {
+  async function answerSession(id, index, label, typed, key) {
     const s = S.get(id);
     if (!s || !s.ask || (key && askKey(s.ask) !== key)) return;
     const choice = s.ask.picks[index] != null ? s.ask.picks[index] : index + 1;
-    let res = await API.post('/api/sessions/' + enc(id) + '/answer', { choice });
+    const body = label ? { choice, label } : { choice };
+    let res = await API.post('/api/sessions/' + enc(id) + '/answer', body);
     if (res.ok && typed) res = await API.post('/api/sessions/' + enc(id) + '/say', { text: typed });
     said(res, 'Answered', 'Not answered');
     await read();
@@ -1245,7 +1251,7 @@
     const k = askKey(s.ask);
     if (dockEl._k !== k) {
       dockEl._k = k;
-      dockEl.replaceChildren(Deck.answer(s.ask, { waited: waitText(s), onAnswer: (i, label, typed) => answerSession(s.id, i, typed, k) }));
+      dockEl.replaceChildren(Deck.answer(s.ask, { waited: waitText(s), onAnswer: (i, label, typed) => answerSession(s.id, i, label, typed, k) }));
       const box = dockEl.firstElementChild;
       if (box && !isTyping()) box.focus({ preventScroll: true });
       // a question that arrives while the newest line was in sight comes into sight itself

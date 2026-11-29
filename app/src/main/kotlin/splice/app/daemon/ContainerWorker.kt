@@ -20,7 +20,9 @@ import java.nio.file.Path
 internal class ContainerWorker(private val env: EnvReader) {
     private val directory = Path.of(requireNotNull(env(CONTAINER_RUN)) { "socket-worker requires a container owner" })
     private val predecessor = env(SPLICE_SUCCEEDS)?.isNotBlank() == true
-    private val pid = ProcessHandle.current().pid()
+    private val ticket = requireNotNull(env("SPLICE_CONTAINER_TICKET")?.toLongOrNull()?.takeIf { it > 0L }) {
+        "socket-worker requires a container owner's generation ticket"
+    }
     private val parent = ProcessHandle.current().parent().orElseThrow()
     private val stateAnchor = directory.resolve("state")
 
@@ -49,7 +51,7 @@ internal class ContainerWorker(private val env: EnvReader) {
     }
 
     fun requestingRetirement() {
-        SecureFile.writeAtomic0600(directory.resolve("$pid.requested"), "")
+        SecureFile.writeAtomic0600(directory.resolve("$ticket.requested"), "")
     }
 
     fun ready(paths: StatePaths, controlPort: Int) {
@@ -60,7 +62,7 @@ internal class ContainerWorker(private val env: EnvReader) {
             "container worker's socket owner exited"
         }
         if (!Files.exists(stateAnchor)) SecureFile.writeAtomic0600(stateAnchor, location(paths))
-        SecureFile.writeAtomic0600(directory.resolve("$pid.ready"), "")
+        SecureFile.writeAtomic0600(directory.resolve("$ticket.ready"), "")
         ProcessBuilder("kill", "-USR1", parent.pid().toString()).start().waitFor()
     }
 

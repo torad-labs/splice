@@ -330,7 +330,8 @@ internal class DaemonProcess(
     }
 
     /** #523: only under the launcher's supervisor is there a next daemon to hand over to. */
-    private fun handOver(retire: CompletableDeferred<Unit>): HandOver? = Launcher().takeIf { it.supervises }
+    private fun handOver(retire: CompletableDeferred<Unit>): HandOver? = Launcher(container = container)
+        .takeIf { it.supervises }
         ?.let { launcher -> HandOver(ShutdownDaemon { retire.complete(Unit) }, NextDaemon(launcher::startNext)) }
 
     internal fun secureStateDirs(statePaths: StatePaths): List<String> = boundary.secureStateDirs(statePaths)

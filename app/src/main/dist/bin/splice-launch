@@ -513,10 +513,10 @@ co_selection() {
 
 co_spawn() {
   co_pending_release=$1
-  shift
+  co_ticket=$((co_ticket + 1))
   eval "set -- $sd_argv"
   SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$co_active \
-  SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run \
+  SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run SPLICE_CONTAINER_TICKET=$co_ticket \
     sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" \
       -jar "$co_pending_release/splice.jar" socket-worker &
   co_pending=$!
@@ -525,7 +525,7 @@ co_spawn() {
 }
 
 co_promote() {
-  [ -n "$co_pending" ] && [ -f "$co_run/$co_pending.ready" ] || return 0
+  [ -n "$co_pending" ] && [ -f "$co_run/$co_ticket.ready" ] || return 0
   co_active=$co_pending
   co_good=$co_pending_release
   co_pending=""
@@ -542,7 +542,7 @@ co_roll() {
 
 co_failed() {
   [ -n "$co_good" ] && [ -z "$co_rollback" ] || return 1
-  if [ ! -f "$co_run/$co_pending.requested" ] && sd_ours "$co_active"; then
+  if [ ! -f "$co_run/$co_ticket.requested" ] && sd_ours "$co_active"; then
     warn "splice: candidate did not reach handover; the active container worker was left serving"
     co_pending=""
     return 0
@@ -571,6 +571,7 @@ supervise_container() {
   co_pending=""
   co_good=""
   co_rollback=""
+  co_ticket=0
   trap 'co_roll' HUP
   trap 'co_promote' USR1
   trap 'co_stop; exit 143' TERM INT

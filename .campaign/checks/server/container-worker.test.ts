@@ -1,7 +1,7 @@
 // Credential-free Linux lifecycle proof: a shipped launcher and real JVMs inherit one owner-held listener set.
 import { expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, constants, copyFileSync, mkdirSync, openSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { health, servingPid } from "./lib/handover.ts";
@@ -50,7 +50,13 @@ function activate(s: Splice, releases: string, team: number, head: number): Chil
 function stage(s: Splice, root: string, name: string, config: string, artifact = jar()): void {
   const path = join(root, name);
   mkdirSync(path);
-  copyFileSync(artifact, join(path, "splice.jar"), constants.COPYFILE_FICLONE);
+  const installed = join(path, "splice.jar");
+  try {
+    linkSync(artifact, installed);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+    copyFileSync(artifact, installed, constants.COPYFILE_FICLONE);
+  }
   writeFileSync(join(path, "splice.toml"), `[daemon]\ncontrol_port = ${s.controlPort}\nstate_dir = "${s.state}"\n${config}`);
 }
 
@@ -172,10 +178,10 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     const failed = s.logTail().match(/starting container release loses-startup \(pid (\d+)\)/)?.[1];
     if (failed === undefined) throw new Error("owner did not name the candidate it started");
     process.kill(Number(failed), "SIGTERM");
-    await until("the owner rolls back by restarting release B", () =>
-      s.logTail().includes("starting the last ready release") &&
-      s.logTail().split("container release B is ready").length === 3,
-    );
+    await until("the owner rolls back by restarting release B", () => {
+      const history = readFileSync(s.log, "utf8");
+      return history.includes("starting the last ready release") && history.split("container release B is ready").length === 3;
+    });
     expect(await servingPid(s)).not.toBe(b);
     expect(owner.exitCode).toBeNull();
 

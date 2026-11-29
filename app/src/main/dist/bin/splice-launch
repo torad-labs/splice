@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-32"
+SPLICE_SHIM_VERSION="shim-33"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.6.4"
 
@@ -522,23 +522,19 @@ exec_cli() {
 
 # ---- the admin command, and sign-in ------------------------------------------------------------------------
 
-# Invoked as `splice` (the admin command): `splice launch claude [args...]` runs Claude Code on the door
-# side-by-side with default `claude` (no extra JVM hop); every other subcommand goes straight to the CLI
-# (setup, status, console, login <head>, launch claude-desktop, install, …).
+# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
+# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
+# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
+# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
 if [ "$HEAD" = splice ]; then
-  if [ "${1-}" = launch ] && [ "${2-}" = claude ]; then
-    shift 2
-    HEAD=claude-splice
-  else
-    need_jar
-    if [ "${1-}" = login ]; then
-      shift
-      head=$(login_head "$@")
-      set -- login "$@"
-      [ -n "$head" ] && record_launch "$head" "" login
-    fi
-    exec_cli "$@"
+  need_jar
+  if [ "${1-}" = login ]; then
+    shift
+    head=$(login_head "$@")
+    set -- login "$@"
+    [ -n "$head" ] && record_launch "$head" "" login
   fi
+  exec_cli "$@"
 fi
 
 # `<command> login [--label NAME]` runs the OAuth browser flow for this head directly (no daemon needed); the

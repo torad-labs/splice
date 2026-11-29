@@ -250,6 +250,27 @@ class LaunchCommandTest {
     }
 
     @Test
+    fun `print-mode launch without seatd forwards output-format flags cleanly via claude-splice`(@TempDir tmp: Path) {
+        val directCalls = mutableListOf<SeatdInvocation>()
+        val rig = createRig(
+            tmp,
+            RigOptions(
+                seatdPresent = false,
+                directRunner = SeatdRunner { invocation ->
+                    directCalls += invocation
+                    SeatdCommandResult(0, "", "")
+                },
+            ),
+        ) { error("seatd is missing") }
+
+        val code = rig.command.run(listOf("claude", "-p", "hi", "--output-format", "text"))
+        assertEquals(0, code)
+        assertEquals(1, directCalls.size)
+        assertEquals("claude-splice", directCalls[0].env["SPLICE_HEAD"])
+        assertEquals(listOf("-p", "hi", "--output-format", "text"), directCalls[0].args)
+    }
+
+    @Test
     fun `peer lookup unavailable warns without failing detached launch`(@TempDir tmp: Path) {
         val rig = createRig(
             tmp,

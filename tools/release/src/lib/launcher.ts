@@ -1038,6 +1038,48 @@ const ARMS: readonly Arm[] = [
       return null;
     },
   },
+  {
+    // `splice launch claude` must reach the CLI (LaunchCommand / ClaudeSeatLauncher) so seatd flags,
+    // pre-launch availability checks, and `--help` are never hijacked in shell, while `claude-splice`
+    // keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
+    name: "splice launch claude routes to the CLI while claude-splice keeps the direct fast path",
+    run: async (ctx) => {
+      const cliCases: readonly (readonly string[])[] = [
+        ["launch", "claude", "--name", "w1", "--detach", "--brief", "hello", "--fail-if-exhausted"],
+        ["launch", "claude", "-p", "hi", "--output-format", "text"],
+      ];
+      for (const argv of cliCases) {
+        ctx.daemon.forget();
+        rmSync(ctx.captures.javaArgv, { force: true });
+        const run = await ctx.launch({ ...ctx.harness, SPLICE_HEAD: "splice" }, argv);
+        if (run.code !== 0) return `splice ${argv.join(" ")} must exit 0: ${run.output}`;
+        if (ctx.daemon.lastLaunch !== undefined) {
+          return `splice ${argv.join(" ")} bypassed the CLI and called ${ctx.daemon.lastLaunch.url}`;
+        }
+        const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+        if (runs.length !== 1) return `splice ${argv.join(" ")} must invoke java once, got ${JSON.stringify(runs)}`;
+        const forwarded = runs[0]?.slice(runs[0].indexOf("-jar") + 2);
+        if (JSON.stringify(forwarded) !== JSON.stringify(argv)) {
+          return `splice ${argv.join(" ")} forwarded ${JSON.stringify(forwarded)} to the CLI`;
+        }
+      }
+      // Direct / seatd fast path: `claude-splice` talks to `/launch/claude-splice` with no extra JVM hop.
+      const directArgs = ["-p", "hi", "--output-format", "text"];
+      ctx.daemon.forget();
+      rmSync(ctx.captures.javaArgv, { force: true });
+      const direct = await ctx.launch({ ...ctx.harness, SPLICE_HEAD: "claude-splice" }, directArgs);
+      if (direct.code !== 0) return `claude-splice direct launch failed: ${direct.output}`;
+      if (existsSync(ctx.captures.javaArgv)) return "claude-splice must not spawn java on the direct fast path";
+      const launch = ctx.daemon.lastLaunch;
+      if (launch?.url !== `http://127.0.0.1:${ctx.daemon.state}/launch/claude-splice`) {
+        return `claude-splice must hit /launch/claude-splice, got ${launch?.url ?? "<no request>"}`;
+      }
+      const sentArgs = new URLSearchParams(launch.body).getAll("arg");
+      return JSON.stringify(sentArgs) === JSON.stringify(directArgs)
+        ? null
+        : `claude-splice sent ${JSON.stringify(sentArgs)}, want ${JSON.stringify(directArgs)}`;
+    },
+  },
 ];
 
 /** What a program the shim launches sees in ANTHROPIC_AUTH_TOKEN when the shell that ran the shim held [inherited], as a

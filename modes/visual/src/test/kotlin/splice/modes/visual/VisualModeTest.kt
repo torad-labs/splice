@@ -95,6 +95,16 @@ class VisualModeTest {
     }
 
     @Test
+    fun `the view exposes updateContext for ui-update-model-context`() {
+        val html = checkNotNull(checkNotNull(catalog.mode("visual")).resources.single().content)
+        val line = html.lines().single { "window.updateContext" in it }
+        assertTrue("ask(\"ui/update-model-context\"" in line, line)
+        assertTrue("content: [{ type: \"text\", text: String(text) }]" in line, line)
+        val guide = call("read_me")
+        assertTrue(guide is ModeAnswer.Text && "updateContext(text)" in guide.text, "$guide")
+    }
+
+    @Test
     fun `read_me gives the guidance and the modules asked for`() {
         val every = call("read_me")
         assertTrue(every is ModeAnswer.Text && "When a visual beats text" in every.text, "$every")

@@ -96,18 +96,16 @@ internal class SeatdArchive {
     }
 
     private fun extractRegular(entry: TarArchiveEntry, input: InputStream, state: UnpackState): Boolean {
-        val rel = state.relative(entry.name) ?: return false
-        if (rel !in state.allowedRegular || !state.seen.add(rel)) return false
-        return copy(input, state.staging.resolve(rel), entry.size)
+        val target = state.takeRegular(entry.name) ?: return false
+        return copy(input, target, entry.size)
     }
 
     private fun extractSymlink(header: ByteArray, entry: TarArchiveEntry, state: UnpackState): Boolean {
-        val rel = state.relative(entry.name) ?: return false
         val rawLink = header.decodeToString(SYMLINK_OFFSET, SYMLINK_OFFSET + NAMELEN).substringBefore('\u0000')
         val validTarget = entry.size == 0L && rawLink == SEATD_BINARY && entry.linkName == SEATD_BINARY
-        val allowed = validTarget && rel in ALLOWED_SYMLINKS
-        if (!allowed || !state.seen.add(rel)) return false
-        Files.createSymbolicLink(state.staging.resolve(rel), Path.of(SEATD_BINARY))
+        val target = if (validTarget) state.takeSymlink(entry.name) else null
+        if (target == null) return false
+        Files.createSymbolicLink(target, Path.of(SEATD_BINARY))
         return true
     }
 
@@ -144,15 +142,26 @@ internal class SeatdArchive {
 
     private class UnpackState(
         val prefix: String,
-        val allowedRegular: Set<String>,
-        val staging: Path,
+        allowedRegular: Set<String>,
+        staging: Path,
     ) {
         var seenRootDir: Boolean = false
-        val seen: MutableSet<String> = mutableSetOf()
+        private val regularTargets: MutableMap<String, Path> = allowedRegular.associateTo(LinkedHashMap()) { name ->
+            "$prefix$name" to staging.resolve(name)
+        }
+        private val symlinkTargets: MutableMap<String, Path> = ALLOWED_SYMLINKS.associateTo(LinkedHashMap()) { name ->
+            "$prefix$name" to staging.resolve(name)
+        }
+        private val remainingRequired: MutableSet<String> = REQUIRED_ENTRIES.mapTo(LinkedHashSet()) { "$prefix$it" }
 
-        fun relative(name: String): String? =
-            name.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.takeIf { it.isNotEmpty() && '/' !in it }
+        fun takeRegular(entryName: String): Path? = regularTargets.remove(entryName)?.also {
+            remainingRequired.remove(entryName)
+        }
 
-        fun complete(): Boolean = REQUIRED_ENTRIES.all(seen::contains)
+        fun takeSymlink(entryName: String): Path? = symlinkTargets.remove(entryName)?.also {
+            remainingRequired.remove(entryName)
+        }
+
+        fun complete(): Boolean = remainingRequired.isEmpty()
     }
 }

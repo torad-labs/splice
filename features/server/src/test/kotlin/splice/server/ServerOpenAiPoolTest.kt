@@ -121,6 +121,16 @@ internal class ServerOpenAiPoolTest {
     }
 
     @Test
+    fun `a pool does not resend a completion after an upstream receives it and hangs up`() {
+        val rig = serve()
+        gpu1.hangsUp = true
+        val cut = rig.chat(rig.keyFor("ola@example.com"), CHAT)
+        assertEquals(503, cut.statusCode(), cut.body())
+        assertEquals(listOf(CHAT), gpu1.asked.map { it.body })
+        assertTrue(gpu2.asked.isEmpty(), "the second upstream received an already dispatched request")
+    }
+
+    @Test
     fun `with no server up a completion is refused 503 in OpenAI's shape, naming the upstreams`() {
         val rig = serve(first = nobody(), second = nobody())
         val key = rig.keyFor("ola@example.com")

@@ -188,6 +188,22 @@ keepalive_seconds = 10
   limits. `stream_options.include_usage` is always asked of the upstream; the usage chunk reaches the client only
   when it asked.
 
+To serve native Chat without a head, name the OpenAI Chat provider itself:
+
+```toml
+[server]
+listen = "127.0.0.1:3443"
+commands = ["box"]
+
+[server.aliases]
+"/v1" = "box"
+```
+
+With the `[providers.box]` pool above, no `base_url` or `[heads.box]` is needed. An OpenAI client sends its
+server key to `/v1/models` or `/v1/chat/completions`; the server uses the provider's own credentials and live pool.
+The command grant applies to model queries as well as turns. The model list is the upstream's own list.
+`/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
+
 What F4's reviewers found outside its items' words was built next as the feature `server-hardening`
 (`messages-key.test.ts`, `openai-cut.test.ts`, `openai-reply.test.ts`, `openai-model.test.ts`,
 `openai-keepalive.test.ts`):

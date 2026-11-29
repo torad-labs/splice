@@ -17,6 +17,7 @@ import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerLimits
 import splice.core.wire.HttpStatus
 import splice.server.LimitVerdict
+import splice.server.ServedCommand
 import splice.server.TurnSlot
 import splice.server.UpstreamApi
 
@@ -40,12 +41,12 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
     /** A successor is taking the socket: do not begin auth checks against this worker's departing state. */
     val retiring: Boolean get() = phase == ServingPhase.Retiring
 
-    /** Starts the turn named [turn] on the command [key] names, or says how the server's caps refuse it. An admitted
+    /** Starts the turn named [turn] on [command], or says how the server's caps refuse it. An admitted
      *  turn's place must be given back when the turn ends, through the slot it holds. */
     @Synchronized
-    fun begin(key: String, turn: String): LimitVerdict {
+    fun begin(command: ServedCommand, turn: String): LimitVerdict {
         // Asked under the lock: a turn either is counted before a drain begins, or is refused by it.
-        val pool = upstreams.pool(key)?.takeIf { limits.inflightPerUpstream > 0 }
+        val pool = upstreams.pool(command)?.takeIf { limits.inflightPerUpstream > 0 }
         val refused = drainRefusal() ?: overTotal() ?: pool?.let { overPool(it, turn) }
         if (refused != null) return refused
         held += 1

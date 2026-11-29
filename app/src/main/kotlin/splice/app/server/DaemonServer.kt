@@ -2,7 +2,8 @@
 // keys and the people kept under `<state>/server` and the listener that answers key holders, opened once the heads
 // are up and closed first at stop — or started and stopped live in-process from the console. A server mode that can't
 // start (a port another program holds, a PEM file that is no certificate, a keys file that cannot be read) is said in
-// the log and to every `splice server` verb, and leaves the rest of the daemon serving.
+// the log and to every `splice server` verb, and leaves the rest of the daemon serving. The listener reads provider
+// endpoints and live pools through DaemonServerUpstreams.
 package splice.app.server
 
 import kotlinx.coroutines.sync.Mutex
@@ -79,17 +80,6 @@ internal class DaemonServer(
 
     @Volatile
     private var directories: List<UpstreamDirectoryPoll> = emptyList()
-
-    private val upstreams = DaemonHeadUpstreams(
-        pools = pools,
-        runtime = object : ServerRuntimeView {
-            override fun currentTopology(): Topology = currentTopology
-
-            override fun currentHeads(): Map<String, ManagedHead> = attachments?.heads.orEmpty()
-
-            override fun currentAvailability(): UpstreamStateReading? = availabilityPoll?.reading()
-        },
-    )
 
     init {
         // The pools hold server mode's per-upstream cap from their first turn, whoever sends it (#791).
@@ -203,6 +193,7 @@ internal class DaemonServer(
             UpstreamDirectoryPoll(provider, source, configDir, pools, log)
         }
         return Cancellables.runCatchingBestEffort {
+            val upstreams = DaemonServerUpstreams(topology, pools, poll).also { it.open(attached.heads) }
             val offered = ManagedSharedHeads(attached.heads, topology, config, ShareMachine(log).name())
             val folder = stateDir.resolve(SERVER_STATE)
             val env = EnvReader(System::getenv)

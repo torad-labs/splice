@@ -46,10 +46,8 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
     /** The path, after the command, of the one request that runs a turn on the Messages route. */
     private val turnPath = listOf(HEAD_API_ROOT, "messages")
 
-    /** [path], whose first segment names a served command, for [key]'s person: its turns, or its launch. */
-    suspend fun answer(call: ApplicationCall, key: ServerKey, path: List<String>) {
-        val head = routing.catalog.named(call, path.first()) ?: return
-        val rest = path.drop(1)
+    /** [rest] for the resolved [head], asked by [key]'s person: its turns or its launch. */
+    suspend fun answer(call: ApplicationCall, key: ServerKey, head: SharedHead, rest: List<String>) {
         when {
             rest.firstOrNull() == HEAD_API_ROOT -> relayed(call, key, head, rest)
             rest == listOf(HEAD_LAUNCH_ROUTE) && call.request.httpMethod == HttpMethod.Get ->

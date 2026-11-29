@@ -79,6 +79,9 @@ internal class UpstreamPools(
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()
 
+    // The native endpoint and its pool are registered by the same canonical provider build.
+    val nativeChat = NativeChatProviders()
+
     // The most turns each server of a pool takes at once, server mode's `inflight_per_upstream` (#791): 0, any number.
     @Volatile
     private var each = 0

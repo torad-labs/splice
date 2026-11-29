@@ -78,7 +78,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import splice.core.server.SERVER_HEALTH_ROUTE
 import splice.core.server.SERVER_MOD_SEGMENT
 import splice.core.server.SERVER_ROOT
-import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.ServerConfig
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -154,6 +153,7 @@ internal class ServerRequests(
     private val openAi = OpenAiRoute(parts, io, log, keepalive, minimum, streamIdleMs)
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
+    private val targets = ServerTargets(server, parts, io)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
     private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
     private val mods =
@@ -167,12 +167,13 @@ internal class ServerRequests(
         val path = paths.read(call)?.let(aliases::rewrite)
         if (answeredOpen(call, path)) return
         // A request refused before its route is known is still refused in the shape its client reads.
-        val voiced = if (path != null && openAi.asks(call, path)) openAi.voice else voice
+        val chat = path?.let { openAi.api(call, it) }
+        val voiced = if (chat == null) voice else openAi.voice
         val key = keyAdmission.admitted(call, voiced) ?: return
         when {
             drain.refused(call, voiced) -> Unit
             path == null -> noSuchPath(call)
-            else -> routed(call, key, path)
+            else -> routed(call, key, path, chat)
         }
         parts.keys.keepUse()
     }
@@ -196,28 +197,61 @@ internal class ServerRequests(
     }
 
     /** [path] asked with a live [key]: what the server offers, its own API, or one of its commands. */
-    private suspend fun routed(call: ApplicationCall, key: ServerKey, path: List<String>) {
+    private suspend fun routed(call: ApplicationCall, key: ServerKey, path: List<String>, chat: OpenAiRoute.Api?) {
         when {
             path.isEmpty() && call.request.httpMethod == HttpMethod.Get -> catalog.directory(call)
             path.isEmpty() -> noSuchPath(call)
             profile.asks(call, path) -> profile.answer(call, key)
             checkins.asks(call, path) -> checkins.answer(call, key)
             path.take(2) == otlpRoute -> otlp(call, key, path.drop(2))
-            else -> beyond(call, key, path)
+            else -> beyond(call, key, path, chat)
         }
     }
 
     /** [path] is none of the listener's own routes: the server's admin API or its modes, the team's door, or one of its
      *  commands. */
-    private suspend fun beyond(call: ApplicationCall, key: ServerKey, path: List<String>) {
-        when (path.first()) {
-            SERVER_ROOT -> if (path.getOrNull(1) == SERVER_MOD_SEGMENT) {
-                mods.answer(call, key.person, path.drop(2))
+    private suspend fun beyond(call: ApplicationCall, key: ServerKey, path: List<String>, chat: OpenAiRoute.Api?) {
+        val name = path.first()
+        val rest = path.drop(1)
+        if (name == SERVER_ROOT) {
+            if (rest.firstOrNull() == SERVER_MOD_SEGMENT) {
+                mods.answer(call, key.person, rest.drop(1))
             } else {
-                admin.answer(call, key, path.drop(1))
+                admin.answer(call, key, rest)
             }
-            DOOR_SEGMENT -> teamDoor.answer(call, key, path.drop(1))
-            else -> if (!openAi.answered(call, key, path)) heads.answer(call, key, path)
+            return
+        }
+        when (val target = targets.resolve(name)) {
+            ServerTarget.Door -> teamDoor.answer(call, key, rest)
+            is ServerTarget.Legacy -> legacy(call, key, target, rest, chat)
+            is ServerTarget.Direct -> {
+                if (chat == null) {
+                    noSuchPath(call)
+                } else {
+                    openAi.answer(call, OpenAiRoute.Asked(key, target.command, target.endpoint), chat)
+                }
+            }
+            is ServerTarget.Missing -> {
+                val reply = if (chat == null) voice else openAi.voice
+                val why = "${parts.heads.machine} offers no command named '$name'; it offers ${target.offers}"
+                reply.refuse(call, HttpStatus.NOT_FOUND, why)
+            }
+        }
+    }
+
+    private suspend fun legacy(
+        call: ApplicationCall,
+        key: ServerKey,
+        target: ServerTarget.Legacy,
+        rest: List<String>,
+        chat: OpenAiRoute.Api?,
+    ) {
+        val head = target.head
+        val endpoint = chat?.let { parts.upstreams.legacyChat(head) }
+        if (chat != null && endpoint != null) {
+            openAi.answer(call, OpenAiRoute.Asked(key, HeadCommand(head), endpoint), chat)
+        } else {
+            heads.answer(call, key, head, rest)
         }
     }
 

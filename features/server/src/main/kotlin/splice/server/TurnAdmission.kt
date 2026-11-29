@@ -56,9 +56,15 @@ internal class TurnAdmission(
     /** The slot [turn] takes among those of its person, or null with it refused: first one on a command its person may
      *  not use (F12), then as [admitted] says. */
     private suspend fun slot(call: ApplicationCall, turn: LedgerTurn): TurnSlot? {
-        val forbidden = parts.limits.access.refusal(turn.key.person, turn.command) ?: return admitted(call, turn)
+        if (refusesAccess(call, turn.key, turn.command)) return null
+        return admitted(call, turn)
+    }
+
+    /** Metadata and upgrade notices use the same grant as a turn, without taking a slot. */
+    suspend fun refusesAccess(call: ApplicationCall, key: ServerKey, command: ServedCommand): Boolean {
+        val forbidden = parts.limits.access.refusal(key.person, command) ?: return false
         voice.refuse(call, HttpStatus.FORBIDDEN, forbidden)
-        return null
+        return true
     }
 
     /** The slot [turn] takes, or null with it refused: one past a cap ([capped]), before that one past a budget that
@@ -109,7 +115,7 @@ internal class TurnAdmission(
     private suspend fun capped(turn: LedgerTurn): LimitVerdict {
         val person = turn.key.person
         overTokens(person)?.let { return it }
-        val shared = parts.limits.load.begin(turn.command.key, turn.id)
+        val shared = parts.limits.load.begin(turn.command, turn.id)
         if (shared !is LimitVerdict.Admitted) return shared
         return when (val own = parts.limits.begin(person)) {
             is LimitVerdict.Admitted -> LimitVerdict.Admitted(own.slot.joined(shared.slot))
@@ -121,8 +127,8 @@ internal class TurnAdmission(
     private suspend fun refusal(turn: LedgerTurn): Refusal? =
         parts.books.turns.unwritable(turn)?.let { Refusal(HttpStatus.INTERNAL_SERVER_ERROR, it) }
             ?: parts.upstreams.externalRefusal()?.let(::external)
-            ?: parts.upstreams.noneUp(turn.command.key)?.let { why ->
-                Refusal(HttpStatus.SERVICE_UNAVAILABLE, why, parts.upstreams.recheck(turn.command.key))
+            ?: parts.upstreams.noneUp(turn.command)?.let { why ->
+                Refusal(HttpStatus.SERVICE_UNAVAILABLE, why, parts.upstreams.recheck(turn.command))
             }
             ?: spent(turn.key.person)?.let { Refusal(HttpStatus.BAD_REQUEST, it) }
 

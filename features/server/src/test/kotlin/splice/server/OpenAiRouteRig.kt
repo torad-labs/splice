@@ -160,7 +160,8 @@ internal class ScriptedBox(private val name: String) {
  *  `x-box-team: blue`. A request goes on as it was sent, and the stream of one that asked for a stream is read by
  *  [UsageHidden]. */
 internal class BoxServer(override val base: String) : ChatServer {
-    override fun headers(): Map<String, String> = mapOf("Authorization" to "Bearer $BOX_KEY", "x-box-team" to "blue")
+    override suspend fun headers(): Map<String, String> =
+        mapOf("Authorization" to "Bearer $BOX_KEY", "x-box-team" to "blue")
 
     override fun chat(sent: ByteArray): ChatAsk =
         ChatAsk(sent, UsageHidden().takeIf { "\"stream\":true" in String(sent) })

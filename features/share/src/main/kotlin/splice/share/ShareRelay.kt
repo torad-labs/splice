@@ -90,10 +90,6 @@ public class ShareRelay(
     public fun speaking(voice: RefusalVoice): ShareRelay =
         ShareRelay(turnKey, machine, log, speaker.copy(errors = voice), clock)
 
-    /** [call]'s body, read under [head]'s own limits: null once it is refused, the way the head would refuse it. */
-    public suspend fun sent(call: ApplicationCall, head: SharedHead): ByteArray? =
-        body(call, head.maxRequestBytes(), head.requestReadTimeoutMs())
-
     /** [ask] asked the way [call] asked it, of the first server of [way] that takes a connection, and that server's
      *  answer given to [call]; or, once none of them took one, what [way] says of that. */
     public suspend fun outward(call: ApplicationCall, ask: OutwardAsk, way: OutwardWay) {
@@ -130,7 +126,7 @@ public class ShareRelay(
         turn(call, turn, body)
     }
 
-    /** [turn] on its head with [body], read already ([sent]) and perhaps rewritten by the listener, in place of what
+    /** [turn] on its head with [body], read already and perhaps rewritten by the listener, in place of what
      *  the caller sent; an answer that is no stream is given as [whole] reads it (null: as it is). */
     public suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray, whole: WholeEdit? = null) {
         val head = turn.head

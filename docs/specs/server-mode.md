@@ -60,9 +60,10 @@ the laptop's client can do:
    an imported key verifies by the same rule its import was checked by. The first two parts are the visible prefix
    that names the key everywhere; only a hash of the whole key is stored. No file in the server's home, its log
    included, ever holds a key or its secret.
-5. **A person is a lowercased email.** Teams come from the email's domain (`[server.teams] by_domain`) unless the
-   operator sets one with `splice server person set <email> --team <team>`. Each ledger row keeps the team the person
-   had when it ran.
+5. **A key belongs to an owner ID:** a normalized email or a lowercase plain ID such as `ci-worker`. Plain IDs are
+   1–64 ASCII letters, digits, hyphens or underscores, start and end with a letter or digit, and cannot contain
+   whitespace. Set the team with `splice server person set <owner-id> --team <team>`; absent an explicit team, only
+   email owners use `[server.teams] by_domain`. Each ledger row keeps the team the owner had when it ran.
 6. **Limits refuse with 429 and `Retry-After`**, in Anthropic's error shape on the Messages route and OpenAI's on the
    OpenAI route. Claude Code honours `Retry-After`.
 7. **The ledger lives in the state directory and survives restarts.** Durable storage beyond local files (SQLite,
@@ -92,18 +93,20 @@ key_prefix = "spk_"                         # optional: only new keys use this m
   modes splice.toml lets serve here ([Mode routes](#mode-routes)).
 - A key arrives as `x-api-key` or `Authorization: Bearer`. A missing, unknown, revoked or expired key is a 401
   `authentication_error` that never echoes the key, and nothing reaches the upstream.
-- CLI: `splice server key create --person <email> [--name <n>] [--expires <duration>] --json`,
-  `server key list [--person <email>] --json`, `server key revoke <prefix>`,
-  `server key revoke-person <email>` (offboarding; prints how many keys it revoked).
+- CLI: `splice server key create --person <owner-id> [--name <n>] [--expires <duration>] --json`,
+  `server key list [--person <owner-id>] --json`, `server key revoke <prefix>`,
+  `server key revoke-person <owner-id>` (offboarding; prints how many keys it revoked).
 - Control plane (management key, loopback): `POST /api/server/keys`, `GET /api/server/keys`,
-  `DELETE /api/server/keys/<prefix>`, `DELETE /api/server/people/<email>/keys`.
+  `DELETE /api/server/keys/<prefix>`, `DELETE /api/server/people/<owner-id>/keys`.
 - Admin over the listener: `GET/POST /server/api/keys`, `DELETE /server/api/keys/<prefix>` and other
   admin routes, including metrics, require an admin key and, when `admin_cidrs` is set, a matching client IP.
   A trusted proxy must identify the client via `X-Forwarded-For`; a missing or invalid client address is denied.
   The loopback control plane continues to use the management key.
 - To migrate a Splice-format key without sending the secret, an admin can
   `POST /server/api/keys/import` with `person`, the existing public `prefix`, and the complete key's
-  SHA-256 hex `hash`. Copy any existing expiry or revocation into `expires_at` and `revoked_at` as
+  SHA-256 hex `hash`. The optional `map_to_person` names a configured, non-admin owner whose settings the key will
+  use; omit `team` when mapping. This is an admin HTTP import field, not a CLI verb or flag. Copy any existing
+  expiry or revocation into `expires_at` and `revoked_at` as
   ISO-8601 timestamps. The response never includes the hash or the key. Existing hashes or prefixes return
   409, including revoked ones. No external verifier is contacted. A `key_prefix` starts with a letter,
   ends in `_`, and is up to 24 ASCII letters, digits, hyphens or underscores. Changing it leaves
@@ -149,7 +152,7 @@ action = "block"            # or "warn"
 ```
 
 - Over the in-flight cap a turn is refused at once with 429, `Retry-After` and a message naming the cap; a client
-  that disconnects frees its slot. `splice server person set <email> --inflight N --rpm N --team T --upstream U`
+  that disconnects frees its slot. `splice server person set <owner-id> --inflight N --rpm N --team T --upstream U`
   overrides per person.
 - `splice server budget set --person|--team <name> --daily-usd N --monthly-usd N --action block|warn`, and
   `server budget list --json` with what each has spent today and this month and whether it is over. A blocked
@@ -510,8 +513,9 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
   recipe; `splice remote set <command> --window N|server` pins one on the laptop or gives it back.
 - **F8 telemetry relay.** `[server.telemetry] forward_to` names the operator's collector.
   `POST /server/otlp/v1/{metrics,logs,traces}` takes Claude Code's own OTLP (JSON or protobuf) with the person's
-  key, sets `splice.person`, `splice.team` and `user.email` on every resource whatever the client claimed, and
-  forwards it in the same encoding. Override the three names independently with `person`, `team` and `email`
+  key, sets `splice.person`, `splice.team` (when resolved) and `user.email` (for email owners only) on every resource
+  over whatever the client claimed, and forwards it in the same encoding. Override the three names independently
+  with `person`, `team` and `email`
   under `[server.telemetry.identity_attributes]`. Keys must be distinct and nonblank. Client claims under either
   the configured names or the defaults are removed; a caller without a team gets no team attribute.
   The laptop recipe sets `CLAUDE_CODE_ENABLE_TELEMETRY=1` and
@@ -564,7 +568,7 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
 - **F11 session affinity.** A session's turns (by `X-Claude-Code-Session-Id`) go to the upstream that served its
   last turn while it is healthy, so the server's prefix cache stays warm. New sessions are still balanced; a
   session whose upstream goes down moves once and stays where it moved.
-- **F12 access and token caps.** `splice server team set <team> --commands a,b` and `server person set <email>
+- **F12 access and token caps.** `splice server team set <team> --commands a,b` and `server person set <owner-id>
   --commands a,b|all`; the person's setting wins over the team's. A command a person may not use is a 403
   `permission_error` naming it. `[server.limits] tpm_per_person` refuses a person's next turn with 429 once their
   last minute's tokens reach the cap, the turn whose answer they have just had among them, as for budgets (F3).
@@ -608,7 +612,7 @@ server_admin_only = true   # and only the people `[server] admins` names
 
 - **A key first.** A mod path is never one of the open routes: a missing, unknown, revoked or expired key is the same
   401 as anywhere else, and no mode is reached.
-- **Who is asking, never the key.** The mode is told the key's person (their email), their team (their own, else their
+- **Who is asking, never the key.** The mode is told the key's owner ID and team (their own, else their
   domain's) and whether they are an admin. It is never handed the key, its prefix or its hash, and of the request's
   headers only `accept`, `content-type` and `user-agent`: `authorization`, `x-api-key` and `cookie` never reach it. It
   gets the method, the path after `/server/mod/<name>`, the query (the first value of each name) and the body.

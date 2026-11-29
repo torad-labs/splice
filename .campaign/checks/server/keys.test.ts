@@ -97,8 +97,16 @@ test("a key made to expire works until it expires, then is refused saying it exp
   expect(t.error?.message.toLowerCase()).toContain("expired");
 }, 60_000);
 
-test("a person that is not an email is refused", () => {
-  const r = srv.cli(["server", "key", "create", "--person", "not-an-email", "--json"]);
+test("a plain owner can mint, list and use a key without an email", async () => {
+  const k = srv.mint("CI-Worker");
+  expect(k.person).toBe("ci-worker");
+  const rows = list(["--person", "CI-Worker"]).rows.map(({ prefix, person }) => ({ prefix, person }));
+  expect(rows).toEqual([{ prefix: k.prefix, person: "ci-worker" }]);
+  expect((await srv.turn(k.key)).status).toBe(200);
+}, 60_000);
+
+test("an owner containing a slash is refused", () => {
+  const r = srv.cli(["server", "key", "create", "--person", "ci/ops", "--json"]);
   expect(r.code).not.toBe(0);
 });
 

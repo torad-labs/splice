@@ -52,17 +52,17 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 
 ## What's new in v0.7.0
 
-> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, with no head needed, and every client reads the same catalog.
+> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, with no head needed, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `custom`).
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >
-> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. If the optional Desktop companion is missing, it asks before installing it. Then it offers to set up Chat, Cowork and the Code tab on splice with nothing to paste. Gemini models arrive through Antigravity (`agy`).
+> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. If the optional verified `seatd` runtime bundle is missing, it asks before installing it; `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up Chat, Cowork and the Code tab on splice with nothing to paste. Gemini models arrive through Antigravity (`agy`).
 >
 > **MCP import and sync.** Bring your existing MCP servers into splice's registry and keep agy, Codex and Desktop in step, with safe pruning of stale entries.
 >
-> **Team Server Mode grows up.** A team door at `/door/v1`, forward auth with browser sign-in, an audit log, state snapshots, an OTLP relay and external cost meters.
+> **Team Server Mode grows up.** A team door at `/door/v1`, an interactive **Server** console page for setup and management, imported key prefixes with leak scanning, zero-cut socket-activated handover, dynamic upstream address reloads, forward auth with browser sign-in, an audit log, state snapshots, an OTLP relay and external cost meters.
 >
-> **Modes and a rebuilt console.** `[modes.<name>]`, door hooks, live replies and a Server page.
+> **Splice Mods, bundled skills and a rebuilt console.** `[modes.<name>]` (including request-lifecycle-only mods like `gather`), door hooks, live replies, a 4-skill bundled suite (`splice`, `splice-peer`, `splice-mods`, `splice-desktop-policy`), and an 8-page Night Deck console with black dark mode, cream light mode, a full Splice Mods modal, and Claude Code Desktop Policy controls.
 >
 > **Coming from 0.6.4?** Run `splice upgrade`, then `splice setup --update`. 0.6.4's upgrader has no `--wait` and runs no aftercare, so the second command is yours to run. [Upgrading to v0.7.0](docs/wiki/upgrading-to-0.7.0.md) walks through every change, the configuration warnings and the way back.
 
@@ -74,7 +74,7 @@ Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `b
 curl -fsSL https://splice.torad.ai/download/install.sh | bash
 ```
 
-The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`, a head's command) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. The piped installer skips the optional Desktop companion. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
+The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`, a head's command) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. The piped installer skips the optional `seatd` runtime bundle. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
 
 ## Quick start
 

@@ -1,32 +1,56 @@
 # Gemini in Claude Desktop through Antigravity (`desktop-antigravity`)
 
-Plan, Nov 21, 2026. Step 1 is built (Gemini rows in Desktop's picker); step 2 is next.
+Spec & implementation record (originally drafted Nov 21, 2026; updated Nov 29, 2026 to cover both the Code-tab ACP
+translator and the Desktop Chat HTTP door path).
 
 ## What a person gets
 
-Antigravity's Gemini models show in Claude Desktop's Code tab picker, each with its reasoning levels, like any other
-login provider's models. Pick one and the session runs on Marcos's Google AI subscription through Google's own
-`agy acp`. It has streaming replies, tool cards, permission prompts, Stop and history, keeps the running-session
-record any tool that lists Claude sessions reads, and takes turns from Desktop's own paths.
+Antigravity's Gemini models show in Claude Desktop's picker, each with its reasoning levels, like any other
+login provider's models. Pick one in the Code tab and the session runs on the user's Google AI subscription through
+Google's own `agy acp` (via `splice desktop acp` / `seatd`). It has streaming replies, tool cards, permission prompts,
+Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
+Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
+(`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
+`agy` shell/filesystem tools denied.
 
 ## The rules it keeps (Google's terms)
 
-- **agy is never in a Claude Code loop.** For a Gemini row, the launcher runs the translator *instead of* `claude`.
-- **agy is Google's binary, unmodified.** agy signs in by itself, splice never reads `~/.gemini`, and Desktop's
-  system prompt is never sent. The only text splice adds to agy's system prompt is the local skill index (see "Local
-  skills").
-- **The translator names itself** in `clientInfo` as `splice`, never as `zed`.
+Two distinct paths run unmodified `agy acp`, and both uphold the same core boundary:
 
-Prompts reach a Gemini session through Marcos typing, the Eli App, Desktop's own paths (`send_message`, dispatch,
-scheduled tasks), and Splice's local peer messaging (`splice peer` / `PeerNoteSocket` via `splice desktop acp`'s
-in-process UDS inbox and ACP `session/prompt`, framed as `<cross-session-message>`). Marcos approved keeping this
-inbound peer inbox on Nov 23, 2026 (reversing the Nov 21 note that kept inbound Splice peer delivery out) so `agy`
-sessions can both send and receive `splice peer` messages natively while preserving all three rules above (`agy`
-unmodified, never in a Claude Code loop, never reading or writing `~/.gemini`, `clientInfo: splice`). Every inbound
-peer connection is checked against `SO_PEERCRED` same-user ownership and constant-time `peerToken` validation when an
-`auth` line is sent (see section 3 and `docs/peers.md`, "Trust boundary"), and every inbound peer message stays wrapped
-in a defused `<cross-session-message>` envelope so it is explicitly distinguished from direct human prompts and carries
-peer-message rather than human-operator authority. A Gemini session may also orchestrate other models.
+- **agy is never in a Claude Code loop.**
+  - **Code-tab ACP translator (`splice desktop acp`, launched by `splice desktop launch` / `seatd`):** for a Gemini
+    row, the launcher runs the ACP translator *instead of* `claude`.
+  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
+    accepts only Claude Desktop Chat HTTP turns authenticated with Desktop's key (`DesktopCaller`), and refuses every
+    non-Desktop caller (`TerminalCaller`, `NetworkCaller` without Desktop's key) and every Claude Code CLI loop via
+    `DoorAgyGuard.isClaudeCodeRequest` (`User-Agent: claude-cli/...`, `x-app: cli`, or payloads carrying Claude Code's
+    `Bash` + `Read` + (`Edit` | `Write`) toolset). Team Server Mode (`TeamDoor`) never exposes or routes `desktopOnly`
+    providers.
+- **agy is Google's binary, unmodified, and `~/.gemini` is never touched.** `agy` signs in by itself and splice never
+  reads or writes `~/.gemini`. System-prompt handling is path-specific:
+  - **Code-tab ACP translator (`splice desktop acp`):** Desktop's Code-tab system prompt is **never** sent. The only
+    text splice appends to `agy`'s system prompt (via ACP `_meta.antigravity.systemPrompt.append` on `session/new` only,
+    never `session/resume`) is the bounded local skill index (see "Local skills").
+  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** passes `append = null` to `AgyOpener`
+    (nothing is appended via `_meta.antigravity.systemPrompt.append`). Instead, on a fresh or recovered ACP session
+    (`processedMessages == 0`), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's top-level `system`
+    prompt / Project instructions (`SYSTEM_PREFIX = "System instructions:\n"`) and prior conversation history
+    (`HISTORY_PREFIX = "Conversation so far:\n\n"`) to the opening `session/prompt` user message. All built-in `agy`
+    shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
+    Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
+- **The translator names itself** in `clientInfo` as `splice` (or `seatd` in the `seatd` bridge), never as `zed`.
+
+Prompts reach a Code-tab Gemini session through the user typing, Desktop's own paths (`send_message`, dispatch,
+Code-tab scheduled tasks), and Splice's local peer messaging (`splice peer` / `PeerNoteSocket` via `splice desktop acp`'s
+in-process UDS inbox and ACP `session/prompt`, framed as `<cross-session-message>`). Inbound peer delivery was approved
+on Nov 23, 2026 (reversing the Nov 21 note that kept inbound Splice peer delivery out) so `agy` sessions can both send
+and receive `splice peer` messages natively while preserving all three rules above (`agy` unmodified, never in a Claude
+Code loop, never reading or writing `~/.gemini`, honest `clientInfo`). Peer messages never traverse HTTP
+`/door/v1/messages` or `DoorAgyRequest.kt`. Every inbound peer connection is checked against `SO_PEERCRED` same-user
+ownership and constant-time `peerToken` validation when an `auth` line is sent (see section 3 and `docs/peers.md`,
+"Trust boundary"), and every inbound peer message stays wrapped in a defused `<cross-session-message>` envelope so it is
+explicitly distinguished from direct human prompts and carries peer-message rather than human-operator authority. A
+Gemini session may also orchestrate other models.
 
 ## Wiring
 
@@ -57,22 +81,24 @@ Antigravity is added as one more source:
   restart. Once the models arrive, Desktop's list is published again.
 - **It's a provider only Desktop runs.** `AntigravityJoin` hands it to the door as `DesktopLineup.desktopOnly`, apart
   from the door's providers. Its models are in Desktop's lists (`inferenceModels`, discovery, `splice desktop --json`)
-  and in nothing else: not the terminal's picker, another machine's, the team door's or a starting model, and the door
-  routes no turn to it. Until the launcher runs agy (step 2), a Gemini session's turns reach the door and are refused
-  as any model it doesn't serve.
+  and in nothing else: not the terminal's picker, another machine's, the team door's or a starting model. `DoorRouting`
+  itself routes no turn to it; `DesktopDoor.desktopOnlyRoute` routes only non-CLI `DesktopCaller` (Desktop Chat) HTTP
+  turns to `AntigravityDoorEngine` and refuses Claude Code CLI loops (`DoorAgyGuard`) and non-Desktop callers.
 
-The code is in `integrations/providers/antigravity`: `AcpConnection` (the ACP client), `AgyModels`, `AgyRoster` and
-`AntigravityCatalog`. App side: `app/.../provider/AntigravityProvider.kt` (`AntigravityJoin`, `AntigravityProvider`).
+The code is in `integrations/providers/antigravity`: `AcpConnection` (the ACP client), `AgyModels`, `AgyRoster`,
+`AntigravityCatalog`, and `door/` (`AntigravityDoorEngine`, `DoorAgyRequest`, `DoorAgySession`, `DoorToolBridge`). App
+side: `app/.../provider/AntigravityProvider.kt` (`AntigravityJoin`, `AntigravityProvider`) and
+`app/.../desktop/AntigravityDoorAdapter.kt`.
 
 ### 2. The launcher picks the program
 
 `splice desktop launch` (`DesktopLaunch`, `app/.../desktop/pipe/`): when Desktop's command line has
 `--model=claude-antigravity--*` (or `--model claude-antigravity--*`), the session runs on `splice desktop acp
---stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so its turns never reach the door, which would
-refuse them as a model it doesn't serve. On Linux, a launch that carries the no-new-privileges bit (Desktop after an
-in-app restart) first runs itself again as a transient user service, `systemd-run --user --pipe --wait --quiet
---collect --same-dir`, passing the environment by name only (`-E NAME`) and relaying TERM, INT and HUP (and QUIT where
-the Java runtime gives it up) to it (`PrivilegeEscape`, `EscapedLaunch`).
+--stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so Code-tab turns never reach the HTTP door
+(where `DoorAgyGuard` refuses Claude Code CLI turns on Antigravity models). On Linux, a launch that carries the
+no-new-privileges bit (Desktop after an in-app restart) first runs itself again as a transient user service,
+`systemd-run --user --pipe --wait --quiet --collect --same-dir`, passing the environment by name only (`-E NAME`) and
+relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (`PrivilegeEscape`, `EscapedLaunch`).
 
 ### 3. The translator is a `claude`
 
@@ -127,14 +153,37 @@ reads.
 The ACP client is `AcpConnection` in `integrations/providers/antigravity` (step 1). The translator's mapping goes in
 that module beside it, and its `splice desktop acp` subcommand in `app/.../desktop/acp/`.
 
-### 5. A live session switches to Gemini and back (Marcos, Nov 21, 2026)
+### 4. Desktop Chat through the HTTP door (`AntigravityDoorEngine`)
 
-Desktop changes a running session's model with `set_model` on the stdin of the process it already runs. It starts no
-new process, so the program itself has to change underneath the session. `splice desktop launch` is the one place that
-can do that: for every stream-json session it relays Desktop's stdin (`DesktopPipe`, `PipeSession`), and it gives the
-session's stdout straight to the program, so it can give that same stdout to a new program without ever reading it.
-splice can't do it from the door: a turn that reaches the door comes from Claude Code, and Claude Code driving agy is
-what Google forbids.
+Claude Desktop Chat (unlike the Code tab and Cowork, which launch Claude Code through `processWrapper`) talks directly
+to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desktop's key (`DesktopCaller`).
+
+- **Gating (`DesktopDoor.desktopOnlyRoute` + `DoorAgyGuard.isClaudeCodeRequest`):** runs on both `/door/v1/messages` and
+  `/door/v1/messages/count_tokens` (and on the LAN share listener's `answerAs`). Any caller that is not `DesktopCaller`
+  (`TerminalCaller`, `NetworkCaller`) or any request matching Claude Code CLI (`User-Agent` starting with `claude-cli/`,
+  `x-app: cli`, or `tools` containing `Bash` + `Read` + (`Edit` | `Write`)) is refused with HTTP 400 and `seatd` setup
+  instructions. Team Server Mode (`TeamDoor`) never reads `desktopOnly` and cannot route Antigravity models.
+- **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps a
+  bounded pool (default 8 sessions, 10-minute idle TTL) of unmodified `agy acp` processes, each in an empty scratch
+  directory (`AgyFolders().make()`). `AgyOpener` receives `append = null` (nothing appended to `agy`'s system prompt via
+  `_meta.antigravity.systemPrompt.append`). On the opening prompt of a fresh or evicted ACP session
+  (`processedMessages == 0`), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's `system` prompt /
+  Project instructions (`System instructions:\n...`) and any earlier conversation turns (`Conversation so far:\n\n...`)
+  to the user prompt text.
+- **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem
+  tool, colliding native tool name, foreign MCP server, and request lacking a one-time `allow_once` option. Only
+  registered Desktop Chat tools (`mcp_chat_<tool>`) exposed over the session's virtual loopback MCP server are approved
+  one call at a time and paused/resumed across Anthropic `tool_use` / `tool_result` HTTP turns.
+
+### 5. A live session switches to Gemini and back (Nov 21, 2026)
+
+Desktop changes a running Code-tab session's model with `set_model` on the stdin of the process it already runs. It
+starts no new process, so the program itself has to change underneath the session. `splice desktop launch` is the one
+place that can do that: for every stream-json session it relays Desktop's stdin (`DesktopPipe`, `PipeSession`), and it
+gives the session's stdout straight to the program, so it can give that same stdout to a new program without ever
+reading it. splice can't do a Code-tab live switch from the HTTP door: a Code-tab turn that reaches the door comes from
+Claude Code CLI, which `DoorAgyGuard` refuses on Antigravity models because Claude Code driving `agy` is what Google
+forbids.
 
 - **The launch pipe (splice):** it keeps the session's first line (`initialize`). When it relays a
   `set_model` to a `claude-antigravity--` model, it ends `claude`, starts the translator with the same session id,
@@ -151,11 +200,13 @@ what Google forbids.
 
 ## Not built (agreed Nov 21, 2026)
 
-Each of these came up and was dropped. They stay out unless Marcos asks for them again.
+Each of these came up and was dropped. They stay out unless explicitly requested again.
 
 - **No new provider type, dialect or `splice add` profile.** Antigravity is a `ServedProvider` held apart from the
   door's, in `DesktopLineup.desktopOnly`, because `DoorCatalog` builds Desktop's list from served providers.
-- **No change to `DoorRouting`.** It already refuses a model it doesn't serve.
+- **No change to `DoorRouting`.** `DoorRouting` itself still serves only regular `lineup.providers` and refuses
+  Antigravity models; `DesktopDoor.desktopOnlyRoute` handles `desktopOnly` exclusively for non-CLI `DesktopCaller`
+  (Desktop Chat) HTTP requests.
 - **No profile for the translator in any session tool.** It keeps Claude Code's session files.
 - **No sender check of any kind** on Desktop's stream-json stdin (the peer UDS inbox enforces `SO_PEERCRED` same-user
   and constant-time `peerToken` verification when an `auth` line is sent, and keeps inbound peer frames wrapped in
@@ -283,17 +334,19 @@ or writing `~/.gemini`.
 
 ## Steps
 
-0. Marcos installs `agy` and signs in. A probe records agy's handshake: models, thought levels, modes, session id.
-   agy 1.5.14 was installed on Nov 21 into `~/.local/bin/agy` from Google's release manifest, checksum checked. Its
-   shell-setup step (`agy install`) was skipped, since `~/.local/bin` is already on PATH. Marcos signed in the same
-   day, and the probe ran (see "What agy offers"). **Done.**
+0. Install `agy` and sign in. A probe records agy's handshake: models, thought levels, modes, session id.
+   agy 1.5.14 was verified on Nov 21 in `~/.local/bin/agy` from Google's release manifest, checksum checked, with its
+   shell-setup step (`agy install`) skipped where `~/.local/bin` is already on PATH, and the probe recorded (see
+   "What agy offers"). **Done.**
 1. The ACP client and the Antigravity catalog source. Gemini rows appear in Desktop's picker with their reasoning
    levels. **Built Nov 21** (commit 361a0fb2c, then the review fixes).
-2. The translator, its `claude` shim and the launcher line. A Gemini session works end to end.
+2. The Code-tab translator, its `claude` shim and the launcher line. A Gemini Code-tab session works end to end.
+   **Built.**
 3. The live switch (decision 5): the launch pipe's swap and the translator's mid-session start. **Built** in
    `splice desktop launch`, with no program outside splice.
 4. Desktop's in-app tools for Gemini, so a Gemini session can orchestrate: the translator passes Desktop's MCP servers
-   to agy in `session/new`.
+   to agy in `session/new`, and `AntigravityDoorEngine` bridges Desktop Chat's tools over a virtual loopback MCP server
+   for Desktop Chat HTTP turns. **Built.**
 
 ## The live test
 

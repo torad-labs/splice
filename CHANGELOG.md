@@ -30,12 +30,19 @@
   Desktop's third-party configuration library and applies it, so all of Desktop (Chat, Cowork and the Code tab) runs
   on splice's door, with the desktop key handed over by a small program Desktop runs. No key is written into
   Desktop's files. `off` and `splice uninstall --all` take out exactly what `on` put in.
-- **Desktop's `seatd-pipe` companion is opt-in.** It supports Desktop gateway mode, live switching and Gemini through
-  Antigravity. `splice setup`, `splice setup --update` and the terminal installer ask before a first install; the
-  piped installer skips it. `splice desktop on` offers it when missing and exits without enabling Desktop if you
-  decline or there is no terminal. `--yes` is not consent to the download. Splice verifies the companion from the
-  running Splice version's release and does not install the seatd daemon. Terminal Claude and other providers work
-  without it. See [Claude Desktop](docs/wiki/claude-desktop.md#claude-desktop-on-splice).
+- **Desktop's `seatd` runtime bundle is opt-in (#888, #886).** Splice installs the full verified `seatd` runtime
+  bundle (linking `seatd` and `seat` into `~/.local/bin` when free or Splice-managed, alongside the `seatd-pipe`
+  multi-call link), powering Desktop gateway mode, live model switching, Gemini through Antigravity, and `seatd`-backed
+  session launching, reading, stopping and resuming (#889). `splice setup`, `splice setup --update` and the terminal
+  installer ask before a first install; the piped installer skips it. `splice desktop on` offers it when missing and
+  exits without enabling Desktop if you decline or there is no terminal. `--yes` is not consent to the download.
+  Splice verifies the bundle against the pinned release archive and SHA-256 checksums. Terminal Claude and other
+  providers work without it. See [Claude Desktop](docs/wiki/claude-desktop.md#claude-desktop-on-splice).
+- **Safe managed wrapper policy installer for Claude Code (#886).** `splice desktop wrapper --install` (also offered
+  during `splice setup`, `splice setup --update`, and `splice desktop on`) installs or merges `processWrapper` and
+  `parentSettingsBehavior: "merge"` into Claude Code's managed settings without clobbering existing administrator keys:
+  it writes a timestamped backup first, falls back to `managed-settings.d/99-splice.json` when the main file is
+  org-owned/unreadable or drop-ins conflict, and provides self-healing recovery if setup drifts.
 - **Desktop starts out matching your Claude Code.** The configuration is generated: the default policy the build
   ships, with the effort your Claude Code sessions run at and the plugin marketplaces you added laid over it. A
   setting you change in Desktop stays as you set it: a daemon start only gives a configuration what it leaves unset.
@@ -55,25 +62,31 @@
   turn go on unless the manifest says closed. Hooks run in the order the manifests give, and what a session-start
   hook adds is kept byte for byte on every later request of the session. `GET /api/modes` lists them.
 
-- **The console is rebuilt: six pages on one design.** Sessions shows teams as columns of their sessions, and a
-  session opens into its conversation, read through the session reader below: Markdown, highlighted code, each tool
-  call one line that opens, earlier messages one press away, and the reply streaming in as it is written. The open
-  session fits a phone. Accounts sets each Claude account on a time axis at the moment it is usable
-  again, with the order splice moves through them; the other providers' logins stand beside it, and each opens the
-  same glass to use it now, rename it, sign it out or sign it in, with Add login for a provider that signs in with
-  one. Teams draws each team as its goal and members. Providers holds every provider, each command's own settings
-  and sign-in, and Compare models. Activity holds the window's requests and where they went, and a request opens
-  whole. Settings draws splice as what it is, each part opening its own controls, Modes among them. It has a night
-  and a day look. Its type and controls are one size on every screen, a wider window shows more of a page (more
-  team columns on Sessions, a longer time axis, two teams side by side on Teams, more providers in a row, and the
-  latest requests beside Activity's summary as Settings' parts stand beside what splice is doing) with reading text
-  kept to a readable width, and the browser's zoom scales it as it scales any page. A page nothing is
-  happening on draws nothing, so the console stays quick on that screen: its panels are solid, a lamp pulses when
-  it comes alive and then rests, and what a page shows is redrawn only when it changed.
+- **The console is rebuilt: eight pages on one design (#903, #904, #905, #909, #910).** Sessions shows teams and
+  collapsible project groups with per-project color accents, an aligned composer, streaming scroll-up protection, and
+  smart team suggestions; a session opens into its conversation, read through the session reader below: Markdown,
+  highlighted code, each tool call one line that opens, earlier messages one press away, and the reply streaming in as
+  it is written. The open session fits a phone. Accounts sets each Claude account on a time axis at the moment it is
+  usable again, with the order splice moves through them; the other providers' logins stand beside it, and each opens
+  the same glass to use it now, rename it, sign it out or sign it in, with Add login for a provider that signs in with
+  one. Teams draws each team as its goal and members. Providers holds every provider, each command's own settings and
+  sign-in, and Compare models. Gateway (`gateway.html`) lets you inspect and filter `/door/v1/models` per subscription
+  live (`latest` by default, `all`, or `custom`). Activity holds the window's requests and where they went, and a
+  request opens whole. Server (`server.html`) provides interactive Team Server Mode setup, lifecycle controls, and
+  management. Settings draws splice as what it is, each part opening its own controls — including a full Splice Mods
+  modal (with template vs. production split and an Enable All toggle) and Claude Code Desktop Policy controls. Its
+  Night Deck themes pair true black dark mode (`rgb(0 0 0)`) with warm cream light mode (`rgb(246 241 231)`) using
+  theme-derived pigments and calibrated contrast. Its type and controls are one size on every screen, a wider window
+  shows more of a page (more team columns on Sessions, a longer time axis, two teams side by side on Teams, more
+  providers in a row, and the latest requests beside Activity's summary as Settings' parts stand beside what splice is
+  doing) with reading text kept to a readable width, and the browser's zoom scales it as it scales any page. A page
+  nothing is happening on draws nothing, so the console stays quick on that screen: its panels are solid, a lamp pulses
+  when it comes alive and then rests, and what a page shows is redrawn only when it changed.
 
 ### Upgrading
-- **A missing Desktop companion is an interactive aftercare item, not an automatic install.** `splice doctor` warns
-  if Desktop is enabled and `seatd-pipe` is missing. Run `splice setup --update` or `splice desktop on` to opt in.
+- **A missing `seatd` runtime bundle or managed wrapper policy is an interactive aftercare item, not an automatic
+  install (#888, #886).** `splice doctor` warns if Desktop is enabled and `seatd` or the managed wrapper settings are
+  missing. Run `splice setup --update`, `splice desktop on`, or `splice desktop wrapper --install` to opt in.
 - **Head-only provider settings warn but do not block startup.** Splice names a head's window, tier models,
   standing prompt, older selector prefix or override when its provider does not say the same thing. The gateway
   serves the provider with the value the heads on it agree on, and without one when they disagree.
@@ -182,12 +195,15 @@
 - **Every answer splits its cache write into five-minute and one-hour parts** (`usage.cache_creation`), which Claude
   Desktop's gateway protocol reads.
 - **A turn's row names the Claude Code subagent and parent agent that sent it** on `/api/perf/turns`.
-- **The managed Code-tab wrapper uses `seatd-pipe` for live switches.** It still starts ordinary Claude Code when
-  the companion is missing. A Gemini submission that reaches the Code-tab gateway shows setup instructions rather
+- **The managed Code-tab wrapper uses `seatd` for live switches (#888, #886).** `<state>/desktop-launch` invokes
+  `seatd` (via its `seatd-pipe` multi-call link) to select or swap harnesses live, and still starts ordinary Claude
+  Code when `seatd` is missing. A Gemini submission that reaches the Code-tab gateway shows setup instructions rather
   than silently switching models. `splice desktop` reports which Desktop features are available and why.
-- **`splice desktop wrapper` asks for both managed settings, and says only what splice read.** Claude Code's managed
+- **`splice desktop wrapper` installs, merges, and audits both managed settings (#886).** Claude Code's managed
   settings need `"parentSettingsBehavior": "merge"` beside `processWrapper`: without it in the source that wins,
-  Claude Code drops the policy Claude Desktop hands each Code session, and Desktop warns in every one. `--print`,
+  Claude Code drops the policy Claude Desktop hands each Code session, and Desktop warns in every one. `--install`
+  backs up the existing file and merges only the two Splice keys, falling back to `managed-settings.d/99-splice.json`
+  when the main file is org-owned/unreadable or drop-ins conflict. `--print`,
   `--check`, the doctor's `managed settings` row and the upgrade item say the same things: both keys wanted; for each
   key, the last of the main file and its `managed-settings.d` drop-ins that mentions it and what that file holds (a
   string, or a value that is not text; a `null` is reported so, and Claude Code takes it as the key cleared), or that
@@ -201,6 +217,39 @@
   places splice could not read where it names any, and a restart is said only as following a change. `--check` exits 0 when the launcher, found where the daemon lays it, is laid and the merged
   files name it, and nothing more. The upgrade lists an item whenever the merged files do not give both keys, or the
   launcher is not laid; `setup --update` says it found nothing new only in what splice checked.
+- **Dedicated Gateway console page, algorithmic `latest`-by-default model policy, and Gemini `agy` model descriptions (#910).**
+  `gateway.html` and `/api/gateway` manage per-subscription model serving policies (`<state>/gateway-models.json`),
+  defaulting unconfigured providers to algorithmic `latest` per model family while preserving explicitly configured
+  `model_slots`, `pinned_model`, and declared static models (and keeping routing unfiltered so already-open sessions on
+  older models continue running). Providers can be switched live between `latest`, `all`, and `custom` with a live
+  `/door/v1/models` preview. `KnownModelMetadata` adds 3-tier descriptions for Gemini `agy` models across flagship,
+  balanced/fast, and orchestrator tiers.
+- **Request-lifecycle-only Splice Mods and built-in `modes/gather` ("Context Gatherer") mod (#911).** A door mod may
+  now declare `tools = []` with no tools or UI and run purely on request lifecycle hooks (`[hooks.session_start]` /
+  `[hooks.request]`). Splice ships `modes/gather` (off by default), which scans compact git and manifest project context
+  from the workspace on a session's first turn.
+- **Interactive Team Server Mode console page (#909) and Team Server Mode operations (#885, #899, #900, #901).**
+  - `server.html` adds interactive setup, lifecycle controls, command catalog inspection, and configuration management
+    directly in the web console (#909).
+  - Imported client keys accept arbitrary key prefixes and team/device labels, backed by outbound leak scanning
+    (`ImportedKeyScan`) so imported secrets are never forwarded upstream (#899).
+  - Long zero-cut drains (`[server] drain_seconds`) and non-loopback `LISTEN_FDNAMES` systemd socket activation hand
+    over the team listener across restarts without dropping active requests (#900).
+  - Dynamic `[server.upstreams.<provider>]` directory sources reload provider upstream addresses at runtime without
+    restarting the daemon (#901).
+- **Bundled 4-skill Splice suite (#902).** Ships four structured Claude Code skills (`splice`, `splice-peer`,
+  `splice-mods`, and `splice-desktop-policy`) with optimized frontmatter and automatic cleanup of retired skill files.
+- **Peer registration cap removed (#879) and peer lifecycle/parity upgrades (#891).** Removes the 16-peer per-user
+  registration ceiling, adds `splice peer prune` for cleaning stale peers, fixes peer socket delivery receipts, hardens
+  `--as` sender authentication, exposes session MCP peer tools, and brings native `agy` peer inbox parity alongside the
+  `splice-peer` skill.
+- **Console visual and Settings polish (#903, #904, #905).** Adapts Night Deck dark mode to true black and light mode
+  to warm cream (#903); adds per-project color accents, collapsible project groups, an aligned chat composer, streaming
+  scroll-up protection, and smart team suggestions on Sessions and Teams (#904); adds a full Splice Mods management
+  modal with template/production split and an Enable All toggle, and renames the desktop settings panel to "Claude Code
+  Desktop Policy" (#905).
+- **Environment E2E verification matrix (#896).** Adds automated Linux and macOS environment E2E coverage for fresh
+  installs, `splice setup`, 0.6.4 upgrades, `seatd` bundle installs, and Docker-backed managed-settings policy checks.
 - **A command-auth provider signs in from the terminal or the console**, and `splice doctor` reports on it.
 - **A provider's declared effort vocabulary names its models' reasoning levels.** An openai-chat provider whose
   endpoint lists nothing about reasoning (a team gateway, a llama.cpp server) had no effort control in Claude Desktop's
@@ -211,6 +260,10 @@
   model takes.
 
 ### Fixed
+- **`splice launch claude` routes through the CLI seat launcher (`shim-33`, #908).** Removed the hardcoded
+  `splice launch claude` → `HEAD=claude-splice` shell hijack in `splice-launch` so `splice launch claude` reaches
+  `LaunchCommand` / `ClaudeSeatLauncher` (`seatd` flags, peer registration, pre-launch availability checks,
+  `--fail-if-exhausted`, `--direct`, and `--help`), while `claude-splice` keeps its zero-JVM-hop path.
 - **An oversized compaction can finish.** Claude Code can drop the oldest rounds and try a shorter summary request
   whether Splice or the model refused the original. A first exchange still stops with the same message.
 - **`claude` on the door launches with what a head's launch sets, and your settings files can't undo it.** A launch on

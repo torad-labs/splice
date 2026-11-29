@@ -4,7 +4,7 @@
 
 Serve a team's models from one machine: give splice a `[server]` table and it serves the commands you list on an address of its own, to anyone holding a key it issued, and to nobody else. This page is the operator's guide: how a request is admitted, how to configure and restart the server without cutting turns, keys and sign-in, caps and budgets, the team door, the dashboard auth check, client distribution, audit and backups, and the telemetry, metrics and cost meters an operator reads.
 
-[Admission](#how-a-request-is-admitted) · [Configure](#configure-a-server) · [Restarts](#restarting-without-cutting-turns) · [Keys](#give-each-person-a-key) · [Sign-in](#sign-in-with-your-identity-provider) · [Laptops](#the-laptop-side) · [Team door](#the-team-door) · [Dashboards](#forward-auth-for-your-dashboards) · [Upstreams](#several-model-servers-behind-one-provider) · [OpenAI clients](#openai-compatible-clients) · [Commands](#the-splice-server-commands) · [Operations](#operations-audit-backups-and-the-console) · [Observability](#observability)
+[Admission](#how-a-request-is-admitted) · [Configure](#configure-a-server) · [From the console](#set-up-a-server-from-the-console) · [Restarts](#restarting-without-cutting-turns) · [Keys](#give-each-person-a-key) · [Sign-in](#sign-in-with-your-identity-provider) · [Laptops](#the-laptop-side) · [Team door](#the-team-door) · [Dashboards](#forward-auth-for-your-dashboards) · [Upstreams](#several-model-servers-behind-one-provider) · [OpenAI clients](#openai-compatible-clients) · [Commands](#the-splice-server-commands) · [Operations](#operations-audit-backups-and-the-console) · [Observability](#observability)
 
 Sharing (`splice share`) is for your own machines on one LAN; a server is for a team. A daemon runs one or the other, never both. See [Share a door on your LAN](peers-and-harnesses.md#share-a-door-on-your-lan).
 
@@ -69,6 +69,8 @@ Any other first path segment is a 404 naming the commands the server offers. The
 
 ## Configure a server
 
+You can write the `[server]` table by hand, as below, or fill in a form on the console's Server page, which writes the same table and can start the listener without restarting splice ([Set up a server from the console](#set-up-a-server-from-the-console)).
+
 ```toml
 [server]
 listen = "0.0.0.0:3443"
@@ -116,6 +118,125 @@ If your existing TLS key is in another format, convert it to an unencrypted PKCS
 ```
 
 Run `splice check-config` before you restart: it prints every finding at once and starts nothing. `splice listeners` prints the address the daemon will listen on for the server ([below](#checking-the-handover)).
+
+### Set up a server from the console
+
+Open the console's **Server** page (`server.html`; see [The console's Server page](#the-consoles-server-page)). On a daemon that is not serving, the page shows a setup flow instead of the dashboard. It needs no edit of `splice.toml` by hand and no restart of splice.
+
+The page has three parts, top to bottom:
+
+1. **A hero** that says where you are: **Serve a team from one Splice gateway** when `splice.toml` has no `[server]`, or **Team server is configured and stopped** when it has one. The sentence under the title is the daemon's own reason: `Team server mode is not configured yet. Choose a listen address and one or more servable commands to start.` before any `[server]` exists, and afterward what stopped it (`server mode is stopped` after a stop, `server mode did not start on <listen>: <why>` after a failed start, or `this daemon runs no server: splice.toml has no [server]` when the daemon booted without one and you only saved). When a `[server]` exists, a **Start Server** button sits beside it.
+2. **Two readiness cards.** **Share mode check** says whether `[share]` is enabled, because a server cannot run beside it (it names `splice share off` and shows the config file's path). **Servable commands** counts the commands in `splice.toml` that can be served to a team, and lists each one that cannot with its reason (each row carries a **Personal plan** badge, whatever the reason). With none servable it offers an **Open Providers** link: add an API-key or self-hosted provider there first.
+3. **The setup card**, titled **Configure & start Team Server** (or **Server configuration** once a `[server]` exists), with a live preview of the TOML it will write.
+
+| Field | Default | What it sets |
+| --- | --- | --- |
+| **Listen address** | `0.0.0.0:3443`, or the configured `listen` | `listen`. Two presets fill it in: `0.0.0.0:3443 · LAN / proxy` and `127.0.0.1:3443 · Loopback proxy`. A blank field is refused (see below) |
+| **Commands to serve** | The configured commands that are servable, else the first servable one | `commands`. One checkbox per servable command, labelled with its provider, dialect and auth kind. A command that cannot be served to a team (a personal plan login, a name two heads share, a name that is also another provider's key) has no checkbox |
+| **Admin emails (optional)** | The configured `admins` | `admins`: emails, comma-separated, who may call `/server/api/*` and scrape `/server/metrics` |
+| **Drain timeout (seconds)** | The configured `drain_seconds`, or 60 when it is 0 | `drain_seconds`, from 0 to the server's `drain_max_seconds` (900 unless you set it). How long a stop lets answers in flight finish ([Drain at stop](#drain-at-stop)) |
+| **Direct TLS** (collapsed unless set) | The configured pair | `tls_cert` (certificate chain, PEM) and `tls_key` (unencrypted PKCS#8 PEM). Leave both empty when a proxy in front speaks TLS. Relative paths are read from the config folder |
+
+The **Live [server] TOML preview** redraws on every keystroke, with a **Copy TOML** button. It shows the `[server]` keys the form edits: `listen`, `commands`, `admins` when you list any, `drain_seconds` when above 0, and the two TLS paths when filled in. It is a preview of those keys, not of the whole table: every other `[server]` key you already have stays as it is.
+
+Two buttons apply the form. **Configure & Start Server** saves and then starts the listener. **Save config only** saves and leaves the listener as it was. Both send the form to `POST /api/server/configure` ([below](#lifecycle-routes-on-the-control-plane)). The result is written under the card: `Configured and serving on <listen>`, `Configuration saved to splice.toml.`, the reason a start failed, or the list of findings (`server.commands: …`) that refused the save.
+
+What **configure** does to `splice.toml`:
+
+- It reads the file as it is on disk and changes only the keys the form owns: `listen`, `commands`, `admins`, `tls_cert`, `tls_key` and `drain_seconds`. Every other `[server]` key and sub-table (`[server.limits]`, `[server.signin]`, `[server.budgets]` and the rest), every other table, every comment, blank line and your ordering are kept byte for byte. The write is a key-by-key edit, not a regeneration.
+- `admins` is replaced by what you send, so an emptied field clears the list. `tls_cert` and `tls_key` are replaced the same way, so emptying both turns direct TLS off. A `drain_seconds` the form leaves out keeps its current value.
+- A key whose new value is its default (`drain_seconds = 0`, `admins = []`) is removed from the file rather than written.
+- The old file is first copied to `~/.splice/state/config-backups/` as `splice.toml.bak-<UTC second>-<hash>` (the newest 10 are kept, owner-only), the new text is checked by the same loader the daemon boots with, and the swap is atomic. A save that finds the file changed since it read it writes nothing and says so. A file that is a symlink stays a symlink, and the edit lands at its target.
+
+A configure that would leave `[server]` with any boot finding writes nothing: splice.toml is byte-identical afterward, and the reply is a 400 with every finding. The whole `[server]` table is checked, so a finding already in a hand-written `[server.signin]` refuses a configure too. The ones the form can cause:
+
+| You sent | The finding (`path: message`) |
+| --- | --- |
+| `[share]` enabled | `server: [server] cannot run beside an enabled [share]: share mode answers anyone on the LAN and server mode answers only keys; turn sharing off (`splice share off`) or remove [server]` |
+| No `listen`, or no host and port | `server.listen: must be an address and a port to listen on, as in "0.0.0.0:3443"` |
+| A port outside 1 to 65535 | `server.listen: its port is outside 1-65535` |
+| No commands | `server.commands: list at least one command to serve; the commands here are <every head command and provider key>` |
+| A command nothing runs | `server.commands: '<name>' is no command a head or provider here runs; the commands here are …` |
+| A command on a personal plan login | `server.commands: '<name>' signs with a personal plan login (<login>), and such a plan's terms are for one person, so it is not served to a team's keys; serve a command on an API-key or self-hosted provider` |
+| A command two heads share, or a head's command that is another provider's key | `server.commands: '<name>' names more than one head (…); name one`, or `… rename one so that the name means one provider` |
+| The command `server` | `server.commands: no served command may be named 'server': that path on the listener is the server's own API` |
+| Only one of the TLS pair | `server.tls_key` or `server.tls_cert`: `tls_cert and tls_key go together: set both to serve HTTPS, or neither behind a proxy that does` |
+| A PEM file that cannot be read | `this file cannot be read; fix the path (a relative one is under splice.toml's directory) or the file's permissions` |
+| A key that is not unencrypted PKCS#8 | `server.tls_key: must be an unencrypted PKCS#8 key …` (convert it as shown under [Configure a server](#configure-a-server)) |
+| An admin that is no email | `server.admins: each entry must be a person's email` |
+| `drain_seconds` above `drain_max_seconds`, or negative | `server.drain_seconds: must be 0 (no drain) or a number of seconds up to <drain_max_seconds>, which a stop waits out` |
+
+A body that is not a JSON object, or whose fields have the wrong type, is refused before any of this with a one-line 400 (`commands must be a JSON array of command names`, `admins must be a JSON array of emails`, `tls_cert must be a string path or null`, `drain_seconds must be a whole number of seconds`, `start must be true or false`). A `splice.toml` that no longer parses is a 500 saying so: `splice.toml on disk does not parse, so [server] cannot be edited: …`. Fix the file first (`splice check-config` lists what is wrong).
+
+Serving `claude-team` on loopback with one admin and a 90-second drain, a configure adds this to a file that had no `[server]`:
+
+```toml
+[server]
+listen = "127.0.0.1:3443"
+commands = ["claude-team"]
+admins = ["ops@team.example"]
+drain_seconds = 90
+```
+
+#### Starting and stopping without a restart
+
+Starting and stopping the listener happens inside the running daemon, on the control plane, with no restart of splice and no change to the heads. The daemon serves the new `[server]` as soon as the reply says `started`.
+
+- **Start** (the **Start Server** button, `POST /api/server/start`; **Configure & Start Server** does the same after its save) reads `splice.toml` again, checks `[server]` as boot does, and opens the listener on `listen` with the daemon's running heads. If a server is already running, it is stopped first, the same way a stop is (it drains), and started again from the file. That is what **Restart server** does, and it is how a hand edit to a `[server]` key, such as `[server.limits]` or `[server.budgets]`, takes effect without restarting splice.
+- **Stop** (**Stop server**, `POST /api/server/stop`) closes the listener the way the daemon's own stop does: new keyed requests get the drain's 503, `GET /health` says `draining`, and answers already begun get up to `drain_seconds` to finish ([Drain at stop](#drain-at-stop)). The reply comes after the listener is closed. The rest of the daemon keeps running. A stop is not saved: `[server]` stays in `splice.toml`, so the next time the daemon boots, it serves again. To keep it off, remove `[server]` (or set `[share]`, which a server cannot run beside).
+- A live start binds `listen` itself. It does not take over a systemd socket and it does not lay one. The zero-cut arrangement in [Restarting without cutting turns](#restarting-without-cutting-turns) comes from `splice restart` as before.
+- A live start reuses the heads the daemon is already running. After you add or change a head or provider, run `splice restart` before you serve it.
+- Only in the moments of the daemon's own boot, before its heads are up, a start answers `restart splice to start team server mode` with `restart_required` true.
+- If the listener cannot open (the address is in use, a PEM is unreadable), the reply says `server mode did not start on <listen>: <why>`, the daemon log carries `[server] not serving on <listen>: <why>`, and the rest of the daemon keeps serving ([What refuses to start](#what-refuses-to-start)). The form's save has already happened by then; fix the cause and press **Start Server**.
+
+#### Lifecycle routes on the control plane
+
+The console, and any script, use these routes on the loopback control plane (`http://127.0.0.1:<control_port>`, 3096 by default). They answer only requests whose `Host` is a loopback name (`127.0.0.1`, `localhost` or `[::1]`); any other name is a 403 `splice serves loopback names only (127.0.0.1, localhost, [::1])`. Each needs the management key as `Authorization: Bearer <key>` (the console sends its own console key, which opens the same routes). A missing or wrong key is a 401 `{"error":"unauthorized"}`. See [Local daemon: control and console](cli-reference.md#local-daemon-control-and-console) for the key and the rest of the control plane. Errors are `{"error": "<sentence>"}`.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/server/status` | none | Always 200, whether or not server mode is on. See below |
+| `POST /api/server/configure` | `{"listen", "commands", "admins"?, "tls_cert"?, "tls_key"?, "drain_seconds"?, "start"?}` | 200 `{"configured": true, "started", "running", "restart_required", "reason", "listen"}`; 400 with `error` and `findings: [{"path","message"}]` for every finding, or a one-line `error` for a malformed body; 500 when splice.toml does not parse; 503 on a build with no config writer |
+| `POST /api/server/start` | none (`{}`) | 200 `{"started", "running", "restart_required", "reason", "listen"}`; 400 when `splice.toml` has no `[server]` `listen` (`splice.toml has no [server] listen address configured`) or has findings (as above); 409 with `share_conflict: true` when `[share]` is enabled; 409 `{"started": false, …, "error": "<reason>"}` when the listener would not open; 500 when splice.toml does not parse |
+| `POST /api/server/stop` | none (`{}`) | 200 `{"stopped": true, "running": false, "reason"}`, where `reason` is `server mode is not running` when nothing was running; 409 `{"stopped": false, "running": true, "error"}` if it did not stop |
+| `POST /api/server/keys/import` | `{"person", "prefix", "hash", "expires_at"?, "revoked_at"?, "team"?, "device"?, "name"?}` | 201 with the key's row (never the hash) and `team` when given; 400 saying what to send; 409 `that key hash or prefix already exists`; 409 with the reason server mode is off when it is not running |
+
+`configure`'s `listen` and `commands` are required. `admins`, `tls_cert`, `tls_key` and `drain_seconds` are optional, and a field you leave out keeps its value in the file (`tls_cert` or `tls_key` set to `null` or `""` clears it). `start` defaults to `true`: send `"start": false` to save only. The reply to a save with `start: false` is `{"configured": true, "started": false, "running": <whether it was already running>, "restart_required": false, "reason": null, "listen": …}`, and a running listener keeps serving the configuration it started with until you start it again. A configure that saved but whose start failed is still a 200, with `started: false`, `running: false` and the failure in `reason`.
+
+`GET /api/server/status` reads `splice.toml` from disk on every call, so a hand edit shows at once, and takes `running` from the live listener:
+
+```json
+{"enabled": true, "running": false,
+ "reason": "server mode is stopped",
+ "listen": "0.0.0.0:3443", "tls": false, "tls_cert": null, "tls_key": null,
+ "commands": ["claude-team"], "admins": ["ops@team.example"],
+ "drain_seconds": 60, "drain_max_seconds": 900, "key_prefix": "spk_",
+ "backup_configured": false, "share_conflict": false,
+ "eligible_commands": [{"name": "claude-team", "provider": "teambox", "dialect": "openai-chat", "kind": "head", "auth_kind": "api-key"}],
+ "ineligible_commands": [{"name": "codex", "provider": "codex", "dialect": "openai-responses", "kind": "head", "auth_kind": "chatgpt-oauth",
+   "reason": "Uses a personal plan login (Codex (ChatGPT)), which is licensed for one person and cannot be served to a team. Add an API-key or self-hosted provider to serve a team."}],
+ "state": null, "dynamic_upstreams": [], "config_path": "~/.config/splice/splice.toml"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | `splice.toml` has a `[server]` table with anything in it |
+| `running` | The listener is open now |
+| `reason` | Why it is not running, in words to act on; null while running. `Team server mode is not configured yet. …` when `splice.toml` has no `[server]`; otherwise the daemon's own words (`server mode is stopped`, `server mode did not start on <listen>: <why>`, `this daemon runs no server: splice.toml has no [server]`). The share-conflict sentence when `[share]` is enabled and the server is not running, and `splice.toml does not parse: …` when the file is unreadable, take precedence |
+| `listen`, `tls`, `tls_cert`, `tls_key`, `commands`, `admins`, `drain_seconds`, `drain_max_seconds`, `key_prefix` | The table as `splice.toml` declares it. `listen` is null when blank, and `tls` is true when both PEM paths are set |
+| `backup_configured` | `[server.backup]` names a `to` |
+| `share_conflict` | `[share]` is enabled, so neither configure nor start can succeed |
+| `eligible_commands` | Every head command and every provider with no head that can be served to a team: `name`, `provider`, `dialect`, `kind` (`head` or `provider`) and `auth_kind` |
+| `ineligible_commands` | The same shape plus `reason`, for each that cannot: a personal plan login, a name two heads share, a head command that is also another provider's key, a head whose provider is not declared, or the reserved name `server` |
+| `state` | The live `[server.state]` reading (`state`, `until`, `message`, `last_error`, `last_checked`) while running with `[server.state]` set, else null |
+| `dynamic_upstreams` | The providers that have a `[server.upstreams.<provider>]` source |
+| `config_path` | The `splice.toml` the daemon edits |
+
+The other control-plane routes a server has (`/api/server/keys`, `/people`, `/teams`, `/upstreams`, `/budgets`, `/usage`, `/audit` and `/backup`) answer 409 with the reason from `status` while server mode is not running. They are listed in the [CLI reference](cli-reference.md#local-daemon-control-and-console).
+
+#### Importing a key from the page
+
+The **Keys** panel's **Import key** switch swaps the mint form for one that posts to `POST /api/server/keys/import`: **person** email, **prefix**, **SHA-256 hex** (64 characters), and optional **team** and **device**. Paste the hash, never the key; the page does not hash for you ([Key format and import](#key-format-and-import) shows how to compute it). On success it says `Imported key <prefix> for <person>` and returns to the mint form; a duplicate or a bad field shows the daemon's sentence. The page does not offer `expires_at`, `revoked_at` or `name`; send those through the route. An import is audited as `key.import`, with `control` as the actor.
 
 ### What refuses to start
 
@@ -392,7 +513,7 @@ printf %s "$THE_KEY" | sha256sum | cut -d' ' -f1
  "expires_at": "2027-03-01T00:00:00Z", "team": "platform", "device": "work-laptop"}
 ```
 
-`expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `expires_at` and `revoked_at` are UTC times (`2027-03-01T00:00:00Z`); a row imported with a `revoked_at` is stored revoked, so a repeat import cannot revive it. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. A success is a 201 whose body is the key's row (never the hash or the key), with `team` when one was given. A bad body is a 400 that says what to send. A duplicate hash or prefix, revoked rows included, is a 409. There is no CLI verb for import; each import is recorded in the audit log as `key.import`.
+`expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `expires_at` and `revoked_at` are UTC times (`2027-03-01T00:00:00Z`); a row imported with a `revoked_at` is stored revoked, so a repeat import cannot revive it. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. A success is a 201 whose body is the key's row (never the hash or the key), with `team` when one was given. A bad body is a 400 that says what to send. A duplicate hash or prefix, revoked rows included, is a 409. There is no `splice server` verb for import. The same import is on the loopback control plane as `POST /api/server/keys/import` ([Lifecycle routes](#lifecycle-routes-on-the-control-plane)), and the console's Server page has a form for it ([Importing a key from the page](#importing-a-key-from-the-page)). Each import is recorded in the audit log as `key.import`, with the admin's email as the actor over the listener and `control` over the control plane.
 
 ### Keys never leave the server
 
@@ -781,7 +902,7 @@ splice server team set <team> --commands a,b
 splice server budget set --person <email> | --team <name> [--daily-usd N] [--monthly-usd N] [--action block|warn]
 splice server budget list [--json]
 splice server usage rows [--since 7d | --from T --to T] [--person <email>] [--json]
-splice server usage report [--by person|team|current-team|day|model|device] [--since 7d | --from T --to T] [--format json|csv|md]
+splice server usage report [--by person|team|current-team|day|model|command|device] [--since 7d | --from T --to T] [--format json|csv|md]
 splice server usage export --now
 splice server audit [--tail N] [--json]
 splice server backup --now [--json]
@@ -863,7 +984,7 @@ Each key's last-used time is held in memory and written with the next change or 
 
 Every request a key makes to a served route leaves one row in `ledger.jsonl`, whether it was served, refused or left by its client. A row is `at`, `person`, `team` (the person's team when it ran), `device` (the key's prefix), `command`, `model`, `route` (`messages` or `chat_completions`), `upstream`, `status`, `outcome`, `prompt_tokens`, `cached_tokens`, `completion_tokens`, `ttft_ms`, `duration_ms`, `prefill_tps`, `decode_tps` and `cost_usd`. It never holds a word of a prompt or an answer. Tokens are the provider's own counts. `outcome` is `ok`, `upstream_error` (502, or 504 for a stream ended for silence), `client_gone` (499), `refused` (the 4xx it was answered with), `cut_off` or `splice_error` (500). A cost is priced at the model's rate card.
 
-`splice server usage rows` prints the rows of a window, oldest first, one line each (`AT PERSON DEVICE MODEL ROUTE STATUS OUTCOME TOKENS MS`, tokens as prompt/cached/completion). `usage report` groups them. A window is `--since` (a duration such as `1h` or `7d`) or `--from` and/or `--to` (ISO-8601 instants such as `2026-11-01T00:00:00Z`); `--from` is included and `--to` is not, an omitted `--from` starts at the first row, and an omitted `--to` is now. Give `--since` or the bounds, not both. A `--by day` group is a day on the server's own clock and time zone. `--by device` groups by key prefix.
+`splice server usage rows` prints the rows of a window, oldest first, one line each (`AT PERSON DEVICE MODEL ROUTE STATUS OUTCOME TOKENS MS`, tokens as prompt/cached/completion). `usage report` groups them. A window is `--since` (a duration such as `1h` or `7d`) or `--from` and/or `--to` (ISO-8601 instants such as `2026-11-01T00:00:00Z`); `--from` is included and `--to` is not, an omitted `--from` starts at the first row, and an omitted `--to` is now. Give `--since` or the bounds, not both. A `--by day` group is a day on the server's own clock and time zone. `--by command` groups by the served command (`(no command)` for a request refused before it named one), and `--by device` groups by key prefix.
 
 A report carries requests, errors (every request that was not served, except those whose client left), clients gone, tokens and cost for each group, and, when `[server.reference]` is set, what the same tokens would have cost at a hosted model's rates:
 
@@ -911,7 +1032,38 @@ To move a server to a new machine: set `[server.backup]`, run `splice server bac
 
 ### The console's Server page
 
-The console has a **Server** page (between Activity and Settings). On a machine running `[server]` it shows live keys and upstream health, 7-day spend, and the budgets over their limit, and lets you mint keys (with an optional label) and revoke them, offboard a person (revoke all their keys), set a person's team and in-flight cap, set a team's commands, set a daily budget for a person or a team (it blocks when reached), take a backup, and read usage for the last 7 days by person, team or model and the last 50 audit entries. Without server mode it says team server mode is not active and why. It uses only the loopback control-plane routes. See [Console and sessions](console-and-sessions.md).
+The console has a **Server** page between **Activity** and **Settings** in the navigation. It reads `GET /api/server/status` every five seconds (it pauses while you type in a field, while the tab is hidden and while the console is locked) and shows one of two things.
+
+**Not serving.** The setup flow described in [Set up a server from the console](#set-up-a-server-from-the-console). The header reads **Team server setup** with the status **Not configured**, or **Team server stopped** with the status **Stopped** when `splice.toml` already has a `[server]`. If splice itself does not answer, the header says **splice is not answering** with the status **Not answering**.
+
+**Serving.** The status reads **Serving**, the header counts `N live keys · healthy/total upstreams`, and the page is the operator dashboard below. Everything on it goes through the loopback control-plane routes with the console's own key; nothing on it opens the listener to a browser.
+
+The **control strip** at the top of the dashboard holds:
+
+| Item | What it is |
+| --- | --- |
+| The server address and **Copy URL** | `http://` or `https://` (https when both `tls_cert` and `tls_key` are set) and your `listen` address, with `0.0.0.0` shown as `localhost`. Replace the host with the name your people reach |
+| One pill per served command, then **Direct TLS** or **HTTP / proxy TLS**, then `Drain Ns` | The commands in `[server] commands`, whether splice itself serves TLS, and the configured drain (shown when above 0) |
+| **Team onboarding** | Opens or hides a card with three copyable snippets built from that address, the first served command and your `key_prefix`: the laptop's `splice login <address> --key-stdin` and `splice remote add <address>`, Claude Code directly (`ANTHROPIC_BASE_URL=<address>/<command> ANTHROPIC_API_KEY=… claude`), and an OpenAI-compatible SDK (`OPENAI_BASE_URL=<address>/<command>/v1`). [The laptop side](#the-laptop-side) explains each |
+| **Backup now** | `POST /api/server/backup` ([Durable state snapshots](#durable-state-snapshots)). The answer, `Backed up N files` or the daemon's reason (409 with no `[server.backup]`), shows at the top of the **Keys** panel |
+| **Restart server** | `POST /api/server/start`: stops the listener (draining) and starts it again from the current `splice.toml` ([Starting and stopping without a restart](#starting-and-stopping-without-a-restart)) |
+| **Stop server** | `POST /api/server/stop`. The page then shows the stopped setup flow, with the form filled from the file and a **Start Server** button. The result line reads `Server stopped.` or the daemon's reason |
+
+Below it, four counts and six panels:
+
+| Panel | What it shows | What you can do |
+| --- | --- | --- |
+| Counts | **Live keys** (keys not revoked), **Healthy upstreams** (`healthy/total` from `GET /api/server/upstreams`), **7d spend** and **Budgets over** | Read only |
+| **Keys** | Every key: lamp, person, prefix, then its name, device, source, last use and `active` or `revoked`. The source is `operator`, `signin`, `browser` or `import` | **Mint key** (person email, optional label, optional expiry such as `90d`): the key appears once in a banner with **Copy** and **Dismiss**; it is never shown again. **Import key** swaps the form for the import form ([above](#importing-a-key-from-the-page)). **Revoke** on a live key |
+| **People & Teams** | The people who hold keys, with how many are active | **Set person**: email plus any of team, upstream, in-flight, RPM and TPM; only filled fields are sent, so the others stay. **Set team**: a name and comma-separated commands. **Offboard** revokes every key of a person. Neither Revoke nor Offboard asks first |
+| **Budgets** | Each budget with today's and this month's spend against its limits, its action and a meter, marked **Within** or **Over** | **Set budget**: scope (person or team), the email or team, daily and monthly USD (one is enough) and **block** or **warn** ([Budgets and usage](#budgets-and-usage)) |
+| **Upstreams & Availability** | The external `[server.state]` reading (`up`, `starting` or `off`, with its end time and message or last error) when one is set, a `Dynamic: <providers>` badge for each `[server.upstreams.<provider>]` source, and each pooled upstream with its health lamp, `provider / name`, URL and requests in flight. With no pool the panel says `No pooled upstreams configured (serving single provider URLs directly).` | Read only |
+| **Usage · 7 d** | The last seven days, grouped by the switch at the top: **person**, **team**, **model** or **command**. Each row names its group (the report's `key`), its requests, prompt plus completion tokens with the cached part, and its cost | Switch the grouping |
+| **Admin audit log** | The last 50 entries, newest first: `action · target`, then actor and time | Read only |
+
+How the numbers are made: **7d spend** adds up the `cost_usd` of the groups in the usage panel at the models' rate cards. It does not include the fixed hourly costs of [external cost meters](#external-hourly-cost-meters), which the `fixed_usd` and `actual_usd` totals of `splice server usage report --format json` do. A group with no priced turns shows `—`. **Budgets over** counts budgets whose state is `over`.
+
+Without server mode the page does not call the key, budget, upstream, usage or audit routes: they would answer 409. A stopped server keeps all its state on disk, and the dashboard returns, unchanged, once you start it again. See [Console and sessions](console-and-sessions.md#server).
 
 ### Budgets and usage
 
@@ -931,7 +1083,7 @@ person_daily_usd = 50
 action = "warn"
 ```
 
-A blocked budget refuses before the upstream with a 400 and a message naming the budget (`the daily budget of ann@team.example is spent: 50.00 of 50.00 USD at the models' rate cards; ask the server's operator to raise it, or wait for the next day`). `budget list` prints `SCOPE`, `NAME`, `DAILY`, `MONTHLY`, `ACTION`, `TODAY`, `MONTH` and `STATE` (`ok` or `over`). Report groups are `person` (default), `team` (the team each row ran under), `current-team` (each person's team today), `day`, `model` and `device`. Every verb is in the [CLI reference](cli-reference.md#team-server-administration).
+A blocked budget refuses before the upstream with a 400 and a message naming the budget (`the daily budget of ann@team.example is spent: 50.00 of 50.00 USD at the models' rate cards; ask the server's operator to raise it, or wait for the next day`). `budget list` prints `SCOPE`, `NAME`, `DAILY`, `MONTHLY`, `ACTION`, `TODAY`, `MONTH` and `STATE` (`ok` or `over`). Report groups are `person` (default), `team` (the team each row ran under), `current-team` (each person's team today), `day`, `model`, `command` and `device`. Every verb is in the [CLI reference](cli-reference.md#team-server-administration).
 
 ## Observability
 

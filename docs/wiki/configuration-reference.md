@@ -78,7 +78,9 @@ Most of `splice.toml` is read once when the daemon starts. A running daemon pick
 | `[daemon] mcp_share` | Edit `splice.toml` | New MCP connections. |
 | `[daemon] update_channel`, `auto_update` | Edit `splice.toml` | The updater's next check. |
 | `[daemon] refresh_prices` | Edit `splice.toml` | The next hourly price check. The staleness check does not treat it as a live key, so `/health` still reports the file as changed. |
-| A mode switched on or off | `PUT /api/modes/<name>` with `{on?, heads?}` (true or false sets a key, `null` clears it), or the console | Every session's next request; the switch is written to `[modes.<name>]` in `splice.toml`. |
+| A mode switched on or off | `PUT /api/modes/<name>` with `{on?, heads?}` (true or false sets a key, `null` clears it), or the console's **Splice Mods** | Every session's next request; the switch is written to `[modes.<name>]` in `splice.toml`. |
+| Which of a provider's models the gateway serves (`latest`, `all` or `custom`) | `PATCH /api/gateway/models` or the console's Gateway page. This is not a `splice.toml` key: it is kept in `<state>/gateway-models.json` (see [Which models the gateway serves](#which-models-the-gateway-serves)) | At once: the door's model list reads it on every request, and splice republishes Claude Desktop's list. |
+| `[server]` written from the console | `POST /api/server/configure`, or the console's Server page | The keys are written to `splice.toml` at once and, unless the request says `start: false`, team server mode starts in the running daemon (or the answer says a restart is needed). See [Server mode](#server-mode). |
 
 The file's digest rides `/health` (`topologyStale` says whether the running daemon still matches the file). An edit that touches only the live keys above leaves the daemon current; any other edit marks it stale until a restart. `PUT /api/topology` answers `restart_required: false` only when the write moved nothing but context windows, `[compaction]`, `mcp_share`, `update_channel` or `auto_update`. A changed window or rule that does not parse, or that validation refuses, does not replace the last good value. Provider-level `context_window`, `served_window` and the `contextWindowOverride` knob are not among the live keys.
 
@@ -291,6 +293,40 @@ maxInflight = "24"
 streamIdleMs = "120000"
 ```
 
+### Which models the gateway serves
+
+A provider can discover far more models than you want in a picker. The gateway has a serving mode for each provider that decides which of its models `GET /door/v1/models` and Claude Desktop's picker list. The mode is **not a `splice.toml` key**. It is runtime state, kept in `<state>/gateway-models.json` (0600; `~/.splice/state/gateway-models.json` on a new install; see [What splice keeps on your disk](disk-and-privacy.md#what-splice-keeps-on-your-disk)) and changed from the console's [Gateway page](console-and-sessions.md#gateway) or the route below. A change made there applies to the gateway's lists at once, with no daemon restart; Claude Desktop shows it after you quit and reopen it. The daemon reads the file only when it starts, so do not edit it by hand while the daemon runs.
+
+| Mode | The provider's picker lists |
+|---|---|
+| `latest` (the default for a provider with no entry) | The newest model of each model family. Splice groups the provider's model IDs by family, ignoring version numbers, date stamps and tags such as `preview`, `beta` and `experimental`, but keeping variants such as `-mini` or `-codex` apart. It prefers the higher version, then a stable model over a preview, then an undated alias over a dated snapshot. It also always keeps the models you configured: every tier in the provider's `model_slots`, its `pinned_model`, and, on a provider that does not sign in with an account login (an API key, a custom endpoint or a local runtime), every model you declared in `[[providers.<id>.models]]`. |
+| `all` | Every discovered model. |
+| `custom` | Only the model IDs you list. |
+
+The filter changes what pickers list, not what runs. A request that names a model the list hides still reaches it, so a session or script that is already using an older model keeps working. A tier suffix such as `[1m]` is ignored when matching IDs.
+
+`PATCH /api/gateway/models` (management key; the answer is never cached) takes one of three bodies:
+
+```json
+{"provider": "codex", "mode": "custom", "enabled_ids": ["gpt-6.2"]}
+```
+
+```json
+{"providers": {"claude": {"mode": "all"}, "codex": {"mode": "latest"}}}
+```
+
+```json
+{"preset": "all", "provider_keys": ["claude", "codex"]}
+```
+
+- `provider` with `mode` sets one provider; `providers` sets several at once. `enabled_ids` is required for `custom` and is stored trimmed, without tier suffixes, de-duplicated and sorted. A `mode` other than those three, or `custom` without an `enabled_ids` array of strings, answers 400.
+- `preset` takes `all` or `latest` and applies it to the providers named in `provider_keys`, or, without `provider_keys`, to every provider the gateway knows: the ones it serves, the Desktop-only ones and the ones currently left out (signed out, for example). `{"preset": "latest"}` with no `provider_keys` clears every entry, which is the default. `custom` is not a preset (400).
+- Setting a provider to `latest` removes its entry from the file, so `latest` is what any provider without an entry gets.
+
+The answer is the page's overview with `"applied": true` (200), or `{"error": "..."}` (400 for a body splice cannot use, 500 when the file could not be saved, 503 before the daemon's providers are up). `GET /api/gateway` returns that overview: the door's address, the totals of discovered and served models, the terminal and Desktop starting models, the reasoning defaults, and for each provider its `mode`, `total_count`, `served_count` and each model with `served` and `is_latest` flags.
+
+`PATCH /api/gateway/defaults` sets the starting models and four reasoning defaults from the same page. Its fields are `terminal_starting_model` and `desktop_starting_model` (a model ID, or `null` to reset), `effort` (a level, or `null` to clear), `reasoning_summary`, `show_reasoning`, `replay_reasoning` and `mirror_reasoning`. The reasoning fields are the `effort`, `summary`, `showReasoning`, `replayReasoning` and `mirrorReasoning` [knobs](#serving-knobs-in-defaults-and-override-tables), written the way `PATCH /api/config` writes them, so the answer lists any that `restart_required` and any `rejected` (400). `mirrorReasoning` stays false whatever it is sent. The two starting models are kept in splice's records for the terminal's `claude-lane.json` and Desktop's `desktop.json`, not in `splice.toml`.
+
 ## Legacy heads and Claude sharing
 
 `[heads.<key>]` ([HeadConfig.kt](../../core/src/main/kotlin/splice/core/topology/HeadConfig.kt), `HeadModels.kt`, `TopologySchema.kt`). Custom heads still work but are deprecated: the gateway serves providers on the door without them (see [Retire custom heads](door-and-launchers.md#retire-custom-heads)). The schema requires a port per head and assigns none; the example file uses 3099 for `claudex` and 3100 for `claude-grok`.
@@ -451,7 +487,20 @@ The daemon reads this table at startup. Restart it and reopen Desktop after chan
 | `server_routes` | bool | false | On a team server, let key holders reach the mode at `/server/mod/<name>/...`. Refused for a mode named like one of the listener's own paths or a served command. |
 | `server_admin_only` | bool | false | Keep those routes to the server's admins. |
 
-The mode's manifest has the last word on where it may run (`[heads] only` and `off`, `[callers] off`). Within those limits, `heads.<head>` wins, then `on`, then the manifest's own default: its `on`, or on for a caller its `on_for` names. Only modes in the loaded catalog (built in or from `[[mods.jar]]`) may be named. The shipped manifests set `ccdsession` on, `visual` on for Claude Desktop's own sessions only (`on_for = ["desktop"]`), and `tableapp`, `template` and `templateapp` off. See [Turning a mode on and off](modes-and-extensions.md#turning-a-mode-on-and-off) and [team mode routes](team-server-mode.md#mode-routes).
+The mode's manifest has the last word on where it may run (`[heads] only` and `off`, `[callers] off`). Within those limits, `heads.<head>` wins, then `on`, then the manifest's own default: its `on`, or on for a caller its `on_for` names. Only modes in the loaded catalog (built in or from `[[mods.jar]]`) may be named. The shipped manifests set `ccdsession` on, `visual` on for Claude Desktop's own sessions only (`on_for = ["desktop"]`), and `gather`, `tableapp`, `template` and `templateapp` off. See [Turning a mode on and off](modes-and-extensions.md#turning-a-mode-on-and-off) and [team mode routes](team-server-mode.md#mode-routes).
+
+The console calls modes **Splice Mods**: Settings, **Splice Mods** lists them by display name (`gather` is "Context Gatherer"), keeps the two copy-me examples, `template` and `templateapp`, in a separate **Starter Templates** group, and has an **Enable all Splice Mods** switch that turns every eligible mod on or off in one step (`PUT /api/modes/<name>` with `on`, clearing per-head overrides), skipping the starter templates and any mod that is blocked. `GET /api/modes` returns the same rows, with `display_name`, `is_template` and, for a mode loaded from `[[mods.jar]]`, `external: true`. A hook-only mode shows `"lifecycle_only": true` there.
+
+**`gather`** is the shipped request-lifecycle-only mode: a mode with no tools and no UI, whose manifest declares `kind = "door"`, `tools = []`, `on = false` and one `[hooks.session_start]` table (`timeout_s = 5`, `on_failure = "open"`) under `[hooks] order = 10`. Switch it on like any mode, with `[modes.gather] on = true` or `heads`:
+
+```toml
+[modes.gather]
+on = true
+```
+
+On a session's first turn it reads the session's working folder and adds a short orientation brief to the first user message. It adds no setting of its own: its limits are fixed in the code (a 6 KiB brief, a 1.5 s scan, and the 5 s hook limit above). What it reads, sends and keeps is listed in [Disk and privacy](disk-and-privacy.md#the-gather-mod); what it does for the model is in [Modes that ship](modes-and-extensions.md#modes-that-ship). `GET /api/modes/gather/last[?session=<id>]` (management key) returns the last gather's metadata: the session, project, `brief_bytes`, `files_scanned`, `matched_files`, `manifests_found`, `docs_found`, `elapsed_ms` and `outcome` (`added` or `pass`). With no record it answers `{"last": null}`; for a session id with no record, 404.
+
+A mode manifest (`mode.toml`; see [modes/README.md](../../modes/README.md)) changed with `gather`: `tools` is optional, and a mode that declares `[hooks]` or routes may omit it or leave it `[]`. A `door` mode with no tools may omit `server` too, which then defaults to the mode's name. The loader refuses a mode with no tools, no hooks and no routes, and an `mcp` mode with neither a tool nor a resource. A `door` mode with no tools is never offered to the model as tools, so it adds no MCP server entry to a launch or to Claude Desktop's configuration.
 
 ### Mods
 
@@ -500,6 +549,8 @@ TypeScript mods installed with `splice mod install` live under `<state>/mods/` a
 ## Server mode
 
 `[server]` turns this machine into a team's front door. It is off without `listen`, and there is no implicit server port. Omitting `signin`, `telemetry`, `forward_auth` or `state` leaves that feature off; omitting `probe` keeps the health check. Every rule below is a boot finding. Sources: [ServerConfig.kt](../../core/src/main/kotlin/splice/core/topology/ServerConfig.kt), `ServerLedgerConfig.kt`, `ServerIdentityConfig.kt`, `ServerKeyFormat.kt`, `ServerChecks.kt`, `ServerLedgerChecks.kt`, `identity/ServerIdentityChecks.kt`, `routing/ServerRoutingChecks.kt`, `availability/ServerAvailabilityChecks.kt`, `metering/ServerMeteringChecks.kt`. For setup and examples see [Team Server Mode](team-server-mode.md#configure-a-server).
+
+The console's Server page can write the core keys for you: `POST /api/server/configure` (management key) takes `listen`, `commands` and, optionally, `admins`, `tls_cert`, `tls_key` and `drain_seconds`, checks them against the same `[server]` boot rules, and writes them to `splice.toml` through the topology writer (comments kept, a backup made, other keys untouched). A rule it would break answers 400 with `findings`. Unless the body says `"start": false`, it then starts team server mode in the running daemon (a server already running drains and is bound again with the new keys), or answers `restart_required` when the daemon cannot start it live. The page also reads `GET /api/server/status` and starts and stops the server with `POST /api/server/start` and `POST /api/server/stop`. No new `[server]` key came with the page. See [The console's Server page](team-server-mode.md#the-consoles-server-page).
 
 | Key | TOML type | Default | Meaning |
 |---|---|---|---|

@@ -309,7 +309,7 @@ If the daemon is already running, finish pending work before a full `splice rest
 | `splice launch claude-desktop [args...]` | Claude Desktop through the gateway in an isolated profile, separate from your normal Desktop |
 | `claudex`, `claude-grok`, `claude-openrouter`, … | a provider head's own command (deprecated; kept for heads you already have) |
 
-Inside a session, `/model` lists every model the gateway serves. `splice status` shows the daemon, heads, ports and accounts.
+Inside a session, `/model` lists the models the gateway serves: by default the newest of each provider's model families plus the ones you configured, and an older model still runs when you name it ([Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom)). `splice status` shows the daemon, heads, ports and accounts.
 
 ### The billing word in Claude Code's header
 

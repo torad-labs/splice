@@ -9,12 +9,13 @@ The main change is that splice is now **one gateway with one model list**. Every
 ## What's new in 0.7.0
 
 - **One door for every client.** Claude Code, Claude Desktop, the LAN door and a team server read one model list, served at `/door/v1`; see [Door and launchers](door-and-launchers.md#claude-on-splices-door).
+- **The newest models by default, and a Gateway page to change that.** Each provider lists the newest model of each of its families plus the models you configured; a model left out still runs when you name it. The console's Gateway page switches a provider to `all` or to a list of your own; see [Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom).
 - **`seatd` ships with the release.** The `seatd` 0.1.0 runtime bundle is republished beside the jar, checked against a pinned hash, and installed only with your consent; see [The seatd runtime](getting-started.md#the-seatd-runtime).
 - **Managed Claude Code policy for Desktop.** `splice desktop wrapper --install` merges the `processWrapper` and `parentSettingsBehavior` keys Desktop's Code tab needs, with a backup; see [Claude Desktop](claude-desktop.md#managed-code-tab-launcher).
 - **Peers over sockets, and seatd-backed sessions.** `splice peer` gives any session or program a named mailbox, and `splice launch claude` starts a named `seatd` seat that `splice session list|read|screen|stop|resume` inspects and controls; see [Peers and harnesses](peers-and-harnesses.md#named-peers) and [Door and launchers](door-and-launchers.md).
 - **Live provider availability.** `splice accounts [--available] [--json]` shows which signed-in accounts and models can serve a turn now, and `splice launch claude` reads the same answer before it starts a session: it warns when the model you ask for is spent and, with `--fail-if-exhausted`, refuses; see [Live account availability](providers-and-accounts.md#live-account-availability) and [Seat and availability options](door-and-launchers.md#seat-and-availability-options).
-- **Mods and modes.** `splice mod` installs TypeScript mods that are told about sessions and turns, and modes add MCP Apps and door hooks that see a request or a response; see [Modes and extensions](modes-and-extensions.md#which-extension-do-i-want).
-- **Team Server Mode.** A restart hands over without cutting a turn, `[server.state]` lets your own automation mark an upstream up, starting or off, `[server.upstreams.<provider>]` re-reads a provider's server addresses without a restart, and keys from another gateway import under their own prefix; see [Team server mode](team-server-mode.md#restarting-without-cutting-turns).
+- **Mods and modes.** `splice mod` installs TypeScript mods that are told about sessions and turns, and modes add MCP Apps and door hooks that see a request or a response. A mode can now be hooks alone, with no tools, and `gather` is the first one that ships: it hands a session a short summary of its folder before the first turn; see [Modes and extensions](modes-and-extensions.md#which-extension-do-i-want).
+- **Team Server Mode.** The console's Server page sets a server up, starts and stops it and imports keys ([Set up a server from the console](team-server-mode.md#set-up-a-server-from-the-console)). A restart hands over without cutting a turn, `[server.state]` lets your own automation mark an upstream up, starting or off, `[server.upstreams.<provider>]` re-reads a provider's server addresses without a restart, and keys from another gateway import under their own prefix; see [Team server mode](team-server-mode.md#restarting-without-cutting-turns).
 - **Observability.** Per-head traces, wire capture, reasoning display and replay, OTLP export and `splice doctor --json` reports; see [Interpretability and observability](interpretability-and-observability.md).
 
 ## At a glance
@@ -198,6 +199,7 @@ flowchart TD
 | LAN share is the **door alone**; per-command share addresses stop working | Machines that added another machine's command | Re-run `splice remote add http://<box>:<port>` |
 | **Antigravity is on** when `agy` is installed and signed in | Desktop users with `agy` | `[daemon] antigravity = false`, or the console switch |
 | The **`ccdsession` mode is on**; other shipped modes are off | Door and head sessions | `[modes.ccdsession] on = false` to turn it off |
+| Each provider lists its **newest models** (`latest`), not every model it offers | Anyone who picked an older model from `/model` or Desktop's picker | Name the model (it still runs), or switch the provider to `all` on the console's Gateway page |
 | Console pages moved: `requests.html` and `usage.html` → `activity.html`, `models.html` → `providers.html`, `compare.html` → `providers.html?open=compare` | Bookmarks | Nothing; old addresses redirect with the query kept |
 | Another lab's model id no longer repeats the lab: `claude-xai--4.7`, not `claude-xai--xai-4.7` | Pinned model ids | Nothing; old spellings still run |
 | A turn-serving setting changed for one command in the console (concurrency, retry, reasoning) is written to the **provider's** table | Console users | Nothing; display and trace settings stay on the command |
@@ -300,7 +302,7 @@ Other parts of the Desktop setup:
   ```
 
   Use one flag or the other, not two. `--install` merges only `processWrapper` and `parentSettingsBehavior: "merge"`, so no other key of the file changes. It first copies an existing file to `<file>.splice-backup-<timestamp>`, then writes directly when you can write the file and through `sudo` when you cannot. When the main file is unreadable or owned by an organization, or a drop-in overrides splice's keys, it writes `managed-settings.d/99-splice.json` instead, and when it cannot do either it prints the exact commands to run by hand and exits 1. It reports `already hold both Splice keys` and exits 0 when nothing needs to change. `splice setup`, `splice setup --update`, `splice desktop on` and `splice launch claude-desktop` offer the same install on a terminal. Restart Claude Desktop afterwards. The paths are `/etc/claude-code/managed-settings.json` (Linux), `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS) and `C:\Program Files\ClaudeCode\managed-settings.json` (Windows). This is Claude Code's managed file, not Claude Desktop's.
-- **Policy overrides.** Settings → **Desktop policy** in the console sets 28 Desktop keys (surfaces, effort, permissions, MCP, browser, import) over splice's defaults. A change applies when Desktop is reopened. Hand edits to splice's Desktop configuration were lost at the next `on`; make them here. The file is `~/.splice/state/desktop-policy-overrides.json`.
+- **Policy overrides.** Settings → **Claude Code Desktop Policy** in the console sets 28 Desktop keys (surfaces, effort, permissions, MCP, browser, import) over splice's defaults. A change applies when Desktop is reopened. Hand edits to splice's Desktop configuration were lost at the next `on`; make them here. The file is `~/.splice/state/desktop-policy-overrides.json`.
 - **Profile sync.** Each time splice publishes its configuration, it fills Desktop's third-party profile with Splice's MCP servers (hosted ones through `<state>/desktop-mcp`), your missing MCP entries, preferences and extensions from your usual Desktop, and your `~/.claude/skills`. It only fills in; it never overwrites your own entries.
 - **Session import.** Desktop keeps offering to import your Claude Code CLI sessions; accepting is your choice.
 
@@ -401,7 +403,7 @@ splice can now write `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) itself:
 | `tableapp` | mcp | off | Turns a Markdown table into a sortable MCP App page |
 | `visual` | mcp | **on** in Claude Desktop only | Lets the model draw charts, diagrams, small tools and whole pages in clients that draw MCP Apps |
 
-A mode can hook the door at six moments: `session_start`, `before_tool_call`, `after_tool_call`, `on_stop`, `request` and `response`. An `mcp` mode is served by the daemon at `/mcp/<server>` and handed to launches as an extra MCP config. Turn modes on and off in Settings → **Modes** (per command, and for `visual` also for every session), through `splice setup --update` (it offers the modes that are off), or in `splice.toml` (the table is keyed by the mode's folder name):
+A mode can hook the door at six moments: `session_start`, `before_tool_call`, `after_tool_call`, `on_stop`, `request` and `response`. An `mcp` mode is served by the daemon at `/mcp/<server>` and handed to launches as an extra MCP config. Turn modes on and off in Settings → **Splice Mods** (per command, and for `visual` also for every session), through `splice setup --update` (it offers the modes that are off), or in `splice.toml` (the table is keyed by the mode's folder name):
 
 ```toml
 [modes.ccdsession]
@@ -413,7 +415,7 @@ on = true
 
 **Who is affected.** Door and head sessions get the `ccd_session` tools unless you turn the mode off. If Claude Desktop runs on the gateway, the first start of the new version gives it an MCP server named `visual`, with three tools (`read_me`, `show_widget`, `html_render`) that let the model draw charts, diagrams and pages in the conversation. Terminal sessions do not get it, since a terminal draws nothing.
 
-**What to do.** Nothing is required. To turn `visual` off in Claude Desktop, choose **Off** on its **Every session** switch in Settings → **Modes**, or add these two lines to `splice.toml` and run `splice restart` (the daemon reads a hand edit only when it starts):
+**What to do.** Nothing is required. To turn `visual` off in Claude Desktop, choose **Off** on its **Every session** switch in Settings → **Splice Mods**, or add these two lines to `splice.toml` and run `splice restart` (the daemon reads a hand edit only when it starts):
 
 ```toml
 [modes.visual]
@@ -449,7 +451,7 @@ None of these needs any action. See [Architecture and troubleshooting](architect
 - [ ] `splice version` prints `splice 0.7.0`.
 - [ ] `splice check-config` exits 0. Warnings are fine; `--fix` moves the ones that are safe to move when you're ready. A value that sibling heads on one provider disagree on is not moved: set the value you want in the provider's table yourself, or leave the warning.
 - [ ] `splice doctor` is green, and its tools rows read as you expect.
-- [ ] `claude`, then `/model`, lists every signed-in provider's models.
+- [ ] `claude`, then `/model`, lists every signed-in provider, each with its newest models (the `latest` default; the console's Gateway page lists more or fewer).
 - [ ] Each head you still use prints its replacement selector, and `splice claude check` reports what still starts past the gateway.
 - [ ] `splice setup --update` has offered what you want: `seatd`, launchers, Desktop, the managed policy, MCP, Codex hooks, modes, auto-update.
 - [ ] `seatd`, if you opted in: `splice doctor` shows `seatd` as `installed (0.1.0)`, and `splice session list` answers.

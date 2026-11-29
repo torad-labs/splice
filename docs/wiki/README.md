@@ -67,6 +67,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Retire the old head commands | [Door and launchers](door-and-launchers.md#retire-custom-heads) |
 | Put Claude Desktop on splice | [Claude Desktop](claude-desktop.md) |
 | See usage, set a daily budget, compare models | [Console and sessions](console-and-sessions.md) |
+| Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
 | Share my MCP servers across sessions and harnesses | [MCP hub and sync](mcp-hub-and-sync.md) |
 | Have two models review each other's work | [Peers and harnesses](peers-and-harnesses.md) |
 | Start, read or stop a session from a script | [Peers and harnesses](peers-and-harnesses.md#sessions-as-seats-splice-session-and-splice-launch) |
@@ -76,7 +77,9 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Restart a team server without cutting a turn | [Team server mode](team-server-mode.md#restarting-without-cutting-turns) |
 | Use one machine's door from another | [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
 | Serve a team from one machine | [Team server mode](team-server-mode.md) |
+| Set a team server up from the console | [Team server mode](team-server-mode.md#set-up-a-server-from-the-console) |
 | Add a mod, a door hook or a pre-turn capability | [Modes and extensions](modes-and-extensions.md) |
+| Give a session a summary of its folder before the first turn | [Modes and extensions](modes-and-extensions.md#gather) |
 | See a model's reasoning, or the exact request splice sent | [Interpretability and observability](interpretability-and-observability.md) |
 | Export metrics or telemetry | [Interpretability and observability](interpretability-and-observability.md#otlp-telemetry) |
 | Look up a `splice.toml` key or environment variable | [Configuration reference](configuration-reference.md) |
@@ -150,13 +153,13 @@ flowchart LR
 | [Getting started](getting-started.md) | Requirements, the installer and Java runtime, verification, guided setup, seatd, first launch, uninstall |
 | [Upgrading to v0.7.0](upgrading-to-0.7.0.md) | What 0.7.0 changes, the upgrade steps from 0.6.4, configuration warnings, rollback, compatibility contracts |
 | [Providers and accounts](providers-and-accounts.md) | Provider support, custom and local providers, sign-in, credential locations, account pools, live availability, how a turn is shaped |
-| [Door and launchers](door-and-launchers.md) | `claude` on splice's door, one model list, side-by-side launchers and profiles, retiring heads, remote doors, the launch shim |
+| [Door and launchers](door-and-launchers.md) | `claude` on splice's door, one model list and which models each provider lists, side-by-side launchers and profiles, retiring heads, remote doors, the launch shim |
 | [Claude Desktop](claude-desktop.md) | Desktop on splice, the model catalog and reasoning picker, Desktop policy, the managed Code-tab wrapper, harnesses, Antigravity |
-| [Console and sessions](console-and-sessions.md) | Every page of the web console, projects and model comparison, plan usage, daily budgets, prices, the splice manager |
+| [Console and sessions](console-and-sessions.md) | Every page of the web console (Sessions, Accounts, Teams, Providers, Gateway, Activity, Server, Settings), projects and model comparison, plan usage, daily budgets, prices, the splice manager |
 | [MCP hub and sync](mcp-hub-and-sync.md) | Shared MCP hosting, the hub, MCP servers in Settings, import, sync to other harnesses, pruning |
 | [Peers and harnesses](peers-and-harnesses.md) | Messaging channels, named peers, session launch and control, teams, Codex peers, the harness catalog, bundled skills, LAN sharing |
-| [Team server mode](team-server-mode.md) | Server configuration, keys per person, identity-provider sign-in, the team door, restarts that cut nothing, upstream pools, forward auth, audit, metrics, cost meters |
-| [Modes and extensions](modes-and-extensions.md) | Mods and modes, hook moments, MCP Apps, the mods that ship, capabilities, code mode for ChatGPT |
+| [Team server mode](team-server-mode.md) | Server configuration by hand or from the console, keys per person, identity-provider sign-in, the team door, restarts that cut nothing, upstream pools, forward auth, audit, metrics, cost meters |
+| [Modes and extensions](modes-and-extensions.md) | Mods and modes, hook moments, MCP Apps, the mods that ship (including `gather`), request-lifecycle-only modes, capabilities, code mode for ChatGPT |
 | [Interpretability and observability](interpretability-and-observability.md) | Reasoning display and replay, honest errors, wire capture, traces, performance records, metrics, telemetry, doctor, troubleshooting playbooks |
 | [Configuration reference](configuration-reference.md) | Every `splice.toml` table and key, precedence, live reloads, `check-config`, environment variables |
 | [CLI reference](cli-reference.md) | Every `splice` command with flags, exit codes and JSON output, the installed launchers, the installer, every HTTP route |
@@ -175,13 +178,14 @@ Terms the pages use, each with the page that explains it.
 | **Capability** | A `[capabilities.<name>]` worker that splice runs for a session before its first turn goes upstream, such as a policy check or a helper that gathers context. [Modes and extensions](modes-and-extensions.md#capabilities) |
 | **Code mode** | A way for ChatGPT models to run several tool calls from one script. [Modes and extensions](modes-and-extensions.md#code-mode-for-chatgpt) |
 | **Compaction** | Claude Code's summary of a long conversation. splice runs it on the session's own model and effort and can resume an interrupted one. [Providers and accounts](providers-and-accounts.md#prompt-cache-and-compaction) |
-| **Console** | The web interface on the control port: Sessions, Accounts, Teams, Providers, Activity, Server and Settings. [Console and sessions](console-and-sessions.md) |
+| **Console** | The web interface on the control port: Sessions, Accounts, Teams, Providers, Gateway, Activity, Server and Settings. [Console and sessions](console-and-sessions.md) |
 | **Control plane** | The loopback API on port 3096 (`/api/...`) that the `splice` command and the console use. It needs a key for everything except `/health`. [CLI reference](cli-reference.md#http-api) |
 | **Daemon (`spliced`)** | The one JVM process that is splice. It is started as `splice daemon`, usually by the launch shim or a service unit. [Architecture and troubleshooting](architecture-and-troubleshooting.md#how-it-works) |
-| **Desktop policy** | The settings splice publishes to Claude Desktop's third-party configuration, edited under Settings → Desktop policy. Desktop reads them only at launch. [Claude Desktop](claude-desktop.md#desktop-policy-in-the-console) |
+| **Desktop policy (Claude Code Desktop Policy)** | The settings splice publishes to Claude Desktop's third-party configuration, edited under Settings → Claude Code Desktop Policy in the console. Desktop reads them only at launch. [Claude Desktop](claude-desktop.md#desktop-policy-in-the-console) |
 | **Dialect** | A provider's wire format: OpenAI Responses, OpenAI chat completions or Anthropic Messages. [Architecture and troubleshooting](architecture-and-troubleshooting.md#backends-and-protocols) |
 | **Door** | The gateway at `/door` on the control port: one listener and one model list for every provider. [Door and launchers](door-and-launchers.md#how-the-door-works) |
 | **Effort** | The reasoning level a turn asks for. It is part of the prompt-cache key, so splice never varies it by turn type. [Providers and accounts](providers-and-accounts.md#reasoning-effort) |
+| **`gather`** | A built-in mode with hooks and no tools. Before a session's first turn it scans the working folder, with no model call, and adds a short summary to the first message. Off by default. [Modes and extensions](modes-and-extensions.md#gather) |
 | **Harness** | An agent client other than Claude Code, such as Codex or Antigravity, that splice can sync MCP servers to and exchange peer messages with. [Peers and harnesses](peers-and-harnesses.md#the-harness-catalog) |
 | **Head** | The older design: one command, one loopback port and one Claude Code folder per provider (`claudex`, `claude-grok`). Deprecated in favour of the door. [Door and launchers](door-and-launchers.md#retire-custom-heads) |
 | **Hold** | A mark that a login, or one model on it, cannot serve until a stated time. Holds are what move a session to another login. [Providers and accounts](providers-and-accounts.md#rate-limit-holds) |
@@ -193,13 +197,14 @@ Terms the pages use, each with the page that explains it.
 | **MCP App** | A page (a `ui://` resource) that an mcp mode serves and that a client such as Claude Desktop draws in the conversation. [Modes and extensions](modes-and-extensions.md#mcp-app-pages-ui) |
 | **MCP hub** | The processes that host one copy of each stdio MCP server for every session and keep connections alive across daemon restarts. [MCP hub and sync](mcp-hub-and-sync.md#the-hub-front-and-holders) |
 | **Mod** | A folder of TypeScript that `splice mod install` runs in its own Bun process to observe sessions and turns. [Modes and extensions](modes-and-extensions.md#typescript-mods) |
-| **Mode** | Kotlin code inside the daemon that gives sessions tools, pages, routes or hooks. Some ship in the jar; others load from a JAR named in `[[mods.jar]]`. [Modes and extensions](modes-and-extensions.md#what-is-what) |
+| **Mode** | Kotlin code inside the daemon that gives sessions tools, pages, routes or hooks. The console lists modes as **Splice Mods**. Some ship in the jar; others load from a JAR named in `[[mods.jar]]`. [Modes and extensions](modes-and-extensions.md#what-is-what) |
 | **Peer** | A session, a named program or a Codex thread that other sessions can list and message. [Peers and harnesses](peers-and-harnesses.md#peer-identity-and-addressing) |
 | **Performance record** | One JSON line per turn with its timings, tokens and outcome. [Interpretability and observability](interpretability-and-observability.md#performance-records) |
 | **Provider** | A `[providers.<name>]` table: a base URL, a dialect and a way to authenticate. [Providers and accounts](providers-and-accounts.md#provider-kinds-and-how-each-authenticates) |
 | **Remote** | Another machine's door that this machine launches against, added with `splice remote add`. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
 | **Seat, `seatd`** | `seatd` is the optional runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Claude Desktop's gateway mode use it. [Getting started](getting-started.md#the-seatd-runtime) |
 | **Selector** | A model id that names its provider, `claude-<provider>--<model id>`. A trailing window hint such as `[1m]` is for the client and is stripped before the request leaves. [Door and launchers](door-and-launchers.md#model-ids-suffixes-and-the-context-window) |
+| **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `custom`. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
 | **Standing prompt** | Text splice adds to the system prompt for a provider, for a project, or for one provider within a project. [Configuration reference](configuration-reference.md#standing-system-prompts) |
 | **Team server** | A keyed listener that serves the door to other people, with a key per person, budgets and an audit log. [Team server mode](team-server-mode.md) |
 | **Tier alias** | Claude Code's `opus`, `sonnet`, `haiku` and `fable` names, which a provider maps to its own models with `model_slots`. [Door and launchers](door-and-launchers.md#one-model-list-and-tier-aliases) |

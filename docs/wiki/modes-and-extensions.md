@@ -8,13 +8,13 @@ Extend what every session can do without touching the client: **modes** give the
 
 ## What is what
 
-Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Two names cross over: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, and a team server serves a mode's routes under `/server/mod/<name>/`. Both of those are modes.
+Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console does not show TypeScript mods.
 
 | What you are looking at | Where it lives | How you turn it on | What it can do |
 | --- | --- | --- | --- |
-| **Built-in modes that do real work**: `ccdsession`, `tableapp`, `visual` | `modes/<name>/`, built into `splice.jar` | Each manifest's default; [`[modes.<name>]`](#turning-a-mode-on-and-off) in `splice.toml`, the console or `splice setup` | Tools the model calls, `ui://` pages, `/api/` routes, door hooks |
-| **Request-lifecycle extensions with no UI**: door hooks, capabilities, and the built-in Context Getter | A mode manifest's `[hooks]`, or a `[capabilities.<name>]` table in `splice.toml` | A mode's switches; a capability's `heads` list | Add context to a session's first message, choose its model, rewrite or refuse requests, responses and tool calls, gather context before the first turn |
-| **Starter templates**: `template`, `templateapp` | `modes/template/`, `modes/templateapp/`, built in and off | Built to be copied into a new mode; `splice setup` never offers them | One tool each, to show the shape of a door mode and of an mcp mode with an MCP App |
+| **Built-in modes with tools**: `ccdsession`, `tableapp`, `visual` | `modes/<name>/`, built into `splice.jar` | Each manifest's default; [`[modes.<name>]`](#turning-a-mode-on-and-off) in `splice.toml`, the console or `splice setup` | Tools the model calls, `ui://` pages, `/api/` routes, door hooks |
+| **Request-lifecycle extensions with no tools and no UI**: [request-lifecycle-only modes](#a-request-lifecycle-only-mode) such as the built-in [`gather`](#gather) (off), any mode's [door hooks](#door-hooks), and [capabilities](#capabilities), among them the built-in [Context Getter](#the-context-getter) (off) | A mode manifest's `[hooks]`, or a `[capabilities.<name>]` table in `splice.toml` | A mode's switches (`[modes.gather] on = true` for `gather`); a capability's `heads` list | Add context to a session's first message, choose its model, rewrite or refuse requests, responses and tool calls, gather context before the first turn |
+| **Starter templates**: `template`, `templateapp` | `modes/template/`, `modes/templateapp/`, built in and off | Built to be copied into a new mode; `splice setup` never offers them, and the console lists them apart under **Starter Templates** | One tool each, to show the shape of a door mode and of an mcp mode with an MCP App |
 | **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log. In this version a mod cannot change, answer or slow a turn |
 | **External JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
 
@@ -24,9 +24,10 @@ Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: 
 | --- | --- |
 | Give the model new tools, answered inside splice, on any provider | A door mode (`kind = "door"`) |
 | Serve an MCP server (with optional MCP App pages) without running a process | An mcp mode (`kind = "mcp"`) |
-| Add context to a session's first message, choose its model, rewrite requests or responses, or refuse a turn | A mode's [hooks](#door-hooks) |
+| Add context to a session's first message, choose its model, rewrite requests or responses, or refuse a turn | A mode's [hooks](#door-hooks), in a [request-lifecycle-only mode](#a-request-lifecycle-only-mode) when it needs no tools |
 | Run a policy check, reviewer or context gatherer before a session's first turn, as a service you write | A [capability](#capabilities) |
-| Hand the model a summary of the project before it starts | The [Context Getter](#the-context-getter), a capability that ships with splice |
+| Give every session a quick orientation to its folder (layout, git branch and state, build manifests, doc headings, file paths that match the first message), with no model call and in at most 5 s | The [`gather`](#gather) mode, which ships off |
+| Hand the model a summary of the project that a model explored for it: the files that matter with line ranges, entry points, how it builds and tests | The [Context Getter](#the-context-getter), a capability that ships off |
 | Watch sessions and turns, count tokens, record what happened, without a JVM build | A [TypeScript mod](#typescript-mods) |
 | Let a ChatGPT model batch tool calls in a script | [Code mode](#code-mode-for-chatgpt) (on by default) |
 
@@ -39,7 +40,7 @@ A mode packages tools, guidance and the code that answers those tools. Built-in 
 | `door` (default) | splice, inside the turn | Nothing: the client never sees a door mode's call. Works on Anthropic, Chat Completions and Responses providers |
 | `mcp` | The daemon itself, as an MCP server at `/mcp/<server>` on the control port (no process) | The mode's tools as ordinary MCP tools, and its pages in clients that draw MCP Apps |
 
-The model sees each tool as `mcp__<server>__<tool>`. A mode's `prompt.md` is placed once per session, the same bytes on every request (for an mcp mode it is the server's `instructions`). A broken mode refuses boot with every finding listed at once, and `splice check-config` reads the same catalog. Two modes may not share a name, a server name or an offered tool name, whether they are built in or come from JARs.
+The model sees each tool as `mcp__<server>__<tool>`. A door mode's `prompt.md` is placed once per session, the same bytes on every request, alongside its tools; a door mode with no tools offers none, so its `prompt.md` is not placed (for an mcp mode it is the server's `instructions`). A broken mode refuses boot with every finding listed at once, and `splice check-config` reads the same catalog. Two modes may not share a name, a server name or an offered tool name, whether they are built in or come from JARs.
 
 ```text
 modes/<name>/
@@ -83,6 +84,34 @@ _meta = { ui = { csp = { connectDomains = [], resourceDomains = [] } } }
 The manifest's keys, the handler contract (`splice.modes.api.Mode`, `ModeAnswer.Text` / `ModeAnswer.Error`, `ModeStore`, `routes`, `serve`) and the steps for adding a mode (copy `modes/template` or `modes/templateapp`, then `./gradlew :modes-<name>:test`) are in [`modes/README.md`](../../modes/README.md). A mode's name is `[a-z][a-z0-9]*` and is also its folder's name; a server or tool name is `[a-z][a-z0-9_]*` with no `__`, and `mcp__<server>__<tool>` is at most 64 characters.
 
 A handler that throws is answered for it: the model reads `mode <name> failed: <exception class>` as an error result, with nothing from the exception's message.
+
+### A request-lifecycle-only mode
+
+A mode does not need tools. A door mode that declares [hooks](#door-hooks) and no tools acts only at the door's moments: it never adds a tool, a prompt or an MCP server to a session. The built-in [`gather`](#gather) is one.
+
+- **What the manifest may leave out.** `tools` may be omitted or written `tools = []`. `server` may be omitted on a `kind = "door"` mode with no tools, and then takes the mode's `name` (it still counts toward the rule that no two modes share a server name). A mode that lists any tool, and every mcp mode, still needs `server` (`mode <name>: server is missing`). `name`, `summary` and `handler` are always required.
+- **What is refused**, each a boot finding listed with the rest:
+  - `mode <name>: mode declares no tools, no hooks and no routes`: a mode with no tools and no hooks whose handler declares no management `routes`. A door mode with routes and nothing else loads, as an API-only mode.
+  - `mode <name>: an mcp mode needs at least one tool or resource; use kind = "door" for a hook-only mode`: a `kind = "mcp"` mode with no tools and no `[[resources]]`, even when it declares hooks.
+  - `mode <name>: a hook with no worker is answered in-process, and <handler> is not a ModeHooks`, as for any mode whose hook has no `worker`.
+- **The handler.** `Mode.answer` has a default that answers an error (`this mode declares no tool <tool>`), so a tool-less handler implements only `ModeHooks.hook`, plus `routes` if it serves any. When every moment names a `worker`, the handler can be an empty class implementing `Mode`; it must still exist, because `handler` is required.
+- **What it costs a session.** Nothing in the request but what its hooks add: no tool definitions and no `prompt.md` (the door offers only modes that have tools), no `--mcp-config` entry for a launch and no entry in Claude Desktop's configuration (only an mcp mode with a tool or a resource is served). Its hooks run wherever the mode is on, by the same [switches](#turning-a-mode-on-and-off) as any mode.
+- **How it shows.** `GET /api/modes` gives it `"lifecycle_only": true` with `"tools": []` and `"resources": []` (`lifecycle_only` is true exactly when a mode has hooks, no tools and no resources; an API-only mode is `false`). `splice status` prints its hook moments where tools would be: `mode  gather  off  door  hooks: session_start`. The console's Splice Mods card badges it **Request Lifecycle** and **Hooks-only**, followed by a badge per moment, and lists each hook as `Hook · <moment>` with its worker, time limit and failure policy (`in-process · 5s · open`).
+
+A manifest for one, answered by an HTTP worker so the handler needs no hook code (from [`modes/README.md`](../../modes/README.md#request-lifecycle-only-api-only-mods)):
+
+```text
+name = "policy"
+summary = "Checks requests against an external HTTP policy service."
+handler = "splice.modes.policy.PolicyMode"
+kind = "door"
+on = false
+
+[hooks.request]
+timeout_s = 5
+on_failure = "closed"
+worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "POLICY_HOOK_KEY" }
+```
 
 ### An mcp mode
 
@@ -180,18 +209,18 @@ See [team mode routes](team-server-mode.md#mode-routes) for the last two. An unk
 
 | Where | What you can do |
 | --- | --- |
-| `splice setup` | Lists every built-in mode but the two templates with its state (`on`, `off`, or `on for Claude Desktop`), then asks "Turn on <mode>? <summary>" for each one that is off; a yes writes `on = true`. A mode on for Claude Desktop alone is not asked about; setup says where to have it in every session |
+| `splice setup` | Lists every built-in mode but the two templates with its state (`on`, `off`, or `on for Claude Desktop`), then asks "Turn on <mode>? <summary>" for each one that is off (`gather` and `tableapp` on a fresh install); a yes writes `on = true`. A mode on for Claude Desktop alone is not asked about; setup says where to have it in every session |
 | `splice setup --update` | Offers the modes that are off and restarts a running daemon onto any you turn on |
-| Console → Settings → **Modes** | One group per mode: its summary, how it is answered ("Answered inside Splice" or "MCP server"), the tools it adds, the callers it leaves out, its hooks, and an On/Off switch per command. A mode on for Claude Desktop alone (`visual`) also has an **Every session** switch: Default (on in Claude Desktop only), On (every session) or Off (none, Desktop included; a command switched On below keeps it), with a line saying what Claude Desktop and `claude` in a terminal get now; its per-command switches are the terminal's |
-| `splice status` | One plain line per mode, read from the running daemon: `mode  <name>  <on>  <kind>  <tools>`, where `<on>` is `off`, `on <heads>`, `on for <callers>` (on for Desktop while off for every head) or both, then `not for <callers>` for the manifest's `[callers] off` and `not served: your MCP server '<server>' has the name` when one of yours keeps the name |
-| `GET /api/modes` | `{modes: [...]}`, each mode's `name`, `summary`, `kind`, `server`, `server_taken` (mcp modes only), `prompt`, `tools` (`name`, `offered_as`, `description`, `_meta`), `resources`, `hooks` (`moment`, `timeout_s`, `on_failure`, `order`, `worker`), `callers_off`, `on_for`, `on` `{value, from}`, `heads` `{<head>: {on, from}}` and `callers` `{door, head, desktop: {on, from}}`, each caller's every-head value; `from` is `manifest`, `splice.toml`, `head` or `never` |
+| Console → Settings → **Splice Mods** | A card showing how many modes are on, which opens a modal of every mode by display name, with a filter, an **Enable all Splice Mods** switch, the modes under **Splice Mods** and the two templates apart under **Starter Templates**. Each card has badges for its kind (**Door Tools**, **MCP Server**, **MCP App**, or **Request Lifecycle** with **Hooks-only**), **External** for a JAR mode and **Starter Template**, its tools and hooks, and its switches. **Enable all** turns every mode that is not a template and not blocked on (`on = true`, clearing per-head overrides) or off (`on = false`, which takes `visual` out of Claude Desktop and `ccd_session` out of every session). The walkthrough is on [Console and sessions](console-and-sessions.md#settings) |
+| `splice status` | One plain line per mode, read from the running daemon: `mode  <name>  <on>  <kind>  <tools>`, where `<on>` is `off`, `on <heads>`, `on for <callers>` (on for Desktop while off for every head) or both; a mode with no tools prints `hooks: <moments>` in place of its tools. Then `not for <callers>` for the manifest's `[callers] off` and `not served: your MCP server '<server>' has the name` when one of yours keeps the name |
+| `GET /api/modes` | `{modes: [...]}` sorted by name, each mode's `name`, `display_name` (the console's name for it: "Claude Desktop Sessions", "Interactive Tables", "Visual Stage", "Context Gatherer", "Door Mod Template", "MCP App Mod Template" for the built-in ones, else the name capitalized), `is_template`, `external` (only on a mode from a `[[mods.jar]]` archive, as `true`), `summary`, `kind`, `server`, `server_taken` (mcp modes only), `prompt`, `lifecycle_only`, `tools` (`name`, `offered_as`, `description`, `_meta`), `resources` (`uri`, `name`, `mimeType`, `_meta`), `hooks` (`moment`, `timeout_s`, `on_failure`, `order`, `worker`: `"in-process"` or `{kind, url}` / `{kind, server, tool}`), `callers_off`, `on_for`, `on` `{value, from}`, `callers` `{door, head, desktop: {on, from}}`, each caller's every-head value, and `heads` `{<head>: {on, from}}`; `from` is `manifest`, `splice.toml`, `head` or `never` |
 | `PUT /api/modes/{name}` | Body `{on?, heads?: {<head>: true \| false \| null}}`; `null` clears a key. The next request follows, no restart. Answers the mode's row. 404 unknown mode, 400 bad body (a head the manifest never offers the mode on included), 409 write refused, 503 when `splice.toml` can't be written |
 
 Both routes take the management key or the console key, and answer 503 `this daemon has not loaded its modes` before the daemon has loaded them.
 
 ## Door hooks
 
-A mode may act at the door's moments, as Claude Code's hooks do inside Claude Code, whatever harness sends the turn and whatever provider answers it. A hook is declared in the mode's own `mode.toml`, never in `splice.toml`, and is on wherever its mode is on: the same head and caller switches decide. None of the built-in modes declares a hook, so you get hooks from a mode you build or load as a JAR.
+A mode may act at the door's moments, as Claude Code's hooks do inside Claude Code, whatever harness sends the turn and whatever provider answers it. A hook is declared in the mode's own `mode.toml`, never in `splice.toml`, and is on wherever its mode is on: the same head and caller switches decide. Of the built-in modes only [`gather`](#gather) declares a hook (`session_start`); other hooks come from a mode you build or load as a JAR. A mode can be hooks and nothing else: see [a request-lifecycle-only mode](#a-request-lifecycle-only-mode).
 
 ```toml
 [hooks]
@@ -291,15 +320,16 @@ A refused turn ends with splice's own error in the client, before anything more 
 
 ## Modes that ship
 
-| Mode (folder) | Server | Kind | Default | Callers left out | Tools |
-| --- | --- | --- | --- | --- | --- |
-| `ccdsession` | `ccd_session` | door | **on** | `desktop` | `spawn_task`, `dismiss_task`, `mark_chapter` |
-| `tableapp` | `tableapp` | mcp | off | none | `render_table` (page `ui://tableapp/table`) |
-| `template` | `template` | door | off | `desktop` | `say_back` |
-| `templateapp` | `templateapp` | mcp | off | none | `show_note` (page `ui://templateapp/note`) |
-| `visual` | `visual` | mcp | **on** for `desktop` | none | `read_me`, `show_widget`, `html_render`, `feed` (page `ui://visual/reply.html`) |
+| Mode (folder) | Console name | Server | Kind | Default | Callers left out | Tools |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ccdsession` | Claude Desktop Sessions | `ccd_session` | door | **on** | `desktop` | `spawn_task`, `dismiss_task`, `mark_chapter` |
+| `gather` | Context Gatherer | `gather` (from its name; nothing is served) | door, request-lifecycle only | off | none | none: one `session_start` hook |
+| `tableapp` | Interactive Tables | `tableapp` | mcp | off | none | `render_table` (page `ui://tableapp/table`) |
+| `template` | Door Mod Template | `template` | door | off | `desktop` | `say_back` |
+| `templateapp` | MCP App Mod Template | `templateapp` | mcp | off | none | `show_note` (page `ui://templateapp/note`) |
+| `visual` | Visual Stage | `visual` | mcp | **on** for `desktop` | none | `read_me`, `show_widget`, `html_render`, `feed` (page `ui://visual/reply.html`) |
 
-None of them declares a hook or a team-server route.
+Only `gather` declares a hook. None of them declares a team-server route.
 
 ### Starter templates
 
@@ -328,6 +358,88 @@ To turn it off (the table key is the folder name, not the server name):
 [modes.ccdsession]
 on = false
 ```
+
+### `gather`
+
+The Context Gatherer: a [request-lifecycle-only](#a-request-lifecycle-only-mode) door mode, **off by default**, that hands each new thread a short orientation to its folder without calling a model. It has no tools, no pages and no `prompt.md`. Its manifest, whole:
+
+```text
+name = "gather"
+summary = "Gathers compact project context from the workspace on a session's first turn (request lifecycle only, no UI or tools)."
+handler = "splice.modes.gather.GatherMode"
+kind = "door"
+tools = []
+on = false
+
+[hooks]
+order = 10
+
+[hooks.session_start]
+timeout_s = 5
+on_failure = "open"
+```
+
+**Turning it on.** Write `on = true` in `splice.toml`, or `heads = { <head> = true }` for chosen heads only; switch it in the console (Settings → **Splice Mods** → **Context Gatherer**), answer yes when `splice setup` asks "Turn on gather?", or send `PUT /api/modes/gather` with `{"on": true}`. It leaves no caller out, so where it is on it runs for `claude` on the door, a head's own command and Claude Desktop's own sessions alike.
+
+```toml
+[modes.gather]
+on = true
+```
+
+**When it runs.** One hook, `session_start`, so it acts once per thread: on the main thread's first turn and on each subagent's first turn, never on a later turn and never on a session first seen mid-conversation (see [door hooks](#door-hooks) for exactly which request that is). It adds nothing and lets the turn go on when:
+
+- the session has no folder, or its folder is not an existing directory on this machine (a session relayed from another machine): nothing is recorded;
+- the scan finds nothing to say (no git information, no top-level entries, no manifests and no docs): it records `outcome: "pass"`;
+- it runs past its 5 s `timeout_s` or fails: `on_failure = "open"`, so the turn goes on and splice's log says `mode gather's session_start hook <why>; the turn goes on`.
+
+**What it reads.** Only inside the session's folder, resolved to its real path: any entry whose real path lies outside the folder, such as a symbolic link out of it, is skipped.
+
+| What | How much |
+| --- | --- |
+| Top-level layout | The names of up to 30 entries in the folder itself, directories first (with a trailing `/`), then by name |
+| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, at most 64 lines and 800 ms, for `clean` or `dirty (<n> changed, <m> untracked)` (`+` when 64 lines came back); a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
+| Build manifests, top level only | `package.json` (its `name` and up to 8 script names), `settings.gradle.kts` / `settings.gradle` (how many modules it includes), `build.gradle.kts`, `build.gradle`, `Cargo.toml` and `pyproject.toml` (the first `name = "…"`), `go.mod` (its `module`), `pom.xml`, `Makefile` (up to 8 target names); one it cannot summarize is listed as `present` |
+| Docs, top level only | Up to 8 `# ` and `## ` headings each from `AGENTS.md`, `CLAUDE.md`, `README.md` and `CONTRIBUTING.md` |
+| File paths | A walk of the folder to three directories below it, by name, that stops at 1,500 files or 1.5 s, keeping relative paths, never contents. Up to 12 paths whose names contain a word of the first user message are kept (words of 3 or more characters, common words such as `the`, `file` or `code` dropped, the first 24 distinct); a word in the file's own name counts three times one in a directory name |
+
+Each manifest or doc is read from its first 16 KiB, and one with a NUL byte in its first 512 bytes is taken as binary and skipped; every line it quotes is cut to 120 characters. The walk does not enter `.git`, `node_modules`, `.gradle`, `build`, `dist`, `target`, `out`, `.venv`, `venv`, `__pycache__`, `.idea`, `.vscode`, `.next`, `.nuxt`, `.cache`, `vendor`, `.terraform`, `.direnv`, `.aws`, `.ssh`, `.gnupg`, `.hg`, `.svn` or any directory whose name starts with `.env`, and does not list binary files (images, archives, fonts, media, `.jar`, `.class`, `.wasm`, libraries and executables, `.lock`).
+
+**What it never reads or lists.** Any file or directory whose name, ignoring case, is `.env` or starts with `.env`, is `.npmrc`, `.pypirc`, `.netrc`, `.htpasswd`, `shadow`, `passwd`, `id_rsa`, `id_ed25519`, `id_ecdsa` or `id_dsa`, ends in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.crt`, `.der`, `.kdbx`, `.sqlite`, `.db` or `.env`, or contains `secret`, `credential`, `token`, `private_key` or `privatekey`. Beyond the manifests, docs and git files above, it opens no file's contents.
+
+**What it adds.** One block of text at the end of the thread's first user message, at most 6 KiB (6,144 bytes of UTF-8); a longer one is cut at a line and ends `[... truncated to fit budget]`. Splice records it and places the same bytes on every later request of the thread, so the prompt cache keeps hitting; it is not gathered again when the folder changes, and a compaction that replaces the first message drops it for good. It reads like this:
+
+```text
+[Workspace context gathered by splice gather mode]
+Project: my-service
+Git: branch main (0123456789ab), dirty (2 changed, 1 untracked)
+
+Top-level layout:
+- cmd/
+- README.md
+- go.mod
+
+Project manifests:
+- go.mod: module=example.com/my-service
+
+Repository docs:
+- README.md: # my-service | ## Build | ## Test
+
+Prompt-matched files:
+- cmd/server/MainHandler.go
+```
+
+**What it records.** Each run that had a folder writes a summary to the mode's store, `~/.splice/state/modes/gather/<session>.json` and `~/.splice/state/modes/gather/_latest.json` (owner-only): `session`, `project` (the folder's name), `brief_bytes`, `files_scanned`, `matched_files`, `manifests_found` and `docs_found` (file names), `elapsed_ms` and `outcome` (`added` or `pass`). The brief's text and file contents are never recorded.
+
+| Route (management key or console key) | What it answers |
+| --- | --- |
+| `GET /api/modes/gather/last` | The last record of any session, or `{"last": null}` before any |
+| `GET /api/modes/gather/last?session=<id>` | That session's record, or 404 `{"error": "no gather record for session <id>"}` |
+
+The route is served whether the mode is on or off.
+
+**Privacy.** The scan runs inside the daemon and reaches no network. What it gathers goes to the provider answering the session, as part of your first message: the folder's name, top-level entry names, branch, commit prefix and dirty counts, package and module names, script and target names, doc headings and matched file paths. Leave it off, or off for a head (`heads = { <head> = false }`), where those should not leave the machine.
+
+**`gather` and the Context Getter.** They are two separate mechanisms with similar names. `gather` is this mode: a fixed scan in at most 5 s with no model call, file names and headings only. The [Context Getter](#the-context-getter) is a capability (`[capabilities.context-getter]`): it runs a Claude Code session in print mode on the head's fast model for up to 180 s, which reads files and reports the ones that matter with line ranges, entry points and how to build and test. Each has its own switch, and turning one on does not turn on the other.
 
 ### `tableapp`
 
@@ -521,7 +633,7 @@ Claude Code never sees that call: splice holds the turn, asks the worker with th
 
 ### The Context Getter
 
-One capability ships with splice, off until you switch it on for a head. It gathers what another agent needs to start on the session's first message (the files that matter, with paths and line ranges, the entry points, how the project builds and runs its tests, and what its instructions say) and places it in that message. It changes nothing and does not do the task:
+One capability ships with splice, off until you switch it on for a head. It is not the [`gather`](#gather) mode (shown in the console as "Context Gatherer"): that one is a mode with a fixed, model-free scan of names and headings, switched under `[modes.gather]`; this one is a capability that has a model explore the folder, switched by its `heads` list. The Context Getter gathers what another agent needs to start on the session's first message (the files that matter, with paths and line ranges, the entry points, how the project builds and runs its tests, and what its instructions say) and places it in that message. It changes nothing and does not do the task:
 
 ```toml
 [capabilities.context-getter]
@@ -631,7 +743,7 @@ Every file and its permissions are listed on [Disk and privacy](disk-and-privacy
 ## Related pages
 
 - [MCP hub and sync](mcp-hub-and-sync.md): the hub that serves mcp modes and MCP workers
-- [Console and sessions](console-and-sessions.md): Settings → Modes, and suggested tasks and chapters on Sessions
+- [Console and sessions](console-and-sessions.md#settings): Settings → Splice Mods, and suggested tasks and chapters on Sessions
 - [Providers and accounts](providers-and-accounts.md#code-mode-and-capabilities): which providers get code mode
 - [Configuration reference](configuration-reference.md#modes-and-capabilities): every `[modes]`, `[mods]`, `[capabilities]` and quirk key
 - [CLI reference](cli-reference.md#mod-commands): `splice mod` and `splice plugin`

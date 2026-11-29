@@ -70,7 +70,7 @@ The gateway accepts the Desktop key as a bearer or as `x-api-key`; the managemen
 
 ### Quit and reopen Desktop after every change
 
-Claude Desktop reads its applied configuration, its policy, its model list and `claude_desktop_config.json` only when it starts. After `on`, `off`, a policy change in the console, a sign-in, an added provider, a `[desktop]` window change, an mcp mode switch or a managed settings change, **quit the whole app** and open it again. Closing its window leaves the app running on the old configuration. `splice desktop`, `splice doctor` and the console's `restart_required` flag say when Desktop hasn't been reopened since splice last changed its configuration.
+Claude Desktop reads its applied configuration, its policy, its model list and `claude_desktop_config.json` only when it starts. After `on`, `off`, a policy change in the console, a sign-in, an added provider, a change of a provider's serving mode or starting models on the console's Gateway page, a `[desktop]` window change, an mcp mode switch or a managed settings change, **quit the whole app** and open it again. Closing its window leaves the app running on the old configuration. `splice desktop`, `splice doctor` and the console's `restart_required` flag say when Desktop hasn't been reopened since splice last wrote its configuration for `on`, `off` or a policy change. A model-list republish alone, such as a Gateway page change, doesn't raise that flag, so reopen Desktop yourself after one.
 
 ### Keep a separate Claude (Splice) app
 
@@ -91,7 +91,7 @@ This starts the installed app with a separate profile, leaving your regular Desk
 
 ## The model catalog and reasoning picker
 
-Splice builds one `model-catalog.json` (in `<state>`) at daemon startup from the providers it serves, including signed-in accounts, and updates the lineup as credentials or provider rosters change. For each model it takes the name, description, reasoning levels and context window from the provider's own model list. Where the provider leaves a fact out, splice fills it in this order: a declared [`[providers.<key>.quirks.chat_effort_vocabulary]`](configuration-reference.md#provider-wire-quirks) supplies reasoning levels for a Chat Completions endpoint that publishes none, then splice's built-in table of known models supplies names, descriptions and levels, matched on the provider's host and the exact model ID so one vendor's facts never reach another's. A model whose listing says it doesn't reason gets no levels. A picked model runs on its own provider with that provider's logins, cooldowns and failures. The Code tab's ordinary Claude Code sessions use the same `~/.claude` as the terminal: `splice desktop on` doesn't put new gateway settings in `settings.json` or in the terminal environment.
+Splice builds one `model-catalog.json` (in `<state>`) at daemon startup from the providers it serves, including signed-in accounts, and updates the lineup as credentials or provider rosters change. The file lists every model a provider offers; which of them Desktop's picker shows is decided afterwards by each provider's [serving mode](#which-models-desktop-lists). For each model it takes the name, description, reasoning levels and context window from the provider's own model list. Where the provider leaves a fact out, splice fills it in this order: a declared [`[providers.<key>.quirks.chat_effort_vocabulary]`](configuration-reference.md#provider-wire-quirks) supplies reasoning levels for a Chat Completions endpoint that publishes none, then splice's built-in table of known models supplies names, descriptions and levels, matched on the provider's host and the exact model ID so one vendor's facts never reach another's (Antigravity, which has no HTTP address, is matched on its provider key instead). A model that still has no description gets a generated one-line description. A model whose listing says it doesn't reason gets no levels. A picked model runs on its own provider with that provider's logins, cooldowns and failures. The Code tab's ordinary Claude Code sessions use the same `~/.claude` as the terminal: `splice desktop on` doesn't put new gateway settings in `settings.json` or in the terminal environment.
 
 `splice desktop on --model <id>` sets Desktop's own gateway default without changing the terminal's `claude`. It accepts a served selector or the ID shown by Desktop. Without a model argument, splice keeps the previous choice if served, otherwise it uses the first provider's pinned or first model. In the generated picker, native Claude models stay first, newest first (of one version, Fable, Opus, Sonnet, then Haiku); a selected non-Claude default leads the remaining rows. So the saved gateway default need not be the first row Desktop displays. Use the picker to choose a different model explicitly.
 
@@ -102,6 +102,22 @@ Splice builds one `model-catalog.json` (in `<state>`) at daemon startup from the
 | `behavesAs` and `maxEffort` | This Desktop version doesn't build its reasoning selector from discovery's `thinking`. For a non-Claude model with named levels, splice sets `behavesAs` to the newest served Claude Opus and `maxEffort` to the highest of the model's levels in Desktop's low, medium, high, xhigh and max sequence. Without a served Opus, that projection doesn't provide the control. |
 
 `maxEffort` caps Desktop's own low, medium, high, xhigh and max sequence; it cannot express gaps, `minimal` or `ultra`. A visible selector doesn't prove it shows the provider's exact levels: compare it with gateway discovery. Splice republishes the configuration at startup and when credentials or the served roster change; `POST /api/desktop/publish` (management key) writes the current list into every Desktop library on the door again without asking the providers. Then [quit and reopen the whole app](#quit-and-reopen-desktop-after-every-change) to see it.
+
+### Which models Desktop lists
+
+Each provider has a **serving mode** that decides which of the models it offers appear in pickers. The default is `latest`, so a provider that lists many generations shows only the current ones. You set the mode on the console's **Gateway** page ([Web console, sessions and usage](console-and-sessions.md) describes the page and its `/api/gateway` routes); splice keeps it in `<state>/gateway-models.json`, written owner-only. A provider with no entry in that file is on `latest`, and choosing **Latest only** again removes its entry.
+
+| Mode (Gateway page label) | What Desktop lists for that provider |
+| --- | --- |
+| `latest` (**Latest only**, the default) | One model per model family: the newest version the provider lists. A family is the model's name without its version numbers, date stamps and preview tags, so variants such as `-mini` or `-codex` are families of their own. On top of that it always keeps the models you named in `splice.toml`: those assigned to a Claude tier with `model_slots`, the provider's `pinned_model` when you set one, and, for a provider that doesn't use a login (an API key, custom or local provider), the models you declared there. |
+| `all` (**All**) | Every model the provider offers. |
+| `custom` (**Custom**) | Only the model IDs listed in the provider's `enabled_ids`. Switching a single model on or off on the Gateway page moves its provider to **Custom** with the models that were showing, adjusted by that one. |
+
+How `latest` groups models and picks the newest is in [one model list and tier aliases](door-and-launchers.md#one-model-list-and-tier-aliases).
+
+The mode applies to every list built from the provider's models: the `inferenceModels` in Desktop's configuration, Desktop's discovery rows, `GET /door/v1/models` and the picker rows that `splice claude --json` and `splice desktop --json` print. It also applies to providers only Desktop runs, so Antigravity's Gemini models follow it too. It only changes what is listed. `model-catalog.json` still holds every model, and splice's own routing isn't filtered by it, so a session already running on a model that a mode now hides keeps running.
+
+A change on the Gateway page takes effect without restarting splice. After it saves the policy, the daemon writes the current model list into every Desktop library on the door, your own and any side-by-side one, without asking the providers again, and then answers the page. Desktop reads that file only when it starts, so **quit the whole app and open it again** before the picker shows the change ([why](#quit-and-reopen-desktop-after-every-change)). Setting Desktop's starting model on the Gateway page works like `splice desktop on --model`: it needs a model the door serves, a model it doesn't serve is refused with a 400, and the list is republished straight away when Desktop is on splice.
 
 ### Code tab context windows
 
@@ -117,7 +133,7 @@ Your Code tab still reads Claude Code's MCP configuration, permission rules and 
 
 | Where to change it | How it applies |
 | --- | --- |
-| **Settings → Desktop policy** in splice's console | Change app surfaces, Code and model settings, MCP and plugins, browser and network policy, or import preferences; see [Desktop policy in the console](#desktop-policy-in-the-console). Overrides live in `~/.splice/state/desktop-policy-overrides.json` by default and are published to applied configurations on the door, including side-by-side profiles. Reopen Desktop to apply. |
+| **Settings → Claude Code Desktop Policy** in splice's console | Change app surfaces, Code and model settings, MCP and plugins, browser and network policy, or import preferences; see [Desktop policy in the console](#desktop-policy-in-the-console). Overrides live in `~/.splice/state/desktop-policy-overrides.json` by default and are published to applied configurations on the door, including side-by-side profiles. Reopen Desktop to apply. |
 | Desktop's own configuration | `on` writes splice's configuration whole. Later publishes fill unset policy and add missing marketplaces, including in a configuration you made that points at the door. Values you set there, including false, stay put unless you explicitly override them in splice's console. |
 | Gateway connection and model list | Splice owns the door address, credential helper, standing 3P policy and generated `inferenceModels`; they're not console-editable policy overrides. |
 
@@ -125,7 +141,7 @@ For agent-assisted Desktop policy inspection and configuration, Splice also bund
 
 ### Desktop policy in the console
 
-Open the console, go to **Settings** and press **Desktop policy** (its caption reads **Claude Desktop policy**, or **Reopen Claude Desktop to apply** while a change waits for Desktop). Its figure counts the keys you have set there. The page shows each key in five groups, with its name, a one-line description and a control. Every change saves the moment you make it, and the row says **Saved**, **Saved · reopen Desktop**, or why splice refused it. A row you have set shows **Set here** and a **Reset** button that puts the key back to the value below it; other rows show **Default**. A banner **Quit Claude Desktop and open it again** appears while Desktop hasn't read the last change, **Overrides not used** when the overrides file can't be read, and **Ignored in the overrides file** names keys there that splice doesn't use.
+The console calls this page **Claude Code Desktop Policy**. Open the console, go to **Settings** and press **Claude Code Desktop Policy**. Its figure counts the keys you have set there (`N set here`), and its caption reads **Claude Code Desktop Policy**, or **Reopen Claude Desktop to apply** while a change waits for Desktop, **Overrides file unreadable** when the overrides file can't be read, and **Opens once the door is up** or **Not read** when the daemon can't answer yet. The page shows each key in five groups, with its name, a one-line description and a control. Its keys, groups, labels and defaults are the ones in the table below. Every change saves the moment you make it, and the row says **Saved**, **Saved · reopen Desktop**, or why splice refused it. A row you have set shows **Set here** and a **Reset** button that puts the key back to the value below it; other rows show **Default**. A banner **Quit Claude Desktop and open it again** appears while Desktop hasn't read the last change, **Overrides not used** when the overrides file can't be read, and **Ignored in the overrides file** names keys there that splice doesn't use.
 
 The default is the shipped policy with your Claude Code preferences laid over it, as described above.
 
@@ -350,6 +366,30 @@ In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only wh
 3. In the **Code tab**, install `seatd` and the [managed wrapper](#managed-code-tab-launcher), then select a Gemini row. `seatd` starts `agy acp` **instead of** Claude Code and translates Desktop's session protocol for streaming replies, tool cards, permission prompts, Stop and local history. If a Gemini submission reaches the Code-tab gateway instead, the Code tab shows how to install `seatd` and tells you to open a new Code session. You can keep using other models.
 
 `splice setup`, `splice setup --update` and `splice desktop on` check Antigravity's readiness when `agy` is on your `PATH`. The check prints `Checking agy readiness for Claude Desktop (<path>):` and one `ok:` or `!` line each for `seatd`, the managed `processWrapper` and `"merge"` keys, the Gemini shim at `~/.local/lib/splice/gemini/claude` (laid again if missing or stale), and agy's sign-in. A signed-out agy gets the sign-in menu above; when its state can't be checked, the line says to run `agy acp --login` if Gemini models don't appear. `splice doctor` reports `agy` and **antigravity shim** rows.
+
+### What a Gemini row shows in the picker
+
+A Gemini row has the name agy gives the model (for example **Gemini 4 Neon**), a description, and a reasoning selector when agy lists reasoning levels for the model (low to xhigh, for instance; the selector follows [`behavesAs` and `maxEffort`](#the-model-catalog-and-reasoning-picker) like any other non-Claude model). Every Gemini row has the context window agy reports for the account. Its ID is `claude-antigravity--<model>`, and the Gemini rows follow the provider's [serving mode](#which-models-desktop-lists). By default that is one model per family: the Neon, Carbon, Argon and Hydrogen tiers, the orchestrators and Flash are families of their own and all show, but if agy lists two versions of one family, only the newer shows until you switch Antigravity to **All** on the Gateway page.
+
+The description comes from the first of these that has text:
+
+1. What agy sends. That is the `description` of the model's entry in agy's model options, or else the `description` of its entry (or of one of its reasoning-level variants, such as `gemini-4-neon-high`) in agy's list of available models.
+2. Splice's built-in text for the model, below. It is written by splice, not Google, and only fills in what agy leaves out.
+3. For a model with neither, a line built from what splice knows: `Antigravity model with 1M context window and adjustable reasoning effort.` The window part reads `1M context window` from 1,000,000 tokens up and `<N>K context window` from 1,000 up, and is left out below that; the effort part appears when the model has reasoning levels. With neither part the line is `Antigravity model.`
+
+| Model ID | Built-in description |
+| --- | --- |
+| `gemini-4-neon` | Flagship Gemini 4 model for complex coding, reasoning, and long-horizon agent work. |
+| `gemini-4-carbon` | Balanced Gemini 4 model for everyday software engineering, analysis, and agent tasks. |
+| `gemini-4-argon` | Fast, capable Gemini 4 model for interactive coding and reasoning workflows. |
+| `gemini-4-hydrogen` | High-throughput Gemini 4 model with adjustable reasoning effort for rapid iteration. |
+| `gemini-pro-orchestrator-neon` | Multi-step orchestrator backed by Gemini 4 Neon for autonomous planning. |
+| `gemini-pro-orchestrator` | Multi-step orchestrator backed by Gemini 4 Carbon for structured agent workflows. |
+| `gemini-pro-orchestrator-argon` | Multi-step orchestrator backed by Gemini 4 Argon for fast multi-step workflows. |
+| `gemini-3.8-flash` | Fast, low-latency Gemini 3.8 Flash model for quick edits and routine tasks. |
+| `gpt-oss-120b-medium` | Open-weight 120B model served through Antigravity for general coding and reasoning. |
+
+Which of these rows exist depends on what agy offers your account. Splice doesn't add a model agy doesn't list, and it leaves out agy's own Claude models.
 
 In the Code tab, the live picker can switch a running session between Claude Code, Gemini and Codex CLI (if selected in **Desktop harnesses**) under the same session ID. Switching between Gemini models stays in the Gemini bridge. The conversation carries over, but the handoff is lossy: visible conversation and tool-call details such as names and inputs can carry over, not Claude's reasoning or tool results. Switching back resumes the Claude-format transcript, including Gemini's turns.
 

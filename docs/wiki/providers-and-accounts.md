@@ -20,10 +20,17 @@ availability](#live-account-availability) when a turn waits or a launch warns.
 | kimi (Moonshot) | `kimi-oauth` | **Primary** |
 | muse (Meta) | `muse-oauth` | **Primary** |
 | Local runtimes (Ollama, LM Studio, vLLM) | `api-key` on a loopback `base_url` with the `openai-chat` dialect | **Supported**: user-managed; rows validated against what the runtime serves |
+| Antigravity (`antigravity`, Gemini) | Google's `agy`, signed in with its own login (`agy acp --login`) | **Supported in Claude Desktop only**: Chat and the Code tab; see [Gemini through Antigravity](#gemini-through-antigravity) |
 
 The **OAuth-identity** routes are the reason splice exists: they run Claude Code on the subscription you already pay
 for, signing in through each provider's page. The **api-key** routes are ordinary pay-per-token API access and make the
 best zero-config starter.
+
+The door puts every provider's models in one list ([below](#models-without-a-head); Antigravity's in Claude Desktop's
+alone), and each provider has a serving mode that decides which of its models the pickers show. The default, `latest`, shows the newest model of each family plus the models you configured; a model it
+leaves out still runs when a request names it. See [Which models a provider
+lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) to change it on the console's Gateway
+page.
 
 ### Provider kinds and how each authenticates
 
@@ -63,11 +70,37 @@ without a head.
 
 New in 0.7.0: every list (terminal `/model`, Claude Desktop's picker, door discovery and `splice claude`) reads one
 catalog, `model-catalog.json` in the state folder, rebuilt at daemon start and on sign-in, sign-out or a provider-list
-change. `GET /door/v1/models` serves it. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
+change. `GET /door/v1/models` serves it. The catalog holds every model; the lists show each provider's models through
+its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) (`latest`, `all` or
+`custom`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
 with `model_slots` on the provider table (`opus`, `sonnet`, `haiku`, `fable`); a named Claude model on an unmapped tier
 is refused by name, except haiku, which Claude Code uses for side calls. See
 [How the door works](door-and-launchers.md#how-the-door-works) for the routing rules and [configuration-reference.md](configuration-reference.md#providers-models-and-prices)
 for every provider key.
+
+### Gemini through Antigravity
+
+Antigravity is a provider of Claude Desktop alone: the daemon asks Google's `agy` which models the signed-in account
+offers, and lists them as `claude-antigravity--<model id>` rows in Desktop's Chat and Code-tab pickers, never in the
+terminal, LAN or team lists. Setup, sign-in and the Code-tab bridge are in [Use Gemini through
+Antigravity](claude-desktop.md#use-gemini-through-antigravity).
+
+Each Gemini row carries a one-line description, which Claude Desktop shows in its picker and which `GET /api/models`
+and `model-catalog.json` keep. splice takes the first of these that is not empty:
+
+1. agy's own description of the model, on that model's entry in its model choices;
+2. the description agy gives in its list of available models, for the model's ID or, failing that, for the first of its
+   reasoning-level rows (`<model id>-<level>`);
+3. splice's table of known Antigravity models, which describes `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`,
+   `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`,
+   `gemini-pro-orchestrator-argon` and `gpt-oss-120b-medium` (for example, "Flagship Gemini 4 model for complex coding,
+   reasoning, and long-horizon agent work.");
+4. a sentence built from what splice knows of the model: `Antigravity model with 1M context window and adjustable
+   reasoning effort.`, naming the window in `K` below a million and leaving out the reasoning clause for a model with
+   no reasoning levels, or `Antigravity model.` when it knows neither.
+
+So a description agy sends always wins, and a model agy adds later still gets a factual line. Antigravity has a serving
+mode like any provider, under the key `antigravity`; it applies to Desktop's picker.
 
 ### Custom providers
 

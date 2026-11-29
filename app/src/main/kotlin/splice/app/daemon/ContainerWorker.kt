@@ -29,6 +29,8 @@ internal class ContainerWorker(private val env: EnvReader) {
     private val parent = ProcessHandle.current().parent().orElseThrow()
     private val stateAnchor = directory.resolve("state")
 
+    val retirementTarget: Long? get() = predecessor?.pid
+
     private data class Predecessor(val pid: Long, val ticket: Long)
 
     init {

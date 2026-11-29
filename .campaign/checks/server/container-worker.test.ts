@@ -416,9 +416,14 @@ test.skipIf(process.platform !== "linux")("cold recovery waits past the ordinary
     expect(answer).toContain('"message_stop"');
     await until("the last ready release serves after the predecessor exits", () =>
       readFileSync(s.log, "utf8").split("container release good-held is ready").length === 3, 60_000);
-    expect(await servingPid(s)).not.toBe(predecessor);
+    const recovered = await servingPid(s);
+    expect(recovered).not.toBe(predecessor);
     expect(existsSync(`/proc/${predecessor}`)).toBe(false);
     expect(recoveredBeforeExit).toBe(false);
+    // A retirement POST sent before the old listener detached can reach its successor after a timeout.
+    const stale = await s.api(`/api/daemon/retire?predecessor=${predecessor}`, { method: "POST" });
+    expect(stale.status).toBe(409);
+    expect((await health(s))?.pid).toBe(recovered);
     expect((await fetch(`http://127.0.0.1:${team}/server/profile`, { headers: { "x-api-key": key } })).status).toBe(200);
   } catch (failure) {
     throw new Error(`${failure}\n${s.logTail(12_000)}`, { cause: failure });

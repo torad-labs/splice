@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicLong
 /** Set by the launcher on a daemon it starts beside a running one: that daemon's pid. Empty on the first. */
 internal const val SPLICE_SUCCEEDS: String = "SPLICE_SUCCEEDS"
 
+internal const val RETIRE_PREDECESSOR_PARAM: String = "predecessor"
+
 /** Set by the launcher on every daemon it supervises, to the launcher's own marker (shim-N): this process can be
  *  handed over to and from, by a launcher of that build. */
 internal const val SPLICE_GENERATIONS: String = "SPLICE_GENERATIONS"
@@ -92,7 +94,9 @@ internal class Succession(
     private val container: ContainerWorker? = null,
     private val ask: HandOverAsk = HandOverAsk { port ->
         (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.let { read ->
-            ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/retire", "POST", read.key)
+            // A timed-out POST can remain in the shared accept queue and be read by the next worker.
+            val target = container?.retirementTarget?.let { "?$RETIRE_PREDECESSOR_PARAM=$it" }.orEmpty()
+            ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/retire$target", "POST", read.key)
         }
     },
 ) {

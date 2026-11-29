@@ -18,6 +18,7 @@ import kotlinx.serialization.json.putJsonArray
 import splice.app.cli.ConfigPreflight
 import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.daemon.RETIRE_PREDECESSOR_PARAM
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.HeadDeps
@@ -104,21 +105,7 @@ internal class LifecycleMount(
         }
         // #523: the next daemon, started beside this one, asks it to hand over. The 202 goes out first, as on
         // shutdown: the hand-over closes this server.
-        route.post("/api/daemon/retire") {
-            guard.guarded(call) {
-                val retire = ports.lifecycle.handOver?.retire
-                if (retire == null) {
-                    call.respondText(
-                        """{"error":"this daemon cannot hand over to another; restart it instead"}""",
-                        ContentType.Application.Json,
-                        HttpStatusCode.ServiceUnavailable,
-                    )
-                } else {
-                    call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Accepted)
-                    retire()
-                }
-            }
-        }
+        route.post("/api/daemon/retire") { guard.guarded(call) { retire(call) } }
         // A restart run from a shell (`splice restart`, `splice upgrade`) holds new compactions before it reads
         // the ones in flight (CompactionWait); the console's restart holds them in-process through [compactions].
         // The hold lapses by itself, so it is bounded here: a typo cannot hold compactions for a day.
@@ -129,6 +116,29 @@ internal class LifecycleMount(
         route.post("/api/upgrade") { guard.guarded(call) { upgradeRuns.start(call) } }
         route.get("/api/upgrade/run") { guard.guarded(call) { upgradeRuns.status(call) } }
         route.post("/api/upgrade/check") { guard.guarded(call) { upgradeChecks.check(call) } }
+    }
+
+    private suspend fun retire(call: ApplicationCall) {
+        val target = call.request.queryParameters[RETIRE_PREDECESSOR_PARAM]
+        val retire = ports.lifecycle.handOver?.retire
+        when {
+            target != null && target.toLongOrNull() != ProcessHandle.current().pid() ->
+                call.respondText(
+                    """{"error":"the retirement request targets another daemon generation"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Conflict,
+                )
+            retire == null ->
+                call.respondText(
+                    """{"error":"this daemon cannot hand over to another; restart it instead"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.ServiceUnavailable,
+                )
+            else -> {
+                call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Accepted)
+                retire()
+            }
+        }
     }
 
     private suspend fun holdCompactions(call: ApplicationCall) {

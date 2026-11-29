@@ -93,6 +93,11 @@ public sealed class Command {
         override suspend fun run(): Int = splice.app.cli.launch.LaunchCommand().run(args)
     }
 
+    /** `splice session <list|read|screen|stop|resume>`: inspect and control seatd-backed Splice sessions. */
+    public data class Session(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.session.SessionCommand().run(args)
+    }
+
     /** `splice claude [<verb>]`: put the terminal's `claude` on the door, or back on its head
      *  (docs/specs/door-default.md). */
     public data class Claude(val args: List<String>) : Command() {

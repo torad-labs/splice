@@ -126,6 +126,24 @@ public sealed class DesktopPolicyKind(public val wire: String) {
         }
     }
 
+    /** A trimmed non-empty gateway model ID (e.g. `claude-codex--gpt-6.2-sol`), with no whitespace. */
+    public data object Model : DesktopPolicyKind("model") {
+        override fun refusal(value: JsonElement): String? {
+            val id = text(value)
+            return when {
+                id == null || id.isBlank() || id != id.trim() -> "expected a non-empty model ID"
+                id.any(Char::isWhitespace) -> "model ID cannot contain whitespace"
+                id.length > MAX_MODEL_ID_CHARS -> "model ID is too long (max $MAX_MODEL_ID_CHARS chars)"
+                else -> null
+            }
+        }
+    }
+
+    /** Auto mode rules (`allow`, `soft_deny`, `hard_deny`, `environment`, `classifyAllShell`), max 16,384 chars. */
+    public data object AutoModeRules : DesktopPolicyKind("auto_mode_rules") {
+        override fun refusal(value: JsonElement): String? = AutoModeRulesPolicy.refusal(value)
+    }
+
     /** [value] as a JSON boolean, or null when it is none (a string "true" is none). */
     protected fun flag(value: JsonElement): Boolean? =
         (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
@@ -156,6 +174,9 @@ private val CREDENTIAL_IN_URL = Regex("""://[^/\s]+@""")
 
 // A URL that names a user and a password before its host.
 private val PASSWORD_IN_URL = Regex("""://[^/\s:]*:[^/\s]*@""")
+
+// The longest gateway model ID a policy field accepts.
+private const val MAX_MODEL_ID_CHARS = 256
 
 // The scheme whose user is only a login name (`ssh://git@host`).
 private const val SSH_SCHEME = "ssh://"

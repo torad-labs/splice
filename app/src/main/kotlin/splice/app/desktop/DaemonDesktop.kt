@@ -16,6 +16,7 @@ import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
+import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.GatewayModelPolicyStore
 import splice.app.desktop.catalog.PublishedCatalog
@@ -40,6 +41,7 @@ import splice.app.provider.CredentialChanged
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
 import splice.client.desktop.DoorSelectors
+import splice.client.desktop.GatewayModel
 import splice.client.models.AnthropicTiers
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
@@ -228,6 +230,13 @@ internal class DaemonDesktop(
         app.relaunched()?.let { return !it }
         val at = door ?: return null
         return if (library.beside().any { it.onDoor(at) != null }) !records.get().seenSinceWritten() else null
+    }
+
+    override suspend fun gatewayModels(): List<GatewayModel> {
+        val lineup = lineups?.lineup() ?: return emptyList()
+        return DoorCatalog(lineup, topology.desktop).served
+            .distinctBy { it.desktopId }
+            .map { GatewayModel(it.desktopId, it.fact.label, it.provider.key) }
     }
 
     /** The model list and splice's policy given to every Claude Desktop whose applied configuration points at [door]:

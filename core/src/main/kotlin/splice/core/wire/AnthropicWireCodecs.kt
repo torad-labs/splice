@@ -52,10 +52,15 @@ internal object SystemTextSerializer : KSerializer<String?> {
 
     override fun deserialize(decoder: Decoder): String? {
         val input = decoder as JsonDecoder
-        return when (val element = input.decodeJsonElement()) {
-            is JsonPrimitive -> element.content
-            is JsonObject, is JsonArray -> jsonObjectListTexts(element)
-        }
+        return extract(input.decodeJsonElement())
+    }
+
+    /** Extracts concatenated system text from a raw JSON `system` field (string or text-block array),
+     *  skipping Claude Code's attribution block and returning null for absent/null values. */
+    internal fun extract(element: JsonElement?): String? = when (element) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> element.content
+        is JsonObject, is JsonArray -> jsonObjectListTexts(element)
     }
 
     override fun serialize(encoder: Encoder, value: String?) {

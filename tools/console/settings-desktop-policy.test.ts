@@ -6,9 +6,32 @@ import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, stub, type Stub } from "./deck-stub.ts";
 
-type Key = { key: string; label: string; description: string; type: string; options?: string[]; min?: number; max?: number; def: unknown };
+type ModelOption = { id: string; label: string; provider: string };
+type Key = {
+  key: string; label: string; description: string; type: string;
+  options?: string[]; models?: ModelOption[]; min?: number; max?: number; max_chars?: number; def: unknown;
+};
 const KEYS: Key[] = [
   { key: "codeDefaultPermissionMode", label: "Permission mode", description: "How Code asks first", type: "enum", options: ["manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"], def: null },
+  {
+    key: "autoModeClassifierModel",
+    label: "Auto mode classifier model",
+    description: "Gateway model ID for auto mode security checks",
+    type: "model",
+    models: [
+      { id: "claude-sonnet-5", label: "Sonnet 5", provider: "claude" },
+      { id: "claude-codex--gpt-6.2-sol", label: "GPT-6.2 Sol", provider: "codex" },
+    ],
+    def: null,
+  },
+  {
+    key: "autoModeRules",
+    label: "Auto mode rules",
+    description: "Allow, soft deny, hard deny, environment, and shell check rules",
+    type: "auto_mode_rules",
+    max_chars: 16384,
+    def: null,
+  },
   { key: "mcpToolTimeoutSec", label: "MCP tool timeout", description: "How long one MCP tool call may run", type: "integer", min: 60, max: 3600, def: 1800 },
   { key: "coworkEgressAllowedHosts", label: "Cowork hosts", description: "Hosts Cowork may reach", type: "hosts", def: ["*"] },
   { key: "keepAwakeEnabled", label: "Keep awake", description: "Keep the computer awake", type: "boolean", def: true },
@@ -123,6 +146,126 @@ test("a refused value keeps its reason across later reads, and Enter saves a goo
     await expect(row(page, "mcpToolTimeoutSec").locator(".lr-why")).toHaveCount(0);
     await expect(row(page, "mcpToolTimeoutSec").locator("input")).toHaveValue("600");
     bunExpect(patches().length).toBe(2);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("autoModeClassifierModel picks a served gateway model, accepts a custom model ID, and resets to Default", async () => {
+  const page = await glass();
+  try {
+    const modelRow = row(page, "autoModeClassifierModel");
+    await expect(modelRow.locator(".pickbtn-v")).toHaveText("Default (Claude Code)");
+
+    // Select a served gateway model from the dropdown.
+    await modelRow.locator(".pickbtn").click();
+    await page.getByRole("menuitem", { name: /GPT-6\.2 Sol/ }).click();
+    await expect(modelRow.locator(".pickbtn-v")).toHaveText("GPT-6.2 Sol");
+    bunExpect(patches()[0]!.body).toEqual({ autoModeClassifierModel: "claude-codex--gpt-6.2-sol" });
+
+    // Enter a custom model ID and apply with Enter.
+    const customInput = modelRow.locator(".dp-model-custom input");
+    await customInput.fill("claude-openrouter--custom-reviewer");
+    await customInput.press("Enter");
+    await expect(modelRow.locator(".pickbtn-v")).toHaveText("claude-openrouter--custom-reviewer");
+    bunExpect(patches()[1]!.body).toEqual({ autoModeClassifierModel: "claude-openrouter--custom-reviewer" });
+
+    // Reload and confirm persisted custom model ID.
+    await page.reload();
+    await page.locator('[data-part="desktop"]').click();
+    await expect(row(page, "autoModeClassifierModel").locator(".pickbtn-v")).toHaveText("claude-openrouter--custom-reviewer");
+
+    // Pick Default (Claude Code) to clear override.
+    await row(page, "autoModeClassifierModel").locator(".pickbtn").click();
+    await page.getByRole("menuitem", { name: /Default \(Claude Code\)/ }).click();
+    await expect(row(page, "autoModeClassifierModel").locator(".pickbtn-v")).toHaveText("Default (Claude Code)");
+    bunExpect(patches()[2]!.body).toEqual({ autoModeClassifierModel: null });
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("autoModeRules edits shell check, sections, $defaults toggles, enforces 16,384-char cap, persists on reload, and resets", async () => {
+  const page = await glass();
+  try {
+    const rulesRow = row(page, "autoModeRules");
+    await rulesRow.locator("[data-amr-toggle]").click();
+
+    // Toggle Check every shell command on.
+    await rulesRow.locator(".dp-amr-shell").getByRole("radio", { name: "On" }).click();
+
+    // $defaults checkboxes start checked for allow, soft_deny, hard_deny.
+    await expect(rulesRow.locator('[data-amr-defaults="allow"]')).toBeChecked();
+    await expect(rulesRow.locator('[data-amr-defaults="soft_deny"]')).toBeChecked();
+    await expect(rulesRow.locator('[data-amr-defaults="hard_deny"]')).toBeChecked();
+
+    // Add rules to all four sections.
+    await rulesRow.locator('[data-amr-input="allow"]').fill("Allow running unit tests");
+    await rulesRow.locator('[data-amr-input="allow"]').press("Enter");
+    await rulesRow.locator('[data-amr-input="allow"]').fill("Temporary rule");
+    await rulesRow.locator('[data-amr-add="allow"]').click();
+    await expect(rulesRow.locator('[data-amr-section="allow"] .kvs b')).toHaveText(["Allow running unit tests", "Temporary rule"]);
+
+    // Remove the second allow rule.
+    await rulesRow.locator('[data-amr-section="allow"] .kvs div').nth(1).getByRole("button", { name: "Remove" }).click();
+    await expect(rulesRow.locator('[data-amr-section="allow"] .kvs b')).toHaveText(["Allow running unit tests"]);
+
+    // Add soft_deny rule and uncheck Keep built-in defaults ($defaults) on soft_deny.
+    await rulesRow.locator('[data-amr-input="soft_deny"]').fill("Block editing prod manifests");
+    await rulesRow.locator('[data-amr-input="soft_deny"]').press("Enter");
+    await rulesRow.locator('[data-amr-defaults="soft_deny"]').uncheck();
+
+    // Add hard_deny and environment rules.
+    await rulesRow.locator('[data-amr-input="hard_deny"]').fill("Never leak secrets");
+    await rulesRow.locator('[data-amr-input="hard_deny"]').press("Enter");
+    await rulesRow.locator('[data-amr-input="environment"]').fill("registry.internal");
+    await rulesRow.locator('[data-amr-input="environment"]').press("Enter");
+
+    // Verify oversized rule triggers 16,384-char cap warning and disables Save.
+    const huge = "a".repeat(16_400);
+    await rulesRow.locator('[data-amr-input="environment"]').fill(huge);
+    await rulesRow.locator('[data-amr-add="environment"]').click();
+    await expect(rulesRow.locator("[data-amr-size]")).toHaveClass(/is-over/);
+    await expect(rulesRow.locator(".dp-amr-warn")).toContainText("Exceeds 16,384-character limit");
+    await expect(rulesRow.locator("[data-amr-save]")).toBeDisabled();
+
+    // Remove oversized rule -> counter recovers and Save is enabled.
+    await rulesRow.locator('[data-amr-section="environment"] .kvs div').nth(1).getByRole("button", { name: "Remove" }).click();
+    await expect(rulesRow.locator("[data-amr-size]")).not.toHaveClass(/is-over/);
+    await expect(rulesRow.locator("[data-amr-save]")).toBeEnabled();
+
+    // Save rules and verify exact PATCH payload.
+    await rulesRow.locator("[data-amr-save]").click();
+    await expect(rulesRow.locator("[data-amr-save]")).toBeDisabled();
+    bunExpect(patches().length).toBe(1);
+    bunExpect(patches()[0]!.body).toEqual({
+      autoModeRules: {
+        allow: ["$defaults", "Allow running unit tests"],
+        soft_deny: ["Block editing prod manifests"],
+        hard_deny: ["$defaults", "Never leak secrets"],
+        environment: ["registry.internal"],
+        classifyAllShell: true,
+      },
+    });
+
+    // Full page reload -> open Desktop Policy -> expand rules -> verify persisted state.
+    await page.reload();
+    await page.locator('[data-part="desktop"]').click();
+    const reloadedRow = row(page, "autoModeRules");
+    await reloadedRow.locator("[data-amr-toggle]").click();
+    await expect(reloadedRow.locator(".dp-amr-shell").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    await expect(reloadedRow.locator('[data-amr-defaults="allow"]')).toBeChecked();
+    await expect(reloadedRow.locator('[data-amr-defaults="soft_deny"]')).not.toBeChecked();
+    await expect(reloadedRow.locator('[data-amr-defaults="hard_deny"]')).toBeChecked();
+    await expect(reloadedRow.locator('[data-amr-section="allow"] .kvs b')).toHaveText(["Allow running unit tests"]);
+    await expect(reloadedRow.locator('[data-amr-section="soft_deny"] .kvs b')).toHaveText(["Block editing prod manifests"]);
+    await expect(reloadedRow.locator('[data-amr-section="hard_deny"] .kvs b')).toHaveText(["Never leak secrets"]);
+    await expect(reloadedRow.locator('[data-amr-section="environment"] .kvs b')).toHaveText(["registry.internal"]);
+
+    // Reset to default sends null.
+    await reloadedRow.locator("[data-amr-reset]").click();
+    await expect(reloadedRow.locator('[data-amr-section="allow"] .kvs')).toContainText("No custom rules");
+    bunExpect(patches()[1]!.body).toEqual({ autoModeRules: null });
   } finally {
     await page.close();
   }

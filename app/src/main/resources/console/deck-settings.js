@@ -244,9 +244,9 @@
     if (focusItem) { const row = ins.el.querySelector(`[data-item="${CSS.escape(focusItem)}"]`); if (row) { row.classList.add('is-flash'); setTimeout(() => row.classList.remove('is-flash'), Deck.px('--dur') * 6); } }
   }
   new MutationObserver(() => { if (ins.el.hidden && openAnchor && openPart !== 'modes') { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openPart = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
-  const typing = () => ((!ins.el.hidden && ins.el.contains(document.activeElement)) || (modsOpen && modsModal.contains(document.activeElement))) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
-  /** an ask (a shorter keep, an upgrade) waits for its answer: a read never draws the glass again under it */
-  const asking = () => !ins.el.hidden && !!ins.el.querySelector('.lr-ask');
+  const typing = () => ((!ins.el.hidden && ins.el.contains(document.activeElement)) || (modsOpen && modsModal.contains(document.activeElement))) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  /** an ask (a shorter keep, an upgrade) or an unsaved policy draft waits for its answer: a read never draws the glass again under it */
+  const asking = () => !ins.el.hidden && (!!ins.el.querySelector('.lr-ask') || (openPart === 'desktop' && DP.editing && DP.editing()));
   const reopen = () => {
     if (!openPart || !openAnchor || busy || typing() || asking()) return;
     if (openPart === 'modes' && modsOpen) {

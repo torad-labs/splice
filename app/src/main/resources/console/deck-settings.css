@@ -176,7 +176,35 @@
 .lens .dp-num { flex: 0 0 var(--gl-val-w); }
 .lens .dp-list { flex: 1 1 100%; display: grid; gap: var(--sp-2); min-width: 0; }
 .lens .dp-add { display: flex; gap: var(--sp-2); min-width: 0; }
+.lens .dp-add .lr-in { flex: 1 1 auto; min-width: 0; }
 .lens .dp-list .kvs div { align-items: center; }
+
+/* Auto mode classifier model picker + structured rules builder inside Desktop Policy */
+.lens .dp-model { flex: 1 1 100%; display: grid; gap: var(--sp-2); min-width: 0; }
+.lens .dp-model > .pickbtn { justify-self: start; }
+.lens .dp-amr-wrap { flex: 1 1 100%; display: grid; gap: var(--sp-3); min-width: 0; }
+.lens .dp-amr-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.lens .dp-amr-sum { font-family: var(--font-data); }
+.lens .dp-amr { display: grid; gap: var(--sp-4); padding: var(--sp-4); border-radius: var(--r-inner); background: var(--fill); border: var(--hair) solid var(--hairline); min-width: 0; }
+.lens .dp-amr[hidden] { display: none; }
+.lens .dp-amr-shell { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; padding-bottom: var(--sp-3); border-bottom: var(--hair) solid var(--hairline); }
+.lens .dp-amr-shell-info { display: grid; gap: var(--sp-1); min-width: 0; }
+.lens .dp-amr-sec { display: grid; gap: var(--sp-2); padding-bottom: var(--sp-3); border-bottom: var(--hair) solid var(--hairline); min-width: 0; }
+.lens .dp-amr-sec-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.lens .dp-amr-sec-id { display: grid; gap: var(--sp-1); min-width: 0; }
+.lens .dp-amr-sec-t { font-size: var(--fs-body); font-weight: var(--w-med); color: var(--ink); }
+.lens .dp-amr-def { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-small); color: var(--ink-quiet); cursor: pointer; user-select: none; }
+.lens .dp-amr-def code { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink); }
+.lens .dp-amr .kvs div { align-items: center; }
+.lens .dp-amr .kvs b { overflow-wrap: anywhere; }
+.lens .dp-amr-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.lens .dp-amr-meta { display: grid; gap: var(--sp-1); min-width: 0; }
+.lens .dp-amr-size { color: var(--ink-quiet); }
+.lens .dp-amr-size.is-warn, .lens .dp-amr-warn.is-warn { color: var(--ormolu-text); }
+.lens .dp-amr-size.is-over, .lens .dp-amr-warn.is-over { color: var(--vermilion-text); }
+.lens .dp-amr-warn { font-size: var(--fs-small); line-height: var(--lh); }
+.lens .dp-amr-acts { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.lens .dp-amr-note { line-height: var(--lh); }
 
 /* Splice Mods full modal: centered spacious dialog above the field, sticky header + master toggle bar, grouped mod
    cards separated cleanly into Splice Mods and Starter Templates. */

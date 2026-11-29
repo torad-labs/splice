@@ -3,8 +3,8 @@
    where the console holds a value of its own. Every word, value, default and group is the daemon's; the page only draws
    them.
 
-   Reads: GET /api/desktop/policy ({ groups: [{ id, title, keys: [{ key, label, description, type, options?, min?, max?,
-   default, effective, override, overridden }] }], restart_required, overrides_error, ignored }).
+   Reads: GET /api/desktop/policy ({ groups: [{ id, title, keys: [{ key, label, description, type, options?, models?,
+   min?, max?, max_chars?, default, effective, override, overridden }] }], restart_required, overrides_error, ignored }).
    Writes: PATCH /api/desktop/policy ({ key: value } to set one, { key: null } to put it back to the default).
    A refused value keeps its reason under its row across every later read, until that key saves. */
 window.DESKTOP_POLICY = (() => {
@@ -17,6 +17,11 @@ window.DESKTOP_POLICY = (() => {
   const told = new Map();
   /** whether a save is waiting for splice's answer */
   let saving = false;
+  /** collapsible state and unsaved draft for the structured autoModeRules editor */
+  let amrOpen = false;
+  let amrDraft = null;
+  let amrDirty = false;
+  let amrSeed = null;
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && res.body.error) || 'splice answered ' + res.status);
 
   /** the words each choice's values are drawn with; a value with none is drawn as it is */
@@ -27,6 +32,17 @@ window.DESKTOP_POLICY = (() => {
   };
   const word = v => WORDS[v] || String(v);
   const SWITCH = [{ v: false, label: 'Off' }, { v: true, label: 'On' }];
+  const AMR_DEFAULT = '$defaults';
+  const AMR_MAX_DEFAULT = 16384;
+  const AMR_WARN_SHARE = 0.85;
+  const AMR_SECTIONS = [
+    { key: 'allow', label: 'Allow', hint: 'Exceptions to the soft deny rules', defaults: true, placeholder: 'e.g. Allow git push to feature branches' },
+    { key: 'soft_deny', label: 'Soft deny', hint: 'Blocked unless the user asked for it', defaults: true, placeholder: 'e.g. Block modifying deployment manifests' },
+    { key: 'hard_deny', label: 'Hard deny', hint: 'Blocked even when the user asked for it', defaults: true, placeholder: 'e.g. Never read or print private keys' },
+    { key: 'environment', label: 'Environment', hint: 'Trusted hosts, repositories, and services', defaults: false, placeholder: 'e.g. Internal registry registry.internal' },
+  ];
+
+  P.editing = () => !!amrDraft && amrDirty;
 
   P.read = async () => {
     const res = await API.get('/api/desktop/policy');
@@ -47,6 +63,7 @@ window.DESKTOP_POLICY = (() => {
       return { state: 'refused', why: Object.keys(changes).map(k => errors.get(k)).find(Boolean) || said };
     }
     Object.keys(changes).forEach(k => errors.delete(k));
+    if ('autoModeRules' in changes) { amrDraft = null; amrDirty = false; amrSeed = null; }
     P.data = res.body;
     const reset = Object.values(changes).every(v => v === null);
     return { state: 'applied', word: reset ? 'Default' : res.body.restart_required ? 'Saved · reopen Desktop' : 'Saved' };
@@ -102,7 +119,7 @@ window.DESKTOP_POLICY = (() => {
       if (saving) { revert && revert(); return Promise.resolve({ state: 'busy' }); }
       saving = true;
       const glass = r.closest('.lens') || r;
-      const live = [...glass.querySelectorAll('.lr button, .lr input')].filter(x => !x.disabled);
+      const live = [...glass.querySelectorAll('.lr button, .lr input, .lr select, .lr textarea')].filter(x => !x.disabled);
       live.forEach(x => { x.disabled = true; });
       return kit.commit(r, sv, async () => {
         const res = await P.save(changes);
@@ -117,12 +134,14 @@ window.DESKTOP_POLICY = (() => {
       case 'boolean': { let c; c = Deck.choice(SWITCH, k.effective === true, v => save({ [k.key]: v }, () => c.set(k.effective === true)), { label: k.label }); ctl.append(c); break; }
       case 'enum': { let c; c = Deck.choice(k.options.map(v => ({ v, label: word(v) })), k.effective, v => save({ [k.key]: v }, () => c.set(k.effective)), { label: k.label, empty: 'Default' }); ctl.append(c); break; }
       case 'integer': ctl.append(...number(k, save)); break;
+      case 'model': ctl.append(modelPicker(k, save)); break;
+      case 'auto_mode_rules': ctl.append(autoModeRules(k, save)); break;
       case 'hosts': ctl.append(list(k, save, x => x, text => text)); break;
       case 'marketplaces': ctl.append(list(k, save, market, marketOf)); break;
       case 'import': ctl.append(...importParts(k, save)); break;
       default: ctl.append(h('span', 'faint small', 'Not editable here'));
     }
-    if (k.overridden) {
+    if (k.overridden && !(k.type === 'auto_mode_rules' && amrOpen)) {
       const back = h('button', 'btn quiet press', 'Reset'); back.type = 'button';
       back.title = 'Back to ' + shown(k.default);
       back.addEventListener('click', () => save({ [k.key]: null }));
@@ -131,6 +150,239 @@ window.DESKTOP_POLICY = (() => {
     const said = errors.get(k.key);
     if (said) r.append(h('div', 'lr-why', said));
     return r;
+  }
+
+  /** a gateway model selector: dropdown of served models + Default (Claude Code) + optional custom model ID input */
+  function modelPicker(k, save) {
+    const box = h('div', 'dp-model');
+    const current = typeof k.effective === 'string' && k.effective.trim() ? k.effective : null;
+    const served = Array.isArray(k.models) ? k.models : [];
+    const opts = [{ v: null, label: 'Default (Claude Code)', sub: 'Uses Claude Code\'s built-in model' }];
+    served.forEach(m => {
+      opts.push({ v: m.id, label: m.label || m.id, sub: [m.id, m.provider].filter(Boolean).join(' · ') });
+    });
+    if (current && !opts.some(o => o.v === current)) {
+      opts.push({ v: current, label: current, sub: 'Custom model ID' });
+    }
+    let c;
+    c = Deck.choice(opts, current, v => save({ [k.key]: v }, () => c.set(current)), { label: k.label, max: 0, empty: 'Default (Claude Code)' });
+    const custom = h('div', 'dp-add dp-model-custom');
+    const inp = h('input', 'lr-in'); inp.spellcheck = false;
+    inp.placeholder = 'Custom model ID…';
+    inp.setAttribute('aria-label', 'Custom ' + k.label);
+    const apply = h('button', 'btn quiet press', 'Apply'); apply.type = 'button';
+    const go = () => {
+      const v = inp.value.trim();
+      if (!v) return;
+      inp.blur();
+      save({ [k.key]: v }, () => { inp.value = ''; });
+    };
+    apply.addEventListener('click', go);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } e.stopPropagation(); });
+    custom.append(inp, apply);
+    box.append(c, custom);
+    return box;
+  }
+
+  /* ---------- structured Auto Mode rules editor ---------- */
+  function parseRules(raw) {
+    const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const sections = {};
+    for (const sec of AMR_SECTIONS) {
+      const has = Array.isArray(obj[sec.key]);
+      const items = has ? obj[sec.key].filter(x => typeof x === 'string') : [];
+      const keepDefaults = sec.defaults ? (!has || items.includes(AMR_DEFAULT)) : false;
+      const rules = sec.defaults ? items.filter(x => x !== AMR_DEFAULT) : items.slice();
+      sections[sec.key] = { keepDefaults, rules };
+    }
+    return { classifyAllShell: obj.classifyAllShell === true, sections };
+  }
+
+  function serializeRules(draft, defObj) {
+    const out = {};
+    for (const sec of AMR_SECTIONS) {
+      const st = draft.sections[sec.key];
+      if (sec.defaults) {
+        if (st.rules.length > 0) out[sec.key] = st.keepDefaults ? [AMR_DEFAULT, ...st.rules] : [...st.rules];
+        else if (!st.keepDefaults) out[sec.key] = [];
+      } else if (st.rules.length > 0) {
+        out[sec.key] = [...st.rules];
+      }
+    }
+    if (draft.classifyAllShell) out.classifyAllShell = true;
+    else if (defObj && defObj.classifyAllShell === true) out.classifyAllShell = false;
+    return out;
+  }
+
+  function rulesSummary(draft) {
+    const parts = [];
+    for (const sec of AMR_SECTIONS) {
+      const st = draft.sections[sec.key];
+      if (st.rules.length > 0) parts.push(`${st.rules.length} ${sec.label.toLowerCase()}`);
+      else if (sec.defaults && !st.keepDefaults) parts.push(`${sec.label.toLowerCase()} defaults off`);
+    }
+    if (draft.classifyAllShell) parts.push('all shell checked');
+    return parts.length ? parts.join(' · ') : 'Built-in defaults';
+  }
+
+  function autoModeRules(k, save) {
+    const maxChars = typeof k.max_chars === 'number' && k.max_chars > 0 ? k.max_chars : AMR_MAX_DEFAULT;
+    const warnAt = Math.floor(maxChars * AMR_WARN_SHARE);
+    const seedKey = JSON.stringify(k.effective ?? null);
+    if (!amrDraft || (!amrDirty && amrSeed !== seedKey)) {
+      amrDraft = parseRules(k.effective);
+      amrSeed = seedKey;
+      amrDirty = false;
+    }
+    const defObj = k.default && typeof k.default === 'object' && !Array.isArray(k.default) ? k.default : null;
+    const wrap = h('div', 'dp-amr-wrap');
+
+    const head = h('div', 'dp-amr-head');
+    const sum = h('span', 'dp-amr-sum faint small');
+    const toggle = h('button', 'btn quiet press'); toggle.type = 'button';
+    toggle.dataset.amrToggle = '';
+    const panel = h('div', 'dp-amr');
+
+    const paintHead = () => {
+      sum.textContent = rulesSummary(amrDraft) + (amrDirty ? ' · unsaved' : '');
+      toggle.textContent = amrOpen ? 'Hide rules' : 'Configure rules';
+      toggle.setAttribute('aria-expanded', String(amrOpen));
+      panel.hidden = !amrOpen;
+    };
+
+    const paintPanel = () => {
+      panel.replaceChildren();
+      paintHead();
+      if (!amrOpen) return;
+
+      const shellRow = h('div', 'dp-amr-shell');
+      const shellInfo = h('div', 'dp-amr-shell-info');
+      shellInfo.append(h('span', 'dp-amr-sec-t', 'Check every shell command'), h('span', 'faint small', 'Classify every shell command before running'));
+      const shellChoice = Deck.choice(SWITCH, amrDraft.classifyAllShell, v => {
+        amrDraft.classifyAllShell = v;
+        amrDirty = true;
+        paintPanel();
+      }, { label: 'Check every shell command' });
+      shellRow.append(shellInfo, shellChoice);
+      panel.append(shellRow);
+
+      for (const sec of AMR_SECTIONS) {
+        const st = amrDraft.sections[sec.key];
+        const secEl = h('div', 'dp-amr-sec');
+        secEl.dataset.amrSection = sec.key;
+
+        const shd = h('div', 'dp-amr-sec-hd');
+        const stitle = h('div', 'dp-amr-sec-id');
+        stitle.append(h('span', 'dp-amr-sec-t', sec.label), h('span', 'faint small', sec.hint));
+        shd.append(stitle);
+
+        if (sec.defaults) {
+          const defLbl = h('label', 'dp-amr-def');
+          const chk = h('input'); chk.type = 'checkbox'; chk.checked = st.keepDefaults;
+          chk.dataset.amrDefaults = sec.key;
+          chk.addEventListener('change', () => {
+            st.keepDefaults = chk.checked;
+            amrDirty = true;
+            paintPanel();
+          });
+          defLbl.append(chk, ' Keep built-in defaults (', h('code', '', AMR_DEFAULT), ')');
+          shd.append(defLbl);
+        }
+        secEl.append(shd);
+
+        const items = h('div', 'kvs fill');
+        if (!st.rules.length) {
+          items.append(h('div', 'faint', sec.defaults && !st.keepDefaults ? 'Built-in defaults disabled' : 'No custom rules'));
+        } else {
+          st.rules.forEach((rule, idx) => {
+            const d = h('div'), rm = h('button', 'btn quiet press', 'Remove'); rm.type = 'button';
+            rm.addEventListener('click', () => {
+              st.rules.splice(idx, 1);
+              amrDirty = true;
+              paintPanel();
+            });
+            d.append(h('b', '', rule), rm);
+            items.append(d);
+          });
+        }
+        secEl.append(items);
+
+        const add = h('div', 'dp-add');
+        const inp = h('input', 'lr-in'); inp.spellcheck = false;
+        inp.placeholder = sec.placeholder;
+        inp.dataset.amrInput = sec.key;
+        inp.setAttribute('aria-label', 'Add ' + sec.label + ' rule');
+        const addBtn = h('button', 'btn quiet press', 'Add'); addBtn.type = 'button';
+        addBtn.dataset.amrAdd = sec.key;
+        const doAdd = () => {
+          const t = inp.value.trim();
+          if (!t) return;
+          if (!st.rules.includes(t)) st.rules.push(t);
+          amrDirty = true;
+          paintPanel();
+          const next = panel.querySelector(`[data-amr-input="${sec.key}"]`);
+          if (next) next.focus({ preventScroll: true });
+        };
+        addBtn.addEventListener('click', doAdd);
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } e.stopPropagation(); });
+        add.append(inp, addBtn);
+        secEl.append(add);
+        panel.append(secEl);
+      }
+
+      const payload = serializeRules(amrDraft, defObj);
+      const len = JSON.stringify(payload).length;
+      const over = len > maxChars;
+      const near = !over && len >= warnAt;
+
+      const foot = h('div', 'dp-amr-foot');
+      const meta = h('div', 'dp-amr-meta');
+      const size = h('span', 'dp-amr-size mono small' + (over ? ' is-over' : near ? ' is-warn' : ''), `${len.toLocaleString('en-US')} / ${maxChars.toLocaleString('en-US')} chars`);
+      size.dataset.amrSize = '';
+      meta.append(size);
+      if (over) {
+        meta.append(h('span', 'dp-amr-warn is-over', `Exceeds ${maxChars.toLocaleString('en-US')}-character limit — shorten or remove rules before saving`));
+      } else if (near) {
+        meta.append(h('span', 'dp-amr-warn is-warn', `Approaching ${maxChars.toLocaleString('en-US')}-character limit`));
+      }
+
+      const acts = h('div', 'dp-amr-acts');
+      const saveBtn = h('button', 'btn primary press', 'Save'); saveBtn.type = 'button';
+      saveBtn.dataset.amrSave = '';
+      saveBtn.disabled = over || !amrDirty;
+      saveBtn.addEventListener('click', () => {
+        if (over) return;
+        save({ [k.key]: payload });
+      });
+      acts.append(saveBtn);
+
+      if (k.overridden || amrDirty) {
+        const resetBtn = h('button', 'btn quiet press', 'Reset to default'); resetBtn.type = 'button';
+        resetBtn.dataset.amrReset = '';
+        resetBtn.title = 'Back to ' + shown(k.default);
+        resetBtn.addEventListener('click', () => {
+          if (k.overridden) {
+            save({ [k.key]: null });
+          } else {
+            amrDraft = parseRules(k.effective);
+            amrDirty = false;
+            paintPanel();
+          }
+        });
+        acts.append(resetBtn);
+      }
+      foot.append(meta, acts);
+      panel.append(foot, h('div', 'dp-amr-note faint small', 'Changes apply to Claude Desktop 3P Gateway sessions when Desktop is reopened.'));
+    };
+
+    toggle.addEventListener('click', () => {
+      amrOpen = !amrOpen;
+      paintPanel();
+    });
+    head.append(sum, toggle);
+    wrap.append(head, panel);
+    paintPanel();
+    return wrap;
   }
 
   /** a whole number typed in its range, saved on Enter or when the field is left */

@@ -73,6 +73,31 @@ class DesktopPolicyLayersTest {
         assertEquals("10", import.str("bannerMaxDismissals"))
     }
 
+    @Test
+    fun `Claude Code autoMode seeds Desktop autoModeRules and yields cleanly to console overrides`() {
+        val claude = Files.createDirectories(tmp.resolve("home/.claude"))
+        Files.writeString(
+            claude.resolve("settings.json"),
+            """{"autoMode":{"allow":["${'$'}defaults","Allow tests"],"classifyAllShell":true}}""",
+        )
+        library.putIn(ID, door, tmp.resolve("helper"), held = null)
+        val seeded = desktop().getValue("autoModeRules").jsonObject
+        assertEquals("true", seeded.str("classifyAllShell"))
+
+        overrides.write(
+            Json.parseToJsonElement(
+                """{"autoModeRules":{"environment":["internal.example"]}}""",
+            ).jsonObject,
+        )
+        assertTrue(library.publish(door))
+        val overridden = desktop().getValue("autoModeRules").jsonObject
+        assertEquals(setOf("environment"), overridden.keys, "override replaces autoModeRules whole")
+
+        overrides.write(JsonObject(emptyMap()))
+        assertTrue(library.publish(door, reset = setOf("autoModeRules")))
+        assertEquals("true", desktop().getValue("autoModeRules").jsonObject.str("classifyAllShell"))
+    }
+
     private fun desktop(): JsonObject = Json.parseToJsonElement(Files.readString(config.file(ID))).jsonObject
 
     private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content

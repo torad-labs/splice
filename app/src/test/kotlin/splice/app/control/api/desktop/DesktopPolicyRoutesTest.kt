@@ -48,6 +48,7 @@ import splice.app.desktop.setup.DesktopPolicyLayers
 import splice.app.desktop.setup.DesktopPolicyOverrides
 import splice.app.desktop.setup.DesktopPolicyTarget
 import splice.client.desktop.DesktopAppConfig
+import splice.client.desktop.GatewayModel
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader
@@ -56,12 +57,21 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
 /** The daemon's Desktop part over one fixture library on [door]: each publication is that library's. */
-private class LibraryTarget(private val library: DesktopAppLibrary, private val door: String) : DesktopPolicyTarget {
+private class LibraryTarget(
+    private val library: DesktopAppLibrary,
+    private val door: String,
+    private val models: List<GatewayModel> = listOf(
+        GatewayModel("claude-sonnet-5", "Sonnet 5", "claude"),
+        GatewayModel("claude-codex--gpt-6.2-sol", "GPT-6.2 Sol", "codex"),
+    ),
+) : DesktopPolicyTarget {
     override val policyLayers: DesktopPolicyLayers get() = library.layers
 
     override suspend fun publishPolicy(reset: Set<String>): Int = if (library.publish(door, reset = reset)) 1 else 0
 
     override fun restartPending(): Boolean? = null
+
+    override suspend fun gatewayModels(): List<GatewayModel> = models
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -145,7 +155,14 @@ class DesktopPolicyRoutesTest {
         assertEquals(listOf("surfaces", "code", "extensions", "browser", "experience"), groups.map { it.str("id") })
         val keys = groups.flatMap { g -> g.getValue("keys").jsonArray.map { it.jsonObject } }
             .associateBy { it.str("key") }
-        assertEquals(28, keys.size)
+        assertEquals(30, keys.size)
+        val classifier = keys.getValue("autoModeClassifierModel")
+        assertEquals("model", classifier.str("type"))
+        val servedModels = classifier.getValue("models").jsonArray.map { it.jsonObject.str("id") }
+        assertEquals(listOf("claude-sonnet-5", "claude-codex--gpt-6.2-sol"), servedModels)
+        val amr = keys.getValue("autoModeRules")
+        assertEquals("auto_mode_rules", amr.str("type"))
+        assertEquals("16384", amr.str("max_chars"))
         val locked = body.getValue("locked").jsonArray.map { it.jsonPrimitive.content }
         assertTrue("inferenceProvider" in locked && "deploymentMode" in locked)
         assertTrue(locked.none { it in keys }, "no locked key is editable")
@@ -301,6 +318,66 @@ class DesktopPolicyRoutesTest {
         val written = desktop()
         assertEquals("3p", written.str("deploymentMode"))
         assertEquals("false", written.str("keepAwakeEnabled"))
+    }
+
+    @Test
+    fun `autoModeClassifierModel and autoModeRules reject invalid payloads`() = runBlocking {
+        val oversized = "x".repeat(16_400)
+        val invalid = listOf(
+            """{"autoModeClassifierModel":""}""" to "autoModeClassifierModel",
+            """{"autoModeClassifierModel":" claude-sonnet-5 "}""" to "autoModeClassifierModel",
+            """{"autoModeClassifierModel":"bad model id"}""" to "autoModeClassifierModel",
+            """{"autoModeClassifierModel":123}""" to "autoModeClassifierModel",
+            """{"autoModeRules":"not an object"}""" to "autoModeRules",
+            """{"autoModeRules":{"unknownKey":[]}}""" to "autoModeRules",
+            """{"autoModeRules":{"classifyAllShell":"true"}}""" to "autoModeRules",
+            """{"autoModeRules":{"allow":"not-an-array"}}""" to "autoModeRules",
+            """{"autoModeRules":{"soft_deny":[""]}}""" to "autoModeRules",
+            """{"autoModeRules":{"hard_deny":[" padded "]}}""" to "autoModeRules",
+            """{"autoModeRules":{"environment":["$oversized"]}}""" to "autoModeRules",
+        )
+        invalid.forEach { (body, expectedKey) ->
+            val res = patch(body)
+            assertEquals(HttpStatusCode.BadRequest, res.status, body)
+            val errKeys = json.parseToJsonElement(res.bodyAsText()).jsonObject.getValue("keys").jsonObject
+            assertTrue(expectedKey in errKeys, "$body: $errKeys")
+        }
+        assertFalse(Files.exists(overrides), "rejected payloads write nothing")
+    }
+
+    @Test
+    fun `autoModeClassifierModel and autoModeRules seed from Claude Code, persist, and reset`() = runBlocking {
+        Files.createDirectories(home.resolve(".claude"))
+        Files.writeString(
+            home.resolve(".claude/settings.json"),
+            """{"autoMode":{"allow":["${'$'}defaults","Allow git status"],"classifyAllShell":true}}""",
+        )
+        val initial = json.parseToJsonElement(get().bodyAsText()).jsonObject
+        val seededDefault = key(initial, "autoModeRules").getValue("default").jsonObject
+        assertEquals("true", seededDefault.str("classifyAllShell"))
+        val seededAllow = seededDefault.getValue("allow").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("${'$'}defaults", "Allow git status"), seededAllow)
+
+        val save = patch(
+            """{"autoModeClassifierModel":"claude-codex--gpt-6.2-sol",""" +
+                """"autoModeRules":{"allow":["${'$'}defaults","Allow npm test"],""" +
+                """"soft_deny":["${'$'}defaults","Block force push"],""" +
+                """"hard_deny":["${'$'}defaults","Never print secrets"],""" +
+                """"environment":["registry.internal"],"classifyAllShell":false}}""",
+        )
+        assertEquals(HttpStatusCode.OK, save.status, save.bodyAsText())
+        val written = desktop()
+        assertEquals("claude-codex--gpt-6.2-sol", written.str("autoModeClassifierModel"))
+        val writtenRules = written.getValue("autoModeRules").jsonObject
+        assertEquals("false", writtenRules.str("classifyAllShell"))
+        val writtenEnv = writtenRules.getValue("environment").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("registry.internal"), writtenEnv)
+
+        val reset = patch("""{"autoModeClassifierModel":null,"autoModeRules":null}""")
+        assertEquals(HttpStatusCode.OK, reset.status, reset.bodyAsText())
+        val afterReset = desktop()
+        assertFalse("autoModeClassifierModel" in afterReset)
+        assertEquals("true", afterReset.getValue("autoModeRules").jsonObject.str("classifyAllShell"))
     }
 
     private suspend fun get(): HttpResponse =

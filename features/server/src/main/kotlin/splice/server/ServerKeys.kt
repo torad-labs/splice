@@ -8,23 +8,21 @@
 package splice.server
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.topology.DEFAULT_SERVER_KEY_PREFIX
 import splice.core.topology.ServerKeyFormat
-import splice.server.keys.ImportedKeyScan
-import splice.server.keys.KeyFile
 import splice.server.keys.KeyImport
 import splice.server.keys.KeyMint
-import splice.share.StateFile
+import splice.server.keys.KeyRevocation
+import splice.server.keys.KeyRevocations
+import splice.server.keys.KeyState
+import splice.server.keys.KeyStatusLookup
+import splice.server.keys.KeyUses
+import splice.server.keys.KeyWriter
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Clock
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 /** One key as the server keeps and lists it: its [hash], never the key. Times are epoch milliseconds. */
 @Serializable
@@ -42,6 +40,8 @@ public data class ServerKey(
     @SerialName("revoked_at") val revokedAt: Long? = null,
     /** The prefix of the newer sign-in key on the same device whose first use revoked this one. */
     @SerialName("superseded_by") val supersededBy: String? = null,
+    /** Nonsecret store-local issuance ordinal; old files acquire it in their existing row order. */
+    val generation: Long? = null,
 ) {
     /** Why this key is refused at [nowMs]: revoked, or expired by then; null while it admits. The one rule the
      *  listener admits by (ServerKeys.admit) and the metrics list a person by (ServerKeys.livePeople, F6). */
@@ -89,35 +89,28 @@ public class ServerKeys(
     /** `<state>/server/keys.json`. Read here, once; a file that is there and cannot be read throws. */
     file: Path,
     /** The file is written here, never on the thread a request arrived on. */
-    private val io: CoroutineDispatcher,
+    io: CoroutineDispatcher,
     private val clock: Clock = Clock.systemUTC(),
     random: SecureRandom = SecureRandom(),
     keyPrefix: String = DEFAULT_SERVER_KEY_PREFIX,
 ) {
-    private val store = StateFile(file, KeyFile.serializer())
+    private val writer = KeyWriter(file, io)
     private val mint = KeyMint(random, keyPrefix)
-    private val mutation = Mutex()
 
     @Volatile
-    private var snapshot: ImportedKeyScan =
-        ImportedKeyScan(store.read()?.keys.orEmpty().associateBy { it.hash })
+    private var snapshot: KeyState = writer.read()
 
     private val byHash: Map<String, ServerKey> get() = snapshot.byHash
+    private val uses = KeyUses(clock)
+    internal val revocations = KeyRevocations()
 
-    /** When each key last admitted a request since this store was read, by prefix. */
-    private val used = ConcurrentHashMap<String, Long>()
-    private val useVersion = AtomicLong(0L)
-
-    @Volatile
-    private var persistedUseVersion = 0L
-
-    @Volatile
-    private var useKeptAt = clock.millis()
+    /** Minimal view for a canonical owner; neither verifying nor listing status counts as key use. */
+    internal val status = KeyStatusLookup { person -> snapshot.status(person, clock.millis()) }
 
     /** Every key, oldest first, or only [person]'s: each with when it was last used, none with a secret. */
     public fun list(person: String? = null): List<ServerKey> = byHash.values
         .filter { person == null || it.person == person }
-        .map(::withUse)
+        .map(uses::merged)
         .sortedWith(compareBy({ it.createdAt }, { it.prefix }))
 
     /** Everyone who holds a key the listener would admit now: by the same rule admit() refuses one by. */
@@ -130,7 +123,7 @@ public class ServerKeys(
     /** Mints a key for [request]. Browser sessions that have expired unrevoked are dropped as it does: each sign-in
      *  adds one, and an expired one opens nothing, so the file and the admin list stay one row per live session. A
      *  revoked row and every other source's row are kept, so no revocation is ever forgotten. */
-    public suspend fun mint(request: KeyRequest): MintedKey = mutation.withLock {
+    public suspend fun mint(request: KeyRequest): MintedKey = writer {
         val now = clock.millis()
         val kept = byHash.filterValues { !it.lapsedSession(now) }
         val prefix = mint.prefix(kept.values.mapTo(HashSet()) { it.prefix })
@@ -144,89 +137,76 @@ public class ServerKeys(
             device = request.device,
             createdAt = now,
             expiresAt = request.lifetimeMs?.let { now + it },
+            generation = snapshot.nextGeneration.takeUnless { request.source == BROWSER_SOURCE },
         )
         publish(kept + (row.hash to row))
         MintedKey(key, row)
     }
 
     /** Imports a hash once. Conflicts include revoked and expired rows, which a repeat import must not revive. */
-    internal suspend fun importKey(asked: KeyImport): ServerKey? = mutation.withLock {
-        val key = asked.row(clock.millis())
-        if (key.hash in byHash || byHash.values.any { it.prefix == key.prefix }) return@withLock null
+    internal suspend fun importKey(asked: KeyImport): ServerKey? = writer {
+        val key = asked.row(clock.millis()).copy(generation = snapshot.nextGeneration)
+        if (key.hash in byHash || byHash.values.any { it.prefix == key.prefix }) return@writer null
         publish(byHash + (key.hash to key))
         key
     }
 
     /** A signed browser cookie only refers to a dashboard session, never to an inference key. */
     internal fun browserSession(reference: String): ServerKey? =
-        byHash[reference]?.takeIf { it.source == BROWSER_SOURCE && it.refusalAt(clock.millis()) == null }
+        byHash[reference]?.takeUnless { writer.sealed }
+            ?.takeIf { it.source == BROWSER_SOURCE && it.refusalAt(clock.millis()) == null }
 
     /** Revokes the key [prefix] names and answers it, as it now stands; null when no key has that prefix. A key
      *  already revoked keeps the moment it was first revoked. */
-    public suspend fun revoke(prefix: String): ServerKey? = mutation.withLock {
-        val key = byHash.values.firstOrNull { it.prefix == prefix } ?: return@withLock null
-        if (key.revokedAt != null) return@withLock withUse(key)
-        val revoked = key.copy(revokedAt = clock.millis())
-        publish(byHash + (revoked.hash to revoked))
-        withUse(revoked)
-    }
-
-    /** Revokes every live key of [person] and answers how many that was. */
-    public suspend fun revokePerson(person: String): Int = mutation.withLock {
+    public suspend fun revoke(prefix: String): ServerKey? = writer {
+        val key = byHash.values.firstOrNull { it.prefix == prefix } ?: return@writer null
+        if (key.revokedAt != null) return@writer uses.merged(key)
         val now = clock.millis()
-        val live = byHash.values.filter { it.person == person && it.revokedAt == null }
-        if (live.isNotEmpty()) publish(byHash + live.map { it.hash to it.copy(revokedAt = now) })
-        live.size
+        val revoked = key.copy(revokedAt = now)
+        publish(byHash + (revoked.hash to revoked), KeyRevocation(key.person, now))
+        uses.merged(revoked)
     }
 
-    /** What [presented] opens. It is hashed and the hash looked up, so the time this takes says nothing of a key. A
-     *  sign-in key's first use supersedes the older live keys of its device before it answers, so the very next
-     *  request on one of them is refused. */
+    /** Offboards [person], revoking every row not already revoked, including dashboard sessions. */
+    public suspend fun revokePerson(person: String): Int = writer {
+        val now = clock.millis()
+        val affected = byHash.filterValues { it.person == person && it.revokedAt == null }
+        if (affected.isNotEmpty()) {
+            val revoked = affected.mapValues { (_, key) -> key.copy(revokedAt = now) }
+            publish(byHash + revoked, KeyRevocation(person, now))
+        }
+        affected.size
+    }
+
+    /** Verifies an inference key against committed state, without recording use or rotating any other key. */
+    public fun verify(presented: String?): KeyVerdict {
+        val text = presented?.takeUnless { writer.sealed }?.takeIf(ServerKeyFormat::validPresentedKey)
+            ?: return KeyVerdict.Unknown
+        val hash = mint.hash(text)
+        return snapshot.verdict(hash, clock.millis())
+    }
+
+    /** A verified key is used here. A sign-in key's first use durably revokes older keys of that device. */
     public suspend fun admit(presented: String?): KeyVerdict {
-        val key = presented?.takeIf(ServerKeyFormat::validPresentedKey)?.let { byHash[mint.hash(it)] }
-            ?.takeUnless { it.source == BROWSER_SOURCE } ?: return KeyVerdict.Unknown
+        val verdict = verify(presented)
+        val key = (verdict as? KeyVerdict.Admitted)?.key ?: return verdict
+        if (uses.rotationPending(key)) return useSignIn(key.hash)
+        uses.record(key, clock.millis())
+        return verdict
+    }
+
+    private suspend fun useSignIn(hash: String): KeyVerdict = writer {
+        if (writer.sealed) return@writer KeyVerdict.Unknown
         val now = clock.millis()
-        key.refusalAt(now)?.let { return it }
-        if (key.lastUsedAt == null && !used.containsKey(key.prefix)) supersedeElders(key)
-        recordUse(key, now)
-        return KeyVerdict.Admitted(key)
-    }
-
-    /** Records [now] against [key] monotonically, marking a pending write only when the recorded time advances. */
-    private fun recordUse(key: ServerKey, now: Long) {
-        var advanced = false
-        used.compute(key.prefix) { _, prev ->
-            val current = when {
-                prev == null -> key.lastUsedAt
-                key.lastUsedAt == null -> prev
-                else -> maxOf(prev, key.lastUsedAt)
-            }
-            if (current == null || now > current) {
-                advanced = true
-                now
-            } else {
-                prev
-            }
+        val verdict = snapshot.verdict(hash, now)
+        val key = (verdict as? KeyVerdict.Admitted)?.key ?: return@writer verdict
+        val rotated = if (uses.first(key)) snapshot.rotated(key, now) else null
+        if (rotated != null) {
+            publish(rotated, KeyRevocation(key.person, now))
+        } else {
+            uses.record(key, now)
         }
-        if (advanced) useVersion.incrementAndGet()
-    }
-
-    /** Revokes the live sign-in keys of [newer]'s person and device that were minted before it, each marked as
-     *  superseded by it. Nothing happens for an operator's key, or a device with no older key. */
-    private suspend fun supersedeElders(newer: ServerKey) {
-        val device = newer.device?.takeIf { newer.source == SIGNIN_SOURCE } ?: return
-        val elder = { key: ServerKey ->
-            key.source == SIGNIN_SOURCE && key.device == device && key.person == newer.person &&
-                key.revokedAt == null && key.prefix != newer.prefix && key.createdAt <= newer.createdAt
-        }
-        if (byHash.values.none(elder)) return
-        mutation.withLock {
-            val now = clock.millis()
-            val elders = byHash.values.filter(elder)
-            if (elders.isNotEmpty()) {
-                publish(byHash + elders.map { it.hash to it.copy(revokedAt = now, supersededBy = newer.prefix) })
-            }
-        }
+        verdict
     }
 
     /** Whether [text] holds a key this server issued, live or not, anywhere in it. What a caller sends beside the key
@@ -238,31 +218,29 @@ public class ServerKeys(
     /** Writes when each key was last used, if any was used since the last write and that write is [olderThanMs] old.
      *  The listener asks after a turn; the daemon's stop asks with 0, so nothing is lost at a restart. */
     public suspend fun keepUse(olderThanMs: Long = USE_KEPT_EVERY_MS) {
-        if (useVersion.get() == persistedUseVersion || clock.millis() - useKeptAt < olderThanMs) return
-        mutation.withLock {
-            if (useVersion.get() == persistedUseVersion || clock.millis() - useKeptAt < olderThanMs) return@withLock
-            publish(byHash)
+        if (!uses.pending(clock.millis(), olderThanMs)) return
+        writer {
+            if (!writer.sealed && uses.pending(clock.millis(), olderThanMs)) publish(byHash)
         }
     }
 
-    /** [keys] become the keys the listener reads, once the file holds them: a write that fails changes nothing, and
-     *  publishing memory in the same non-suspending block keeps disk and memory aligned even on cancellation. */
-    private suspend fun publish(keys: Map<String, ServerKey>) {
-        val observedUse = useVersion.get()
-        val kept = keys.mapValues { (_, key) -> withUse(key) }
-        val next = ImportedKeyScan(kept)
-        withContext(io) {
-            store.write(KeyFile(kept.values.sortedBy { it.createdAt }))
-            snapshot = next
-            persistedUseVersion = observedUse
-            useKeptAt = clock.millis()
-        }
+    /** Finish old writes before releasing the process's exclusive state ownership; reject any later write here. */
+    internal suspend fun sealForHandover() = writer {
+        if (writer.sealed) return@writer
+        if (uses.pending(clock.millis(), age = 0)) publish(byHash)
+        writer.seal()
+        revocations.shutdown()
     }
 
-    private fun withUse(key: ServerKey): ServerKey {
-        val latest = used[key.prefix] ?: return key
-        val monotonic = key.lastUsedAt?.let { maxOf(it, latest) } ?: latest
-        return if (monotonic == key.lastUsedAt) key else key.copy(lastUsedAt = monotonic)
+    /** Only the writer's lane can commit. A failed write changes neither the visible state nor the event feed. */
+    private fun publish(keys: Map<String, ServerKey>, change: KeyRevocation? = null) {
+        val version = uses.observed()
+        val kept = keys.mapValues { (_, key) -> uses.merged(key) }
+        val next = KeyState(kept)
+        writer.write(kept.values)
+        snapshot = next
+        uses.committed(version, clock.millis())
+        change?.let(revocations::published)
     }
 }
 

@@ -48,7 +48,7 @@ internal class ForwardAuthRoute(
         if (drain.refusesRetiringAuth(call, voice)) return
         val policy = server.forwardAuth
             ?: return voice.refuse(call, HttpStatus.NOT_FOUND, "forward_auth is not configured on this server")
-        when (val verdict = presented(call)) {
+        when (val verdict = presented(call, policy)) {
             is KeyVerdict.Admitted -> respondAdmitted(call, policy, verdict.key)
             is KeyVerdict.Revoked -> voice.refuse(call, HttpStatus.UNAUTHORIZED, "this key was revoked")
             is KeyVerdict.Expired -> voice.refuse(call, HttpStatus.UNAUTHORIZED, "this key expired")
@@ -71,16 +71,19 @@ internal class ForwardAuthRoute(
         call.respond(HttpStatusCode.OK)
     }
 
-    private suspend fun presented(call: ApplicationCall): KeyVerdict {
+    private suspend fun presented(call: ApplicationCall, policy: ServerForwardAuth): KeyVerdict {
         val headers = call.request.headers
         val direct = headers[FORWARD_API_KEY_HEADER]?.trim()?.takeIf(String::isNotEmpty)
             ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
         return when {
-            direct != null -> keys.admit(direct)
-            browser == null -> keys.admit(call.request.cookies[LEGACY_COOKIE])
+            direct != null -> checked(direct, policy)
+            browser == null -> checked(call.request.cookies[LEGACY_COOKIE], policy)
             else -> browser.session(call)?.let { KeyVerdict.Admitted(it) } ?: KeyVerdict.Unknown
         }
     }
+
+    private suspend fun checked(raw: String?, policy: ServerForwardAuth): KeyVerdict =
+        if (policy.recordKeyUse) keys.admit(raw) else keys.verify(raw)
 }
 
 internal const val FORWARD_AUTH_SEGMENT = "forward-auth"

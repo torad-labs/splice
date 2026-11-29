@@ -44,6 +44,8 @@ public data class ServerForwardAuth(
     /** Optional separate OAuth registration for the browser callback, at the same issuer. */
     @SerialName("client_id") val clientId: String? = null,
     @SerialName("client_secret_env") val clientSecretEnv: String? = null,
+    /** Whether GET/HEAD on a header or legacy-cookie key counts as use, including first-use rotation. */
+    @SerialName("record_key_use") val recordKeyUse: Boolean = true,
 ) {
     /** Whether [person] (lowercased email) is admitted by [allow] or by being an [isAdmin]. */
     public fun admits(person: String, isAdmin: Boolean): Boolean {

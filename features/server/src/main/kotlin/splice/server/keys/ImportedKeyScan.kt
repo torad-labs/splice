@@ -1,21 +1,17 @@
 package splice.server.keys
 
-import kotlinx.serialization.Serializable
 import splice.core.topology.PRESENTED_KEY_MAX_LENGTH
 import splice.core.topology.PRESENTED_KEY_MIN_LENGTH
 import splice.core.topology.ServerKeyFormat
 import splice.server.IMPORT_SOURCE
 import splice.server.ServerKey
 
-@Serializable
-internal data class KeyFile(val keys: List<ServerKey> = emptyList())
-
 /** Immutable snapshot of the server's stored keys by hash, paired with a prefix-anchored leak scanner for imported
  *  keys of arbitrary shape.
  *
  *  Each imported key's public prefix is indexed in a compact trie so scanning [text] takes linear time independent of
  *  how many keys are imported. Whenever a stored prefix appears in [text], bounded printable slices anchored at that
- *  position are yielded for hash lookup, so real keys are withheld with zero false positives and no plaintext memory. */
+ *  position are yielded for hash lookup, so real keys are withheld without false positives or plaintext memory. */
 internal class ImportedKeyScan(val byHash: Map<String, ServerKey>) {
     private val root: Node? = buildTrie(byHash.values)
 

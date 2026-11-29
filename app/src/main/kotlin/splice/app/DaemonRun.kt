@@ -150,7 +150,7 @@ internal class DaemonRun(
                 startup.await()
                 daemon.retire()
                 daemon.adopted.requireDetached()
-                check(AsyncFileIo.drain()) { "container handover could not flush the file lane" }
+                check(flushFileLane()) { "container handover could not flush the file lane" }
                 try {
                     container.transferred()
                     lock.close()
@@ -193,10 +193,16 @@ internal class DaemonRun(
      *  economics writes were lost on the way out. Called at a hand-over and again at the stop, where it finds the
      *  lock already released. */
     private fun release(lock: DaemonLock) {
-        if (!AsyncFileIo.drain()) {
-            System.err.println("[daemon] file lane did not flush before halt; telemetry writes may be lost\n")
-        }
+        flushFileLane()
         lock.close()
+    }
+
+    private fun flushFileLane(): Boolean {
+        val flushed = AsyncFileIo.drain()
+        if (!flushed) {
+            System.err.println("[daemon] file lane did not flush; telemetry writes may be lost\n")
+        }
+        return flushed
     }
 }
 

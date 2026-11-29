@@ -61,7 +61,7 @@ internal class UsageJournal(private val file: Path) {
     private fun completeEnd(channel: FileChannel): Long {
         var end = channel.size()
         if (end == 0L) return 0L
-        val tail = ByteBuffer.allocate(TAIL_BYTES)
+        val tail = ByteBuffer.allocate(JOURNAL_TAIL_CHUNK_BYTES)
         while (end > 0L) {
             val start = (end - tail.capacity()).coerceAtLeast(0L)
             tail.clear()
@@ -71,7 +71,7 @@ internal class UsageJournal(private val file: Path) {
                 if (channel.read(tail) < 0) throw IOException("the usage journal ended during tail inspection")
             }
             for (index in tail.position() - 1 downTo 0) {
-                if (tail.get(index) == LF) return start + index + 1
+                if (tail.get(index) == '\n'.code.toByte()) return start + index + 1
             }
             end = start
         }
@@ -88,7 +88,7 @@ internal class UsageJournal(private val file: Path) {
                 val byte = stream.read()
                 if (byte < 0) throw IOException("the usage journal ended before its recorded offset")
                 position++
-                if (byte == LF.toInt()) {
+                if (byte == '\n'.code) {
                     accept(line.toString(Charsets.UTF_8))
                     cursor = position
                     line.reset()
@@ -125,5 +125,6 @@ private object UsageJournalLock
 
 private val journalOptions = setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS)
 private val lockOptions = setOf<OpenOption>(CREATE, WRITE, NOFOLLOW_LINKS)
-private const val TAIL_BYTES = 4096
-private const val LF: Byte = 10
+
+// why: A journal with a torn tail is searched backward one small block at a time, not loaded in full.
+private const val JOURNAL_TAIL_CHUNK_BYTES = 4096

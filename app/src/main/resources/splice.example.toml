@@ -1267,6 +1267,14 @@ discovery_prefix = "claude--"
 #                           one, so an answer in progress finishes on the old one while the next serves new
 #                           requests. SPLICE_SUCCEEDS is the pid of the daemon the new one takes over from, empty
 #                           on the first. Set by hand, either makes a daemon wait for a hand-over nothing will run
+#   SPLICE_CONTAINER_RELEASES  opt in to the Linux container socket owner in splice-launch; directory of immutable
+#                           releases, with a regular selected file naming the release to try on startup or SIGHUP
+#   SPLICE_CONTAINER_RUN / SPLICE_CONTAINER_TICKET  set by the container owner for each worker, never by an operator:
+#                           the private temporary status directory and this worker's generation ticket
+#   SPLICE_CONTAINER_PREDECESSOR  set by the container owner alongside SPLICE_SUCCEEDS; the predecessor's generation
+#                           ticket, not its PID, to find its ready record and checked transfer receipt
+#   SPLICE_CONTAINER_RECOVERY  set to yes by the container owner only when restarting the last-ready release;
+#                           without a transfer receipt this recovery must wait for the predecessor to exit
 #   SPLICE_HANDOVER         read by the launcher, in the unit's environment: `off` keeps the daemon as the unit's
 #                           first process, as it was before the launcher ran daemons side by side, and a restart
 #                           then ends every running turn with the restart line. For a machine whose own tools

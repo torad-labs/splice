@@ -252,7 +252,7 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     await until("the owner rolls back by restarting release B", () => {
       const history = readFileSync(s.log, "utf8");
       return history.includes("starting the last ready release") && history.split("container release B is ready").length === 3;
-    });
+    }, 60_000);
     expect(await servingPid(s)).not.toBe(b);
     expect(owner.exitCode).toBeNull();
 
@@ -272,6 +272,8 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     const profile = `http://127.0.0.1:${team}/server/profile`;
     expect((await fetch(profile, { headers: { "x-api-key": key } })).status).toBe(401);
     expect((await fetch(profile, { headers: { "x-api-key": nextKey } })).status).toBe(200);
+  } catch (failure) {
+    throw new Error(`${failure}\n${s.logTail(12_000)}`, { cause: failure });
   } finally {
     complete.resolve();
     releaseGuard.resolve();

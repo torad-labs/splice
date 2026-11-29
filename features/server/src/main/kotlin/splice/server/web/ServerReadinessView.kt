@@ -17,10 +17,13 @@ internal data class PoolReadinessView(
     internal object Projection {
         fun of(evidence: PoolReadinessEvidence): PoolReadinessView {
             val pool = evidence.snapshot
+            val members = pool.members.map(MemberReadinessView.Projection::of)
             return PoolReadinessView(
                 pool.provider.takeIf(ReadinessLabels::label),
-                pool.members.any { it.probe.ready && (!evidence.modelAware || !it.models.isNullOrEmpty()) },
-                pool.members.map(MemberReadinessView.Projection::of),
+                members.any {
+                    it.readiness == MemberReadiness.Ready && (!evidence.modelAware || !it.models.isNullOrEmpty())
+                },
+                members,
             )
         }
     }

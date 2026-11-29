@@ -8,10 +8,10 @@
 // every turn is a 500: splice's own failure, never served uncounted (F5). And first, a turn on a command its person
 // may not use is a 403 naming the command, and reaches no head (F12).
 //
-// The server's own caps (#791, ServerLoad) are asked after a person's tokens and before their turns: a turn past
-// `inflight_total`, or on a provider whose healthy upstreams each hold `inflight_per_upstream`, is answered with
-// `busy_status` and `Retry-After` and spends none of its person's turns a minute. While the server drains at stop, the
-// listener refuses every keyed request, turns included, with a 503 and `Retry-After` before any of this is asked.
+// After the token cap, a turn takes refundable places under `inflight_total` and `inflight_per_person` before it can
+// read an upload. A turn past `inflight_total` or `inflight_per_upstream` is answered with `busy_status` and
+// `Retry-After`. It spends none of its person's turns a minute until it has an eligible upstream place. While the
+// server drains, the listener refuses keyed requests with a 503 and `Retry-After` before any of this is asked.
 //
 // Both routes open and close a turn here (served), so every turn on either leaves its row in the ledger however it
 // ends: refused, relayed to its end, or left by its client.
@@ -22,7 +22,6 @@ import io.ktor.server.application.ApplicationCall
 import splice.core.server.UpstreamRefusal
 import splice.core.wire.HttpStatus
 import splice.server.ledger.LedgerTurn
-import splice.server.load.ServerLoad
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
 
@@ -86,34 +85,34 @@ internal class TurnAdmission(
 
     private suspend fun serve(call: ApplicationCall, turn: LedgerTurn, relay: AdmittedRelay) {
         if (refusesLimit(call, overTokens(turn.person))) return
-        val server = admitted(call, parts.limits.load.begin(turn.id)) ?: return
-        var slot: TurnSlot? = null
+        val slot = places(call, turn) ?: return
         try {
-            slot = placed(call, turn, server, relay) ?: return
-            turn.gone = watched.turn(call, slot) { relay.relay(turn) }
+            val prepared = relay.prepare() ?: return
+            val refused = slot.reserve(turn.command, prepared.model) ?: parts.limits.charge(turn.person)
+            if (!refusesLimit(call, refused)) {
+                turn.gone = watched.turn(call, slot) { relay.relay(turn) }
+            }
         } finally {
-            if (slot == null) server.giveBack() else slot.release()
+            slot.release()
         }
     }
 
-    /** Take an eligible upstream before charging the person's request allowance. */
-    private suspend fun placed(
-        call: ApplicationCall,
-        turn: LedgerTurn,
-        server: ServerLoad.Place,
-        relay: AdmittedRelay,
-    ): TurnSlot? {
-        val prepared = relay.prepare() ?: return null
-        if (refusesLimit(call, server.reserve(turn.command, prepared.model))) return null
-        val own = admitted(call, parts.limits.begin(turn.person))
-        return own?.joined(TurnSlot(server = server, answered = turn.answered))
-    }
-
-    private suspend fun <T> admitted(call: ApplicationCall, verdict: LimitVerdict<T>): T? = when (verdict) {
-        is LimitVerdict.Admitted -> verdict.place
-        is LimitVerdict.Refused -> {
-            refusesLimit(call, verdict)
-            null
+    /** Both places are held before preparation. If the person is capped, return the server place before answering. */
+    private suspend fun places(call: ApplicationCall, turn: LedgerTurn): TurnSlot? {
+        val server = when (val shared = parts.limits.load.begin(turn.id)) {
+            is LimitVerdict.Admitted -> shared.place
+            is LimitVerdict.Refused -> {
+                refusesLimit(call, shared)
+                return null
+            }
+        }
+        return when (val own = parts.limits.hold(turn.person)) {
+            is LimitVerdict.Admitted -> TurnSlot(own.place, server, turn.answered)
+            is LimitVerdict.Refused -> {
+                server.giveBack()
+                refusesLimit(call, own)
+                null
+            }
         }
     }
 
@@ -170,7 +169,7 @@ internal class TurnAdmission(
 internal fun interface AdmittedRelay {
     suspend fun relay(turn: LedgerTurn)
 
-    /** Reads a body only if needed for placement, while holding server-wide capacity. Null has refused the turn. */
+    /** Reads a body only if needed for placement, while holding refundable places. Null has refused the turn. */
     suspend fun prepare(): TurnPreparation? = ordinaryPreparation
 }
 

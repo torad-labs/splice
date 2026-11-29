@@ -27,8 +27,9 @@ An authorized response is a JSON document:
 ```
 
 - HTTP **200** means the listener is not draining and every registered pool has a checked-ready member
-  with a known, nonempty current model list. A pool with model discovery explicitly disabled needs only a
-  checked-ready member. With no pools, only listener drain affects readiness; this endpoint does not assert
+  with a known current roster that lists at least one displayable model ID. A pool with model discovery
+  explicitly disabled needs only a checked-ready member. With no pools, only listener drain affects readiness;
+  this endpoint does not assert
   health for providers that are not pooled.
 - HTTP **503** for an authorized caller returns the **same document** with `ready: false`, including during drain
   while the listener can still respond. Each pool's `ready` is independent of listener drain. Neither readiness

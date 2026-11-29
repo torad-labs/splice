@@ -15,7 +15,10 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerState
 import splice.core.topology.UpstreamConfig
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -117,6 +120,64 @@ internal class ServerOpenAiAdmissionTest {
         assertEquals(200, chat().statusCode())
     }
 
+    @Test
+    fun `a capped person's stalled upload does not occupy another person's place`() {
+        val release = CountDownLatch(1)
+        wire.box.afterFirst = release
+        start(limits = ServerLimits(inflightTotal = 2, inflightPerPerson = 1))
+        wire.health(true)
+        wire.rows = mapOf("gpu-a" to listOf(MODEL))
+        val otherKey = rig.keyFor("another")
+        val active = http.send(request("chat/completions", STREAMED_CHAT), HttpResponse.BodyHandlers.ofInputStream())
+        active.body().use { stream ->
+            try {
+                assertEquals(200, active.statusCode())
+                val oversized = chat(OVERSIZED)
+                Socket("127.0.0.1", rig.port).use { upload ->
+                    val immediate = stalledUpload(upload)
+                    val request = request("chat/completions", CHAT, otherKey)
+                    val other = http.send(request, HttpResponse.BodyHandlers.ofString())
+                    assertEquals(200, other.statusCode(), other.body())
+                    assertTrue(immediate?.contains(" 429 ") == true, "expected immediate 429, got $immediate")
+                }
+                assertEquals(429, oversized.statusCode(), oversized.body())
+                assertTrue("inflight_per_person" in oversized.body(), oversized.body())
+            } finally {
+                release.countDown()
+            }
+            assertTrue(stream.readAllBytes().decodeToString().trimEnd().endsWith("data: [DONE]"))
+        }
+    }
+
+    @Test
+    fun `unplaceable and malformed turns return both places without spending a request`() {
+        start(limits = ServerLimits(inflightTotal = 1, inflightPerPerson = 1, rpmPerPerson = 1))
+        wire.health(true)
+        wire.rows = mapOf("gpu-a" to listOf(MODEL), "gpu-b" to emptyList())
+        assertEquals(404, chat(CHAT.replace("team-model", "unlisted")).statusCode())
+        assertEquals(400, chat("{").statusCode())
+        assertEquals(200, chat().statusCode())
+        val spent = chat()
+        assertEquals(429, spent.statusCode(), spent.body())
+        assertTrue("rpm_per_person" in spent.body(), spent.body())
+    }
+
+    private fun stalledUpload(socket: Socket): String? {
+        val head = "POST /box/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            "Authorization: Bearer $key\r\nContent-Type: application/json\r\n" +
+            "Content-Length: ${CHAT.length}\r\nConnection: close\r\n\r\n"
+        socket.getOutputStream().apply {
+            write((head + CHAT.take(1)).encodeToByteArray())
+            flush()
+        }
+        socket.soTimeout = IMMEDIATE_REFUSAL_MS
+        return try {
+            socket.getInputStream().bufferedReader().readLine()
+        } catch (_: SocketTimeoutException) {
+            null
+        }
+    }
+
     private fun start(external: ServerState? = null, limits: ServerLimits = ServerLimits()) {
         rig.open(state, emptyList(), rig.config.copy(commands = listOf("box"), state = external, limits = limits))
         key = rig.keyFor("someone")
@@ -127,11 +188,11 @@ internal class ServerOpenAiAdmissionTest {
     private fun ask(path: String, body: String? = null): HttpResponse<String> =
         http.send(request(path, body), HttpResponse.BodyHandlers.ofString())
 
-    private fun request(path: String, body: String?): HttpRequest {
+    private fun request(path: String, body: String?, callerKey: String = key): HttpRequest {
         val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/box/v1/$path"))
             .method(if (body == null) "GET" else "POST", publisher)
-            .header("Authorization", "Bearer $key")
+            .header("Authorization", "Bearer $callerKey")
             .header("Content-Type", "application/json")
             .build()
     }
@@ -153,11 +214,11 @@ private class ObservedChatWire : HeadUpstreams {
     )
     private val chat = object : ChatServer by BoxServer(box.base) {
         override fun chat(sent: ByteArray): ChatAsk {
-            val parsed = Json.parseToJsonElement(sent.decodeToString()).jsonObject
+            val parsed = JsonScalars.objectOrNull(Json, sent.decodeToString())
             return ChatAsk(
                 sent,
-                UsageHidden().takeIf { parsed["stream"]?.toString() == "true" },
-                model = parsed["model"]?.jsonPrimitive?.content,
+                UsageHidden().takeIf { parsed?.get("stream")?.toString() == "true" },
+                model = parsed?.get("model")?.jsonPrimitive?.content,
             )
         }
     }
@@ -191,6 +252,7 @@ private class ObservedChatWire : HeadUpstreams {
     }
 }
 
+private const val IMMEDIATE_REFUSAL_MS = 1_000
 private const val STARTING_SECONDS = 29
 private const val RETRY_SECONDS = 17
 private const val BODY_CAP = 512

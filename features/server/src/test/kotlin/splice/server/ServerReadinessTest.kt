@@ -3,6 +3,7 @@ package splice.server
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -91,6 +92,38 @@ internal class ServerReadinessTest {
                 assertEquals("down", member(down).getValue("readiness").jsonPrimitive.content)
                 assertEquals("false", member(down).getValue("healthy").jsonPrimitive.content)
                 assertFalse("raw upstream error" in down.body())
+            }
+        } finally {
+            rig.close()
+        }
+    }
+
+    @Test
+    fun `an authoritative pool with no displayable models is not ready`() {
+        val pool = UpstreamPool("box", listOf(UpstreamConfig("gpu", "https://upstream.invalid/api")), LogSink {})
+        pool.checked(pool.probeStates.single().identity, healthy = true, said = "ready")
+        val upstreams = object : HeadUpstreams {
+            override fun all(): List<UpstreamPool> = listOf(pool)
+
+            override fun modelSnapshot(provider: String): PoolObservation = PoolObservation(
+                provider,
+                listOf(
+                    PoolMemberObservation(
+                        pool.probeStates.single(),
+                        listOf(PoolModelRow("https://private.invalid", JsonObject(emptyMap()))),
+                    ),
+                ),
+            )
+        }
+        val rig = ServerRig(upstreams = upstreams)
+        rig.open(state, emptyList(), rig.config.copy(admins = listOf(ADMIN)))
+        try {
+            HttpClient.newHttpClient().use { http ->
+                val reply = request(http, rig.port, rig.keyFor(ADMIN))
+                assertEquals(503, reply.statusCode(), reply.body())
+                assertEquals(JsonNull, member(reply).getValue("models"))
+                assertEquals("ready", member(reply).getValue("readiness").jsonPrimitive.content)
+                assertFalse("private.invalid" in reply.body())
             }
         } finally {
             rig.close()

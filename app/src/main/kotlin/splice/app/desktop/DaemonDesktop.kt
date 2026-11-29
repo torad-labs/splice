@@ -16,6 +16,8 @@ import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
+import splice.app.desktop.catalog.GatewayModelPolicySource
+import splice.app.desktop.catalog.GatewayModelPolicyStore
 import splice.app.desktop.catalog.PublishedCatalog
 import splice.app.desktop.catalog.SelectorAliases
 import splice.app.desktop.harness.DesktopHarnessFile
@@ -54,8 +56,8 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
 
 internal class DaemonDesktop(
-    private val topology: Topology,
-    private val statePaths: StatePaths,
+    internal val topology: Topology,
+    internal val statePaths: StatePaths,
     private val log: LogSink,
     /** Where Claude Desktop keeps its 3P configuration (desktop-full): the person's own, but a test's fixture home. */
     private val library: DesktopAppLibrary = DesktopAppLibrary(),
@@ -64,6 +66,9 @@ internal class DaemonDesktop(
 ) : DesktopPolicyTarget, HarnessTarget {
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)
+
+    /** Opt-in per-provider model serving policy for `/door/v1/models` (defaults to serving all models). */
+    val modelPolicies = GatewayModelPolicyStore(statePaths.stateDir, log)
 
     /** Which program each Desktop session runs on, by model prefix, for every provider in splice.toml and Antigravity
      *  (desktop-harnesses). */
@@ -137,7 +142,13 @@ internal class DaemonDesktop(
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogBuild(), CatalogFile(statePaths.modelCatalogFile, log), io)
-        val lineups = DesktopProviders(providers, desktopOnly, aliases, catalog)
+        val lineups = DesktopProviders(
+            providers,
+            desktopOnly,
+            aliases,
+            catalog,
+            GatewayModelPolicySource(modelPolicies::get),
+        )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
         withContext(io) { harnesses.publish() }

@@ -114,6 +114,12 @@ internal class DesktopService(
     fun catalog(): JsonObject =
         catalogJson.encodeToJsonElement(ProviderCatalog.serializer(), providers.catalog()).jsonObject
 
+    /** Live door lineup for gateway administration routes. */
+    suspend fun lineup(): DesktopLineup = providers.lineup()
+
+    /** Current persisted Desktop state record. */
+    fun desktopRecord(): splice.app.desktop.record.DesktopRecord = records.get()
+
     /** [lineup]'s providers as `providers`, and again as `heads`, the name a script read them by when heads ran
      *  them. */
     private fun providersJson(into: JsonObjectBuilder, lineup: DesktopLineup) {

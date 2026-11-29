@@ -156,6 +156,22 @@ internal class DesktopSwitch(
     /** The model a Code tab session starts on in [lineup]: the one chosen the last time, or the pinned model of the
      *  first provider in the door; null when no provider is in the door. */
     fun defaultOf(lineup: DesktopLineup): String? = starting.of(lineup).first
+
+    /** Updates or clears Claude Desktop's starting model, re-publishing Desktop's config when active. */
+    suspend fun setDefaultModel(model: String?): DesktopAct = lock.withLock {
+        val lineup = providers.lineup()
+        if (model == null) {
+            records.update { it.copy(defaultModel = null) }
+            if (records.get().on) app.publish(door, lineup, defaultOf(lineup))
+            return@withLock DesktopAct.Done("desktop starting model reset to default")
+        }
+        val named = picked(lineup, model) ?: model
+        starting.refusal(lineup, named)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
+        records.update { it.copy(defaultModel = named) }
+        if (records.get().on) app.publish(door, lineup, named)
+        val (chosen, why) = starting.of(lineup, named)
+        DesktopAct.Done("desktop starting model set to $named", chosen?.let { "$it ($why)" } ?: why)
+    }
 }
 
 // What `on` answers when the default it chose has left the door between two reads.

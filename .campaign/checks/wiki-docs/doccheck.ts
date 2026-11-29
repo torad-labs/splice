@@ -23,6 +23,7 @@ const WIKI_PAGES = [
   "cli-reference.md",
   "disk-and-privacy.md",
   "architecture-and-troubleshooting.md",
+  "interpretability-and-observability.md",
 ] as const;
 
 const DISK_HEADING = "## What splice keeps on your disk";
@@ -535,7 +536,7 @@ function checkWiki(): string[] {
   }
   for (const name of entries) {
     if (!WIKI_PAGES.includes(name as (typeof WIKI_PAGES)[number])) {
-      problems.push(`docs/wiki/${name}: unexpected (docs/wiki must contain exactly the 15 pages)`);
+      problems.push(`docs/wiki/${name}: unexpected (docs/wiki must contain exactly the 16 pages)`);
     }
   }
   const home = "docs/wiki/README.md";

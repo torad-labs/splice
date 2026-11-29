@@ -6,6 +6,17 @@ This guide takes a working 0.6.x install (0.6.4 most often) to v0.7.0. Nothing i
 
 The main change is that splice is now **one gateway with one model list**. Every provider in `splice.toml` is served at the door, and Claude Code, Claude Desktop, the LAN door and a team server all read the same catalog. Custom heads still work, but they are deprecated. The rest of this page lists what changed, who is affected and what to do. For the complete record, see the [CHANGELOG](../../CHANGELOG.md).
 
+## What's new in 0.7.0
+
+- **One door for every client.** Claude Code, Claude Desktop, the LAN door and a team server read one model list, served at `/door/v1`; see [Door and launchers](door-and-launchers.md#claude-on-splices-door).
+- **`seatd` ships with the release.** The `seatd` 0.1.0 runtime bundle is republished beside the jar, checked against a pinned hash, and installed only with your consent; see [The seatd runtime](getting-started.md#the-seatd-runtime).
+- **Managed Claude Code policy for Desktop.** `splice desktop wrapper --install` merges the `processWrapper` and `parentSettingsBehavior` keys Desktop's Code tab needs, with a backup; see [Claude Desktop](claude-desktop.md#managed-code-tab-launcher).
+- **Peers over sockets, and seatd-backed sessions.** `splice peer` gives any session or program a named mailbox, and `splice launch claude` starts a named `seatd` seat that `splice session list|read|screen|stop|resume` inspects and controls; see [Peers and harnesses](peers-and-harnesses.md#named-peers) and [Door and launchers](door-and-launchers.md).
+- **Live provider availability.** `splice accounts [--available] [--json]` shows which signed-in accounts and models can serve a turn now, and the seat launcher behind `splice launch claude` reads the same answer before it starts a session (`--fail-if-exhausted` makes it refuse). The installed `splice` command does not reach that launcher's options in this release, so check with `splice accounts --available` before a launch; see [Live account availability](providers-and-accounts.md#live-account-availability) and [Seat and availability options](door-and-launchers.md#seat-and-availability-options).
+- **Mods and modes.** `splice mod` installs TypeScript mods that are told about sessions and turns, and modes add MCP Apps and door hooks that see a request or a response; see [Modes and extensions](modes-and-extensions.md#which-extension-do-i-want).
+- **Team Server Mode.** A restart hands over without cutting a turn, `[server.state]` lets your own automation mark an upstream up, starting or off, and keys from another gateway import under their own prefix; see [Team server mode](team-server-mode.md#pool-limits-draining-and-stalled-streams).
+- **Observability.** Per-head traces, wire capture, reasoning display and replay, OTLP export and `splice doctor --json` reports; see [Interpretability and observability](interpretability-and-observability.md).
+
 ## At a glance
 
 | Area | What 0.7.0 brings | Read more |
@@ -13,14 +24,14 @@ The main change is that splice is now **one gateway with one model list**. Every
 | Gateway and models | One model list for every client; provider tables carry `pinned_model`, `model_slots`, `context_window`, standing prompts and `overrides`; `splice add provider`; `[door.commands]` and `[door.selector_aliases]`; custom-provider keys (`credential_command`, `ca_file`, `served_window`, `error_messages`, `max_output_tokens`, `picker`) | [Providers and accounts](providers-and-accounts.md) |
 | Custom heads | Deprecated; each head command now starts Claude Code through the gateway; `splice claude retire`, `restore` and `check` | [Door and launchers](door-and-launchers.md) |
 | Launchers | `splice launch claude [--profile <name>]` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop; `[launch.profiles.<name>]`; setup no longer wraps `claude` | [Door and launchers](door-and-launchers.md) |
-| Claude Desktop | Opt in to `seatd`, then `splice desktop on` puts Chat, Cowork and the Code tab on splice with nothing to paste; managed `processWrapper` through `splice desktop wrapper`; console policy overrides and profile sync | [Claude Desktop](claude-desktop.md) |
+| Claude Desktop | Opt in to `seatd`, then `splice desktop on` puts Chat, Cowork and the Code tab on splice with nothing to paste; managed `processWrapper` through `splice desktop wrapper [--print\|--check\|--install]`; console policy overrides and profile sync | [Claude Desktop](claude-desktop.md) |
 | Antigravity (`agy`) | Gemini models in Desktop's Chat and Code tab, live `set_model` switching, subagent Task panes, skills in autocomplete, the Desktop harness map | [Claude Desktop](claude-desktop.md) |
 | MCP | Opt-in import into a Splice MCP registry, console import UI, sync to agy, Codex and Desktop, daemon auto-sync, stale-entry pruning in agy | [MCP hub and sync](mcp-hub-and-sync.md) |
-| Accounts and peers | Bare `splice login` and `/login` open the console's Accounts page; `splice setup` installs and migrates Codex peer hooks | [Providers and accounts](providers-and-accounts.md), [Peers and harnesses](peers-and-harnesses.md) |
-| Team Server Mode | The team door at `/door/v1`, key prefixes and 32 to 128-character secrets, key import, `admin_cidrs`, forward auth with browser sign-in, client distribution, audit log, state snapshots, the console's Server page, OTLP relay, `metrics_prefix`, external cost meters | [Team server mode](team-server-mode.md) |
+| Accounts, peers and sessions | Bare `splice login` and `/login` open the console's Accounts page; `splice accounts` shows live availability; `splice peer` mailboxes; `splice launch claude` seats and `splice session`; `splice setup` installs and migrates Codex peer hooks | [Providers and accounts](providers-and-accounts.md), [Peers and harnesses](peers-and-harnesses.md) |
+| Team Server Mode | The team door at `/door/v1`, key prefixes and imported keys of another gateway's shape, key import, zero-cut restarts and long drains, `[server.state]`, `admin_cidrs`, forward auth with browser sign-in, client distribution, audit log, state snapshots, the console's Server page, OTLP relay, `metrics_prefix`, external cost meters | [Team server mode](team-server-mode.md) |
 | Modes | `[modes.<name>]`, door hooks, MCP-kind modes, the `ccd_session` mode on by default, the `tableapp` sample | [Modes and extensions](modes-and-extensions.md) |
 | Console | Rebuilt pages, old addresses redirect, the Server page, `/reply-view/`, live replies | [Console and sessions](console-and-sessions.md) |
-| Lifecycle | Restarts and upgrades hand over at once (`--wait` brings the full wait back), `splice setup --update`, upgrade aftercare, rollback that checks your config first | This page |
+| Lifecycle | Restarts and upgrades hand over at once (`--wait` brings the full wait back), `splice setup --update`, upgrade aftercare, an activated release that fails its checks is put back, rollback that checks your config first, the installer and `splice upgrade` verify every file | This page, [Getting started](getting-started.md) |
 | Turns | LAN share is the door alone, compaction is refused only against a known ceiling, empty error tool results are repaired | [Door and launchers](door-and-launchers.md), [Architecture and troubleshooting](architecture-and-troubleshooting.md) |
 
 ## Upgrade step by step
@@ -34,7 +45,9 @@ splice upgrade --check   # optional: says whether a newer release is published
 splice upgrade           # fetch, verify, check your config, activate, restart, run doctor
 ```
 
-`splice upgrade` downloads the release, checks it against the release's `sha256sums.txt` (and its build provenance when the GitHub CLI is signed in), and stages it under `~/.local/share/splice/releases/`. It then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was.
+`splice upgrade` downloads the release from `https://splice.torad.ai/download` (or `SPLICE_RELEASE_BASE_URL`), streams each file through its SHA-256 from the release's `sha256sums.txt`, checks its build-provenance attestation when the GitHub CLI is signed in, and stages it under `~/.local/share/splice/releases/`. It stages this platform's jar (`splice-linux-amd64.jar` and the like, about 210 MB) when the release lists one, the launch shim, and on Linux x86-64 the MCP hub pair. A SHA-256 mismatch or a failed attestation refuses the upgrade and removes the download; a release with no attestation at all is accepted on its SHA-256 with a warning, and without a signed-in `gh` it prints the `gh attestation verify` commands that check it later. [Verification](getting-started.md#verification) has the commands to check a release by hand.
+
+It then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was. After activation it restarts the daemon and requires `/health` to serve the new version with its heads ready and `splice doctor` to pass. When either fails, `splice upgrade` prints `putting back <old>, since <new> failed its checks`, activates the release you left again, restarts onto it, and records the failed release in `<state>/upgrade-rejected` so auto-update does not install it again.
 
 The command you run belongs to the release you are leaving, so on this one hop **0.6.4's** `splice upgrade` does the work:
 
@@ -64,7 +77,7 @@ From 0.7.0 on, `splice upgrade` works as shown below. It has `--wait`, it offers
 | `splice upgrade --check` | Says what is installed and what is newest; stands alone. |
 | `splice upgrade --rollback` | See [Roll back to 0.6.4](#roll-back-to-064). |
 
-When a 0.7.0 or later `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. Its aftercare lays the Antigravity shim and refreshes the MCP hub's units where the hub is installed.
+When a 0.7.0 or later `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
 
 Aftercare never asks for consent. If you already opted in and still have the companion installed, the activated Splice release refreshes it to that release's pinned version. Otherwise, the interactive **What's new / action needed** list explains what's missing and points to `splice setup --update` or `splice desktop on`. Automatic aftercare skips the list and never opts you in.
 
@@ -107,6 +120,19 @@ The fix session checks a move before offering it. It offers `[m]` only when the 
 
 Boot still refuses a provider `context_window` of zero or less, and a provider that sets both `system_prompt` and `system_prompt_file`. A retired knob saved in splice's state is cleared at daemon start after a copy to `config-backups/`. A retired knob set in your environment must be unset where you export it (a shell profile or a systemd unit).
 
+### When the daemon refuses your configuration
+
+Boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` table that names no mode) stops the daemon from starting, and every finding is listed at once, never one per attempt. A warning, such as the head-held values above, never stops it. Nothing ever boots past a finding and nothing fixes one silently.
+
+| Who reads your file | What a finding does |
+| --- | --- |
+| `splice check-config` | prints every finding and exits 3; with only warnings it prints them and exits 0. It reads and never writes. Another exit code (1 or 2) means the build could not run the check at all |
+| `splice upgrade` | asks the new release's `check-config` before it stops anything. Exit 3 refuses the upgrade; any other answer is no verdict and also keeps the running daemon |
+| `splice restart`, `POST /api/daemon/restart` and any launcher that must replace a stale daemon | refuse with the whole list and leave the running daemon up |
+| Any other `splice` verb that loads `splice.toml` | prints the whole list and exits 1 |
+
+On a terminal, each of these then offers the interactive fix session: `splice: a fix session can repair this now; your file is backed up before its first change`. It copies `splice.toml` once into `<state>/config-backups/` before its first edit, then walks each finding with the keys of the warning session above, each offered only where it applies (`[e]`, `[s]` and `[q]` always). When the file passes, the verb you ran runs again; a second failure is shown and never offered a second session. `splice check-config --fix` runs the session on demand, over findings first and then warnings, and ends with the check's own exit code. Without a terminal nothing is asked and nothing changes: the verb prints the list and exits non-zero, and `splice upgrade` tells you to run it in a terminal. After you fix a finding by hand, run `splice check-config` to see the exit 0 that means the next boot will succeed.
+
 ### 3. Set up what 0.7.0 adds
 
 ```bash
@@ -118,12 +144,14 @@ This is the checkup for an existing install. It asks nothing about the plans and
 1. Installing the optional `seatd` runtime bundle, if needed.
 2. The side-by-side launchers you don't have yet: the `claude-splice` command and, where Claude Desktop is installed, the **Claude (Splice)** app.
 3. Putting Claude Desktop on splice (`splice desktop on`) or moving it off the older Code-tab door.
-4. MCP import and harness sync.
-5. Codex peer hooks. Hooks written by hand for 0.6.4 that wrap the call in `sh -c '… jq …'`, set a SessionEnd timeout other than 3, use a matcher or repeat an entry are offered a migration to direct `splice peer codex attach|detach` lines. The old file is backed up to `hooks.json.bak` first.
-6. Modes that are off. A running daemon restarts onto any mode you turn on.
-7. `[daemon] auto_update`.
+4. Claude Code's managed `processWrapper` policy, when the managed settings do not name both keys: install or merge it now (with `sudo` and a backup), show the commands, or skip.
+5. MCP import and harness sync.
+6. Codex peer hooks. Hooks written by hand for 0.6.4 that wrap the call in `sh -c '… jq …'`, set a SessionEnd timeout other than 3, use a matcher or repeat an entry are offered a migration to direct `splice peer codex attach|detach` lines. The old file is backed up to `hooks.json.bak` first.
+7. Modes that are off. A running daemon restarts onto any mode you turn on.
+8. `[daemon] auto_update`.
+9. Antigravity readiness, when `agy` is installed: `seatd`, the managed policy, the shim and `agy`'s sign-in.
 
-Declining `seatd` leaves terminal Claude and your other providers unchanged. Accepting installs the verified `seatd` release bundle republished with the Splice release you're running, powering Claude Desktop gateway mode, live model switching, Gemini through Antigravity, and Splice session launching and inspection. See [Claude Desktop](claude-desktop.md#claude-desktop-on-splice) for what it enables.
+Declining `seatd` leaves terminal Claude and your other providers unchanged. Accepting installs the verified `seatd` release bundle republished with the Splice release you're running, powering Claude Desktop gateway mode, live model switching, Gemini through Antigravity, and Splice session launching and inspection. See [The seatd runtime](getting-started.md#the-seatd-runtime) for what it installs and where, and [Claude Desktop](claude-desktop.md#claude-desktop-on-splice) for what it enables. The full flow, including what runs without a terminal, is in [`splice setup --update`](getting-started.md#splice-setup---update).
 
 What only an administrator can change (Claude Code's managed settings), or what needs a program splice doesn't install (systemd for the MCP hub), is printed with what to do. The checkup lays the Antigravity shim where it is missing and ends on `splice doctor`. Without a terminal, it only lists the gaps.
 
@@ -134,7 +162,7 @@ splice doctor
 splice claude check
 ```
 
-`splice doctor` has a new **tools** section: Claude Desktop and its mode, Claude Code's managed settings for the Code tab, `agy` and `codex` with their Splice MCP sync, the Antigravity shim, Codex peer hooks, `seatd`, and systemd for the MCP hub. A missing `seatd` install is a warning when Desktop is enabled. These rows are OK, INFO or WARN only, so they never turn the exit code red. Each head your install still links prints a deprecation line with its replacement selector. `splice claude check` reports every way Claude Code still starts past the gateway and every model list it finds.
+`splice doctor` has a new **tools** section: Claude Desktop and its mode, Claude Code's managed settings for the Code tab, `agy` and `codex` with their Splice MCP sync, the Antigravity shim, Codex peer hooks, `seatd`, and systemd for the MCP hub. A missing `seatd` install is a warning when Desktop is enabled. These rows are OK, INFO or WARN only, so they never turn the exit code red. Each head your install still links prints a deprecation line with its replacement selector. `splice claude check` reports every way Claude Code still starts past the gateway and every model list it finds. It reads only, launches nothing, and ends on `one way, one list: claude on the Splice gateway` (exit 0) or `not yet one way, one list:` with what stands in the way (exit 1). `splice claude check --json` prints `one_way`, `one_list`, `starts` (each with `command`, `kind`, `path`, `gateway`, `gateway_list` and `why`) and `lists`. It lists three kinds of start: `claude` itself, each custom head whose command link is still in `~/.local/bin`, and each script on your PATH that runs Claude Code in front of the gateway (read as text, never run, and never edited). It also names every model list that would change a session's list: splice's own in a head's Claude folder (which retiring removes), and yours in `~/.claude`, a launcher's `CLAUDE_CONFIG_DIR` or Claude Code's managed settings (reported, never edited).
 
 ### The decision path
 
@@ -201,7 +229,17 @@ splice claude restore claudex       # undo one
 splice claude restore --all         # undo every recorded retirement
 ```
 
-Retiring refuses a head with a live session and names the session. Otherwise it copies every file splice laid for the head into `<state>/head-backups/<key>/<timestamp>/` (with a `manifest.json`) **before** removing anything. Then it removes the command link, splice's files in the head's Claude folder, and splice's keys in that folder's `.claude.json`, and records the retirement in `<state>/command-retirements.json`. Sessions and transcripts stay. The head stays in `splice.toml`, its provider and login keep serving, and its models stay in `claude`'s list under the same selectors. Retiring the head plain `claude` runs on puts `claude` on the gateway. Restore puts each entry back exactly, refuses any path you changed since, and keeps the backup. `splice install`, `splice setup` and upgrades skip a retired command.
+Retiring refuses a head with a live session and names the session. Otherwise it copies every file splice laid for the head into `<state>/head-backups/<key>/<timestamp>/` (with a `manifest.json`) **before** removing anything. Then it removes the command link, splice's files in the head's Claude folder, and splice's keys in that folder's `.claude.json`, and records the retirement in `<state>/command-retirements.json`. Sessions and transcripts stay. The head stays in `splice.toml`, its provider and login keep serving, and its models stay in `claude`'s list under the same selectors. Retiring the head plain `claude` runs on puts `claude` on the gateway. Restore puts each entry back exactly, refuses any path you changed since, and keeps the backup. `splice install`, `splice setup` and upgrades skip a retired command, and launching a retired command is refused with how to bring it back.
+
+Both verbs print one `splice:` line per head and exit 0 only when every head you named was retired or restored (or already was), and 1 when any stayed as it was: a live session, a changed path, an unreadable backup or a name no head has. `retire --all` with nothing left to retire says so and exits 0. What the backup holds, per head:
+
+| Backed up | Where |
+| --- | --- |
+| the command link in `~/.local/bin` | `<state>/head-backups/<key>/<timestamp>/` |
+| every file and folder splice laid in the head's Claude folder (its `settings.json`, hook scripts, `commands/login.md`, the `/fast` and `/ultrafast` entries, and the links it made to items in your own `~/.claude`), and a copy of the folder's `.claude.json` before splice's keys (the picker cache, the custom-key approvals and the onboarding flag) are removed from it | the same folder, with a `manifest.json` naming each entry's original path, kind and SHA-256 (0600) |
+| the record that the head is retired | `<state>/command-retirements.json` |
+
+The backup is complete before anything is removed: a retirement that cannot finish its backup changes nothing. Files that are yours are never touched (the line `left as it is, not splice's:` names them). To undo, `splice claude restore <command|key>` or `--all`; a restore that finds a path changed since the retirement names it, leaves that head retired and changes nothing for it.
 
 `splice add provider <file|https-url> [--check]` installs a team's published provider definition, checked as boot checks `splice.toml`. It isn't listed in `splice add`'s usage text. A provider can also have its own door command (`[door.commands.<name>]`) and old selector prefixes (`[door.selector_aliases]`). See [Providers and accounts](providers-and-accounts.md#custom-providers) and [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing).
 
@@ -215,7 +253,7 @@ splice launch claude --profile work      # the same, over a filtered Claude fold
 splice launch claude-desktop             # a second, isolated "Claude (Splice)" Desktop
 ```
 
-`splice launch claude` always runs on the door, whatever lane plain `claude` is on, and writes nothing into `~/.claude`. The optional `claude-splice` command is the same launch. `splice launch claude-desktop` starts the installed Desktop with its own profile (`~/.config/claude-splice` on Linux, `~/Library/Application Support/claude-splice` on macOS), leaving your own Desktop and its claude.ai sign-in alone. `--profile` is the only splice flag, and only the `claude` target takes it.
+`splice launch claude` always runs on the door, whatever lane plain `claude` is on, and writes nothing into `~/.claude`. The optional `claude-splice` command is the same launch. `splice launch claude-desktop` starts the installed Desktop with its own profile (`~/.config/claude-splice` on Linux, `~/Library/Application Support/claude-splice` on macOS), leaving your own Desktop and its claude.ai sign-in alone. `splice launch claude` takes `--profile <name>`, `--model <model>`, `--name <seat>`, `--cwd <dir>` (or `--work-dir`), `--detach`, `--brief <text>`, `--json` (only with `--detach`), `--direct` and `--fail-if-exhausted`, and passes every other word, and everything after `--`, to Claude Code. `splice launch claude-desktop` takes no splice flags and passes its arguments to Desktop. The seat options need [`seatd`](getting-started.md#the-seatd-runtime); see [Door and launchers](door-and-launchers.md) for what each does.
 
 A launch profile is a Claude folder of the profile's own, rebuilt from `~/.claude` before every launch (`~/.claude` is read, never written):
 
@@ -247,20 +285,21 @@ splice desktop               # mode, door, default model, picker, last turn
 splice desktop off           # takes out exactly what on put in, and re-applies what was applied before
 ```
 
-If the companion is missing, `on` exits without enabling Desktop when you decline or when it can't ask. `--yes` does not grant consent to download it.
+If `seatd` is missing, `on` asks whether to install it. When you decline or the install fails on a terminal, it offers three choices: retry the install, continue without `seatd` (Desktop is enabled, without the features that need it), or cancel and leave Desktop unchanged. When it can't ask (no terminal), it leaves Desktop unchanged. `--yes` does not grant consent to download it.
 
-Quit Desktop completely and reopen it after `on`, `off` or an upgrade, because Desktop reads its configuration only at launch. Desktop on splice has no claude.ai sign-in: conversations stay on this computer, and Remote Control and Anthropic's cloud environments aren't offered. To keep claude.ai in your usual Desktop, use the side-by-side **Claude (Splice)** app instead. `on` refuses when Claude Desktop's own managed configuration exists (`/etc/claude-desktop/managed-settings.json` on Linux, Desktop's managed preferences on macOS).
+Quit Desktop completely and reopen it after `on`, `off` or an upgrade, because Desktop reads its configuration only at launch. Desktop on splice has no claude.ai sign-in: conversations stay on this computer, and Remote Control and Anthropic's cloud environments aren't offered. To keep claude.ai in your usual Desktop, use the side-by-side **Claude (Splice)** app instead. `on` refuses when Claude Desktop's own managed configuration exists (`/etc/claude-desktop/managed-settings.json` on Linux, Desktop's managed preferences on macOS). On a terminal that refusal opens a menu: launch the isolated Claude (Splice) app instead, use `splice launch claude`, or show the blocking path.
 
 Other parts of the Desktop setup:
 
-- **Managed `processWrapper`.** Antigravity in the Code tab and live model switches need Claude Code's managed settings to name splice's launcher (`processWrapper`), and the source that wins to set `parentSettingsBehavior` to `"merge"`; wherever managed settings exist, Desktop warns in every Code session unless it does. splice never writes that administrator-owned file. It shows both keys, reads the main file and its `managed-settings.d` drop-ins in the order Claude Code merges them, names for each key the last file that mentions it and what that file holds (a `null` there is reported as a value that is not text, which Claude Code takes as the key cleared), and names the places it could not read. It names the file to edit only where a key does not come out as wanted: the file holding a wrong value, or the main file for a key no file sets, on the condition that no unread place sets it; where both keys come out as wanted, it asks only for a check of the places it could not read. It gives the commands that create the file only where nothing is at its path and no drop-in was read, and asks for a restart only after a change:
+- **Managed `processWrapper`.** Antigravity in the Code tab and live model switches need Claude Code's managed settings to name splice's launcher (`processWrapper`), and the source that wins to set `parentSettingsBehavior` to `"merge"`; wherever managed settings exist, Desktop warns in every Code session unless it does. splice never changes that administrator-owned file unless you ask (`--install`, below). `splice desktop wrapper` shows both keys, reads the main file and its `managed-settings.d` drop-ins in the order Claude Code merges them, names for each key the last file that mentions it and what that file holds (a `null` there is reported as a value that is not text, which Claude Code takes as the key cleared), and names the places it could not read. It names the file to edit only where a key does not come out as wanted: the file holding a wrong value, or the main file for a key no file sets, on the condition that no unread place sets it; where both keys come out as wanted, it asks only for a check of the places it could not read. It gives the commands that create the file only where nothing is at its path and no drop-in was read, and asks for a restart only after a change:
 
   ```bash
   splice desktop wrapper --print    # bare "splice desktop wrapper" is the same
   splice desktop wrapper --check    # exit 0 when the merged managed files name splice's laid desktop-launch; its lines say the rest
+  splice desktop wrapper --install  # merge both keys into the managed settings, with a backup
   ```
 
-  Use one flag or the other, not both. The paths are `/etc/claude-code/managed-settings.json` (Linux), `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS) and `C:\Program Files\ClaudeCode\managed-settings.json` (Windows). This is Claude Code's managed file, not Claude Desktop's.
+  Use one flag or the other, not two. `--install` merges only `processWrapper` and `parentSettingsBehavior: "merge"`, so no other key of the file changes. It first copies an existing file to `<file>.splice-backup-<timestamp>`, then writes directly when you can write the file and through `sudo` when you cannot. When the main file is unreadable or owned by an organization, or a drop-in overrides splice's keys, it writes `managed-settings.d/99-splice.json` instead, and when it cannot do either it prints the exact commands to run by hand and exits 1. It reports `already hold both Splice keys` and exits 0 when nothing needs to change. `splice setup`, `splice setup --update`, `splice desktop on` and `splice launch claude-desktop` offer the same install on a terminal. Restart Claude Desktop afterwards. The paths are `/etc/claude-code/managed-settings.json` (Linux), `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS) and `C:\Program Files\ClaudeCode\managed-settings.json` (Windows). This is Claude Code's managed file, not Claude Desktop's.
 - **Policy overrides.** Settings → **Desktop policy** in the console sets 28 Desktop keys (surfaces, effort, permissions, MCP, browser, import) over splice's defaults. A change applies when Desktop is reopened. Hand edits to splice's Desktop configuration were lost at the next `on`; make them here. The file is `~/.splice/state/desktop-policy-overrides.json`.
 - **Profile sync.** Each time splice publishes its configuration, it fills Desktop's third-party profile with Splice's MCP servers (hosted ones through `<state>/desktop-mcp`), your missing MCP entries, preferences and extensions from your usual Desktop, and your `~/.claude/skills`. It only fills in; it never overwrites your own entries.
 - **Session import.** Desktop keeps offering to import your Claude Code CLI sessions; accepting is your choice.
@@ -333,7 +372,7 @@ splice can now write `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) itself:
 **What changed.** Existing `[server]` keys are still supported, and every `spk_…` key keeps working. If `splice check-config` reports that a served head command matches another provider's key, rename either the command or the provider key before starting 0.7.0. 0.7.0 adds:
 
 - **The team door.** The keyed listener answers `POST /door/v1/messages`, `POST /door/v1/messages/count_tokens` and `GET /door/v1/models` with a person's key. Allowlists, caps, budgets and the ledger apply to the provider the model resolves to. `[server] commands` may name a provider key. The `/<command>/` routes keep working beside the door.
-- **Keys.** `[server] key_prefix` (default `"spk_"`) brands new keys. The server **admits** secrets of 32 to 128 characters, and minted keys stay 40. `POST /server/api/keys/import` imports a key from its SHA-256 hash without the secret ever traveling. Key-shaped text in headers and query strings is hash-checked, and only real server keys are withheld from upstream. A gateway turn never forwards the caller's own credential.
+- **Keys.** `[server] key_prefix` (default `"spk_"`) brands new keys, which stay 40 characters; a key the server minted keeps working under any prefix it was minted with. A key imported from another gateway may keep its own shape: a prefix of 4 to 64 letters, digits, `_` and `-`, and a presented key of 16 to 256 printable characters, verified by the SHA-256 of the whole key. `POST /server/api/keys/import` imports a key from its hash without the secret ever traveling, with an optional `team` and `device` label ([Key format and import](team-server-mode.md#key-format-and-import)). Key-shaped text in headers and query strings is hash-checked, and only real server keys are withheld from upstream. A gateway turn never forwards the caller's own credential.
 - **`admin_cidrs`** restricts the listener's admin routes to the listed addresses.
 - **Forward auth.** `[server.forward_auth]` makes `/server/forward-auth` a reverse proxy's auth check for your dashboards. With `browser_origin`, browsers sign in through `[server.signin]`'s OIDC and get signed `__Host-` cookies. A server restart ends every browser session. `[server.signin] hosted_domain` adds a Workspace domain check.
 - **Client distribution.** `[server.client] download_url` lets a new laptop join through the [HTTPS bootstrap](team-server-mode.md#client-distribution). The server serves only the bootstrap script; the release files live at your HTTPS URL.
@@ -341,6 +380,8 @@ splice can now write `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) itself:
 - **Durable state snapshots.** `[server.backup]` snapshots keys, people, budgets, the ledger, the audit log and cost-meter intervals to a folder or an S3-compatible bucket, and restores them on a fresh disk. `splice server backup --now` takes one at once.
 - **The console's Server page** mints and revokes keys, sets people, teams and budgets, shows usage and the audit log, and triggers a backup.
 - **OTLP relay (new in 0.7.0).** `[server.telemetry] forward_to` relays each person's Claude Code telemetry to your collector, stamped with identity. `[server.telemetry.identity_attributes]` renames the person, email and team attributes.
+- **Zero-cut restarts and long drains.** `[server] drain_seconds` (up to 900 seconds by default, `drain_max_seconds` moves that bound) lets answers already begun finish before the listener closes, and under `splice.service` the team listener is handed to the new daemon through systemd socket activation (`splice-server.socket`), so the new daemon takes new turns while the old one finishes its own. See [Pool limits, draining and stalled streams](team-server-mode.md#pool-limits-draining-and-stalled-streams).
+- **Upstream state and readiness.** `[server.state]` reads a file, a URL or a command that reports an upstream `up`, `starting` or `off`, and a turn on a `starting` or `off` upstream is refused with a 503 and `Retry-After` before it reaches the model. See [External upstream state and readiness](team-server-mode.md#external-upstream-state-and-readiness).
 - **`metrics_prefix`** (default `"splice_server_"`) renames the admin Prometheus scrape's metrics.
 - **External cost meters.** `[server.cost_meters.<name>]` bills a GPU box, storage or a worker by the hour, for confirmed running intervals only.
 
@@ -410,7 +451,8 @@ None of these needs any action. See [Architecture and troubleshooting](architect
 - [ ] `splice doctor` is green, and its tools rows read as you expect.
 - [ ] `claude`, then `/model`, lists every signed-in provider's models.
 - [ ] Each head you still use prints its replacement selector, and `splice claude check` reports what still starts past the gateway.
-- [ ] `splice setup --update` has offered what you want: launchers, Desktop, MCP, Codex hooks, modes, auto-update.
+- [ ] `splice setup --update` has offered what you want: `seatd`, launchers, Desktop, the managed policy, MCP, Codex hooks, modes, auto-update.
+- [ ] `seatd`, if you opted in: `splice doctor` shows `seatd` as `installed (0.1.0)`, and `splice session list` answers.
 - [ ] Claude Desktop, if you use it: after `splice desktop on`, Desktop was quit fully and reopened, and `splice desktop` shows mode `app`.
 - [ ] Gemini in the Code tab, if you want it: `splice desktop wrapper --check` exits 0 (the launcher is laid and the managed files it read name it) and asks for no edit: its `what to do:` line, if it prints one, is only the check of the places it did not read. So the files it read give both keys as on the `wanted:` line, `parentSettingsBehavior` to `"merge"` included, and you have checked that the places it names set neither key to another value.
 - [ ] Other machines using your LAN share have re-run `splice remote add http://<box>:<port>`.
@@ -433,6 +475,10 @@ splice upgrade --rollback     # also takes --wait or --now; never --to
 2. Runs the **previous** release's own `check-config` on your current `splice.toml` before anything stops. If 0.6.4 would refuse the file, the rollback refuses, changes nothing and prints every finding. 0.6.4 has no fix session, so none is offered.
 3. With `--wait`, waits for in-flight work first.
 4. Activates the previous release, records the release you left in `<state>/upgrade-rejected` so auto-update skips it, refreshes `splice.service`, restarts the daemon and runs `splice doctor`.
+
+**What it restores.** The previous release's jar (the live `splice.jar` link), its launch shim, and on Linux x86-64 its MCP hub pair, with `releases/current` and `releases/previous` pointing at the right releases. The change is one transaction: when any step fails, every pointer is put back and the output names the one it could not. If you had edited the 0.7.0 launch shim, your edit is saved beside that release as `splice-launch.edited` and is not active.
+
+**What it does not restore or remove.** Your `splice.toml` and its backups, credentials and sign-ins, state and transcripts, the `seatd` bundle, everything 0.7.0 laid for Desktop and for MCP sync, and the retirement backups. [What a rollback leaves behind](#what-a-rollback-leaves-behind) lists them, and [Before you roll back](#before-you-roll-back) says what to undo first.
 
 ### Before you roll back
 
@@ -473,11 +519,15 @@ Compatibility with the 0.6.4 configuration schema (the rollback prints the exact
 
 "The file cannot be decoded" names no line, so search for the table yourself.
 
-What a rollback leaves behind:
+#### What a rollback leaves behind
+
 
 - MCP entries splice synced into agy, Codex and Desktop stay; 0.6.4 neither syncs nor prunes them. The backups are under `~/.splice/state/`.
 - A migrated `~/.codex/hooks.json` keeps its new shape; the old file is `hooks.json.bak`.
 - The side-by-side profile folder, the Antigravity shim and 0.7.0's state files stay on disk; 0.6.4 doesn't use them.
+- The `seatd` bundle in `~/.local/share/splice/seatd/`, its two links in `~/.local/bin` and the record `~/.splice/state/seatd.json` stay; 0.6.4 does not use them. Remove them by hand if you want them gone ([Uninstall and reinstall](getting-started.md#uninstall-and-reinstall)).
+- Claude Code's managed settings keep the `processWrapper` and `parentSettingsBehavior` keys, which `splice desktop wrapper --install` merged (the backup sits beside the file as `<file>.splice-backup-<timestamp>`).
+- The retirement backups under `<state>/head-backups/` and `<state>/command-retirements.json` stay, and `<state>/upgrade-rejected` now names the release you left, so auto-update does not install it again.
 
 ### Returning to 0.7.0
 
@@ -487,13 +537,24 @@ splice upgrade --to v0.7.0
 
 An explicit `--to` installs a release listed in `upgrade-rejected` and takes it off the list. Auto-update skips a rejected release, but a newer release is still offered.
 
+## Uninstall and clean reinstall
+
+Use this when an upgrade or a rollback leaves an install you would rather rebuild. It keeps your configuration unless you remove it.
+
+1. Stop your `seatd` seats with `splice session list` and `splice session stop <name>`; uninstalling does not stop them.
+2. `splice uninstall`. It removes every command link in `~/.local/bin` (your own `claude` stays), the systemd user units on Linux, Splice's `/login`, the bundled plugin files, the `Claude (Splice)` app launcher and what `splice desktop on` changed in Claude Desktop. It leaves the jar, your topology, keys, sign-ins, state and the `seatd` bundle.
+3. To keep nothing, move `~/.local/share/splice`, `~/.config/splice` and `~/.splice` to the trash as [Clean uninstall](disk-and-privacy.md#clean-uninstall) lists them, and remove the two `seatd` links if `ls -l ~/.local/bin/seatd ~/.local/bin/seat` shows they point into the folder you removed.
+4. Install again with the one-liner from [Getting started](getting-started.md#install-a-release). With your configuration kept it ends on `splice setup --update`; on a clean machine it ends on `splice setup`.
+
+[Uninstall and reinstall](getting-started.md#uninstall-and-reinstall) has the commands.
+
 ## Compatibility
 
-splice follows SemVer and is still `0.x`. A patch release (0.4.0 → 0.4.1) never breaks what is
-listed below. A minor release (0.4 → 0.5) may, and when it does its [CHANGELOG](../../CHANGELOG.md)
+splice follows SemVer and is still `0.x`. A patch release (0.7.0 → 0.7.1) never breaks what is
+listed below. A minor release (0.6 → 0.7) may, and when it does its [CHANGELOG](../../CHANGELOG.md)
 entry says so under "Upgrading", with the steps.
 
-What 0.4.x keeps stable, and the check that holds it:
+What stays stable across releases, and the check that holds it:
 
 | Contract | Held by |
 | --- | --- |
@@ -508,8 +569,8 @@ What 0.4.x keeps stable, and the check that holds it:
 Not a contract: log wording, the format of files under the state directory,
 and the Kotlin module API (splice publishes no library).
 
-**Claude Code.** Each release is tested against one Claude Code version in a fresh-machine e2e
-(0.4.0: 2.1.322). When a session runs a newer version, `splice doctor`, `splice status` and
+**Claude Code.** Each release is tested against one Claude Code version in a fresh-machine e2e.
+When a session runs a newer version, `splice doctor`, `splice status` and
 the status line say so.
 
 **Security fixes** land on the latest release only. Report a vulnerability privately, as

@@ -1,6 +1,7 @@
-package splice.server
+package splice.server.state
 
 import io.ktor.http.HttpStatusCode
+import splice.server.ServerAnswer
 
 internal object ServerStateWrite {
     val retired = ServerAnswer.Refused(

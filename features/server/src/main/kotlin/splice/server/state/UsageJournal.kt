@@ -1,0 +1,125 @@
+package splice.server.state
+
+import splice.core.util.SecureFile
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.OpenOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
+
+/** One journal for both current and retiring workers. Its append, repair and snapshot all use the same writer lock. */
+internal class UsageJournal(private val file: Path) {
+    private var cursor = 0L
+
+    fun write(row: PendingUsageRow): Unit = locked {
+        openWritable(file, journalOptions).use { channel ->
+            if (row.written) channel.force(true) else append(channel, row)
+        }
+    }
+
+    private fun append(channel: FileChannel, row: PendingUsageRow) {
+        val start = completeEnd(channel)
+        channel.truncate(start).position(start)
+        try {
+            val bytes = ByteBuffer.wrap((row.line + '\n').toByteArray(Charsets.UTF_8))
+            while (bytes.hasRemaining()) channel.write(bytes)
+            row.written = true
+            channel.force(true)
+        } catch (failure: IOException) {
+            // If force failed and the append cannot be undone, retry force rather than append a duplicate.
+            try {
+                channel.truncate(start)
+                row.written = false
+            } catch (repair: IOException) {
+                failure.addSuppressed(repair)
+            }
+            throw failure
+        }
+    }
+
+    /** One stat when unchanged. A torn tail is outside the immutable prefix and may be replaced at the same size. */
+    inline fun follow(accept: (String) -> Unit) {
+        if (length() == cursor) return
+        val end = locked { FileChannel.open(file, READ, NOFOLLOW_LINKS).use(::completeEnd) }
+        if (end < cursor) throw IOException("the usage journal was truncated while serving")
+        if (end > cursor) readFromCursor(end, accept)
+    }
+
+    private fun completeEnd(channel: FileChannel): Long {
+        var end = channel.size()
+        if (end == 0L) return 0L
+        val tail = ByteBuffer.allocate(TAIL_BYTES)
+        while (end > 0L) {
+            val start = (end - tail.capacity()).coerceAtLeast(0L)
+            tail.clear()
+            tail.limit((end - start).toInt())
+            channel.position(start)
+            while (tail.hasRemaining()) {
+                if (channel.read(tail) < 0) throw IOException("the usage journal ended during tail inspection")
+            }
+            for (index in tail.position() - 1 downTo 0) {
+                if (tail.get(index) == LF) return start + index + 1
+            }
+            end = start
+        }
+        return 0L
+    }
+
+    /** The writer lock captures an immutable prefix; folding it doesn't block another worker's append. */
+    private inline fun readFromCursor(end: Long, accept: (String) -> Unit) {
+        val input = FileChannel.open(file, READ, NOFOLLOW_LINKS).position(cursor)
+        BufferedInputStream(Channels.newInputStream(input)).use { stream ->
+            val line = ByteArrayOutputStream()
+            var position = cursor
+            while (position < end) {
+                val byte = stream.read()
+                if (byte < 0) throw IOException("the usage journal ended before its recorded offset")
+                position++
+                if (byte == LF.toInt()) {
+                    accept(line.toString(Charsets.UTF_8))
+                    cursor = position
+                    line.reset()
+                } else {
+                    line.write(byte)
+                }
+            }
+        }
+    }
+
+    private fun length(): Long = try {
+        Files.size(file)
+    } catch (_: NoSuchFileException) {
+        0L
+    }
+
+    private inline fun <T> locked(work: () -> T): T = synchronized(UsageJournalLock) {
+        val path = file.resolveSibling("${file.fileName}.writers.lock")
+        openWritable(path, lockOptions).use { opened ->
+            opened.lock().use { work() }
+        }
+    }
+
+    private fun openWritable(path: Path, options: Set<OpenOption>): FileChannel {
+        val mode = SecureFile.CREATE_0600
+        return if (mode == null) FileChannel.open(path, options) else FileChannel.open(path, options, mode)
+    }
+}
+
+internal data class PendingUsageRow(val line: String, var written: Boolean = false)
+
+// FileLock excludes other processes; the monitor also excludes other journal instances in this JVM.
+private object UsageJournalLock
+
+private val journalOptions = setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS)
+private val lockOptions = setOf<OpenOption>(CREATE, WRITE, NOFOLLOW_LINKS)
+private const val TAIL_BYTES = 4096
+private const val LF: Byte = 10

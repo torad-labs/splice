@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import splice.core.util.SafeFailureText
+import splice.server.state.PendingUsageRow
+import splice.server.state.UsageJournal
 import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
@@ -33,7 +35,7 @@ internal class UsageLedger(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
-    private val journal = RetiredRowStore(file)
+    private val journal = UsageJournal(file)
     private val state = Any()
     private val rows = ConcurrentLinkedQueue<LedgerRow>()
     private val unwritten = ArrayDeque<PendingUsageRow>()

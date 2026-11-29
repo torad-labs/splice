@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
+import java.nio.file.attribute.PosixFilePermissions
 
 internal class LateUsageReplayTest {
     @TempDir
@@ -31,7 +32,16 @@ internal class LateUsageReplayTest {
         )
 
         predecessor.add(row)
-        Files.writeString(file, """{"person":"broken""", APPEND)
+        val lock = state.resolve("ledger.jsonl.writers.lock")
+        assertEquals(0L, Files.size(lock))
+        if (Files.getFileStore(state).supportsFileAttributeView("posix")) {
+            val ownerOnly = PosixFilePermissions.fromString("rw-------")
+            assertEquals(ownerOnly, Files.getPosixFilePermissions(file))
+            assertEquals(ownerOnly, Files.getPosixFilePermissions(lock))
+        }
+        // A fully written JSON object without LF is not a committed row. The next append can leave
+        // the file at its previous size, so a reader cannot cache the size of an incomplete tail.
+        Files.writeString(file, predecessor.line(row) + " ", APPEND)
         assertEquals(listOf(row), successor.all())
         assertEquals(listOf(row), successor.all())
 

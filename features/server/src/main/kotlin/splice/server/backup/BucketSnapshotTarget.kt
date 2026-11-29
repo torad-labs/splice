@@ -79,7 +79,7 @@ internal class BucketSnapshotTarget(
             val answer = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray())
             when (val status = answer.statusCode()) {
                 in HttpStatus.OK..HttpStatus.MAX_SUCCESS -> SnapshotRead.Found(answer.body())
-                HttpStatus.NOT_FOUND -> SnapshotRead.Missing
+                HttpStatus.NOT_FOUND -> classifyNotFound(answer.body())
                 else -> SnapshotRead.Failed("the backup bucket answered $status")
             }
         } catch (e: IOException) {
@@ -89,6 +89,24 @@ internal class BucketSnapshotTarget(
             SnapshotRead.Failed("backup restore interrupted: ${SafeFailureText.render(e)}")
         }
     }
+
+    private fun classifyNotFound(body: ByteArray): SnapshotRead = when (val code = s3ErrorCode(body)) {
+        S3_NO_SUCH_KEY -> SnapshotRead.Missing
+        null -> SnapshotRead.Failed("the backup bucket answered 404 without an S3 NoSuchKey error")
+        else -> SnapshotRead.Failed("the backup bucket answered 404 ($code)")
+    }
+
+    private fun s3ErrorCode(body: ByteArray): String? {
+        if (body.isEmpty()) return null
+        val head = String(body, 0, minOf(body.size, MAX_S3_ERROR_BYTES), Charsets.UTF_8)
+        val errorStart = head.indexOf(S3_ERROR_OPEN)
+        val validRoot = errorStart >= 0 &&
+            head.getOrNull(errorStart + S3_ERROR_OPEN.length)?.let { it in S3_TAG_DELIMITERS } == true
+        val codeStart = if (validRoot) head.indexOf(S3_CODE_OPEN, errorStart) else -1
+        val valueStart = codeStart + S3_CODE_OPEN.length
+        val codeEnd = if (codeStart >= 0) head.indexOf(S3_CODE_CLOSE, valueStart) else -1
+        return if (codeEnd > valueStart) head.substring(valueStart, codeEnd).trim().takeIf(String::isNotEmpty) else null
+    }
 }
 
 // why: ten seconds bounds connecting to an unreachable object store at boot or during a snapshot.
@@ -96,3 +114,12 @@ private const val BACKUP_CONNECT_SECONDS = 10L
 
 // why: one minute covers uploading or downloading a team server's state bundle on a slow link.
 private const val BACKUP_IO_SECONDS = 60L
+
+// why: S3 XML error bodies (NoSuchKey, NoSuchBucket) are a few hundred bytes; 4 KiB bounds scanning unexpected 404s.
+private const val MAX_S3_ERROR_BYTES = 4096
+
+private const val S3_NO_SUCH_KEY = "NoSuchKey"
+private const val S3_ERROR_OPEN = "<Error"
+private const val S3_CODE_OPEN = "<Code>"
+private const val S3_CODE_CLOSE = "</Code>"
+private const val S3_TAG_DELIMITERS = "> \t\n\r"

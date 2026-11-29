@@ -170,6 +170,63 @@ internal class ServerTelemetryRelayTest {
     }
 
     @Test
+    fun `snake_case OTLP JSON metrics, logs, and traces are canonicalized and stamped with server identity`() {
+        val key = open()
+        val cases = listOf(
+            Triple("metrics", "resource_metrics", "resourceMetrics"),
+            Triple("logs", "resource_logs", "resourceLogs"),
+            Triple("traces", "resource_spans", "resourceSpans"),
+        )
+        for ((signal, snakeKey, camelKey) in cases) {
+            val body = """{"$snakeKey":[{"resource":{"attributes":[
+                {"key":"user.email","value":{"string_value":"mallory@evil.test"}},
+                {"key":"splice.team","value":{"string_value":"spoofed"}},
+                {"key":"service.name","value":{"string_value":"claude-code"}}]}}]}"""
+            assertEquals(200, post(signal, "application/json; charset=utf-8", body.encodeToByteArray(), key))
+            val got = Json.parseToJsonElement(next().second.decodeToString()).jsonObject
+            assertEquals(setOf(camelKey), got.keys, "top-level envelope must canonicalize to $camelKey")
+            val attrs = got.getValue(camelKey).jsonArray.single().jsonObject
+                .getValue("resource").jsonObject.getValue("attributes").jsonArray
+            val values = attrs.associate { attr ->
+                val valueObj = attr.jsonObject.getValue("value").jsonObject
+                val text = (valueObj["stringValue"] ?: valueObj.getValue("string_value")).jsonPrimitive.content
+                attr.jsonObject.getValue("key").jsonPrimitive.content to text
+            }
+            assertEquals(
+                mapOf(
+                    "service.name" to "claude-code",
+                    "splice.person" to "ann@team.example",
+                    "user.email" to "ann@team.example",
+                    "splice.team" to "core",
+                ),
+                values,
+            )
+        }
+    }
+
+    @Test
+    fun `unrecognized or ambiguous OTLP JSON payloads are rejected with 400 and never forwarded`() {
+        val key = open()
+        val badPayloads = listOf(
+            "metrics" to """{"resourceMetrics":[],"resource_metrics":[{"resource":{"attributes":[
+                {"key":"user.email","value":{"stringValue":"mallory@evil.test"}}]}}]}""",
+            "metrics" to """{"resource_logs":[{"resource":{"attributes":[]}}]}""",
+            "logs" to """{"unknown_envelope":[{"resource":{"attributes":[]}}]}""",
+            "traces" to """{}""",
+            "logs" to """{"resourceLogs":[],"extra":1}""",
+            "metrics" to """{"resourceMetrics":[],"resourceMetrics":[{"resource":{"attributes":[]}}]}""",
+        )
+        for ((signal, payload) in badPayloads) {
+            assertEquals(
+                400,
+                post(signal, "application/json", payload.encodeToByteArray(), key),
+                "expected 400 for $signal payload: $payload",
+            )
+        }
+        assertNull(received.poll(200, TimeUnit.MILLISECONDS), "rejected payloads must never reach the collector")
+    }
+
+    @Test
     fun `the profile names the relay where a trusted proxy says the laptop reached the server, and no one else`() {
         val key = open(trustedProxies = listOf("127.0.0.1"))
         val proxy = mapOf("X-Forwarded-Proto" to "https", "X-Forwarded-Host" to "gateway.team.example")

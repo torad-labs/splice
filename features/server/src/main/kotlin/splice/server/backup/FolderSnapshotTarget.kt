@@ -8,6 +8,8 @@ import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.NotDirectoryException
 import java.nio.file.Path
 
 internal class FolderSnapshotTarget(
@@ -26,17 +28,29 @@ internal class FolderSnapshotTarget(
     }
 
     override fun get(key: String): SnapshotRead {
-        val file = dir.resolve(key)
-        return when {
-            !Files.exists(dir) -> SnapshotRead.Failed("backup directory does not exist: $dir")
-            !Files.isDirectory(dir) -> SnapshotRead.Failed("backup path is not a directory: $dir")
-            !Files.exists(file) -> SnapshotRead.Missing
-            else -> readBytes(file)
-        }
+        val dirFailure = checkDirectory()
+        return dirFailure ?: readBytes(dir.resolve(key))
+    }
+
+    private fun checkDirectory(): SnapshotRead.Failed? = try {
+        Files.newDirectoryStream(dir).use { }
+        null
+    } catch (_: NoSuchFileException) {
+        SnapshotRead.Failed("backup directory does not exist: $dir")
+    } catch (_: NotDirectoryException) {
+        SnapshotRead.Failed("backup path is not a directory: $dir")
+    } catch (e: IOException) {
+        SnapshotRead.Failed("could not inspect backup directory $dir: ${SafeFailureText.render(e)}")
     }
 
     private fun readBytes(file: Path): SnapshotRead = try {
         SnapshotRead.Found(Files.readAllBytes(file))
+    } catch (_: NoSuchFileException) {
+        if (Files.isSymbolicLink(file)) {
+            SnapshotRead.Failed("backup snapshot symlink target is missing: $file")
+        } else {
+            SnapshotRead.Missing
+        }
     } catch (e: IOException) {
         SnapshotRead.Failed("could not read $file: ${SafeFailureText.render(e)}")
     }

@@ -50,3 +50,6 @@ internal val snapshotStateFiles: List<String> = listOf(
 )
 
 internal const val LATEST_SNAPSHOT_KEY: String = "splice-state/latest.json"
+
+/** Presence in `<state>/server` means a restore started and has not yet written every file; boot must finish or fail. */
+internal const val RESTORE_IN_PROGRESS_MARKER: String = ".restore-in-progress"

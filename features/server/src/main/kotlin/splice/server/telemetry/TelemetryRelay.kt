@@ -54,13 +54,14 @@ internal class TelemetryRelay(
         val signal = OtlpSignal.entries.firstOrNull { rest == listOf(OTLP_VERSION, it.segment) }
             ?.takeIf { call.request.httpMethod == HttpMethod.Post }
         val type = call.request.headers[HttpHeaders.ContentType].orEmpty()
-        val asJson = type.startsWith(JSON_TYPE)
+        val mediaType = type.substringBefore(';').trim().lowercase()
+        val asJson = mediaType == JSON_TYPE
         when {
             signal == null -> {
                 val routes = OtlpSignal.entries.joinToString(",") { it.segment }
                 voice.refuse(call, HttpStatus.NOT_FOUND, "no such path; OTLP is POST /server/otlp/v1/{$routes}")
             }
-            !asJson && !PROTOBUF_TYPES.any(type::startsWith) ->
+            !asJson && mediaType !in PROTOBUF_TYPES ->
                 voice.refuse(call, HttpStatus.BAD_REQUEST, "an OTLP request is $JSON_TYPE or ${PROTOBUF_TYPES[0]}")
             else -> relayed(call, signal, type, asJson, ResourceStamp(person, team, identity))
         }

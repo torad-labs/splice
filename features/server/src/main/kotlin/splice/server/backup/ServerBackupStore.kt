@@ -57,22 +57,22 @@ public class ServerBackupStore public constructor(
     @Volatile
     private var target: SnapshotTarget? = null
 
-    /** Restores state files from `[server.backup]` when [folder] holds none; fails closed if the backup cannot be read
-     *  so a fresh disk never starts empty over an existing snapshot. Must run before stores read [folder]. */
+    /** Restores state files from `[server.backup]` when [folder] holds none or a previous restore was interrupted;
+     *  fails closed if the backup cannot be read so a fresh or partial disk never boots over an existing snapshot.
+     *  Must run before stores read [folder]. */
     public fun restoreIfEmpty(env: EnvReader) {
-        if (!config.declared) return
-        val hasLocal = snapshotStateFiles.any { Files.exists(folder.resolve(it)) }
-        if (hasLocal) return
-        val store = resolve(env) ?: error("backup target '${config.to}' could not be resolved")
-        when (val read = store.get(LATEST_SNAPSHOT_KEY)) {
-            SnapshotRead.Missing -> run.log(
-                "[server] backup ${LogSafe.str(config.to)} has no snapshot yet; starting fresh\n",
-            )
-            is SnapshotRead.Failed -> error(
-                "refusing to start empty over an unreachable backup (${config.to}): ${read.why}",
-            )
-            is SnapshotRead.Found -> applyRestore(read.bytes)
+        val marker = folder.resolve(RESTORE_IN_PROGRESS_MARKER)
+        val interrupted = Files.exists(marker)
+        if (!config.declared) {
+            check(!interrupted) {
+                "refusing to start over an interrupted restore in $folder: [server.backup] is not configured"
+            }
+            return
         }
+        val hasLocal = snapshotStateFiles.any { Files.isRegularFile(folder.resolve(it)) }
+        if (hasLocal && !interrupted) return
+        val store = resolve(env) ?: error("backup target '${config.to}' could not be resolved")
+        handleRestoreRead(store.get(LATEST_SNAPSHOT_KEY), marker, interrupted)
     }
 
     /** Starts scheduled snapshots to `[server.backup]`; no-op when undeclared. */
@@ -109,16 +109,48 @@ public class ServerBackupStore public constructor(
         return SnapshotTargets(run.io).of(config, BucketReach(names, env, run.clock, run.waiter))
     }
 
-    private fun applyRestore(bytes: ByteArray) {
+    private fun handleRestoreRead(read: SnapshotRead, marker: Path, interrupted: Boolean) {
+        when (read) {
+            SnapshotRead.Missing -> {
+                check(!interrupted) {
+                    "refusing to start over an interrupted restore: backup (${config.to}) has no snapshot to resume"
+                }
+                run.log("[server] backup ${LogSafe.str(config.to)} has no snapshot yet; starting fresh\n")
+            }
+            is SnapshotRead.Failed -> {
+                val prefix = if (interrupted) {
+                    "refusing to start over an interrupted restore with an unreachable backup"
+                } else {
+                    "refusing to start empty over an unreachable backup"
+                }
+                error("$prefix (${config.to}): ${read.why}")
+            }
+            is SnapshotRead.Found -> applyRestore(read.bytes, marker)
+        }
+    }
+
+    private fun applyRestore(bytes: ByteArray, marker: Path) {
         val parsed = codec.decode(bytes)
         Files.createDirectories(folder)
-        parsed.files.forEach { (name, content) ->
-            SecureFile.writeAtomic0600(folder.resolve(name), content)
+        writeStateFile(marker, parsed.takenAt)
+        for (name in snapshotStateFiles) {
+            val destination = folder.resolve(name)
+            val content = parsed.files[name]
+            if (content != null) {
+                writeStateFile(destination, content)
+            } else {
+                Files.deleteIfExists(destination)
+            }
         }
+        Files.deleteIfExists(marker)
         run.log(
             "[server] restored ${parsed.files.size} state file(s) from backup ${LogSafe.str(config.to)} " +
                 "(taken ${LogSafe.str(parsed.takenAt)})\n",
         )
+    }
+
+    private fun writeStateFile(path: Path, content: String) {
+        SecureFile.writeAtomic0600(path, content)
     }
 
     private suspend fun tick() {
@@ -132,6 +164,15 @@ public class ServerBackupStore public constructor(
         val now = run.clock.instant()
         val takenAt = now.toString()
         val hourKey = BACKUP_HOUR_FILE.format(now)
+        val incomplete = withContext(run.io) { Files.exists(folder.resolve(RESTORE_IN_PROGRESS_MARKER)) }
+        if (incomplete) {
+            return@withLock SnapshotDone(
+                hourKey,
+                0,
+                takenAt,
+                "refusing to snapshot while an interrupted restore marker is present in $folder",
+            )
+        }
         val files = withContext(run.io) { codec.readLocalFiles(folder) }
         val payload = codec.encode(takenAt, files)
         val hourErr = store.put(hourKey, payload)

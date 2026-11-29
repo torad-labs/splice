@@ -13,10 +13,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.desktop.setup.DesktopPolicyLayers
 import splice.app.desktop.setup.PolicyOverridesRead
+import splice.client.desktop.AUTO_MODE_RULES_MAX_CHARS
 import splice.client.desktop.DesktopPolicyCatalog
 import splice.client.desktop.DesktopPolicyField
 import splice.client.desktop.DesktopPolicyGroup
 import splice.client.desktop.DesktopPolicyKind
+import splice.client.desktop.GatewayModel
 
 /** A PATCH body read: the values to keep and the keys to put back to the default, or why it is refused. */
 internal sealed class PolicyPatch {
@@ -43,13 +45,18 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
     fun changed(held: JsonObject, patch: PolicyPatch.Changes): JsonObject = JsonObject(held + patch.set - patch.reset)
 
     /** The policy as Settings draws it, from [layers] and the overrides file as [read] holds it. */
-    fun snapshot(layers: DesktopPolicyLayers, read: PolicyOverridesRead, restartRequired: Boolean): JsonObject {
+    fun snapshot(
+        layers: DesktopPolicyLayers,
+        read: PolicyOverridesRead,
+        restartRequired: Boolean,
+        models: List<GatewayModel> = emptyList(),
+    ): JsonObject {
         val held = (read as? PolicyOverridesRead.Held)?.values ?: JsonObject(emptyMap())
         val base = layers.base()
         val effective = layers.effective(base, held)
         val groups = DesktopPolicyGroup.entries.map { group ->
             val keys = catalog.fields.filter { it.group == group }
-                .map { describe(it, Values(base[it.key], effective[it.key], held[it.key])) }
+                .map { describe(it, Values(base[it.key], effective[it.key], held[it.key]), models) }
             buildJsonObject {
                 put("id", group.wire)
                 put("title", group.title)
@@ -75,7 +82,11 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
         }
     }
 
-    private fun describe(field: DesktopPolicyField, values: Values): JsonObject = buildJsonObject {
+    private fun describe(
+        field: DesktopPolicyField,
+        values: Values,
+        models: List<GatewayModel>,
+    ): JsonObject = buildJsonObject {
         put("key", field.key)
         put("label", field.label)
         put("description", field.description)
@@ -86,6 +97,19 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
                 put("min", kind.min)
                 put("max", kind.max)
             }
+            DesktopPolicyKind.Model -> put(
+                "models",
+                JsonArray(
+                    models.map { m ->
+                        buildJsonObject {
+                            put("id", m.id)
+                            put("label", m.displayName)
+                            put("provider", m.description)
+                        }
+                    },
+                ),
+            )
+            DesktopPolicyKind.AutoModeRules -> put("max_chars", AUTO_MODE_RULES_MAX_CHARS)
             DesktopPolicyKind.Switch,
             DesktopPolicyKind.Hosts,
             DesktopPolicyKind.Marketplaces,

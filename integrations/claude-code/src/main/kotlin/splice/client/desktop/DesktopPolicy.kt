@@ -26,11 +26,14 @@ internal class DesktopPolicy(private val setup: ClaudeCodeSetup) {
         val suggestions = setup.promptSuggestionEnabled()
             ?.let { mapOf(POLICY_PROMPT_SUGGESTION to JsonPrimitive(it)) }
             .orEmpty()
+        val autoMode = setup.autoModeRules()
+            ?.let { mapOf(POLICY_AUTO_MODE_RULES to it) }
+            .orEmpty()
         val added = setup.marketplaces()
         val markets = both(defaults[POLICY_MARKETPLACES], added).takeIf { added.isNotEmpty() }
             ?.let { mapOf(POLICY_MARKETPLACES to it) }
             .orEmpty()
-        return JsonObject(given() + defaults + effort + permMode + suggestions + markets)
+        return JsonObject(given() + defaults + effort + permMode + suggestions + autoMode + markets)
     }
 
     /** Projects and auto mode, on unless the person sets them otherwise (in Desktop, or in the console's Desktop
@@ -107,6 +110,7 @@ private const val POLICY_EFFORT = "defaultModelEffort"
 private const val POLICY_MARKETPLACES = "allowedPluginMarketplaces"
 private const val POLICY_PERMISSION_MODE = "codeDefaultPermissionMode"
 private const val POLICY_PROMPT_SUGGESTION = "promptSuggestionEnabled"
+private const val POLICY_AUTO_MODE_RULES = "autoModeRules"
 
 /** Desktop's key for its claude.ai import settings, an object a configuration may hold part of. */
 public const val POLICY_IMPORT: String = "claudeAiImport"

@@ -61,6 +61,13 @@ public class DesktopPolicyCatalog {
             switch("modelPrefer1mContext", "Prefer 1M context", "Use the long window where a model has one"),
             of("codeDefaultPermissionMode", Choice(desktopPermissionModes), "Permission mode", "How Code asks first"),
             switch("autoModeEnabled", "Auto mode", "Code sessions may run in auto mode"),
+            of(
+                "autoModeClassifierModel",
+                DesktopPolicyKind.Model,
+                "Auto mode classifier model",
+                CLASSIFIER_MODEL_ABOUT,
+            ),
+            of("autoModeRules", DesktopPolicyKind.AutoModeRules, "Auto mode rules", AUTO_MODE_RULES_ABOUT),
             switch("promptSuggestionEnabled", "Prompt suggestions", "Suggest the next prompt"),
         )
     }
@@ -122,3 +129,6 @@ private const val MARKETS_ABOUT = "GitHub repositories (owner/repo) or marketpla
 
 // What the MCP timeout bounds, as its row reads it; the field says its unit and range.
 private const val TIMEOUT_ABOUT = "How long one MCP tool call may run"
+
+private const val CLASSIFIER_MODEL_ABOUT = "Gateway model ID for auto mode security checks"
+private const val AUTO_MODE_RULES_ABOUT = "Allow, soft deny, hard deny, environment, and shell check rules"

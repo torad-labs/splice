@@ -89,9 +89,9 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
         return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + ("published" to count)))
     }
 
-    private fun snapshot(desktop: DesktopPolicyTarget, restart: Boolean): JsonObject {
+    private suspend fun snapshot(desktop: DesktopPolicyTarget, restart: Boolean): JsonObject {
         val read = desktop.policyLayers.overrides?.read() ?: PolicyOverridesRead.Held(JsonObject(emptyMap()), listOf())
-        return ops.snapshot(desktop.policyLayers, read, restart)
+        return ops.snapshot(desktop.policyLayers, read, restart, desktop.gatewayModels())
     }
 
     /** A status and the body it is answered with. */

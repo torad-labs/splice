@@ -3,6 +3,8 @@
 // to every Desktop on the door, and whether Desktop has yet to read the last one.
 package splice.app.desktop.setup
 
+import splice.client.desktop.GatewayModel
+
 internal interface DesktopPolicyTarget {
     /** splice's policy for Desktop, layer by layer; its overrides are the console's values. */
     val policyLayers: DesktopPolicyLayers
@@ -14,4 +16,7 @@ internal interface DesktopPolicyTarget {
     /** Whether Desktop has not been reopened since splice last changed its configuration; null when that can't be
      *  told. */
     fun restartPending(): Boolean?
+
+    /** Served gateway models for Desktop policy model pickers (e.g. `autoModeClassifierModel`). */
+    suspend fun gatewayModels(): List<GatewayModel> = emptyList()
 }

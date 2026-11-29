@@ -37,6 +37,17 @@ internal class ClaudeCodeSetup(private val claudeDir: Path) {
     fun promptSuggestionEnabled(): Boolean? =
         settingString(CLAUDE_PROMPT_SUGGESTION)?.toBooleanStrictOrNull()
 
+    /** The auto mode rules object from Claude Code (`autoMode` in `settings.local.json` or `settings.json`), when
+     *  non-empty and valid against Desktop's `autoModeRules` schema. */
+    fun autoModeRules(): JsonObject? =
+        validAutoMode(held(CLAUDE_LOCAL_SETTINGS_FILE)?.get(CLAUDE_AUTO_MODE))
+            ?: validAutoMode(held(DESKTOP_SETTINGS_FILE)?.get(CLAUDE_AUTO_MODE))
+
+    private fun validAutoMode(element: JsonElement?): JsonObject? {
+        val obj = (element as? JsonObject)?.takeIf { it.isNotEmpty() } ?: return null
+        return obj.takeIf { AutoModeRulesPolicy.refusal(it) == null }
+    }
+
     /** The marketplaces the person added that Desktop's configuration can name, combining
      *  `plugins/known_marketplaces.json`, `settings.json`, and `settings.local.json`'s `extraKnownMarketplaces`.
      *  A GitHub repository, git remote or hosted marketplace file is carried with its branch and folder;
@@ -92,6 +103,7 @@ private const val CLAUDE_EFFORT_LEVEL = "effortLevel"
 private const val CLAUDE_PERMISSIONS = "permissions"
 private const val CLAUDE_DEFAULT_MODE = "defaultMode"
 private const val CLAUDE_PROMPT_SUGGESTION = "promptSuggestionEnabled"
+private const val CLAUDE_AUTO_MODE = "autoMode"
 private const val EXTRA_KNOWN_MARKETPLACES = "extraKnownMarketplaces"
 
 // The levels Desktop's `defaultModelEffort` takes; Claude Code has others (`auto`) that Desktop would read as none.

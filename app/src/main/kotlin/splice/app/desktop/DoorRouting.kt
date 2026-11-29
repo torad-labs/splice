@@ -41,9 +41,10 @@ internal class DoorRouting {
         return onProvider(ask, provider, model.upstream)
     }
 
-    /** [provider] running [ask] as [upstream], with [ask]'s session on [provider] from now. */
+    /** [provider] running [ask] as [upstream], with [ask]'s session on [provider] from now unless [ask] is an
+     *  auto-mode security review (side classifier calls never hijack the session's tracked provider). */
     private fun onProvider(ask: DoorAsk, provider: ServedProvider, upstream: String): DoorRoute {
-        ask.session?.let { sessions.put(it, provider.key) }
+        if (!ask.autoModeReview) ask.session?.let { sessions.put(it, provider.key) }
         return DoorRoute(provider, upstream)
     }
 
@@ -57,16 +58,16 @@ internal class DoorRouting {
         val native = tiers.modelOf(base)
         val picked = named && !ask.probe
         // A named model of Anthropic's a provider serves exactly runs there, as it always did. A bare Claude id no
-        // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) is not a
-        // model named for a provider: custom-provider (cp-tiers) runs it on the session's provider as its model_slots
-        // map it, else on the provider's pinned model.
-        val exact = native?.takeIf { picked }?.let { served(lineup, ask, it) }
+        // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) and its
+        // auto-mode security review are not user-chosen models: when no available Anthropic provider serves the exact
+        // Claude ID, they fall back to the session's provider (using its tier slot or pinned model) or caller default.
+        val exact = native?.takeIf { picked || ask.autoModeReview }?.let { served(lineup, ask, it) }
         val decided = Tier(tier, native, default, picked)
         return routeOf(lineup, ask, decided, exact, heldProvider(lineup, ask))
     }
 
     /** Where [decided] runs: the exact model a provider serves, nothing for a bare Claude id no provider serves, the
-     *  session's provider for its own tier alias, else the default. */
+     *  session's provider for its own tier alias or auto-mode review, else the default. */
     private fun routeOf(
         lineup: DesktopLineup,
         ask: DoorAsk,
@@ -75,13 +76,17 @@ internal class DoorRouting {
         held: ServedProvider?,
     ): DoorRoute? = when {
         exact != null -> exact
-        // Claude Code's own tier alias always runs: on the session's provider, else the caller's default model.
-        ask.model.startsWith(ANTHROPIC_ALIAS) -> held?.let { onHeld(lineup, it, decided.native, decided.name) }
-            ?: defaulted(lineup, decided.name, decided.default)
+        // Claude Code's own tier alias and auto-mode review always run: on the session's provider, else the caller's
+        // default model.
+        ask.model.startsWith(ANTHROPIC_ALIAS) || ask.autoModeReview -> fallbackRoute(lineup, decided, held)
         refused(decided, held ?: defaultProvider(lineup, decided.default)) -> null
         held != null -> onHeld(lineup, held, decided.native, decided.name)
         else -> sideCall(lineup, decided)
     }
+
+    private fun fallbackRoute(lineup: DesktopLineup, decided: Tier, held: ServedProvider?): DoorRoute? =
+        held?.let { onHeld(lineup, it, decided.native, decided.name) }
+            ?: defaulted(lineup, decided.name, decided.default)
 
     /** Whether a named model of Anthropic's, no provider serving it, is refused rather than run on the provider it
      *  would land on ([landing]: the session's, else the caller's default's). A provider whose `model_slots` names a
@@ -119,16 +124,20 @@ internal class DoorRouting {
         return DoorRoute(provider, exact?.upstream ?: provider.tiers[tier] ?: lineup.pinnedId(provider))
     }
 
-    /** A picker ID picks the same provider here that supplied it to discovery, even when another serves the ID. */
+    /** A picker ID picks the same provider here that supplied it to discovery, even when another serves the ID.
+     *  For an auto-mode review, providers currently at quota limit are skipped so the review falls back to the
+     *  session's provider instead of failing on a spent Anthropic account. */
     private fun served(lineup: DesktopLineup, ask: DoorAsk, native: String): DoorRoute? {
-        val row = lineup.picker.firstOrNull { names(it, native) }
-            ?: lineup.models.firstOrNull { names(it, native) }
+        val row = lineup.picker.firstOrNull { names(it, native, ask.autoModeReview) }
+            ?: lineup.models.firstOrNull { names(it, native, ask.autoModeReview) }
             ?: return null
-        return lineup.providers.firstOrNull { it.key == row.provider }?.let { onProvider(ask, it, row.upstream) }
+        return lineup.providers
+            .firstOrNull { it.key == row.provider && (!ask.autoModeReview || it.quotaFull() == null) }
+            ?.let { onProvider(ask, it, row.upstream) }
     }
 
-    private fun names(row: DoorModel, native: String): Boolean =
-        tiers.modelOf(ModelTierSuffix.strip(row.upstream)) == native
+    private fun names(row: DoorModel, native: String, skipFull: Boolean = false): Boolean =
+        tiers.modelOf(ModelTierSuffix.strip(row.upstream)) == native && (!skipFull || row.full == null)
 
     /** [tier] in a session that named no selector: the default's provider's model for [tier] when its `model_slots`
      *  names one, else the default model; the first provider's model for [tier] when the default is out of the door. */

@@ -27,6 +27,7 @@ import splice.core.speed.SessionSpeeds
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
 import splice.http.JsonReply
 import splice.provider.antigravity.door.DoorAgyGuard
@@ -112,7 +113,13 @@ internal class DesktopDoor(
         val request = read(call, caller, lineup) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val headers = call.request.headers
-        val ask = DoorAsk(request, model, headers[SESSION_HEADER], appMode = windows.app(headers))
+        val ask = DoorAsk(
+            request,
+            model,
+            headers[SESSION_HEADER],
+            appMode = windows.app(headers),
+            autoModeReview = AutoModeReviewMarker.matchesRequest(request),
+        )
         caller.asked(ask)
         val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)

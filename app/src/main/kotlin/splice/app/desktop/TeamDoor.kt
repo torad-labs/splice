@@ -18,6 +18,7 @@ import splice.core.client.SESSION_HEADER
 import splice.core.topology.Topology
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.util.JsonScalars
+import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
 import splice.head.GatewayTurn
 import splice.head.ListenerSays
@@ -63,7 +64,12 @@ internal class TeamDoor : TeamGateway {
         val lineup = open.providers.lineup().serving { open.allows(it, serves) }
         val request = read(call, voice, lineup) ?: return null
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
-        val ask = DoorAsk(request, model, call.request.headers[SESSION_HEADER])
+        val ask = DoorAsk(
+            request,
+            model,
+            call.request.headers[SESSION_HEADER],
+            autoModeReview = AutoModeReviewMarker.matchesRequest(request),
+        )
         val route = routing.of(lineup, ask, default = null, named = true)
             ?: return refused(call, voice, HttpStatus.BAD_REQUEST, "model \"$model\" is not served here")
         return Routed(call, route, ask, counting, open.namesOf(route.provider.key))

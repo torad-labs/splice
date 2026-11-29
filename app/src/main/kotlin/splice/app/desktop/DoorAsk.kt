@@ -6,14 +6,16 @@ import splice.core.model.ClientWindow
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 
-/** What a door turn asks: its body, the model it names, the session it is a turn of, and, for a request of Claude
- *  Desktop's app mode, what the request reveals about the Code tab's window ([appWindow]). */
+/** What a door turn asks: its body, the model it names, the session it is a turn of, whether it is an auto-mode
+ *  security review ([autoModeReview]), and, for a request of Claude Desktop's app mode, what the request reveals
+ *  about the Code tab's window ([appWindow]). */
 internal data class DoorAsk(
     val request: JsonObject,
     val model: String,
     val session: String?,
     val appWindow: ClientWindow? = null,
     val appMode: Boolean = false,
+    val autoModeReview: Boolean = false,
 ) {
     /** Whether this is Claude Code's start-up check: one token, not streamed (desktop-door.md's table), whose answer
      *  no one reads. */

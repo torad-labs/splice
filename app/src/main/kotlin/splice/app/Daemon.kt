@@ -12,6 +12,7 @@
 // constructor, fields, start(), and stop(); everything else delegates to those collaborators.
 package splice.app
 
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -420,8 +421,7 @@ public class Daemon(
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         controlPlane.serverMode = server
-        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
-        controlPlane.desktop = desktop
+        openDesktop(controlPort)
         joinAntigravity()
         controlPlane.start(
             controlPort = controlPort,
@@ -439,6 +439,19 @@ public class Daemon(
         prices.start()
         val degraded = if (failed.isEmpty()) "" else " DEGRADED=${failed.keys}"
         log("[daemon] up: control :$controlPort, heads ${heads.keys}$degraded\n")
+    }
+
+    private suspend fun openDesktop(controlPort: Int) {
+        val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
+        val openingRevision = changes.value
+        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
+        controlPlane.desktop = desktop
+        if (topology.server.upstreams.isNotEmpty()) {
+            controlPlane.probeScope.launch {
+                // Do not miss a change during open; the publisher always reads the current snapshot.
+                changes.dropWhile { it == openingRevision }.collect { desktop.republish() }
+            }
+        }
     }
 
     /** desktop-antigravity: Antigravity's models are asked of agy in the background, since agy asks Google for them;

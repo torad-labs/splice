@@ -22,17 +22,14 @@
 .sh-ps { flex: none; color: var(--text-mute); }
 .sh-band .chip { font-size: var(--pg-t-1); }
 
-/* ---------- the head: what the other computer types, and what it keeps ---------- */
-/* below 2,200 px the head is two columns (heading, line and what it keeps left; the command right); from 2,200 px it is a
-   column on the shell's four */
-.pg-split > .sh-head { grid-template-rows: auto auto 1fr; }
+/* ---------- the head: two crisp columns (heading + keep left, one-line command right) across the 108rem frame ---------- */
+.pg-split > .sh-head { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); grid-template-rows: auto auto 1fr; column-gap: var(--pg-cg); align-items: start; }
+.pg-split > .sh-head > :not(.sh-one) { grid-column: 1; }
 .pg-split > .sh-head > .sh-one { grid-column: 2; grid-row: 1 / span 3; align-self: start; }
-.pg-split > .sh-head > .sh-keep { align-self: end; margin-top: var(--pg-sp-5); }
+.pg-split > .sh-head > .sh-keep { align-self: end; margin-top: var(--pg-sp-4); }
 @container pg (max-width: 899px) {
-  .pg-split > .sh-head > .sh-one { grid-column: 1; grid-row: auto; margin-top: var(--pg-sp-5); }
-}
-@container pg (min-width: 2200px) {
-  .pg-split > .sh-head > :is(.sh-one, .sh-keep) { align-self: stretch; margin-top: var(--pg-sp-5); }
+  .pg-split > .sh-head { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .pg-split > .sh-head > .sh-one { grid-column: 1; grid-row: auto; margin-top: var(--pg-sp-4); }
 }
 
 .sh-term, .sh-keep {

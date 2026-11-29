@@ -24,10 +24,10 @@
   --pg-sp-6: 3rem;
   --pg-sp-7: clamp(3rem, 5vw, 4.5rem);
 
-  /* Crisp 90rem (1440px at 16px) container aligned with torad.ai instead of an uncontained 2400px spread. */
+  /* Full 108rem editorial container aligned with torad.ai (--site-most: 108rem) without gigantic type. */
   --pg-g: clamp(1.25rem, 3.5vw, 3.5rem);
   --pg-cg: clamp(1rem, 2vw, 2.5rem);
-  --pg-max: 90rem;
+  --pg-max: 108rem;
   --pg-m: max(var(--pg-g), calc((100vw - var(--pg-max)) / 2));
   --fr-s: var(--pg-sp-5);
   --fr-l: var(--pg-sp-6);
@@ -63,24 +63,10 @@ main { container: pg / inline-size; }
 .pg-h2 { margin: 0; font: 600 var(--pg-t-5)/1.08 var(--font-lead); letter-spacing: -0.028em; color: var(--text); text-wrap: balance; }
 .pg-line { margin: var(--pg-sp-2) 0 0; max-width: 40em; font: 400 var(--pg-t-3)/1.55 var(--font-name); color: var(--text-body); text-wrap: pretty; }
 
-/* ===== the split band: .pg-in.pg-split holds .pg-head (heading, line, and its drawing .pg-art) and the band's one component.
-   Below 2,200 px the head stands over the component as a row (heading and line left, the drawing right); from 2,200 px the head
-   takes 4 of 12 columns and the component 8, which leaves the component no narrower than the full container is at 1440 px.
-   The side alternates with the band's place on the page: even places put the head left, odd places put it right. ===== */
+/* ===== the band header: crisp full-width title bar over full-width product components across the 108rem container ===== */
 .pg-head { min-width: 0; }
-.pg-split > .pg-head { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); grid-template-rows: auto 1fr; column-gap: var(--pg-cg); align-items: start; margin-bottom: var(--pg-sp-5); }
-.pg-split > .pg-head > :not(.pg-art) { grid-column: 1; }
-.pg-split > .pg-head > .pg-art { grid-column: 2; grid-row: 1 / span 2; align-self: end; justify-self: end; width: min(100%, 560px); }
-@container pg (max-width: 899px) {
-  .pg-split > .pg-head { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .pg-split > .pg-head > .pg-art { grid-column: 1; grid-row: auto; justify-self: start; margin-top: var(--pg-sp-4); width: min(100%, 360px); }
-}
-@container pg (min-width: 2200px) {
-  .pg-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--pg-cg); align-items: start; }
-  .pg-split > .pg-head { display: flex; flex-direction: column; align-self: stretch; grid-column: 1 / span 4; grid-row: 1; margin-bottom: 0; padding-right: clamp(0px, 1vw, 32px); }
-  .pg-split > :not(.pg-head) { grid-column: 5 / -1; grid-row: 1; margin-top: 0; }
-  .pg-split > .pg-head > .pg-art { flex: 1 1 auto; justify-self: stretch; width: auto; margin-top: var(--pg-sp-6); align-self: stretch; }
-}
+.pg-split > .pg-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--pg-sp-2) var(--pg-cg); margin-bottom: var(--pg-sp-5); }
+.pg-split > .pg-head > .pg-line { margin: 0; max-width: 44em; }
 
 /* ===== the ground: one tone per band, changing from band to band; nothing is drawn behind or beside a band ===== */
 main > .pg-band:nth-child(odd) { background: linear-gradient(var(--pg-deep), var(--pg-deep)); }
@@ -245,12 +231,12 @@ main, .fr-foot { position: relative; z-index: 1; }
   .fr-pl svg { width: 11px; height: 11px; margin-left: 1px; }
 }
 @container pg (min-width: 1100px) {
-  /* The film leads on every wide screen, level with the claim. */
-  .fr-hero { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); grid-template-areas: "h film" "lead film" "inst film" "facts film"; column-gap: clamp(40px, 4vw, 96px); padding-left: var(--pg-m); padding-right: var(--pg-m); }
+  /* Hero matches torad.ai's 5fr / 7fr split across the full 108rem frame. */
+  .fr-hero { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-areas: "h film" "lead film" "inst film" "facts film"; column-gap: clamp(32px, 4vw, 72px); align-items: center; padding-left: var(--pg-m); padding-right: var(--pg-m); }
   .fr-h1 { max-width: 12em; }
   .fr-lead { margin-top: var(--pg-sp-4); }
   .fr-r { margin-top: var(--pg-sp-5); }
-  .fr-film { grid-row: 1 / span 4; align-self: start; margin-top: 0; }
+  .fr-film { grid-row: 1 / span 4; align-self: center; margin-top: 0; }
   .fr-facts { margin-top: var(--pg-sp-4); }
 }
 @container pg (min-width: 2100px) {
@@ -278,16 +264,9 @@ main, .fr-foot { position: relative; z-index: 1; }
   .fr-close-art { justify-self: start; width: min(100%, 360px); }
 }
 .fr-close-art .fr-art-x { display: none; }
-@container pg (min-width: 1280px) and (max-width: 2199px) {
-  /* the head takes 4 of the page's 12 columns and the window 8, the same columns every band above uses, so the window lines up with theirs */
-  .fr-close-in { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-areas: "head head head head win win win win win win win win" "art art art art art art art art art art art art"; align-items: start; }
-  .fr-close-art { justify-self: stretch; width: auto; }
-  .fr-close-art .fr-art-c { display: none; }
-  .fr-close-art .fr-art-x { display: block; }
-}
-@container pg (min-width: 2200px) {
-  .fr-close-in { grid-template-columns: minmax(0, 3.6fr) minmax(0, 5.8fr) minmax(0, 2.6fr); grid-template-areas: "head win art"; align-items: center; }
-  .fr-close-art { justify-self: stretch; width: auto; }
+@container pg (min-width: 1100px) {
+  /* Closing band uses the same balanced 5fr / 7fr split across the full 108rem frame. */
+  .fr-close-in { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-areas: "head win"; align-items: center; }
 }
 .fr-links { list-style: none; margin: var(--fr-s) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--pg-sp-3); }
 .fr-links .act { font-size: var(--pg-t-2); min-height: 44px; padding: 0 20px; }

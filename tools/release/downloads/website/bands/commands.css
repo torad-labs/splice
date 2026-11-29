@@ -199,34 +199,8 @@
   .cm-dplate > .cm-sec:first-child { border-top: 0; }
 }
 
-/* ---------- the head beside the board from a 1,280 px container to 2,199 px (the page's split starts at 2,200 px): the head takes 4 of 12
-   columns on the left, as it does from 2,200 px, and the board 8, two cards across. The head's drawing and its cable follow the page's split. ---------- */
-@container pg (min-width: 1280px) and (max-width: 2199px) {
-  #commands .cm-in { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--pg-cg); align-items: start; }
-  #commands .cm-in > .pg-head { display: flex; flex-direction: column; align-self: stretch; grid-column: 1 / span 4; grid-row: 1; margin-bottom: 0; padding-right: clamp(0px, 1vw, 32px); }
-  #commands .cm-in > .cm-board { grid-column: 5 / -1; grid-row: 1; }
-}
-
-/* ---------- the head's drawing from a 1,280 px container up. The drawing's box takes the height the component leaves. Where that box is as tall as it is
-   wide (the head beside a tall component) it holds a taller drawing of the same objects, which shrinks to the box and stays under the
-   header while a taller component scrolls past, as the teams and console bands do; where the box is low and wide it holds the page's wide drawing
-   and its cable down the column. ---------- */
-#commands .pg-art > .cm-tall { display: none; }
-@container pg (min-width: 1280px) {
-  #commands .cm-in > .pg-head > .pg-art { container: pga / size; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; justify-self: stretch; align-self: stretch; width: auto; margin-top: var(--pg-sp-6); }
-  #commands .cm-in > .pg-head > .pg-art .pg-stub { display: inline; }
-  #commands .cm-in > .pg-head > .pg-art::after { content: ""; flex: 1 1 auto; min-height: 0; width: 8px; margin-left: calc(var(--pg-ax, 9%) - 4px); background: linear-gradient(var(--pg-cable), var(--pg-cable)) 50% 0 / 1.5px 100% no-repeat, radial-gradient(circle, var(--pg-dot, var(--claude)) 0 2.6px, transparent 3.2px) 50% 0 / 8px 8px no-repeat; }
-}
-@container pga (max-aspect-ratio: 4/3) {
-  #commands .cm-in > .pg-head > .pg-art > svg:not(.cm-tall) { display: none; }
-  #commands .cm-in > .pg-head > .pg-art > .cm-tall { display: block; flex: 0 1 auto; min-height: 0; width: 100%; height: auto; position: static; }
-  #commands .cm-in > .pg-head > .pg-art::after { content: none; }
-}
-
-/* ---------- four across where the board's column is 1,400 px or wider: the 8 columns beside the head from 2,330 px. Below that the cards lie
-   two across, and one across on a phone. A card this narrow takes the phone's meter (label, NN% and ring on one line, the bar under
-   them). The eight cards fill two rows; each drawer opens full width under them, in the order its card sits. ---------- */
-@container pg (min-width: 2330px) {
+/* ---------- four cards across on desktop (2 rows of 4 filling the full 108rem width) ---------- */
+@container pg (min-width: 1180px) {
   .cm-board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cm-board > .cm-card:nth-of-type(1) { grid-column: 1; grid-row: 1; }
   .cm-board > .cm-card:nth-of-type(2) { grid-column: 2; grid-row: 1; }

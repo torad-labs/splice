@@ -370,13 +370,7 @@
    the head column, where the cable from the rows ends */
 .qa-band .pg-art>.qa-deck,.qa-band .pg-art>.qa-mid{display:none}
 .qa-art .pg-stub{stroke-width:1.5}
-/* from a 1,280 px container the head stands beside the list, as the page does from 2,200 px and as the bands above and below do: the head takes
-   4 of 12 columns and the list the other 8, on the side the band's place gives it (odd places put the head right) */
-@container pg (min-width:1280px) and (max-width:2199px){
-  #questions>.pg-split{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--pg-cg);align-items:start}
-  #questions>.pg-split>.pg-head{display:flex;flex-direction:column;align-self:stretch;grid-column:1/span 4;grid-row:1;margin-bottom:0;padding-right:clamp(0px,1vw,32px)}
-  #questions>.pg-split>:not(.pg-head){grid-column:5/-1;grid-row:1;margin-top:0}
-}
+/* Questions list spans the full 108rem container cleanly. */
 /* The head column carries the whole drawing, the ten rows, the junction and the stack of answer cards, as one piece pinned under the header
    (sticky), so the stack stays beside whichever part of an open answer is in view. questions.js sets its height (--qa-ah) to what the column
    and the screen allow, so its foot is on screen when the band's top is, and no more than 280 px of cable lies between two parts, and the two

@@ -219,15 +219,9 @@ details.ac-add[open] > summary .ac-chev { transform: rotate(90deg); }
   .ac-tabs label { flex: 1; padding-inline: .4rem; }
 }
 
-/* ---------- the head beside the plate from a 1,280 px container to 2,199 px (the page's split starts at 2,200 px): the head (heading, line, the
-   three tabs, the drawing and its cable) takes 4 of 12 columns on the left, as it does from 2,200 px, and the plate 8. The plate's own
-   width then picks its shape: the two providers stand in one column until the plate is 91 rem wide. ---------- */
-@container pg (min-width: 1280px) and (max-width: 2199px) {
-  #accounts .ac-in { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--pg-cg); align-items: start; }
-  #accounts .ac-in > .ac-hd { display: flex; flex-direction: column; align-self: stretch; grid-column: 1 / span 4; grid-row: 1; margin-bottom: 0; padding-right: clamp(0px, 1vw, 32px); }
-  #accounts .ac-in > .ac-plate { grid-column: 5 / -1; grid-row: 1; margin-top: 0; }
-  #accounts .ac-hd > .ac-tabs { align-self: flex-start; }
-}
+/* Full-width layout: tabs align on the right edge of the band header above the full-width Accounts plate. */
+#accounts .ac-hd { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--pg-sp-3) var(--pg-cg); }
+#accounts .ac-hd > .ac-tabs { margin-top: 0; }
 
 /* ---------- the head's drawing from a 1,280 px container up. The drawing's box takes the height the component leaves. Where that box is as tall as it is
    wide (the head beside a tall component) it holds a taller drawing of the same objects, which shrinks to the box and stays under the

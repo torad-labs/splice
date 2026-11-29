@@ -1,6 +1,6 @@
 import { fetchSeatdAssets, readSeatdPin } from "../lib/seatd.ts";
 
-export const usage = "seatd fetch <empty-directory>        fetch the four reviewed seatd-pipe release archives";
+export const usage = "seatd fetch <empty-directory>        fetch the four reviewed seatd release archives";
 
 export async function seatd(argv: readonly string[], repoRoot: string): Promise<number> {
   const [verb, output, ...rest] = argv;
@@ -11,7 +11,7 @@ export async function seatd(argv: readonly string[], repoRoot: string): Promise<
   try {
     const pin = readSeatdPin(repoRoot);
     await fetchSeatdAssets(pin, output);
-    console.log(`release: verified seatd-pipe v${pin.version} in ${output}`);
+    console.log(`release: verified seatd v${pin.version} in ${output}`);
     return 0;
   } catch (error) {
     console.error(`release: ${error instanceof Error ? error.message : String(error)}`);

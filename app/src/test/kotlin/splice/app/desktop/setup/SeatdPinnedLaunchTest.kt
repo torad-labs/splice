@@ -50,7 +50,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
     private fun boot(version: String) {
         val pinDir = Files.createDirectories(home.resolve("pin-$version"))
         val pin = JsonObject(requireNotNull(seatdPipePinDocument) + ("version" to JsonPrimitive(version)))
-        Files.writeString(pinDir.resolve("seatd-pipe.json"), pin.toString())
+        Files.writeString(pinDir.resolve("seatd.json"), pin.toString())
         val cp = "$pinDir${File.pathSeparator}${System.getProperty("java.class.path")}"
         val proc = child(
             Path.of(System.getProperty("java.home"), "bin/java"),

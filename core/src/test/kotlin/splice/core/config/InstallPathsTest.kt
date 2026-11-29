@@ -41,4 +41,11 @@ class InstallPathsTest {
         assertEquals(Paths.get("/pinned/bin"), paths.binDir)
         assertEquals(Paths.get("/pinned/share"), paths.shareDir)
     }
+
+    @Test
+    fun `seatdBin and desktopPipe both resolve inside the pinned version folder`() {
+        val paths = InstallPaths(shareOverride = Paths.get("/pinned/share"), envReader = { null })
+        assertEquals(Paths.get("/pinned/share/seatd/0.1.0/seatd"), paths.seatdBin)
+        assertEquals(Paths.get("/pinned/share/seatd/0.1.0/seatd-pipe"), paths.desktopPipe)
+    }
 }

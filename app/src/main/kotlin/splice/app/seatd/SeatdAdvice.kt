@@ -7,7 +7,7 @@ import splice.lifecycle.seatd.SeatdInstaller.Result
 internal object SeatdAdvice {
     const val SETUP = "splice setup --update"
     const val DESKTOP = "splice desktop on"
-    const val SEATD_INSTALL_QUESTION = "Install seatd-pipe?"
+    const val SEATD_INSTALL_QUESTION = "Install seatd?"
     const val WITHOUT = "If you decline, Claude Code Desktop and Gemini aren't supported through Splice. " +
         "Terminal claude and other providers still work."
 
@@ -17,7 +17,7 @@ internal object SeatdAdvice {
     fun lines(result: Result): List<String> = when (result) {
         is Result.AlreadyInstalled -> emptyList()
         is Result.Installed -> listOfNotNull(
-            "Installed seatd-pipe ${result.location.version}.",
+            "Installed seatd ${result.location.version}.",
             result.cleanupNotice,
         )
         is Result.Failed -> listOf(result.message)

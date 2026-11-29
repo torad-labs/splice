@@ -87,7 +87,7 @@ curl -fsS -X PATCH \
 
 ## 5. Managed Code-Tab Wrapper (`processWrapper` + `parentSettingsBehavior`)
 
-Live model switching in the Code tab and Antigravity (`agy`) in Code require `seatd-pipe` plus **Claude Code's** administrator-owned managed settings file (distinct from `/etc/claude-desktop/`):
+Live model switching in the Code tab and Antigravity (`agy`) in Code require `seatd` plus **Claude Code's** administrator-owned managed settings file (distinct from `/etc/claude-desktop/`):
 
 - Linux: `/etc/claude-code/managed-settings.json`
 - macOS: `/Library/Application Support/ClaudeCode/managed-settings.json`

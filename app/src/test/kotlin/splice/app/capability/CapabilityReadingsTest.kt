@@ -23,7 +23,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a machine without Desktop can skip seatd and still sees how to add it after upgrading`() {
         val row = CapabilityTools(bare()).readings().single()
-        assertEquals("seatd-pipe", row.name)
+        assertEquals("seatd", row.name)
         assertEquals(ToolLevel.INFO, row.level)
         val item = CapabilityGaps(bare(), claudeWrapped = false).afterUpgrade().single().text
         assertTrue("splice setup --update" in item && "splice desktop on" in item, item)
@@ -32,7 +32,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `Desktop on without the companion is a warning with a fix`() {
         val facts = bare().copy(desktop = desktop(mode = DesktopMode.APP))
-        val row = CapabilityTools(facts).readings().single { it.name == "seatd-pipe" }
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         assertEquals(ToolLevel.WARN, row.level)
         assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
     }
@@ -299,12 +299,12 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val synced = setOf(McpHarness.AGY, McpHarness.CODEX)
         val facts = bare().copy(
             harness = HarnessFacts(AGY, CODEX, geminiShim = true, synced = synced),
-            seatd = SeatdInstaller.Location(tmp.resolve("seatd-pipe"), "0.1.0"),
+            seatd = SeatdInstaller.Location(tmp.resolve("seatd"), "0.1.0"),
         )
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade())
         val rows = CapabilityTools(facts).readings()
         assertTrue(rows.all { it.level == ToolLevel.OK })
-        assertTrue("0.1.0" in rows.single { it.name == "seatd-pipe" }.said)
+        assertTrue("0.1.0" in rows.single { it.name == "seatd" }.said)
     }
 
     @Test

@@ -148,8 +148,8 @@ jobs:
         # integrations/mcp-hub is no longer the tree the pair was built from (tools/release/mcp-hub.tree).
         run: bun tools/release hub place
 
-      - name: fetch the reviewed seatd-pipe archives
-        run: bun tools/release seatd fetch "$RUNNER_TEMP/seatd-pipe"
+      - name: fetch the reviewed seatd archives
+        run: bun tools/release seatd fetch "$RUNNER_TEMP/seatd"
 
       - name: stage exact release bundle
         # DR-19: thread the resolved version in as the tag so the SemVer + tag/version equality
@@ -158,7 +158,7 @@ jobs:
         # The two -x flags skip linking the hub: the placed, qualified pair above is what ships, not a build of it.
         env:
           RESOLVED_VERSION: ${{ steps.version.outputs.version }}
-          SPLICE_SEATD_PIPE_ASSETS: ${{ runner.temp }}/seatd-pipe
+          SPLICE_SEATD_ASSETS: ${{ runner.temp }}/seatd
         run: SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel -x :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 -x :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64
 
       - name: accept exact release bundle

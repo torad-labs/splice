@@ -144,7 +144,7 @@ async function stageAndAccept(repoRoot: string, version: string, workflow: Workf
   await fetchSeatdAssets(pin, companions, fetcher);
   const staged = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel"], {
     SPLICE_RELEASE_TAG: `v${version}`,
-    SPLICE_SEATD_PIPE_ASSETS: companions,
+    SPLICE_SEATD_ASSETS: companions,
     SPLICE_RELEASE_DIST: distDir,
   });
   if (!staged.ok) return fail(`release verify: :app:stageRelease failed\n${staged.output}`);

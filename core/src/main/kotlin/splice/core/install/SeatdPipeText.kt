@@ -14,12 +14,13 @@ public val seatdPipeRepository: String by lazy {
 }
 
 public const val SEATD_PIPE_EXPLANATION: String =
-    "seatd-pipe is the optional open-source session and pipe companion for Claude Code in Desktop gateway mode, " +
-        "live model switching across providers, and Gemini/Antigravity support."
+    "seatd is the optional open-source runtime that powers Claude Code in Desktop gateway mode, " +
+        "live model switching across providers, Gemini/Antigravity support, " +
+        "and Splice session launching and inspection."
 
 private object SeatdPinResource {
     fun read(): JsonObject? = try {
-        javaClass.getResourceAsStream("/seatd-pipe.json")?.bufferedReader()?.use {
+        javaClass.getResourceAsStream("/seatd.json")?.bufferedReader()?.use {
             Json.parseToJsonElement(it.readText()) as? JsonObject
         }
     } catch (_: SerializationException) {

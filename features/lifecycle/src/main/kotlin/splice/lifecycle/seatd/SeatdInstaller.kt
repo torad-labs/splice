@@ -12,7 +12,7 @@ import java.nio.file.Path
 private const val SEATD_RETRY = "splice setup --update"
 private const val SEATD_INSTALL_LOCK = ".install.lock"
 
-/** Local availability and consented installation of the optional companion. */
+/** Local availability and consented installation of the optional seatd bundle. */
 public interface SeatdCompanion {
     /** The running Splice release's pin, if present. */
     public fun installed(): SeatdInstaller.Location?
@@ -73,13 +73,15 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         val messages = SeatdInstallFailures(retryCommand)
         val reviewed = pin?.takeIf(SeatdPin::reviewed) ?: return messages.unpinned()
         val asset = reviewed.download(platform) ?: return messages.unsupported(platform)
-        val versions = versions(platform)
+        val paths = InstallPaths(envReader = env)
+        val versions = SeatdVersions(paths.seatdRoot, platform)
         val location = versions.location(reviewed.version)
         return if (versions.installed(location.path)) {
+            SeatdBinLinks(versions.root, paths.binDir).link(location.path.parent)
             Result.AlreadyInstalled(location)
         } else {
-            underLock(versions, location, messages) {
-                SeatdStage(versions, location, fetch ?: downloader, messages).install(asset)
+            underLock(versions, paths.binDir, location, messages) {
+                SeatdStage(versions, paths.binDir, location, fetch ?: downloader, messages).install(asset)
             }
         }
     }
@@ -89,6 +91,7 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
 
     private inline fun underLock(
         versions: SeatdVersions,
+        binDir: Path,
         location: Location,
         messages: SeatdInstallFailures,
         run: () -> Result,
@@ -100,7 +103,12 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
             val lock = ReleaseLock(root.resolve(SEATD_INSTALL_LOCK))
             lock.held {
                 // Another installer can land it between the first lookup and the lock.
-                if (versions.installed(location.path)) Result.AlreadyInstalled(location) else run()
+                if (versions.installed(location.path)) {
+                    SeatdBinLinks(root, binDir).link(location.path.parent)
+                    Result.AlreadyInstalled(location)
+                } else {
+                    run()
+                }
             } ?: messages.inProgress()
         }
     } catch (_: IOException) {

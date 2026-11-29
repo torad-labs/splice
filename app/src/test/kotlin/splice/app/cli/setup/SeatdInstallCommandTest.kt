@@ -33,7 +33,7 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
     @Test
     fun `one shell approval authorizes the existing install to refresh on upgrade`() {
         assertEquals(0, offer(answer = true))
-        assertEquals(1, said.lines().count { "Install seatd-pipe?" in it })
+        assertEquals(1, said.lines().count { "Install seatd?" in it })
         assertTrue(seatdPipeRepository in said && "open-source" in said, said.toString())
         assertTrue("opted_in" in Files.readString(state.resolve("seatd.json")))
         assertTrue(upgrade())
@@ -55,7 +55,7 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
         assertEquals(0, offer(answer = null))
         assertTrue(seatdPipeRepository in said, said.toString())
         assertTrue("splice setup --update" in said, said.toString())
-        assertFalse("Install seatd-pipe?" in said, said.toString())
+        assertFalse("Install seatd?" in said, said.toString())
         assertFalse(Files.exists(state.resolve("seatd.json")))
         assertFalse(Files.exists(share))
     }

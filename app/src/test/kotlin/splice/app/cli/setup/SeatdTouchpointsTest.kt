@@ -62,14 +62,14 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         seedToml()
         val installer = SeatdRehearsal(env).installer()
         val ok = update(installer, answer = true) {
-            assertEquals("seatd-pipe\n", Files.readString(target))
+            assertEquals("seatd\n", Files.readString(target))
         }
         assertTrue(ok)
         assertOffer()
-        assertTrue("Installed seatd-pipe 0.1.0" in said, said.toString())
+        assertTrue("Installed seatd 0.1.0" in said, said.toString())
         said.clear()
         assertTrue(update(installer, answer = false))
-        assertFalse("Install seatd-pipe?" in said, said.toString())
+        assertFalse("Install seatd?" in said, said.toString())
         assertTrue("opted_in" in Files.readString(state.resolve("seatd.json")))
     }
 
@@ -78,7 +78,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         seedToml()
         val installer = SeatdRehearsal(env).installer()
         assertTrue(update(installer, answer = null))
-        assertFalse("Install seatd-pipe?" in said, said.toString())
+        assertFalse("Install seatd?" in said, said.toString())
         assertFalse(Files.exists(state.resolve("seatd.json")))
         said.clear()
         assertTrue(update(installer, answer = false))
@@ -112,8 +112,8 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     fun `desktop installs with affirmative consent before attempting to enable`() = inHome {
         val installer = SeatdRehearsal(env).installer()
         assertEquals(1, desktop(installer, answer = true, flags = listOf("--yes")))
-        assertEquals("seatd-pipe\n", Files.readString(target))
-        assertTrue("Installed seatd-pipe 0.1.0" in said, said.toString())
+        assertEquals("seatd\n", Files.readString(target))
+        assertTrue("Installed seatd 0.1.0" in said, said.toString())
         assertTrue("daemon isn't running" in said, said.toString())
     }
 
@@ -144,7 +144,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertTrue(aftercare(next, auto = true))
         val newTarget = share.resolve("seatd/0.2.0/seatd-pipe")
         assertFalse(Files.exists(newTarget))
-        assertFalse("seatd-pipe" in said || "What's new / action needed" in said, said.toString())
+        assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
         assertTrue(update(next, answer = false))
         assertTrue(aftercare(next, auto = true))
         assertFalse(Files.exists(newTarget))
@@ -157,13 +157,13 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertTrue(update(fixture.installer(), answer = true))
         said.clear()
         assertTrue(aftercare(fixture.installer("0.2.0"), auto = true))
-        assertEquals("seatd-pipe\n", Files.readString(share.resolve("seatd/0.2.0/seatd-pipe")))
-        assertEquals("seatd-pipe\n", Files.readString(target))
-        assertFalse("seatd-pipe" in said || "What's new / action needed" in said, said.toString())
+        assertEquals("seatd\n", Files.readString(share.resolve("seatd/0.2.0/seatd-pipe")))
+        assertEquals("seatd\n", Files.readString(target))
+        assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
     }
 
     private fun assertOffer() {
-        listOf("Install seatd-pipe?", "open-source", seatdPipeRepository, "terminal claude", "Gemini").forEach {
+        listOf("Install seatd?", "open-source", seatdPipeRepository, "terminal claude", "Gemini").forEach {
             assertTrue(said.contains(it, ignoreCase = true), said.toString())
         }
     }
@@ -191,7 +191,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
                 ask = ConfirmPrompt { question, default ->
                     said.appendLine(question)
                     when (question) {
-                        "Install seatd-pipe?" -> {
+                        "Install seatd?" -> {
                             assertFalse(default)
                             checkNotNull(answer)
                         }

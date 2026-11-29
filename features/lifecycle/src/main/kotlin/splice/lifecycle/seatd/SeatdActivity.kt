@@ -45,7 +45,7 @@ internal class SeatdActivity(private val platform: SeatdPlatform, private val ro
     }
 
     private fun namesCompanion(process: Path): Boolean = try {
-        Files.readString(process.resolve("comm")).trimEnd() == SEATD_PIPE_BINARY
+        Files.readString(process.resolve("comm")).trimEnd() in seatdBinaryNames
     } catch (_: IOException) {
         false
     }

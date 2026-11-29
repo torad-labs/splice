@@ -137,6 +137,29 @@ class ModelDiscoveryTest {
     }
 
     @Test
+    fun `a hosted declared-only catalog still reads the service tiers its runtime uses`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/models") { request ->
+            val body = """{"data":[{"id":"endpoint-model","service_tiers":[{"id":"priority","name":"Fast"}]}]}"""
+                .encodeToByteArray()
+            request.sendResponseHeaders(200, body.size.toLong())
+            request.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val hosted = remote.copy(
+                modelsUrl = "http://127.0.0.1:${server.address.port}/models",
+                discovery = ModelDiscoveryConfig(exclude = listOf("*")),
+            )
+            assertFalse(hosted.discovery.admits("endpoint-model"))
+            val found = discovery.discover("test", hosted, env) as Discovery.Found
+            assertEquals(listOf("priority"), found.metadata.single().serviceTiers.map { it.id })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `the kept list round-trips, and only for the url that produced it`(@TempDir tmp: Path) {
         val cache = RosterCache(StatePaths(baseOverride = tmp))
         val models = listOf(DiscoveredModel("m-chat", "Chat", 256_000, listOf("m-chat-latest")), DiscoveredModel("m-2"))

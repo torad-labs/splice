@@ -97,11 +97,12 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // id, the roster, and the provenance, or the operator greps the TOML for a value that is not in it (DR-44a).
     private fun chosen(head: HeadConfig, requested: List<HeadModel>, roster: List<ModelEntry>): Roster {
         val byId = roster.associateBy(ModelEntry::id)
+        val fixedPin = head.pinnedModel.takeUnless { it == FIRST_PUBLISHED_MODEL }
         val selected = requested.mapNotNull { model ->
             byId[model.id]?.copy(discovered = false)
-                ?: provider.pinnedOnly(model.id).takeIf { model.id == head.pinnedModel }
+                ?: model.id.takeIf { it == fixedPin }?.let(provider::pinnedOnly)
         }
-        if (head.pinnedModel == FIRST_PUBLISHED_MODEL || selected.any { it.id == head.pinnedModel }) {
+        if (fixedPin == null || selected.any { it.id == fixedPin }) {
             return Roster.Rows(selected)
         }
         return Roster.Refused(

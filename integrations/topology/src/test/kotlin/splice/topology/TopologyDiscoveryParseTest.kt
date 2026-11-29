@@ -200,6 +200,23 @@ class TopologyDiscoveryParseTest {
     }
 
     @Test
+    fun `an allowlist cannot turn the first selector into a model the provider never published`() {
+        val topology = withHead("""models = [{ id = "@first" }, { id = "m1" }]""")
+        val provider = topology.providers.getValue("p")
+        val head = topology.heads.getValue("one").copy(pinnedModel = "@first")
+        val ordinary = provider.catalogFor(head, discovered = listOf(DiscoveredModel("m1")))
+        assertEquals(listOf("m1"), ordinary.availableModelIds())
+        assertEquals("m1", ordinary.pinnedModel)
+
+        val published = provider.catalogFor(
+            head,
+            discovered = listOf(DiscoveredModel("@first"), DiscoveredModel("m1")),
+        )
+        assertTrue(published.contains("@first"), "a real published ID can still be picked explicitly")
+        assertEquals("m1", published.pinnedModel)
+    }
+
+    @Test
     fun `an authoritative catalog greets only the live model even with declared and kept rows`() {
         val topology = withHead("""model_slots = { opus = "@first" }""")
         val provider = topology.providers.getValue("p")
@@ -216,7 +233,7 @@ class TopologyDiscoveryParseTest {
         assertEquals("", pending.pinnedModel)
         val live = listOf(DiscoveredModel("@first"), DiscoveredModel("new"), DiscoveredModel("m1"))
         val catalog = provider.catalogFor(head, discovered = live, publishedOnly = true)
-        assertEquals(listOf("new", "m1"), catalog.availableModelIds())
+        assertEquals(listOf("@first", "new", "m1"), catalog.availableModelIds())
         assertEquals("new", catalog.pinnedModel)
         assertEquals(mapOf("opus" to "new"), catalog.client.tierModels)
         assertFalse(catalog.contains("kept"))

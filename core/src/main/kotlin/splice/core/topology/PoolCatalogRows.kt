@@ -11,9 +11,7 @@ internal class PoolCatalogRows(
     live: List<DiscoveredModel>,
 ) {
     private val allowed = head.models?.mapTo(HashSet()) { ModelTierSuffix.strip(it.id) }
-    private val published = live.filter { row ->
-        row.id != FIRST_PUBLISHED_MODEL && provider.discovery.admits(row.id) && allowed(row)
-    }
+    private val published = live.filter { provider.discovery.admits(it.id) && allowed(it) }
     private val declared = provider.models.associateBy { ModelTierSuffix.strip(it.id) }
 
     fun entries(): List<ModelEntry> = published.map { listed ->

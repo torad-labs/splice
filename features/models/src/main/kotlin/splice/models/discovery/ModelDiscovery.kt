@@ -47,8 +47,9 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
     public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
-        if (!provider.discovery.enabled(provider)) {
-            return Discovery.Unavailable(null, if (provider.isLocal) LOCAL_NOT_ASKED else DISCOVERY_DISABLED)
+        // Hosted pickers can exclude every row without disabling runtime facts such as Codex service tiers.
+        if (provider.isLocal && !provider.discovery.enabled(provider)) {
+            return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
         }
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
             return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
@@ -88,8 +89,6 @@ internal object DiscoveryFacts {
         )
     }
 }
-
-private const val DISCOVERY_DISABLED = "model discovery is disabled; declared rows are the picker"
 
 private const val LOCAL_NOT_ASKED =
     "a local runtime lists the file it loaded, not a model to pick; its declared rows are the picker"

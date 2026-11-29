@@ -24,6 +24,9 @@ public data class PoolObservation(val provider: String, val members: List<PoolMe
     )
 }
 
+/** A health-only fallback isn't the same as an authoritative pool whose model evidence is still unknown. */
+internal data class PoolReadinessEvidence(val snapshot: PoolObservation, val modelAware: Boolean)
+
 /** Null means unknown, not an upstream answer with no models. */
 public data class PoolMemberObservation(val probe: UpstreamProbeState, val models: List<PoolModelRow>?)
 

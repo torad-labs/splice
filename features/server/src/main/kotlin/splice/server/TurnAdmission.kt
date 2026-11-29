@@ -22,6 +22,7 @@ import io.ktor.server.application.ApplicationCall
 import splice.core.server.UpstreamRefusal
 import splice.core.wire.HttpStatus
 import splice.server.ledger.LedgerTurn
+import splice.server.load.ServerLoad
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
 
@@ -46,10 +47,7 @@ internal class TurnAdmission(
     ) {
         val turn = parts.books.turns.arrived(TurnIdentity.of(call, key), command, route)
         try {
-            if (!authorized(call, turn)) return
-            val prepared = relay.prepare() ?: return
-            val slot = admitted(call, turn, prepared.model)?.joined(TurnSlot(answered = turn.answered)) ?: return
-            turn.gone = watched.turn(call, slot) { relay.relay(turn) }
+            if (authorized(call, turn) && !refusesState(call, turn)) serve(call, turn, relay)
         } finally {
             parts.books.turns.ended(call, turn)
         }
@@ -73,38 +71,63 @@ internal class TurnAdmission(
         return true
     }
 
-    /** The slot [turn] takes, or null with it refused: one past a cap ([capped]), before that one past a budget that
-     *  blocks, before that one whose provider has no server up, before that one splice cannot record, and first one
-     *  whose command is not running. A turn that arrives while the server drains never reaches here: the listener
-     *  refuses every keyed request then (ServerListener), and one that slips in as the drain begins is refused by the
-     *  server's own cap ([capped]). */
-    private suspend fun admitted(call: ApplicationCall, turn: LedgerTurn, model: PoolModelTurn?): TurnSlot? {
+    /** State refusals that do not depend on the request body, in their established order. */
+    private suspend fun refusesState(call: ApplicationCall, turn: LedgerTurn): Boolean {
         if (!turn.command.running()) {
             // A command of splice's own that is down is splice's failure, never the upstream's (F5).
             turn.failedOwn = true
             catalog.notRunning(call, turn.command.name)
-            return null
+            return true
         }
-        val refused = refusal(turn)
-        if (refused != null) {
-            refuse(call, refused)
-            return null
+        val refused = refusal(turn) ?: return false
+        refuse(call, refused)
+        return true
+    }
+
+    private suspend fun serve(call: ApplicationCall, turn: LedgerTurn, relay: AdmittedRelay) {
+        if (refusesLimit(call, overTokens(turn.person))) return
+        val server = admitted(call, parts.limits.load.begin(turn.id)) ?: return
+        var slot: TurnSlot? = null
+        try {
+            slot = placed(call, turn, server, relay) ?: return
+            turn.gone = watched.turn(call, slot) { relay.relay(turn) }
+        } finally {
+            if (slot == null) server.giveBack() else slot.release()
         }
-        return when (val verdict = capped(turn, model)) {
-            is LimitVerdict.Admitted -> verdict.slot
-            is LimitVerdict.Refused -> {
-                call.response.headers.append(HttpHeaders.RetryAfter, verdict.retryAfterSeconds.toString())
-                voice.refuse(call, verdict.status, verdict.why)
-                null
-            }
+    }
+
+    /** Take an eligible upstream before charging the person's request allowance. */
+    private suspend fun placed(
+        call: ApplicationCall,
+        turn: LedgerTurn,
+        server: ServerLoad.Place,
+        relay: AdmittedRelay,
+    ): TurnSlot? {
+        val prepared = relay.prepare() ?: return null
+        if (refusesLimit(call, server.reserve(turn.command, prepared.model))) return null
+        val own = admitted(call, parts.limits.begin(turn.person))
+        return own?.joined(TurnSlot(server = server, answered = turn.answered))
+    }
+
+    private suspend fun <T> admitted(call: ApplicationCall, verdict: LimitVerdict<T>): T? = when (verdict) {
+        is LimitVerdict.Admitted -> verdict.place
+        is LimitVerdict.Refused -> {
+            refusesLimit(call, verdict)
+            null
         }
+    }
+
+    private suspend fun refusesLimit(call: ApplicationCall, refused: LimitVerdict.Refused?): Boolean {
+        if (refused == null) return false
+        refuse(call, Refusal(refused.status, refused.why, refused.retryAfterSeconds))
+        return true
     }
 
     /** An upgrade notice normally bypasses admission; unavailable upstreams still refuse the turn. */
     suspend fun refusesNotice(call: ApplicationCall, key: ServerKey, command: ServedCommand): Boolean {
         val refused = parts.upstreams.externalRefusal() ?: return false
         val forbidden = parts.limits.access.refusal(TurnIdentity.of(call, key).person, command)
-        refuse(call, if (forbidden == null) external(refused) else Refusal(HttpStatus.FORBIDDEN, forbidden))
+        refuse(call, if (forbidden == null) refused.asRefusal else Refusal(HttpStatus.FORBIDDEN, forbidden))
         return true
     }
 
@@ -113,33 +136,15 @@ internal class TurnAdmission(
         voice.refuse(call, refused.status, refused.why)
     }
 
-    /** [turn]'s places under every cap: a minute's tokens first, which takes nothing, then the server's turns in flight
-     *  (#791), then its person's turns in flight and a minute's turns. The server's place is taken before the person's
-     *  because a person's place spends one of their minute's turns, which giving it back does not return: a turn the
-     *  server refuses must cost its person nothing. When the person's caps refuse, the server's place is given back at
-     *  once, so a refused turn holds nothing. */
-    private suspend fun capped(turn: LedgerTurn, model: PoolModelTurn?): LimitVerdict {
-        val person = turn.person
-        overTokens(person)?.let { return it }
-        val shared = parts.limits.load.begin(turn.command, turn.id, model)
-        if (shared !is LimitVerdict.Admitted) return shared
-        return when (val own = parts.limits.begin(person)) {
-            is LimitVerdict.Admitted -> LimitVerdict.Admitted(own.slot.joined(shared.slot))
-            is LimitVerdict.Refused -> own.also { shared.slot.release() }
-        }
-    }
-
     /** Why [turn] is refused before any cap is asked, in the order they are asked, or null when nothing refuses it. */
     private suspend fun refusal(turn: LedgerTurn): Refusal? =
         parts.books.turns.unwritable(turn)?.let { Refusal(HttpStatus.INTERNAL_SERVER_ERROR, it) }
-            ?: parts.upstreams.externalRefusal()?.let(::external)
-            ?: parts.upstreams.noneUp(turn.command)?.let { why ->
-                Refusal(HttpStatus.SERVICE_UNAVAILABLE, why, parts.upstreams.recheck(turn.command))
-            }
+            ?: parts.upstreams.externalRefusal()?.asRefusal
+            ?: parts.upstreams.noneUp(turn.command)?.asRefusal
             ?: spent(turn.person)?.let { Refusal(HttpStatus.BAD_REQUEST, it) }
 
-    private fun external(refusal: UpstreamRefusal): Refusal =
-        Refusal(refusal.status, refusal.message, refusal.retryAfterSeconds)
+    private val UpstreamRefusal.asRefusal: Refusal
+        get() = Refusal(status, message, retryAfterSeconds)
 
     /** Why [person]'s budget, or their team's, refuses their next turn; null while none blocks. Their turns whose
      *  answers are out and whose rows are still being written are counted first, so a turn never slips past a budget
@@ -165,12 +170,12 @@ internal class TurnAdmission(
 internal fun interface AdmittedRelay {
     suspend fun relay(turn: LedgerTurn)
 
-    /** Reads a native request once after checking access, before taking any capacity. Null has answered a refusal. */
+    /** Reads a body only if needed for placement, while holding server-wide capacity. Null has refused the turn. */
     suspend fun prepare(): TurnPreparation? = ordinaryPreparation
 }
 
 internal data class TurnPreparation(val model: PoolModelTurn?)
-private val ordinaryPreparation = TurnPreparation(model = null)
+internal val ordinaryPreparation = TurnPreparation(model = null)
 
 /** A turn refused with [status], and why. */
 private data class Refusal(val status: Int, val why: String, val retryAfter: Long? = null)

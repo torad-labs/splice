@@ -48,7 +48,7 @@ internal class ProviderWay(
 
     override fun noneTook(): String = when {
         model != null -> "no current upstream for this model took the request"
-        else -> full?.let(::busy) ?: upstreams.noneUp(command) ?: "$alone is not answering"
+        else -> full?.let(::busy) ?: upstreams.noneUp(command)?.message ?: "$alone is not answering"
     }
 
     /** What a request no server had a place for is told, [full] under the cap (#791): no server was asked. */

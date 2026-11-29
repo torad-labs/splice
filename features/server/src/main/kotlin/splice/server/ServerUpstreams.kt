@@ -113,12 +113,14 @@ public class UpstreamApi(
 
     internal fun observation(pool: UpstreamPool): PoolObservation? = upstreams.modelSnapshot(pool.provider)
 
-    internal val observations: List<PoolObservation>
+    internal val observations: List<PoolReadinessEvidence>
         get() = upstreams.all().map { pool ->
-            observation(pool) ?: PoolObservation(
+            val observed = observation(pool)
+            val snapshot = observed ?: PoolObservation(
                 pool.provider,
                 pool.probeStates.map { PoolMemberObservation(it, models = null) },
             )
+            PoolReadinessEvidence(snapshot, modelAware = observed != null)
         }
 
     /** Every upstream as it reads now: `{"upstreams": [{"provider", "name", "url", "healthy", "inflight"}]}`. */
@@ -195,23 +197,19 @@ public class UpstreamApi(
     /** Each provider paid for by the hour, with what it costs an hour in USD. */
     internal fun hourly(): Map<String, Double> = upstreams.hourly()
 
-    /** How long a turn [noneUp] refused waits before it is worth sending again: the seconds until the provider's
-     *  servers are next checked, sent as the refusal's `Retry-After` (#791); null while it has a server up or is one
-     *  server with no pool. */
-    internal fun recheck(command: ServedCommand): Long? = pool(command)?.takeUnless { it.up }?.recheckSeconds
+    /** The all-down diagnostic and the pool's recheck interval, from one health read. */
+    internal fun noneUp(command: ServedCommand): UpstreamRefusal? = pool(command)?.let(::noneUp)
 
-    /** Why a turn for [command] cannot be served now, or null while its provider has a server up or is one
-     *  server: the sentence names the provider and each of its upstreams, which the person passes on to the
-     *  operator. */
-    internal fun noneUp(command: ServedCommand): String? {
-        val pool = pool(command)?.takeUnless { it.up } ?: return null
-        val listed = pool.upstreams
-        if (listed.isEmpty()) {
-            return "no upstream of ${pool.provider} is available right now: its upstream source lists none; " +
+    internal fun noneUp(pool: UpstreamPool): UpstreamRefusal? {
+        val members = synchronized(pool) { if (pool.up) null else pool.upstreams } ?: return null
+        val why = if (members.isEmpty()) {
+            "no upstream of ${pool.provider} is available right now: its upstream source lists none; " +
                 "a turn is served as soon as one appears"
+        } else {
+            val names = members.joinToString(", ") { it.name }
+            "no upstream of ${pool.provider} is up ($names): none passed its last health check; " +
+                "a turn is served again as soon as one does"
         }
-        val names = listed.joinToString(", ") { it.name }
-        return "no upstream of ${pool.provider} is up ($names): none passed its last health check; " +
-            "a turn is served again as soon as one does"
+        return UpstreamRefusal(why, pool.recheckSeconds)
     }
 }

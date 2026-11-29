@@ -81,8 +81,15 @@ internal class OpenAiRoute(
     private suspend fun models(call: ApplicationCall, asked: Asked, api: Api) {
         if (admission.refusesAccess(call, asked.key, asked.command)) return
         if (!asked.command.running()) return catalog.notRunning(call, asked.command.name)
-        val observed = parts.upstreams.pool(asked.command)?.let(parts.upstreams::observation)
-        if (observed != null) return poolModels.answer(call, observed, api.model)
+        modelMetadata(call, asked, api)
+    }
+
+    private suspend fun modelMetadata(call: ApplicationCall, asked: Asked, api: Api) {
+        val pool = parts.upstreams.pool(asked.command)
+        val down = pool?.let(parts.upstreams::noneUp)
+        if (down != null) return poolModels.unavailable(call, down.message, down.retryAfterSeconds)
+        val observed = pool?.let(parts.upstreams::observation)
+        if (pool != null && observed != null) return poolModels.answer(call, observed, api.model, pool.recheckSeconds)
         watched.turn(call, slot = null) {
             val body = sent(call, asked.endpoint) ?: return@turn
             relayed(call, asked, api, NativeRelay(ChatAsk(body, stream = null)))
@@ -142,26 +149,29 @@ internal class OpenAiRoute(
         private var placement: PoolModelTurn? = null
 
         override suspend fun prepare(): TurnPreparation? {
-            val bytes = sent(call, asked.endpoint) ?: return null
-            val chat = asked.endpoint.server.chat(bytes)
+            val pool = parts.upstreams.pool(asked.command)?.takeIf { parts.upstreams.observation(it) != null }
+                ?: return ordinaryPreparation
+            val chat = readChat() ?: return null
             parsed = chat
-            val pool = parts.upstreams.pool(asked.command)
-            val observed = pool?.let(parts.upstreams::observation)
-            return if (pool == null || observed == null) TurnPreparation(model = null) else onPool(pool, observed, chat)
+            return onPool(pool, chat)
         }
 
-        private suspend fun onPool(
-            pool: UpstreamPool,
-            observed: PoolObservation,
-            chat: ChatAsk,
-        ): TurnPreparation? {
+        private suspend fun readChat(): ChatAsk? = sent(call, asked.endpoint)?.let(asked.endpoint.server::chat)
+
+        private suspend fun onPool(pool: UpstreamPool, chat: ChatAsk): TurnPreparation? {
             val id = chat.model?.takeIf(String::isNotBlank)
             if (id == null) {
                 voice.refuse(call, HttpStatus.BAD_REQUEST, "a model ID is required for this pool")
                 return null
             }
-            if (observed.rows.none { it.id == id }) {
-                poolModels.missing(call, observed)
+            val observed = parts.upstreams.observation(pool)
+            if (observed?.rows?.any { it.id == id } != true) {
+                val down = parts.upstreams.noneUp(pool)
+                if (down == null) {
+                    poolModels.missing(call, observed, pool.recheckSeconds)
+                } else {
+                    poolModels.unavailable(call, down.message, down.retryAfterSeconds)
+                }
                 return null
             }
             val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
@@ -169,8 +179,10 @@ internal class OpenAiRoute(
             return TurnPreparation(placement)
         }
 
-        override suspend fun relay(turn: LedgerTurn) =
-            relayed(call, asked, api, NativeRelay(checkNotNull(parsed), turn, placement))
+        override suspend fun relay(turn: LedgerTurn) {
+            val chat = parsed ?: readChat() ?: return
+            relayed(call, asked, api, NativeRelay(chat, turn, placement))
+        }
     }
 
     private suspend fun headers(call: ApplicationCall, asked: Asked): OutwardHeaders {

@@ -3,7 +3,7 @@ package splice.server.web
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.server.PoolMemberObservation
-import splice.server.PoolObservation
+import splice.server.PoolReadinessEvidence
 
 @Serializable
 internal data class ServerReadinessView(val ready: Boolean, val draining: Boolean, val pools: List<PoolReadinessView>)
@@ -15,11 +15,14 @@ internal data class PoolReadinessView(
     val members: List<MemberReadinessView>,
 ) {
     internal object Projection {
-        fun of(pool: PoolObservation): PoolReadinessView = PoolReadinessView(
-            pool.provider.takeIf(ReadinessLabels::label),
-            pool.members.any { it.probe.ready },
-            pool.members.map(MemberReadinessView.Projection::of),
-        )
+        fun of(evidence: PoolReadinessEvidence): PoolReadinessView {
+            val pool = evidence.snapshot
+            return PoolReadinessView(
+                pool.provider.takeIf(ReadinessLabels::label),
+                pool.members.any { it.probe.ready && (!evidence.modelAware || !it.models.isNullOrEmpty()) },
+                pool.members.map(MemberReadinessView.Projection::of),
+            )
+        }
     }
 }
 

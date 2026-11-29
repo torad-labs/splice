@@ -29,7 +29,7 @@ internal class ServerReadinessDaemonTest {
     lateinit var dir: Path
 
     @Test
-    fun `readiness replaces model evidence when the same member name gets a new address`() = runTest {
+    fun `readiness waits for usable model evidence when the same member name gets a new address`() = runTest {
         withContext(Dispatchers.Default) {
             val release = CountDownLatch(1)
             val old = ChatBoxServer("old", onModels = {
@@ -39,6 +39,7 @@ internal class ServerReadinessDaemonTest {
                 release.await(10, TimeUnit.SECONDS)
                 """{"data":[]}"""
             })
+            val recovered = ChatBoxServer("recovered", onModels = { """{"data":[{"id":"vendor/new"}]}""" })
             val server = DynamicUpstreamsServer(dir)
             try {
                 server.writeUpstreams(memberAt(old.baseUrl))
@@ -48,19 +49,25 @@ internal class ServerReadinessDaemonTest {
                 assertFalse("do not publish" in first.toString())
 
                 server.writeUpstreams(memberAt(replacement.baseUrl))
-                val unknown = awaitModels(server, admin, JsonNull)
+                val unknown = awaitModels(server, admin, JsonNull, status = 503)
                 assertNotEquals(first["generation"], unknown["generation"])
                 assertEquals(JsonPrimitive("ready"), unknown["readiness"])
 
                 release.countDown()
-                val empty = awaitModels(server, admin, JsonArray(emptyList()))
+                val empty = awaitModels(server, admin, JsonArray(emptyList()), status = 503)
                 assertEquals(unknown["generation"], empty["generation"])
                 assertEquals(JsonPrimitive("ready"), empty["readiness"])
+                assertEquals(JsonPrimitive(true), empty["healthy"])
+
+                server.writeUpstreams(memberAt(recovered.baseUrl))
+                val ready = awaitModels(server, admin, JsonArray(listOf(JsonPrimitive("vendor/new"))))
+                assertNotEquals(empty["generation"], ready["generation"])
             } finally {
                 release.countDown()
                 server.close()
                 old.stop()
                 replacement.stop()
+                recovered.stop()
             }
         }
     }
@@ -90,22 +97,31 @@ internal class ServerReadinessDaemonTest {
 
     private fun memberAt(url: String): String = """[{"name":"gpu","url":"$url"}]"""
 
-    private suspend fun awaitModels(server: DynamicUpstreamsServer, admin: String, models: JsonElement): JsonObject =
-        withTimeout(10_000) {
-            var member = readyMember(server, admin)
-            while (member == null || member["models"] != models) {
-                delay(50.milliseconds)
-                member = readyMember(server, admin)
-            }
-            member
+    private suspend fun awaitModels(
+        server: DynamicUpstreamsServer,
+        admin: String,
+        models: JsonElement,
+        status: Int = 200,
+    ): JsonObject = withTimeout(10_000) {
+        var seen = readyMember(server, admin)
+        while (seen == null || seen.second["models"] != models) {
+            delay(50.milliseconds)
+            seen = readyMember(server, admin)
         }
+        assertEquals(status, seen.first, seen.second.toString())
+        seen.second
+    }
 
-    private fun readyMember(server: DynamicUpstreamsServer, admin: String): JsonObject? {
+    private fun readyMember(server: DynamicUpstreamsServer, admin: String): Pair<Int, JsonObject>? {
         val reply = server.readiness(admin)
-        if (reply.statusCode() == 503) return null
-        assertEquals(200, reply.statusCode(), reply.body())
+        val status = reply.statusCode()
+        assertTrue(status == 200 || status == 503, reply.body())
         assertFalse("127.0.0.1" in reply.body())
-        return Json.parseToJsonElement(reply.body()).jsonObject
-            .getValue("pools").jsonArray.single().jsonObject.getValue("members").jsonArray.single().jsonObject
+        val report = Json.parseToJsonElement(reply.body()).jsonObject
+        val pool = report.getValue("pools").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(status == 200), report["ready"], reply.body())
+        assertEquals(report["ready"], pool["ready"], reply.body())
+        val member = pool.getValue("members").jsonArray.singleOrNull()?.jsonObject ?: return null
+        return (status to member).takeIf { member["readiness"] == JsonPrimitive("ready") }
     }
 }

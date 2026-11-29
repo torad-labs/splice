@@ -39,15 +39,15 @@ internal class TurnSlot(
 }
 
 /** What asking to start a turn came to. */
-internal sealed class LimitVerdict {
-    class Admitted(val slot: TurnSlot) : LimitVerdict()
+internal sealed class LimitVerdict<out T> {
+    class Admitted<T>(val place: T) : LimitVerdict<T>()
 
     /** Refused with [status]: [why] names the cap, and the person may try again in [retryAfterSeconds]. */
     data class Refused(
         val why: String,
         val retryAfterSeconds: Long,
         val status: Int = HttpStatus.TOO_MANY_REQUESTS,
-    ) : LimitVerdict()
+    ) : LimitVerdict<Nothing>()
 }
 
 /** One person's turns: how many are in flight, and when each of the last minute's began. */
@@ -57,7 +57,7 @@ internal class PersonUse {
 
     /** Starts a turn at [now] under [caps], or says how the caps refuse it. */
     @Synchronized
-    fun begin(person: String, caps: ServerLimits, now: Long): LimitVerdict {
+    fun begin(person: String, caps: ServerLimits, now: Long): LimitVerdict<TurnSlot> {
         val inflightCap = caps.inflightPerPerson
         val rpmCap = caps.rpmPerPerson
         if (inflightCap > 0 && inflight >= inflightCap) {
@@ -103,7 +103,7 @@ internal class PersonLimits(
     val access: CommandAccess = CommandAccess(people, teams)
 
     /** Starts a turn for [person], or refuses it. An admitted turn's slot must be released when the turn ends. */
-    fun begin(person: String): LimitVerdict =
+    fun begin(person: String): LimitVerdict<TurnSlot> =
         uses.computeIfAbsent(person) { PersonUse() }.begin(person, capsOf(person), clock.millis())
 
     /** How many of [person]'s turns are in flight now (F6). */

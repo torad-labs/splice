@@ -26,12 +26,13 @@ An authorized response is a JSON document:
 }
 ```
 
-- HTTP **200** means the listener is not draining and every registered pool has at least one checked healthy
-  member. Pools with no members or no checked healthy members are not ready. With no pools, only listener drain
-  affects readiness; this endpoint does not assert health for providers that are not pooled.
+- HTTP **200** means the listener is not draining and every registered pool has a checked-ready member
+  with a known, nonempty current model list. A pool with model discovery explicitly disabled needs only a
+  checked-ready member. With no pools, only listener drain affects readiness; this endpoint does not assert
+  health for providers that are not pooled.
 - HTTP **503** for an authorized caller returns the **same document** with `ready: false`, including during drain
-  while the listener can still respond. Capacity, external admission state and model availability are separate from
-  the health predicate. Each pool's `ready` is its own checked-health predicate, independent of listener drain.
+  while the listener can still respond. Each pool's `ready` is independent of listener drain. Neither readiness
+  value guarantees spare capacity, that the external admission state is up, or that a particular model is served.
 - Pools and members are in their current daemon order. The `provider` and `name` labels can be null if unsafe to
   publish. `generation` identifies a member in this daemon process:
   it survives reordering and health checks, but changes if the member is replaced or removed and re-added.
@@ -52,11 +53,14 @@ configured model. Do not compare generation numbers across daemon restarts.
 
 For a provider with a live pool, native `/v1/models` and model lookup read these same observations, in pool then
 upstream row order, considering checked-healthy members only. The first original upstream row for each ID supplies its
-public fields. No known current roster returns 503; a known union with no rows returns an empty list. Lookup of an
-absent ID returns 404 when all ready member rosters are known, or 503 if none are known or any ready member's roster is
-unknown. Providers without a pool keep their existing native metadata relay.
+public fields. When all members are down, Chat, list, and lookup return 503 naming the upstreams, with
+`Retry-After`. Otherwise, no known current roster returns 503 with `Retry-After`; a known union with no rows
+returns an empty list. Lookup of an absent ID returns 404 when all ready member rosters are known, or
+503 with `Retry-After` when coverage is incomplete. Providers without a pool, or with model discovery explicitly
+disabled, keep their native metadata relay.
 
-After the normal command grant, a Chat completion's parsed model narrows admission and retries to checked,
+After the normal grant and model-independent admission checks, a Chat completion's parsed model narrows
+admission and retries to checked,
 healthy members that list that model. The server takes a place on an eligible member before charging the
 caller's per-person allowance. An exhausted cohort is busy even if a server for a different model has room.
 The member identity and checked-health period are revalidated before forwarding; replacement or recovery does

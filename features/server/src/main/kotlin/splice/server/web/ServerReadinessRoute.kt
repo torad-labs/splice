@@ -10,7 +10,7 @@ import io.ktor.server.response.respondText
 import kotlinx.serialization.json.Json
 import splice.core.server.SERVER_ROOT
 import splice.core.wire.HttpStatus
-import splice.server.PoolObservation
+import splice.server.PoolReadinessEvidence
 import splice.server.caller.AdminAccess
 import splice.server.caller.KeyAdmission
 import splice.server.load.ServerLoad
@@ -18,7 +18,7 @@ import splice.share.RefusalVoice
 
 /** A read of the daemon's existing pool observations, never a probe. */
 internal fun interface ReadinessPools {
-    fun read(): List<PoolObservation>
+    fun read(): List<PoolReadinessEvidence>
 }
 
 /** The operator's readiness view must run before the normal consuming key and drain guards. */

@@ -113,7 +113,7 @@ public class UpstreamPool(
     public val recheckSeconds: Long = 1,
 ) {
     private var members: List<UpstreamMember> = upstreams.map { UpstreamMember(it, startHealthy) }
-    private val homes = SessionHomes()
+    private val choices = UpstreamChoices(this)
 
     // The most turns each server takes at once (server mode's `inflight_per_upstream`); 0 takes any number.
     private var each = cap
@@ -191,23 +191,26 @@ public class UpstreamPool(
         val reserved = turn != null && reservations.remove(turn)
         val healthy = members.filter { it.healthy }
         val open = open(healthy, reserved) ?: return null
-        val home = homes.of(session)?.let { name -> healthy.firstOrNull { it.config.name == name } }
-        val chosen = UpstreamChoices.choose(open, home, preferred)
-        // A session with no healthy home makes its home where its turn went; one whose home is only full keeps it.
-        val moves = home == null && chosen.healthy
-        if (session != null && moves) homes.served(session, chosen.config.name)
-        return chosen.hold(this)
+        return choices.take(healthy, open, preferred, session)
     }
 
-    /** Takes a real slot on one of this model's current members before spending a person's turn allowance. */
+    /** Takes a slot on a checked eligible member. A translated server turn consumes its existing reservation [turn]
+     *  under the same lock as eligibility and capacity; its session home counts only inside the eligible cohort. */
     @Synchronized
-    public fun offer(allowed: UpstreamCandidates, preferred: String?, cap: Int? = null): UpstreamOffer {
+    public fun offer(
+        allowed: UpstreamCandidates,
+        preferred: String?,
+        cap: Int? = null,
+        session: String? = null,
+        turn: String? = null,
+    ): UpstreamOffer {
         if (cap != null) each = cap
+        val reserved = turn != null && reservations.remove(turn)
         val eligible = members.filter { allowed.allows(it.identity) }
         if (eligible.isEmpty()) return UpstreamOffer.Unavailable
         val totalRoom = room(members.filter { it.healthy })
-        val available = open(eligible, reserved = false, totalRoom) ?: return UpstreamOffer.Full
-        return UpstreamOffer.Held(UpstreamChoices.choose(available, home = null, preferred = preferred).hold(this))
+        val available = open(eligible, reserved, totalRoom) ?: return UpstreamOffer.Full
+        return UpstreamOffer.Held(choices.take(eligible, available, preferred, session))
     }
 
     /** Healthy servers with room, or all servers if the uncapped legacy fallback applies; null if no lease is possible. */
@@ -292,8 +295,25 @@ public class UpstreamLease internal constructor(private val pool: UpstreamPool, 
     }
 }
 
-private object UpstreamChoices {
-    fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
+/** The same session/preference ordering inside either the ordinary or the model-eligible cohort. */
+private class UpstreamChoices(private val pool: UpstreamPool) {
+    private val homes = SessionHomes()
+
+    fun take(
+        candidates: List<UpstreamMember>,
+        open: List<UpstreamMember>,
+        preferred: String?,
+        session: String?,
+    ): UpstreamLease {
+        val home = homes.of(session)?.let { name -> candidates.firstOrNull { it.config.name == name } }
+        val chosen = choose(open, home, preferred)
+        // A session with no eligible home moves; one whose home is only full keeps its home.
+        val moves = home == null && chosen.healthy
+        if (session != null && moves) homes.served(session, chosen.config.name)
+        return chosen.hold(pool)
+    }
+
+    private fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
         home != null && home in open -> home
         home != null -> open.minBy { it.inflight }
         else -> open.firstOrNull { it.config.name == preferred } ?: open.minBy { it.inflight }

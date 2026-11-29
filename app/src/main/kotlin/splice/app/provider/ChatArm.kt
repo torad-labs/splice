@@ -24,6 +24,7 @@ import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
 import splice.provider.openai.ApiKeyAuthProvider
+import splice.provider.openai.ChatPoolModels
 import splice.provider.openai.OpenAiChatProvider
 import splice.server.ChatBodyLimits
 import splice.server.ChatEndpoint
@@ -93,12 +94,19 @@ internal class ChatArm(
             affinity = slotAffinity(ctx, (auth as? ApiKeyAuthProvider)?.keyNow()),
             replies = chatReplies(providerCfg).words(providerCfg.errorMessages).recording(ctx.head.provider),
             pool = pool,
+            poolModels = poolModels(ctx),
         )
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
         if (ctx.head.servedByGateway) registerNativeChat(ctx, ready)
         return Wired(configured, auth, accounts)
+    }
+
+    private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {
+        if (!ctx.roster.discovered.rosterFor(ctx.key).authoritative) return null
+        val provider = ctx.head.provider
+        return ChatPoolModels { model -> pools.modelSnapshot(provider)?.candidates(model) }
     }
 
     private fun registerNativeChat(ctx: ProviderBuild, ready: PoolReadiness) {

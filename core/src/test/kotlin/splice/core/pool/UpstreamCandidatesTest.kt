@@ -34,6 +34,23 @@ internal class UpstreamCandidatesTest {
         current.release()
     }
 
+    @Test
+    fun `a translated turn turns its existing reservation into one eligible lease at the cap`() {
+        val config = UpstreamConfig("member", "http://192.0.2.1/v1")
+        val pool = UpstreamPool("box", listOf(config), LogSink {})
+        pool.checked(pool.probeStates.single().identity, healthy = true, said = "healthy")
+        val eligible = candidates(pool)
+        assertTrue(pool.reserve("translated", 1))
+        assertEquals(UpstreamOffer.Full, pool.offer(eligible, preferred = null))
+
+        val leased = pool.offer(eligible, preferred = null, turn = "translated") as UpstreamOffer.Held
+        assertEquals("member", leased.lease.name)
+        assertEquals(UpstreamOffer.Full, pool.offer(eligible, preferred = null))
+        leased.lease.release()
+        val next = pool.offer(eligible, preferred = null) as UpstreamOffer.Held
+        next.lease.release()
+    }
+
     private fun candidates(pool: UpstreamPool): UpstreamCandidates {
         val checked = pool.probeStates.single()
         return UpstreamCandidates(mapOf(checked.identity to checkNotNull(checked.readyEpoch)))

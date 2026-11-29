@@ -1,5 +1,6 @@
 package splice.app.models
 
+import splice.core.pool.UpstreamCandidates
 import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamProbeState
 import splice.models.list.ListedModel
@@ -25,6 +26,17 @@ internal data class UpstreamModelSnapshot(val members: List<UpstreamMemberSnapsh
     )
 
     /** Exact member generations known to serve [id] in this snapshot, in pool order. */
-    fun eligibleMembers(id: String): List<UpstreamIdentity> =
-        members.filter { member -> member.models.orEmpty().any { it.id == id } }.map { it.probe.identity }
+    fun eligibleMembers(id: String): List<UpstreamIdentity> = serving(id).map { it.probe.identity }
+
+    /** A lease must match both the current member generation and this uninterrupted ready period. */
+    fun candidates(id: String): UpstreamCandidates = UpstreamCandidates(
+        buildMap {
+            serving(id).forEach { member ->
+                member.probe.readyEpoch?.let { put(member.probe.identity, it) }
+            }
+        },
+    )
+
+    private fun serving(id: String): List<UpstreamMemberSnapshot> =
+        members.filter { member -> member.models.orEmpty().any { it.id == id } }
 }

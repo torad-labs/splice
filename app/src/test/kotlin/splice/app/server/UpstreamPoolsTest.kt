@@ -17,6 +17,7 @@ import splice.core.auth.Credentials
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
@@ -158,6 +159,42 @@ class UpstreamPoolsTest {
         assertNull(pools.of("solo", one, ready) { emptyMap() })
         assertEquals(emptyList<Pair<String, Int>>(), rows(pools))
     }
+
+    @Test
+    fun `dynamic provider creates an empty pool, probes newly added URLs at once, and cancels old probe loops`() =
+        runTest {
+            val pools = pools()
+            pools.configure(ServerProbe(), null, dynamic = setOf("dyn"))
+            val dynamicProvider = box.copy(baseUrl = "", upstreams = emptyList())
+            val pool = checkNotNull(pools.of("dyn", dynamicProvider, ready) { emptyMap() })
+            assertEquals(emptyList<UpstreamConfig>(), pool.upstreams)
+            assertEquals(emptyList<String>(), asked)
+
+            answers["http://10.0.0.21:8080/health"] = 200
+            answers["http://10.0.0.22:8080/health"] = 200
+            pools.update(
+                "dyn",
+                listOf(
+                    UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1"),
+                    UpstreamConfig("gpu-2", "http://10.0.0.22:8080/v1"),
+                ),
+            )
+            assertEquals(listOf("http://10.0.0.21:8080/health", "http://10.0.0.22:8080/health"), asked)
+            assertEquals(listOf(true, true), pool.readings().map { it.healthy })
+
+            // Replace gpu-1's URL and drop gpu-2: new gpu-1 is probed immediately, old loops are cancelled.
+            asked.clear()
+            answers["http://10.0.0.99:8080/health"] = 200
+            answers["http://10.0.0.21:8080/health"] = 503
+            pools.update("dyn", listOf(UpstreamConfig("gpu-1", "http://10.0.0.99:8080/v1")))
+            assertEquals(listOf("http://10.0.0.99:8080/health"), asked)
+            assertEquals(listOf(true), pool.readings().map { it.healthy })
+
+            // Next tick only probes the active URL, never the cancelled old URLs.
+            asked.clear()
+            nextCheck.send(true)
+            assertEquals(listOf("http://10.0.0.99:8080/health"), asked)
+        }
 
     /** The upstream list as it reads now: each row's server and the turns in flight on it. */
     private fun rows(pools: UpstreamPools): List<Pair<String, Int>> =

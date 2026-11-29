@@ -108,7 +108,7 @@ private class StateReadFailure(val reason: String) : IOException(reason)
 private const val STATE_TIMEOUT_S = 5L
 
 // why: drain stdout during the timed wait to let a child write more than the pipe can hold.
-private const val STDOUT_DRAIN_MS = 25L
+internal const val STDOUT_DRAIN_MS = 25L
 
 // why: bound every state source while leaving room for an operator's JSON message.
 private const val MAX_STATE_BYTES = 16_384

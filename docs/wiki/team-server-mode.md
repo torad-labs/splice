@@ -351,6 +351,29 @@ model. For an `off` signal with a future end time, the header gives the remainin
 `retry_after_starting`. Only a new `up` signal resumes service. The current signal and the last check appear
 in the top-level `state` object at `GET /api/server/upstreams`, even without a pool.
 
+### Upstream addresses that change while the server runs
+
+When a rented GPU host comes up on a new private address each day, point `[server.upstreams.<provider>]` at a
+source that reports the provider's live servers (`name`, `url`, optional `health_path`) instead of editing
+`splice.toml` and restarting:
+
+```toml
+[providers.box]
+dialect = "openai-chat"
+auth = { kind = "api-key", env = "BOX_KEY" }
+
+[server.upstreams.box]
+file = "/run/box/upstreams.json"   # or: url = "http://box.lan:8080/upstreams" · command = ["/usr/local/bin/box-upstreams"]
+every_seconds = 5
+```
+
+- The provider must speak `openai-chat` and may omit both `base_url` and static `[[providers.<p>.upstreams]]` (any static `[[providers.<p>.upstreams]]` act as an initial seed until the first dynamic read succeeds).
+- Choose exactly one source: `file` (relative paths resolve beside `splice.toml`), `url` (bounded HTTP(S) GET), or `command` (argv run directly with no shell and an empty environment).
+- The source returns JSON in either shape: `[{"name": "gpu-1", "url": "http://10.0.0.21:8080/v1"}]` or `{"upstreams": [{"name": "gpu-1", "url": "http://10.0.0.21:8080/v1"}]}` (each entry may also set `"health_path": "/healthz"`). An empty list `[]` is valid and refuses turns with 503 until a server appears.
+- Changes apply without a restart: health/completion probes for removed or replaced addresses are cancelled, new addresses are probed immediately, turns already in flight finish on their old address, and session stickiness follows each server's `name` to its new address.
+- Transient read or parse failures are logged once and preserve the last-known-good server list until the source recovers.
+- `GET /api/server/upstreams` immediately shows the updated addresses and health readings.
+
 Use `[server.probe]` to check whether members of an `openai-chat` pool, or a provider on a single `base_url`, can
 actually complete a request rather than just answer `/health`.
 

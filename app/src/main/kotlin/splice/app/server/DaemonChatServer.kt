@@ -41,7 +41,8 @@ internal class DaemonChatServer(
 ) : ChatServer {
     private val passthrough = ChatPassthrough()
 
-    override val base: String = provider.baseUrl.trimEnd('/')
+    override val base: String
+        get() = pools.named(key)?.upstreams?.firstOrNull()?.base ?: provider.baseUrl.trimEnd('/')
 
     override fun headers(): Map<String, String> = pools.headers(key)
 

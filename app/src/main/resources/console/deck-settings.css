@@ -2,8 +2,8 @@
   --mc-max: 100rem;
   --mc-wide: 204rem;
   --crv-h: 8rem;
-  --crv-area: rgb(111 168 207 / 0.14);
-  --crv-line: rgb(111 168 207 / 0.85);
+  --crv-area: rgb(from var(--prussian) r g b / 0.14);
+  --crv-line: rgb(from var(--prussian) r g b / 0.85);
   --crv-m-w: 0.12rem;
   --gates-fr: 1.25fr;
   --back-span: 1 / -1;

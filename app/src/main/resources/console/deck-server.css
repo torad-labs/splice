@@ -58,3 +58,5 @@
 @media (min-width: 160rem) {
   .srv { max-width: var(--srv-wide); }
 }
+/* a card on the field carries the part's rim, so it keeps its shape on the black ground and on the cream one */
+.srv-stat, .srv-panel, .srv-off { box-shadow: inset 0 0 0 var(--hair) var(--pt-rim); }

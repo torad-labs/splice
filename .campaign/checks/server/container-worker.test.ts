@@ -84,8 +84,33 @@ function holdDiscovery(upstream: Upstream) {
   return { asked: asked.promise, release: proceed.resolve, server, url: `http://127.0.0.1:${server.port}/v1` };
 }
 
-function requestBody(stream: boolean): string {
-  return JSON.stringify({ model, stream, max_tokens: 16, messages: [{ role: "user", content: "hello" }] });
+function requestBody(stream: boolean, content = "hello"): string {
+  return JSON.stringify({ model, stream, max_tokens: 16, messages: [{ role: "user", content }] });
+}
+
+async function readUntil(stream: Pick<ReadableStreamDefaultReader<Uint8Array>, "read">, phrase?: string): Promise<string> {
+  const decoder = new TextDecoder();
+  let reply = "";
+  for (;;) {
+    const frame = await stream.read();
+    if (frame.done) {
+      if (phrase) throw new Error(`stream ended before ${phrase}`);
+      return reply;
+    }
+    reply += decoder.decode(frame.value, { stream: true });
+    if (phrase && reply.includes(phrase)) return reply;
+  }
+}
+
+type UsedRow = { person: string; status: number; prompt_tokens: number; completion_tokens: number; cost_usd: number };
+async function personRows(s: Splice, owner = person): Promise<UsedRow[]> {
+  const response = await s.api(`/api/server/usage/rows?person=${encodeURIComponent(owner)}`);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { rows: UsedRow[] }).rows;
+}
+
+function completedUsage(rows: UsedRow[]): UsedRow[] {
+  return rows.filter((row) => row.status === 200);
 }
 
 test.skipIf(process.platform !== "linux")("named socket owner rejects a broken replacement and hands a live stream to a clean successor", async () => {
@@ -94,20 +119,26 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
   mkdirSync(releases);
   const [team, head] = [await freePort(), await freePort()];
   const complete = Promise.withResolvers<void>();
+  const releaseGuard = Promise.withResolvers<void>();
   const chunks = (word: string, finish: string | null) => `data: ${JSON.stringify({
     id: "mock", object: "chat.completion.chunk", model, created: 1,
     choices: [{ index: 0, delta: { role: "assistant", content: word }, finish_reason: finish }],
   })}\n\n`;
+  const usage = `data: ${JSON.stringify({
+    id: "mock", object: "chat.completion.chunk", model, created: 1, choices: [],
+    usage: { prompt_tokens: 600, completion_tokens: 12, total_tokens: 612 },
+  })}\n\n`;
   const old = Bun.serve({
     hostname: "127.0.0.1", port: 0, idleTimeout: 0,
-    fetch: (req) => {
+    async fetch(req) {
       if (new URL(req.url).pathname.endsWith("/models")) return Response.json({ data: [{ id: model }] });
+      const guard = (await req.text()).includes("rollback sentinel");
       return new Response(new ReadableStream({
         async start(out) {
           const encoder = new TextEncoder();
           out.enqueue(encoder.encode(chunks("old-prefix", null)));
-          await complete.promise;
-          out.enqueue(encoder.encode(chunks("old-tail", "stop") + "data: [DONE]\n\n"));
+          await (guard ? releaseGuard : complete).promise;
+          out.enqueue(encoder.encode(chunks("old-tail", "stop") + usage + "data: [DONE]\n\n"));
           out.close();
         }
       }), { headers: { "content-type": "text/event-stream" } });
@@ -129,19 +160,19 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     const a = await servingPid(s);
     await until("owner names ready release A", () => s.logTail().includes("container release A is ready"));
     const key = json<{ key: string }>(s.cli(["server", "key", "create", "--person", person, "--json"])).key;
+    const visitor = json<{ key: string }>(s.cli(["server", "key", "create", "--person", "visitor@example.com", "--json"])).key;
+    expect(s.cli(["server", "person", "set", person, "--tpm", "100"]).code).toBe(0);
+    expect(s.cli(["server", "budget", "set", "--person", person, "--daily-usd", "0.001", "--action", "warn"]).code).toBe(0);
     const turnPath = `/${command}/v1/messages`;
-    const held = await fetch(`http://127.0.0.1:${team}${turnPath}`, {
-      method: "POST", headers: { "x-api-key": key, "content-type": "application/json" }, body: requestBody(true),
+    const turn = (auth: string, body: string) => fetch(`http://127.0.0.1:${team}${turnPath}`, {
+      method: "POST", headers: { "x-api-key": auth, "content-type": "application/json" }, body,
     });
+    const held = await turn(key, requestBody(true));
     expect(held.status).toBe(200);
     const stream = held.body!.getReader();
-    const decoder = new TextDecoder();
-    let prefix = "";
-    while (!prefix.includes("old-prefix")) {
-      const started = await stream.read();
-      if (started.done) throw new Error("the old worker closed before its first word");
-      prefix += decoder.decode(started.value, { stream: true });
-    }
+    await readUntil(stream, "old-prefix");
+    const guard = (await turn(visitor, requestBody(true, "rollback sentinel"))).body!.getReader();
+    await readUntil(guard, "old-prefix");
 
     select(releases, "wrong-socket");
     owner.kill("SIGHUP");
@@ -163,7 +194,7 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     const socket = await acquireSocket(team);
     sockets.push(socket);
     const fresh = responseOn(socket);
-    socket.write(`POST ${turnPath} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-api-key: ${key}\r\n` +
+    socket.write(`POST ${turnPath} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-api-key: ${visitor}\r\n` +
       `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
     queuedBoot.release();
     expect(await fresh).toContain("from-new-worker");
@@ -173,6 +204,34 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     expect(owner.exitCode).toBeNull();
     expect(s.cli(["server", "key", "revoke-person", person]).code).toBe(0);
     const nextKey = json<{ key: string }>(s.cli(["server", "key", "create", "--person", person, "--json"])).key;
+
+    complete.resolve();
+    const tail = await readUntil(stream);
+    expect(tail).toContain("old-tail");
+    expect(tail).toContain('"message_stop"');
+    const journal = join(s.state, "server", "ledger.jsonl");
+    await until("A makes its completed row durable", () =>
+      existsSync(journal) && readFileSync(journal, "utf8").split("\n").slice(0, -1).some((line) =>
+        line.includes(`"person":"${person}"`) && line.includes('"completion_tokens":12'),
+      ),
+    );
+    expect(existsSync(`/proc/${a}`)).toBe(true);
+    // No usage or budget read primes B's caches before it judges this turn.
+    const capped = await turn(nextKey, requestBody(false));
+    expect(capped.status).toBe(429);
+    expect(await capped.text()).toContain("612 tokens");
+    const counted = completedUsage(await personRows(s));
+    expect(counted).toHaveLength(1);
+    expect(counted[0]).toMatchObject({ person, prompt_tokens: 600, completion_tokens: 12 });
+    expect(counted[0]?.cost_usd).toBeCloseTo(0.001296, 9);
+    const budgetReply = await s.api("/api/server/budgets");
+    expect(budgetReply.status).toBe(200);
+    const budgets = (await budgetReply.json()) as { budgets: Array<{ name: string; spent_today_usd: number; state: string }> };
+    const budget = budgets.budgets.find((row) => row.name === person);
+    expect(budget?.state).toBe("over");
+    expect(budget?.spent_today_usd).toBeCloseTo(0.001296, 9);
+    expect(completedUsage(await personRows(s))).toEqual(counted);
+    expect((await health(s))?.pid).toBe(b);
 
     select(releases, "loses-startup");
     owner.kill("SIGHUP");
@@ -187,21 +246,25 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     expect(await servingPid(s)).not.toBe(b);
     expect(owner.exitCode).toBeNull();
 
-    complete.resolve();
-    let tail = "";
-    for (;;) {
-      const part = await stream.read();
-      if (part.done) break;
-      tail += decoder.decode(part.value, { stream: true });
-    }
-    expect(tail).toContain("old-tail");
-    expect(tail).toContain('"message_stop"');
+    expect(completedUsage(await personRows(s))).toEqual(counted);
+    const currentTurn = turn(visitor, requestBody(false));
+    releaseGuard.resolve();
+    expect(await readUntil(guard)).toContain('"message_stop"');
+    expect((await currentTurn).status).toBe(200);
     await until("the original worker exits", () => !existsSync(`/proc/${a}`));
+    await until("the recovered worker sees both of its replies and the late old reply", async () =>
+      completedUsage(await personRows(s, "visitor@example.com")).length >= 3,
+    );
+    const visitorRows = completedUsage(await personRows(s, "visitor@example.com"));
+    expect(visitorRows).toHaveLength(3);
+    expect(visitorRows.filter((row) => row.prompt_tokens === 600 && row.completion_tokens === 12)).toHaveLength(1);
+    expect(completedUsage(await personRows(s))).toEqual(counted);
     const profile = `http://127.0.0.1:${team}/server/profile`;
     expect((await fetch(profile, { headers: { "x-api-key": key } })).status).toBe(401);
     expect((await fetch(profile, { headers: { "x-api-key": nextKey } })).status).toBe(200);
   } finally {
     complete.resolve();
+    releaseGuard.resolve();
     for (const socket of sockets) socket.destroy();
     owner.kill("SIGTERM");
     old.stop(true);

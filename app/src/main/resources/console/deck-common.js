@@ -48,6 +48,26 @@ window.SPLICE = (() => {
   const modelName = id => { for (const p of providers) for (const m of p.models) if (m[1] === id) return m[0]; return id; };
   /** the provider a command (its name, or its head key) runs through, or null */
   const providerOf = command => providers.find(p => p.command === command || p.key === command) || null;
+  /** deterministic project/repo accent token (--proj-0 .. --proj-7), normalized by trailing path segment so
+   *  `/work/harbor` and `harbor` always resolve to the same colour across Sessions and Teams */
+  const PROJ_SLOTS = 8;
+  function projectKey(value) {
+    if (!value) return '';
+    const s = String(value).trim().replace(/\/+$/, '');
+    if (!s) return '';
+    const seg = s.includes('/') ? s.split('/').filter(Boolean).pop() : s;
+    return (seg || s).toLowerCase();
+  }
+  function projectAccent(value) {
+    const k = projectKey(value);
+    if (!k) return null;
+    let hash = 2166136261;
+    for (let i = 0; i < k.length; i++) {
+      hash ^= k.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return 'var(--proj-' + ((hash >>> 0) % PROJ_SLOTS) + ')';
+  }
   const MODES = [['ask', 'Ask first', 'default'], ['act', 'Act on its own', '']];
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   /* The manager, the one session that runs splice for him: its state (GET /api/manager), and a message to it, typed into
@@ -59,7 +79,9 @@ window.SPLICE = (() => {
       let m = await manager.read();
       if (!m) return { state: 'stalled', said: 'Not sent: the manager did not answer' };
       if (m.state !== 'live' || !m.session_id) {
-        const s = await API.post('/api/manager/start', m.head ? { head: m.head } : {});
+        const offered = Array.isArray(m.heads) ? (m.heads.find(x => x && x.ready && x.key) || m.heads.find(x => x && x.key)) : null;
+        const head = m.head || (offered && offered.key) || (providers[0] && providers[0].key) || null;
+        const s = await API.post('/api/manager/start', head ? { head } : {});
         if (!s.ok) return { state: 'stalled', said: 'The manager did not start: ' + why(s) };
         m = s.body && s.body.session_id ? s.body : await manager.read();
         if (!m || !m.session_id) return { state: 'stalled', said: 'The manager is starting. Send again in a moment' };
@@ -68,5 +90,5 @@ window.SPLICE = (() => {
       return r.ok ? { state: 'idle', said: 'Sent to the manager' } : { state: 'stalled', said: 'Not sent: ' + why(r) };
     },
   };
-  return { providers, modelName, providerOf, MODES, ready, manager };
+  return { providers, modelName, providerOf, projectKey, projectAccent, MODES, ready, manager };
 })();

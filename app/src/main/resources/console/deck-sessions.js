@@ -46,6 +46,15 @@
   const enc = encodeURIComponent;
   const providerOf = s => SPLICE.providerOf(s.head) || null;
   const providerName = s => { const p = providerOf(s); return p ? p.name : 'Direct'; };
+  const projAccent = key => (SPLICE.projectAccent ? SPLICE.projectAccent(key) : null);
+  function colAccentKey(t, ms) {
+    if (!t || t.kind === 'loose') return null;
+    if (t.project) return t.project;
+    if (t.repo) return t.repo;
+    const firstProj = ms && ms.find(s => s && s.project);
+    if (firstProj) return firstProj.project;
+    return t.name || null;
+  }
   const epoch = v => (typeof v === 'number' ? v : Date.parse(v || '')) || null;
   function modelLabel(s) {
     if (!s.model) return null;
@@ -328,7 +337,7 @@
   const rowEl = new Map();
   const board = $('#board'), convEl = $('#conv'), endEl = $('#endview'), dockEl = $('#dock');
   const peersEl = $('#peers'), workEl = $('#cvWorking'), workSpinEl = $('#cvWorkSpin'), workVerbEl = $('#cvWorkVerb'), workSecsEl = $('#cvWorkSecs');
-  const jumpBtn = $('#cvJump'), expandAllBtn = $('#expandAll');
+  const jumpBtn = $('#cvJump'), expandAllBtn = $('#expandAll'), foldGroupsBtn = $('#foldGroups');
   const qIn = $('#q'), qWrap = $('#qwrap'), backBtn = $('#back');
   const redir = $('#redir'), redirIn = $('#redirIn'), stRedir = $('#stRedir');
   const ins = Deck.inspector(document.body);
@@ -346,13 +355,33 @@
   function isColFolded(id, quiet) {
     return foldedCols.has(id) ? foldedCols.get(id) : quiet;
   }
+  function colMetaList() {
+    const ids = ['loose', ...teams.map(t => t.id)];
+    return ids.map(id => {
+      const ms = rawMembers(id).map(i => S.get(i)).filter(Boolean);
+      const quiet = !ms.some(s => s.state === 'needs' || s.state === 'stalled' || s.state === 'working');
+      return { id, count: ms.length, quiet, folded: ms.length > 0 && isColFolded(id, quiet) };
+    }).filter(x => x.count > 0);
+  }
+  const anyColFolded = () => colMetaList().some(x => x.folded);
+  const allColsFolded = () => { const list = colMetaList(); return list.length > 0 && list.every(x => x.folded); };
   function toggleColFold(col) {
     const id = col && col.dataset.team; if (id === undefined) return;
     const next = !isColFolded(id, col.classList.contains('is-quiet'));
     foldedCols.set(id, next);
     saveFolded();
     paintTeam(col);
+    paintHead(counts());
   }
+  function toggleFoldGroups() {
+    const list = colMetaList();
+    if (!list.length) return;
+    const collapse = !allColsFolded();
+    for (const item of list) foldedCols.set(item.id, collapse);
+    saveFolded();
+    paint();
+  }
+  if (foldGroupsBtn) foldGroupsBtn.addEventListener('click', toggleFoldGroups);
 
   /* ---------- collapsed / expanded state for board rows (persisted across ticks and reloads) ---------- */
   const expandedSaved = (() => {
@@ -368,6 +397,7 @@
   }
   const isExpanded = id => expandAll || expandedIds.has(id);
   function allLiveExpanded() {
+    if (anyColFolded()) return false;
     const live = liveList();
     return expandAll || (live.length > 0 && live.every(s => expandedIds.has(s.id)));
   }
@@ -391,6 +421,8 @@
       expandAll = false;
       expandedIds.clear();
     } else {
+      for (const item of colMetaList()) foldedCols.set(item.id, false);
+      saveFolded();
       expandAll = true;
       for (const s of liveList()) expandedIds.add(s.id);
     }
@@ -573,15 +605,26 @@
     const lamp = h('span', 'team-lamp');
     const idn = h('div', 'team-id');
     const kick = h('div', 'eyebrow team-kick');
+    const projDot = h('span', 'team-proj-dot'); projDot.setAttribute('aria-hidden', 'true'); projDot.hidden = true;
+    const kickTxt = h('span', 'team-kick-txt');
+    kick.append(projDot, kickTxt);
     const nm = h('h2', 'team-name', t.name);
     idn.append(kick, nm);
-    top.append(lamp, idn);
+    const acts = h('div', 'team-acts');
+    const chev = h('button', 'team-chev press'); chev.type = 'button';
+    chev.dataset.act = 'col-toggle';
+    chev.setAttribute('aria-expanded', 'true');
+    chev.setAttribute('aria-label', 'Collapse ' + t.name);
+    chev.innerHTML = ICON.chev;
+    chev.addEventListener('click', e => { e.stopPropagation(); toggleColFold(col); });
+    acts.append(chev);
+    top.append(lamp, idn, acts);
     if (!loose) {
       hd.dataset.drag = 'team';
       const more = iconBtn('more', 'Actions for ' + t.name);
       more.classList.add('team-more');
       more.addEventListener('click', e => { e.stopPropagation(); teamMenu(t.id, more); });
-      top.append(more);
+      acts.append(more);
       nm.title = 'Double-click to rename';
       nm.addEventListener('dblclick', () => nameInline(t.id));
     }
@@ -596,11 +639,16 @@
     const foldTxt = h('span', 'team-fold-txt');
     fold.append(foldIco, foldTxt);
     fold.addEventListener('click', e => { e.stopPropagation(); toggleColFold(col); });
+    hd.addEventListener('click', e => {
+      if (suppress || !col.classList.contains('is-folded')) return;
+      if (e.target.closest('button, input')) return;
+      toggleColFold(col);
+    });
     hd.append(top, counts, vit, doing, fold);
     const body = h('div', 'team-rows');
     col.append(hd, body);
-    col._p = { kick, nm, lamp, counts, spark, stripSlot, doing, fold, foldTxt, body, key: null, n: 0 };
-    setTxt(kick, kindLabel(t));
+    col._p = { kick: kickTxt, projDot, nm, lamp, chev, counts, spark, stripSlot, doing, fold, foldTxt, body, key: null, n: 0 };
+    setTxt(kickTxt, kindLabel(t));
     return col;
   }
   function makeNewCol() {
@@ -627,6 +675,14 @@
     setTxt(p.counts, parts.join(' · ') || 'Empty');
     const worst = worstOf(ms);
     if (col._worst !== worst) { col._worst = worst; p.lamp.replaceChildren(Deck.lamp(worst)); }
+    const accent = projAccent(colAccentKey(t, ms));
+    if (col._accent !== accent) {
+      col._accent = accent;
+      col.classList.toggle('has-proj', !!accent);
+      if (accent) col.style.setProperty('--proj-accent', accent);
+      else col.style.removeProperty('--proj-accent');
+      setHidden(p.projDot, !accent);
+    }
     const quiet = !c.needs && !c.stalled && !c.working;
     const folded = ms.length > 0 && isColFolded(id, quiet);
     col.classList.toggle('is-quiet', quiet);
@@ -635,8 +691,13 @@
     setTxt(p.kick, kindLabel(t || { kind: 'loose' }));
     setHidden(p.body, folded);
     setHidden(p.fold, ms.length === 0);
+    setHidden(p.chev, ms.length === 0);
     const expAttr = String(!folded);
     if (p.fold.getAttribute('aria-expanded') !== expAttr) p.fold.setAttribute('aria-expanded', expAttr);
+    if (p.chev.getAttribute('aria-expanded') !== expAttr) p.chev.setAttribute('aria-expanded', expAttr);
+    const colTitle = (t && t.name) || 'Not in a team';
+    const chevLbl = (folded ? 'Expand ' : 'Collapse ') + colTitle;
+    if (p.chev._lbl !== chevLbl) { p.chev._lbl = chevLbl; p.chev.setAttribute('aria-label', chevLbl); p.chev.title = chevLbl; }
     setTxt(p.foldTxt, folded ? 'Folded · ' + Deck.count(ms.length, 'session') + ' · show' : 'Collapse');
     setTxt(p.doing, doingOf(ms, loose));
     p.spark.update(actOf(ids));
@@ -726,7 +787,7 @@
     const acct = loginNameOf(s);
     if (acct) out.push({ k: 'acct', text: acct, dot: null });
     const proj = s.project && s.worktree ? s.project + ' / ' + s.worktree : (s.project || s.worktree);
-    if (proj) out.push({ k: 'proj', text: proj, dot: null });
+    if (proj) out.push({ k: 'proj', text: proj, dot: null, projAccent: projAccent(s.project || (s.row.repo && s.row.repo.root) || s.worktree) });
     if (s.turns != null) out.push({ k: 'turns', text: Deck.count(s.turns, 'turn'), dot: null });
     if (s.request) {
       const r = s.request;
@@ -762,12 +823,17 @@
     setTxt(p.age, ageOf(s)); if (p.age.title !== p.age.textContent) p.age.title = p.age.textContent;
     setTxt(p.say, sayOf(s));
     const chips = rowChipsOf(s);
-    const chipsSig = chips.map(c => c.k + ':' + c.text + ':' + (c.dot || '')).join('|');
+    const chipsSig = chips.map(c => c.k + ':' + c.text + ':' + (c.dot || '') + ':' + (c.projAccent || '')).join('|');
     if (row._chipsSig !== chipsSig) {
       row._chipsSig = chipsSig;
       p.chips.replaceChildren(...chips.map(c => {
-        const chip = h('span', 'srow-chip');
-        if (c.dot) { const d = h('span', 'srow-pdot'); d.style.setProperty('--pc', c.dot); chip.append(d); }
+        const chip = h('span', 'srow-chip' + (c.projAccent ? ' is-proj' : ''));
+        if (c.projAccent) {
+          chip.style.setProperty('--proj-accent', c.projAccent);
+          const pd = h('span', 'proj-dot'); pd.setAttribute('aria-hidden', 'true'); chip.append(pd);
+        } else if (c.dot) {
+          const d = h('span', 'srow-pdot'); d.style.setProperty('--pc', c.dot); chip.append(d);
+        }
         chip.append(c.text);
         return chip;
       }));
@@ -797,8 +863,8 @@
     for (const row of rowEl.values()) paintRow(row);
     board.querySelectorAll('.team[data-lane]').forEach(col => paintTeam(col));
     paintHead(c);
-    if (openId && S.has(openId)) { const s = S.get(openId); paintPeers(s); paintWorking(s); paintFacts(); syncDock(s); }
-    else { stopWorkSpin(); setHidden(workEl, true); if (!openEnded) paintFleet(c); }
+    if (openId && S.has(openId)) { const s = S.get(openId); paintPeers(s); paintWorking(s); paintFacts(); syncDock(s); paintCompBar(s); }
+    else { stopWorkSpin(); setHidden(workEl, true); setHidden(compBar, true); if (!openEnded) paintFleet(c); }
     const ctx = JSON.stringify(contextLine());
     if (ctx !== lastCtx) { lastCtx = ctx; composer.refresh(); }
   }
@@ -826,6 +892,13 @@
     }
     setHidden(qWrap, !!(openId || openEnded));
     setHidden(backBtn, !(openId || openEnded));
+    if (foldGroupsBtn) {
+      const hasCols = colMetaList().length > 0;
+      setHidden(foldGroupsBtn, !!(openId || openEnded) || !hasCols);
+      const allFolded = allColsFolded();
+      setTxt(foldGroupsBtn, allFolded ? 'Expand groups' : 'Collapse groups');
+      if (foldGroupsBtn._ap !== allFolded) { foldGroupsBtn._ap = allFolded; foldGroupsBtn.setAttribute('aria-pressed', String(allFolded)); }
+    }
     if (expandAllBtn) {
       setHidden(expandAllBtn, !!(openId || openEnded));
       const allOpen = allLiveExpanded();
@@ -982,7 +1055,15 @@
       setTxt(fleet.endH, 'Ended · ' + GONE.size.toLocaleString('en-US'));
       fleet.endList.replaceChildren(...[...byProj].sort((a, b) => b[1] - a[1]).map(([proj, n]) => {
         const b = h('button', 'rl-row press'); b.type = 'button';
-        b.append(h('span', '', proj), h('span', 'mono', n.toLocaleString('en-US')));
+        const nm = h('span');
+        const accent = proj !== 'No project' ? projAccent(proj) : null;
+        if (accent) {
+          const dot = h('span', 'rl-proj-dot'); dot.setAttribute('aria-hidden', 'true');
+          dot.style.setProperty('--proj-accent', accent);
+          nm.append(dot);
+        }
+        nm.append(proj);
+        b.append(nm, h('span', 'mono', n.toLocaleString('en-US')));
         b.addEventListener('click', () => openEndedView(proj));
         return b;
       }));
@@ -1353,7 +1434,10 @@
       composer.note('idle', 'Started ' + task.title, 2500);
     } else {
       await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'released' });
-      composer.note('stalled', why(started), 3500);
+      const msg = started.status === 404 || started.status === 405
+        ? 'Starting a new session is not mounted on this daemon — use "Do it here"'
+        : why(started);
+      composer.note('stalled', msg, 4000);
     }
     await read();
   }
@@ -1575,6 +1659,8 @@
     board.hidden = mode !== 'board';
     convEl.hidden = mode !== 'conv';
     endEl.hidden = mode !== 'ended';
+    document.body.classList.toggle('is-conv', mode === 'conv');
+    setHidden(compBar, mode !== 'conv');
     $('#steer').hidden = mode === 'conv' && S.get(openId) && S.get(openId).ended;
   }
   function revealNewest() {
@@ -1679,7 +1765,35 @@
     if (text.charAt(0) === '/') return runCommand(text);
     return sendTo(targetsOf(text), text);
   }
-  const composer = Deck.composer($('#compWrap'), {
+  const compWrap = $('#compWrap');
+  const compBar = h('div', 'cv-comp-bar');
+  compBar.id = 'cvCompBar';
+  compBar.hidden = true;
+  const compBarLamp = h('span', 'cv-comp-lamp');
+  const compBarLbl = h('span', 'cv-comp-lbl', 'Replying to');
+  const compBarName = h('span', 'cv-comp-name');
+  const compBarProj = h('span', 'cv-comp-proj'); compBarProj.hidden = true;
+  const compBarProjDot = h('span', 'proj-dot'); compBarProjDot.setAttribute('aria-hidden', 'true');
+  const compBarProjTxt = h('span', 'cv-comp-proj-txt');
+  compBarProj.append(compBarProjDot, compBarProjTxt);
+  compBar.append(compBarLamp, compBarLbl, compBarName, compBarProj);
+  if (compWrap) compWrap.prepend(compBar);
+  function paintCompBar(s) {
+    if (!compBar || !s) return;
+    setHidden(compBar, false);
+    const st = s.ended ? 'ended' : s.state;
+    if (compBar._st !== st) { compBar._st = st; compBarLamp.replaceChildren(Deck.lamp(st)); }
+    setTxt(compBarLbl, s.ended ? 'Viewing ended' : 'Replying to');
+    setTxt(compBarName, s.name);
+    const proj = s.project || s.worktree || '';
+    const acc = projAccent(s.project || (s.row.repo && s.row.repo.root) || s.worktree);
+    setHidden(compBarProj, !proj || !acc);
+    if (proj && acc) {
+      if (compBarProj._acc !== acc) { compBarProj._acc = acc; compBarProj.style.setProperty('--proj-accent', acc); }
+      setTxt(compBarProjTxt, proj);
+    }
+  }
+  const composer = Deck.composer(compWrap, {
     providers: SPLICE.providers,
     selected: { provider: 'claude', model: '' },
     effort: 'high',

@@ -10,7 +10,6 @@ import io.ktor.server.plugins.origin
 import splice.core.auth.BearerScheme
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
-import splice.server.DelegationVerdict
 import splice.server.KeyVerdict
 import splice.server.ServerKey
 import splice.server.ServerKeys

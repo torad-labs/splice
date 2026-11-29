@@ -10,10 +10,10 @@ import io.ktor.server.response.respondText
 import kotlinx.serialization.json.Json
 import splice.core.server.SERVER_ROOT
 import splice.core.wire.HttpStatus
-import splice.server.PoolReadinessEvidence
 import splice.server.caller.AdminAccess
 import splice.server.caller.KeyAdmission
 import splice.server.load.ServerLoad
+import splice.server.pool.PoolReadinessEvidence
 import splice.share.RefusalVoice
 
 /** A read of the daemon's existing pool observations, never a probe. */

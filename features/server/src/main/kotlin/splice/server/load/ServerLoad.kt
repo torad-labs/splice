@@ -18,9 +18,9 @@ import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerLimits
 import splice.core.wire.HttpStatus
 import splice.server.LimitVerdict
-import splice.server.PoolModelTurn
 import splice.server.ServedCommand
 import splice.server.UpstreamApi
+import splice.server.pool.PoolModelTurn
 
 private enum class ServingPhase { Serving, Draining, Retiring }
 

@@ -1,9 +1,12 @@
-package splice.server
+package splice.server.routing
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.ServerConfig
+import splice.server.ChatEndpoint
+import splice.server.ProviderCommand
+import splice.server.ServerParts
 import splice.share.SharedHead
 
 /** A keyed command path after aliases have been expanded, before any dialect handles it. */

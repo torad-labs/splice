@@ -17,6 +17,9 @@ import splice.core.topology.ServerState
 import splice.core.topology.UpstreamConfig
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolModelRow
+import splice.server.pool.PoolObservation
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI

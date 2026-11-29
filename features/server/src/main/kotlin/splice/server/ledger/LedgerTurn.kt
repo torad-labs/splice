@@ -10,7 +10,7 @@ import splice.core.turn.SERVED_TURN_HEADER
 import splice.server.ChatAsk
 import splice.server.ProviderWay
 import splice.server.ServedCommand
-import splice.server.TurnPrincipal
+import splice.server.caller.TurnPrincipal
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 

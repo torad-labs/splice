@@ -1,4 +1,4 @@
-package splice.server
+package splice.server.pool
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.pool.UpstreamCandidates

@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerForwardAuth
+import splice.server.caller.DelegationDenial
+import splice.server.caller.DelegationVerdict
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

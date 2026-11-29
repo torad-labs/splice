@@ -1,11 +1,23 @@
-package splice.server
+package splice.server.routing
 
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import splice.core.server.SERVER_ROOT
 import splice.core.wire.HttpStatus
+import splice.server.ChatEndpoint
+import splice.server.HeadCommand
+import splice.server.HeadCommandRoute
+import splice.server.OpenAiRoute
+import splice.server.ServedCommand
+import splice.server.ServerKey
+import splice.server.ServerParts
+import splice.server.TeamDoorRoute
+import splice.server.caller.DelegationDenial
+import splice.server.caller.DelegationVerdict
 import splice.server.caller.KeyAdmission
+import splice.server.caller.ON_BEHALF_OF_HEADER
+import splice.server.caller.TurnIdentity
 import splice.server.load.DrainGate
 import splice.share.HEAD_API_ROOT
 import splice.share.RefusalVoice

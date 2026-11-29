@@ -4,9 +4,9 @@ import splice.core.pool.UpstreamCandidates
 import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamProbeState
 import splice.models.list.ListedModel
-import splice.server.PoolMemberObservation
-import splice.server.PoolModelRow
-import splice.server.PoolObservation
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolModelRow
+import splice.server.pool.PoolObservation
 
 /** The last successful list in this member's checked-healthy period; null until that period has a successful read. */
 internal data class UpstreamMemberSnapshot(val probe: UpstreamProbeState, val models: List<ListedModel>?)

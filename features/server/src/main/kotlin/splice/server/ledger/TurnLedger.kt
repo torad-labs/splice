@@ -41,9 +41,9 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.server.ServedCommand
 import splice.server.ServerPeople
-import splice.server.TurnPrincipal
 import splice.server.UpstreamApi
 import splice.server.audit.ServerAudit
+import splice.server.caller.TurnPrincipal
 import splice.server.metrics.ServerMetrics
 import splice.share.AnsweredStatus
 import splice.upstream.LifecycleScope

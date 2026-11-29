@@ -1,4 +1,4 @@
-package splice.server
+package splice.server.pool
 
 import splice.core.pool.UpstreamLease
 import splice.core.pool.UpstreamLeaseSource

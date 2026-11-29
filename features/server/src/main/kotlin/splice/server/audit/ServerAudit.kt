@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonlSink
 import splice.server.ServerAnswer
-import splice.server.TurnPrincipal
+import splice.server.caller.TurnPrincipal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock

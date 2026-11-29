@@ -15,6 +15,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.pool.UpstreamPool
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolModelRow
+import splice.server.pool.PoolObservation
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

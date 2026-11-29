@@ -1,7 +1,8 @@
-package splice.server
+package splice.server.caller
 
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
+import splice.server.ServerKey
 
 /** Verified credential and effective owner remain different values; the credential is never copied or rewritten. */
 internal sealed class TurnPrincipal {

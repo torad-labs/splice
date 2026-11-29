@@ -2,8 +2,8 @@ package splice.server.web
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import splice.server.PoolMemberObservation
-import splice.server.PoolReadinessEvidence
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolReadinessEvidence
 
 @Serializable
 internal data class ServerReadinessView(val ready: Boolean, val draining: Boolean, val pools: List<PoolReadinessView>)

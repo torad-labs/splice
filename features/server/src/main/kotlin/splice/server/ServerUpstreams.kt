@@ -16,6 +16,9 @@ import splice.core.server.UpstreamState
 import splice.core.server.UpstreamStatePolicy
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.ServerState
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolObservation
+import splice.server.pool.PoolReadinessEvidence
 import splice.share.SharedHead
 import splice.share.StreamEdit
 import splice.share.WholeEdit

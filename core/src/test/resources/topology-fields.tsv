@@ -132,6 +132,7 @@ providers.*.discovery
 providers.*.discovery.exclude	
 providers.*.discovery.family	
 providers.*.discovery.include	
+providers.*.discovery.local	
 providers.*.error_messages	
 providers.*.extra_headers	
 providers.*.extra_headers.*	
@@ -202,6 +203,7 @@ providers.*.quirks.parallel_tool_calls
 providers.*.quirks.reanchor_prefill	
 providers.*.quirks.reasoning_cache	
 providers.*.quirks.reasoning_effort	
+providers.*.quirks.replay_reasoning	
 providers.*.quirks.slot_affinity	
 providers.*.quirks.store	
 providers.*.quirks.stream_usage	

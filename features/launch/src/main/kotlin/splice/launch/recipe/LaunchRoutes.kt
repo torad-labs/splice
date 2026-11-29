@@ -112,7 +112,16 @@ public class LaunchRoutes(
         val refusal = service.loginGuard?.refusal(destination)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
         // Read both live windows and the native destination hold after body reception has finished.
-        val launched = target.catalog?.let(spec::withWindows) ?: spec
+        val catalog = target.catalog?.live()
+        val launched = catalog?.let(spec::withWindows) ?: spec
+        if (catalog?.client?.firstModel?.pin == true && launched.models.pinnedModel.isBlank()) {
+            return refuse(
+                call,
+                key,
+                "no live published model is available for pinned_model",
+                HttpStatusCode.ServiceUnavailable,
+            )
+        }
         // head-catalog: every head's command starts on the Splice gateway but one that forwards the person's own Claude
         // login, which the gateway never carries
         val gateway = service.door?.takeIf { launched.startsOnGateway }?.gateway(launched.signIn.headKey)

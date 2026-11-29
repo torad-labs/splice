@@ -1,7 +1,7 @@
 // NEW: V4-440 — one immutable catalog snapshot for the latest roster and the accepted live windows.
 package splice.app.provider
 
-import splice.core.model.DiscoveredModel
+import splice.core.model.DiscoveredRoster
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.PublishedRates
@@ -11,23 +11,29 @@ import splice.core.model.RateTable
  *  price table in use, which a row with no card of its own takes its price from. No endpoint or disk I/O here. */
 internal class LiveRosterCatalog(
     private val ctx: ProviderBuild,
-    private val windows: LiveWindows,
+    private val windows: LiveWindows = LiveWindows { null },
 ) : LiveWindows {
     @Volatile private var snapshot: Snapshot? = null
+    private val head = ctx.roster.selection ?: ctx.head
+
+    internal fun attached(): ProviderBuild =
+        ctx.copy(catalog = ctx.catalog.copy(windows = ctx.catalog.windows.copy(liveWindows = this)))
 
     override fun current(): ModelCatalog {
         val declared = windows.current()
-        val models = ctx.roster.discovered.forHead(ctx.key)
+        val roster = ctx.roster.discovered.rosterFor(ctx.key)
         val rates = PublishedRates.table()
-        val previous = snapshot?.takeIf { it.models === models && it.windows === declared && it.rates === rates }
+        val previous = snapshot?.takeIf { it.matches(roster, declared, rates) }
         if (previous != null) return previous.catalog
-        val catalog = catalog(models, declared)
-        snapshot = Snapshot(models, declared, rates, catalog)
+        val catalog = catalog(roster, declared)
+        snapshot = Snapshot(roster, declared, rates, catalog)
         return catalog
     }
 
-    private fun catalog(models: List<DiscoveredModel>, declared: ModelCatalog?): ModelCatalog {
-        if (declared == null) return ctx.providerCfg.catalogFor(ctx.head, ctx.cfg.contextWindowOverride, models)
+    private fun catalog(roster: DiscoveredRoster, declared: ModelCatalog?): ModelCatalog {
+        if (declared == null) {
+            return ctx.providerCfg.catalogFor(head, ctx.cfg.contextWindowOverride, roster.models, roster.live)
+        }
         // Only window declarations move with TOML. Rates, labels, auth and the declared roster remain boot decisions.
         // Rejoining discovery applies a head window to new models without raising their published ceilings.
         val exact = declared.models.associate { it.id to it.contextWindow }
@@ -39,14 +45,17 @@ internal class LiveRosterCatalog(
             windowRules = declared.windows.windowRules,
             defaultContextWindow = declared.defaultContextWindow,
         )
-        val head = ctx.head.copy(contextWindow = declared.windows.headWindow)
-        return provider.catalogFor(head, declared.windows.headWindow ?: 0L, models)
+        val windowed = head.copy(contextWindow = declared.windows.headWindow)
+        return provider.catalogFor(windowed, declared.windows.headWindow ?: 0L, roster.models, roster.live)
     }
 
     private data class Snapshot(
-        val models: List<DiscoveredModel>,
+        val roster: DiscoveredRoster,
         val windows: ModelCatalog?,
         val rates: RateTable,
         val catalog: ModelCatalog,
-    )
+    ) {
+        fun matches(current: DiscoveredRoster, declared: ModelCatalog?, prices: RateTable): Boolean =
+            roster.models === current.models && roster.live === current.live && windows === declared && rates === prices
+    }
 }

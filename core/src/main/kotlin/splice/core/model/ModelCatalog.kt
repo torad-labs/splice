@@ -141,7 +141,9 @@ public data class ModelCatalog(
     val vendorBaseUrl: String = "",
 ) {
     init {
-        require(client.open || models.isNotEmpty()) { "a catalog needs at least one picker model" }
+        require(client.open || client.firstModel != null || models.isNotEmpty()) {
+            "a catalog needs at least one picker model"
+        }
         require(discoveryPrefix.isNotEmpty()) { "discovery prefix is the picker namespace and is never empty" }
     }
 
@@ -149,7 +151,7 @@ public data class ModelCatalog(
     private val bootPresented = PresentedRows(models, discoveryPrefix)
     public val presented: PresentedRows get() = windows.liveWindows?.current()?.presented ?: bootPresented
 
-    public val defaultModel: String get() = live().models.first().id
+    public val defaultModel: String get() = live().models.firstOrNull()?.id.orEmpty()
 
     // Canonical (suffix-stripped) ids — `contains` and `contextWindowFor` both strip the query the
     // same way. Storing the RAW picker id (e.g. "k3[1m]") let membership pass after the contains
@@ -374,7 +376,12 @@ public data class ClientModelPolicy(
     /** The head's readable model names, or null when it has none: what a client that refuses another lab's name
      *  in a model id sends instead of a selector ([ReadableIds]). */
     val readable: ReadableIds? = null,
+    /** Explicit dynamic defaults, including those not mapped while no live model is known. */
+    val firstModel: FirstModelDefaults? = null,
 )
+
+/** The settings that resolve against the first live published model, not positional fallback. */
+public data class FirstModelDefaults(val pin: Boolean, val tiers: Set<String>)
 
 /** V4-232: a catalog's rows the CLIENT resolves as a Claude model it knows ([ModelEntry.clientModel]),
  *  through the head's settings.json `modelOverrides`. Keyed the way [ModelCatalog.contextWindowFor]

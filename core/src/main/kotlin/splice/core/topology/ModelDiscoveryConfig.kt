@@ -26,7 +26,17 @@ public data class ModelDiscoveryConfig(
      *  where the loopback rule would say This computer. Absent = [ProviderFamilyRule] decides from the auth kind, the
      *  provider's key and its address. */
     val family: String? = null,
+    /** Ask a local endpoint for a model roster. Absent keeps the provider/head picker's existing opt-in. */
+    val local: Boolean? = null,
 ) {
+    /** Whether this endpoint contributes a roster, independently of its reasoning or runtime quirks. */
+    public fun enabled(provider: ProviderConfig, head: HeadConfig? = null): Boolean =
+        "*" !in exclude && (!provider.isLocal || (local ?: head?.picker ?: provider.picker) == true)
+
+    /** Client-auth rosters can contain metadata but do not select the client's own models. */
+    internal fun selectsModels(provider: ProviderConfig, head: HeadConfig): Boolean =
+        !provider.clientPicksModels && enabled(provider, head)
+
     /** Whether a published [id] joins the picker. */
     public fun admits(id: String): Boolean =
         (include.isEmpty() || include.any { matches(it, id) }) && exclude.none { matches(it, id) }

@@ -8,10 +8,9 @@
 // mean next to the declared ones is the catalog's decision (ProviderConfig.catalogFor), not this
 // file's: here is only "what the endpoint says it serves, minus what it says cannot serve a turn".
 //
-// A LOCAL RUNTIME IS NOT ASKED. llama-server lists the .gguf path it loaded (measured 2026-09-22 on
-// 127.0.0.1:8099) and serves that model whatever id a request names, so its list names a file, not
-// a model an operator would pick, and the rows splice.toml declares for it are already checked
-// against the runtime at boot (LocalProbeInputs).
+// LOCAL DISCOVERY IS OPT-IN. Some llama-server builds list the .gguf path, not an ID the operator
+// wants to pick. A runtime with useful IDs can publish its list explicitly, without changing local
+// probing or the provider's reasoning behavior.
 //
 // BLOCKING. One HTTP GET per call, bounded by ModelsHttp's timeout; the daemon runs these off every
 // request path, before any head starts.
@@ -48,7 +47,9 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
     public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
-        if (provider.isLocal) return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+        if (!provider.discovery.enabled(provider)) {
+            return Discovery.Unavailable(null, if (provider.isLocal) LOCAL_NOT_ASKED else DISCOVERY_DISABLED)
+        }
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
             return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
         }
@@ -85,6 +86,8 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
         )
     }
 }
+
+private const val DISCOVERY_DISABLED = "model discovery is disabled; declared rows are the picker"
 
 private const val LOCAL_NOT_ASKED =
     "a local runtime lists the file it loaded, not a model to pick; its declared rows are the picker"

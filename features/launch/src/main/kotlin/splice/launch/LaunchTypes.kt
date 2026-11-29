@@ -114,6 +114,7 @@ public data class LaunchSpec(
         val current = catalog.live()
         val refreshed = copy(
             models = models.copy(
+                pinnedModel = if (current.client.firstModel?.pin == true) current.pinnedModel else models.pinnedModel,
                 availableModelIds = current.availableModelIds(),
                 modelLabels = current.models.associate {
                     it.id to it.label.ifBlank { models.modelLabels[it.id] ?: it.id }
@@ -121,6 +122,7 @@ public data class LaunchSpec(
                 contextWindow = current.clientLaunchWindow,
                 modelOptionsCache = pickerRows(current),
                 tiers = models.tiers.copy(
+                    byTier = if (current.client.firstModel != null) current.client.tierModels else models.tiers.byTier,
                     candidates = models.tiers.candidates?.let { current.tierModelIds() },
                     modelOverrides = current.presented.overrides,
                 ),

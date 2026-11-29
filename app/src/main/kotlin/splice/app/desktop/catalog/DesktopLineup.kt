@@ -11,6 +11,7 @@ import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.client.desktop.GatewayDiscovery
+import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.usage.QuotaFull
 
@@ -71,13 +72,24 @@ internal data class DesktopLineup(
 
     /** The selector a session on [provider] starts on: its pinned model, or its first model when its pin is not in the
      *  door. */
-    fun pinnedOf(provider: ServedProvider): String =
-        provider.catalog.wrap(pinnedId(provider)).takeIf { find(it) != null }
-            ?: models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+    fun pinnedOf(provider: ServedProvider): String {
+        val current = provider.catalog.live()
+        val pin = pinnedId(provider, current)
+        val exact = pin.takeIf(String::isNotEmpty)?.let(current::wrap)?.takeIf { find(it) != null }
+        return exact ?: if (current.client.firstModel?.pin == true) {
+            ""
+        } else {
+            models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+        }
+    }
 
-    /** The model a session on [provider] that names none runs: the one splice.toml pins, else its first. */
-    fun pinnedId(provider: ServedProvider): String =
-        provider.pinnedModel ?: provider.catalog.availableModelIds().firstOrNull().orEmpty()
+    /** An unresolved explicit pin does not fall back to a declared row. */
+    fun pinnedId(provider: ServedProvider, current: ModelCatalog = provider.catalog.live()): String =
+        if (current.client.firstModel?.pin == true) {
+            current.pinnedModel
+        } else {
+            provider.pinnedModel ?: current.models.firstOrNull()?.id.orEmpty()
+        }
 
     /** The door as it stands for a caller that may use only the providers [allowed] says: those providers, their models,
      *  and the catalog rows of those models, so every list and every route read from it serves no other. */

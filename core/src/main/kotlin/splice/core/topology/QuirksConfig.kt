@@ -106,6 +106,8 @@ public data class QuirksConfig(
      *  the session runs into the context wall instead. Set false for a local runtime that refuses
      *  the field, true for a hosted vendor that accepts it. */
     @SerialName("stream_usage") val streamUsage: Boolean? = null,
+    /** Replay prior assistant thinking as reasoning_content on translated Chat requests. */
+    @SerialName("replay_reasoning") val replayReasoning: Boolean? = null,
     /** openai-chat only, for a llama-server runtime: keep each conversation on one server slot by
      *  sending id_slot (V4-165). llama-server picks slots by prompt similarity and skips empty ones,
      *  so a new session sharing the ~30K Claude Code preamble takes an idle conversation's slot and

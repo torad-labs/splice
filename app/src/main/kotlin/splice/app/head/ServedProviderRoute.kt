@@ -29,10 +29,17 @@ internal class ServedProviderRoute(
 
     override val authKind: String? get() = ctx.providerCfg.auth.kind
 
-    override val tiers: Map<String, String> get() = ctx.providerCfg.tierModels
+    override val tiers: Map<String, String> get() = catalog.live().client.tierModels
 
     override val pinnedModel: String?
-        get() = ctx.providerCfg.pinnedModel ?: ctx.catalog.live().models.firstOrNull()?.id
+        get() {
+            val current = catalog.live()
+            return if (current.client.firstModel?.pin == true) {
+                current.pinnedModel.takeIf(String::isNotBlank)
+            } else {
+                ctx.providerCfg.pinnedModel ?: current.models.firstOrNull()?.id
+            }
+        }
 
     override val configuredPinnedModel: String? get() = ctx.providerCfg.pinnedModel
 

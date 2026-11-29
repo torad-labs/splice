@@ -34,8 +34,9 @@ internal class StartingModel(
         return when {
             named != null -> named to "the --model you named"
             last != null -> last to "the one chosen the last time"
-            signedIn != null -> lineup.pinnedOf(signedIn) to pinnedOf(signedIn, "picker, Claude's own accounts first")
-            first != null -> lineup.pinnedOf(first) to pinnedOf(first, "door")
+            signedIn != null -> lineup.pinnedOf(signedIn).ifEmpty { null } to
+                pinnedOf(signedIn, "picker, Claude's own accounts first")
+            first != null -> lineup.pinnedOf(first).ifEmpty { null } to pinnedOf(first, "door")
             else -> null to "no provider is in the door"
         }
     }

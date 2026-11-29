@@ -27,6 +27,10 @@ internal class FormatProvider(private val format: Format, private val model: Str
     /** When set, every turn is refused with this status and body. */
     @Volatile var refusing: Pair<Int, String>? = null
 
+    @Volatile var roster: List<String> = listOf(model)
+
+    @Volatile var reasoning: String? = null
+
     val baseUrl get() = "http://127.0.0.1:${server.address.port}/v1"
 
     init {
@@ -42,7 +46,10 @@ internal class FormatProvider(private val format: Format, private val model: Str
 
     private fun handle(ex: HttpExchange) {
         val body = ex.requestBody.readBytes().decodeToString()
-        if (ex.requestMethod == "GET") return reply(ex, 200, JSON, """{"data":[{"id":"$model","object":"model"}]}""")
+        if (ex.requestMethod == "GET") {
+            val rows = roster.joinToString(",") { """{"id":"$it","object":"model"}""" }
+            return reply(ex, 200, JSON, """{"data":[$rows]}""")
+        }
         val headers = ex.requestHeaders.entries.associate { (name, values) ->
             name.lowercase() to values.joinToString()
         }
@@ -99,6 +106,11 @@ internal class FormatProvider(private val format: Format, private val model: Str
     )
 
     private fun chatStream(): String = data(
+        *listOfNotNull(
+            reasoning?.let {
+                """{"choices":[{"index":0,"delta":{"reasoning_content":"$it"},"finish_reason":null}]}"""
+            },
+        ).toTypedArray(),
         """{"id":"c1","object":"chat.completion.chunk","model":"$model","choices":[{"index":0,"delta":""" +
             """{"role":"assistant","content":"$says"},"finish_reason":null}]}""",
         """{"id":"c1","object":"chat.completion.chunk","model":"$model","choices":[{"index":0,"delta":{},""" +

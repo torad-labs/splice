@@ -428,8 +428,11 @@ context_window = 256000
 # A local head also GETS ITS EARLIER REASONING BACK: each earlier assistant turn carries the thinking
 # the model wrote as reasoning_content, which the model's chat template renders in that turn's think
 # block, so the model reads the history it produced rather than an empty think block on every turn.
-# Splice's own wait notice never rides. A hosted vendor's requests are unchanged, because some vendors
-# refuse reasoning_content in input messages.
+# Splice's own wait notice never rides. A hosted vendor's requests are unchanged unless it opts in with
+# quirks = { replay_reasoning = true }; false disables replay even on a local provider.
+# Local model lists are opt-in: discovery = { local = true }. Within pinned_model and model_slots only,
+# "@first" selects the first current published model after discovery filters and any head model allowlist.
+# Use it on the provider or head; no live row means no dynamic default, not a literal model named "@first".
 # [providers.ollama]
 # dialect = "openai-chat"
 # base_url = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1, vLLM: :8000/v1

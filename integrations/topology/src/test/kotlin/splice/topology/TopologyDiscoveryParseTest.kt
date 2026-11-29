@@ -9,9 +9,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import splice.core.model.DiscoveredModel
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.Topology
+import splice.core.util.TopologyRefusal
+import java.nio.file.Files
+import java.nio.file.Path
 
 class TopologyDiscoveryParseTest {
 
@@ -166,6 +170,56 @@ class TopologyDiscoveryParseTest {
                 head.copy(modelSlots = mapOf("opus" to "m2")),
                 discovered = listOf(DiscoveredModel("m2")),
             )
+        }
+    }
+
+    @Test
+    fun `first selects a published model in endpoint order after filters and the head allowlist`() {
+        val topology = withHead(
+            """models = [{ id = "m1" }, { id = "m2" }, { id = "m3" }]
+               model_slots = { opus = "@first", haiku = "m1" }""",
+        )
+        val head = topology.heads.getValue("one").copy(pinnedModel = "@first")
+        val provider = topology.providers.getValue("p")
+            .copy(discovery = ModelDiscoveryConfig(exclude = listOf("m3")))
+        val catalog = provider.catalogFor(
+            head,
+            discovered = listOf("other", "m3", "m2", "m1").map(::DiscoveredModel),
+        )
+        assertEquals("m2", catalog.pinnedModel)
+        assertEquals(mapOf("opus" to "m2", "haiku" to "m1"), catalog.client.tierModels)
+        assertFalse(catalog.contains("@first"))
+
+        val kept = provider.catalogFor(head, discovered = listOf(DiscoveredModel("m2")), liveDiscovered = emptyList())
+        assertTrue(kept.contains("m2"), "keep an explicit model available as before")
+        assertEquals("", kept.pinnedModel, "a kept list cannot pick the live default")
+        val empty = provider.catalogFor(head)
+        assertEquals("", empty.pinnedModel)
+        assertEquals(mapOf("haiku" to "m1"), empty.client.tierModels)
+    }
+
+    @Test
+    fun `local discovery is explicit and first cannot stand for a declared-only model`(@TempDir dir: Path) {
+        val baseline = """
+            [providers.box]
+            dialect = "openai-chat"
+            base_url = "http://127.0.0.1:8099/v1"
+            local = true
+            auth = { kind = "api-key", env = "FIXTURE_KEY" }
+            pinned_model = "@first"
+            model_slots = { opus = "@first" }
+        """.trimIndent()
+        val file = dir.resolve("splice.toml")
+        fun boot(config: String): Topology = TopologyLoader.loadForBoot(Files.writeString(file, config)).topology
+        val failure = assertThrows<TopologyRefusal> { boot(baseline) }
+        assertTrue(failure.message.orEmpty().contains("@first"), failure.message)
+        val provider = boot(
+            baseline + "\ndiscovery = { local = true }\nquirks = { replay_reasoning = false }",
+        ).providers.getValue("box")
+        assertEquals("@first", provider.pinnedModel)
+        assertEquals(mapOf("opus" to "@first"), provider.tierModels)
+        assertThrows<TopologyRefusal> {
+            boot(baseline + "\ndiscovery = { local = true, exclude = [\"*\"] }")
         }
     }
 

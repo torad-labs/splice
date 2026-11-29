@@ -73,6 +73,9 @@ internal const val TOOL_MODE_CODE_MODE_ONLY: String = "code_mode_only"
 public fun interface HeadDiscoveredModels {
     public fun forHead(key: String): List<DiscoveredModel>
 
+    /** One publication: its retained rows and the subset backed by the latest successful live read. */
+    public fun rosterFor(key: String): DiscoveredRoster = forHead(key).let { DiscoveredRoster(it, it) }
+
     /** Metadata may also describe hidden models selected explicitly, without adding them to the picker. */
     public fun metadataForHead(key: String): List<DiscoveredModel> = forHead(key)
 
@@ -82,6 +85,9 @@ public fun interface HeadDiscoveredModels {
      *  after a sign-in reads that sign-in's list (fix 3, Oct 27). The default has nothing to wait for. */
     public suspend fun awaitCurrent(key: String): Unit = Unit
 }
+
+/** Retained discovery can inform the picker; only a current observation can supply a dynamic default. */
+public data class DiscoveredRoster(val models: List<DiscoveredModel>, val live: List<DiscoveredModel>)
 
 /** Which listed model stands for a model id, as Codex finds one (codex-rs models-manager manager.rs,
  *  find_model_by_longest_prefix): the listed model whose id or alias is the longest prefix of it. */

@@ -405,7 +405,7 @@ public class Daemon(
         // catalog exists — so each picker is its declared rows plus what its provider lists.
         val rosterProviders = rosterProviders(legacySolo)
         controlPlane.modelRosters.resolve(rosterProviders)
-        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders)
+        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
         // Start heads BEFORE opening the control plane so a launch-shim that sees /health and
         // immediately POSTs /launch/<head> does not race a still-binding head (503 head is not
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds
@@ -468,8 +468,20 @@ public class Daemon(
     private fun rosterProviders(legacySolo: Set<String>): Map<String, ProviderConfig> =
         topology.heads.mapNotNull { (key, head) ->
             val declared = topology.providers[head.provider] ?: return@mapNotNull null
-            key to buildInputs.effectiveProvider(key, declared, legacyKnobsGovern = key in legacySolo)
-        }.toMap() + providers.rosterProviders()
+            val effective = buildInputs.effectiveProvider(key, declared, legacyKnobsGovern = key in legacySolo)
+            key to effective.copy(picker = head.picker ?: effective.picker)
+        }.toMap().let { heads ->
+            heads + providers.rosterProviders().mapValues { (key, provider) ->
+                val head = heads[key]
+                val headDiscovers = head != null && head.discovery.enabled(head)
+                if (provider.isLocal && headDiscovers) provider.copy(picker = true) else provider
+            }
+        }
+
+    private fun firstModels(): Set<String> = providers.firstModels() + topology.heads.mapNotNull { (key, head) ->
+        val provider = topology.providers[head.provider] ?: return@mapNotNull null
+        key.takeIf { head.servedOn(provider).selectsFirstModel }
+    }
 
     private suspend fun assembleHeads(controlPort: Int, legacySolo: Set<String>): Map<String, String> {
         topologyWindows.assembling = true

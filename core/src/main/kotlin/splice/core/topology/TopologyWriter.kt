@@ -572,6 +572,12 @@ private class TopologyChecks(
         HeadCatalogStatics.refusal(head)?.let { why ->
             TopologyFinding("heads.$key.${why.field}", "${why.detail}; correct the value")
         }
+    } + HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
+        val route = GatewayProviderRoute(key, provider).assembly
+        FirstModelSelection(route).refusal(provider)?.let { TopologyFinding("providers.$key", it) }
+    } + topology.heads.mapNotNull { (key, head) ->
+        val provider = topology.providers[head.provider] ?: return@mapNotNull null
+        FirstModelSelection(head.servedOn(provider)).refusal(provider)?.let { TopologyFinding("heads.$key", it) }
     }
 
     private fun rosters(): List<TopologyFinding> =

@@ -134,8 +134,7 @@ internal class TopologyWindows(
     /** [ctx] with its catalog's windows following splice.toml from now on. */
     fun attach(ctx: ProviderBuild, legacyKnobsGovern: Boolean): ProviderBuild {
         heads[ctx.key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal)
-        val live = LiveRosterCatalog(ctx, LiveWindows { current(ctx.key) })
-        return ctx.copy(catalog = ctx.catalog.copy(windows = ctx.catalog.windows.copy(liveWindows = live)))
+        return LiveRosterCatalog(ctx, LiveWindows { current(ctx.key) }).attached()
     }
 
     override fun digest(): String {

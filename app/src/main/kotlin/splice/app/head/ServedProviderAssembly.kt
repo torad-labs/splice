@@ -6,6 +6,7 @@ package splice.app.head
 
 import splice.app.head.books.BooksKeys
 import splice.app.provider.HeadBuildInputs
+import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
@@ -41,6 +42,10 @@ internal class ServedProviderAssembly(
         key to buildInputs.effectiveProvider(key, config, legacyKnobsGovern = false)
     }
 
+    fun firstModels(): Set<String> = providers.mapNotNull { (key, provider) ->
+        keys.forProvider(key).takeIf { GatewayProviderRoute(key, provider).assembly.selectsFirstModel }
+    }.toSet()
+
     /** Assembles and starts one runtime per provider. After the heads are assembled, since a head of the same identity
      *  builds the books first and the gateway's route is a second route over them. */
     fun open() {
@@ -67,9 +72,10 @@ internal class ServedProviderAssembly(
             legacyKnobsGovern = false,
             configKey = layer,
         )
-        val route = managedHeadFactory.assembleRoute(ctx, layer, registers = key !in topology.heads)
+        val live = LiveRosterCatalog(ctx).attached()
+        val route = managedHeadFactory.assembleRoute(live, layer, registers = key !in topology.heads)
         route.runtime.start()
         runtimes += route.runtime
-        served += ServedProviderRoute(provider, ctx, route, logins)
+        served += ServedProviderRoute(provider, live, route, logins)
     }
 }

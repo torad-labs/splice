@@ -180,7 +180,7 @@ splice upgrade --check: the newest release was not read (<reason>)
 
 **What installing seatd does.**
 - Downloads the seatd archive pinned for this splice release (the base URL can be overridden with `SPLICE_RELEASE_BASE_URL`) and verifies its SHA-256.
-- Unpacks it to `~/.local/share/splice/seatd/<version>/` (`seatd` and `seatd-pipe`; `SPLICE_SHARE_DIR` moves the share folder).
+- Unpacks the whole bundle to `~/.local/share/splice/seatd/<version>/` (`SPLICE_SHARE_DIR` moves the share folder): `seatd`, the names that link to it (`seat`, `seatd-pipe`, `seatd-daemon` and the others), its platform library, service files and licence notices. An archive with any other layout is refused. [The seatd runtime](getting-started.md#the-seatd-runtime) lists every file.
 - Links `~/.local/bin/seatd` and `~/.local/bin/seat` (`SPLICE_BIN_DIR` moves the bin folder). It only creates a link that is missing, or replaces one already pointing inside the seatd folder.
 - A lock file `.install.lock` stops two installs from running at once.
 - Installs are refused when there is no reviewed pin, the platform isn't supported, the checksum doesn't match, the archive is invalid, the folder isn't writable, or another install is running.

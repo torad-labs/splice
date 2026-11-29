@@ -189,14 +189,14 @@ splice setup --update
 2. **`seatd`**, when it is not installed (default no).
 3. **Launchers** you do not have yet: `claude-splice` and the `Claude (Splice)` app.
 4. **Claude Desktop on Splice** (`splice desktop on`), or a move off the older Code-tab door. With no `seatd` it offers to install it and enable Desktop together.
-5. **Managed `processWrapper` policy**, when Claude Code's managed settings do not name both keys ([Claude Desktop](claude-desktop.md#managed-code-tab-launcher)).
+5. **Managed `processWrapper` policy**, when Claude Code's managed settings do not name both keys: install or merge it now (what `splice desktop wrapper --install` does, with a backup and `sudo` where needed), show the commands, or skip ([Claude Desktop](claude-desktop.md#managed-code-tab-launcher)).
 6. **MCP import and harness sync.**
 7. **Codex peer hooks**, installed or migrated.
 8. **Modes** that are off. A running daemon restarts onto any you turn on.
 9. **`[daemon] auto_update`.**
 10. **`agy` readiness**, when `agy` is installed: `seatd`, the managed policy, the Gemini shim and `agy`'s sign-in, each reported as `ok` or `!`, with an offer to run `agy acp --login` and restart the daemon.
 
-What only an administrator can change, or what needs a program splice doesn't install (systemd for the MCP hub), is printed with what to do. It ends on `splice doctor` and a footer: `Up to date.`, or `N open items listed above.` when something was declined or failed. Without a terminal it asks nothing: it prints each gap, then `Run splice setup --update in a terminal to set these up.`, or `Nothing new to set up in what splice checked.` Running it again is safe, because each step only offers what is still missing.
+The one gap it only reports is systemd for the MCP hub, a program splice doesn't install: it prints what to do. It ends on `splice doctor` and a footer: `Up to date.`, or `N open items listed above.` when something was declined or failed. Without a terminal it asks nothing: it prints each gap, then `Run splice setup --update in a terminal to set these up.`, or `Nothing new to set up in what splice checked.` Running it again is safe, because each step only offers what is still missing.
 
 ## The seatd runtime
 
@@ -218,7 +218,7 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 
 - `seatd`, the one program, plus `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 - Names that link to `seatd`: `seat`, `seatd-pipe`, `seatd-daemon`, `seatd-holder`, `seatd-attach`, `seatd-send` and `seatd-web`.
-- On Linux, `libseatd_screen.so` and the service files `seatd.service`, `seatd-holder.service`, `seatd-web.service` and `seatd-agy-mirror.service`. On macOS, `libseatd_screen.dylib` and the launchd files `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist` and `ai.torad.seatd-web.plist`. Splice only unpacks these; it does not register or start any of them.
+- On Linux, `libseatd_screen.so` and the service files `seatd.service`, `seatd-holder.service`, `seatd-web.service` and `seatd-agy-mirror.service`. On macOS, `libseatd_screen.dylib` and the launchd files `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist` and `ai.torad.seatd-web.plist`. Splice installs the whole bundle, the daemon (`seatd-daemon`) included. What it leaves alone is the service files: it unpacks them and does not register them with systemd or launchd.
 
 **Where it installs.** The files land in `~/.local/share/splice/seatd/<version>/` (or `seatd/` under `SPLICE_SHARE_DIR`), published with one rename so the folder is never half-written. Splice then links `~/.local/bin/seatd` and `~/.local/bin/seat` to it, but only when nothing is there or the link already points inside the `seatd/` folder; a file or link of yours is left alone. Splice keeps the current version and the newest older one, plus any older one that is still running, and removes the rest only when it can confirm they are unused. A lock file, `seatd/.install.lock`, stops two installs at once (`Another seatd install is running`).
 

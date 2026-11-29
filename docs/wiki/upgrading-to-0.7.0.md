@@ -80,7 +80,7 @@ From 0.7.0 on, `splice upgrade` works as shown below. It has `--wait`, it offers
 
 When a 0.7.0 or later `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
 
-Aftercare never asks for consent. If you already opted in and still have the companion installed, the activated Splice release refreshes it to that release's pinned version. Otherwise, the interactive **What's new / action needed** list explains what's missing and points to `splice setup --update` or `splice desktop on`. Automatic aftercare skips the list and never opts you in.
+Aftercare never asks for consent. If you already opted in and still have `seatd` installed, the activated Splice release refreshes it to that release's pinned version. Otherwise, the interactive **What's new / action needed** list explains what's missing and points to `splice setup --update` or `splice desktop on`. Automatic aftercare skips the list and never opts you in.
 
 The Desktop launcher and the Antigravity shim use that exact pin, not the newest binary on disk. Until it lands, a new launch passes through to Claude Code. After it lands, the next launch uses it without another restart. Sessions already running keep their original companion.
 
@@ -145,7 +145,7 @@ This is the checkup for an existing install. It asks nothing about the plans and
 1. Installing the optional `seatd` runtime bundle, if needed.
 2. The side-by-side launchers you don't have yet: the `claude-splice` command and, where Claude Desktop is installed, the **Claude (Splice)** app.
 3. Putting Claude Desktop on splice (`splice desktop on`) or moving it off the older Code-tab door.
-4. Claude Code's managed `processWrapper` policy, when the managed settings do not name both keys: install or merge it now (with `sudo` and a backup), show the commands, or skip.
+4. Claude Code's managed `processWrapper` policy, when the managed settings do not name both keys: install or merge it now (the same steps as `splice desktop wrapper --install`: a timestamped backup, only the two splice keys changed, `sudo` where needed, and the `managed-settings.d/99-splice.json` drop-in where the main file can't be merged), show the commands, or skip.
 5. MCP import and harness sync.
 6. Codex peer hooks. Hooks written by hand for 0.6.4 that wrap the call in `sh -c '… jq …'`, set a SessionEnd timeout other than 3, use a matcher or repeat an entry are offered a migration to direct `splice peer codex attach|detach` lines. The old file is backed up to `hooks.json.bak` first.
 7. Modes that are off. A running daemon restarts onto any mode you turn on.
@@ -154,7 +154,7 @@ This is the checkup for an existing install. It asks nothing about the plans and
 
 Declining `seatd` leaves terminal Claude and your other providers unchanged. Accepting installs the verified `seatd` release bundle republished with the Splice release you're running, powering Claude Desktop gateway mode, live model switching, Gemini through Antigravity, and Splice session launching and inspection. See [The seatd runtime](getting-started.md#the-seatd-runtime) for what it installs and where, and [Claude Desktop](claude-desktop.md#claude-desktop-on-splice) for what it enables. The full flow, including what runs without a terminal, is in [`splice setup --update`](getting-started.md#splice-setup---update).
 
-What only an administrator can change (Claude Code's managed settings), or what needs a program splice doesn't install (systemd for the MCP hub), is printed with what to do. The checkup lays the Antigravity shim where it is missing and ends on `splice doctor`. Without a terminal, it only lists the gaps.
+The one gap the checkup only reports is systemd for the MCP hub, a program splice doesn't install: it prints what to do. Claude Code's managed settings are not in that group. Step 4 offers to install or merge them for you, through `sudo` where the file is not yours to write, after backing the file up. The checkup lays the Antigravity shim where it is missing and ends on `splice doctor`. Without a terminal, it only lists the gaps.
 
 ### 4. Check the result
 
@@ -282,7 +282,7 @@ Every launch on the door now sets what a head's launch sets: client timers, the 
 **What changed.** `splice desktop on` now puts all of Claude Desktop on splice (Chat, Cowork and the Code tab) in Desktop's third-party gateway mode, with nothing to paste. It writes splice's configuration into Desktop's `Claude-3p/configLibrary` and applies it. Desktop gets its key from `<state>/desktop-credential`, and no key is written into Desktop's files. `--model <id>` gives Desktop a starting model of its own again. 0.6.4's `on` printed five variables to paste into the Code tab; 0.7.0 has none.
 
 ```bash
-splice desktop on            # in a terminal; offers to install the companion if missing
+splice desktop on            # in a terminal; offers to install `seatd` if missing
 splice desktop               # mode, door, default model, picker, last turn
 splice desktop off           # takes out exactly what on put in, and re-applies what was applied before
 ```

@@ -3,8 +3,9 @@
 # Providers, Accounts & Model Routing
 
 Which backends splice serves, how you sign in to each, where those credentials live, and how a turn picks the account
-and model it runs on. Start with [Provider support](#provider-support); come back to [Credential
-locations](#credential-locations) before you back anything up or share a machine.
+and model it runs on, and what can serve right now. Start with [Provider support](#provider-support); come back to
+[Credential locations](#credential-locations) before you back anything up or share a machine, and to [Live account
+availability](#live-account-availability) when a turn waits or a launch warns.
 
 ## Provider support
 
@@ -19,10 +20,29 @@ locations](#credential-locations) before you back anything up or share a machine
 | kimi (Moonshot) | `kimi-oauth` | **Primary** |
 | muse (Meta) | `muse-oauth` | **Primary** |
 | Local runtimes (Ollama, LM Studio, vLLM) | `api-key` on a loopback `base_url` with the `openai-chat` dialect | **Supported**: user-managed; rows validated against what the runtime serves |
+| Antigravity (`antigravity`, Gemini) | Google's `agy`, signed in with its own login (`agy acp --login`) | **Supported in Claude Desktop only**: Chat and the Code tab; see [Gemini through Antigravity](#gemini-through-antigravity) |
 
 The **OAuth-identity** routes are the reason splice exists: they run Claude Code on the subscription you already pay
 for, signing in through each provider's page. The **api-key** routes are ordinary pay-per-token API access and make the
 best zero-config starter.
+
+The door puts every provider's models in one list ([below](#models-without-a-head); Antigravity's in Claude Desktop's
+alone), and each provider has a serving mode that decides which of its models the pickers show. The default, `latest`, shows the newest model of each family plus the models you configured; a model it
+leaves out still runs when a request names it. See [Which models a provider
+lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) to change it on the console's Gateway
+page.
+
+### Provider kinds and how each authenticates
+
+A provider's `auth.kind` decides how splice gets a credential for it and where that credential lives:
+
+| Kind | `auth.kind` | How you sign in | Where the credential lives |
+| --- | --- | --- | --- |
+| Subscription sign-in (OAuth) | `chatgpt-oauth`, `grok-oauth`, `kimi-oauth`, `muse-oauth` | Console Accounts or `splice login <head>`: a browser page (ChatGPT, Grok) or a device code (Kimi, Muse). splice refreshes the token itself. | A file of splice's own under `~/.config/splice/auth/`, or the file named in `auth.file`; extra accounts beside it ([Account pools](#account-pools)). |
+| Claude sign-in | `client` | Claude Code's own `/login`, or **Add login** on Console Accounts for further subscriptions. | Claude Code's login in `~/.claude`, which splice reads and never refreshes; added accounts in folders splice owns. |
+| API key | `api-key` (with `env`; without one, the provider key uppercased plus `_API_KEY`) | `splice key set <VARIABLE>`, Console Accounts, or the variable in the daemon's environment. | Read in order: the environment variable, the file in `auth.file`, then `~/.config/splice/keys.toml`. The store is read on every request, so a key set there needs no restart. |
+| Command | `command` (with `credential_command`, optional `login_command`) | Your team's own command prints a key; `login_command` signs a person in. | splice's memory only. See [Custom providers](#custom-providers). |
+| Local runtime | `api-key` on a loopback `base_url` | None needed: `splice add local` asks for no key. | Nothing, or the key the runtime wants. See [Local models](#local-models). |
 
 ### Models without a head
 
@@ -50,10 +70,37 @@ without a head.
 
 New in 0.7.0: every list (terminal `/model`, Claude Desktop's picker, door discovery and `splice claude`) reads one
 catalog, `model-catalog.json` in the state folder, rebuilt at daemon start and on sign-in, sign-out or a provider-list
-change. `GET /door/v1/models` serves it. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
-with `model_slots` on the provider table (`opus`, `sonnet`, `haiku`, `fable`); an unmapped tier is refused by name. See
-[door-and-launchers.md](door-and-launchers.md) for the door itself and [configuration-reference.md](configuration-reference.md#providers-models-and-prices)
+change. `GET /door/v1/models` serves it. The catalog holds every model; the lists show each provider's models through
+its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) (`latest`, `all` or
+`custom`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
+with `model_slots` on the provider table (`opus`, `sonnet`, `haiku`, `fable`); a named Claude model on an unmapped tier
+is refused by name, except haiku, which Claude Code uses for side calls. See
+[How the door works](door-and-launchers.md#how-the-door-works) for the routing rules and [configuration-reference.md](configuration-reference.md#providers-models-and-prices)
 for every provider key.
+
+### Gemini through Antigravity
+
+Antigravity is a provider of Claude Desktop alone: the daemon asks Google's `agy` which models the signed-in account
+offers, and lists them as `claude-antigravity--<model id>` rows in Desktop's Chat and Code-tab pickers, never in the
+terminal, LAN or team lists. Setup, sign-in and the Code-tab bridge are in [Use Gemini through
+Antigravity](claude-desktop.md#use-gemini-through-antigravity).
+
+Each Gemini row carries a one-line description, which Claude Desktop shows in its picker and which `GET /api/models`
+and `model-catalog.json` keep. splice takes the first of these that is not empty:
+
+1. agy's own description of the model, on that model's entry in its model choices;
+2. the description agy gives in its list of available models, for the model's ID or, failing that, for the first of its
+   reasoning-level rows (`<model id>-<level>`);
+3. splice's table of known Antigravity models, which describes `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`,
+   `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`,
+   `gemini-pro-orchestrator-argon` and `gpt-oss-120b-medium` (for example, "Flagship Gemini 4 model for complex coding,
+   reasoning, and long-horizon agent work.");
+4. a sentence built from what splice knows of the model: `Antigravity model with 1M context window and adjustable
+   reasoning effort.`, naming the window in `K` below a million and leaving out the reasoning clause for a model with
+   no reasoning levels, or `Antigravity model.` when it knows neither.
+
+So a description agy sends always wins, and a model agy adds later still gets a factual line. Antigravity has a serving
+mode like any provider, under the key `antigravity`; it applies to Desktop's picker.
 
 ### Custom providers
 
@@ -67,7 +114,7 @@ self-hosted servers on `[providers.<key>]`:
 | `served_window = { url = "…", field = "…" }` | Reads the served context window once per daemon start; a failure is logged and shown in `splice doctor`, and the declared window stays. |
 | `error_messages = "whole"` or `"filtered"` | `"filtered"` (default) or the provider's own error words, with IDs and keys still dropped. |
 | `max_output_tokens` (on `[[providers.<key>.models]]`) | A positive cap on output tokens. |
-| `picker` | Shows or hides the provider in the door's picker; a head's own `picker` wins. |
+| `picker` | `picker = true` on a local runtime lists every model the runtime serves in the picker, beside the declared rows; without it a local provider shows only its declared rows. A head's own `picker` wins. |
 
 `splice add provider <file|https-url> [--check]` installs a published definition, checked exactly as boot checks
 `splice.toml`; `--check` validates the schema and merge, not whether the definition is safe. Install a provider with
@@ -164,14 +211,14 @@ are a page to approve when the provider sends one. Sign in opens the provider's 
 When the running command does not hold the new login, splice restarts to pick it up; a splice that cannot restart says
 to run `splice restart`.
 
-Pick a label when you sign in, or leave it unnamed: an unnamed login reads as its plan word ("Max"), then "Max 2" and so
-on, counted per provider in the order splice first saw each. "Sign in again" on a head's first account replaces it in
-place under its own label. No page and no API answer shows an email address or an account id: every login is shown by
-its label, and splice keeps an opaque eight-character reference for it (`ref`) that the console and the API use to
-point at one. Every login has Remove, one press.
+Pick a label when you sign in, or leave it unnamed. A login is shown by the name you chose; with none, by the account's
+e-mail address when its provider proves one; otherwise by its plan word ("Max"), then "Max 2" and so on, counted per
+provider in the order splice first saw each. Signing in again to a head's first account replaces it in place under its
+own label. No page shows an account id: splice keeps an opaque eight-character reference for each login (`ref`) that the
+console and the API use to point at one. Every login has **Sign out**, one press.
 
-To name a login, press "Name it" or "Rename" on its row, or send `PUT /api/accounts/names/<ref>` with `{"name": "..."}`
-and the management key. A name is trimmed, at most 48 characters, and has no `@` or control character; a blank name sent
+To name a login, press **Rename** on its card, or send `PUT /api/accounts/names/<ref>` with `{"name": "..."}` and the
+management key. A name is trimmed, at most 48 characters, and has no control character; a blank name sent
 to the route clears your choice (on the page, a blank field keeps the old name). Chosen names live in
 `account-names.json` in the state directory (`~/.splice/state/`, mode 0600) with the numbers given to unnamed logins,
 and apply on the next request with no restart. A login that has no reference yet is renamed in its own file instead.
@@ -262,31 +309,67 @@ A pool does not lift a plan's limits: it lets a session continue on another acco
 
 **Selection is sticky per session.**
 
-1. A manual pin goes first.
-2. A saved order then gives explicit priority.
-3. Without one, a session keeps its usable account, and fallback prefers an available account whose weekly quota resets
-   soonest, with the five-hour reset breaking ties. Missing or expired quota does not outrank a usable current reading.
+1. A pin goes first: the session's own pin, else the head's ([Pin a head or a session to an account](#pin-a-head-or-a-session-to-an-account)).
+2. Then the account the session is already on, while it can serve.
+3. When you saved an order, the accounts in that order, then the primary.
+4. Then every other account, the one whose weekly window resets soonest first, the five-hour reset breaking ties, then
+   the primary, then by label. An account with no current usage reading, or one that is unavailable, sorts last.
+
+A free account whose current window already reads 100% is passed over while another is free. When none is free, the
+account whose hold ends soonest is chosen. Set the saved order by dragging the lanes on the Accounts page, or with
+`PUT /api/auth/<head>/order` and `{"order": ["work", "primary"]}`; `GET /api/auth/<head>/order` returns `order`,
+`effective_order`, `next_target` and `following_target`. An unknown or repeated label is a 400, and a head with no pool
+answers 409. The order is saved in `account-order.json` in the state folder.
 
 The session changes accounts when its quota is exhausted, its credential is rejected or a provider hold makes it
 unavailable; it does not return to the primary just because that account's window reset. When a login refuses a turn
 with a limit that waiting cannot clear, and no output has reached the client yet, that same turn moves to a free login.
 The first turn after a switch pays one cold prompt-cache read, and its perf row says so and names the account.
 
-When every account is out before a turn starts, the turn is refused and names the earliest reset across the pool. If
-every login runs out during a turn, it ends with the refused login's own limit message. When the model a session asks
-for is spent on every login and another model has room, the turn goes on under that one: the session's own fallback
-model first (`splice fallback <session> <model>`), then the head's declared models, then the models its sessions ask
-for; the first turn a login can serve the session's own model goes back to it.
+When every account is out before a turn starts, the turn is refused and names the earliest reset across the pool.
+
+When every signed-in login is held for the model a session asks for, for more than ten minutes, and another model has
+room, the turn goes on under that one: the session's own fallback model first, then the head's declared models in list
+order, then the models its sessions ask for. The first turn a login can serve the session's own model goes back to it. A
+shorter hold is waited out. `splice fallback` lists each session's fallback model, `splice fallback <session> <model>`
+sets one (the session by id, or by name while it runs), and `splice fallback <session> off` removes it.
 
 When the head holds more than one login, the status line names the one the session runs on. `splice status` and
 `splice doctor` show the head's accounts and its last switch, a pinned one included, with its reason; the daemon log
 records each switch once under `[<head>]`.
 
+### Rate-limit holds
+
+A **hold** marks a login, or one model on a login, as unable to serve until a time. It is what moves a session to
+another login and what the availability states below report.
+
+| What the provider says | What splice does |
+| --- | --- |
+| A limit with a stated reset: a 5-hour or 7-day plan window spent, or one model's week spent (Anthropic's rate-limit headers name these) | Holds the login, or only that model on it, until the reset the provider named, at most seven days. The hold survives a daemon restart. |
+| A throttle with `Retry-After` | A lift of 15 seconds or less is waited out on the same login. On a login of a pool, a longer one marks the login unavailable for the stated time, so the next turns move to another login. |
+| A limit with neither `Retry-After` nor a reset | The login is marked limited for 20 seconds, so a recovered login is chosen again quickly. |
+| A usage reading at 100% for a current window | The login is passed over while another is free. |
+
+A hold clears when its time passes, when the login answers a request (which ends a whole-login hold and that model's
+hold), or when a fresh usage reading shows the held window below full before its stated reset. `POST /api/auth/<head>/ask` with
+`{"label": "<label>"}` lets go of a login's credential refusal and wakes turns that wait; it never clears a limit the
+login has read.
+
+Some Claude plans come with limit resets you can spend. splice never spends one by itself:
+
+```bash
+splice limit-reset claude                    # every login of the command and the resets each has left
+splice limit-reset claude work               # one login's
+splice limit-reset claude work weekly        # spend one: fable, weekly, full or 5-hour
+```
+
+The Accounts page shows the same list under **Limit resets** on a Claude login's card, with a button to spend one.
+Turns held for the limits a reset cleared go on at once.
+
 ### Pin a head or a session to an account
 
-Selection is automatic (see above), and you can override it. On the Accounts page, "Use now" pins the head to that
-account and the pin button on it releases the pin. The same two calls are on the control API, with the management key
-as the bearer:
+Selection is automatic (see above), and you can override it. On the Accounts page, **Use now** on a ready login of a pool pins the head to
+that login. Releasing a pin, and pinning one session, are on the control API, with the management key as the bearer:
 
 ```sh
 curl -X POST   -H "Authorization: Bearer $KEY" -d '{"label":"work"}' \
@@ -305,12 +388,13 @@ curl -X DELETE -H "Authorization: Bearer $KEY" \
 | An account with no credential file | 409; nothing is pinned. |
 | Use now on a login held for every model | 409, with the window and the time. |
 
-A pin lets go at the first limit its login reads that it had not read when Use now was pressed (a plan window spent, the
-provider holding the account, or a usage reading at 100%); a limit the login already read at the press keeps the pin.
+A pin lets go at the first limit its login reads that it had not read when Use now was pressed: any new limit reading
+from the provider (a short throttle included), the login's plan window spent, one of its models' weeks spent, the
+provider holding the account, or a usage reading at 100%. A limit the login already read at the press keeps the pin.
 Use now pins on its first press, even with requests in flight. While a pinned login cannot serve, the pin stays and its
 card says why and which login the turns use instead.
 
-To see a pin: `GET /api/auth` shows a head's pin as `pinned_label`, and `splice sessions` and `GET /api/sessions` show
+To see a pin: `GET /api/auth` shows a head's pin as `<head>.account_pool.pinned_label`, and `splice sessions` and `GET /api/sessions` show
 each session's account and, when it has one, its pin (`account` and `account_pin`). The pin takes effect on the next
 turn, and a daemon restart keeps it, since pins are saved in `account-pins.json` in the state folder (a pin that has let
 go stays gone). Without any pin, a session keeps its account until a limit, then moves to the next free login in your
@@ -328,7 +412,8 @@ folder's credential because no other program uses that folder.
 
 When every login is at its limit for the model a turn asked for, the turn waits and the session says so, with the time
 the first login comes back. It continues at that time, or sooner: when a login frees, when an account is added, when
-Claude Code signs in to another account with `/login`, or when you press Try again on a login's card. `splice status`
+Claude Code signs in to another account with `/login`, when a usage reading shows a held window reset early, or when
+`POST /api/auth/<head>/ask` asks a login again. While it waits, it checks every minute whether another model has room. `splice status`
 and the Accounts page name a model that is used up on a login while that login's week still has room. A Claude
 account's card lists its limit resets.
 
@@ -372,24 +457,195 @@ the head without being saved first (a `/login` to another account, or a `/logout
 recorded accounts. Re-save it from a live login: sign in to that account with `/login` in the command, then run
 `splice login <head> --label <name>`.
 
+## Live account availability
+
+New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The daemon computes it from
+the same login rows the Accounts page reads (`GET /api/accounts`: usage readings, holds and credential state) and the
+models the door serves, so every place below agrees.
+
+| Status | A provider is this when | A login is this when |
+| --- | --- | --- |
+| `available` | At least one login is open and none of its models is held. A provider served on the door with no login rows (an API key, a local runtime) reads `available`, `1/1`, "ready on door". | Nothing holds it. |
+| `partial` | Some of its models are held, and at least one model is ready on an open login. | Some models are held on it and others are not. |
+| `exhausted` | No login is open, or every model it serves is held. | Its current 5-hour or 7-day window reads 100%, the pool holds it, or every model it serves is held. |
+| `offline` | Its head's listener is not running (a provider the door serves is never offline). | - |
+| `unauthenticated` | It has no signed-in login, or the door left it out (the reason is the door's, as `splice claude` prints it). | It has no credential, or its credential is expired, refused or blocked. |
+
+`available` and `partial` count as usable. A window whose reset time has passed no longer counts against a login.
+
+### `splice accounts`
+
+```bash
+splice accounts                  # every provider splice knows about
+splice accounts --available      # only providers and logins that can serve now
+splice accounts --json           # the same report as one line of JSON
+splice accounts --available --json
+```
+
+The table has one row per provider (`provider (head)` when a head of another name runs it), with how many logins are
+open, up to three ready models, and a note:
+
+```text
+PROVIDER            STATUS     ACCOUNTS  READY MODELS                NOTE
+codex (claudex)     AVAILABLE  1/1       claude-codex--gpt-6.2-sol   1 of 1 login open (Work, 5h 12%, 7d 35%)
+anthropic (claude)  EXHAUSTED  0/2       -                           0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST
+ollama              AVAILABLE  1/1       claude-ollama--qwen3-coder  ready on door
+kimi (claude-kimi)  OFFLINE    0/1       -                           head offline
+```
+
+A partial provider's note names up to two held models and when each comes back (`held: fable until Dec 2, 6:00 PM CST`).
+Times are in the machine's local zone. With no provider configured, the command prints `no logged-in providers
+configured (run 'splice setup' or 'splice console')`; with `--available` and nothing usable, `no providers currently
+available (earliest reset: <time>)`.
+
+`--available` keeps only usable providers and, inside each, only usable logins; `available_models` is recomputed and
+`unavailable_providers` is empty. The command asks the running daemon over the control port with the management key and
+waits at most 1.5 seconds. It exits 0 whenever the daemon answered, whatever the statuses. It exits 1 when there is no answer, saying that the
+daemon gave no account availability and that `splice status` says whether it is running, and 2 on an
+unknown or repeated option. Against an older daemon without the route, it computes the same report from
+`GET /api/accounts` and `GET /api/models`.
+
+### `GET /api/accounts/availability`
+
+The same report on the control plane, with the management key as the bearer (401 without it). `splice accounts --json`
+prints exactly this document:
+
+```json
+{
+  "version": 1,
+  "default_model": "claude-codex--gpt-6.2-sol",
+  "providers": [
+    {
+      "provider": "codex",
+      "head": "claudex",
+      "status": "available",
+      "open_accounts": 1,
+      "total_accounts": 1,
+      "ready_models": ["claude-codex--gpt-6.2-sol"],
+      "held_models": [],
+      "earliest_reset_epoch_seconds": null,
+      "reason": "1 of 1 login open (Work, 5h 12%, 7d 35%)",
+      "accounts": [
+        {
+          "label": "primary",
+          "name": "Work",
+          "kind": "chatgpt-oauth",
+          "plan": "pro",
+          "available": true,
+          "partial": false,
+          "status": "available",
+          "unavailable_reason": null,
+          "available_models": ["claude-codex--gpt-6.2-sol"],
+          "held_models": [],
+          "five_hour_used_percent": 12.0,
+          "seven_day_used_percent": 35.0,
+          "earliest_reset_epoch_seconds": null
+        }
+      ]
+    }
+  ],
+  "available_models": ["claude-codex--gpt-6.2-sol"],
+  "unavailable_providers": [
+    {
+      "provider": "anthropic",
+      "head": "claude",
+      "status": "exhausted",
+      "earliest_reset_epoch_seconds": 1796137200,
+      "reason": "0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Schema version, `1`. |
+| `default_model` | The model a new terminal session on the door starts on; absent when `claude` is not on the door. |
+| `providers[].status`, `accounts[].status` | One of the five statuses above. `accounts[].available` is true for `available` and `partial`. |
+| `ready_models`, `available_models` | Selectors that can run now: per provider, per login, and across every usable provider (top level). |
+| `held_models` | `{ "model", "resets_at_epoch_seconds" }` for each model that cannot run yet, with its reset when one is known. |
+| `earliest_reset_epoch_seconds` | The soonest reset still ahead (Unix seconds), or `null`. |
+| `five_hour_used_percent`, `seven_day_used_percent` | The current window's usage, or `null` when there is no current reading. |
+| `reason`, `unavailable_reason` | A short sentence for a person or an agent. It can name a login by its shown name. |
+| `unavailable_providers` | Every provider that is not usable, in short form. |
+
+### Where else availability shows
+
+| Place | What you see |
+| --- | --- |
+| `splice sessions`, `splice session list` | A last line such as `Providers: available: codex (claude-codex--gpt-6.2-sol), ollama (claude-ollama--qwen3-coder) \| exhausted: anthropic (resets Dec 1, 9:00 AM CST) \| unavailable: kimi`; a partial provider is tagged `[partial]`. Nothing is added when the daemon doesn't answer. |
+| `splice sessions --json`, `splice session list --json` | The whole report as a top-level `availability` object beside `sessions` (each session's own `availability` field stays its `live`, `stale` or `gone` state). |
+| `splice usage --json` | Each command gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, computed by the same rules. |
+| `splice launch claude` | A warning before a launch onto an exhausted model; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options). |
+| Console **Accounts** | Each login's lane reads **serving now**, **next up**, **ready**, **at a limit** (or **back** with its time) or **needs sign-in**, from the same `GET /api/accounts` rows. See [Accounts](console-and-sessions.md#accounts). |
+
 ## How a turn is shaped
 
 These settings change what reaches the provider on each turn. Each has its full reference elsewhere; this is the map.
 
 ### Reasoning effort
 
-A session starts at its head's configured effort (`effort` in `splice.toml` or on Settings, read at each launch, else
-`high`), handed to Claude Code as `--effort` unless you gave one; `/effort` changes it. Every adapter then sends the
-effort Claude Code's request names. Precedence, strongest first:
+A session starts at its head's configured effort, handed to Claude Code as `--effort` unless you passed `--effort`
+yourself; `/effort` changes it. The configured value is read again at each launch, so a Settings change reaches the next
+session at once. For `none` or `minimal`, which `--effort` has no word for, the launch sets
+`CLAUDE_CODE_EFFORT_LEVEL=unset` instead. The words are `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, in
+any case; any other value is refused by name.
 
-1. The turn's explicit effort (Claude Code's `/effort` or `--effort`).
-2. A head override, then a provider override (`effort = "high"` in `[heads.<key>.overrides]` or `[providers.<key>.overrides]`).
-3. The global default: a Settings change made since boot, then `CLAUDEX_REASONING_EFFORT`, then a saved Settings value, then `effort` in `splice.toml` (`[daemon]` or `[defaults]`), else `high`.
+On each turn, the effort sent upstream is the first of these that has a value:
 
-Provider and dialect clamps apply last: a Kimi turn lands on the highest of Kimi's own rungs (low, high, max) not above
-the word asked for, Grok floors invalid values to low, and an openai-chat provider with no published levels can declare
-them in `[providers.<key>.quirks.chat_effort_vocabulary]`. Effort is part of the prompt-cache key, so splice never varies
-it by turn type, compaction included. Details: [configuration-reference.md](configuration-reference.md#serving-knobs-in-defaults-and-override-tables).
+1. What Claude Code's request names: its effort (from `/effort` or `--effort`), or else a thinking budget, mapped to the
+   nearest level. An explicit `none` ends the search.
+2. A head override, then a provider override: `effort` in `[heads.<key>.overrides]`, then in
+   `[providers.<key>.overrides]`.
+3. The shared value, strongest first: a Settings change made since the daemon started, then `CLAUDEX_REASONING_EFFORT`
+   (or the older `CODEX_REASONING_EFFORT`), then the saved Settings value, then `effort` under `[daemon]`, then under
+   `[defaults]`.
+4. `high`.
+
+Steps 2 and 3 are read when the daemon starts, so a change to them reaches turns after `splice restart` (and new
+launches at once, through `--effort`). An openai-chat provider reads only steps 1 and 4: it maps the request's level through its `chat_effort_vocabulary`
+when it declares one, and otherwise sends `xhigh` or `max` as `xhigh` only where the model takes it, else `high`.
+
+Each provider then puts the level on its own scale:
+
+| Provider | What it does with the level |
+| --- | --- |
+| Kimi | The highest of its rungs `low`, `high`, `max` not above the level asked for, else `low`: `medium` becomes `low`, `xhigh` becomes `high`. |
+| Grok | `none` and `minimal` become `low`, and `max` becomes `xhigh`; Grok has no `max`. |
+| ChatGPT `mini` models | `max` becomes `xhigh`. |
+| openai-chat with `[providers.<key>.quirks.chat_effort_vocabulary]` | `levels` maps each client level to the provider's word and `default` covers the rest. `model_pattern`, when set, limits the mapping to matching models. |
+| openai-chat with `reasoning_effort = false` in its quirks | No effort is sent. |
+
+Effort is part of the prompt-cache key, so splice never varies it by turn type, compaction included. Details:
+[configuration-reference.md](configuration-reference.md#serving-knobs-in-defaults-and-override-tables).
+
+### Prompt cache and compaction
+
+A provider's prompt cache serves the part of a request that matches the previous one byte for byte, so the cheapest
+session is one whose model, effort, system prompt and tools never change. splice keeps them identical on every turn of
+a session:
+
+- **Compaction is an ordinary turn.** splice recognises Claude Code's compaction request only by Claude Code's own
+  summarizer wording, in the system prompt or the last user message. It sends that turn with the session's model,
+  effort, system prompt, tools and tool choice, exactly as any other turn, so the summary reads the cached transcript.
+  Moving compaction to a cheaper model or a lower effort would pay the whole transcript again, uncached.
+- **One addition, on compaction turns only.** Your `[compaction]` instructions (global, `[[compaction.model]]` or
+  `[[compaction.project]]`; the most specific match wins, and `instructions = ""` opts out) are appended after Claude
+  Code's summarizer prompt. Ordinary turns carry no extra bytes. When a provider's format has no place for the text, the
+  turn's record says it was not applied. See [Compaction instructions](configuration-reference.md#compaction-instructions).
+- **A summary outlives a client that gives up.** A compaction keeps running when Claude Code stops waiting for it. Its
+  answer is recorded on disk for two hours and replayed to a byte-identical retry, so a retry costs nothing upstream,
+  even across a daemon restart.
+- **The cache key stays put.** On OpenAI Responses providers splice sends a `prompt_cache_key`. `cache_key` under
+  `[providers.<key>.quirks]` picks it: `"first-message-hash"` (the default: `splice-` plus a hash of the session's
+  first user message), `"session-id"` (the provider and session id; Grok's default), or `"off"`. ChatGPT's session and thread
+  ids come from the session id, so a compaction keeps its affinity.
+- **A switch of account or model costs one cold read.** The first turn after an account switch is uncached, and its
+  perf row says so.
+
+`GET /api/compaction/instructions?head=<key>` shows which instructions apply, and `GET /api/compact` summarises
+recent compactions (outcome, time, size, the instructions' source); see
+[Compaction statistics](interpretability-and-observability.md#compaction-statistics).
 
 ### Reasoning and cache replay
 
@@ -436,3 +692,4 @@ and `code_mode = false` under `[providers.<key>.quirks]` turns it off. Pre-turn 
 - [modes-and-extensions.md](modes-and-extensions.md): code mode and capabilities.
 - [team-server-mode.md](team-server-mode.md): serving these providers to a team.
 - [upgrading-to-0.7.0.md](upgrading-to-0.7.0.md): what changed in sign-in and providers.
+- [interpretability-and-observability.md](interpretability-and-observability.md): perf rows, compaction statistics and plan-usage warnings.

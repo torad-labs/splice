@@ -117,9 +117,10 @@
 
 ### Added
 - **The README is a short front door, and the documentation is a wiki.** Everything the README held now lives in
-  15 pages under `docs/wiki/`, starting at `docs/wiki/README.md`, with a guide for upgrading to 0.7.0
-  (`docs/wiki/upgrading-to-0.7.0.md`). The list of every file splice writes is `docs/wiki/disk-and-privacy.md`, and
-  the build check on that list reads it there.
+  16 pages under `docs/wiki/`, starting at `docs/wiki/README.md`, with a guide for upgrading to 0.7.0
+  (`docs/wiki/upgrading-to-0.7.0.md`) and a page on reading what a turn did
+  (`docs/wiki/interpretability-and-observability.md`). The list of every file splice writes is
+  `docs/wiki/disk-and-privacy.md`, and the build check on that list reads it there.
 - **A team server holds its pool's limits, ends a stalled stream, and drains at stop** (#791). `[server.limits]
   inflight_total` caps the whole server's turns in flight and `inflight_per_upstream` each server of a pooled provider;
   a turn past either is refused at once with `busy_status` (429 or 503), `Retry-After: busy_retry_after` and

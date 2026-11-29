@@ -4,6 +4,27 @@
 
 Use `splice launch claude` to run Claude Code on the Splice gateway alongside your usual `claude`, or move plain `claude` onto the gateway with `splice claude door`. Pick a model with `/model` without changing your Claude Code tools, permissions, terminal, hooks, skills, agents, commands, or CLAUDE.md.
 
+## How the door works
+
+splice runs as one JVM process, the daemon (`splice daemon`; `splice start` starts it through its service unit when one is installed). That one process holds the control plane, the console, every provider and every head. It listens on:
+
+| Listener | Address | Configured by | What it serves |
+| --- | --- | --- | --- |
+| Control port | `127.0.0.1:3096` | `control_port` under `[daemon]`; the `SPLICE_CONTROL_PORT` variable wins over it | The control API (`/api/...`), the console, and the **door** at `/door` (the older `/desktop` path reaches the same routes). |
+| Head listeners (legacy) | `127.0.0.1:<port>` for each head | the required `port` on each `[heads.<key>]` | One provider and one model list per head command, such as `claudex` or `claude-grok`. Deprecated: see [Retire custom heads](#retire-custom-heads). |
+| Share listener | `0.0.0.0:3097` | `[share]` (`enabled`, `port`), written by `splice share on` | The door only, to your LAN; see [Use one machine's door from another](#use-one-machines-door-from-another). |
+| Team server | the `listen` address | `[server]`; off without `listen` | A keyed door for other people; see [Team server mode](team-server-mode.md). |
+
+The control port, head ports, share port and server address share one port space: splice refuses to boot when two of them collide.
+
+The **door** is one listener with one model list for every provider splice serves. A head is a listener per provider, each with its own Claude Code folder and command. With the door, Claude Code talks to one address, and the model id on each request decides the provider:
+
+1. A selector (`claude-<provider>--<model id>`, an older head prefix such as `claude-codex--`, or a prefix of your own from `[door.selector_aliases]`) runs on the provider it names. From then on, that session is on that provider. The prefixes are listed in [Models without a head](providers-and-accounts.md#models-without-a-head).
+2. A Claude model id or tier (`claude-opus-5-5`, `opus`) runs where a provider serves that exact model. Otherwise it runs on the session's provider if that provider maps the tier with `model_slots`. A named Claude model that no provider serves or maps is refused by name. Haiku is the exception: Claude Code uses it for side calls such as titles, so it runs on the session's provider. Claude Code's own `anthropic.<model>` tier calls also always run, on the session's provider or the starting model.
+3. Any other id is refused with HTTP 400, naming the model and pointing you to `splice claude` for the list it serves. Nothing is sent upstream.
+
+Before a request leaves, splice strips a trailing window hint such as `[1m]` from the model id (see [Model ids, suffixes and the context window](#model-ids-suffixes-and-the-context-window)).
+
 ## `claude` on splice's door
 
 The **door** is the gateway on the local control port (default `http://127.0.0.1:3096/door`). The selector on each turn tells splice which model and provider to use; you don't need a separate head for each provider. The terminal uses its own gateway key in splice's state folder. Claude Desktop has a separate key: `splice desktop off` or `splice desktop rotate-key` does not interrupt the terminal.
@@ -21,9 +42,27 @@ A launch with `--model` uses that selection for the session. Otherwise plain `cl
 
 ### One model list and tier aliases
 
-On the local gateway, Claude Code discovers its list from `GET /door/v1/models`. Local gateway launches, including legacy head commands that use the gateway, don't install a picker list or tier variables. Signed-in providers (including ChatGPT, Grok, Kimi and Muse) offer their models under their provider's model names, with `splice · <command>` in their descriptions. Sign-ins and sign-outs reach the next listing without a daemon restart. API-backed providers such as OpenRouter and local servers also appear: the picker shows their declared models, or their discovered models when none are declared. A served model need not be in the picker to be selected with `--model`.
+On the local gateway, Claude Code discovers its list from `GET /door/v1/models`. Local gateway launches, including legacy head commands that use the gateway, don't install a picker list or tier variables. Signed-in providers (including ChatGPT, Grok, Kimi and Muse) offer their models under their provider's model names, with `splice · <provider>` at the end of each description. Sign-ins and sign-outs reach the next listing without a daemon restart. API-backed providers such as OpenRouter and local servers also appear: the picker shows their declared models, or their discovered models when none are declared. Of those, each provider's [serving mode](#which-models-a-provider-lists-latest-all-custom) decides which the list shows; by default it is the newest model of each family. A served model need not be in the picker to be selected with `--model`.
 
-An explicit selector picks its provider. A request for a Claude tier (`opus`, `sonnet`, `haiku` or `fable`) can use the session's current provider, or the starting model's provider if the session hasn't picked one. Set `model_slots` **on the provider** to choose which model each tier means there. It maps tiers to model IDs, not to selectors, and does not change what's discoverable. One model can fill several tiers; a model the provider doesn't offer can't supply a tier. An exact Claude model that the gateway serves can still be selected by name; a named Claude model isn't silently replaced with a provider's pin just because the tier is unmapped.
+What the terminal's `GET /door/v1/models` returns, in Anthropic's model-list shape:
+
+```json
+{
+  "data": [
+    { "type": "model", "id": "claude-codex--gpt-6.2-sol", "display_name": "GPT-6.2 Sol",
+      "description": "… · splice · codex", "created_at": "2026-11-19T00:00:00Z" }
+  ],
+  "has_more": false,
+  "first_id": "claude-codex--gpt-6.2-sol",
+  "last_id": "claude-codex--gpt-6.2-sol"
+}
+```
+
+`limit` (1 to 1000, default 1000) and `after_id` page the list. A Claude model is listed by its own id (`claude-opus-5-5`) when the gateway would route that id to the same row; every other model is listed by its selector. Claude Code drops a listed id that names neither `claude` nor `anthropic`, so splice puts `claude-` in front of a selector that lacks both. Claude Desktop's key gets the same models from the same path with Desktop's extra fields (reasoning options, 1M support, family tier); see [Claude Desktop](claude-desktop.md).
+
+Every list (terminal `/model`, Desktop's picker, `splice claude`, `GET /api/models` and the door) reads one catalog. The daemon builds it from each signed-in provider's live model list, fills a missing label, description or reasoning levels from splice's table of known models for that provider's host (for Antigravity, which has no host, by provider), and writes it to `model-catalog.json` in the state folder. It is rebuilt at daemon start, and again when a provider's credential or published model list changes: a sign-in, a sign-out, or an API key set or replaced. `model-catalog.json` and `GET /api/models` hold every model in the catalog; the pickers and the door's discovery show each provider's models through its serving mode, below.
+
+An explicit selector picks its provider. A request for a Claude tier (`opus`, `sonnet`, `haiku` or `fable`) can use the session's current provider (the provider of the last selector it named), or the starting model's provider if the session hasn't picked one. Set `model_slots` **on the provider** to choose which model each tier means there. It maps tiers to model IDs, not to selectors, and does not change what's discoverable. One model can fill several tiers; a slot that names a model the provider neither declares nor lists is a configuration finding. On the session's provider, a tier runs the exact Claude model if that provider serves it, else the provider's model for the tier, else its pinned model. An exact Claude model that the gateway serves can still be selected by name; a named Claude model isn't silently replaced with a provider's pin just because the tier is unmapped.
 
 For example, this is the tier map from the sample ChatGPT provider. Add the key inside your existing `[providers.codex]` table rather than declaring the table twice:
 
@@ -33,6 +72,163 @@ model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-lun
 ```
 
 On an older configuration, `splice check-config` warns about head-only tier settings; `splice check-config --fix` offers to move them to the provider. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for door commands and selector aliases, and the [sample topology](../../app/src/main/resources/splice.example.toml) for complete provider definitions.
+
+### Which models a provider lists: latest, all, custom
+
+A signed-in provider can offer dozens of models, most of them older versions of the same few. Each provider in the door has a **serving mode** that decides which of its models the lists show. A provider you haven't set is in `latest` mode, whatever kind it is: a subscription sign-in, a Claude login, an API key, a command or a local runtime, and Antigravity in Claude Desktop.
+
+| Mode | Which of the provider's models the lists show |
+| --- | --- |
+| `latest` (default) | The newest model of each model family, chosen as described below, plus the models you configured for the provider (see [What `latest` always keeps](#what-latest-always-keeps)). |
+| `all` | Every model the provider offers the door: a signed-in provider's whole live list, or an API-key or local provider's declared models (its discovered ones when it declares none). This is what every list showed before serving modes. |
+| `custom` | Exactly the model IDs you chose, nothing else. Configured tier slots and the pinned model are not added. An ID the provider doesn't offer is ignored, and an empty choice lists none of its models. |
+
+The mode filters these lists:
+
+- the terminal's `/model`, which Claude Code fills from `GET /door/v1/models` with the terminal's key;
+- Claude Desktop's picker: the door's discovery with Desktop's key, and the `inferenceModels` splice writes into Desktop's configuration ([Claude Desktop](claude-desktop.md#the-model-catalog-and-reasoning-picker));
+- the picker `splice claude` and `splice claude --json` print, and the list `splice desktop` prints;
+- a [team server](team-server-mode.md)'s model list, for the providers each key may use.
+
+It does not change `model-catalog.json` or `GET /api/models`, which keep every model, and it does not change routing.
+
+#### A model left out still runs
+
+The mode decides what is listed, never what runs. The door routes each request against the provider's whole model list, so a model that `latest` or `custom` leaves out still runs when a request names it: `claude --model claude-codex--gpt-6.1`, a session that was already on the older model when you changed the mode, or a script that sends the ID. Requests are refused only by the rules in [How the door works](#how-the-door-works), as before.
+
+#### How `latest` picks the newest model
+
+`latest` reads only the provider's model IDs; it names no model of its own, so a new version a provider starts listing replaces the older one in the lists with no splice update. For each provider, splice:
+
+1. Takes each ID without its window hint (`[1m]`, `[500k]`), compared in lowercase, and keeps one copy of each.
+2. Keeps a vendor namespace before the first `/` as part of the family: `openai/gpt-6.2` and `gpt-6.2` are different families.
+3. Splits the rest into words at `-` and `_`, and reads each word as one of these:
+
+   | Word | Read as | Examples |
+   | --- | --- | --- |
+   | `latest` | a "latest" tag | `grok-build-latest` |
+   | `preview`, `beta`, `alpha`, `exp`, `experimental` | a prerelease tag | `gemini-4-pro-preview` |
+   | eight digits starting `20` | a date | `20251101` |
+   | four digits that form a month and day, after a version number | a date | the `0309` in `grok-4.20-0309-reasoning` |
+   | a number, with or without dots | a version part; several in a row make one version | `6.2`; `4-5` is version 4.5 |
+   | one or two letters followed by a number | the letters join the family name, the number is the version | `o3`, `k3.1`, `v4` |
+   | any other word | part of the family name | `opus`, `codex`, `mini`, `reasoning`, `256k`, `4o`, `qwen3` |
+
+4. Groups the IDs whose family names match, and keeps one ID per family. Comparing two IDs of one family, the newer is the first that differs in:
+   1. **Version**, compared part by part with a missing part counting as 0, so 5.5 is newer than 5, and 5 newer than 4.8. An ID with a version is newer than one without.
+   2. When neither has a version, the one tagged `latest`.
+   3. A stable ID over a prerelease of the same version. A prerelease of a higher version still wins.
+   4. **Date**: an undated ID over a dated snapshot of the same version; between two dated ones, the later date.
+   5. The one tagged `latest`.
+   6. The one the provider listed first.
+
+What that gives:
+
+| A provider lists | `latest` lists |
+| --- | --- |
+| `claude-opus-5-5`, `claude-opus-5`, `claude-opus-4-5-20251101`, `claude-sonnet-5-5`, `claude-sonnet-4-6` | `claude-opus-5-5`, `claude-sonnet-5-5` |
+| `gpt-6.2`, `gpt-6.1`, `gpt-6.2-codex`, `gpt-5.3-codex`, `gpt-6-mini`, `gpt-5.4-mini`, `o4-mini`, `o3-mini`, `o3`, `o1` | `gpt-6.2`, `gpt-6.2-codex`, `gpt-6-mini`, `o4-mini`, `o3` |
+| `gemini-4-pro`, `gemini-4-pro-preview`, `gemini-3.5-pro`, `gemini-4-flash`, `gemini-2.5-flash` | `gemini-4-pro`, `gemini-4-flash` |
+| `grok-4.7`, `grok-4.6`, `grok-build-latest` | `grok-4.7`, `grok-build-latest` |
+| `k3.1-pro`, `k3-pro`, `k3`, `k2.5`, `k3-256k` | `k3.1-pro`, `k3`, `k3-256k` |
+| `claude-opus-4-5-20250901`, `claude-opus-4-5-20251101` | `claude-opus-4-5-20251101` |
+
+Because a family is its words, a variant word keeps a model in a family of its own (`gpt-6.2-codex` beside `gpt-6.2`), and a renamed line starts a new family: `qwen3-coder` and `qwen2.5-coder` are two families, since a word of three or more letters keeps its digits. When a family splits that way, both newest models are listed; set the provider to `custom` to choose.
+
+#### What `latest` always keeps
+
+Besides each family's newest model, `latest` lists these whenever the provider offers them:
+
+- every model named in the provider's `model_slots`, so each tier you mapped stays pickable;
+- the provider's `pinned_model`, when `splice.toml` sets one (the first-model fallback a provider uses without one is not kept);
+- on a provider that doesn't use a sign-in (an API key, a command or a local runtime), every model declared in its `[[providers.<key>.models]]` rows. Such a provider's picker already shows only its declared rows when it has any, so `latest` trims only a provider that declares none and lists what it discovers.
+
+`all` lists these anyway; `custom` lists only what you chose.
+
+#### Change the mode
+
+The choice is not a `splice.toml` key. splice keeps it in `<state>/gateway-models.json` (`~/.splice/state/gateway-models.json` by default, readable only by you), with an entry only for each provider not in `latest`:
+
+```json
+{
+    "providers": {
+        "claude": { "mode": "all" },
+        "codex": { "mode": "custom", "enabled_ids": ["gpt-6.2"] }
+    }
+}
+```
+
+The daemon reads the file once, at start; a file it can't read is logged and treated as empty, so every provider is in `latest`. Change it through the console or the API rather than by hand while the daemon runs.
+
+**In the console**, open **Gateway**. Each provider card shows how many of its models are served (`2 / 3 served`), a **Latest only** · **All** · **Custom** switch and **Show models**, which lists every model with a **Latest** badge on the ones `latest` keeps and a switch to serve or hide it. Turning one model's switch puts the provider in **Custom** with the models it served before, plus or minus that one; choosing **Custom** on the mode switch starts from the models it serves now. **Reset all to Latest** and **Serve all models** set every provider at once, and **Preview /door/v1/models** shows the terminal's list as it stands. The page also sets the terminal's and Desktop's starting models and the reasoning defaults.
+
+**Through the API**, on the control port with the management key or the console key ([keys](console-and-sessions.md#keys-and-the-control-plane)):
+
+```bash
+KEY=$(cat ~/.splice/state/mgmt-key)
+
+# The overview: every provider's mode and models, served or not
+curl -fsS -H "Authorization: Bearer $KEY" http://127.0.0.1:3096/api/gateway
+
+# One provider
+curl -fsS -X PATCH -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"provider": "codex", "mode": "custom", "enabled_ids": ["gpt-6.2"]}' \
+  http://127.0.0.1:3096/api/gateway/models
+```
+
+`PATCH /api/gateway/models` takes one of these bodies:
+
+| Body | What it sets |
+| --- | --- |
+| `{"provider": "<key>", "mode": "latest"}` (or `"all"`, or `"custom"` with `"enabled_ids": ["<model id>", …]`) | One provider. |
+| `{"providers": {"<key>": {"mode": "all"}, "<key>": {"mode": "custom", "enabled_ids": […]}}}` | Several providers; the rest keep theirs. |
+| `{"preset": "all"}` or `{"preset": "latest"}`, optionally with `"provider_keys": ["<key>", …]` | Without `provider_keys`, every provider: `latest` empties the file, and `all` replaces it with `all` for each provider the door knows now (signed in, signed out and Desktop-only). With `provider_keys`, only those. `custom` is not a preset. |
+
+`enabled_ids` are model IDs without a provider prefix, stored trimmed, without a window hint, de-duplicated and sorted. Setting a provider to `latest` removes its entry. A provider key is taken as given, so a misspelled key sets nothing that is served. The answer is the overview below with `"applied": true` (200), or `{"error": "<reason>"}`: 400 for a body splice can't use (not a JSON object, no `provider`, `providers` or `preset`, an unknown mode, `custom` without an `enabled_ids` array of strings), 401 without a key it accepts, 500 when the file can't be written (nothing changes), and 503 before the daemon's providers are up.
+
+`GET /api/gateway` answers, with `Cache-Control: no-store`:
+
+```json
+{
+  "door_url": "http://127.0.0.1:3096/door",
+  "control_port": 3096,
+  "total_discovered_models": 6,
+  "total_served_models": 4,
+  "terminal": { "lane": "door", "starting_model": "claude-opus-5-5", "starting_model_selector": "claude--claude-opus-5-5",
+                "starting_model_label": "Claude Opus 5.5", "starting_from": "…", "door_available": true },
+  "desktop": { "enabled": true, "mode": "app", "starting_model": "…", "seatd_installed": true, "restart_pending": false, "…": "…" },
+  "defaults": { "effort": null, "reasoning_summary": "…", "show_reasoning": "…", "replay_reasoning": true, "mirror_reasoning": false, "…": "…" },
+  "providers": [
+    { "key": "codex", "label": "ChatGPT", "family": "openai", "auth_kind": "chatgpt-oauth",
+      "account_status": "ready", "account_detail": "Ready", "desktop_only": false,
+      "mode": "latest", "total_count": 3, "served_count": 2, "latest_ids": ["gpt-6.2", "gpt-6.2-codex"],
+      "models": [
+        { "id": "gpt-6.1", "label": "GPT-6.1", "selector": "claude-codex--gpt-6.1",
+          "gateway_id": "claude-codex--gpt-6.1", "served": false, "is_latest": false, "context_window": 400000 }
+      ] }
+  ],
+  "door_models_preview": [ { "id": "claude-codex--gpt-6.2", "display_name": "GPT-6.2", "description": "… · splice · codex" } ]
+}
+```
+
+`account_status` is `ready`, `quota_full` (a plan window is full) or `needs_signin`; a signed-out provider is listed with no models. `is_latest` and `latest_ids` mark what `latest` would list, kept models included. `door_models_preview` is the terminal's `/door/v1/models` list. The starting models and reasoning defaults the page sets go through `PATCH /api/gateway/defaults`; see [Which models the gateway serves](configuration-reference.md#which-models-the-gateway-serves).
+
+**When it takes effect.** A change is saved before it applies, and then reaches the next `GET /door/v1/models`, `splice claude` and team-server listing with no restart. splice also rewrites the model list in the configuration of each Claude Desktop that is on the door at once; Desktop reads it only at launch, so [quit and reopen Desktop](claude-desktop.md#quit-and-reopen-desktop-after-every-change) to see the new picker.
+
+#### Upgrading: a shorter list
+
+Before serving modes, every list showed every model each provider offered. With `latest` as the default, `/model`, Desktop's picker and `splice claude` now show one model per family, plus your slots, pins and declared models, so after upgrading you may not find an older version you used to pick. Nothing stops running: an older model you name still runs. To list it again, set its provider to `all` or `custom` on the Gateway page, or send `{"preset": "all"}` for the full lists you had before. A provider you add after that starts in `latest`.
+
+### Model ids, suffixes and the context window
+
+A model id is a selector: it chooses a row, and splice decides what reaches the provider. A trailing window hint, one bracketed number ending in `k` or `m` (`[1m]`, `[500k]`, any case), is stripped from the id before routing and before the request goes upstream, so `claude-codex--gpt-6.2-sol[1m]` and `claude-codex--gpt-6.2-sol` run the same model. Other brackets, such as `[preview]`, are part of the id. A `[1m]` in the id is the one hint Claude Code itself honours: it makes Claude Code hold a 1,000,000-token window for that session. Other hints only tell picker rows apart. Never spell a row past its real ceiling: `[1m]` on a 500k model lets Claude Code fill a context the provider refuses.
+
+Claude Code decides when to compact from its own window and the token counts each reply reports. splice owns both:
+
+- **The window Claude Code holds.** Every launch on the door sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to one window for the terminal's sessions, sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to the same value (at least 60,000) and sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=85`, so a window or percentage in your own settings never decides when a session compacts. The window is the starting model's context window, fixed the first time it is needed and saved as `window` in `claude-lane.json`; with no provider in the door it is 200,000.
+- **The counts it sees.** On each reply splice scales the three input counts (uncached input, cache reads and cache writes) by the client window over the model's declared window, so a model with a 400k window reads as full when it is full, whatever window Claude Code holds. Output tokens are not scaled, and usage records keep the real counts. On ChatGPT rows with a calibrated compaction reserve, the scale aims Claude Code's compaction point at the model's window minus that reserve.
+
+A model's declared window comes from, in order: its `context_window` on `[[providers.<key>.models]]`, then the provider's window rules and default, with a provider-level or head-level `context_window` overriding them. A provider with `served_window` reads it from the provider at daemon start. Window edits apply without a restart. See [Providers, models and prices](configuration-reference.md#providers-models-and-prices).
 
 ### Sign-in and speed commands
 
@@ -55,6 +251,39 @@ splice launch claude
 ```
 
 `splice setup` and `splice setup --update` can link the optional `claude-splice` shortcut. Both forms go straight to the gateway regardless of plain `claude`'s lane, passing remaining arguments to Claude Code. Without a profile they use your usual Claude folder without installing anything in it. Sign-in hooks ride the launch's `--settings` overlay; without splice's `commands/login.md` already present, the unprofiled side-by-side launch leaves Claude Code's own `/login` available. Use `splice login` or `splice console` for splice's logins. For the graphical app, use [Claude (Splice)](claude-desktop.md).
+
+The installed `splice` command is a link to the launch shim, which hands every `splice ...` command to splice's CLI program. `splice launch claude [args...]` therefore goes to the CLI's seat launcher: it reads the options below, and every word it does not know goes to Claude Code. With `seatd` installed the session runs in a seat; without it, the launcher says so and runs Claude Code directly. The optional `claude-splice [args...]` command skips the CLI program: the shim starts Claude Code on the door itself, with no seat and no availability check, and every argument except one `--profile <name>` goes to Claude Code. `splice launch` alone prints the usage and exits 2.
+
+### Seat and availability options
+
+`splice launch claude` takes these options before `--`:
+
+| Option | What it does |
+| --- | --- |
+| `--name <seat>` | Name the `seatd` seat (letters, digits, `.`, `_`, `-`, up to 64 characters). Without it the seat is named after the working directory plus six random hex characters. |
+| `--cwd <dir>`, `--work-dir <dir>` | Start in that directory instead of the current one. |
+| `--model <model>` | The starting selector, passed to Claude Code. |
+| `--profile <name>` | A [filtered launch profile](#filtered-launch-profiles); an unknown name exits 1. |
+| `--detach` | Start the seat in the background and print `seat=<name> peer=<name>(attached\|attaching\|unavailable) workDir=<dir> [model=…] [pid=…] [brief=…]`. |
+| `--brief <text>` | An opening prompt. From a peer-bound session it is sent as a [peer message](peers-and-harnesses.md#named-peers) once the new session attaches. |
+| `--json` | With `--detach` only: print the launch as one JSON object (`ok`, `seat`, `peer`, `peerAttached`, `workDir`, `model`, `profile`, `pid`, brief fields). |
+| `--direct` | Run Claude Code directly, without a seat. Cannot be combined with `--name`, `--detach`, `--brief` or `--json`. |
+| `--fail-if-exhausted` | Refuse the launch when the availability check below warns. |
+
+Before it starts anything, the seat launcher reads [live account availability](providers-and-accounts.md#live-account-availability) from the daemon. It checks the `--model` you named, or with none, the door's starting model. When that model is held or its provider is exhausted, it prints one line to stderr and suggests a model that is ready:
+
+```text
+splice launch: warning: model 'claude-opus-5-5' (anthropic) is currently exhausted: 0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST; available: claude-codex--gpt-6.2-sol; try --model claude-codex--gpt-6.2-sol
+```
+
+With no model to check, it warns only when every provider is unavailable. Without `--fail-if-exhausted` the launch goes ahead, and a `--detach --json` launch adds `availabilityWarning` and `availableModels` to its JSON. With `--fail-if-exhausted` the launch exits 1 before any seat or process starts; with `--detach --json` it prints `{"ok":false,"error":"<warning>","availabilityWarning":"<warning>","availableModels":[...]}`. A daemon that doesn't answer within 1.5 seconds skips the check. An option given twice, a missing value or `--json` without `--detach` exits 2. Without `seatd` installed, a plain launch runs Claude Code directly with a notice, and a launch that needs a seat exits 1.
+
+To check without launching, ask `splice accounts`:
+
+```bash
+splice accounts --available                         # what can serve right now
+splice accounts --available --json | jq -r '.available_models[]'
+```
 
 ### Filtered launch profiles
 
@@ -116,7 +345,7 @@ splice remote add http://devbox.lan:3097
 claude
 ```
 
-That links `claude` on the second machine to the first machine's door with one URL in `[remote.claude]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Use `--as <command>` to link a different name. `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts.
+That links `claude` on the second machine to the first machine's door with one URL in `[remote.claude]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Use `--as <command>` to link a different name. `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
 
 The default share port is 3097; use `splice share on --port <port>` to change it. `splice share status` also prints the environment values for Claude Code clients without splice.
 
@@ -132,7 +361,7 @@ The first sharing build (October 22–24) wrote imported commands as local heads
 
 ## What the launcher does
 
-The installed command links invoke [`splice-launch`](../../app/src/main/dist/bin/splice-launch), the shared shell shim. It reads the invoked name, starts the daemon if needed, asks the loopback control plane for a launch recipe, and executes the real Claude Code with that recipe. A gateway launch uses `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, not a `CLAUDE_CODE_USE_*` provider switch. Splice applies the client timeouts and context window, and preserves your `NO_PROXY` entries while adding the door's host. Non-secret settings also ride the per-launch overlay, so a stale provider switch, credential, tier or window in the regular settings environment can't redirect the launch. An explicit `--model` and a caller-supplied `statusLine` are kept. The key is never in the overlay.
+The installed command links invoke [`splice-launch`](../../app/src/main/dist/bin/splice-launch), the shared shell shim. It reads the invoked name, starts the daemon if needed, asks the loopback control plane for a launch recipe, and executes the real Claude Code with that recipe. A gateway launch uses `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, not a `CLAUDE_CODE_USE_*` provider switch. Splice applies the client timeouts and the context window (see [Model ids, suffixes and the context window](#model-ids-suffixes-and-the-context-window)), and preserves your `NO_PROXY` entries while adding the door's host. Non-secret settings also ride the per-launch overlay, so a stale provider switch, credential, tier or window in the regular settings environment can't redirect the launch. An explicit `--model` and a caller-supplied `statusLine` are kept. The key is never in the overlay.
 
 The shim carries your shell's `ANTHROPIC_CUSTOM_HEADERS` to the client, replacing only splice's own launch headers with fresh values; it doesn't send your shell headers with the recipe request. The daemon, not the wrapper, talks to the provider.
 
@@ -143,4 +372,7 @@ The shim carries your shell's `ANTHROPIC_CUSTOM_HEADERS` to the client, replacin
 - [Claude Desktop and Antigravity](claude-desktop.md)
 - [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing)
 - [CLI and control plane API reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands)
+- [Peers and harnesses](peers-and-harnesses.md): seats, peer messages and the LAN share in context
+- [Team server mode](team-server-mode.md): a keyed door for other people
+- [Interpretability and observability](interpretability-and-observability.md): perf rows, traces and `splice doctor`
 - [Disk and privacy](disk-and-privacy.md#what-splice-keeps-on-your-disk)

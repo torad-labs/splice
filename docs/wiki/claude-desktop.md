@@ -4,6 +4,16 @@
 
 Run Chat, Cowork and the Code tab through splice with `splice desktop on`, or launch a separate **Claude (Splice)** app to keep your usual Desktop on claude.ai. If Google's Antigravity CLI is installed and signed in, you can also pick its Gemini models in Chat and the Code tab.
 
+There are two ways to run Claude Desktop on splice. Both point Desktop at the same local gateway and use the same model list, policy and Desktop key:
+
+| | Third-party (3P) gateway mode on your installed app | Side-by-side **Claude (Splice)** app |
+| --- | --- | --- |
+| Turn on | `splice desktop on` | `splice launch claude-desktop` (or the **Claude (Splice)** launcher `splice setup` can install) |
+| Turn off | `splice desktop off`, then quit and reopen Desktop | Quit the Claude (Splice) app |
+| What you see | Your usual Desktop opens straight on splice, with no claude.ai sign-in | A second Desktop app beside your usual one, which keeps its claude.ai sign-in |
+| Where its configuration lives | Desktop's own `Claude-3p/configLibrary/` | `Claude-3p/configLibrary/` inside the side-by-side profile folder |
+| When a managed Desktop configuration exists | `on` refuses and offers the side-by-side app | Splice doesn't check for one |
+
 ## Claude Desktop on splice
 
 Start with at least one model served by splice, then run these commands in a terminal:
@@ -13,22 +23,39 @@ splice desktop on
 splice desktop
 ```
 
-If `seatd` is missing, `splice desktop on` offers to install it before enabling Desktop. The `seatd` bundle powers Desktop gateway mode, live model switching, Gemini through Antigravity, and Splice session launching and inspection. Splice verifies the download from the running Splice version's release before installing it and links `seatd` and `seat` into `~/.local/bin` when those names are free or already managed by Splice. If you decline or there is no terminal to ask on, `on` exits without enabling Desktop; `--yes` does not consent to the `seatd` download. You can leave it out and keep using terminal Claude and your other providers.
+If `seatd` is missing, `splice desktop on` first explains what it is and asks `Install seatd? [Y/n]` (Enter means yes). The `seatd` bundle powers Claude Code in Desktop gateway mode, live model switching across providers, Gemini through Antigravity, and Splice session launching and inspection. Splice verifies the download against the reviewed SHA-256 checksum in the running Splice version's release before installing it, and links `seatd` and `seat` into `~/.local/bin` only when those names are free or already point into splice's own `seatd` folder. The [seatd release pin](../../tools/release/seatd.json) records the reviewed release version, platform archives and checksums.
 
-The [seatd release pin](../../tools/release/seatd.json) records the reviewed `seatd` release version, platform archives and SHA-256 checksums.
+If you decline or the download fails, a terminal menu offers **Retry**, **Continue without seatd (no Gemini/live-switch)** or **Cancel**. Continuing enables Desktop without `seatd`: Chat, Cowork and ordinary Code-tab sessions work, but Gemini in the Code tab and live model switching do not. **Cancel** changes nothing; it exits 0 after a decline and 1 after a failed download. With no terminal to ask on, `on` prints `splice desktop: left Desktop unchanged`, with the command to run later, and exits 0. `--yes` never consents to the `seatd` download.
 
-**Quit and reopen Claude Desktop** after enabling splice. `on` sets up the whole app in third-party (3P) gateway mode, with nothing to paste and no extra app-mode flag. Chat and Cowork move along with the Code tab. There is no claude.ai sign-in in this profile: its conversations are kept on this computer, not in your claude.ai account. Remote Control and Anthropic-hosted cloud environments aren't offered, and SSH sessions can't reach the local-only gateway.
+Once `seatd` is settled, `on` says what changes (all of Desktop moves to splice, conversations stay on this computer, Remote Control and Anthropic's cloud environments aren't offered, and SSH sessions can't reach the local-only gateway) and asks `Put Claude Desktop on splice? [y/N]`. Enter means no, and `splice: nothing was changed.` ends the command with exit 1. `--yes` skips only this question; without a terminal and without `--yes`, `on` refuses and changes nothing.
+
+After it enables Desktop, `on` offers to install the [managed Code-tab launcher](#managed-code-tab-launcher) and, if `agy` is on your `PATH`, checks that [Antigravity is ready](#use-gemini-through-antigravity). Then **quit and reopen Claude Desktop**. `on` sets up the whole app in third-party (3P) gateway mode, with nothing to paste and no extra app-mode flag. Chat and Cowork move along with the Code tab. There is no claude.ai sign-in in this profile: its conversations are kept on this computer, not in your claude.ai account.
 
 | Command | What it does |
 | --- | --- |
-| `splice desktop on [--model <id>] [--yes]` | Offer to install `seatd` if missing, then show what changes and ask before applying the 3P configuration. The prompts default to no. `--yes` skips only the confirmation to apply the configuration. An unavailable model or managed Desktop configuration is refused. |
-| `splice desktop [--json]` | Show the mode, whether Desktop has used the changed configuration since launch, the door, default, picker, omitted providers or heads with reasons, feature availability by mode, and the last door turn. `splice doctor` names the mode and warns when Desktop needs to be reopened or when Desktop is enabled but `seatd` is missing. |
+| `splice desktop on [--model <id>] [--yes]` | Offer to install `seatd` if missing, then show what changes and ask before applying the 3P configuration. `--yes` skips only the confirmation to apply the configuration. An unavailable model or a managed Desktop configuration is refused, with a [recovery menu](#guided-setup-and-recovery) on a terminal. |
+| `splice desktop [--json]` | Show the mode, whether Desktop has used the changed configuration since launch, the door, default, picker, omitted providers or heads with reasons, feature availability by mode, and the last door turn. `--json` prints the daemon's state document. `splice doctor` names the mode and warns when Desktop needs to be reopened or when Desktop is enabled but `seatd` is missing. |
 | `splice desktop off` | Close Desktop's door and undo the configuration installed by `on`; then quit Desktop and reopen it. |
 | `splice desktop rotate-key` | Replace only the Desktop key. The old key is refused immediately; the helper gives Desktop the new key within five minutes in app mode. |
+| `splice desktop wrapper [--print \| --check \| --install]` | Show, check or install the [managed Code-tab launcher](#managed-code-tab-launcher). A wrong argument prints the usage and exits 2. |
+| `splice desktop credential`, `splice desktop launch …`, `splice desktop acp …` | Internal entry points that Desktop and its launcher run; see [internal entry points](#internal-entry-points). |
+
+Full argument tables are in the [CLI reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands). Every verb except `credential`, `launch`, `acp` and `wrapper` asks the running daemon, which starts if needed; those four work without it.
 
 Desktop's modes are `app` (splice's 3P gateway configuration), `standard` (a Code-tab-only setup left by an older splice), `other` (another configuration controls Desktop's provider), and `off`. An older standard mode keeps working until `on` or `off` replaces it. To clear an old setup, remove its variables under **Claude Desktop → Settings → Claude Code → Environment variables** as directed by `splice desktop off`: splice doesn't edit that encrypted store. The old variables are `CLAUDE_CODE_USE_MANTLE`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`, `AWS_BEARER_TOKEN_BEDROCK`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `CLAUDE_CODE_AUTO_MODE_SERVER`.
 
-The local configuration points `inferenceGatewayBaseUrl` at `http://127.0.0.1:<control_port>/door` (default port 3096). On Linux it lives in `~/.config/Claude-3p/configLibrary/` or `$XDG_CONFIG_HOME/Claude-3p/configLibrary/`; on macOS it lives in `~/Library/Application Support/Claude-3p/configLibrary/`. Splice writes its own entry and applies it in `_meta.json`. Desktop runs `<state>/desktop-credential` as its `inferenceCredentialHelper`; no Desktop gateway key is stored in Desktop's files.
+### What `splice desktop on` changes on disk
+
+| Place | What `on` writes |
+| --- | --- |
+| Desktop's 3P library: `~/.config/Claude-3p/configLibrary/` on Linux (`$XDG_CONFIG_HOME/Claude-3p/configLibrary/` when set), `~/Library/Application Support/Claude-3p/configLibrary/` on macOS | Splice's own configuration entry, and an entry named `splice` in `_meta.json`, applied. What `_meta.json` applied before is kept in splice's Desktop record so `off` can apply it again. Every other entry is left alone. |
+| `<state>/desktop-credential`, `<state>/desktop-launch` | Owner-only (0700) scripts Desktop runs, refreshed at each `on` and daemon start; see [internal entry points](#internal-entry-points). Neither holds a key. `<state>/desktop-mcp` is laid the same way once profile sync needs a bridged MCP server. |
+| `<state>/desktop-key` | The Desktop key, owner-only, minted on first use. |
+| `<state>/desktop.json` | Splice's Desktop record: on or off, Desktop's default model, what `on` replaced, and when the configuration was last written. |
+| The profile's `Claude-3p` data | Missing MCP entries, preferences, extensions and skills; see [profile sync](#policy-session-import-and-profile-sync). |
+| `~/.claude/settings.json` | Nothing new. Values an older splice wrote there for Desktop are removed, restoring what they replaced. |
+
+`<state>` is splice's state folder, `~/.splice/state` by default. The configuration points `inferenceGatewayBaseUrl` at `http://127.0.0.1:<control_port>/door` (default port 3096) and names `<state>/desktop-credential` as its `inferenceCredentialHelper`, with a five-minute credential lifetime; no Desktop gateway key is stored in Desktop's files.
 
 ```mermaid
 flowchart LR
@@ -39,7 +66,11 @@ flowchart LR
 
 The gateway accepts the Desktop key as a bearer or as `x-api-key`; the management and turn keys cannot stand in for it. `splice rotate-key` leaves the Desktop key alone, and the Desktop rotation doesn't touch the terminal's key. Each Desktop door turn appears on `/api/perf/turns` with the model that ran and `door: "desktop"`.
 
-`splice desktop off` and `splice uninstall --all` remove the 3P configuration installed by `on`, its library entry and helpers, and an empty library folder created by splice. The previously applied configuration is restored unless you applied another in the meantime, in which case that one stays. These commands don't erase your conversations or the side-by-side profile. A managed Desktop configuration takes precedence over the local library, so `on` refuses if one exists: on Linux that's `/etc/claude-desktop/managed-settings.json`, and on macOS it is Desktop's managed preferences. For this provider check splice tests for the managed file's presence, not its contents. It doesn't read or write Desktop's keyring or encrypted stores.
+`splice desktop off` and `splice uninstall --all` remove the 3P configuration installed by `on`, its library entry and helpers, and an empty library folder created by splice. The previously applied configuration is restored unless you applied another in the meantime, in which case that one stays. These commands don't erase your conversations or the side-by-side profile, and they don't edit the [managed Claude Code settings](#remove-the-launcher). A managed Desktop configuration takes precedence over the local library, so `on` refuses if one exists: on Linux that's `/etc/claude-desktop/managed-settings.json`, and on macOS it is `com.anthropic.claudefordesktop.plist` under `/Library/Managed Preferences/` (machine-wide or in your user's folder there). For this check splice tests for the managed file's presence, not its contents. It doesn't read or write Desktop's keyring or encrypted stores.
+
+### Quit and reopen Desktop after every change
+
+Claude Desktop reads its applied configuration, its policy, its model list and `claude_desktop_config.json` only when it starts. After `on`, `off`, a policy change in the console, a sign-in, an added provider, a change of a provider's serving mode or starting models on the console's Gateway page, a `[desktop]` window change, an mcp mode switch or a managed settings change, **quit the whole app** and open it again. Closing its window leaves the app running on the old configuration. `splice desktop`, `splice doctor` and the console's `restart_required` flag say when Desktop hasn't been reopened since splice last wrote its configuration for `on`, `off` or a policy change. A model-list republish alone, such as a Gateway page change, doesn't raise that flag, so reopen Desktop yourself after one.
 
 ### Keep a separate Claude (Splice) app
 
@@ -47,62 +78,184 @@ The gateway accepts the Desktop key as a bearer or as `x-api-key`; the managemen
 splice launch claude-desktop
 ```
 
-This starts the installed app with a separate profile, leaving your regular Desktop and its claude.ai sign-in alone. The default profile is `~/.config/claude-splice` on Linux (under `$XDG_CONFIG_HOME` if set) or `~/Library/Application Support/claude-splice` on macOS. `splice setup` and `splice setup --update` can offer a **Claude (Splice)** application launcher. On Linux a second Desktop with its own `XDG_CONFIG_HOME=~/.config/<name>` can also use an applied configuration pointing at the local door.
+This starts the installed app with a separate profile, leaving your regular Desktop and its claude.ai sign-in alone. Arguments after `claude-desktop` go to the app unchanged. The profile is `~/.config/claude-splice` on Linux (`$XDG_CONFIG_HOME/claude-splice` if set) or `~/Library/Application Support/claude-splice` on macOS. Each launch:
+
+1. Checks for `seatd`. On a terminal, a missing `seatd` offers **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)** or **Cancel**; with no terminal it launches the basic app and says so.
+2. Starts the daemon if needed, offering a retry or the terminal `splice launch claude` command if it can't.
+3. Finds Claude Desktop: `claude-desktop` on your `PATH`, `/usr/bin/claude-desktop`, `/usr/local/bin/claude-desktop` or `/opt/Claude/claude-desktop` on Linux, and `/Applications/Claude.app` or `~/Applications/Claude.app` on macOS. If none is there it offers a retry or the terminal command.
+4. Writes splice's configuration (entry `splice-side-by-side`) into the profile's `Claude-3p/configLibrary/` and applies it, or refreshes it if the profile already points at the door, lays the helper scripts and the Desktop key, marks Desktop on in splice's record, and asks the daemon to publish the current model list into it.
+5. On a terminal, offers the [managed Code-tab launcher](#managed-code-tab-launcher) if it isn't installed.
+6. Starts the app. On Linux it runs with `XDG_CONFIG_HOME` set to the profile and `--class=ai.torad.claude-splice`; on macOS with `--user-data-dir=<profile>/Claude-3p`. It prints `splice: launching Claude (Splice) on <door> (profile <profile>)`.
+
+`splice setup` and `splice setup --update` can offer a **Claude (Splice)** application launcher: `~/.local/share/applications/ai.torad.claude-splice.desktop` on Linux (under `$XDG_DATA_HOME` if set) or `~/Applications/Claude (Splice).app` on macOS. Both run `splice launch claude-desktop`. Splice marks the launchers it writes, never overwrites one you made, and `splice uninstall --all` removes only its own. More generally, any Desktop started on a config folder of its own one level below your usual one (`~/.config/<name>` on Linux, `~/Library/Application Support/<name>` on macOS) whose applied configuration points at the local door gets the same model list and policy.
 
 ## The model catalog and reasoning picker
 
-Splice builds one `model-catalog.json` at daemon startup from the providers it serves, including signed-in accounts, and updates the lineup as credentials or provider rosters change. A provider's entry supplies the model's name, description, reasoning levels and context window where available; splice fills known missing metadata. For a Chat Completions endpoint that doesn't publish reasoning levels, a declared `[providers.<key>.quirks.chat_effort_vocabulary]` can supply them. A picked model runs on its own provider with that provider's logins, cooldowns and failures. The Code tab's ordinary Claude Code sessions use the same `~/.claude` as the terminal: `splice desktop on` doesn't put new gateway settings in `settings.json` or in the terminal environment. It can remove values an older splice wrote there for Desktop, restoring what they replaced.
+Splice builds one `model-catalog.json` (in `<state>`) at daemon startup from the providers it serves, including signed-in accounts, and updates the lineup as credentials or provider rosters change. The file lists every model a provider offers; which of them Desktop's picker shows is decided afterwards by each provider's [serving mode](#which-models-desktop-lists). For each model it takes the name, description, reasoning levels and context window from the provider's own model list. Where the provider leaves a fact out, splice fills it in this order: a declared [`[providers.<key>.quirks.chat_effort_vocabulary]`](configuration-reference.md#provider-wire-quirks) supplies reasoning levels for a Chat Completions endpoint that publishes none, then splice's built-in table of known models supplies names, descriptions and levels, matched on the provider's host and the exact model ID so one vendor's facts never reach another's (Antigravity, which has no HTTP address, is matched on its provider key instead). A model that still has no description gets a generated one-line description. A model whose listing says it doesn't reason gets no levels. A picked model runs on its own provider with that provider's logins, cooldowns and failures. The Code tab's ordinary Claude Code sessions use the same `~/.claude` as the terminal: `splice desktop on` doesn't put new gateway settings in `settings.json` or in the terminal environment.
 
-`splice desktop on --model <id>` sets Desktop's own gateway default without changing the terminal's `claude`. It accepts a served selector or the ID shown by Desktop. Without a model argument, splice keeps the previous choice if served, otherwise it uses the first provider's pinned or first model. In the generated picker, native Claude models stay first, newest first; a selected non-Claude default leads the remaining rows. So the saved gateway default need not be the first row Desktop displays. Use the picker to choose a different model explicitly.
+`splice desktop on --model <id>` sets Desktop's own gateway default without changing the terminal's `claude`. It accepts a served selector or the ID shown by Desktop. Without a model argument, splice keeps the previous choice if served, otherwise it uses the first provider's pinned or first model. In the generated picker, native Claude models stay first, newest first (of one version, Fable, Opus, Sonnet, then Haiku); a selected non-Claude default leads the remaining rows. So the saved gateway default need not be the first row Desktop displays. Use the picker to choose a different model explicitly.
 
 | Surface | What it supplies |
 | --- | --- |
-| `GET /door/v1/models` and legacy `GET /desktop/v1/models` | With the Desktop key, both serve the same discovery catalog, including Desktop-only models. The gateway preserves provider-supplied `thinking` metadata; for known named levels without it, splice publishes the actual `effort_options`, marking the default as recommended when known. |
-| `inferenceModels` in the applied 3P configuration | Desktop 6.28899.2 takes the picker from this catalog projection and joins discovery by model ID for descriptions and names without a `labelOverride`. Keep `modelDiscoveryEnabled` on. |
-| `behavesAs` and `maxEffort` | This Desktop version doesn't build its reasoning selector from discovery's `thinking`. For a non-Claude model with named levels, splice uses the newest served Claude Opus for `behavesAs`, with `maxEffort` as the supported cap. Without a served Opus, that projection doesn't provide the control. |
+| `GET /door/v1/models` and legacy `GET /desktop/v1/models` | With the Desktop key, both serve the same discovery catalog, including Desktop-only models. Each row keeps the provider's published properties and adds `id`, `display_name`, `description`, `supports_1m`, `max_input_tokens` (the provider's real ceiling), `max_effort_level`, `supports_reasoning`, `capabilities.effort` and `runtime`. The gateway preserves provider-supplied `thinking` metadata; for known named levels without it, splice publishes `{"type": "effort", "effort_options": [...]}` with the actual levels, marking the default as `recommended` when known. |
+| `inferenceModels` in the applied 3P configuration | Desktop 6.28899.2 takes the picker from this catalog projection and joins discovery by model ID for descriptions and for names without a `labelOverride`. Each entry has `name` (the ID), `labelOverride` for a non-Claude model, `supports1m` and `prefer1m` where they apply, `anthropicFamilyTier` and `isFamilyDefault` for a Claude model, and `behavesAs` and `maxEffort` below. Splice keeps `modelDiscoveryEnabled` on. |
+| `behavesAs` and `maxEffort` | This Desktop version doesn't build its reasoning selector from discovery's `thinking`. For a non-Claude model with named levels, splice sets `behavesAs` to the newest served Claude Opus and `maxEffort` to the highest of the model's levels in Desktop's low, medium, high, xhigh and max sequence. Without a served Opus, that projection doesn't provide the control. |
 
-`maxEffort` caps Desktop's own low, medium, high, xhigh and max sequence; it cannot express gaps, `minimal` or `ultra`. A visible selector doesn't prove it shows the provider's exact levels: compare it with gateway discovery. Splice republishes the configuration at startup and when credentials or the served roster change. Quit the **whole app**, then reopen it to verify the picker in Chat, Cowork or Code after a sign-in, an added provider or a policy change.
+`maxEffort` caps Desktop's own low, medium, high, xhigh and max sequence; it cannot express gaps, `minimal` or `ultra`. A visible selector doesn't prove it shows the provider's exact levels: compare it with gateway discovery. Splice republishes the configuration at startup and when credentials or the served roster change; `POST /api/desktop/publish` (management key) writes the current list into every Desktop library on the door again without asking the providers. Then [quit and reopen the whole app](#quit-and-reopen-desktop-after-every-change) to see it.
+
+### Which models Desktop lists
+
+Each provider has a **serving mode** that decides which of the models it offers appear in pickers. The default is `latest`, so a provider that lists many generations shows only the current ones. You set the mode on the console's **Gateway** page ([Web console, sessions and usage](console-and-sessions.md) describes the page and its `/api/gateway` routes); splice keeps it in `<state>/gateway-models.json`, written owner-only. A provider with no entry in that file is on `latest`, and choosing **Latest only** again removes its entry.
+
+| Mode (Gateway page label) | What Desktop lists for that provider |
+| --- | --- |
+| `latest` (**Latest only**, the default) | One model per model family: the newest version the provider lists. A family is the model's name without its version numbers, date stamps and preview tags, so variants such as `-mini` or `-codex` are families of their own. On top of that it always keeps the models you named in `splice.toml`: those assigned to a Claude tier with `model_slots`, the provider's `pinned_model` when you set one, and, for a provider that doesn't use a login (an API key, custom or local provider), the models you declared there. |
+| `all` (**All**) | Every model the provider offers. |
+| `custom` (**Custom**) | Only the model IDs listed in the provider's `enabled_ids`. Switching a single model on or off on the Gateway page moves its provider to **Custom** with the models that were showing, adjusted by that one. |
+
+How `latest` groups models and picks the newest is in [one model list and tier aliases](door-and-launchers.md#one-model-list-and-tier-aliases).
+
+The mode applies to every list built from the provider's models: the `inferenceModels` in Desktop's configuration, Desktop's discovery rows, `GET /door/v1/models` and the picker rows that `splice claude --json` and `splice desktop --json` print. It also applies to providers only Desktop runs, so Antigravity's Gemini models follow it too. It only changes what is listed. `model-catalog.json` still holds every model, and splice's own routing isn't filtered by it, so a session already running on a model that a mode now hides keeps running.
+
+A change on the Gateway page takes effect without restarting splice. After it saves the policy, the daemon writes the current model list into every Desktop library on the door, your own and any side-by-side one, without asking the providers again, and then answers the page. Desktop reads that file only when it starts, so **quit the whole app and open it again** before the picker shows the change ([why](#quit-and-reopen-desktop-after-every-change)). Setting Desktop's starting model on the Gateway page works like `splice desktop on --model`: it needs a model the door serves, a model it doesn't serve is refused with a 400, and the list is republished straight away when Desktop is on splice.
 
 ### Code tab context windows
 
 Desktop's Code tab uses a 200,000-token window, or 1,000,000 tokens for a model picked as its 1M variant. Splice scales the usage counts it reports to Desktop so the Code tab compacts relative to the model's own window. Discovery still reports the provider's real ceiling in `max_input_tokens`; compaction follows the scaled counts, not that field.
 
-If your Desktop installation uses different windows, set [`code_window` and `code_window_1m`](configuration-reference.md#desktop-code-tab-windows) to match. A model is offered a 1M variant when its real window reaches `code_window_1m`. Restart the daemon and reopen Desktop after changing these values.
+If your Desktop installation uses different windows, set [`code_window` and `code_window_1m`](configuration-reference.md#desktop-code-tab-windows) in the `[desktop]` table of `splice.toml` to match. A model is offered a 1M variant (`supports_1m`) when its real window reaches `code_window_1m`, and `code_window_1m` can't be smaller than `code_window`. Restart the daemon and reopen Desktop after changing these values.
 
 ## Policy, session import and profile sync
 
-The [shipped Desktop policy](../../app/src/main/resources/claude-code-desktop-policy/ccd-policy.json) enables Chat and Cowork, the built-in browser, extensions, projects, scheduled tasks, skills, user-added plugins and marketplaces, local MCP servers and tool search. The workspace can reach every host by default and MCP tool calls may run for 30 minutes. The 3P configuration then takes supported preferences from your Claude Code setup: effort (`effortLevel`), the default permission **mode**, prompt suggestions, and reachable plugin marketplaces. It reads `~/.claude/settings.json`, `settings.local.json` and `plugins/known_marketplaces.json`; it doesn't edit those files to pass along your preferences. GitHub, git and hosted-file marketplaces can carry over; local folders, sparse checkouts and credentialed URLs don't.
+The [shipped Desktop policy](../../app/src/main/resources/claude-code-desktop-policy/ccd-policy.json) enables Chat and Cowork, the built-in browser, extensions, projects, scheduled tasks, skills, user-added plugins and marketplaces, local MCP servers and tool search. The workspace can reach every host by default and MCP tool calls may run for 30 minutes. Under it, splice turns on projects and auto mode unless something above sets them. The 3P configuration then takes supported preferences from your Claude Code setup: effort (`effortLevel`, when it is low, medium, high, xhigh or max), the default permission **mode** (`permissions.defaultMode`, with `default` read as Desktop's `manual`), prompt suggestions (`promptSuggestionEnabled`), and reachable plugin marketplaces. It reads `~/.claude/settings.json`, `settings.local.json` (which wins) and `plugins/known_marketplaces.json`, plus `extraKnownMarketplaces` in both settings files; it doesn't edit those files to pass along your preferences. GitHub, git and hosted-file marketplaces can carry over; local folders, sparse checkouts and credentialed URLs don't.
 
 Your Code tab still reads Claude Code's MCP configuration, permission rules and status line. Splice doesn't copy those into **managed policy**: a managed MCP server could displace your Code-tab servers, Code permission rules shouldn't govern Chat or Cowork, and Desktop restricts policy-supplied status lines. Syncing local MCP tools into a Desktop profile is separate.
 
 | Where to change it | How it applies |
 | --- | --- |
-| **Settings → Desktop policy** in splice's console | Change app surfaces, Code and model settings, MCP and plugins, browser and network policy, or import preferences. Use **Reset** to go back to the underlying defaults. Overrides live in `~/.splice/state/desktop-policy-overrides.json` by default and are published to applied configurations on the door, including side-by-side profiles. Reopen Desktop to apply. |
+| **Settings → Claude Code Desktop Policy** in splice's console | Change app surfaces, Code and model settings, MCP and plugins, browser and network policy, or import preferences; see [Desktop policy in the console](#desktop-policy-in-the-console). Overrides live in `~/.splice/state/desktop-policy-overrides.json` by default and are published to applied configurations on the door, including side-by-side profiles. Reopen Desktop to apply. |
 | Desktop's own configuration | `on` writes splice's configuration whole. Later publishes fill unset policy and add missing marketplaces, including in a configuration you made that points at the door. Values you set there, including false, stay put unless you explicitly override them in splice's console. |
 | Gateway connection and model list | Splice owns the door address, credential helper, standing 3P policy and generated `inferenceModels`; they're not console-editable policy overrides. |
 
 For agent-assisted Desktop policy inspection and configuration, Splice also bundles the `splice-desktop-policy` skill (with the full key catalog and `ccd-policy.json`) inside its Claude Code plugin: run `splice plugin show splice-desktop-policy` to print it offline or `splice plugin install` to install `splice@skills-dir`.
 
-The Code tab's Claude Code transcripts live with the terminal's and those sessions see one another as peers. Desktop's own list shows sessions it started. **Settings → Import & export** can copy terminal Claude Code sessions into that list; it doesn't create a live mirror. The shipped policy enables the import offer (`claudeAiImport.bannerBehavior: "show"`, with up to 10 dismissals).
+### Desktop policy in the console
 
-On setup and when the 3P configuration is published, splice fills missing non-auth setup in the gateway profile's `Claude-3p` data. This sync is separate from [terminal launch profiles](door-and-launchers.md#filtered-launch-profiles). It doesn't copy account sessions, cookies or the keyring.
+The console calls this page **Claude Code Desktop Policy**. Open the console, go to **Settings** and press **Claude Code Desktop Policy**. Its figure counts the keys you have set there (`N set here`), and its caption reads **Claude Code Desktop Policy**, or **Reopen Claude Desktop to apply** while a change waits for Desktop, **Overrides file unreadable** when the overrides file can't be read, and **Opens once the door is up** or **Not read** when the daemon can't answer yet. The page shows each key in five groups, with its name, a one-line description and a control. Its keys, groups, labels and defaults are the ones in the table below. Every change saves the moment you make it, and the row says **Saved**, **Saved · reopen Desktop**, or why splice refused it. A row you have set shows **Set here** and a **Reset** button that puts the key back to the value below it; other rows show **Default**. A banner **Quit Claude Desktop and open it again** appears while Desktop hasn't read the last change, **Overrides not used** when the overrides file can't be read, and **Ignored in the overrides file** names keys there that splice doesn't use.
+
+The default is the shipped policy with your Claude Code preferences laid over it, as described above.
+
+| Group | Setting (key) | What it controls | Values (default) |
+| --- | --- | --- | --- |
+| Surfaces | Home (`desktopHome`) | What Desktop opens on; **No VM** runs Cowork without its VM | `standard`, `simple`, `no-vm`, `off` (`standard`) |
+| Surfaces | Code tab (`isClaudeCodeForDesktopEnabled`) | Claude Code inside Desktop | on/off (on) |
+| Surfaces | Projects (`projectsEnabled`) | Chat and Cowork projects | on/off (on) |
+| Surfaces | Scheduled tasks (`scheduledTasksEnabled`) | Tasks that run on a schedule | on/off (on) |
+| Surfaces | Skill creation (`skillCreationEnabled`) | Whether Desktop may write new skills | on/off (on) |
+| Code & models | Default effort (`defaultModelEffort`) | Effort a new session starts at | `low`, `medium`, `high`, `xhigh`, `max` (`high`, or your Claude Code `effortLevel`) |
+| Code & models | Prefer 1M context (`modelPrefer1mContext`) | Use the long window where a model has one | on/off (on) |
+| Code & models | Permission mode (`codeDefaultPermissionMode`) | How a Code session asks before acting | `manual`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (your Claude Code default mode, else unset) |
+| Code & models | Auto mode (`autoModeEnabled`) | Whether Code sessions may run in auto mode | on/off (on) |
+| Code & models | Prompt suggestions (`promptSuggestionEnabled`) | Suggest the next prompt | on/off (on, or your Claude Code setting) |
+| MCP, extensions & plugins | Desktop extensions (`isDesktopExtensionEnabled`) | Installing `.mcpb` extensions | on/off (on) |
+| MCP, extensions & plugins | Local MCP servers (`isLocalDevMcpEnabled`) | Servers from Desktop's own config file | on/off (on) |
+| MCP, extensions & plugins | Remember Always allow (`mcpPersistentAlwaysAllowEnabled`) | Keeping a tool's **Always allow** | on/off (on) |
+| MCP, extensions & plugins | MCP tool timeout (`mcpToolTimeoutSec`) | How long one MCP tool call may run, in seconds | 60–3600 (1800) |
+| MCP, extensions & plugins | Plugin marketplaces (`allowedPluginMarketplaces`) | Marketplaces Desktop offers: GitHub `owner/repo` or marketplace URLs | list (`anthropics/claude-plugins-official` plus your reachable Claude Code marketplaces) |
+| MCP, extensions & plugins | Add marketplaces (`userPluginMarketplacesEnabled`) | Whether people may add their own | on/off (on) |
+| MCP, extensions & plugins | Upload plugins (`userPluginUploadsEnabled`) | Whether people may upload a plugin | on/off (on) |
+| Browser & network | Built-in browser (`builtinBrowserEnabled`) | Claude's own browser tools | on/off (on) |
+| Browser & network | Sites by default (`builtinBrowserDefaultDomainPolicy`) | Whether the browser allows or blocks a site it has no rule for | `allow`, `block` (`allow`) |
+| Browser & network | Cowork hosts (`coworkEgressAllowedHosts`) | Hosts Cowork may reach; `*` is all | list (`*`) |
+| Browser & network | Skip fetch check (`skipWebFetchPreflight`) | Fetch pages without a preflight request | on/off (on) |
+| UX & import | Tool search (`toolSearchEnabled`) | Load tools as a session needs them | on/off (on) |
+| UX & import | Keep awake (`keepAwakeEnabled`) | Keep the computer awake during a task | on/off (on) |
+| UX & import | Developer mode (`developerModeEnabled`) | Desktop's developer tools | on/off (on) |
+| UX & import | Quick entry screenshots (`quickEntryScreenshotsEnabled`) | Attaching a screenshot in quick entry | on/off (on) |
+| UX & import | Quick entry files (`quickEntryFileSharingEnabled`) | Attaching a file in quick entry | on/off (on) |
+| UX & import | File uploads (`userFileUploadsEnabled`) | Uploading files into a chat | on/off (on) |
+| UX & import | claude.ai import (`claudeAiImport`) | Offer to import earlier history | object: `enabled` (true), `automatic3pImport` (true), `bannerBehavior` `off`/`detect`/`show` (`show`), `bannerMaxDismissals` 1–10 (10) |
+
+A list control has **Remove** beside each entry and a field with **Add**. Cowork hosts take `*`, a name such as `example.com` or `*.example.com`, each with an optional port, up to 200 entries. A typed marketplace is read as GitHub when it is `owner/repo`, as a git remote when it ends in `.git` or starts with `git@`, and as a hosted marketplace file otherwise; an address carrying a user name or token is refused. The console's **claude.ai import** row sets **Import** and **Banner**; the other two parts keep their default unless you set them through the API.
+
+These keys are splice's own and no override reaches them: `inferenceProvider`, `inferenceGatewayBaseUrl`, `inferenceGatewayAuthScheme`, `inferenceCredentialHelper`, `inferenceCredentialHelperTtlSec`, `inferenceCustomHeaders`, `inferenceModels`, `deploymentMode` (`3p`), `disableDeploymentModeChooser` (true), `modelDiscoveryEnabled` (true), `inferenceGatewayAutoModeServerChecks` (false), `inferenceModelPricingEnabled` (false), `inferenceStreamIdleTimeoutSec` (900), `claudeCodeProcessWrapperEnabled` (true) and `deploymentDisplayName` (`Splice`).
+
+### The policy API
+
+Both routes are on the control port and need the management key, as described in [keys and the control plane](console-and-sessions.md#keys-and-the-control-plane). Answers carry `Cache-Control: no-store`.
+
+```bash
+# Read every group, each key's default, effective value and override, the locked keys and restart_required
+curl -fsS -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" \
+  http://127.0.0.1:3096/api/desktop/policy
+
+# Set keys; null puts a key back to its default
+curl -fsS -X PATCH -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" \
+  -H "Content-Type: application/json" \
+  -d '{"defaultModelEffort": "xhigh", "mcpToolTimeoutSec": 2400, "promptSuggestionEnabled": null}' \
+  http://127.0.0.1:3096/api/desktop/policy
+```
+
+`GET /api/desktop/policy` answers:
+
+```json
+{
+  "groups": [
+    {
+      "id": "code",
+      "title": "Code & models",
+      "keys": [
+        {
+          "key": "defaultModelEffort",
+          "label": "Default effort",
+          "description": "Effort a new session starts at",
+          "type": "enum",
+          "options": ["low", "medium", "high", "xhigh", "max"],
+          "default": "high",
+          "effective": "xhigh",
+          "override": "xhigh",
+          "overridden": true
+        }
+      ]
+    }
+  ],
+  "locked": ["inferenceProvider", "inferenceGatewayBaseUrl"],
+  "overrides_error": null,
+  "ignored": [],
+  "restart_required": true
+}
+```
+
+The group IDs are `surfaces`, `code`, `extensions`, `browser` and `experience`. `type` is `boolean`, `enum` (with `options`), `integer` (with `min` and `max`), `hosts`, `marketplaces` or `import`. `restart_required` is true while Desktop, on splice's configuration, hasn't been reopened since splice last wrote it.
+
+`PATCH /api/desktop/policy` takes an object of keys, each a value to keep or `null` to reset. It checks every key first and changes nothing if any fails:
+
+| Status | When |
+| --- | --- |
+| 200 | Saved and published. The body is the `GET` answer plus `published`, the number of Desktop configurations it rewrote (`null` before the door is open). |
+| 400 | The body isn't a JSON object, names no key, or holds a locked key, an unknown key or a value of the wrong kind. The body is `{"error": "...", "keys": {"<key>": "<why>"}}`. |
+| 409 | The overrides file exists but can't be read as a JSON object. Fix it or move it aside. |
+| 500 | The overrides file couldn't be written. |
+| 503 | The daemon's door isn't up yet. |
+
+The overrides file, `<state>/desktop-policy-overrides.json`, is one flat owner-only (0600) JSON object of the keys you set, written whole on each change. Only console keys with a valid value are used; anything else in it is listed in `ignored` and given to no Desktop.
+
+### Session import and profile sync
+
+The Code tab's Claude Code transcripts live with the terminal's and those sessions see one another as peers. Desktop's own list shows sessions it started. The shipped policy turns on Desktop's import offer (`claudeAiImport` with `enabled` and `automatic3pImport` on, `bannerBehavior: "show"` and up to 10 dismissals), so Desktop on the gateway can bring the Claude Code sessions on this computer into its Code-tab list. Importing copies sessions; it doesn't create a live mirror.
+
+On setup and when the 3P configuration is published, splice fills missing non-auth setup in the gateway profile's `Claude-3p` data from your usual Desktop (`~/.config/Claude` on Linux, `~/Library/Application Support/Claude` on macOS) and from Claude Code. It only fills gaps, never overwrites an existing 3P setting, doesn't follow links, and doesn't copy account sessions, cookies or the keyring. This sync is separate from [terminal launch profiles](door-and-launchers.md#filtered-launch-profiles).
 
 | Item | What carries over |
 | --- | --- |
-| MCP servers | Into local `claude_desktop_config.json`: the usual Desktop's configured entries and splice's MCP plan, including Claude Code and imported servers. Desktop can start unhosted stdio servers directly. Hosted and HTTP(S) servers use `desktop-mcp` by name, with no URL, header or access key written for the bridge entry. Splice refreshes or removes its bridge entries as servers change, preserving settings you made yourself. Each [mcp mode](modes-and-extensions.md#an-mcp-mode) that is on for every head and not left out for Desktop is a bridge entry too, reaching the daemon's own server; a server of yours with the same name keeps it. Switching such a mode updates the file without a daemon restart; quit and reopen Desktop to see the change. |
+| MCP servers | Into local `claude_desktop_config.json`: the usual Desktop's configured entries and splice's MCP plan, including Claude Code and imported servers. Desktop can start unhosted stdio servers directly. Hosted and HTTP(S) servers use `desktop-mcp` by name, with no URL, header or access key written for the bridge entry. Splice refreshes or removes its bridge entries as servers change, preserving settings you made yourself. Each [mcp mode](modes-and-extensions.md#an-mcp-mode) that is on for every head and not left out for Desktop is a bridge entry too, reaching the daemon's own server; a server of yours with the same name keeps it. Switching such a mode updates the file without a daemon restart; quit and reopen Desktop to see the change. See [the stdio bridge](mcp-hub-and-sync.md#claude-desktop-gets-splices-servers-through-a-stdio-bridge). |
 | Preferences and extensions | Missing preferences, Cowork user-files location, hardware-acceleration setting and Desktop extensions are copied from the usual profile. Extensions keep executable permissions. Claude Code plugins are not copied; use Desktop's marketplaces to install them. |
-| Skills | Your Claude Code skills and user-created skills from the usual Desktop fill gaps in the 3P profile's existing skills plugins. Splice doesn't create a skills plugin where there isn't one yet. |
+| Skills | Your Claude Code skills (`~/.claude/skills/`) and user-created skills from the usual Desktop fill gaps in the 3P profile's existing skills plugins, listed as your own so you can turn them off. Splice doesn't create a skills plugin where there isn't one yet. |
 | Chat system instructions | Not a profile-file import. In an Antigravity Chat conversation, splice includes the Chat request's `system` text (which can contain project instructions) in the opening ACP prompt. The Code-tab ACP bridge does not forward Desktop's system prompt. |
 
 ## Managed Code-tab launcher
 
-For Antigravity in **Code** and for live model switching, install the managed `processWrapper` after installing the companion. First set up the 3P app or launch the side-by-side app so `<state>/desktop-launch` exists. Then run:
-
-```bash
-splice desktop wrapper --print
-```
-
-The file needs two keys:
+Antigravity in the **Code** tab and live model switching need Claude Desktop to start each Code-tab session through splice's launcher, `<state>/desktop-launch`. Desktop does that only when **Claude Code's** managed settings name a `processWrapper`; splice's Desktop configuration already turns the wrapper on (`claudeCodeProcessWrapperEnabled`). The launcher exists once you have run `splice desktop on` or `splice launch claude-desktop`, and it needs `seatd` to switch harnesses. The managed settings need two keys:
 
 ```json
 {
@@ -111,44 +264,132 @@ The file needs two keys:
 }
 ```
 
-`processWrapper` names splice's launcher for the Code tab's sessions. `parentSettingsBehavior` set to `"merge"` layers the limits in Claude Desktop's own policy under the administrator's, but only from the source that wins: Claude Code takes the key from the highest managed source that sets it, and its default, `"first-wins"`, drops the policy Desktop hands each Code session wherever managed settings exist; while no source sets `"merge"`, Desktop logs a `[custom-3p] configuration warning` at every start and shows "The policy from your inference configuration isn't fully applied on this computer" in every Code session. (Claude Code defaults to `"merge"` only for Desktop's own gateway mode with an interactive sign-in; Desktop on splice uses a key, so the default is `"first-wins"` and the key matters.)
-
-The command says only what splice read, in the same shape as `--check`, the `managed settings` row of `splice doctor` and the item `splice upgrade` lists. Each of them starts with what is wanted: both keys with their values.
-
-- **What splice found in the files.** splice reads the main file and each `managed-settings.d/*.json` drop-in beside it, in the order Claude Code merges them: the main file, then each drop-in in filename order, hidden files skipped. For each key it names the last of those files that mentions it, which may be a drop-in, and what that file holds: the string (quoted), or "a value that is not text" (an object, a list, a number, `true` or `null`, whose contents are never printed). A `null` there is reported as a value that is not text, and Claude Code takes it as the key cleared. Where no file sets a key, it says so. It also says the main file's own state where it did not read it: *could not be read* (no permission anywhere on its path, a folder splice cannot look into, a link to nothing, or not a JSON object; splice then does not say whether the file exists), or *nothing at the path*, only where splice established that nothing at all is there.
-- **The places splice could not read**, named on every run in one wording: `remote-settings.json` in Claude Code's config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names for the process that runs the command; Desktop may give its Code sessions another one), which splice names and never opens; the macOS policy plists and the Windows `HKLM` and `HKCU` policy values; the `managed-settings.d` folder where splice can't list it; and each drop-in it can't read as a JSON object. Claude Code takes `parentSettingsBehavior` from the highest source that sets it, so a value there may be the one that counts.
-- **What Desktop does**, said once and always as the condition: wherever managed settings exist, Desktop warns in every Code session unless the source that wins sets `parentSettingsBehavior` to `"merge"`. splice never reads every source, so it never says what Desktop does as a fact.
-- **Whether splice's launcher is laid**, where it is not: a regular, executable file at the path wanted.
-- **What to do**, only where a key does not come out as wanted, naming the file to edit: a key held with another value is changed in the file that holds it, drop-in or main file; a key no file holds is added to the main file. Where nothing is at the main path, it says to create the main file holding what it lacks, `processWrapper` for instance beside a drop-in that sets `"merge"`; it prints the commands that copy a whole new file into place only where, besides, no drop-in was read. A file that exists it says to edit in place as an administrator (a copy would reset the file's owner and mode and lose its other keys), and it never prints what a file holds. Where splice names places it could not read, the step is a condition on them: "where none of the places splice did not read sets `parentSettingsBehavior`, make … hold …". After a change, quit Claude Desktop entirely and reopen it. When both keys come out as wanted there is nothing to edit and nothing to reopen: where splice names places it could not read, the step is only "check that none of the places splice did not read sets either key to another value", and where it names none there is no step.
-
-The file belongs to the administrator; splice never installs it for you.
-
 | Platform | Claude Code managed settings |
 | --- | --- |
 | Linux | `/etc/claude-code/managed-settings.json` |
 | macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
 | Windows (wrapper command path) | `C:\Program Files\ClaudeCode\managed-settings.json` |
 
-This is **Claude Code's** managed file, not the **Claude Desktop** provider configuration under `/etc/claude-desktop`. Run the check below. It prints the same things as `--print`, each line starting `splice:`, without the file and the commands: a `wanted:` line, then the file holding each key, then the places splice could not read. It exits 0 when splice's launcher is laid and the files splice read, merged, name it as `processWrapper`, and confirms no more than that: whether `"merge"` comes out of them is on the per-key line, and what the unread places hold is for the administrator to look at. Edit a file only where the step names it, and quit and reopen Desktop entirely only after a change. It exits 1 otherwise: no launcher laid, or no file splice read giving a `processWrapper` that names it (absent, not text, another program, or the main file unreadable with no drop-in setting it). Both commands, the doctor and the upgrade find the launcher in the state folder the daemon uses, `[daemon] state_dir` in `splice.toml` included. `splice doctor` shows the same in its `managed settings` row while Desktop is on splice, and warns where the files splice read, merged, do not give `"merge"` or name a wrapper that is not splice's laid launcher, except where splice read no managed settings file at all, where the row is a note. `splice upgrade` and `splice setup --update` list an item whenever the files splice read, merged, do not give both keys as wanted, or the launcher is not laid. Where nothing needs setting up, `setup --update` says so only of what splice checked; the doctor it ends on names the places to check.
+Each also has a `managed-settings.d/` folder beside it whose `*.json` drop-ins Claude Code merges after the main file, in filename order. This is **Claude Code's** managed file, not the **Claude Desktop** provider configuration under `/etc/claude-desktop`.
+
+### Why `merge` is required
+
+`processWrapper` names splice's launcher for the Code tab's sessions. `parentSettingsBehavior` set to `"merge"` layers the limits in Claude Desktop's own policy under the administrator's, but only from the source that wins: Claude Code takes the key from the highest managed source that sets it, and its default, `"first-wins"`, drops the policy Desktop hands each Code session wherever managed settings exist. While no source sets `"merge"`, Desktop logs a `[custom-3p] configuration warning` at every start and shows "The policy from your inference configuration isn't fully applied on this computer" in every Code session. (Claude Code defaults to `"merge"` only for Desktop's own gateway mode with an interactive sign-in; Desktop on splice uses a key, so the default is `"first-wins"` and the key matters.)
+
+### Install it with `splice desktop wrapper --install`
+
+```bash
+splice desktop wrapper --install
+```
+
+`--install` merges the two keys into the managed settings and keeps every other key there:
+
+- If the files already give both keys as wanted, it prints `splice: managed settings at <file> already hold both Splice keys.` and exits 0.
+- If the main file can be read, it adds or replaces only `processWrapper` and `parentSettingsBehavior`, first copying the old file to `<file>.splice-backup-<yyyyMMdd-HHmmss>` (UTC) beside it.
+- If nothing is at the main path, it creates the file with the two keys.
+- If the main file can't be read, or a drop-in sets one of the keys to another value, it writes the keys into the drop-in `managed-settings.d/99-splice.json` instead, merging with that file if it is already there. This needs the `managed-settings.d` folder to exist; without it, `--install` prints what to do by hand and exits 1.
+- The settings file it writes has mode 0644, so Desktop and Claude Code can read it.
+- `99-splice.json` sorts after most drop-ins, but one that sorts later still wins, so run `--check` afterwards.
+
+Where you can write the target yourself it writes it directly. Otherwise, on Linux and macOS it stages the JSON in splice's state folder and runs `sudo sh -c 'mkdir -p … && install -m 0644 …'` (with a `cp -p` backup first when the file exists), so `sudo` may ask for your password; the staged file is deleted afterwards. On Windows it doesn't escalate: it prints the JSON to merge and a PowerShell line to run as administrator, and exits 1.
+
+On success it prints `splice: installed managed settings [drop-in ]at <file> (using sudo|directly).`, the backup path if it made one, and `splice: after a change, quit Claude Desktop entirely and reopen it.`, then exits 0. On failure it prints `splice: failed to install managed settings at <file>: <reason>.` or `splice: automatic managed settings merge requires manual action: <reason>.` followed by the commands to run yourself (`sudoedit` for an existing file, `sudo install -m 0644 …` for a new one), and exits 1.
+
+### Check it
 
 ```bash
 splice desktop wrapper --check
 ```
 
-Use either `--print` or `--check`, not both. Bare `splice desktop wrapper` is the same as `--print`. If you stop using the wrapper, have the administrator remove its `processWrapper` entry (and `parentSettingsBehavior` if nothing else needs it); `splice desktop off` doesn't edit that managed file. The following are internal entry points, not interactive sign-in commands:
+`--check` and `--print` say only what splice read, in the same shape as the `managed settings` row of `splice doctor` and the item `splice upgrade` lists. Each of them starts with what is wanted: both keys with their values.
+
+- **What splice found in the files.** splice reads the main file and each `managed-settings.d/*.json` drop-in beside it, in the order Claude Code merges them: the main file, then each drop-in in filename order, hidden files skipped. For each key it names the last of those files that mentions it, which may be a drop-in, and what that file holds: the string (quoted), or "a value that is not text" (an object, a list, a number, `true` or `null`, whose contents are never printed). A `null` there is reported as a value that is not text, and Claude Code takes it as the key cleared. Where no file sets a key, it says so. It also says the main file's own state where it did not read it: *could not be read* (no permission anywhere on its path, a folder splice cannot look into, a link to nothing, or not a JSON object; splice then does not say whether the file exists), or *nothing at the path*, only where splice established that nothing at all is there.
+- **The places splice could not read**, named on every run in one wording: `remote-settings.json` in Claude Code's config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names for the process that runs the command; Desktop may give its Code sessions another one), which splice names and never opens; the macOS policy plists and the Windows `HKLM` and `HKCU` policy values; the `managed-settings.d` folder where splice can't list it; and each drop-in it can't read as a JSON object. Claude Code takes `parentSettingsBehavior` from the highest source that sets it, so a value there may be the one that counts.
+- **What Desktop does**, said once and always as the condition: wherever managed settings exist, Desktop warns in every Code session unless the source that wins sets `parentSettingsBehavior` to `"merge"`. splice never reads every source, so it never says what Desktop does as a fact.
+- **Whether splice's launcher is laid**, where it is not: a regular, executable file at the path wanted. If it is missing, not executable or not a regular file, the line says to run `splice desktop on`.
+- **What to do**, only where a key does not come out as wanted, naming the file to edit: a key held with another value is changed in the file that holds it, drop-in or main file; a key no file holds is added to the main file. Where nothing is at the main path, it says to create the main file holding what it lacks, `processWrapper` for instance beside a drop-in that sets `"merge"`. A file that exists it says to edit in place as an administrator (a copy would reset the file's owner and mode and lose its other keys), and it never prints what a file holds. Where splice names places it could not read, the step is a condition on them: "where none of the places splice did not read sets `parentSettingsBehavior`, make … hold …". After a change, quit Claude Desktop entirely and reopen it. When both keys come out as wanted there is nothing to edit and nothing to reopen: where splice names places it could not read, the step is only "check that none of the places splice did not read sets either key to another value", and where it names none there is no step.
+
+`--check` prints these as lines starting `splice:`: a `wanted:` line, then the file holding each key, then the places splice could not read. It exits 0 when splice's launcher is laid and the files splice read, merged, name it as `processWrapper`, and confirms no more than that: whether `"merge"` comes out of them is on the per-key line, and what the unread places hold is for the administrator to look at. It exits 1 otherwise: no launcher laid, or no file splice read giving a `processWrapper` that names it (absent, not text, another program, or the main file unreadable with no drop-in setting it).
+
+`--print`, which bare `splice desktop wrapper` also runs, prints the same facts as sentences after the wanted keys shown as a file. Where a key isn't as wanted it adds the commands: `sudoedit '<file>'` for each file to edit, or, only where nothing is at the main path and no drop-in was read, the `sudo mkdir -p … && sudo install -m 0644 managed-settings.json …` commands that copy a whole new file into place. It always exits 0. Use one of `--print`, `--check` or `--install` at a time.
+
+All three verbs, the doctor and the upgrade find the launcher in the state folder the daemon uses, `[daemon] state_dir` in `splice.toml` included. `splice doctor` shows the same in its `managed settings` row while Desktop is on splice, and warns where the files splice read, merged, do not give `"merge"` or name a wrapper that is not splice's laid launcher, except where splice read no managed settings file at all, where the row is a note. `splice upgrade` and `splice setup --update` list an item whenever Desktop is in app mode and the files splice read, merged, do not give both keys as wanted, or the launcher is not laid. Where nothing needs setting up, `setup --update` says so only of what splice checked; the doctor it ends on names the places to check.
+
+### Where splice offers to install it
+
+Splice offers the install, never does it silently. The offer is a numbered menu: **Install/merge managed policy now (uses sudo, backs up existing file)**, **Show exact command to run manually later**, or **Skip for now (Claude Desktop will show a policy warning and Code-tab Gemini/live-switch stays off)**. The first runs the same steps as `--install`. With no terminal, splice prints the menu and `To install or merge managed settings later, run: splice desktop wrapper --install`.
+
+| Where | When it offers |
+| --- | --- |
+| `splice desktop on` | Right after Desktop is enabled, unless both keys are already in place. |
+| `splice launch claude-desktop` | Before starting the app, on a terminal only. |
+| `splice setup` | After it enables Desktop, or after it installs the Claude (Splice) launcher on a terminal. |
+| `splice setup --update` | When it finds the managed settings item described above. |
+
+### Remove the launcher
+
+`splice desktop off` and `splice uninstall` don't edit managed settings. If you stop using the wrapper, have the administrator remove the `processWrapper` entry, and `parentSettingsBehavior` if nothing else needs it, editing the file in place (`sudoedit /etc/claude-code/managed-settings.json` on Linux). If `--install` wrote `managed-settings.d/99-splice.json`, removing that file removes both keys. To go back to the file as it was before `--install`, copy its `.splice-backup-…` file back over it. Then quit and reopen Desktop.
+
+### Internal entry points
+
+These are run by Desktop or by the launcher, not typed:
 
 | Entry point | Role |
 | --- | --- |
-| `<state>/desktop-credential` | Runs `splice desktop credential` so Desktop can obtain its current key without storing the key in the helper itself. |
-| `<state>/desktop-launch` | Supplies the Desktop key only to Claude Code launches on the local Splice door and runs `seatd` (via its `seatd-pipe` multi-call link) to select or switch the harness. If `seatd` is missing, the wrapper still starts the supplied Claude Code executable. |
+| `<state>/desktop-credential` | Runs `splice desktop credential`, which prints the Desktop key to the program that runs it, so the helper file never holds the key. On a terminal it prints no key and exits 1. |
+| `<state>/desktop-launch` | The managed `processWrapper`. For a Code-tab launch on this splice's door, it supplies the Desktop key that Desktop strips from the launch, as `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `AWS_BEARER_TOKEN_BEDROCK` as the launch expects. Under the side-by-side app it first unsets that app's `XDG_CONFIG_HOME` and related variables so a Code session doesn't inherit its profile. It then runs `seatd` (via its `seatd-pipe` multi-call link) with splice's harness map to select or switch the harness. If `seatd` is missing, it starts the supplied Claude Code executable unchanged. |
 | `<state>/desktop-mcp` | Starts the named MCP server bridge through `splice mcp stdio <name>`. Created when profile sync needs a bridged server. |
+| `splice desktop launch`, `splice desktop acp` | The launcher and the Antigravity bridge on splice's own side; see the [CLI reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands). |
 | `desktop-sandbox` | [Bun contributor tool](cli-reference.md#repository-only-desktop-sandbox) under `tools/desktop-sandbox`, not an installed shim or `splice desktop` verb. Runs Desktop and splice in a private test profile, display and state directory, separate from your regular app. |
+
+## Guided setup and recovery
+
+Every Desktop command that can stop on a missing piece offers a numbered menu on a terminal instead. Type a number, press Enter for the default (the first option), or type `q` or `cancel` to stop; anything else cancels. Without a terminal, splice prints the same options and takes none of them.
+
+| Situation | Options |
+| --- | --- |
+| `splice desktop on`: `seatd` declined or its install failed | **Retry**, **Continue without seatd (no Gemini/live-switch)**, **Cancel** |
+| `splice desktop on`: a managed Desktop configuration blocks gateway mode | **Launch isolated side-by-side Claude (Splice)** (runs `splice launch claude-desktop`), **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
+| `splice desktop on`: no provider is in the door | **Connect a provider now (splice setup)**, **Cancel** |
+| `splice launch claude-desktop`: `seatd` missing | **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)**, **Cancel**; after a failed download, **Retry download** in place of the first |
+| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
+| `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
+| `splice setup`: `seatd` download failed | **Retry download**, **Continue without seatd (terminal-only)**, **Cancel** |
+| `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |
+
+In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only when Claude Desktop is installed and off splice or on the older Code-tab door. Choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't put Desktop on splice without `seatd`: it says `Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude Desktop on splice?` (default no) before installing it and asking to apply the configuration.
 
 ## Use Gemini through Antigravity
 
-1. Install Google's `agy` and sign in using its own login. Restart splice to have it query the model roster, then reopen Desktop once the Gemini rows appear. Desktop lists them with `claude-antigravity--` IDs and reasoning metadata; agy's own Claude rows are not added.
+1. Install Google's `agy` and sign in using its own login (`agy acp --login`). The daemon asks agy for its models when it starts, in the background, and tries again after half a minute and after two more minutes if that fails; a signed-out agy isn't retried, so run `splice restart` after signing in. Reopen Desktop once the Gemini rows appear. Desktop lists them with `claude-antigravity--` IDs and reasoning metadata; agy's own Claude rows are not added.
 2. In **Chat**, select a Gemini row. The door sends the turn to a pool of `agy acp` sessions. Chat's system instructions seed the opening prompt, and a local MCP bridge lets agy request Desktop's Chat tools and continue when Desktop returns results.
-3. In the **Code tab**, install `seatd` and check the [managed wrapper](#managed-code-tab-launcher), then select a Gemini row. `seatd` starts `agy acp` **instead of** Claude Code and translates Desktop's session protocol for streaming replies, tool cards, permission prompts, Stop and local history. If a Gemini submission reaches the Code-tab gateway instead, the Code tab shows how to install `seatd` and tells you to open a new Code session. You can keep using other models.
+3. In the **Code tab**, install `seatd` and the [managed wrapper](#managed-code-tab-launcher), then select a Gemini row. `seatd` starts `agy acp` **instead of** Claude Code and translates Desktop's session protocol for streaming replies, tool cards, permission prompts, Stop and local history. If a Gemini submission reaches the Code-tab gateway instead, the Code tab shows how to install `seatd` and tells you to open a new Code session. You can keep using other models.
+
+`splice setup`, `splice setup --update` and `splice desktop on` check Antigravity's readiness when `agy` is on your `PATH`. The check prints `Checking agy readiness for Claude Desktop (<path>):` and one `ok:` or `!` line each for `seatd`, the managed `processWrapper` and `"merge"` keys, the Gemini shim at `~/.local/lib/splice/gemini/claude` (laid again if missing or stale), and agy's sign-in. A signed-out agy gets the sign-in menu above; when its state can't be checked, the line says to run `agy acp --login` if Gemini models don't appear. `splice doctor` reports `agy` and **antigravity shim** rows.
+
+### What a Gemini row shows in the picker
+
+A Gemini row has the name agy gives the model (for example **Gemini 4 Neon**), a description, and a reasoning selector when agy lists reasoning levels for the model (low to xhigh, for instance; the selector follows [`behavesAs` and `maxEffort`](#the-model-catalog-and-reasoning-picker) like any other non-Claude model). Every Gemini row has the context window agy reports for the account. Its ID is `claude-antigravity--<model>`, and the Gemini rows follow the provider's [serving mode](#which-models-desktop-lists). By default that is one model per family: the Neon, Carbon, Argon and Hydrogen tiers, the orchestrators and Flash are families of their own and all show, but if agy lists two versions of one family, only the newer shows until you switch Antigravity to **All** on the Gateway page.
+
+The description comes from the first of these that has text:
+
+1. What agy sends. That is the `description` of the model's entry in agy's model options, or else the `description` of its entry (or of one of its reasoning-level variants, such as `gemini-4-neon-high`) in agy's list of available models.
+2. Splice's built-in text for the model, below. It is written by splice, not Google, and only fills in what agy leaves out.
+3. For a model with neither, a line built from what splice knows: `Antigravity model with 1M context window and adjustable reasoning effort.` The window part reads `1M context window` from 1,000,000 tokens up and `<N>K context window` from 1,000 up, and is left out below that; the effort part appears when the model has reasoning levels. With neither part the line is `Antigravity model.`
+
+| Model ID | Built-in description |
+| --- | --- |
+| `gemini-4-neon` | Flagship Gemini 4 model for complex coding, reasoning, and long-horizon agent work. |
+| `gemini-4-carbon` | Balanced Gemini 4 model for everyday software engineering, analysis, and agent tasks. |
+| `gemini-4-argon` | Fast, capable Gemini 4 model for interactive coding and reasoning workflows. |
+| `gemini-4-hydrogen` | High-throughput Gemini 4 model with adjustable reasoning effort for rapid iteration. |
+| `gemini-pro-orchestrator-neon` | Multi-step orchestrator backed by Gemini 4 Neon for autonomous planning. |
+| `gemini-pro-orchestrator` | Multi-step orchestrator backed by Gemini 4 Carbon for structured agent workflows. |
+| `gemini-pro-orchestrator-argon` | Multi-step orchestrator backed by Gemini 4 Argon for fast multi-step workflows. |
+| `gemini-3.8-flash` | Fast, low-latency Gemini 3.8 Flash model for quick edits and routine tasks. |
+| `gpt-oss-120b-medium` | Open-weight 120B model served through Antigravity for general coding and reasoning. |
+
+Which of these rows exist depends on what agy offers your account. Splice doesn't add a model agy doesn't list, and it leaves out agy's own Claude models.
 
 In the Code tab, the live picker can switch a running session between Claude Code, Gemini and Codex CLI (if selected in **Desktop harnesses**) under the same session ID. Switching between Gemini models stays in the Gemini bridge. The conversation carries over, but the handoff is lossy: visible conversation and tool-call details such as names and inputs can carry over, not Claude's reasoning or tool results. Switching back resumes the Claude-format transcript, including Gemini's turns.
 
@@ -156,20 +397,50 @@ In the Code tab, the live picker can switch a running session between Claude Cod
 - Autocomplete combines ACP's own commands with Claude Code skills and slash commands from the user configuration and the project's `.claude` and `.agents` folders.
 - ACP sessions can receive Desktop-supplied MCP tools, splice's registry entries, and Claude Code's file-declared tools where allowed. In these sessions `/login` opens the splice console's **Accounts** page before the prompt reaches agy. The bridge writes a session record and transcript in Claude Code's format. A Gemini session can receive `splice peer` messages even without a running `seatd` daemon.
 
-**Google's terms govern this path:** the Code-tab bridge runs Google's unmodified binary, leaves Google sign-in and credentials to agy, and identifies itself as `seatd` in ACP. These subscription-backed Gemini rows belong to Claude Desktop: splice doesn't make them available in the terminal, LAN or team pickers, and the HTTP door refuses Claude Code agent loops for these models. Chat is a Desktop request through the gateway; Code replaces the Claude Code process with the ACP bridge rather than driving agy from a Claude Code loop.
+**Google's terms govern this path:** the Code-tab bridge runs Google's unmodified binary and leaves Google sign-in and credentials to agy; splice's own ACP requests to agy name themselves `splice` in `clientInfo`. These subscription-backed Gemini rows belong to Claude Desktop: splice doesn't make them available in the terminal, LAN or team pickers, and the HTTP door refuses Claude Code agent loops for these models. Chat is a Desktop request through the gateway; Code replaces the Claude Code process with the ACP bridge rather than driving agy from a Claude Code loop.
 
 ### Choose a Desktop harness
 
-The console's **Settings → Desktop harnesses** shows which program handles each family; **Accounts** shows it beside the provider. GPT models from ChatGPT or OpenAI default to Claude Code through splice on the chosen GPT model, as do other ordinary providers. Choose **Codex CLI** to run GPT on Codex in a Code tab using the managed wrapper and `seatd`.
+The console's **Settings → Desktop harnesses** shows which program handles each family; **Accounts** shows it beside the provider, with a **Desktop harnesses** link. There are two families with a choice:
 
-Antigravity is enabled by default; its models appear only when agy is available and signed in. To leave it out so the daemon doesn't start agy, turn it off in **Desktop harnesses**, or add this to `splice.toml`:
+| Family (ID) | Harnesses | Default | What the choice does |
+| --- | --- | --- | --- |
+| **GPT models** (`openai`) | **Claude Code (Splice)** (`claude-code`), **Codex CLI** (`codex`) | Claude Code (Splice) | Claude Code through splice runs a ChatGPT or OpenAI model on the GPT model. Choose **Codex CLI** to run GPT on Codex in a Code tab using the managed wrapper and `seatd`. The launcher reads this at each session. This family can't be switched off. |
+| **Antigravity** (`antigravity`) | **Antigravity** (`antigravity`) | On | Off leaves Antigravity out of Desktop and the daemon never runs agy. Its models appear only when agy is available and signed in. |
+
+Every other provider runs on Claude Code through splice. To leave Antigravity out so the daemon doesn't start agy, turn it off in **Desktop harnesses**, or add this to `splice.toml`:
 
 ```toml
 [daemon]
 antigravity = false
 ```
 
-The console's Antigravity choice overrides TOML until you reset it. Restart splice after either change, then reopen Desktop. The prefix-by-prefix routing map is kept in `~/.splice/state/desktop-harnesses.json` by default.
+The console's Antigravity choice overrides TOML until you reset it; each row says whether its value is **Set here**, **From splice.toml** or **Default**. Restart splice after either change, then reopen Desktop: until you do, the console's caption reads **Restart splice to apply** and a saved row says **Saved · restart splice**. A GPT harness change needs no restart.
+
+The routes, behind the management key, are `GET /api/desktop/harnesses` and `PATCH /api/desktop/harnesses`. A `PATCH` body names families, each `{"harness": "<id>", "enabled": true|false}` (either part) or `null` to reset:
+
+```bash
+curl -fsS -X PATCH -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" \
+  -H "Content-Type: application/json" \
+  -d '{"openai": {"harness": "codex"}, "antigravity": {"enabled": false}}' \
+  http://127.0.0.1:3096/api/desktop/harnesses
+```
+
+An unknown family, harness or field, or `enabled` on `openai`, refuses the whole body with 400 and a `families` map of reasons; an unreadable map file answers 409, and 503 means the door isn't up yet. A successful answer is the map as the console draws it, with `families`, `switches`, `restart_required`, `overrides_error`, `ignored` and `file`.
+
+The prefix-by-prefix routing map is kept in `~/.splice/state/desktop-harnesses.json` by default, written at each daemon start and after each change, so the launcher reads one file for every decision without the management key:
+
+```json
+{
+  "version": 1,
+  "default_harness": "claude-code",
+  "harnesses": [{ "id": "codex", "name": "Codex CLI", "description": "..." }],
+  "families": [{ "family": "antigravity", "harness": "antigravity", "enabled": true, "set_by": "default" }],
+  "switches": [{ "prefix": "claude-antigravity--", "provider": "antigravity", "family": "antigravity", "harness": "antigravity", "enabled": true }]
+}
+```
+
+A launcher matches a session's model on the longest `prefix` and runs it on `harness` while `enabled`; a model no prefix matches runs on `default_harness`.
 
 The shared harness catalog includes Claude Code, Codex and Antigravity. To list another **local** ACP program, declare it in `splice.toml` (not through the console), replacing the path with your installed executable:
 
@@ -181,7 +452,7 @@ protocol = "acp"
 argv = ["/path/to/agent", "--acp"]
 ```
 
-`name` is required, `description` is optional, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it, add a console routing choice or register a peer.
+`name` is required, `description` is optional, `protocol` must be `acp`, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup and refuses to boot on a finding. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it or add a console routing choice; an optional `peer` table makes it a [harness peer](peers-and-harnesses.md#harness-peers).
 
 ## Related pages
 
@@ -189,5 +460,8 @@ argv = ["/path/to/agent", "--acp"]
 - [Providers and accounts](providers-and-accounts.md)
 - [MCP hub and sync](mcp-hub-and-sync.md)
 - [Peers and harnesses](peers-and-harnesses.md)
+- [Configuration reference: Desktop Code tab windows](configuration-reference.md#desktop-code-tab-windows)
+- [Web console, sessions and usage](console-and-sessions.md)
 - [CLI and control plane API reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands)
 - [Disk and privacy](disk-and-privacy.md#what-splice-keeps-on-your-disk)
+- [Upgrading to 0.7.0](upgrading-to-0.7.0.md#claude-desktop-on-splice-full-third-party-mode)

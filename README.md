@@ -144,6 +144,7 @@ The full documentation lives in the [wiki](docs/wiki/README.md).
 | [CLI reference](docs/wiki/cli-reference.md) | Every command and HTTP route |
 | [Disk and privacy](docs/wiki/disk-and-privacy.md) | Every file splice writes, credentials, clean uninstall |
 | [Architecture and troubleshooting](docs/wiki/architecture-and-troubleshooting.md) | How it works, reliability, trade-offs, doctor and common problems |
+| [Interpretability and observability](docs/wiki/interpretability-and-observability.md) | Reasoning display, wire capture, traces, performance records, metrics, telemetry, troubleshooting playbooks |
 
 ## Supported providers
 

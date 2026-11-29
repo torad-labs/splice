@@ -8,6 +8,9 @@ import splice.core.GATEWAY_VERSION
 import splice.core.install.seatdPipePinDocument
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.ReleaseUrls
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** One checked-in asset manifest, copied unchanged into the jar by processResources. */
 @Serializable
@@ -21,9 +24,10 @@ internal data class SeatdPin(
         !version.endsWith("-unreleased") && ReleaseDirectories.isVersion(version) &&
             platforms.isNotEmpty() && platforms.values.all(SeatdAsset::reviewed)
 
-    fun download(platform: SeatdPlatform): SeatdDownload? = platform.key()?.let(platforms::get)?.let { asset ->
-        SeatdDownload("${ReleaseUrls.base(GATEWAY_VERSION)}/${asset.asset}", asset.sha256)
-    }
+    fun download(platform: SeatdPlatform, releaseBaseOverride: String? = null): SeatdDownload? =
+        platform.key()?.let(platforms::get)?.let { asset ->
+            SeatdDownload("${ReleaseUrls.base(GATEWAY_VERSION, releaseBaseOverride)}/${asset.asset}", asset.sha256)
+        }
 }
 
 @Serializable
@@ -34,11 +38,24 @@ internal data class SeatdAsset(val asset: String, val sha256: String) {
 internal data class SeatdDownload(val url: String, val sha256: String)
 
 private val SEATD_SHA256 = Regex("[a-fA-F0-9]{64}")
+private const val SEATD_PIN_FILE_PROPERTY = "splice.seatdPinFile"
 
 internal object SeatdPins {
     val bundled: SeatdPin? by lazy {
         try {
             seatdPipePinDocument?.let { Json.decodeFromJsonElement<SeatdPin>(it) }
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+
+    /** Bundled release pin, or an explicit rehearsal pin file when `-Dsplice.seatdPinFile` is set. */
+    fun current(): SeatdPin? {
+        val override = System.getProperty(SEATD_PIN_FILE_PROPERTY)?.takeIf(String::isNotBlank) ?: return bundled
+        return try {
+            Json.decodeFromString<SeatdPin>(Files.readString(Path.of(override)))
+        } catch (_: IOException) {
+            null
         } catch (_: SerializationException) {
             null
         }

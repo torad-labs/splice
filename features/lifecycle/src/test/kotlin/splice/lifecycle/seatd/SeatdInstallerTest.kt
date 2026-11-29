@@ -139,6 +139,31 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     }
 
     @Test
+    fun `SPLICE_RELEASE_BASE_URL redirects seatd downloads to the mirror base`() = inHome {
+        val mirrorBase = "http://127.0.0.1:41999/v$GATEWAY_VERSION"
+        val mirrorInstaller = SeatdInstaller(
+            EnvReader { key ->
+                when (key) {
+                    "SPLICE_SHARE_DIR" -> share.toString()
+                    "SPLICE_BIN_DIR" -> bin.toString()
+                    "SPLICE_RELEASE_BASE_URL" -> "$mirrorBase/"
+                    else -> null
+                }
+            },
+        )
+        var requestedUrl: String? = null
+        val fetch = UpgradeFetch { url ->
+            requestedUrl = url
+            archive
+        }
+
+        val result = mirrorInstaller.install(pin, platform, retry, fetch)
+
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
+        assertEquals("$mirrorBase/${asset.fileName}", requestedUrl)
+    }
+
+    @Test
     fun `a checksum mismatch never lands and tells the person how to retry`() = inHome {
         publish("wrong bytes".toByteArray())
 

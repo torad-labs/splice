@@ -39,13 +39,15 @@ public class ManagedSettings(
     platformDir: Path? = null,
     private val policy: PlatformPolicy = PlatformPolicy(osName),
 ) {
-    private val platform: Path = platformDir ?: Path.of(
-        when {
-            osName.lowercase().startsWith("mac") -> MAC_MANAGED_DIR
-            osName.lowercase().startsWith("windows") -> WINDOWS_MANAGED_DIR
-            else -> LINUX_MANAGED_DIR
-        },
-    )
+    private val platform: Path = platformDir
+        ?: System.getProperty(MANAGED_DIR_PROPERTY)?.takeIf(String::isNotBlank)?.let(Path::of)
+        ?: Path.of(
+            when {
+                osName.lowercase().startsWith("mac") -> MAC_MANAGED_DIR
+                osName.lowercase().startsWith("windows") -> WINDOWS_MANAGED_DIR
+                else -> LINUX_MANAGED_DIR
+            },
+        )
 
     /** The platform's own managed settings file. */
     public val file: Path get() = platform.resolve(MANAGED_SETTINGS_FILE)
@@ -160,6 +162,7 @@ public class ManagedSettings(
 }
 
 private const val OS_NAME_PROPERTY = "os.name"
+private const val MANAGED_DIR_PROPERTY = "splice.managedSettingsDir"
 private const val LINUX_MANAGED_DIR = "/etc/claude-code"
 private const val MAC_MANAGED_DIR = "/Library/Application Support/ClaudeCode"
 private const val WINDOWS_MANAGED_DIR = "C:\\Program Files\\ClaudeCode"

@@ -49,14 +49,14 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     }
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
-    override fun installed(): Location? = SeatdPins.bundled?.let { installed(it, SeatdPlatform()) }
+    override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }
 
     /** Is there an installed version to refresh? The new jar's pin need not match the previous one. */
     override fun hasInstallation(): Boolean = versions(SeatdPlatform()).hasInstallation()
 
     /** Installs only the bundled pin. Call off the request thread, and only after affirmative consent. */
     override fun install(retryCommand: String): Result =
-        install(SeatdPins.bundled, SeatdPlatform(), retryCommand)
+        install(SeatdPins.current(), SeatdPlatform(), retryCommand)
 
     internal fun installed(pin: SeatdPin, platform: SeatdPlatform): Location? =
         pin.takeIf { it.reviewed() && platform.key() in it.platforms }?.let {
@@ -72,7 +72,8 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     ): Result {
         val messages = SeatdInstallFailures(retryCommand)
         val reviewed = pin?.takeIf(SeatdPin::reviewed) ?: return messages.unpinned()
-        val asset = reviewed.download(platform) ?: return messages.unsupported(platform)
+        val asset = reviewed.download(platform, env("SPLICE_RELEASE_BASE_URL"))
+            ?: return messages.unsupported(platform)
         val paths = InstallPaths(envReader = env)
         val versions = SeatdVersions(paths.seatdRoot, platform)
         val location = versions.location(reviewed.version)

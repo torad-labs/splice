@@ -393,4 +393,46 @@ logs_step() {
 }
 step "splice logs --tail 5: non-empty tail" logs_step
 step "splice status: daemon running, every head listed" status_step
+
+# ── 9b. managed policy installer on real /etc/claude-code/managed-settings.json ────────────────
+# Verifies real 0644 creation with processWrapper + parentSettingsBehavior:"merge", non-destructive
+# merge preserving pre-existing admin keys with a timestamped backup, and idempotent re-runs.
+managed_settings_step() {
+  local target="/etc/claude-code/managed-settings.json" state launch out mode backup
+  state="$(resolve_state_dir)"
+  launch="$state/desktop-launch"
+  rm -f /etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.json.splice-backup-* 2>/dev/null || true
+
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  printf '%s\n' "$out"
+  [ -f "$target" ] || { echo "missing $target after --install"; return 1; }
+  mode="$(stat -c %a "$target")"
+  [ "$mode" = "644" ] || { echo "$target mode is $mode, want 644"; return 1; }
+  bun -e '
+    const obj = JSON.parse(await Bun.file(process.argv[1]).text());
+    if (obj.processWrapper !== process.argv[2]) throw new Error("unexpected processWrapper: " + obj.processWrapper);
+    if (obj.parentSettingsBehavior !== "merge") throw new Error("unexpected parentSettingsBehavior: " + obj.parentSettingsBehavior);
+  ' "$target" "$launch" || return 1
+
+  printf '{"orgPolicyKey":"keep-me","parentSettingsBehavior":"first-wins"}\n' > "$target"
+  chmod 0644 "$target"
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  printf '%s\n' "$out"
+  mode="$(stat -c %a "$target")"
+  [ "$mode" = "644" ] || { echo "merged $target mode is $mode, want 644"; return 1; }
+  bun -e '
+    const obj = JSON.parse(await Bun.file(process.argv[1]).text());
+    if (obj.orgPolicyKey !== "keep-me") throw new Error("orgPolicyKey was not preserved: " + JSON.stringify(obj));
+    if (obj.processWrapper !== process.argv[2]) throw new Error("processWrapper missing after merge");
+    if (obj.parentSettingsBehavior !== "merge") throw new Error("parentSettingsBehavior not updated to merge");
+  ' "$target" "$launch" || return 1
+  backup="$(ls -1 /etc/claude-code/managed-settings.json.splice-backup-* 2>/dev/null | head -1)"
+  [ -n "$backup" ] && grep -q '"orgPolicyKey":"keep-me"' "$backup" || { echo "missing managed-settings backup"; return 1; }
+
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  grep -q 'already hold both Splice keys' <<<"$out" || { echo "second --install was not idempotent: $out"; return 1; }
+  echo "managed-settings.json verified at $target (0644, merge + backup ok)"
+}
+step "managed policy: splice desktop wrapper --install creates 0644 /etc/claude-code/managed-settings.json and preserves existing keys on merge" managed_settings_step
+
 step "splice uninstall removes the wrappers" uninstall_step

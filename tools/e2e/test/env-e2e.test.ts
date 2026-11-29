@@ -1,0 +1,406 @@
+// Tier 1 Environment E2E Matrix — hermetic temp-HOME + real Bun PTY + loopback Cloudflare R2
+// mock server against the real install.sh, real packaged splice.jar, real splice-launch, and
+// real ManagedSettingsInstaller. Linux + macOS compatible, zero Docker overhead.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  createEnvSandbox,
+  packagedArtifacts,
+  runPty,
+  runQuiet,
+  startLoopbackR2,
+  type EnvSandbox,
+  type LoopbackR2,
+} from "./env-e2e-harness.ts";
+
+let scratchRoot = "";
+let r2!: LoopbackR2;
+let artifacts!: ReturnType<typeof packagedArtifacts>;
+const activeSandboxes: EnvSandbox[] = [];
+
+function newSandbox(): EnvSandbox {
+  const sb = createEnvSandbox(r2);
+  activeSandboxes.push(sb);
+  r2.corruptSeatd = false;
+  r2.resetRequests();
+  return sb;
+}
+
+function assertSeatdBundleInstalled(sb: EnvSandbox): void {
+  const dir = join(sb.box.share, "seatd", r2.seatdVersion);
+  const seatdBin = join(dir, "seatd");
+  const seatLink = join(dir, "seat");
+  const pipeLink = join(dir, "seatd-pipe");
+
+  expect(existsSync(seatdBin), `missing ${seatdBin}`).toBe(true);
+  expect(lstatSync(seatdBin).isFile()).toBe(true);
+  expect((statSync(seatdBin).mode & 0o111) !== 0).toBe(true);
+
+  expect(lstatSync(seatLink).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(seatLink)).toBe("seatd");
+  expect(lstatSync(pipeLink).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(pipeLink)).toBe("seatd");
+
+  expect(existsSync(join(dir, "LICENSE"))).toBe(true);
+  expect(existsSync(join(dir, "THIRD_PARTY_NOTICES.md"))).toBe(true);
+  const screenLib = process.platform === "darwin" ? "libseatd_screen.dylib" : "libseatd_screen.so";
+  expect(existsSync(join(dir, screenLib)), `missing ${screenLib}`).toBe(true);
+
+  const binSeatd = join(sb.box.bin, "seatd");
+  const binSeat = join(sb.box.bin, "seat");
+  expect(lstatSync(binSeatd).isSymbolicLink()).toBe(true);
+  expect(lstatSync(binSeat).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(binSeatd)).toBe(seatdBin);
+  expect(readlinkSync(binSeat)).toBe(seatLink);
+}
+
+beforeAll(async () => {
+  artifacts = packagedArtifacts();
+  scratchRoot = mkdtempSync(join(tmpdir(), "splice-env-e2e-r2-"));
+  r2 = await startLoopbackR2(scratchRoot);
+});
+
+afterEach(async () => {
+  r2.corruptSeatd = false;
+  while (activeSandboxes.length > 0) {
+    const sb = activeSandboxes.pop()!;
+    await sb.cleanup();
+  }
+});
+
+afterAll(() => {
+  r2?.stop();
+  if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
+});
+
+describe("Tier 1 Environment E2E Matrix", () => {
+  // ── 1a. Clean piped install against Cloudflare-only R2 (/latest/) ─────────────────────────────
+  test("1a. piped install.sh stays non-blocking (--show), accepts Cloudflare-only R2 SHA-256, directs to splice setup", async () => {
+    const sb = newSandbox();
+    sb.installStubGh("missing-attestation");
+
+    const run = await runPty(
+      ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
+      {
+        cwd: sb.box.work,
+        env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
+        timeoutMs: 45_000,
+      },
+    );
+
+    expect(run.code, run.text).toBe(0);
+    expect(r2.requests).toContain("/latest/sha256sums.txt");
+    expect(r2.requests).toContain("/latest/splice.jar");
+    expect(r2.requests).toContain("/latest/splice-launch");
+    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+
+    expect(run.text).toContain("no GitHub build attestation found");
+    expect(run.text).toContain("Cloudflare-only release");
+    expect(run.text).not.toContain("Install seatd? [y/N]");
+    expect(run.text).toContain("To add seatd later, run: splice setup --update");
+    expect(run.text).toContain("Next:  splice setup");
+    expect(run.text).not.toContain("Next:  splice setup --update");
+
+    expect(existsSync(join(sb.box.bin, "splice"))).toBe(true);
+    expect(existsSync(join(sb.box.share, "splice.jar"))).toBe(true);
+    expect(existsSync(join(sb.box.share, "splice-launch"))).toBe(true);
+    expect(existsSync(join(sb.box.share, "managed-install"))).toBe(true);
+  }, 60_000);
+
+  // ── 1b. Interactive TTY install.sh installing full seatd bundle ───────────────────────────────
+  test("1b. interactive bash install.sh accepts Cloudflare-only SHA-256 and installs full seatd bundle + bin links", async () => {
+    const sb = newSandbox();
+    sb.installStubGh("missing-attestation");
+
+    const run = await runPty(["bash", r2.installerCopy], {
+      cwd: sb.box.work,
+      env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      steps: [
+        { match: "continue installing using verified SHA-256? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    expect(run.code, run.text).toBe(0);
+    expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
+    assertSeatdBundleInstalled(sb);
+    const consent = readFileSync(join(sb.state, "seatd.json"), "utf8");
+    expect(consent).toContain("opted_in");
+  }, 60_000);
+
+  // ── 2. splice desktop on: missing seatd -> prompted -> installed -> Desktop enabled -> managed policy ─
+  test("2. splice desktop on installs missing seatd from loopback R2, enables Desktop, and merges managed policy via sudo", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    sb.makeManagedDirReadOnly();
+    await sb.startDaemon();
+
+    const run = await runPty([join(sb.box.bin, "splice"), "desktop", "on"], {
+      cwd: sb.box.work,
+      env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
+      steps: [
+        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Put Claude Desktop on splice? [y/N] ", reply: "y\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "1\n" },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    expect(run.code, run.text).toBe(0);
+    expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
+    assertSeatdBundleInstalled(sb);
+
+    // Claude Desktop 3P library applied to Splice's door.
+    const metaPath = join(sb.desktopLibraryDir, "_meta.json");
+    expect(existsSync(metaPath), `missing ${metaPath}\n${run.text}`).toBe(true);
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as { appliedId?: string };
+    expect(meta.appliedId).toBeTruthy();
+
+    // Managed policy installed through stubbed sudo with mode 0644 and both required keys.
+    expect(existsSync(sb.sudoLog), `sudo was not invoked\n${run.text}`).toBe(true);
+    expect(readFileSync(sb.sudoLog, "utf8")).toContain("install -m 0644");
+    expect(existsSync(sb.managedFile), `missing ${sb.managedFile}`).toBe(true);
+    expect(statSync(sb.managedFile).mode & 0o777).toBe(0o644);
+    const managed = JSON.parse(readFileSync(sb.managedFile, "utf8")) as Record<string, unknown>;
+    expect(managed.processWrapper).toBe(join(sb.state, "desktop-launch"));
+    expect(managed.parentSettingsBehavior).toBe("merge");
+  }, 60_000);
+
+  // ── 3. Upgrade path with 0.6.4 multi-head topology ────────────────────────────────────────────
+  test("3. upgrading a 0.6.4 multi-head install preserves splice.toml byte-for-byte, keeps rollback copy, directs to setup --update", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile, { previousVersion: r2.previousVersion });
+    const beforeToml = sb.seedMultiHead064Topology();
+    // Simulate a 0.6.4 user who already had `claude` wrapped onto splice-launch alongside custom heads.
+    Bun.spawnSync(["ln", "-sfn", join(sb.box.share, "splice-launch"), join(sb.box.bin, "claude")]);
+    sb.installStubGh("missing-attestation");
+
+    const run = await runPty(
+      ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
+      {
+        cwd: sb.box.work,
+        env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
+        timeoutMs: 45_000,
+      },
+    );
+
+    expect(run.code, run.text).toBe(0);
+    expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
+
+    const releasesDir = join(sb.box.share, "releases");
+    expect(existsSync(join(releasesDir, r2.previousVersion, "splice.jar"))).toBe(true);
+    expect(readlinkSync(join(releasesDir, "previous"))).toBe(r2.previousVersion);
+    expect(readlinkSync(join(releasesDir, "current"))).toBe(r2.gatewayVersion);
+
+    for (const cmd of ["splice", "claudex", "claude-grok", "claude"]) {
+      expect(existsSync(join(sb.box.bin, cmd)), `missing wrapper ${cmd}`).toBe(true);
+    }
+
+    expect(run.text).toContain("Next:  splice setup --update");
+    expect(run.text).not.toContain("Next:  splice setup     #");
+  }, 60_000);
+
+  // ── 4. Managed policy non-destructive merge preserves org keys + creates backup ───────────────
+  test("4. splice desktop wrapper --install preserves existing orgPolicyKey, writes backup, sets merge + processWrapper (0644)", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    const original = JSON.stringify({ orgPolicyKey: "keep-me", parentSettingsBehavior: "first-wins" }, null, 2) + "\n";
+    writeFileSync(sb.managedFile, original);
+    chmodSync(sb.managedFile, 0o644);
+    sb.makeManagedDirReadOnly();
+
+    const first = await runQuiet([join(sb.box.bin, "splice"), "desktop", "wrapper", "--install"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+    });
+    expect(first.code, first.text).toBe(0);
+    expect(first.text).toContain("installed managed settings");
+    expect(first.text).toContain("using sudo");
+    expect(existsSync(sb.sudoLog)).toBe(true);
+
+    expect(statSync(sb.managedFile).mode & 0o777).toBe(0o644);
+    const merged = JSON.parse(readFileSync(sb.managedFile, "utf8")) as Record<string, unknown>;
+    expect(merged.orgPolicyKey).toBe("keep-me");
+    expect(merged.parentSettingsBehavior).toBe("merge");
+    expect(merged.processWrapper).toBe(join(sb.state, "desktop-launch"));
+
+    const backups = readdirSync(sb.managedDir).filter((name) => name.startsWith("managed-settings.json.splice-backup-"));
+    expect(backups.length).toBe(1);
+    expect(readFileSync(join(sb.managedDir, backups[0]!), "utf8")).toBe(original);
+
+    const second = await runQuiet([join(sb.box.bin, "splice"), "desktop", "wrapper", "--install"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+    });
+    expect(second.code, second.text).toBe(0);
+    expect(second.text).toContain("already hold both Splice keys");
+  }, 45_000);
+
+  // ── 5. Side-by-side Desktop launch without seatd prompts instead of silently bypassing ────────
+  test("5. splice launch claude-desktop without seatd shows missing-seatd recovery menu instead of bypassing", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    sb.installStubDesktopBinary();
+
+    const run = await runPty([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+      steps: [{ match: "Choose [1-3] (default 1): ", reply: "3\n" }],
+      timeoutMs: 30_000,
+    });
+
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("seatd is not installed");
+    expect(run.text).toContain("[1] Install seatd now");
+    expect(run.text).toContain("[2] Launch basic side-by-side without seatd");
+    expect(run.text).toContain("[3] Cancel");
+    expect(existsSync(sb.desktopLaunchLog)).toBe(false);
+    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+  }, 45_000);
+
+  // ── 6. Upgrade declining Claude Desktop and seatd leaves terminal heads/config intact ─────────
+  test("6. splice setup --update declining seatd and Claude Desktop exits 0, downloads no seatd, keeps heads/config intact", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    const beforeToml = sb.seedMultiHead064Topology();
+    sb.installStubDesktopBinary();
+
+    // Link existing multi-head wrappers before running `splice setup --update`.
+    const linkRun = await runQuiet([join(sb.box.bin, "splice"), "install", "--all"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+    });
+    expect(linkRun.code, linkRun.text).toBe(0);
+
+    const run = await runPty([join(sb.box.bin, "splice"), "setup", "--update"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+      steps: [
+        { match: "Install seatd? [y/N] ", reply: "n\n" },
+        { match: "space ticks a row · enter continues", reply: "\r" },
+        { match: "Install seatd and enable Claude Desktop on splice? [y/N] ", reply: "n\n" },
+      ],
+      trailingReplies: [
+        { match: "space ticks a row · enter continues", reply: "\r" },
+        { match: " [y/N] ", reply: "n\n" },
+        { match: " [Y/n] ", reply: "n\n" },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("Claude Desktop on splice needs seatd");
+    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+    expect(existsSync(join(sb.box.share, "seatd"))).toBe(false);
+    expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
+    expect(existsSync(join(sb.box.bin, "claudex"))).toBe(true);
+    expect(existsSync(join(sb.box.bin, "claude-grok"))).toBe(true);
+  }, 60_000);
+
+  // ── 7a. Corrupt seatd SHA-256 on loopback R2 -> clean rejection, recovery menu, retry heals ───
+  test("7a. corrupt seatd SHA-256 rejects cleanly with [1] Retry / [2] Continue / [3] Cancel, no partial files, and heals on Retry", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    await sb.startDaemon();
+
+    // First: corrupt download + Cancel leaves zero partial or staging files.
+    r2.corruptSeatd = true;
+    const cancelled = await runPty([join(sb.box.bin, "splice"), "desktop", "on"], {
+      cwd: sb.box.work,
+      env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
+      steps: [
+        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "3\n" },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    expect(cancelled.code, cancelled.text).toBe(1);
+    expect(cancelled.text.toLowerCase()).toContain("checksum");
+    expect(cancelled.text).toContain("[1] Retry");
+    expect(cancelled.text).toContain("[2] Continue without seatd");
+    expect(cancelled.text).toContain("[3] Cancel");
+    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion))).toBe(false);
+    const seatdRoot = join(sb.box.share, "seatd");
+    if (existsSync(seatdRoot)) {
+      const leftover = readdirSync(seatdRoot).filter((name) => name.startsWith(".staging-"));
+      expect(leftover).toEqual([]);
+    }
+
+    // Second: corrupt download -> heal server -> pick [1] Retry -> succeeds and enables Desktop!
+    r2.corruptSeatd = true;
+    const healed = await runPty([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
+      cwd: sb.box.work,
+      env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
+      steps: [
+        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        {
+          match: "Choose [1-3] (default 1): ",
+          onMatch: () => {
+            r2.corruptSeatd = false;
+          },
+          reply: "1\n",
+        },
+        { match: "Choose [1-3] (default 1): ", reply: "3\n", optional: true },
+      ],
+      timeoutMs: 45_000,
+    });
+
+    expect(healed.code, healed.text).toBe(0);
+    assertSeatdBundleInstalled(sb);
+  }, 60_000);
+
+  // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks full Desktop -> recovery menu ─
+  test("7b. org MDM desktop managed-settings blocks full Desktop mode and offers side-by-side / terminal alternatives", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+
+    // Pre-install seatd via loopback R2 so `desktop on` reaches the daemon MDM check directly.
+    const seatdRun = await runPty([join(sb.box.bin, "splice"), "offer-seatd-pipe"], {
+      cwd: sb.box.work,
+      env: sb.env(),
+      steps: [{ match: "Install seatd? [y/N] ", reply: "y\n" }],
+      timeoutMs: 30_000,
+    });
+    expect(seatdRun.code, seatdRun.text).toBe(0);
+    assertSeatdBundleInstalled(sb);
+
+    // Plant the org MDM file and start the real daemon pointing at it.
+    mkdirSync(dirname(sb.desktopManagedFile), { recursive: true });
+    writeFileSync(sb.desktopManagedFile, '{"managed": true}\n');
+    await sb.startDaemon();
+
+    const run = await runPty([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
+      cwd: sb.box.work,
+      env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
+      steps: [{ match: "Choose [1-3] (default 1): ", reply: "2\n" }],
+      timeoutMs: 30_000,
+    });
+
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("Organization managed configuration blocks full Claude Desktop mode");
+    expect(run.text).toContain("[1] Launch isolated side-by-side Claude (Splice)");
+    expect(run.text).toContain("[2] Use terminal splice launch claude");
+    expect(run.text).toContain("[3] Show blocking path");
+    expect(run.text).toContain("Run: splice launch claude");
+  }, 60_000);
+});

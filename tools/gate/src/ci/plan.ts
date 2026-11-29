@@ -5,7 +5,7 @@ export interface Worker { id: string; tasks: string[]; direct: string[]; }
 export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; }
 export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; }
 const HEAVY = new Set([":app:test", ":features-turns:test"]);
-const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
+const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":envE2eMatrix", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":gateTests", ":hookTests", ":releaseTests", ":codeModeQualificationGuards"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */

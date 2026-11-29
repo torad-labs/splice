@@ -91,7 +91,7 @@ import splice.server.mod.ModRoute
 import splice.server.path.PathAliases
 import splice.server.path.RequestPaths
 import splice.server.routing.DelegatedTurnRoute
-import splice.server.routing.ServerTarget
+import splice.server.routing.OrdinaryCommandRoutes
 import splice.server.routing.ServerTargets
 import splice.server.signin.SigninAttempts
 import splice.server.signin.SigninRoute
@@ -167,6 +167,7 @@ internal class ServerRequests(
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
     private val targets = ServerTargets(server, parts, io)
+    private val commands = OrdinaryCommandRoutes(targets, parts, openAi, heads, teamDoor, voice)
     private val delegated = DelegatedTurnRoute(parts, targets, keyAdmission, drain, openAi, heads, teamDoor)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
     private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
@@ -244,39 +245,8 @@ internal class ServerRequests(
             } else {
                 admin.answer(call, key, rest)
             }
-            return
-        }
-        when (val target = targets.resolve(name)) {
-            ServerTarget.Door -> teamDoor.answer(call, key, rest)
-            is ServerTarget.Legacy -> legacy(call, key, target, rest, chat)
-            is ServerTarget.Direct -> {
-                if (chat == null) {
-                    noSuchPath(call)
-                } else {
-                    openAi.answer(call, OpenAiRoute.Asked(key, target.command, target.endpoint), chat)
-                }
-            }
-            is ServerTarget.Missing -> {
-                val reply = if (chat == null) voice else openAi.voice
-                val why = "${parts.heads.machine} offers no command named '$name'; it offers ${target.offers}"
-                reply.refuse(call, HttpStatus.NOT_FOUND, why)
-            }
-        }
-    }
-
-    private suspend fun legacy(
-        call: ApplicationCall,
-        key: ServerKey,
-        target: ServerTarget.Legacy,
-        rest: List<String>,
-        chat: OpenAiRoute.Api?,
-    ) {
-        val head = target.head
-        val endpoint = chat?.let { parts.upstreams.legacyChat(head) }
-        if (chat != null && endpoint != null) {
-            openAi.answer(call, OpenAiRoute.Asked(key, HeadCommand(head), endpoint), chat)
-        } else {
-            heads.answer(call, key, head, rest)
+        } else if (!commands.answered(call, key, name, rest, chat)) {
+            noSuchPath(call)
         }
     }
 

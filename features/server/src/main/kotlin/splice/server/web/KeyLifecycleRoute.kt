@@ -12,15 +12,13 @@ import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import splice.core.auth.BearerScheme
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerOwnerIds
 import splice.core.wire.HttpStatus
 import splice.http.SseChannelResponse
-import splice.server.KeyVerdict
-import splice.server.ServerKey
 import splice.server.ServerKeys
 import splice.server.caller.AdminAccess
+import splice.server.caller.KeyAdmission
 import splice.server.keys.KeyRevocations
 import splice.server.load.DrainGate
 import splice.share.RefusalVoice
@@ -28,17 +26,18 @@ import splice.share.RefusalVoice
 /** Authenticated read routes; dispatch before the consuming key gate. The feed never promises historical replay. */
 internal class KeyLifecycleRoute(
     private val keys: ServerKeys,
+    private val credentials: KeyAdmission,
     private val access: AdminAccess,
     private val voice: RefusalVoice,
     private val drain: DrainGate,
 ) {
-    private val stream = KeyRevocationStream(keys, access)
+    private val stream = KeyRevocationStream(credentials, access)
 
     suspend fun answered(call: ApplicationCall, path: List<String>): Boolean {
         if (call.request.httpMethod != HttpMethod.Get || !matches(path)) return false
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         if (drain.refusesRetiringAuth(call, voice)) return true
-        val key = stream.keyOf(call)
+        val key = credentials.verified(call)
         when {
             key == null -> voice.refuse(call, HttpStatus.UNAUTHORIZED, "a live server key is required")
             !access.allowsOwner(call, key.person) ->
@@ -68,14 +67,7 @@ internal class KeyLifecycleRoute(
     }
 }
 
-private class KeyRevocationStream(private val keys: ServerKeys, private val access: AdminAccess) {
-    fun keyOf(call: ApplicationCall): ServerKey? {
-        val headers = call.request.headers
-        val key = headers["x-api-key"]?.trim()?.takeIf(String::isNotEmpty)
-            ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
-        return (keys.verify(key) as? KeyVerdict.Admitted)?.key
-    }
-
+private class KeyRevocationStream(private val credentials: KeyAdmission, private val access: AdminAccess) {
     suspend fun send(call: ApplicationCall, opened: KeyRevocations.Subscription, out: ByteWriteChannel) {
         if (!allowed(call)) return
         write(out, "event: resync\ndata: {}\n\n")
@@ -93,7 +85,7 @@ private class KeyRevocationStream(private val keys: ServerKeys, private val acce
     }
 
     private fun allowed(call: ApplicationCall): Boolean =
-        keyOf(call)?.let { access.allowsOwner(call, it.person) } == true
+        credentials.verified(call)?.let { access.allowsOwner(call, it.person) } == true
 
     private suspend fun write(out: ByteWriteChannel, frame: String) {
         withTimeout(WRITE_MS) {

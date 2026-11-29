@@ -10,6 +10,7 @@ import io.ktor.server.plugins.origin
 import splice.core.auth.BearerScheme
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
+import splice.server.DelegationVerdict
 import splice.server.KeyVerdict
 import splice.server.ServerKey
 import splice.server.ServerKeys
@@ -43,6 +44,9 @@ internal class KeyAdmission(
 
     /** The live key for a read-only check, with no admission, use timestamp, or rotation. */
     fun verified(call: ApplicationCall): ServerKey? = (keys.verify(presented(call)) as? KeyVerdict.Admitted)?.key
+
+    fun delegation(call: ApplicationCall, targets: List<String>): DelegationVerdict =
+        keys.delegation(presented(call), targets)
 
     private fun presented(call: ApplicationCall): String? {
         val headers = call.request.headers

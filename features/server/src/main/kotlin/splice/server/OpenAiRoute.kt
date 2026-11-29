@@ -70,7 +70,7 @@ internal class OpenAiRoute(
 
     suspend fun answer(call: ApplicationCall, asked: Asked, api: Api) {
         if (api.completion) {
-            val told = minimum.told(call, asked.key.person)
+            val told = minimum.told(call, TurnIdentity.of(call, asked.key).person)
             if (told != null) return outdated(call, asked, told)
             admission.served(call, asked.key, asked.command, ROUTE_CHAT, ChatRelay(call, asked, api))
         } else {
@@ -108,7 +108,7 @@ internal class OpenAiRoute(
         val every = keepalive?.takeIf { chat.stream != null }
         val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, whole, every, streamIdleMs)
         val path = api.path + bound.query(paths.query(call))
-        val preferred = parts.people.of(asked.key.person).preferred
+        val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
         val way = ProviderWay(
             asked.command,
             path,
@@ -164,7 +164,7 @@ internal class OpenAiRoute(
                 poolModels.missing(call, observed)
                 return null
             }
-            val preferred = parts.people.of(asked.key.person).preferred
+            val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
             placement = PoolModelTurn(pool, id, preferred) { parts.upstreams.observation(pool) }
             return TurnPreparation(placement)
         }
@@ -175,14 +175,13 @@ internal class OpenAiRoute(
 
     private suspend fun headers(call: ApplicationCall, asked: Asked): OutwardHeaders {
         val own = withContext(io) { asked.endpoint.server.headers() }
-        // The native provider relay authenticates only the key holder; neither side supplies a delegated actor.
+        // This header is the listener's authority, not a provider header, even if configured to ride.
         val forwarded = asked.endpoint.forwarded.filterNot(::reservedActor)
         return bound.headers(call, forwarded, own.filterKeys { !reservedActor(it) })
     }
 
-    private fun reservedActor(name: String): Boolean = name.equals(ON_BEHALF_OF, ignoreCase = true)
+    private fun reservedActor(name: String): Boolean = name.equals(ON_BEHALF_OF_HEADER, ignoreCase = true)
 }
 
 private const val CHAT_API = "/chat/completions"
 private const val MODELS_API = "/models"
-private const val ON_BEHALF_OF = "X-Splice-On-Behalf-Of"

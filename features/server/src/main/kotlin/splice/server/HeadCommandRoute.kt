@@ -43,9 +43,6 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
     private val paths = RequestPaths()
     private val bound = ProviderBound(parts.keys, log)
 
-    /** The path, after the command, of the one request that runs a turn on the Messages route. */
-    private val turnPath = listOf(HEAD_API_ROOT, "messages")
-
     /** [rest] for the resolved [head], asked by [key]'s person: its turns or its launch. */
     suspend fun answer(call: ApplicationCall, key: ServerKey, head: SharedHead, rest: List<String>) {
         when {
@@ -59,14 +56,10 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
     /** Relays [path] to [head] for [key]'s person: a turn through admission, an older laptop's turn and every other
      *  request with no slot. */
     private suspend fun relayed(call: ApplicationCall, key: ServerKey, head: SharedHead, path: List<String>) {
-        val isTurn = call.request.httpMethod == HttpMethod.Post && path == turnPath
+        val isTurn = ServerTurnPaths.messages(call, path)
         val minimum = routing.minimum
-        val told = if (isTurn) minimum.told(call, key.person) else null
-        if (told != null) {
-            val refused = routing.admission.refusesNotice(call, key, HeadCommand(head)) ||
-                minimum.refused(call, routing.voice, told)
-            if (refused) return
-        }
+        val told = if (isTurn) minimum.told(call, TurnIdentity.of(call, key).person) else null
+        if (told != null && refusesUpgrade(call, key, HeadCommand(head), told)) return
         if (!isTurn || told != null) {
             if (!head.running()) return routing.catalog.notRunning(call, head)
             val asked = headTurn(call, key, head, path, told?.let(minimum::notice).orEmpty())
@@ -79,7 +72,19 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
         }
     }
 
-    /** [path] as [head] is handed it for [key]'s person, with [named] beside the upstream they prefer. */
+    private suspend fun refusesUpgrade(
+        call: ApplicationCall,
+        key: ServerKey,
+        command: ServedCommand,
+        told: String,
+    ): Boolean {
+        val admission = routing.admission
+        val denied = if (key.service == null) false else admission.refusesAccess(call, key, command)
+        return denied || admission.refusesNotice(call, key, command) ||
+            routing.minimum.refused(call, routing.voice, told)
+    }
+
+    /** [path] as [head] is handed it for the effective person, with [named] beside the upstream they prefer. */
     private fun headTurn(
         call: ApplicationCall,
         key: ServerKey,
@@ -87,11 +92,22 @@ internal class HeadCommandRoute(private val parts: ServerParts, private val rout
         path: List<String>,
         named: Map<String, String>,
     ): HeadTurn {
-        val preferred = parts.people.of(key.person).preferred
+        val preferred = parts.people.of(TurnIdentity.of(call, key).person).preferred
         val chosen = listOfNotNull(preferred?.let { PREFERRED_UPSTREAM_HEADER to it }).toMap()
         // The head sends its provider the headers `forward_headers` names, and knows none of this server's keys.
-        val held = bound.keyed(call, parts.upstreams.forwarded(head.key))
+        val held = if (key.service == null) {
+            bound.keyed(call, parts.upstreams.forwarded(head.key))
+        } else {
+            bound.withheld(call)
+        }
         val spelled = paths.spell(path) + bound.query(paths.query(call))
-        return HeadTurn(head, spelled, chosen + named, routing.keepalive, held, routing.streamIdleMs)
+        return HeadTurn(
+            head,
+            spelled,
+            chosen + named,
+            routing.keepalive,
+            held + ON_BEHALF_OF_HEADER,
+            routing.streamIdleMs,
+        )
     }
 }

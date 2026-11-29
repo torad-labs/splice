@@ -26,8 +26,7 @@ internal class TeamDoorRoute(
     private val voice: RefusalVoice,
     private val bound: ProviderBound,
 ) {
-    private val turnPath = listOf(HEAD_API_ROOT, "messages")
-    private val countPath = turnPath + "count_tokens"
+    private val countPath = ServerTurnPaths.messages + "count_tokens"
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
 
     /** `[server] keepalive_seconds` as the cadence a streamed turn's client is pinged at; none when it is 0. */
@@ -44,7 +43,7 @@ internal class TeamDoorRoute(
         val gateway = parts.carriers.gateway ?: return voice.refuse(call, HttpStatus.NOT_FOUND, TEAM_DOOR_SHUT)
         val method = call.request.httpMethod
         when {
-            method == HttpMethod.Post && rest == turnPath -> turn(call, key, gateway)
+            ServerTurnPaths.messages(call, rest) -> turn(call, key, gateway)
             method == HttpMethod.Post && rest == countPath -> counted(call, key, gateway)
             method == HttpMethod.Get && rest == modelsPath -> listed(call, key, gateway)
             else -> voice.refuse(call, HttpStatus.NOT_FOUND, "no such path on this server's door")
@@ -56,26 +55,39 @@ internal class TeamDoorRoute(
     private suspend fun turn(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
         val routed = gateway.routed(call, voice, counting = false, served()) ?: return
         val provider = ProviderCommand(routed.provider, routed.names)
-        val notice = minimum.told(call, key.person)
-        val withheld = bound.withheld(call)
+        val person = TurnIdentity.of(call, key).person
+        val notice = minimum.told(call, person)
+        val withheld = withheld(call)
         if (notice != null) {
-            if (admission.refusesNotice(call, key, provider) || minimum.refused(call, voice, notice)) return
+            if (refusesUpgrade(call, key, provider, notice)) return
             return routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld))
         }
         admission.served(call, key, provider, ROUTE_MESSAGES) { turn ->
-            val preferred = parts.people.of(key.person).preferred
+            val preferred = parts.people.of(person).preferred
             val named = parts.books.turns.named(turn).second
             val said = TeamTurnMeta(preferred, named, keepaliveMs = keepaliveMs, withheldHeaders = withheld)
             routed.serve(said.copy(streamIdleMs = streamIdleMs))
         }
     }
 
+    private suspend fun refusesUpgrade(
+        call: ApplicationCall,
+        key: ServerKey,
+        command: ServedCommand,
+        notice: String,
+    ): Boolean {
+        val denied = if (key.service == null) false else admission.refusesAccess(call, key, command)
+        return denied || admission.refusesNotice(call, key, command) || minimum.refused(call, voice, notice)
+    }
+
+    private fun withheld(call: ApplicationCall): Set<String> = bound.withheld(call) + ON_BEHALF_OF_HEADER
+
     /** A token count: no slot, but the person's allowlist holds as it does for a turn. */
     private suspend fun counted(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
         val routed = gateway.routed(call, voice, counting = true, served()) ?: return
         val refusal = parts.limits.access.refusal(key.person, ProviderCommand(routed.provider, routed.names))
         if (refusal != null) return voice.refuse(call, HttpStatus.FORBIDDEN, refusal)
-        routed.serve(TeamTurnMeta(withheldHeaders = bound.withheld(call)))
+        routed.serve(TeamTurnMeta(withheldHeaders = withheld(call)))
     }
 
     /** The models the person may pick: those of the providers this server serves and their allowlist lets them use. */

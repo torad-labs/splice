@@ -63,4 +63,4 @@ internal enum class DelegationDenial(val status: Int, val why: String) {
     UnavailableTarget(HttpStatus.FORBIDDEN, "the service cannot act for this owner"),
 }
 
-internal const val ON_BEHALF_OF_HEADER: String = "X-Splice-On-Behalf-Of"
+internal const val ON_BEHALF_OF_HEADER: String = "x-splice-on-behalf-of"

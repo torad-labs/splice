@@ -96,6 +96,7 @@ import splice.server.telemetry.OTLP_ROUTE
 import splice.server.telemetry.TelemetryRelay
 import splice.server.web.BrowserForwardAuth
 import splice.server.web.ForwardAuthRoute
+import splice.server.web.KeyLifecycleRoute
 import splice.server.web.ServerPublicRoutes
 import splice.server.web.ServerReadinessRoute
 import splice.share.RefusalVoice
@@ -138,6 +139,7 @@ internal class ServerRequests(
     private val forwardAuth = ForwardAuthRoute(server, parts.keys, parts.people, adminAccess, browser, voice, drain)
     private val publicRoutes = ServerPublicRoutes(server, addresses, secure, voice, forwardAuth)
     private val keyAdmission = KeyAdmission(parts.keys, addresses, log)
+    private val lifecycle = KeyLifecycleRoute(parts.keys, keyAdmission, adminAccess, voice, drain)
     private val readiness = ServerReadinessRoute(
         keyAdmission,
         adminAccess,
@@ -162,6 +164,7 @@ internal class ServerRequests(
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
     private val targets = ServerTargets(server, parts, io)
+    private val delegated = DelegatedTurnRoute(parts, targets, keyAdmission, drain, openAi, heads, teamDoor)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
     private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
     private val mods =
@@ -173,10 +176,10 @@ internal class ServerRequests(
     suspend fun answer(call: ApplicationCall) {
         // An alias (#791) is read as the path it stands for once, here, so every route after judges that path.
         val path = paths.read(call)?.let(aliases::rewrite)
-        if (answeredOpen(call, path)) return
         // A request refused before its route is known is still refused in the shape its client reads.
         val chat = path?.let { openAi.api(call, it) }
         val voiced = if (chat == null) voice else openAi.voice
+        if (delegated.answered(call, path, chat, voiced) || answeredOpen(call, path)) return
         val key = keyAdmission.admitted(call, voiced) ?: return
         when {
             drain.refused(call, voiced) -> Unit
@@ -201,7 +204,7 @@ internal class ServerRequests(
             signins.answer(call, path)
             true
         }
-        else -> readiness.answered(call, path) || publicRoutes.answered(call, path)
+        else -> readiness.answered(call, path) || lifecycle.answered(call, path) || publicRoutes.answered(call, path)
     }
 
     /** [path] asked with a live [key]: what the server offers, its own API, or one of its commands. */

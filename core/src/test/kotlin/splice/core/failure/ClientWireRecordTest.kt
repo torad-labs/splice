@@ -39,6 +39,7 @@ private val DECLINES: List<Decline> = listOf(
     Decline.BadBody(readBytes = 12L, declaredBytes = 40L),
     Decline.ReadTimeout,
     Decline.UnknownModel("not-served"),
+    Decline.ModelUnavailable("team-model"),
     Decline.ForeignHost,
     Decline.BadLocalKey,
     Decline.LivenessProbe,
@@ -145,7 +146,7 @@ private object Section11 {
     }
 
     private fun declined(why: Decline): Fam? = when (why) {
-        Decline.HeapBusy, is Decline.UpstreamsFull -> Fam.R
+        Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.ModelUnavailable -> Fam.R
         Decline.ReadTimeout -> null
         is Decline.Preflight -> Fam.T
         // The credential the session sent splice itself: a login cause, answered 401 so the client reads its key

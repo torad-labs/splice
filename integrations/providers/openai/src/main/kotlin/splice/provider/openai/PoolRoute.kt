@@ -107,14 +107,9 @@ private class ModelLeaseSource(
         return (offered as? UpstreamOffer.Held)?.lease
     }
 
-    fun refusal(lease: UpstreamLease?): UpstreamEnding? = when {
-        lease == null -> decline?.let { TurnDeclined(FailureCause.Splice.Declined(it)) } ?: unavailable()
-        model.observation.candidates(model.id)?.stillAllows(lease) == true -> null
-        // A held place lost its eligibility, not the client's model selector.
-        else -> unavailable()
+    fun refusal(lease: UpstreamLease?): UpstreamEnding? {
+        if (lease != null && model.observation.candidates(model.id)?.stillAllows(lease) == true) return null
+        val why = decline.takeIf { lease == null } ?: Decline.ModelUnavailable(model.id)
+        return TurnDeclined(FailureCause.Splice.Declined(why))
     }
-
-    // Other members can still be up for other models; do not name them all as down.
-    private fun unavailable(): NoPlaceLeft =
-        NoPlaceLeft(ConnectException("no eligible upstream of ${pool.provider} is available"), emptyList())
 }

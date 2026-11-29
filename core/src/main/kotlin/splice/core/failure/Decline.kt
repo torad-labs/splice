@@ -43,6 +43,9 @@ public sealed class Decline {
     /** A model this head does not serve. */
     public data class UnknownModel(val model: String) : Decline()
 
+    /** No verified place for this model right now; this attempt is not sent upstream. */
+    public data class ModelUnavailable(val model: String) : Decline()
+
     /** A request whose Host header is not this machine (the DNS-rebinding refusal). */
     public data object ForeignHost : Decline()
 

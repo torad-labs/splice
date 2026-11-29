@@ -3,6 +3,7 @@
 package splice.head.turn
 
 import splice.core.failure.ClientWire
+import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
@@ -38,10 +39,15 @@ internal class TurnKnownEnd(
     /** splice refused the turn on its own word once the response was open (a capability's refusal, or one that failed
      *  closed): nothing went upstream, and the refusal is the stream's error. */
     suspend fun emitDeclined(drive: TurnDrive, e: TurnDeclined) {
-        log(telemetry.errTurn("refused", drive, ": refused before it went upstream"))
+        val unavailable = e.cause.why is Decline.ModelUnavailable
+        val detail = if (unavailable) ": no eligible upstream for this attempt" else ": refused before it went upstream"
+        log(telemetry.errTurn("refused", drive, detail))
         telemetry.recordPerf(drive, OutcomeTag.REFUSED.wire, ending = e.cause)
-        health.local() // no upstream call ever happened: splice refused the turn itself
-        drive.emitter.noticeRefusal(e.cause)
+        // Missing placement is neither a health fault nor a reason to open an otherwise uncommitted stream.
+        if (!unavailable) {
+            health.local()
+            drive.emitter.noticeRefusal(e.cause)
+        }
         drive.emitter.emitError(e.cause)
     }
 

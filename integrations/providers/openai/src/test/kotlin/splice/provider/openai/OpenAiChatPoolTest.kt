@@ -29,6 +29,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
 import splice.core.pool.UpstreamCandidates
+import splice.core.pool.UpstreamOffer
 import splice.core.pool.UpstreamPool
 import splice.core.testing.TestPorts
 import splice.core.topology.UpstreamConfig
@@ -47,6 +48,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** A chat server that answers every turn with its own name. While [hold] is closed it keeps each turn open, so a
@@ -56,6 +58,7 @@ private class NamedServer(val name: String) {
     private val workers = Executors.newCachedThreadPool()
     val url: String get() = "http://127.0.0.1:${server.address.port}/v1"
     val holding = Semaphore(0)
+    val requests = AtomicInteger()
 
     @Volatile
     var hold: CountDownLatch? = null
@@ -63,6 +66,7 @@ private class NamedServer(val name: String) {
     init {
         server.executor = workers
         server.createContext("/v1/chat/completions") { exchange ->
+            requests.incrementAndGet()
             exchange.requestBody.use { it.readBytes() }
             hold?.let {
                 holding.release()
@@ -145,13 +149,15 @@ class OpenAiChatPoolTest {
     private suspend fun modelTurn(port: Int): HttpResponse =
         asked(port, TURN.replace("\"stream\":true", "\"stream\":false"))
 
-    private suspend fun expectUnavailable(port: Int) {
-        val reply = modelTurn(port)
+    private suspend fun expectUnavailable(port: Int, streaming: Boolean = false) {
+        val reply = if (streaming) asked(port, TURN) else modelTurn(port)
         val body = reply.bodyAsText()
         assertEquals(OVERLOADED_STATUS, reply.status.value, body)
         assertTrue("\"overloaded_error\"" in body, body)
-        assertFalse("does not serve" in body || "from-" in body, body)
+        assertTrue("No eligible upstream is available for team-model" in body, body)
+        assertFalse("closed the connection" in body || "already holds" in body, body)
         assertFalse(reply.headers["x-should-retry"] == "false")
+        assertEquals(0, a.requests.get() + b.requests.get(), "no completion reached any member")
     }
 
     private fun checkedFirst(pool: UpstreamPool): UpstreamCandidates {
@@ -254,9 +260,26 @@ class OpenAiChatPoolTest {
     }
 
     @Test
-    fun `incomplete model evidence is retryable even when another member is healthy`() = runBlocking {
+    fun `incomplete model evidence sends a retryable status before opening the stream`() = runBlocking {
         val port = serving(pool("a" to a.url, "b" to b.url)) { null }
-        expectUnavailable(port)
+        expectUnavailable(port, streaming = true)
+    }
+
+    @Test
+    fun `an eligible member at its real cap is still reported full`() = runBlocking {
+        val pool = pool("a" to a.url)
+        val published = checkedFirst(pool)
+        val held = (pool.offer(published, preferred = null, cap = 1) as UpstreamOffer.Held).lease
+        try {
+            val port = serving(pool) { published }
+            val reply = modelTurn(port)
+            val body = reply.bodyAsText()
+            assertEquals(OVERLOADED_STATUS, reply.status.value, body)
+            assertTrue("already holds" in body && "inflight_per_upstream = 1" in body, body)
+            assertEquals(0, a.requests.get() + b.requests.get())
+        } finally {
+            held.release()
+        }
     }
 
     @Test
@@ -267,6 +290,7 @@ class OpenAiChatPoolTest {
         assertEquals(400, reply.status.value, body)
         assertTrue("does not serve" in body, body)
         assertEquals("false", reply.headers["x-should-retry"])
+        assertEquals(0, a.requests.get() + b.requests.get())
     }
 
     @Test

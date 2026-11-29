@@ -98,8 +98,8 @@ internal class DeclineSentences(private val spoken: Spoken) {
             is Decline.Preflight -> preflight(why, head)
             is Decline.UnknownModel -> Said("$head does not serve ${spoken.model(why.model)}")
             is Decline.Untranslatable -> Said(untranslatable(why.what, head))
-            Decline.HeapBusy, Decline.ReadTimeout, is Decline.UpstreamsFull ->
-                Said(busy(why), next = Next.Resend(SEND_AGAIN))
+            Decline.HeapBusy, Decline.ReadTimeout, is Decline.UpstreamsFull, is Decline.ModelUnavailable ->
+                Said(temporary(why), next = Next.Resend(SEND_AGAIN))
             is Decline.BadBody, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin,
             Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
             -> local(why, facts)
@@ -107,15 +107,14 @@ internal class DeclineSentences(private val spoken: Spoken) {
         }
     }
 
-    /** The refusals splice makes when it cannot take the request right now; the client sends it again. A provider
-     *  whose servers each hold all server mode lets them (#791) names them and the cap. */
-    private fun busy(why: Decline): String = if (why is Decline.UpstreamsFull) {
-        "Every upstream of ${why.provider} already holds ${spoken.count(why.each.toLong(), "turn")}, the most " +
-            "each takes at once (inflight_per_upstream = ${why.each})"
-    } else if (why == Decline.HeapBusy) {
-        "splice is short of memory right now"
-    } else {
-        "This request took too long to reach splice"
+    /** Why splice cannot send this request now, before the client sends it again. */
+    private fun temporary(why: Decline): String = when (why) {
+        is Decline.UpstreamsFull ->
+            "Every upstream of ${why.provider} already holds ${spoken.count(why.each.toLong(), "turn")}, the most " +
+                "each takes at once (inflight_per_upstream = ${why.each})"
+        is Decline.ModelUnavailable -> "No eligible upstream is available for ${spoken.model(why.model)} right now"
+        Decline.HeapBusy -> "splice is short of memory right now"
+        else -> "This request took too long to reach splice"
     }
 
     /** A capability refused the turn or failed closed (docs/specs/harness.md, decision 6), or a mode's hook refused
@@ -129,6 +128,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
         is Decline.ModeRefused ->
             Said("mode ${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
+        is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout, is Decline.BadBody,
         is Decline.Unfit,
         Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
@@ -161,6 +161,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
                 "so the turn was not sent",
         )
         is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
+        is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout,
         is Decline.CapabilityRefused,
         is Decline.CapabilityFailed, is Decline.ModeRefused,

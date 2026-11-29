@@ -181,8 +181,8 @@ The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; se
 | `ca_file` | string | unset | Extra PEM trust bundle for this provider (turns and server-mode checks), beside Java's roots and the OS store. Relative to the config directory; `~/` expands. |
 | `error_messages` | string | `filtered` | `whole` shows the provider's own error text; `filtered` keeps splice's filter. |
 | `served_window` | table | unset | Where the provider reports the window it serves, read at daemon start: string `url` and dotted JSON field path `field`, both required when the table is present. |
-| `pinned_model` | string | first declared row, else first discovered | Starting model when the gateway serves the provider. |
-| `model_slots` | map of string | empty | Claude tier (`opus`, `sonnet`, `haiku`, `fable`) to model ID; several tiers may share one model. |
+| `pinned_model` | string | unset (first declared row, else first discovered row) | Starting row for the provider on the gateway; `"@first"` uses the first usable live row. |
+| `model_slots` | map of string | empty | Claude tier (`opus`, `sonnet`, `haiku`, `fable`) to model ID or `"@first"`; multiple tiers may use one model. |
 | `context_window` | integer, tokens | unset | Window the gateway serves this provider at, and the window its heads inherit. Restart. |
 | `system_prompt`, `system_prompt_file`, `system_prompt_mode` | string, string, string | unset | The provider's standing prompt; see [Standing system prompts](#standing-system-prompts). |
 | `overrides` | map of string | empty | The provider's serving knobs, read by the gateway and inherited by its heads; see the [knob table](#serving-knobs-in-defaults-and-override-tables). |
@@ -200,6 +200,10 @@ The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; se
 Default OAuth files: `~/.config/splice/auth/codex.json`, `grok.json`, `kimi.json` and `muse.json` for the four sign-in kinds respectively, under the resolved home, never the vendor CLIs' own files.
 
 `[providers.<id>.discovery]` (`ModelDiscoveryConfig.kt`): `include` (string array, empty for no allowlist) and `exclude` (string array, empty) are full-ID patterns with `*` wildcards; exclude wins, and `exclude = ["*"]` turns discovery off. They govern discovered rows, never authored ones. `family` (string, unset) overrides the provider family shown in the console, such as a remote runtime reached through a loopback tunnel; otherwise splice infers it from the auth kind, provider key and local-runtime settings.
+
+`discovery.local` is an optional boolean for local providers. When unset, they use the declared list unless the effective `picker` is explicitly true. Set `local = true` inside `discovery` to query the local model list, or `local = false` there to keep it off even with `picker = true`. This is separate from the provider-level `local` classification.
+
+`"@first"` is valid only in provider or head `pinned_model` and `model_slots`, and requires enabled discovery. It uses the first usable current published ID after discovery filters and any head allowlist. If there is no such ID, that default or tier is unavailable, not a literal model named `@first`; a declared row or stale publication cannot satisfy it. See [the provider example](providers-and-accounts.md#follow-a-providers-live-model).
 
 `[[providers.<id>.models]]` ([ModelCatalog.kt](../../core/src/main/kotlin/splice/core/model/ModelCatalog.kt)):
 
@@ -338,7 +342,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `discovery_prefix` | string | required | Prefix of this head's model selectors. |
 | `pinned_model` | string | `""` | Starting model. Required for a real head except on a provider using `client` auth, where it changes the starting model, not the roster. |
 | `models` | array of tables | unset | Ordered head-local allowlist. Each row: `id` (string, required; a declared or discovered model) and `slot` (string, unset; a legacy tier binding that cannot be combined with `model_slots`). |
-| `model_slots` | map of string | empty | Tier bindings, same four tier names as the provider, without changing the roster. Prefer the provider's for gateway service. |
+| `model_slots` | map of string | empty | Tier bindings without changing the roster; same four tiers as provider, using allowed rows. Both this map and `pinned_model` accept `"@first"` with discovery enabled. Prefer provider bindings for gateway service. |
 | `context_window` | integer, tokens | unset | The head's client window. Live. |
 | `overrides` | map of string | empty | The head's own knob values as strings. |
 | `claude` | table | member defaults | Wrapper settings, below. |
@@ -391,6 +395,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `reasoning_effort` | bool | Send reasoning fields on Chat Completions; generic default true. |
 | `chat_effort_vocabulary` | table | Explicit Chat effort mapping, below; unset keeps the existing policy. |
 | `stream_usage` | bool | Ask Chat Completions streams for usage. Unset, on for local, `command`-auth and Grok sign-in Chat profiles; off for generic hosted Chat. |
+| `replay_reasoning` | bool | Replay earlier assistant `reasoning_content` in translated Chat requests. Unset retains the local default (on) or the non-local dialect default. Set explicitly to opt in or out independently of discovery. |
 | `slot_affinity` | bool | Pin a llama-server conversation to a slot with `id_slot`; off when unset. |
 | `tool_surface` | table | Responses-lite deferred tool surface, below; unset keeps the provider's policy. |
 | `mfjs` | bool | Rewrite tool schemas to the Moonshot schema subset. |
@@ -558,7 +563,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `commands` | string array | empty | Commands served to key holders, by a head's command or key, or by a provider key (served at the team's door). At least one; none may be `server`, and none may sign in with a personal plan login. |
 | `tls_cert`, `tls_key` | string | unset | PEM certificate chain and unencrypted PKCS#8 private key, both or neither; relative to the config directory. |
 | `trusted_proxies` | string array | empty | Addresses or CIDR prefixes whose `X-Forwarded-For` names the client. |
-| `admins` | string array | empty | Admin emails. |
+| `admins` | string array | empty | Admin owner IDs (emails or explicitly named plain IDs). |
 | `admin_cidrs` | string array | empty (unrestricted) | Addresses or prefixes allowed to use admin privilege. |
 | `keepalive_seconds` | integer | 0 | SSE keepalive interval on a silent streamed turn; 0 sends none. |
 | `stream_idle_seconds` | integer | 0 | End a streamed answer that falls silent this long after its last word, with an error event; 0 never does. |
@@ -612,11 +617,14 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `[server.forward_auth]` | `allow` | string array / empty | Emails or `@domain` admitted besides admins. |
 | `[server.forward_auth]` | `browser_origin` | string / unset | `https` origin (no path, query or fragment) serving the app and browser sign-in; requires `[server.signin]`. Unset keeps key-only checks. |
 | `[server.forward_auth]` | `session_seconds` | integer / 3600 | Browser session lifetime, 1 to 86400. |
+| `[server.forward_auth]` | `record_key_use` | boolean / true | Set false to verify header or legacy-cookie keys without updating last use or rotating older keys. Does not affect signed browser sessions or turns. |
 | `[server.forward_auth]` | `email_header` | string / `X-Auth-Request-Email` | Identity response header; must start with `X-` or `Remote-` and not with `X-Splice-`, `X-Accel-` or `X-Forwarded-`. |
 | `[server.forward_auth]` | `role_header` | string / unset | Optional role response header, same rule, distinct from `email_header`. |
 | `[server.forward_auth]` | `client_id`, `client_secret_env` | strings / unset | A separate browser OAuth client at the same issuer; requires `browser_origin`. |
 | `[server.telemetry]` | `forward_to` | string / `""` | The operator's OTLP/HTTP collector base (an `http(s)` URL); signals are posted under `/v1/logs`, `/v1/metrics` and `/v1/traces`. |
 | `[server.telemetry.identity_attributes]` | `person`, `email`, `team` | strings / `splice.person`, `user.email`, `splice.team` | Resource attribute names stamped with the authenticated person, email and team; three different nonblank keys. |
+| `[server.telemetry]` | `lane_attributes` | map of tables / empty | Up to 8 opt-in `X-Splice-Lane-*` headers, for authenticated OTLP trace/log resource attributes only. |
+| `[server.telemetry.lane_attributes.<header>]` | `attribute`, `values` | string; string array / required when mapped | One non-reserved target key and 1–32 allowed labels. See [lane limits and example](team-server-mode.md#group-traces-and-logs-by-lane). |
 | `[server.cost_meters.<name>]` | `hourly_usd` | number / required | Finite nonnegative hourly cost. |
 | `[server.cost_meters.<name>]` | `poll_seconds` | integer / 60 | Positive check interval. |
 | `[server.cost_meters.<name>]` | `file`, `url`, `argv` | string, string, string array / unset each | Exactly one source: a file, an `http(s)` URL without credentials or fragment, or an argv starting with an absolute executable. |

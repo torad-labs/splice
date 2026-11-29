@@ -442,7 +442,7 @@ ANTHROPIC_BASE_URL=https://gateway.team.example:3443/claude-team ANTHROPIC_API_K
 | A command the person may not use | 403 naming it. Someone neither a team nor their own setting names may use every command |
 | A splice older than `[server.client] minimum` | Answered in the conversation with the version it runs, the minimum and `splice upgrade`; reaches no model. A chat completion and a turn at the door meet the same minimum |
 
-The server keeps each key only as its SHA-256, bound to the person's email (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. They hold from the person's next turn.
+The server keeps each key only as its SHA-256, bound to the owner ID (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. They hold from the person's next turn. An admin's key also manages keys over the listener at `/server/api/keys`.
 
 A team whose own launcher wraps Claude Code can point the minimum at that launcher instead:
 
@@ -473,7 +473,21 @@ The path is read as the one it stands for before anything judges it, so the key,
 
 The door serves Messages, token counts and model discovery, not OpenAI `/v1/chat/completions`.
 
-A person is a lowercased email. Their team comes from `[server.teams] by_domain` unless `splice server person set <email> --team <team>` sets one (`--team ""` puts them back on their domain's team). `person set` with an empty `--upstream ""` takes the upstream preference back.
+### Owners without an email
+
+Use the same owner ID for keys, limits, budgets, and usage. Email owners keep their existing normalization. Plain IDs such as `docs-bot` are 1–64 ASCII characters, start and end with a letter or digit, may contain `-` and `_` in between, and are stored lowercase. Whitespace is not allowed.
+
+```bash
+splice server person set docs-bot --team docs
+splice server key create --person docs-bot --name runner
+splice server key list --person docs-bot
+splice server usage rows --person docs-bot --since 1h
+splice server budget set --person docs-bot --daily-usd 5
+# To retire all of this owner's keys:
+# splice server key revoke-person docs-bot
+```
+
+Set a plain owner's team explicitly; `[server.teams] by_domain` only applies to email owners without an explicit team. `person set <owner-id> --upstream ""` clears their preferred upstream. A plain ID does not replace an email for OpenID Connect sign-in or the dashboard email/domain allowlist. A plain owner still qualifies as a dashboard admin if explicitly configured as one and allowed from that address. The auth response's `email_header` carries the admitted owner ID, so dashboard code that needs a real email should not assume the header contains one.
 
 ```toml
 [server.teams]
@@ -486,7 +500,7 @@ There is no rotate verb: a key is replaced by minting its successor and revoking
 
 1. `splice server key create --person ann@team.example --name laptop-2026-12 --expires 90d` prints the new key once. Hand it over by a channel you trust, or let the person run `splice login <server> --key-stdin` with it.
 2. `splice server key revoke <prefix>` retires the old one. The prefix is the first column of `splice server key list`; it names a key and is not a secret.
-3. When someone leaves, `splice server key revoke-person <email>` revokes every live key they hold, sign-in keys and browser sessions included, and answers how many (`revoked 3 keys of ann@team.example`, or `ann@team.example holds no live key, so none was revoked`). It does not stop their identity provider account from signing in again, so remove them there too.
+3. When someone leaves, `splice server key revoke-person <owner-id>` revokes every live key they hold, sign-in keys and browser sessions included, and answers how many (`revoked 3 keys of ann@team.example`, or `ann@team.example holds no live key, so none was revoked`). It does not stop their identity provider account from signing in again, so remove them there too.
 
 A revoke replaces the set the listener reads before it returns, so the key is refused on its next request. A revoked key keeps the moment it was first revoked, and a key that is revoked or expired is refused with its own sentence, never the key. A key that signs a laptop in is replaced by signing in again from the same device ([The laptop side](#the-laptop-side)); sign-in keys also expire after `key_days`.
 
@@ -509,15 +523,13 @@ printf %s "$THE_KEY" | sha256sum | cut -d' ' -f1
 ```
 
 ```json
-{"person": "ann@team.example", "prefix": "ri_Ab12Cd", "hash": "<64 hex: SHA-256 of the complete key>",
- "expires_at": "2027-03-01T00:00:00Z", "team": "platform", "device": "work-laptop"}
+{"person": "docs-bot", "prefix": "ri_Ab12Cd", "hash": "<64 hex: SHA-256 of the complete key>",
+ "expires_at": "2027-03-01T00:00:00Z", "team": "docs", "device": "runner"}
 ```
 
 `expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `expires_at` and `revoked_at` are UTC times (`2027-03-01T00:00:00Z`); a row imported with a `revoked_at` is stored revoked, so a repeat import cannot revive it. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. A success is a 201 whose body is the key's row (never the hash or the key), with `team` when one was given. A bad body is a 400 that says what to send. A duplicate hash or prefix, revoked rows included, is a 409. There is no `splice server` verb for import. The same import is on the loopback control plane as `POST /api/server/keys/import` ([Lifecycle routes](#lifecycle-routes-on-the-control-plane)), and the console's Server page has a form for it ([Importing a key from the page](#importing-a-key-from-the-page)). Each import is recorded in the audit log as `key.import`, with the admin's email as the actor over the listener and `control` over the control plane.
 
-Use a plain owner ID such as `docs-bot` when the owner has no email. Plain IDs are 1–64 ASCII characters, start and end with a letter or digit, may contain `-` and `_` in between, and are matched in lowercase. Whitespace is not allowed. Email owners still work as before. Use the same ID to filter usage, set a budget, list keys, or revoke the owner's keys. A plain ID is not an email for sign-in, domain-based teams, or dashboard authentication.
-
-To attribute an imported key to someone you've already configured with `splice server person set`, keep `person` as the imported owner and add `"map_to_person": "alice"`. The key then authenticates and is metered as `alice`. A mapping cannot target an admin or supply a `team` override; it uses the target's existing person settings.
+Without a mapping, `person` is the owner the key authenticates and is metered as. To map an external owner to an existing record instead, send `"person": "build-runner", "map_to_person": "docs-bot"` with the same required prefix and hash. Create the target first with `splice server person set docs-bot --team docs`. Omit `team` from a mapped import: the key uses the target's existing settings and cannot map to an admin. The mapping is an explicit admin import operation, not a claim the key holder can make on a request.
 
 ### Keys never leave the server
 
@@ -622,6 +634,7 @@ browser_origin = "https://dash.team.example"   # turns on browser sign-in; needs
 session_seconds = 3600
 email_header = "X-Auth-Request-Email"
 role_header = "X-Auth-Request-Role"            # optional; values are admin or user
+record_key_use = false                         # optional; default true
 # A distinct web OAuth registration is optional and uses the same issuer and sign-in policy:
 # client_id = "dashboard-web-client"
 # client_secret_env = "SPLICE_DASHBOARD_OIDC_SECRET"
@@ -634,6 +647,7 @@ role_header = "X-Auth-Request-Role"            # optional; values are admin or u
 | `session_seconds` | 3600 | 1 to 86400 |
 | `email_header` | `X-Auth-Request-Email` | Must start `X-` or `Remote-`, and not `X-Splice-`, `X-Accel-`, `X-Forwarded-` or `X-Sendfile` |
 | `role_header` | none | Same rules, distinct from `email_header` |
+| `record_key_use` | `true` | Whether header keys and legacy cookie keys checked here count as used |
 | `client_id`, `client_secret_env` | none | A separate web client at the same issuer; if the named variable is unset or empty, the listener refuses to start |
 
 Without the table, the endpoint is a 404.
@@ -662,7 +676,8 @@ sequenceDiagram
 ```
 
 - **Check route:** `GET` or `HEAD /server/forward-auth`. It accepts a key as `x-api-key` or `Authorization: Bearer`; otherwise, without `browser_origin`, the `splice_forward_auth` cookie holding a splice key; with `browser_origin`, the signed session cookie instead. It answers 200 with `X-Splice-Person`, `X-Splice-Team` (when the person has one), `X-Splice-Admin` (`true`/`false`), the `email_header` and, if set, the `role_header`; 401 with no live key or session; 403 when not allowed; always `Cache-Control: no-store`.
-- **Non-consuming checks:** Set `record_key_use = false` in `[server.forward_auth]` to check header keys and legacy cookies without recording use or retiring a previous sign-in key. It defaults to `true` for compatibility. Signed dashboard cookies never record key use.
+- **Non-consuming checks:** Set `record_key_use = false` to verify header keys and legacy cookie keys without updating last use or triggering first-use rotation of older sign-in keys. Signed browser session checks never record a key use. Neither mode admits missing, expired, revoked or unauthorized callers; the setting does not change turn admission.
+- **Graceful drain:** While the draining listener still serves checks, `GET` and `HEAD /server/forward-auth` keep applying the usual key and dashboard policy. New turns and browser login/callback routes are still refused during drain; a retiring listener can also stop answering auth checks.
 - **Browser routes** (only with `browser_origin`): `GET /server/forward-auth/login?return_to=<same-origin path>` and `GET /server/forward-auth/callback`. Register `<browser_origin>/server/forward-auth/callback` with the identity provider. `return_to` must be a local path of at most 1024 characters.
 - **Cookies:** a flow cookie `__Host-splice-forward-flow` (300 s) and a session cookie `__Host-splice-forward` (`Max-Age` = `session_seconds`), both `Path=/; Secure; HttpOnly; SameSite=Lax`, signed with a key held only in memory, so **restarting the server signs every browser out**.
 - **Revoking:** browser sessions are in the key list with source `browser`; revoke one by prefix, or all of a person's with `key revoke-person`. Expired unrevoked browser rows are dropped the next time any key is minted.
@@ -670,6 +685,8 @@ sequenceDiagram
 Proxy setup: expose `/server/forward-auth/login` and `/server/forward-auth/callback` on the dashboard origin **without** the auth check, strip incoming identity and role headers and copy them only from a successful auth response, don't cache auth responses, and don't pass the splice cookie to the protected app. Keep your identity provider's account policy current so a revoked person cannot sign in again.
 
 ## Several model servers behind one provider
+
+For a local provider that publishes a model list, see [Follow a provider's live model](providers-and-accounts.md#follow-a-providers-live-model) for opt-in discovery, `@first` defaults and Chat reasoning replay. These settings are independent of configuring a pool.
 
 A team's model often runs on more than one machine. A provider that speaks `openai-chat` can list its servers in place of its one `base_url`:
 
@@ -1096,11 +1113,11 @@ For the general picture of splice's own metrics, traces and exporters, see [Inte
 
 ### Telemetry relay with identity attributes
 
-The relay is new in 0.7.0: a 0.6.4 server had no `[server.telemetry]` table. On a server with `[server.telemetry]`, the profile names its relay, `<server>/server/otlp`, and a linked command launches Claude Code with its own telemetry on and its metrics and logs exported there over OTLP/HTTP.
+On a server with `[server.telemetry]`, the profile names its relay, `<server>/server/otlp`, and a linked command launches Claude Code with its own telemetry on and its metrics and logs exported there over OTLP/HTTP.
 
 - The person's key goes in an `otelHeadersHelper` that prints it from the owner-only key file, never in the session's environment.
 - Prompts are never logged: splice sets no `OTEL_LOG_USER_PROMPTS` and clears one the shell sets, along with `OTEL_EXPORTER_OTLP_HEADERS` and any per-signal OTLP endpoint, protocol or headers, which would send the key elsewhere.
-- The server takes JSON or protobuf, gzipped or not, on `POST /server/otlp/v1/{logs,metrics,traces}` (a body of 8 MiB at most, inflated; a content type that is neither is a 400); stamps the person, email and team on every resource over whatever the client claimed (a person on no team gets no team attribute); keeps everything else; and posts it to `forward_to` under the same signal's path in the same encoding, without the person's key.
+- The server takes JSON or protobuf, gzipped or not, on `POST /server/otlp/v1/{logs,metrics,traces}` (a body of 8 MiB at most, inflated; a content type that is neither is a 400); stamps the authenticated owner ID, email for email owners, and resolved team on every resource over whatever the client claimed; and posts it to `forward_to` under the same signal's path in the same encoding, without the person's key.
 - A collector that fails or can't be reached is a 502, 503 or 504, which Claude Code's exporter retries: its 429 or 503 is a 503, any other non-2xx is a 502, a connection that fails is a 502 and one that takes over 10 seconds a 504. The log says once when the collector starts failing and once when it answers again.
 - Where the organisation's managed settings set telemetry of their own, splice adds none. splice reads every place Claude Code takes managed settings from: the `remote-settings.json` in the command's config folder; a macOS configuration profile (the `com.anthropic.claudecode` managed preferences, the person's own or the device's); the Windows registry policy (the `Settings` value under `HKLM\SOFTWARE\Policies\ClaudeCode`, or under `HKCU` when nothing else is deployed); and the machine's `managed-settings.json` (`/etc/claude-code` on Linux, `/Library/Application Support/ClaudeCode` on macOS, `C:\Program Files\ClaudeCode` on Windows) with each `*.json` in the `managed-settings.d` folder beside it. A telemetry variable set in any of them counts, as Claude Code merges `env` across them. A document that is malformed or can't be read sets nothing, as Claude Code reads it.
 - The relay is followed at `splice remote add` and `refresh`, and each says in one line where the commands' telemetry goes when it starts or changes. A server that stops relaying stops getting telemetry from the next launch after a refresh.
@@ -1119,6 +1136,26 @@ team = "splice.team"
 ```
 
 The three must be different, nonblank names. Client-supplied values under both the configured and the default names are stripped. See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) for splice's own operator export.
+
+### Group traces and logs by lane
+
+For a collector that groups traces and logs by branch or worktree, opt in to specific request headers and values:
+
+```toml
+[server.telemetry]
+forward_to = "https://otel.team.example"
+
+[server.telemetry.lane_attributes]
+X-Splice-Lane-Branch = { attribute = "work.branch", values = ["main", "release/stable"] }
+```
+
+The mapping is empty by default. An authenticated OTLP trace or log export that sends one `X-Splice-Lane-Branch: release/stable` header gets the resource attribute `work.branch = "release/stable"` in either JSON or protobuf. The relay sends the attribute, not the HTTP header. It ignores unconfigured headers and drops repeated, malformed, oversized, unlisted or recognized credential-like values. On traces and logs, configured targets are relay-owned: matching body-supplied resource attributes are stripped even when the header is absent or rejected. Lane settings do not change OTLP metrics or Prometheus series.
+
+- Configure up to **8** headers. Names are case-insensitive and unique; each starts with `X-Splice-Lane-` followed by **1–48** ASCII letters, digits or hyphens, starting with a letter or digit.
+- Each target is **1–64** ASCII letters, digits, dots, underscores or hyphens, starting with a letter. Targets are unique ignoring case and cannot overlap the configured or default person, email or team attributes, or `actor`, `splice.actor` and their dotted subkeys.
+- Each target has **1–32** distinct values per configuration. Values match exactly, including case, and are **1–64** ASCII letters, digits, dots, underscores, slashes or hyphens, starting with a letter or digit.
+
+Choose short, nonsecret labels for a bounded set of lanes. These labels are client-supplied metadata: they do not authenticate a person, grant access, change teams or decide who is billed.
 
 ### Prometheus metrics
 

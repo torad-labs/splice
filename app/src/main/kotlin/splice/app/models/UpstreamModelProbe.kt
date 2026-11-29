@@ -13,6 +13,7 @@ import splice.models.list.ModelList
 import java.time.Duration
 import javax.net.ssl.X509TrustManager
 
+// why: use the health probe's short whole-answer budget so a stalled roster body cannot indefinitely hold a model lane.
 private const val MODEL_TIMEOUT_SECONDS = 5L
 
 /** One pool's model-list client uses the same trust as its health probe but never runs in its health loop. */
@@ -34,7 +35,7 @@ internal class UpstreamModelProbe(
     /** Failure or timeout means unknown, not empty. No credential or response diagnostics leave this probe. */
     suspend fun sample(url: String): List<ListedModel>? = withTimeoutOrNull(timeout.toMillis()) {
         Cancellables.runCatchingBestEffort {
-            val client = http.with(ModelList.headers(provider, readiness.headers()))
+            val client = http.with(ModelList.headers(provider.dialect, readiness.headers()))
             val reply = runInterruptible { client("GET", url, null) }
             if (reply?.status == HttpStatus.OK) ModelList.rows(reply.body) else null
         }.getOrNull()

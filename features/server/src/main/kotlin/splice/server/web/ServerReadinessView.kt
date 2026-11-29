@@ -71,4 +71,5 @@ private object ReadinessLabels {
     fun model(value: String): Boolean = value.length <= MODEL_ID_MAX && modelId.matches(value)
 }
 
+// why: bound the data in this status-only response while leaving room for provider-qualified model IDs.
 private const val MODEL_ID_MAX = 255

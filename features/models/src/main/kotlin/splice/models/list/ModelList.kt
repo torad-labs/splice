@@ -17,15 +17,23 @@ public data class ListedModel(val id: String, val fields: JsonObject)
 public object ModelList {
     private val parser = UpstreamRosterParser()
 
-    /** List defaults and the resolved credential yield to the operator's configured list headers. */
+    /** Standalone discovery lets the provider's configured list headers override resolved headers. */
     public fun headers(provider: ProviderConfig, carried: Map<String, String>): Map<String, String> =
-        TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER).apply {
-            put("Accept", "application/json")
-            if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) {
-                put(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION_DEFAULT)
-            }
+        defaults(provider.dialect).apply {
             putAll(carried)
             putAll(provider.staticHeaders)
+        }
+
+    /** The pool has already composed turn headers, including the credential; only fill in list defaults. */
+    public fun headers(dialect: Dialect, carried: Map<String, String>): Map<String, String> =
+        defaults(dialect).apply { putAll(carried) }
+
+    private fun defaults(dialect: Dialect): MutableMap<String, String> =
+        TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER).apply {
+            put("Accept", "application/json")
+            if (dialect == Dialect.ANTHROPIC_PASSTHROUGH) {
+                put(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION_DEFAULT)
+            }
         }
 
     /** Published rows that can serve a turn, with the same facts as direct endpoint discovery. */

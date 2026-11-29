@@ -16,7 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import splice.core.config.KnobWords
-import splice.core.topology.PersonEmails
+import splice.core.topology.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -57,7 +57,7 @@ public class BudgetApi internal constructor(
         val scope = SpendScope.entries.firstOrNull { it.wire == JsonScalars.str(body, "scope") }
             ?: return BudgetAsk.Unread("scope must be person or team")
         val name = nameOf(scope, JsonScalars.str(body, "name"))
-            ?: return BudgetAsk.Unread(if (scope == SpendScope.PERSON) NAME_NOT_AN_EMAIL else "name must be a team")
+            ?: return BudgetAsk.Unread(if (scope == SpendScope.PERSON) INVALID_OWNER_NAME else "name must be a team")
         return settingOf(scope, name, body)
     }
 
@@ -76,7 +76,7 @@ public class BudgetApi internal constructor(
     }
 
     private fun nameOf(scope: SpendScope, name: String?): String? = when (scope) {
-        SpendScope.PERSON -> name?.let(PersonEmails::read)
+        SpendScope.PERSON -> name?.let(ServerOwnerIds::read)
         SpendScope.TEAM -> name?.trim()?.takeIf(String::isNotEmpty)
     }
 
@@ -117,4 +117,4 @@ private const val DAILY = "daily_usd"
 private const val MONTHLY = "monthly_usd"
 private val ACTIONS = setOf(KnobWords.BUDGET_BLOCK, KnobWords.BUDGET_WARN)
 private const val NOT_A_LIMIT = "daily_usd and monthly_usd must each be a positive number"
-private const val NAME_NOT_AN_EMAIL = "name must be an email, as in ada@team.example"
+private const val INVALID_OWNER_NAME = "name must be an email or a plain owner ID such as docs-bot"

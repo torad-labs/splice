@@ -57,7 +57,7 @@ public data class ServerKey(
         source == BROWSER_SOURCE && revokedAt == null && refusalAt(nowMs) != null
 }
 
-/** What a mint asks for: the [person] (a lowercased email), a [name] for the key, how long it lives, and for a key a
+/** What a mint asks for: the [person] (a canonical owner ID), a [name] for the key, how long it lives, and for a key a
  *  sign-in mints, the [device] it is for. */
 public data class KeyRequest(
     val person: String,

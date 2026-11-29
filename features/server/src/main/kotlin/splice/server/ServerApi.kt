@@ -9,13 +9,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.topology.PersonEmails
 import splice.core.topology.ServerDurations
+import splice.core.topology.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.audit.CONTROL_ACTOR
 import splice.server.audit.ServerAudit
+import splice.server.keys.KeyImport
 import splice.server.keys.KeyImportReader
 import java.time.Duration
 import java.time.Instant
@@ -30,6 +31,10 @@ public sealed class ServerAnswer {
     public data class Text(val status: HttpStatusCode, val contentType: String, val text: String) : ServerAnswer()
 }
 
+internal fun interface ImportTargetPolicy {
+    operator fun invoke(person: String): Boolean
+}
+
 public class KeyApi(
     private val keys: ServerKeys,
     private val log: LogSink,
@@ -40,31 +45,52 @@ public class KeyApi(
 
     /** Every key, or only [person]'s when one is named: `{"keys": [...]}`, no secret in it. */
     public fun list(person: String?): ServerAnswer {
-        val who = person?.let { PersonEmails.read(it) ?: return notAnEmail() }
+        val who = person?.let { ServerOwnerIds.read(it) ?: return invalidOwner() }
         val rows = keys.list(who)
         return done(buildJsonObject { put("keys", buildJsonArray { rows.forEach { add(row(it)) } }) })
     }
 
-    /** Mints a key from `{"person": email, "name"?: text, "expires"?: "30d"}` and answers it with the key, once. */
+    /** Mints a key from `{"person": owner_id, "name"?: text, "expires"?: "30d"}` and answers it with the key, once. */
     public suspend fun create(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val person = JsonScalars.str(body, PERSON)?.let(PersonEmails::read)
+        val person = JsonScalars.str(body, PERSON)?.let(ServerOwnerIds::read)
         val name = JsonScalars.str(body, "name")?.trim()?.takeIf(String::isNotEmpty)
         val expires = JsonScalars.str(body, "expires")
         val lifetime = expires?.let(ServerDurations::read)
         return when {
-            person == null -> notAnEmail()
+            person == null -> invalidOwner()
             expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
             name != null && !nameShape.matches(name) -> refused("name must be one line of at most $NAME_MAX characters")
             else -> minted(KeyRequest(person, name, lifetime), HttpStatusCode.Created, actor)
         }
     }
 
-    /** Imports an existing key hash without ever receiving the key, optionally recording its team and device label. */
-    public suspend fun importKey(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
+    /** Imports a hash on the local control plane without allowing identity mapping. */
+    public suspend fun importKey(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer =
+        importKey(body, actor, ImportTargetPolicy { false })
+
+    /** Imports a hash; a mapping may only name an existing person the admin import route allows. */
+    internal suspend fun importKey(body: JsonObject?, actor: String, mayMapTo: ImportTargetPolicy): ServerAnswer {
         val asked = KeyImportReader.read(body) ?: return refused(
-            "send a person, a key prefix (4-64 ASCII letters, digits, _ or -) and its SHA-256 hex hash; " +
-                "expires_at and revoked_at may be UTC times, and team, device and name may be single-line labels",
+            "send a person (email or plain owner ID), a key prefix (4-64 ASCII letters, digits, _ or -) and its " +
+                "SHA-256 hex hash; expires_at and revoked_at may be UTC times, and team, device and name " +
+                "may be single-line labels; map_to_person is an optional owner ID",
         )
+        mappingRefusal(asked, mayMapTo)?.let { return it }
+        return keepImport(asked, actor)
+    }
+
+    private fun mappingRefusal(asked: KeyImport, mayMapTo: ImportTargetPolicy): ServerAnswer? = when {
+        asked.mappedFrom == null -> null
+        !mayMapTo(asked.person) -> ServerAnswer.Refused(
+            HttpStatusCode.Forbidden,
+            "map_to_person cannot name this owner",
+        )
+        people?.configured(asked.person) != true -> refused("map_to_person must name a configured person")
+        asked.team != null -> refused("map_to_person uses the target's team; omit team")
+        else -> null
+    }
+
+    private suspend fun keepImport(asked: KeyImport, actor: String): ServerAnswer {
         val row = keys.importKey(asked)
             ?: return ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
         asked.team?.let { team -> people?.set(row.person, PersonSettings(team = team)) }
@@ -74,6 +100,7 @@ public class KeyApi(
             row.person,
             buildJsonObject {
                 put(KEY_PREFIX_FIELD, row.prefix)
+                asked.mappedFrom?.let { put("mapped_from", it) }
                 row.device?.let { put("device", it) }
                 asked.team?.let { put("team", it) }
             },
@@ -125,7 +152,7 @@ public class KeyApi(
 
     /** Offboarding: revokes every live key of [person] and answers how many, `{"person", "revoked": N}`. */
     public suspend fun revokePerson(person: String, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val who = PersonEmails.read(person) ?: return notAnEmail()
+        val who = ServerOwnerIds.read(person) ?: return invalidOwner()
         val count = keys.revokePerson(who)
         log("[server] $count keys of ${LogSafe.str(who)} revoked\n")
         audit?.record(actor, "key.revoke_person", who, buildJsonObject { put("revoked", count) })
@@ -156,7 +183,7 @@ public class KeyApi(
 
     private fun refused(why: String): ServerAnswer = ServerAnswer.Refused(HttpStatusCode.BadRequest, why)
 
-    private fun notAnEmail(): ServerAnswer = refused("person must be an email, as in ada@team.example")
+    private fun invalidOwner(): ServerAnswer = refused("person must be an email or a plain owner ID such as docs-bot")
 }
 
 // why: a key's name is a label an operator reads in a list ("laptop", "ci"); 64 characters hold any such label.

@@ -67,8 +67,10 @@ public class ServerPeople(
     @Volatile
     private var settings: PeopleFile = store.read() ?: PeopleFile()
 
-    /** What the operator set for [person], a lowercased email; every setting null for someone never set. */
+    /** What the operator set for [person], or empty settings for an owner they have not configured. */
     public fun of(person: String): PersonSettings = settings.people[person] ?: PersonSettings()
+
+    internal fun configured(person: String): Boolean = person in settings.people
 
     /** What the operator set for [team]; every setting null for a team never set. */
     public fun ofTeam(team: String): TeamSettings = settings.teams[team] ?: TeamSettings()

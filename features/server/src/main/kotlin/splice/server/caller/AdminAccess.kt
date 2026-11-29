@@ -4,17 +4,25 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
 import splice.core.listen.IpLiterals
+import splice.core.topology.PersonEmails
 import splice.core.topology.ServerConfig
+import splice.core.topology.ServerOwnerIds
 
 internal class AdminAccess(
-    private val server: ServerConfig,
+    server: ServerConfig,
     private val addresses: ClientAddresses,
 ) {
     private val ranges = server.adminCidrs.map { requireNotNull(IpLiterals.prefix(it)) }
 
-    fun names(person: String): Boolean = server.admin(person)
+    private val admins = server.admins.mapNotNull(ServerOwnerIds::read).toSet()
 
-    fun allows(call: ApplicationCall, person: String): Boolean = names(person) && allowsAddress(call)
+    fun names(person: String): Boolean = person in admins
+
+    fun allowsOwner(call: ApplicationCall, person: String): Boolean = names(person) && allowsAddress(call)
+
+    /** Dashboard authorization is for email identities; it must not issue email headers for plain owner IDs. */
+    fun allows(call: ApplicationCall, person: String): Boolean =
+        PersonEmails.read(person) != null && allowsOwner(call, person)
 
     fun allowsAddress(call: ApplicationCall): Boolean {
         if (ranges.isEmpty()) return true

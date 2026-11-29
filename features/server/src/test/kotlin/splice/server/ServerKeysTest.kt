@@ -106,10 +106,10 @@ internal class ServerKeysTest {
     }
 
     @Test
-    fun `a person that is no email, or a lifetime that is no duration, is refused and issues nothing`() {
+    fun `an invalid owner ID or lifetime is refused and issues no key`() {
         val server = server()
-        val noEmail = runBlocking { server.keyApi.create(buildJsonObject { put("person", "not-an-email") }) }
-        assertInstanceOf(ServerAnswer.Refused::class.java, noEmail)
+        val invalidOwner = runBlocking { server.keyApi.create(buildJsonObject { put("person", "ci/ops") }) }
+        assertInstanceOf(ServerAnswer.Refused::class.java, invalidOwner)
         val asked = buildJsonObject {
             put("person", "ada@team.example")
             put("expires", "soon")

@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.core.topology.PersonEmails
 import splice.core.topology.ServerKeyFormat
+import splice.core.topology.ServerOwnerIds
 import splice.server.IMPORT_SOURCE
 import splice.server.ServerKey
 import java.time.Instant
@@ -21,12 +21,13 @@ internal data class KeyImportLabels(
 
 /** Authority to admit one existing key, without revealing any part beyond its public prefix. */
 internal class KeyImport(
-    private val person: String,
+    val person: String,
     private val prefix: String,
     private val hash: String,
     private val expiresAt: Long? = null,
     private val revokedAt: Long? = null,
     private val labels: KeyImportLabels = KeyImportLabels(),
+    val mappedFrom: String? = null,
 ) {
     val team: String? get() = labels.team
 
@@ -48,9 +49,9 @@ internal object KeyImportReader {
 
     fun read(body: JsonObject?): KeyImport? {
         val wire = body?.let(::decode) ?: return null
-        val person = PersonEmails.read(wire.person) ?: return null
-        val validIdentity = ServerKeyFormat.validImportedPrefix(wire.prefix) && digest.matches(wire.hash)
-        return readLabels(wire)?.takeIf { validIdentity }?.let { labels -> imported(wire, person, labels) }
+        val person = ServerOwnerIds.read(wire.person) ?: return null
+        val validKey = ServerKeyFormat.validImportedPrefix(wire.prefix) && digest.matches(wire.hash)
+        return readLabels(wire)?.takeIf { validKey }?.let { imported(wire, person, it) }
     }
 
     private fun decode(body: JsonObject): Wire? = try {
@@ -82,12 +83,23 @@ internal object KeyImportReader {
         return ParsedLabel(ok = parsed != null, value = parsed)
     }
 
-    private fun imported(wire: Wire, person: String, labels: KeyImportLabels): KeyImport? = try {
-        KeyImport(person, wire.prefix, wire.hash.lowercase(), epoch(wire.expiresAt), epoch(wire.revokedAt), labels)
-    } catch (_: DateTimeParseException) {
-        null
-    } catch (_: ArithmeticException) {
-        null
+    private fun imported(wire: Wire, person: String, labels: KeyImportLabels): KeyImport? {
+        val target = wire.mapToPerson?.let { ServerOwnerIds.read(it) ?: return null }
+        return try {
+            KeyImport(
+                target ?: person,
+                wire.prefix,
+                wire.hash.lowercase(),
+                epoch(wire.expiresAt),
+                epoch(wire.revokedAt),
+                labels,
+                mappedFrom = person.takeIf { target != null },
+            )
+        } catch (_: DateTimeParseException) {
+            null
+        } catch (_: ArithmeticException) {
+            null
+        }
     }
 
     private fun epoch(time: String?): Long? = time?.let { Instant.parse(it).toEpochMilli() }
@@ -104,6 +116,7 @@ internal object KeyImportReader {
         val team: String? = null,
         val device: String? = null,
         val name: String? = null,
+        @SerialName("map_to_person") val mapToPerson: String? = null,
     ) {
         override fun toString(): String = "KeyImportWire(<redacted>)"
     }

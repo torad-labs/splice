@@ -63,7 +63,7 @@ internal class ServerAdmin(
     /** What an admin's request for [path], the path after `/server/api`, comes to; null for a path that is none. */
     private suspend fun asked(call: ApplicationCall, actor: String, path: List<String>): ServerAnswer? {
         if (path == listOf(KEYS_ROUTE, "import") && call.request.httpMethod == HttpMethod.Post) {
-            return keys.importKey(jsonBody.parse(call), actor)
+            return keys.importKey(jsonBody.parse(call), actor) { person -> !access.names(person) }
         }
         if (path.firstOrNull() == KEYS_ROUTE && path.size <= 2) return keyAction(call, actor, path.getOrNull(1))
         return adminRoute(call, path)

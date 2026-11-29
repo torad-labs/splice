@@ -74,7 +74,7 @@ internal class ModRoute(
         return ModRequest(
             method = call.request.httpMethod.value,
             path = path,
-            caller = ModCaller(person, people.team(person, teams), adminAccess.allows(call, person)),
+            caller = ModCaller(person, people.team(person, teams), adminAccess.allowsOwner(call, person)),
             headers = modHeaders.mapNotNull { name ->
                 uncredentialed(call.request.headers.getAll(name))?.let { name to it }
             }.toMap(),

@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import splice.core.topology.PersonEmails
+import splice.core.topology.ServerOwnerIds
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.audit.CONTROL_ACTOR
@@ -35,8 +35,8 @@ public class PersonApi(
      *  preference; a team is any name, or "" for none of their own; commands are "all" or some of the commands this
      *  server serves. */
     public suspend fun set(person: String, body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val who = PersonEmails.read(person)
-            ?: return refused("the person must be an email, as in ada@team.example")
+        val who = ServerOwnerIds.read(person)
+            ?: return refused("person must be an email or a plain owner ID such as docs-bot")
         val grant = body?.get(COMMANDS_FIELD)?.let { commandNames.read(it, everyAllowed = true) }
         val change = PersonSettings(
             cap(body?.get(INFLIGHT_FIELD)),

@@ -275,14 +275,14 @@ class ServerCliTest {
         for (words in unreadable) {
             val ran = splice(server, *words.toTypedArray())
             assertEquals(2, ran.code, "$words: $ran")
-            assertTrue(ran.err.startsWith("usage: splice server key create --person <email>"), "$words: $ran")
+            assertTrue(ran.err.startsWith("usage: splice server key create --person <owner-id>"), "$words: $ran")
             assertEquals("", ran.out, "$words")
         }
     }
 
     @Test
-    fun `a person that is no email is refused in the daemon's words, with nothing on stdout`() {
-        val ran = splice(server, "key", "create", "--person", "not-an-email", "--json")
+    fun `an invalid owner ID is refused in the daemon's words, with nothing on stdout`() {
+        val ran = splice(server, "key", "create", "--person", "ci/ops", "--json")
         assertEquals(1, ran.code, ran.toString())
         assertEquals("", ran.out)
         assertTrue(ran.err.startsWith("splice server: ") && ran.err.contains("email"), ran.err)

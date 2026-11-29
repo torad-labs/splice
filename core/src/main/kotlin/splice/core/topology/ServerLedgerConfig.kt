@@ -33,7 +33,8 @@ public data class ServerTeams(
     }
 
     /** The team [person]'s domain is on, or null when no domain of theirs is listed. */
-    public fun ofDomain(person: String): String? = domains[person.substringAfter('@').lowercase()]
+    public fun ofDomain(person: String): String? =
+        person.substringAfter('@', "").takeIf(String::isNotEmpty)?.lowercase()?.let(domains::get)
 }
 
 /** `[server.export]`: the folder (`file:///dir`) or S3-compatible bucket (`s3://bucket/prefix`) the ledger is copied

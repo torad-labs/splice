@@ -100,7 +100,7 @@ forward_to = "http://otel.team.example:4318" # your OTLP/HTTP collector; each pe
 | `commands` | empty | What key holders may use: a head's command or key, or a provider key |
 | `tls_cert`, `tls_key` | unset | PEM certificate chain and unencrypted PKCS#8 PEM private key, both or neither; relative to the config folder |
 | `trusted_proxies` | empty | Addresses or CIDRs whose `X-Forwarded-*` headers are trusted |
-| `admins` | empty | Admin emails |
+| `admins` | empty | Admin owner IDs (emails or plain IDs) |
 | `admin_cidrs` | empty (unrestricted) | Where admin routes may be reached from ([below](#admin-addresses-and-the-audit-log)) |
 | `keepalive_seconds` | 0 | SSE keepalive for streamed turns ([below](#keepalive-through-a-long-prefill)) |
 | `stream_idle_seconds` | 0 | End a streamed answer that falls silent this long after its first word ([below](#pool-limits-draining-and-stalled-streams)) |
@@ -514,6 +514,10 @@ printf %s "$THE_KEY" | sha256sum | cut -d' ' -f1
 ```
 
 `expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `expires_at` and `revoked_at` are UTC times (`2027-03-01T00:00:00Z`); a row imported with a `revoked_at` is stored revoked, so a repeat import cannot revive it. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. A success is a 201 whose body is the key's row (never the hash or the key), with `team` when one was given. A bad body is a 400 that says what to send. A duplicate hash or prefix, revoked rows included, is a 409. There is no `splice server` verb for import. The same import is on the loopback control plane as `POST /api/server/keys/import` ([Lifecycle routes](#lifecycle-routes-on-the-control-plane)), and the console's Server page has a form for it ([Importing a key from the page](#importing-a-key-from-the-page)). Each import is recorded in the audit log as `key.import`, with the admin's email as the actor over the listener and `control` over the control plane.
+
+Use a plain owner ID such as `docs-bot` when the owner has no email. Plain IDs are 1–64 ASCII characters, start and end with a letter or digit, may contain `-` and `_` in between, and are matched in lowercase. Whitespace is not allowed. Email owners still work as before. Use the same ID to filter usage, set a budget, list keys, or revoke the owner's keys. A plain ID is not an email for sign-in, domain-based teams, or dashboard authentication.
+
+To attribute an imported key to someone you've already configured with `splice server person set`, keep `person` as the imported owner and add `"map_to_person": "alice"`. The key then authenticates and is metered as `alice`. A mapping cannot target an admin or supply a `team` override; it uses the target's existing person settings.
 
 ### Keys never leave the server
 
@@ -937,7 +941,7 @@ admin_cidrs = ["192.0.2.0/24"]
 
 With `admin_cidrs` set, every admin route on the listener (`/server/api/*` and `GET /server/metrics`) needs an admin key **and** a client address in one of the prefixes; it also decides whether a forward-auth caller gets the admin role. Behind a proxy, the client address comes from `X-Forwarded-For` only when the proxy is in `trusted_proxies`; a missing or invalid address is a 403. The loopback control plane is unaffected.
 
-Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`. The actor is the admin's email over the listener, or `control` for the control plane and CLI.
+Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`. The actor is the admin's owner ID over the listener, or `control` for the control plane and CLI.
 
 ```bash
 splice server audit --tail 50          # ts  actor  action  target

@@ -11,13 +11,13 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 
 internal const val SERVER_USAGE =
-    "key create --person <email> [--name <name>] [--expires <duration>] [--json] | " +
-        "key list [--person <email>] [--json] | key revoke <prefix> | key revoke-person <email> | " +
-        "person set <email> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] " +
+    "key create --person <owner-id> [--name <name>] [--expires <duration>] [--json] | " +
+        "key list [--person <owner-id>] [--json] | key revoke <prefix> | key revoke-person <owner-id> | " +
+        "person set <owner-id> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] " +
         "[--commands a,b|all] | team set <team> --commands a,b | " +
-        "usage rows [--since D | --from T --to T] [--person <email>] [--json] | usage export --now | " +
+        "usage rows [--since D | --from T --to T] [--person <owner-id>] [--json] | usage export --now | " +
         "usage report [--by person|team|current-team|day|model|device] [--since D | --from T --to T] " +
-        "[--format json|csv|md] | budget set --person <email>|--team <name> [--daily-usd N] [--monthly-usd N] " +
+        "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N] [--monthly-usd N] " +
         "[--action block|warn] | budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"
 
 /** One verb: its exit code for the words after its name, or null when they are no use of it. */

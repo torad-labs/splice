@@ -22,9 +22,9 @@
   --font-name: var(--splice-font-name);
   --font-data: var(--splice-font-data);
 
-  /* Crisp, disciplined root scale: 14px on laptops, capped at 15px on desktop/ultrawide so components never look gigantic. */
+  /* Crisp, disciplined root scale converged with torad.ai (16px on laptops/1440p, 18px on ultrawide). */
   --scale: 1;
-  font-size: clamp(14px, 0.9vw, 15px);
+  font-size: clamp(16px, 0.5556vw, 18px);
 
   --r-obj: var(--splice-r-obj);
   --r-in: var(--splice-r-in);

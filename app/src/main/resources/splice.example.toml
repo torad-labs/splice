@@ -125,6 +125,13 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # message_off = "Upstream is off until {until}."
 # retry_after_starting = 30        # Retry-After while starting, and while off with no future until
 #
+# # Dynamic upstream addresses for an openai-chat provider, reloaded without restarting the daemon. Exactly one
+# # source returning JSON `[{"name":"gpu-1","url":"http://10.0.0.21:8080/v1"}]` or `{"upstreams":[...]}` (optional
+# # `health_path`). Turns in flight finish on the old address, and session stickiness follows `name`.
+# [server.upstreams.box]
+# file = "/run/box/upstreams.json" # or: url = "http://box.lan:8080/upstreams" · command = ["/usr/local/bin/box-upstreams"]
+# every_seconds = 5
+#
 # # What a pooled upstream is asked before its health is believed: "health" (the default) asks /health at the
 # # provider's health_seconds; "completion" asks the model to really complete, and needs model. With a
 # # completion probe, at_start true (the default) holds a member out until its first probe passes; false serves it

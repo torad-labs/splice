@@ -49,6 +49,9 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
     /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
     public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
         if (provider.isLocal) return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+        if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
+            return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
+        }
         return answer(probe.probe(key, provider, env))
     }
 
@@ -85,3 +88,6 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
 private const val LOCAL_NOT_ASKED =
     "a local runtime lists the file it loaded, not a model to pick; its declared rows are the picker"
+
+private const val NO_STATIC_BASE_URL =
+    "provider has no static base_url; its declared rows are the picker"

@@ -235,5 +235,86 @@ class UpstreamPoolTest {
         assertEquals("http://10.0.0.21:8080/v1", pool.taken().url)
         assertEquals("http://10.0.0.21:8080/health", spelled.healthUrl)
         assertEquals("http://gpu-2.lan:9000/health", UpstreamConfig("gpu-2", "http://gpu-2.lan:9000").healthUrl)
+        assertEquals(
+            "http://10.0.0.21:8080/ready",
+            UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1", healthPath = "/ready").healthUrl,
+        )
+    }
+
+    @Test
+    fun `updating a server URL keeps in-flight leases on the old address and moves session stickiness by name`() {
+        val oldGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1")
+        val gpu2 = UpstreamConfig("gpu-2", "http://10.0.0.22:8080/v1")
+        val newGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.99:8080/v1")
+        val pool = UpstreamPool("box", listOf(oldGpu1, gpu2), LogSink { logged += it })
+
+        // Session s1 sticks to gpu-1 at the old URL; an in-flight lease stays active across the update.
+        val inflightOld = pool.taken(session = "s1")
+        assertEquals("gpu-1", inflightOld.name)
+        assertEquals("http://10.0.0.21:8080/v1", inflightOld.url)
+        val inflightGpu2 = pool.taken(session = "s2")
+        assertEquals("gpu-2", inflightGpu2.name)
+
+        val diff = pool.updateServers(listOf(newGpu1, gpu2))
+        assertTrue(diff.changed)
+        assertEquals(listOf(newGpu1), diff.added)
+        assertEquals(listOf(oldGpu1), diff.removed)
+
+        // Unchanged gpu-2 kept its exact member (inflight = 1); new gpu-1 starts at inflight = 0.
+        assertEquals(mapOf("gpu-1" to 0, "gpu-2" to 1), inflight(pool))
+
+        // Session s1 follows the server name "gpu-1" to its NEW address!
+        val nextS1 = pool.taken(session = "s1")
+        assertEquals("gpu-1", nextS1.name)
+        assertEquals("http://10.0.0.99:8080/v1", nextS1.url)
+        assertEquals(mapOf("gpu-1" to 1, "gpu-2" to 1), inflight(pool))
+
+        // Releasing the old in-flight lease does not decrement the new gpu-1 member's inflight count.
+        assertEquals("http://10.0.0.21:8080/v1", inflightOld.url)
+        inflightOld.release()
+        assertEquals(mapOf("gpu-1" to 1, "gpu-2" to 1), inflight(pool))
+
+        nextS1.release()
+        inflightGpu2.release()
+        assertEquals(mapOf("gpu-1" to 0, "gpu-2" to 0), inflight(pool))
+    }
+
+    @Test
+    fun `a late health check for a replaced URL does not poison the new URL under the same name`() {
+        val oldGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1")
+        val newGpu1 = UpstreamConfig("gpu-1", "http://10.0.0.99:8080/v1")
+        val pool = UpstreamPool("box", listOf(oldGpu1), LogSink { logged += it })
+
+        pool.updateServers(listOf(newGpu1))
+        pool.checked(oldGpu1, healthy = false, said = "connection refused")
+        assertTrue(pool.up, "a stale probe failure from the old URL must not mark the new URL unhealthy")
+        assertEquals(listOf(true), pool.readings().map { it.healthy })
+
+        pool.checked(newGpu1, healthy = false, said = "HTTP 503")
+        assertFalse(pool.up)
+    }
+
+    @Test
+    fun `updating to an empty list drops all servers cleanly and lets in-flight leases finish`() {
+        val gpu1 = UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1")
+        val pool = UpstreamPool("box", listOf(gpu1), LogSink { logged += it })
+        val held = pool.taken()
+
+        val diff = pool.updateServers(emptyList())
+        assertTrue(diff.changed)
+        assertEquals(emptyList<UpstreamConfig>(), diff.added)
+        assertEquals(listOf(gpu1), diff.removed)
+        assertFalse(pool.up)
+        assertNull(pool.lease())
+        assertEquals(emptyList<UpstreamReading>(), pool.readings())
+
+        // No-op update reports changed = false.
+        assertFalse(pool.updateServers(emptyList()).changed)
+
+        held.release()
+        val restored = UpstreamConfig("gpu-1", "http://10.0.0.55:8080/v1")
+        assertTrue(pool.updateServers(listOf(restored)).changed)
+        assertTrue(pool.up)
+        assertEquals("http://10.0.0.55:8080/v1", pool.taken().url)
     }
 }

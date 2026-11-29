@@ -231,6 +231,7 @@ providers.*.system_prompt
 providers.*.system_prompt_file	
 providers.*.system_prompt_mode	append,replace,strip
 providers.*.upstreams	
+providers.*.upstreams[].health_path	
 providers.*.upstreams[].name	
 providers.*.upstreams[].url	
 providers.*.window_rules	
@@ -340,6 +341,11 @@ server.telemetry.identity_attributes.team
 server.tls_cert	
 server.tls_key	
 server.trusted_proxies	
+server.upstreams	
+server.upstreams.*.command	
+server.upstreams.*.every_seconds	
+server.upstreams.*.file	
+server.upstreams.*.url	
 share	
 share.enabled	
 share.hostnames	

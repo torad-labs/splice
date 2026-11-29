@@ -418,7 +418,8 @@ private class TopologyChecks(
     fun findings(): List<TopologyFinding> =
         references() + auth() + ports() + (if (withRosters) rosters() else statics()) + knobs() + prompts() +
             compaction() + daemon() + remotes() + relays() + ServerChecks(topology, configDir).findings() +
-            UpstreamChecks(topology.providers).findings() + HourlyPrices(topology.providers).findings() +
+            UpstreamChecks(topology.providers, topology.server.upstreams.keys).findings() +
+            HourlyPrices(topology.providers).findings() +
             topology.telemetry.operator.findings() +
             topology.providers.mapNotNull { (key, provider) -> provider.forwarded.finding(key) } +
             CustomProviderChecks(topology, configDir).findings() + DoorChecks(topology).findings() +

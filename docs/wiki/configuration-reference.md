@@ -384,6 +384,7 @@ The daemon reads this table at startup. Restart it and reopen Desktop after chan
 | `metrics_prefix` | string | `splice_server_` | Literal prefix of all server Prometheus series. |
 | `limits`, `reference`, `teams`, `export`, `budgets`, `client`, `signin`, `telemetry`, `forward_auth`, `backup` | table | as below | Server controls. |
 | `state` | table | unset | External upstream signal. See [examples](team-server-mode.md#external-upstream-state-and-readiness). |
+| `upstreams` | map of tables | empty | Dynamic upstream sources (`[server.upstreams.<provider>]`) reloaded without restart. See [examples](team-server-mode.md#upstream-addresses-that-change-while-the-server-runs). |
 | `probe` | table | health check | Pooled upstream readiness check. See [examples](team-server-mode.md#external-upstream-state-and-readiness). |
 | `cost_meters` | map of tables | empty | Named external hourly cost checks. |
 
@@ -399,6 +400,8 @@ The daemon reads this table at startup. Restart it and reopen Desktop after chan
 | `[server.state]` | `every_seconds` | integer / 5 | Polling interval for the external signal. |
 | `[server.state]` | `message_starting`, `message_off` | strings / `Upstream is starting; retry shortly.`, `Upstream is off until {until}.` | Refusal text unless the state source supplies its own. |
 | `[server.state]` | `retry_after_starting` | integer / 30 | Seconds to retry while starting or off without a future end time. |
+| `[server.upstreams.<provider>]` | `file`, `url`, `command` | string; string; string array / unset | Exactly one source returning JSON servers (`name`, `url`, optional `health_path`) for an `openai-chat` provider without restart. |
+| `[server.upstreams.<provider>]` | `every_seconds` | integer / 5 | Polling interval for re-reading the provider's upstream directory. |
 | `[server.probe]` | `kind`, `model` | string / `health`; string / unset | `health` checks `/health`; `completion` requires a model ID. |
 | `[server.probe]` | `timeout_seconds`, `every_seconds` | integers / 30, 60 | Completion probe timeout and polling interval, respectively. |
 | `[server.probe]` | `at_start` | bool / true | With a completion probe, hold each pool member out until it first passes. |

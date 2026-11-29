@@ -10,6 +10,7 @@ package splice.core.topology.availability
 
 import splice.core.topology.Dialect
 import splice.core.topology.ServerState
+import splice.core.topology.ServerUpstreamSource
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.WebUrls
@@ -17,7 +18,7 @@ import splice.core.topology.WebUrls
 internal class ServerAvailabilityChecks(private val topology: Topology) {
     private val server = topology.server
 
-    fun findings(): List<TopologyFinding> = state() + probe()
+    fun findings(): List<TopologyFinding> = state() + probe() + upstreams()
 
     private fun state(): List<TopologyFinding> {
         val state = server.state ?: return emptyList()
@@ -30,22 +31,66 @@ internal class ServerAvailabilityChecks(private val topology: Topology) {
     }
 
     /** Exactly one source, and the one named a thing that can be read: a path, an http(s) URL, a command to run. */
-    private fun source(state: ServerState): List<TopologyFinding> {
-        val sources = listOfNotNull(state.file, state.url, state.command).size
+    private fun source(state: ServerState): List<TopologyFinding> = externalSource(
+        SourceSpec(
+            path = SERVER_STATE_PATH,
+            noun = "state",
+            file = state.file,
+            url = state.url,
+            command = state.command,
+        ),
+    )
+
+    private fun upstreams(): List<TopologyFinding> =
+        server.upstreams.entries.flatMap { (providerKey, source) -> upstream(providerKey, source) }
+
+    private fun upstream(providerKey: String, source: ServerUpstreamSource): List<TopologyFinding> {
+        val path = "$SERVER_UPSTREAMS_PATH.$providerKey"
+        val provider = topology.providers[providerKey]
+        val target = when {
+            provider == null -> TopologyFinding(path, "names a provider splice.toml does not declare")
+            provider.dialect != Dialect.OPENAI_CHAT ->
+                TopologyFinding(path, "names a provider whose dialect is not \"openai-chat\"")
+            else -> null
+        }
+        val fields = externalSource(
+            SourceSpec(
+                path = path,
+                noun = "upstream",
+                file = source.file,
+                url = source.url,
+                command = source.command,
+            ),
+        )
+        val every = TopologyFinding("$path.every_seconds", "must be a number of seconds, 1 or more")
+            .takeIf { source.everySeconds < 1 }
+        return listOfNotNull(target) + fields + listOfNotNull(every)
+    }
+
+    private fun externalSource(spec: SourceSpec): List<TopologyFinding> {
+        val sources = listOfNotNull(spec.file, spec.url, spec.command).size
+        val exampleUrl = "http://box.lan:8080/${spec.noun}"
+        val exampleCommand = "/usr/local/bin/box-${spec.noun}"
         return listOfNotNull(
-            TopologyFinding(SERVER_STATE_PATH, "set one state source: file, url or command").takeIf { sources == 0 },
-            TopologyFinding(SERVER_STATE_PATH, "set exactly one state source: file, url or command")
+            TopologyFinding(spec.path, "set one ${spec.noun} source: file, url or command").takeIf { sources == 0 },
+            TopologyFinding(spec.path, "set exactly one ${spec.noun} source: file, url or command")
                 .takeIf { sources > 1 },
-            TopologyFinding("$SERVER_STATE_PATH.file", "must be the path of a state file")
-                .takeIf { state.file?.isBlank() == true },
-            TopologyFinding("$SERVER_STATE_PATH.url", "must be an http(s) URL, as in \"http://box.lan:8080/state\"")
-                .takeIf { state.url?.let { url -> WebUrls.read(url.trim()) == null } == true },
-            TopologyFinding(
-                "$SERVER_STATE_PATH.command",
-                "must be a nonempty command, as in [\"/usr/local/bin/box-state\"]",
-            ).takeIf { state.command?.let { argv -> argv.isEmpty() || argv.first().isBlank() } == true },
+            TopologyFinding("${spec.path}.file", "must be the path of a ${spec.noun} file")
+                .takeIf { spec.file?.isBlank() == true },
+            TopologyFinding("${spec.path}.url", "must be an http(s) URL, as in \"$exampleUrl\"")
+                .takeIf { spec.url?.let { raw -> WebUrls.read(raw.trim()) == null } == true },
+            TopologyFinding("${spec.path}.command", "must be a nonempty command, as in [\"$exampleCommand\"]")
+                .takeIf { spec.command?.let { argv -> argv.isEmpty() || argv.first().isBlank() } == true },
         )
     }
+
+    private data class SourceSpec(
+        val path: String,
+        val noun: String,
+        val file: String?,
+        val url: String?,
+        val command: List<String>?,
+    )
 
     /** A probe kind there is, the model a completion asks for, and times a probe can keep. */
     private fun probe(): List<TopologyFinding> {
@@ -70,7 +115,8 @@ internal class ServerAvailabilityChecks(private val topology: Topology) {
             val provider = topology.providers[name]
             val why = when {
                 provider == null -> "names a provider splice.toml does not declare"
-                provider.upstreams.isNotEmpty() -> "names a provider that lists upstreams, which the probe asks already"
+                provider.upstreams.isNotEmpty() || name in server.upstreams ->
+                    "names a provider that lists upstreams, which the probe asks already"
                 provider.dialect != Dialect.OPENAI_CHAT -> "names a provider whose dialect is not \"openai-chat\""
                 provider.baseUrl.isBlank() -> "names a provider with no base_url"
                 else -> null
@@ -82,6 +128,7 @@ internal class ServerAvailabilityChecks(private val topology: Topology) {
 }
 
 private const val SERVER_STATE_PATH = "server.state"
+private const val SERVER_UPSTREAMS_PATH = "server.upstreams"
 private const val PROBE = "server.probe"
 private const val COMPLETION = "completion"
 private val KINDS = setOf("health", COMPLETION)

@@ -9,6 +9,8 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class SplicePluginFiles(private val resources: SplicePluginResources) {
+    private val retired = SplicePluginRetiredSkills(resources)
+
     fun pluginOwnedForWrite(pluginDir: Path): Boolean = when {
         Files.isSymbolicLink(pluginDir) -> false
         !Files.exists(pluginDir, LinkOption.NOFOLLOW_LINKS) -> true
@@ -34,7 +36,8 @@ internal class SplicePluginFiles(private val resources: SplicePluginResources) {
             !Files.exists(pluginDir, LinkOption.NOFOLLOW_LINKS) -> PluginTargetState.NotInstalled
             !pluginOwnedForWrite(pluginDir) -> PluginTargetState.UserOwned
             !anyManagedPluginFileExists(pluginDir) -> PluginTargetState.NotInstalled
-            allCurrent(pluginDir, resources.pluginFiles()) -> PluginTargetState.Installed
+            allCurrent(pluginDir, resources.pluginFiles()) &&
+                !retired.anyExistsUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR)) -> PluginTargetState.Installed
             else -> PluginTargetState.Outdated
         }
     }.getOrElse { PluginTargetState.Error(SafeFailureText.render(it)) }
@@ -57,7 +60,8 @@ internal class SplicePluginFiles(private val resources: SplicePluginResources) {
         }
 
     fun anyManagedPluginFileExists(pluginDir: Path): Boolean =
-        resources.pluginManagedPaths().any { rel -> Files.exists(pluginDir.resolve(rel), LinkOption.NOFOLLOW_LINKS) }
+        resources.pluginManagedPaths().any { rel -> Files.exists(pluginDir.resolve(rel), LinkOption.NOFOLLOW_LINKS) } ||
+            retired.anyExistsUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR))
 
     fun removeManagedPlugin(pluginDir: Path): PluginRetireResult {
         resources.pluginManagedPaths().forEach { rel ->
@@ -70,6 +74,7 @@ internal class SplicePluginFiles(private val resources: SplicePluginResources) {
             deleteIfEmpty(dir.resolve(PLUGIN_REFERENCES_DIR))
             deleteIfEmpty(dir)
         }
+        retired.removeAllUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR))
         deleteIfEmpty(pluginDir.resolve(PLUGIN_SKILLS_DIR))
         deleteIfEmpty(pluginDir)
         return PluginRetireResult.Removed(pluginDir)

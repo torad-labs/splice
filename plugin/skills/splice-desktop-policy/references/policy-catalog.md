@@ -1,10 +1,10 @@
-# Claude Desktop 3P Policy Catalog & Merge Semantics
+# Claude Code Desktop Policy Catalog & Merge Semantics
 
 Authoritative reference derived directly from `DesktopPolicyCatalog.kt`, `DesktopPolicyKind.kt`, `DesktopPolicy.kt`, `ClaudeCodeSetup.kt`, `DesktopPolicyLayers.kt`, and the shipped [ccd-policy.json](ccd-policy.json).
 
 ## 1. All 5 Groups & 28 Editable Policy Keys
 
-Every key below can be inspected via `GET /api/desktop/policy` and overridden via **Console -> Settings -> Desktop policy** or `PATCH /api/desktop/policy` (persisted in `~/.splice/state/desktop-policy-overrides.json`). Passing `null` in `PATCH` resets that key to its underlying default.
+Every key below can be inspected via `GET /api/desktop/policy` and overridden via **Console -> Settings -> Claude Code Desktop Policy** or `PATCH /api/desktop/policy` (persisted in `~/.splice/state/desktop-policy-overrides.json`). Passing `null` in `PATCH` resets that key to its underlying default.
 
 ### Group 1: `surfaces` ("Surfaces") — 5 keys
 

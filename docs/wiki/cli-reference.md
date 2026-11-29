@@ -183,14 +183,14 @@ All forms below are prefixed with `splice server`. There is no bare default oper
 
 ## Plugin commands
 
-`splice plugin` works completely offline (no running daemon required) to manage the bundled Splice Claude Code plugin (`splice@skills-dir`, shipping `splice-mods`, `splice-usage`, and `splice-desktop-policy`) and standalone agent skills. [CommandParser.kt](../../app/src/main/kotlin/splice/app/cli/CommandParser.kt):258–261; [PluginCommand.kt](../../app/src/main/kotlin/splice/app/cli/plugin/PluginCommand.kt); [SplicePlugin.kt](../../app/src/main/kotlin/splice/app/plugin/SplicePlugin.kt)
+`splice plugin` works completely offline (no running daemon required) to manage the bundled Splice Claude Code plugin (`splice@skills-dir`, shipping `splice`, `splice-peer`, `splice-mods`, and `splice-desktop-policy`) and standalone agent skills. [CommandParser.kt](../../app/src/main/kotlin/splice/app/cli/CommandParser.kt):258–261; [PluginCommand.kt](../../app/src/main/kotlin/splice/app/cli/plugin/PluginCommand.kt); [SplicePlugin.kt](../../app/src/main/kotlin/splice/app/plugin/SplicePlugin.kt)
 
 | `splice plugin …` | Arguments, defaults and effect |
 |---|---|
-| `install [--dir <path>]` | Lay or refresh `~/.claude/skills/splice` (`splice@skills-dir`) and `~/.agents/skills/{splice-mods,splice-usage,splice-desktop-policy}` (or `<path>/splice` with `--dir`). Never overwrites user-authored files. Also run automatically by `splice install --all` and refreshed by `splice upgrade --aftercare`. |
+| `install [--dir <path>]` | Lay or refresh `~/.claude/skills/splice` (`splice@skills-dir`) and `~/.agents/skills/{splice,splice-peer,splice-mods,splice-desktop-policy}` (or `<path>/splice` with `--dir`). Never overwrites user-authored files and prunes retired Splice-managed skill folders (such as pre-rename `splice-usage`). Also run automatically by `splice install --all` and refreshed by `splice upgrade --aftercare`. |
 | `uninstall [--dir <path>]` | Remove Splice-managed plugin and skill files (or `<path>/splice` with `--dir`), leaving user-authored and unrelated files untouched. Also run by `splice uninstall --all`. |
-| `status` | List the bundled skills and report whether `~/.claude/skills/splice` and `~/.agents/skills/splice-*` are `installed`, `outdated`, `not installed`, or `user-owned`. |
-| `show [skill]` | Bare lists available bundled skills; with a skill name (`splice-mods`, `splice-usage`, `splice-desktop-policy`) prints its `SKILL.md` to stdout. |
+| `status` | List the bundled skills and report whether `~/.claude/skills/splice` and `~/.agents/skills/{splice,splice-peer,splice-mods,splice-desktop-policy}` are `installed`, `outdated`, `not installed`, or `user-owned`. |
+| `show [skill]` | Bare lists available bundled skills; with a skill name (`splice`, `splice-peer`, `splice-mods`, `splice-desktop-policy`) prints its `SKILL.md` to stdout. |
 
 ## MCP commands
 

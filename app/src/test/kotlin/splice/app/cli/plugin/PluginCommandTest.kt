@@ -31,7 +31,7 @@ class PluginCommandTest {
             val cli = PluginCommand(env, { out += it }, { err += it })
 
             assertEquals(0, cli.run(listOf("status")))
-            val expectedSkills = "Bundled skills: splice-mods, splice-usage, splice-desktop-policy, splice-peer"
+            val expectedSkills = "Bundled skills: splice, splice-peer, splice-mods, splice-desktop-policy"
             assertTrue(out.any { expectedSkills in it })
             assertTrue(out.any { "not installed" in it })
             assertTrue(err.isEmpty(), err.toString())
@@ -41,7 +41,9 @@ class PluginCommandTest {
             val pluginDir = home.resolve(".claude/skills/splice")
             val agentsDir = home.resolve(".agents/skills")
             assertTrue(Files.isRegularFile(pluginDir.resolve(".claude-plugin/plugin.json")))
+            assertTrue(Files.isRegularFile(pluginDir.resolve("skills/splice/SKILL.md")))
             assertTrue(Files.isRegularFile(pluginDir.resolve("skills/splice-mods/references/contract.ts")))
+            assertTrue(Files.isRegularFile(agentsDir.resolve("splice/references/cli-and-api.md")))
             assertTrue(Files.isRegularFile(agentsDir.resolve("splice-desktop-policy/references/ccd-policy.json")))
             assertTrue(Files.isRegularFile(agentsDir.resolve("splice-peer/SKILL.md")))
             assertTrue(out.any { "/reload-plugins" in it }, out.toString())
@@ -57,10 +59,10 @@ class PluginCommandTest {
             out.clear()
             assertEquals(0, cli.run(listOf("uninstall")))
             assertFalse(Files.exists(pluginDir))
-            assertFalse(Files.exists(agentsDir.resolve("splice-mods")))
-            assertFalse(Files.exists(agentsDir.resolve("splice-usage")))
-            assertFalse(Files.exists(agentsDir.resolve("splice-desktop-policy")))
+            assertFalse(Files.exists(agentsDir.resolve("splice")))
             assertFalse(Files.exists(agentsDir.resolve("splice-peer")))
+            assertFalse(Files.exists(agentsDir.resolve("splice-mods")))
+            assertFalse(Files.exists(agentsDir.resolve("splice-desktop-policy")))
             assertTrue(err.isEmpty(), err.toString())
         }
     }
@@ -73,9 +75,9 @@ class PluginCommandTest {
         val cli = PluginCommand(env, { out += it }, { err += it })
 
         assertEquals(0, cli.run(listOf("show")))
-        assertTrue(out.any { "splice-mods, splice-usage, splice-desktop-policy, splice-peer" in it })
+        assertTrue(out.any { "splice, splice-peer, splice-mods, splice-desktop-policy" in it })
 
-        listOf("splice-mods", "splice-usage", "splice-desktop-policy", "splice-peer").forEach { name ->
+        listOf("splice", "splice-peer", "splice-mods", "splice-desktop-policy").forEach { name ->
             out.clear()
             assertEquals(0, cli.run(listOf("show", name)))
             assertTrue(SPLICE_PLUGIN_SENTINEL in out.last(), "$name missing sentinel")
@@ -95,10 +97,10 @@ class PluginCommandTest {
         assertEquals(0, cli.run(listOf("install", "--dir", customBase.toString())))
         val installed = customBase.resolve("splice")
         assertTrue(Files.isRegularFile(installed.resolve(".claude-plugin/plugin.json")))
-        assertTrue(Files.isRegularFile(installed.resolve("skills/splice-mods/SKILL.md")))
-        assertTrue(Files.isRegularFile(installed.resolve("skills/splice-usage/SKILL.md")))
-        assertTrue(Files.isRegularFile(installed.resolve("skills/splice-desktop-policy/SKILL.md")))
+        assertTrue(Files.isRegularFile(installed.resolve("skills/splice/SKILL.md")))
         assertTrue(Files.isRegularFile(installed.resolve("skills/splice-peer/SKILL.md")))
+        assertTrue(Files.isRegularFile(installed.resolve("skills/splice-mods/SKILL.md")))
+        assertTrue(Files.isRegularFile(installed.resolve("skills/splice-desktop-policy/SKILL.md")))
 
         assertEquals(0, cli.run(listOf("uninstall", "--dir=$customBase")))
         assertFalse(Files.exists(installed))

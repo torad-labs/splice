@@ -97,7 +97,7 @@ class OpenAiResponsesTest {
             val sse = client.post("http://127.0.0.1:$port/v1/messages") {
                 header("Content-Type", "application/json")
                 setBody(
-                    """{"model":"claude-openai--gpt-5-pro","stream":true,"max_tokens":96,
+                    """{"model":"claude-openai--gpt-5-pro","stream":true,"max_tokens":9600,
                     "system":"You are a test. SCENARIO:basic",
                     "tools":[{"name":"lookup","description":"Look up a record","strict":true,
                     "input_schema":{"type":"object","properties":{"id":{"type":"string"}},
@@ -111,7 +111,7 @@ class OpenAiResponsesTest {
             val upstream = Json.parseToJsonElement(mock.upstreamBodies.last().second).jsonObject
             val tool = upstream["tools"]!!.jsonArray.single().jsonObject
             assertEquals("true", tool["strict"]?.jsonPrimitive?.content)
-            assertEquals("96", upstream["max_output_tokens"]?.jsonPrimitive?.content)
+            assertEquals("9600", upstream["max_output_tokens"]?.jsonPrimitive?.content)
             assertEquals("function", tool["type"]?.jsonPrimitive?.content)
             val choice = upstream["tool_choice"]!!.jsonObject
             assertEquals("function", choice["type"]?.jsonPrimitive?.content)

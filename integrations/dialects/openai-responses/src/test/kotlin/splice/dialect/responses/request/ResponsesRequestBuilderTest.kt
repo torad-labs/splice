@@ -107,13 +107,27 @@ class ResponsesRequestBuilderTest {
     @Test
     fun `client max_tokens becomes the Responses output limit`() {
         val req = build(
-            """{"model":"m","max_tokens":73,"messages":[{"role":"user","content":"x"}]}""",
+            """{"model":"m","max_tokens":7300,"messages":[{"role":"user","content":"x"}]}""",
             quirks = OPENAI,
             options = opts(model = "gpt-4.1"),
         )
 
-        assertEquals("73", req["max_output_tokens"]?.jsonPrimitive?.content)
+        assertEquals("7300", req["max_output_tokens"]?.jsonPrimitive?.content)
         assertFalse(req.containsKey("max_tokens"))
+    }
+
+    @Test
+    fun `a small max_tokens is sent with room for the reasoning the request asks for`() {
+        // max_output_tokens counts reasoning: Claude Code auto mode opens each review with a 64-token request, which
+        // a reasoning model spends before it writes its answer.
+        val req = build(
+            """{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"x"}]}""",
+            quirks = OPENAI,
+            options = opts(model = "gpt-4.1"),
+        )
+
+        assertTrue(req.containsKey("reasoning"))
+        assertEquals("4096", req["max_output_tokens"]?.jsonPrimitive?.content)
     }
 
     @Test

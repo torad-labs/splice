@@ -302,10 +302,10 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   if a session's home or a person's preferred member is full, the pool uses a healthy member with room without
   moving an existing session's home. A turn returns its places once, on hang-up or as the last part of the answer
   is handed to the client's connection.
-- `drain_seconds`: from a stop's first moment every keyed request, a turn on any route (a command's, the OpenAI route,
-  the team's door) or anything else a key asks, `/server/forward-auth` included, is a 503 with `Retry-After` in its
-  client's shape, and `GET /health`
-  answers 503 `{"status":"draining"}`; the stop waits up to that long (and at least the one second of grace) for every
+- `drain_seconds`: from a stop's first moment, new turns receive 503 with `Retry-After` in the client's shape,
+  and `GET /health` returns 503 `{"status":"draining"}`. Read-only key-status and forward-auth checks can still
+  be served during ordinary stop; a worker retiring for handover refuses protected requests. A stop waits up
+  to the configured drain (and at least the one second of grace) for every
   answer the listener has begun to be written to its client's connection, then closes the listener. That is every
   answer, not only a turn's: a slow download, a mode's long poll on `/server/mod/` and the drain's own 503s hold the
   stop too, until their last bytes are on the socket or their connection closes, and whatever is still unwritten when
@@ -315,11 +315,6 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   listener is adoptable by name (`LISTEN_FDNAMES` entry `server`) on its configured non-loopback IPv4/IPv6 address,
   allowing zero-cut handover where the retiring daemon pauses accepting and drains in-flight turns while the new daemon
   takes new connections immediately.
-
-  In a Linux container socket-owner roll, a turn still finishing on the retiring worker can commit its usage row
-  after the successor starts serving. The successor folds complete, durably committed rows from the shared
-  journal before deciding a subsequent budget or token-cap check; it does not need a usage or budget read to
-  refresh that accounting. A client seeing the last SSE frame does not establish that the row has been committed.
 
 - `stream_idle_seconds`: a streamed answer silent that long after its last word is hung up on at the upstream, and the
   stream ends with an error event (504 in the ledger), on the Messages route and the OpenAI route alike, never with an
@@ -332,6 +327,35 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   (`keepalive_seconds` covers it); a keepalive comment, a `ping` event, splice's own wait notice and an OpenAI-style
   chunk with no text, reasoning or tool call in it (the role-only first chunk) are no word. Off by default: idle is a probe, never an error,
   and only the operator knows how long their models think in silence.
+
+### Linux container socket-owner handover
+
+The opt-in launcher, started as `splice-launch daemon` with `SPLICE_CONTAINER_RELEASES`, keeps the
+inherited, named listening descriptors in one Linux owner. The selected release supplies both the JAR and
+TOML; workers do not rebind a missing listener. The set is exactly `control`, `server`, and `head-<key>` for
+each configured head. Only `server` may be non-loopback. See the [Compose procedure](../wiki/team-server-mode.md#roll-a-linux-compose-service).
+
+Before requesting retirement, a candidate loads its config and checks that the resolved state path, named
+listeners and addresses match, and that any configured server TLS material is valid. Its retirement request
+names the predecessor PID so a delayed request cannot retire a different worker. The predecessor pauses
+accepts, seals key writes and stops revocation feeds. For a checked transfer it also fences mutable person and
+budget state, verifies listener detach, flushes the file lane and writes its transfer receipt before releasing
+the daemon lock. For a live succession, the candidate needs both the lock and that receipt. The owner marks it ready after
+its local server control check, not after a model inference. A preflight failure leaves the serving worker
+alone. After a failed handover the owner can make a fresh last-ready process; without a transfer receipt that
+cold recovery must wait for state ownership and the predecessor's exit.
+
+New connections can queue on the retained descriptors; accepted connections stay with the worker that accepted
+them. Idle connections can close; retained answers can finish only within their drain bounds. A late request
+for a protected route that reaches the retiring worker gets 503 with `Retry-After` before dispatch. There is no guarantee of an
+HTTP response if the queue or client deadline runs out. Key-state changes already committed remain visible to
+the successor. Revocation SSE is live-only: reconnect and reconcile through key status. This is distinct from
+read-only identity checks during an ordinary stop.
+
+A retained turn can still commit usage after the successor starts serving. The workers share one locked
+journal for append and repair. The successor folds complete, durably committed rows before deciding
+subsequent budget or token-cap checks; it does not require a usage or budget query first. A client seeing
+the last SSE frame does not establish that its row has been committed.
 
 ### External hourly costs
 

@@ -543,7 +543,7 @@ Use a live **ordinary admin key** in `Authorization: Bearer` or `x-api-key`, sub
 - `GET /server/people/{person}/status` returns `live` (any live ordinary inference key), `active_generation` (its newest live key's generation, or `null`), and `revoked_at` (latest ordinary-key revocation in epoch milliseconds, or `null`). Browser sessions and service keys do not count. Expiry can make `live` false without a revocation.
 - `GET /server/keys/events` opens a live SSE feed. The initial `resync` event means to read status for the owners you track. Subsequent `revoke` events carry `person` and `revoked_at`; use them to refresh that owner's status, not as proof they have no other live key. There is no historical replay. Re-read status after every reconnect; an expiry alone emits no revocation.
 
-While a draining listener can still authorize read-only checks, status stays available; the feed refuses new subscriptions and closes existing ones on shutdown. This is separate from the [dashboard forward-auth setting](#forward-auth-for-your-dashboards).
+During an ordinary stop, status stays available while the draining listener can authorize read-only checks. A retiring worker hands key state to its successor and refuses protected requests. The feed closes on shutdown or retirement. This is separate from the [dashboard forward-auth setting](#forward-auth-for-your-dashboards).
 
 ### Keys never leave the server
 
@@ -1004,6 +1004,102 @@ for ann@team.example (laptop), expires 2027-03-01 10:15. This is the one time it
 `--json` prints the daemon's answer on one line, so `splice server key list --json | jq` never reads a refusal: errors go to stderr.
 
 ## Operations: audit, backups and the console
+
+### Roll a Linux Compose service
+
+Run one socket owner per state directory. The Linux `systemd-socket-activate` executable opens the sockets and
+execs `splice-launch` on the first connection; no running systemd manager is needed. The launcher stays alive
+with the listeners while it starts and retires JVM workers. Use a Linux image with JDK 21, the compatible
+Splice launcher and Linux worker JAR, and the usual shell tools (including `ps` and `kill`). Run it as a
+dedicated user with a private, writable state mount.
+
+This head-free stage publishes only the team port on the host's loopback. Use your own compatible image in
+place of the fictional name. Do not use `--accept`, `--inetd`, or a wrapper that intercepts the owner's signals.
+
+```yaml
+services:
+  team:
+    image: example.invalid/splice-linux:fixture
+    entrypoint:
+      - systemd-socket-activate
+      - "-l"
+      - "127.0.0.1:3096"
+      - "-l"
+      - "0.0.0.0:3443"
+      - "--fdname=control:server"
+      - "-E"
+      - "HOME"
+      - "-E"
+      - "SPLICE_HEAD=splice"
+      - "-E"
+      - "SPLICE_CONTAINER_RELEASES=/releases"
+      - "-E"
+      - "SPLICE_STATE_DIR=/state"
+      - "/opt/splice/splice-launch"
+      - "daemon"
+    ports:
+      - "127.0.0.1:3443:3443"
+    volumes:
+      - "./releases:/releases:ro"
+      - "./state:/state"
+    stop_grace_period: 16m
+```
+
+Keep each `releases/<id>/splice.jar` and `splice.toml` immutable after staging. The release directory,
+both files, and `releases/selected` must not be symlinks. `selected` is a regular file containing one release
+ID, not a path. Add these settings to an otherwise complete [head-free configuration](#use-a-provider-without-a-head)
+by setting the corresponding keys in the existing tables:
+
+```toml
+[daemon]
+control_port = 3096
+state_dir = "/state"
+
+[server]
+listen = "0.0.0.0:3443"
+drain_seconds = 120
+```
+
+Keep the resolved state directory and all listening addresses and ports the same across releases. If you
+configure heads, add one loopback listener per head, named `head-<key>`; list names in the same order as the
+`-l` arguments. Relative TLS paths are resolved from the selected TOML's directory. Keep credentials out of
+the release files and Compose arguments. If a provider reads an environment variable, inject it through
+your secret setup and pass its name through the activator (for example, add `-E BOX_API_KEY`, without a value).
+
+1. Point `selected` at the initial release, run `docker compose up -d team`, and connect to the published
+   port to activate it. Wait for the owner to log that the release is ready. That mark describes the worker's
+   listener, not GPU/model readiness; use [authenticated readiness](#readiness-for-schedulers) and a completion
+   when you need those checks.
+2. Stage the next complete release and leave the last-ready one intact. Publish the new selector by renaming
+   it within the host's release directory, then signal the **same** owner:
+
+   ```sh
+   printf '%s\n' roll-002 > ./releases/.selected.next
+   mv -f ./releases/.selected.next ./releases/selected
+   docker compose kill -s SIGHUP team
+   ```
+
+   Wait for readiness or failure before selecting again. Replacing a file in a release already selected is
+   not a roll. A candidate that fails preflight leaves the old worker serving. If it fails later, the owner
+   can start a **fresh** worker from the last-ready release; it does not reactivate the retiring JVM.
+   Restore the selector atomically after an unsuccessful roll so a later start won't select the failed one.
+   A deliberate rollback is another selection and HUP, using compatible artifacts and state.
+3. To stop the service, stop rolling, let retained answers finish if you need them, then run
+   `docker compose stop team`. TERM/INT tells the owner to stop its workers and wait; set Compose's grace
+   period above your configured drain and daemon shutdown time. The values above are illustrative.
+   Stopping or recreating the container ends the socket owner; it is not a handover.
+
+Unaccepted connections can wait in the shared listen queue, subject to its size and the client's deadline.
+Accepted connections do not move: the old worker can finish retained answers, closes idle connections, and
+refuses new protected requests it receives with **503** and `Retry-After`. Reconnect and honor that header
+when present; a connection that times out or closes without a response has no such header. Do not blindly
+replay a turn that might already have run.
+
+The old worker flushes pending key use, seals key writes and closes its revocation feeds before transferring
+state. The successor uses the same durable key and revocation data. Reconnect to the feed and re-read status;
+there is no replay. A retained turn can commit usage after the new worker starts. The successor counts
+committed rows for later budgets and token caps; the last SSE frame is not a journal receipt. See the
+[worker handover contract](../specs/server-mode.md#linux-container-socket-owner-handover).
 
 ### Admin addresses and the audit log
 

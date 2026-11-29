@@ -562,7 +562,7 @@ name = "gpu-2"
 url = "http://10.0.0.22:8080/v1"
 ```
 
-A server's `name` starts with a letter or digit and continues with letters, digits, `.`, `_` or `-` (at most 64 characters), and each name is unique in its provider. Its `url` is the server's API root, `http` or `https`. `base_url` is left out; if it is set it must be the first server's own url. `health_seconds` is 1 or more. A provider with upstreams whose dialect is not `openai-chat` refuses boot.
+A server's `name` starts with a letter or digit and continues with letters, digits, `.`, `_` or `-` (at most 64 characters), and each name is unique in its provider. Its `url` is the server's API root, `http` or `https`. An optional `health_path` (a path starting with `/`) names the path asked in place of `/health`. `base_url` is left out; if it is set it must be the first server's own url. `health_seconds` is 1 or more. A provider with upstreams whose dialect is not `openai-chat` refuses boot.
 
 - By default, splice asks each server `GET /health` beside its API root (`http://10.0.0.21:8080/health`), where llama-server and vLLM answer it, with the headers and key a turn of that provider carries. A server that answers anything but a 2xx, or whose answer does not come back whole within 5 seconds, takes no turn until it does again.
 - A turn goes to the healthy server with the fewest turns in flight, or to the one its person was set to with `--upstream` while that one is healthy.
@@ -577,6 +577,56 @@ A server's `name` starts with a letter or digit and continues with letters, digi
   {"provider": "box", "name": "gpu-2", "url": "http://10.0.0.22:8080/v1", "healthy": false, "inflight": 0}
 ]}
 ```
+
+### Upstream addresses that change while the server runs
+
+When a model server comes up on a new address, for example a rented GPU host that gets a new private address each day, point `[server.upstreams.<provider>]` at a source that reports the provider's live servers. splice re-reads the source and applies a new list without a restart, so you edit neither `splice.toml` nor the unit.
+
+```toml
+[providers.box]
+dialect = "openai-chat"
+auth = { kind = "api-key", env = "BOX_KEY" }
+
+[server.upstreams.box]
+file = "/run/box/upstreams.json"
+every_seconds = 5
+```
+
+| Key | Type / default | What it does |
+| --- | --- | --- |
+| `file` | string / unset | A file holding the server list as JSON. A relative path resolves beside `splice.toml`. |
+| `url` | string / unset | An `http` or `https` URL that a `GET` reads the list from. It must answer 2xx. No credential of a caller is sent. |
+| `command` | string array / unset | A command run as its argv stands: no shell, an empty environment, the folder of `splice.toml` as its working directory, its standard error discarded. Its standard output is the list. A non-zero exit is a failed read. |
+| `every_seconds` | integer / 5 | How often the source is re-read, 1 or more. The first read happens at start, before the first wait. |
+
+Set exactly one of `file`, `url` and `command`. The other two forms look like this in place of `file`:
+
+```text
+url = "http://box.lan:8080/upstreams"
+command = ["/usr/local/bin/box-upstreams"]
+```
+
+The source returns the provider's servers in either of two shapes. Each entry has a `name` and a `url` under the same rules as a server listed in `splice.toml`, and may carry a `health_path` (a path starting with `/`) to ask in place of `/health`:
+
+```json
+[
+  {"name": "gpu-1", "url": "http://10.0.0.21:8080/v1"},
+  {"name": "gpu-2", "url": "http://10.0.0.22:8080/v1", "health_path": "/healthz"}
+]
+```
+
+```json
+{"upstreams": [{"name": "gpu-1", "url": "http://10.0.0.21:8080/v1"}]}
+```
+
+- The provider must speak `openai-chat`. It may leave out both `base_url` and `[[providers.<p>.upstreams]]`; servers it does list in `splice.toml` serve until the first read of the source succeeds.
+- A new list applies at once. Health checks of an address that left the list stop, a new address is checked immediately, a turn already in flight finishes on the address it started on, and a session's later turns follow its server's `name` to that server's new address.
+- An empty list (`[]`) is valid: it empties the pool, and turns of that provider are refused with a 503 until a server appears. The refusal reads `no upstream of <provider> is available right now: its upstream source lists none; a turn is served as soon as one appears`.
+- A provider with no `base_url` (and no `models_url`) has no endpoint splice can ask for its model list, so the models you declare for it in `splice.toml` are the ones it serves.
+- A read is bounded: it fails after 5 seconds or past 64 KiB. A failed read, or a list that does not parse, keeps the servers splice already has. That covers text that is not the JSON above, a repeated name, an invalid name, or a `url` that is not `http(s)`, carries credentials, or has a query. The daemon log says so once, as `[<provider>] upstream source failed (<reason>); keeping current upstreams`, without quoting the source's text, and logs `upstream source recovered` when a read works again.
+- Each applied change is logged as `[<provider>] upstreams updated (<n>): <name>=<url>, …`, and `GET /api/server/upstreams` shows the new addresses and their health straight away.
+
+Boot refuses a `[server.upstreams.<provider>]` that names a provider `splice.toml` does not declare or one whose dialect is not `openai-chat`, that sets no source or more than one, whose `url` is not an http(s) URL, whose `command` is empty, or whose `every_seconds` is below 1. `[server.probe] single_url` may not name a provider that has an upstream source, because its servers are probed as a pool already.
 
 ### External upstream state and readiness
 

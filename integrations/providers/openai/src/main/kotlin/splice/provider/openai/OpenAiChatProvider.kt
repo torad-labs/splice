@@ -48,7 +48,8 @@ public class OpenAiChatProvider(
 
     /** A provider that is several servers names its first here, for what asks the provider where it is; each turn
      *  is sent where its [route] says. */
-    override val upstreamUrl: String = "${tuning.locations.baseUrl}$CHAT_PATH"
+    override val upstreamUrl: String
+        get() = "${pool?.upstreams?.firstOrNull()?.base ?: tuning.locations.baseUrl}$CHAT_PATH"
     override val replayReasoning: Boolean = false // chat dialect has no encrypted-reasoning replay
     override val showReasoning: ReasoningDisplay get() = display()
 

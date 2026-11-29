@@ -34,7 +34,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 
 ### Team server operator
 
-1. [Team server mode](team-server-mode.md#configure-a-server): configure the server, give each person a key, sign in through your identity provider, restart without cutting a turn, run several model servers behind one provider.
+1. [Team server mode](team-server-mode.md#configure-a-server): configure the server, give each person a key, sign in through your identity provider, restart without cutting a turn, run several model servers behind one provider and change their addresses while the server runs.
 2. [Configuration reference](configuration-reference.md#server-mode): every `[server]` key.
 3. [Interpretability and observability](interpretability-and-observability.md): metrics, telemetry export, the audit trail of a request.
 4. [Disk and privacy](disk-and-privacy.md): what the server stores, file modes, what never leaves the machine.

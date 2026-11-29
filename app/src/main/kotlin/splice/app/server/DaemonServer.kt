@@ -73,6 +73,9 @@ internal class DaemonServer(
     private var heads: Map<String, ManagedHead> = emptyMap()
 
     private val availability = topology.server.state?.let { UpstreamStatePoll(it, configDir) }
+    private val directories = topology.server.upstreams.map { (provider, source) ->
+        UpstreamDirectoryPoll(provider, source, configDir, pools, log)
+    }
 
     override fun mode(): ServerMode? = running
 
@@ -127,6 +130,7 @@ internal class DaemonServer(
                 .also { it.open(address, offered, reach, configDir, secret()) }
         }.onSuccess { mode ->
             availability?.open()
+            directories.forEach { it.open() }
             running = mode
             metricsExport = ServedMetricsExport(config.getConfig().perfExportConfig(), mode.metrics, log)
         }.onFailure { failure ->
@@ -150,6 +154,7 @@ internal class DaemonServer(
      *  listener now so the next daemon can bind its port. */
     suspend fun retire() {
         availability?.close()
+        directories.forEach { it.close() }
         metricsExport?.close()
         metricsExport = null
         val kept = running?.retire() ?: false
@@ -167,6 +172,7 @@ internal class DaemonServer(
         running?.close(drain = drain)
         running = null
         availability?.close()
+        directories.forEach { it.close() }
         metricsExport?.close()
         metricsExport = null
     }

@@ -77,6 +77,9 @@ public data class ServerConfig(
     @SerialName("cost_meters") val costMeters: Map<String, ServerCostMeter> = emptyMap(),
     /** `[server.state]`: the external signal that says whether the upstream is up, starting or off; null reads none. */
     val state: ServerState? = null,
+    /** `[server.upstreams.<provider>]`: external sources supplying a provider's live servers (`name`, `url`) without a
+     *  daemon restart. */
+    val upstreams: Map<String, ServerUpstreamSource> = emptyMap(),
     /** `[server.probe]`: how a pooled upstream earns its turns, and whether it holds any before its first probe. */
     val probe: ServerProbe = ServerProbe(),
 ) {
@@ -252,6 +255,20 @@ public data class ServerState(
     @SerialName("message_starting") val messageStarting: String = "Upstream is starting; retry shortly.",
     @SerialName("message_off") val messageOff: String = "Upstream is off until {until}.",
     @SerialName("retry_after_starting") val retryAfterStarting: Int = 30,
+)
+
+/** `[server.upstreams.<provider>]`: one external source the operator's own automation keeps current, reporting the
+ *  servers (`name`, `url`, optional `health_path`) behind an `openai-chat` provider, re-read every [everySeconds] and
+ *  applied without a restart. Exactly one of [file], [url] and [command] names the source. */
+@Serializable
+public data class ServerUpstreamSource(
+    /** A file holding the provider's servers as JSON; relative paths resolve beside `splice.toml`. */
+    val file: String? = null,
+    /** An http(s) URL a GET reads the provider's servers from, in the same JSON form as [file]. */
+    val url: String? = null,
+    /** A command run as its argv stands with no shell, its standard output read as the server list JSON. */
+    val command: List<String>? = null,
+    @SerialName("every_seconds") val everySeconds: Int = 5,
 )
 
 /** `[server.probe]`: what a pooled upstream is asked before its health is believed. [kind] `health` asks its

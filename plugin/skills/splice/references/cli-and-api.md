@@ -14,11 +14,11 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice install [<head>\|--all]` | Link `splice`, `claude-splice`, and configured commands; `--all` also lays Linux systemd user units and the bundled Splice plugin. |
 | `splice uninstall [<head>\|--all]` | Unlink commands (`--all` also retires systemd units, Splice's `/login`, managed plugin files, and Desktop 3P config; leaves jar, `splice.toml`, and state). |
 | `splice check-config [--fix]` | Run boot validation against `splice.toml` without starting the daemon (`--fix` opens an interactive fix session). |
-| `splice restart [--wait\|--now]` | Restart daemon (under systemd, hands over active streams; `--wait` waits for all compactions; `--now` skips compaction waits). |
+| `splice restart [--wait\|--now]` | Restart daemon (under systemd, hands over active streams with zero-cut drain; `--wait` waits for compactions; `--now` skips compaction waits). |
 | `splice upgrade [--check\|--to vX.Y.Z\|--rollback] [--wait\|--now]` | Check for, install, or roll back a release and run post-upgrade aftercare. |
-| `splice plugin install [--dir <path>]` | Offline. Install/refresh the bundled Splice Claude Code plugin (`~/.claude/skills/splice`) and standalone skills (`~/.agents/skills/splice-*`). |
+| `splice plugin install [--dir <path>]` | Offline. Install/refresh the bundled Splice Claude Code plugin (`~/.claude/skills/splice`) and standalone skills (`~/.agents/skills/{splice,splice-peer,splice-mods,splice-desktop-policy}`). |
 | `splice plugin uninstall [--dir <path>]` | Offline. Remove Splice-managed plugin and skill files (never touches user-authored files). |
-| `splice plugin status` / `splice plugin show [skill]` | Offline. Show install status or print a bundled skill (`splice-mods`, `splice-usage`, `splice-desktop-policy`). |
+| `splice plugin status` / `splice plugin show [skill]` | Offline. Show install status or print a bundled skill (`splice`, `splice-peer`, `splice-mods`, `splice-desktop-policy`). |
 
 ### Providers, accounts, and launchers
 
@@ -27,16 +27,17 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice add <profile> [--name N] [--base-url URL] [--model ID[:WIN]]... [--command CMD] [--key provider\|new] [--live] [--yes]` | Add a provider/head (`codex`, `grok`, `kimi`, `muse`, `deepseek`, `openrouter`, `claude`, `local`, `api-key`). |
 | `splice add provider <file-or-URL> [--check]` | Install or validate a custom provider definition. |
 | `splice add-model` / `splice models [provider] [--all]` | Add curated models interactively, or compare live endpoint rosters against declared rows. |
+| `splice accounts [--available] [--json]` | Show live availability of logged-in providers and ready models (`--available` filters to currently ready accounts). |
 | `splice login [--no-browser \| <head> [--label <name> [--discard]] \| <server> [--key-stdin]]` | Bare opens Console Accounts; head starts provider sign-in or adds a labeled pool login. |
 | `splice key set <ENV_NAME> [--value V \| --stdin]` / `list` / `unset <ENV_NAME>` | Manage `~/.config/splice/keys.toml` (0600, re-read on every request). |
 | `splice rotate-key` | Rotate the local management key (run `splice sessions relaunch` afterward if any older sessions are stranded). |
-| `splice launch claude [--profile <name>] [args...]` | Side-by-side Claude Code on the Splice gateway (`claude-splice`), leaving plain `claude` untouched. |
+| `splice launch claude [--profile <name>] [args...]` | Side-by-side Claude Code on the Splice gateway (`claude-splice`), leaving plain `claude` untouched. Supports `--name`, `--cwd`, `--model`, `--detach`, `--brief` for worker seats (see `splice-peer`). |
 | `splice launch claude-desktop [args...]` | Side-by-side Claude Desktop in an isolated profile (`~/.config/claude-splice` or `~/Library/Application Support/claude-splice`). |
 | `splice claude [--json]` / `door [--model <selector>]` / `head` / `check [--json]` | Inspect or switch plain `claude` between gateway door and head lane. |
 | `splice claude retire <cmd\|key>...\|--all` / `restore ...` | Back up and retire legacy custom head launchers, or restore them. |
-| `splice desktop [--json]` / `on [--model <id>] [--yes]` / `off` / `rotate-key` / `wrapper [--print\|--check]` | Manage Claude Desktop 3P gateway mode, key rotation, and managed `processWrapper`. |
+| `splice desktop [--json]` / `on [--model <id>] [--yes]` / `off` / `rotate-key` / `wrapper [--print\|--check\|--install]` | Manage Claude Desktop 3P gateway mode, key rotation, and managed `processWrapper` (see `splice-desktop-policy`). |
 
-### Inspection, diagnostics, extensions, and messaging
+### Inspection, diagnostics, extensions, peers, and Team Server Mode
 
 | Command | Effect |
 | --- | --- |
@@ -44,6 +45,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | Check prerequisites, config, daemon, auth, Desktop, and print exact fixes. |
 | `splice logs [--head <key>] [--tail N] [--follow\|-f]` | Read `~/.splice/logs/daemon.log` (default tail 50). |
 | `splice sessions [--json \| relaunch]` | List live/stale/gone sessions or relaunch sessions holding a pre-rotation turn key. |
+| `splice session list\|read\|screen\|stop\|resume ...` | Inspect or control `seatd`-backed sessions (see `splice-peer`). |
 | `splice usage --json` | Print commands, logins, and plan quota windows as JSON. |
 | `splice fallback [<session> <model>\|off]` | List, set, or clear per-session fallback model while logins are held. |
 | `splice limit-reset <command> [<login> [fable\|weekly\|full\|5-hour]]` | List or spend a Claude quota reset. |
@@ -51,9 +53,10 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice wire <head> [--last N] [--json]` | Inspect in-memory upstream request ring (when `wireTap` is enabled on that head). |
 | `splice trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]` | Inspect or purge on-disk request/response trace days. |
 | `splice console [--no-browser \| <action>]` | Open the browser console, or drive an open tab (`snapshot`, `read`, `tap`, `fill`, `select`, `press`, `scroll`, `highlight`, `goto`). |
-| `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon. |
-| `splice peer register\|list\|send\|inbox\|status\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads. |
-| `splice share [status\|on\|off]` / `splice remote [list\|add\|refresh\|set\|remove]` | LAN sharing and remote/team-server commands. |
+| `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon (see `splice-mods`). |
+| `splice peer register\|list\|send\|inbox\|status\|prune\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads (see `splice-peer`). |
+| `splice server ...` | Manage Team Server Mode (people, keys, teams, usage ledger/export, backup, OTLP). |
+| `splice share [status\|on\|off]` / `splice remote [list\|add\|refresh\|set\|remove]` | LAN sharing and remote/team-server client commands. |
 
 ---
 
@@ -86,7 +89,7 @@ splice_api() {
 
 Never print `mgmt-key` in commands or output.
 
-### Common query & mutation recipes
+### Common query & mutation routes
 
 | Route | Purpose |
 | --- | --- |
@@ -95,8 +98,9 @@ Never print `mgmt-key` in commands or output.
 | `GET /api/heads` | Every head and its live state (`POST /api/heads/<head>/{start,stop,restart}`). |
 | `GET /api/config` | Effective knobs, layer breakdown, and each knob's `disposition` (`live` vs `restart`). |
 | `PATCH /api/config` | Update runtime knobs (`?head=<key>` writes `[heads.<key>.overrides]` in `splice.toml`). Response lists `restart_required`. |
+| `GET /api/accounts` | Live provider/account availability, quota state, and pins. |
 | `GET /api/usage` | Per-head 5h/7d plan quota windows and soft-warn status (`POST /api/usage/probe` refreshes). |
-| `GET /api/accounts` · `GET /api/auth` | Account roster, quota state, pins, and auth status (`POST /api/auth/<head>/refresh`). |
+| `GET /api/auth` | Per-head auth status (`POST /api/auth/<head>/refresh`). |
 | `GET /api/sessions` | Live and gone sessions (`GET /api/sessions?kind=all` returns normalized `{ rows }`). |
 | `GET /api/modes` | Loaded built-in and external JAR modes, tools, resources, hooks, `on`, `callers`, `server_taken`. |
 | `PUT /api/modes/<name>` | Toggle mode live (`{"on": true}` or `{"heads": {"<head>": false}}`; `null` clears). |
@@ -104,7 +108,7 @@ Never print `mgmt-key` in commands or output.
 | `GET /api/compact` | Compaction statistics. |
 | `GET /api/logs` · `GET /api/logs/<head>?tail=50` | Daemon log tail or head-filtered tail. |
 | `GET /api/doctor` | Live doctor checks (`POST /api/doctor/fix/<id>` applies a fix). |
-| `GET /api/desktop` · `GET /api/desktop/policy` | Desktop gateway status and Desktop policy snapshot (`PATCH /api/desktop/policy` updates overrides). |
+| `GET /api/desktop` · `GET /api/desktop/policy` | Desktop gateway status and Claude Code Desktop Policy snapshot (`PATCH /api/desktop/policy` updates overrides). |
 | `GET /api/models` | Control-plane model/command roster. |
 | `GET /api/perf/summary` · `GET /api/perf/turns` | Performance aggregates and recent turn rows (Desktop door turns carry `door: "desktop"`). |
 
@@ -137,8 +141,9 @@ Appends stack as trailing blocks; `replace` drops the client's system prompt and
 | Exported API key works in shell, but turns fail with missing key | Daemon reads env vars from its own process (or systemd unit), not your interactive shell | Run `splice key set <ENV_NAME> --stdin` (writes `keys.toml`, re-read per request with no restart). |
 | Daemon refuses to boot | Validation finding in `splice.toml` (fail-closed) | Run `splice check-config` to see every finding at once, or `splice check-config --fix`. |
 | Edits to `splice.toml` seem ignored | Only window keys reload live; other TOML keys are read at boot, and head restarts do not reload TOML | Run `splice check-config` then `splice restart`. |
+| Turns hit quota holds or fail to route | Provider account is rate-limited, held, or signed out | Run `splice accounts --available` and `splice usage --json` to pick an available model or re-authenticate via `splice login`. |
 | Sessions fail after `splice rotate-key` | Older sessions launched without the key helper still hold the retired turn key | Run `splice sessions relaunch` repeatedly until none remain. |
-| `POST /api/...` returns 401 or 403 | Wrong bearer key or non-loopback `Host` header | Use `<state>/mgmt-key` against `http://127.0.0.1:3096` (turn/desktop keys cannot call `/api/*`). |
+| `POST /api/...` returns 401 or 403 | Wrong bearer key or non-loopback `Host` header | Use `<state>/mgmt-key` against `http://127.0.0.1:3096` (turn/desktop/team keys cannot call admin `/api/*`). |
 | `splice doctor` warns about `wireTap` every run | `wireTap` override was left enabled on a head | Remove `wireTap` from `[heads.<key>.overrides]` and `splice restart`. |
 | Claude Desktop does not show new models, modes, or policy changes | Desktop reads its 3P config and `claude_desktop_config.json` only at startup | Fully quit Claude Desktop (not just close the window) and reopen it. |
 | Need to inspect raw upstream request/response | Debugging provider translation or refusals | Use `splice trace <head> --last 20` (on by default; disable per head with `[heads.<key>.overrides] trace = "false"` + restart). |

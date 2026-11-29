@@ -210,9 +210,13 @@ public class Daemon(
         clientVersions = clientVersions,
         compactionInstructions = compactionInstructions,
     ).also {
-        // `[server.probe]`: how every pool's servers are checked, set before any head (and so any pool) is built.
+        // `[server.probe]` and `[server.upstreams.<provider>]`: set before any head (and so any pool) is built.
         // Assigned rather than passed: every constructor between here and the pools is at its width ceiling.
-        it.providerAssembly.upstreamPools.configure(topology.server.probe, topologyDir)
+        it.providerAssembly.upstreamPools.configure(
+            topology.server.probe,
+            topologyDir,
+            topology.server.upstreams.keys,
+        )
     }
 
     // The collaborators the file-level/same-file helpers became (Kotlin style law, 2026-08-15;

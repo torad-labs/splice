@@ -161,10 +161,83 @@ class ServerAvailabilityFindingsTest {
         val tables = listOf(
             "[server.state]\nfile = \"box-state.txt\"\n",
             "[server.probe]\nkind = \"completion\"\nmodel = \"team-model\"\n",
+            "[server.upstreams.box]\nfile = \"upstreams.json\"\n",
         )
         for (table in tables) {
             val paths = refused(table + head()).map { it.path }.toSet()
             assertEquals(setOf("server.listen", "server.commands"), paths, table)
+        }
+    }
+
+    @Test
+    fun `dynamic upstreams allow omitting both base_url and static upstreams, or seeding with static upstreams`() {
+        val headlessBox = """
+            [providers.box]
+            dialect = "openai-chat"
+            auth = $API_KEY
+            [[providers.box.models]]
+            id = "team-model"
+            label = "team-model"
+            context_window = 131072
+            [heads.box]
+            provider = "box"
+            port = 3190
+            discovery_prefix = "claude-box--"
+            pinned_model = "team-model"
+            [heads.box.claude]
+            command = "claude-team"
+        """.trimIndent() + "\n"
+        val sources = listOf(
+            "file = \"upstreams.json\"\nevery_seconds = 3",
+            "url = \"http://box.lan:8080/upstreams\"",
+            "command = [\"/usr/local/bin/box-upstreams\"]",
+        )
+        for (source in sources) {
+            val read = ConfigFindings.read(
+                server("[server.upstreams.box]\n$source") + headlessBox,
+                directory,
+                configDir = directory,
+            )
+            val ready = assertInstanceOf(ConfigRead.Ready::class.java, read, read.toString())
+            assertEquals(setOf("box"), ready.topology.server.upstreams.keys)
+        }
+        val seeded = headlessBox.replace(
+            "auth = $API_KEY",
+            "auth = $API_KEY\n[[providers.box.upstreams]]\nname = \"gpu-1\"\nurl = \"http://10.0.0.21:8080/v1\"",
+        )
+        val seededRead = ConfigFindings.read(
+            server("[server.upstreams.box]\nfile = \"upstreams.json\"") + seeded,
+            directory,
+            configDir = directory,
+        )
+        assertInstanceOf(ConfigRead.Ready::class.java, seededRead, seededRead.toString())
+    }
+
+    @Test
+    fun `invalid server upstreams entries and mismatched providers are refused by key`() {
+        val anthropic = """
+            [providers.claude]
+            dialect = "anthropic-passthrough"
+            base_url = "https://api.example/v1"
+            auth = $API_KEY
+        """.trimIndent() + "\n"
+        val cases = listOf(
+            "[server.upstreams.missing]\nfile = \"u.json\"" to listOf("server.upstreams.missing"),
+            "[server.upstreams.claude]\nfile = \"u.json\"" to listOf("server.upstreams.claude"),
+            "[server.upstreams.box]\nevery_seconds = 5" to listOf("server.upstreams.box"),
+            "[server.upstreams.box]\nfile = \"u.json\"\nurl = \"http://box.lan:8080/u\"" to
+                listOf("server.upstreams.box"),
+            "[server.upstreams.box]\nfile = \" \"" to listOf("server.upstreams.box.file"),
+            "[server.upstreams.box]\nurl = \"ftp://box.lan/u\"" to listOf("server.upstreams.box.url"),
+            "[server.upstreams.box]\ncommand = []" to listOf("server.upstreams.box.command"),
+            "[server.upstreams.box]\ncommand = [\" \"]" to listOf("server.upstreams.box.command"),
+            "[server.upstreams.box]\nfile = \"u.json\"\nevery_seconds = 0" to
+                listOf("server.upstreams.box.every_seconds"),
+            "[server.upstreams.box]\nfile = \"u.json\"\n[server.probe]\nsingle_url = [\"box\"]" to
+                listOf("server.probe.single_url[0]"),
+        )
+        for ((lines, expected) in cases) {
+            assertEquals(expected, refused(server(lines) + head() + anthropic).map { it.path }, lines)
         }
     }
 }

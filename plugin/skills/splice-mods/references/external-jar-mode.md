@@ -134,10 +134,11 @@ file = "card.html"     # file under resources/; omit to answer via Mode.resource
 _meta = { ui = { csp = { connectDomains = [], resourceDomains = [] } } }
 ```
 
-### `kind = "door"` vs `kind = "mcp"`
+### `kind = "door"` vs `kind = "mcp"` vs Request-Lifecycle-Only Modes
 
-- **`door`**: Splice injects the tools into requests and answers them inside the turn loop across Anthropic, Chat Completions, and Responses providers. The client never sees the tool calls.
-- **`mcp`**: The daemon serves `initialize`, `tools/list`, `tools/call`, `resources/list`, and `resources/read` at `/mcp/<server>` (no child process). Terminal launches receive an `--mcp-config` file (unless `--strict-mcp-config` was passed); Claude Desktop receives a `desktop-mcp` stdio bridge entry in `claude_desktop_config.json`.
+- **`door`**: Splice injects declared tools into requests and answers them inside the turn loop across Anthropic, Chat Completions, and Responses providers. The client never sees the tool calls. Starter template: `modes/template`.
+- **`mcp`**: The daemon serves `initialize`, `tools/list`, `tools/call`, `resources/list`, and `resources/read` at `/mcp/<server>` (no child process). Terminal launches receive an `--mcp-config` file (unless `--strict-mcp-config` was passed); Claude Desktop receives a `desktop-mcp` stdio bridge entry in `claude_desktop_config.json`. Starter template: `modes/templateapp`.
+- **Request-Lifecycle-Only (API-only, zero-UI, zero-tool) mode:** Set `tools = []` with `kind = "door"`, omit `tools/` and `resources/`, and wire `[hooks.<moment>]` (in-process via `ModeHooks` or via external `http`/`mcp` workers). This attaches pure lifecycle interception (`session_start`, `before_tool_call`, `after_tool_call`, `on_stop`, `request`, `response`) without adding tool schemas or UI chrome. Built-in example: `modes/gather`.
 - **`on_for` validation findings (refuse boot):** `"door"` or `"head"` in `on_for`, naming a caller also in `[callers] off`, setting `on_for` beside `on = true`, or setting `on_for` beside a non-empty `[heads] only`.
 
 ## 5. MCP App `ui://` Pages & JSON-RPC `postMessage` Handshake

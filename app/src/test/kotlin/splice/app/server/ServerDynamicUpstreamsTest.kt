@@ -1,0 +1,296 @@
+package splice.app.server
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.app.Daemon
+import splice.app.cli.server.ServerCommand
+import splice.core.config.MgmtKey
+import splice.core.config.StatePaths
+import splice.core.terminal.TerminalOutput
+import splice.core.testing.TestPorts
+import splice.core.util.EnvReader
+import splice.head.awaitListening
+import splice.topology.TopologyLoader
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** End-to-end test for Issue #885 Gap 2: `[server.upstreams.<provider>]` reloads server URLs at runtime without
+ *  restarting the daemon; in-flight turns finish on the old address, session stickiness follows `name` to the new
+ *  address, empty lists return 503 cleanly, and malformed reloads keep the last-known-good server serving. */
+class ServerDynamicUpstreamsTest {
+    @TempDir
+    private lateinit var dir: Path
+
+    @Test
+    fun `in-flight turn finishes on old address while next turn in same session follows server name to new address`() =
+        runBlocking {
+            val oldStarted = CountDownLatch(1)
+            val releaseOld = CountDownLatch(1)
+            val oldBox = ChatBoxServer("old-box", onChat = {
+                oldStarted.countDown()
+                releaseOld.await(10, TimeUnit.SECONDS)
+            })
+            val newBox = ChatBoxServer("new-box")
+            val server = DynamicUpstreamsServer(dir)
+            try {
+                server.writeUpstreams("""[{"name":"gpu-1","url":"${oldBox.baseUrl}"}]""")
+                server.start()
+                server.awaitUpstreamUrl("gpu-1", oldBox.baseUrl)
+
+                // Start turn 1 on session "sess-1" and pause it mid-flight on old-box (gpu-1).
+                val inflight = server.turnAsync("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn one")
+                assertTrue(oldStarted.await(10, TimeUnit.SECONDS), "first turn should reach old-box")
+
+                // While turn 1 is in flight, hot-swap gpu-1's URL to new-box and add gpu-2 without restarting.
+                val secondBox = ChatBoxServer("gpu-2-box")
+                try {
+                    val swapped = """[{"name":"gpu-2","url":"${secondBox.baseUrl}"},""" +
+                        """{"name":"gpu-1","url":"${newBox.baseUrl}"}]"""
+                    server.writeUpstreams(swapped)
+                    server.awaitUpstreamUrl("gpu-1", newBox.baseUrl)
+                    server.awaitUpstreamUrl("gpu-2", secondBox.baseUrl)
+
+                    // Turn 2 in the SAME session follows the server name "gpu-1" to new-box (gpu-2 is listed first).
+                    val second = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn two")
+                    assertEquals(200, second.statusCode(), second.body())
+                    assertTrue("new-box" in second.body(), second.body())
+
+                    // OpenAI chat route also serves from the updated directory without restart.
+                    server.writeUpstreams("""[{"name":"gpu-1","url":"${newBox.baseUrl}"}]""")
+                    server.awaitUpstreamCount(1)
+                    val openAi = server.turn("/claude-dyn/v1/chat/completions", prompt = "openai turn")
+                    assertEquals(200, openAi.statusCode(), openAi.body())
+                    assertTrue("new-box" in openAi.body(), openAi.body())
+
+                    // Release old-box: the in-flight turn finishes cleanly on the old address!
+                    releaseOld.countDown()
+                    val first = inflight.get(10, TimeUnit.SECONDS)
+                    assertEquals(200, first.statusCode(), first.body())
+                    assertTrue("old-box" in first.body(), first.body())
+
+                    verifyMalformedAndEmptyRecovery(server, newBox.baseUrl)
+                } finally {
+                    secondBox.stop()
+                }
+            } finally {
+                releaseOld.countDown()
+                server.close()
+                oldBox.stop()
+                newBox.stop()
+            }
+        }
+
+    private suspend fun verifyMalformedAndEmptyRecovery(server: DynamicUpstreamsServer, baseUrl: String) {
+        // Malformed file preserves last-known-good server and keeps serving.
+        server.writeUpstreams("{not valid json")
+        val duringBad = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn three")
+        assertEquals(200, duringBad.statusCode(), duringBad.body())
+        assertTrue("new-box" in duringBad.body(), duringBad.body())
+
+        // Empty list clears the pool and returns clean 503 until a server returns.
+        server.writeUpstreams("[]")
+        server.awaitUpstreamCount(0)
+        val empty = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn four")
+        assertEquals(503, empty.statusCode(), empty.body())
+        val emptyOpenAi = server.turn("/claude-dyn/v1/chat/completions", prompt = "empty openai")
+        assertEquals(503, emptyOpenAi.statusCode(), emptyOpenAi.body())
+
+        server.writeUpstreams("""{"upstreams":[{"name":"gpu-1","url":"$baseUrl"}]}""")
+        server.awaitUpstreamUrl("gpu-1", baseUrl)
+        val recovered = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn five")
+        assertEquals(200, recovered.statusCode(), recovered.body())
+        assertTrue("new-box" in recovered.body(), recovered.body())
+    }
+}
+
+private class ChatBoxServer(private val label: String, private val onChat: () -> Unit = {}) {
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/health") { exchange ->
+            exchange.use {
+                val ok = """{"status":"ok"}""".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, ok.size.toLong())
+                exchange.responseBody.write(ok)
+            }
+        }
+        createContext("/v1/chat/completions") { exchange ->
+            exchange.use {
+                val body = exchange.requestBody.use { stream -> stream.readBytes().decodeToString() }
+                check(body.isNotEmpty())
+                onChat()
+                val streamed = "\"stream\":true" in body.replace(" ", "")
+                val type = if (streamed) "text/event-stream" else "application/json"
+                val reply = if (streamed) streamReply() else wholeReply()
+                val bytes = reply.toByteArray()
+                exchange.responseHeaders.add("Content-Type", type)
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.write(bytes)
+            }
+        }
+        executor = java.util.concurrent.Executors.newCachedThreadPool()
+        start()
+    }
+
+    private fun wholeReply(): String =
+        """{"id":"c1","object":"chat.completion","model":"team-model",""" +
+            """"choices":[{"index":0,"message":{"role":"assistant","content":"answer from $label"},""" +
+            """"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}"""
+
+    private fun streamReply(): String =
+        "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"team-model\"," +
+            "\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"answer from $label\"}," +
+            "\"finish_reason\":null}]}\n\n" +
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"team-model\"," +
+            "\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"team-model\"," +
+            "\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8}}\n\n" +
+            "data: [DONE]\n\n"
+
+    val baseUrl: String get() = "http://127.0.0.1:${server.address.port}/v1"
+
+    fun stop() {
+        server.stop(0)
+    }
+}
+
+private class DynamicUpstreamsServer(private val dir: Path) {
+    private val control = TestPorts.reserve()
+    private val listen = TestPorts.reserve()
+    private val upstreamsFile = dir.resolve("upstreams.json")
+    private val stateDir = dir.resolve("state")
+    private val paths = StatePaths(baseOverride = stateDir)
+    private val http = HttpClient.newHttpClient()
+    private val config = dir.resolve("splice.toml")
+    private val daemon: Daemon
+    private lateinit var key: String
+
+    init {
+        val providerKey = Files.writeString(dir.resolve("box.key"), "box-key")
+        // Deliberately omits BOTH base_url and static [[providers.box.upstreams]]!
+        val toml = """
+            [daemon]
+            control_port = $control
+            [server]
+            listen = "127.0.0.1:$listen"
+            commands = ["claude-dyn"]
+            [server.upstreams.box]
+            file = "upstreams.json"
+            every_seconds = 1
+
+            [providers.box]
+            dialect = "openai-chat"
+            local = false
+            auth = { kind = "api-key", file = "$providerKey" }
+            health_seconds = 1
+            [[providers.box.models]]
+            id = "team-model"
+            context_window = 131072
+            [heads.box]
+            provider = "box"
+            port = ${TestPorts.reserve()}
+            discovery_prefix = "claude-dyn--"
+            pinned_model = "team-model"
+            [heads.box.claude]
+            command = "claude-dyn"
+        """.trimIndent()
+        Files.writeString(config, toml)
+        daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
+    }
+
+    suspend fun start() {
+        daemon.start()
+        awaitListening(control, listen)
+        val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
+        val printed = StringBuilder()
+        val command = ServerCommand(
+            TerminalOutput { printed.appendLine(it) },
+            TerminalOutput { },
+            EnvReader { env[it] },
+        )
+        assertEquals(0, command.run(listOf("key", "create", "--person", "ola@example.com")), printed.toString())
+        key = printed.lines().first()
+    }
+
+    fun writeUpstreams(json: String) {
+        Files.writeString(upstreamsFile, json)
+    }
+
+    suspend fun awaitUpstreamUrl(name: String, expectedUrl: String) = withTimeout(10_000) {
+        while (true) {
+            val rows = upstreams().getValue("upstreams").jsonArray.map { it.jsonObject }
+            if (rows.any { matchesHealthy(it, name, expectedUrl) }) return@withTimeout
+            delay(API_CHECK_INTERVAL_MS)
+        }
+    }
+
+    private fun matchesHealthy(row: JsonObject, name: String, expectedUrl: String): Boolean {
+        val sameTarget = row["name"]?.jsonPrimitive?.content == name &&
+            row["url"]?.jsonPrimitive?.content == expectedUrl
+        return sameTarget && row["healthy"]?.jsonPrimitive?.content == "true"
+    }
+
+    suspend fun awaitUpstreamCount(expected: Int) = withTimeout(10_000) {
+        while (upstreams().getValue("upstreams").jsonArray.size != expected) {
+            delay(API_CHECK_INTERVAL_MS)
+        }
+    }
+
+    fun turn(path: String, sessionId: String? = null, prompt: String = "hi"): HttpResponse<String> =
+        http.send(turnRequest(path, sessionId, prompt), HttpResponse.BodyHandlers.ofString())
+
+    fun turnAsync(
+        path: String,
+        sessionId: String? = null,
+        prompt: String = "hi",
+    ): CompletableFuture<HttpResponse<String>> =
+        http.sendAsync(turnRequest(path, sessionId, prompt), HttpResponse.BodyHandlers.ofString())
+
+    suspend fun close() {
+        daemon.stop()
+        http.close()
+    }
+
+    private fun turnRequest(path: String, sessionId: String?, prompt: String): HttpRequest {
+        val body = """{"model":"team-model","max_tokens":32,"messages":[{"role":"user","content":"$prompt"}]}"""
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen$path"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .apply { sessionId?.let { header("X-Claude-Code-Session-Id", it) } }
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+    }
+
+    private fun upstreams(): JsonObject {
+        val ask = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$control/api/server/upstreams"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer ${MgmtKey(paths).get()}")
+            .GET()
+            .build()
+        val reply = http.send(ask, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, reply.statusCode(), reply.body())
+        return Json.parseToJsonElement(reply.body()).jsonObject
+    }
+}
+
+private const val API_CHECK_INTERVAL_MS = 50L

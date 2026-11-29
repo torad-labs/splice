@@ -445,7 +445,7 @@ splice ships a Claude Code plugin, `splice@skills-dir`, inside `splice.jar`. It 
 
 | Skill | What it teaches |
 | --- | --- |
-| `splice-usage` | Operating and troubleshooting an install with the `splice` CLI and the control plane `/api/*`: status, failed turns, missing keys, sessions, usage, logs, `splice.toml` and runtime knobs, door and head lanes, providers and logins, restarts and config layering |
+| `splice` | Operating and troubleshooting an install with the `splice` CLI and the control plane `/api/*`: status and doctor, account availability, failed turns, missing keys, sessions, usage, logs, wire and traces, `splice.toml` and runtime knobs, door and head lanes, providers and logins, restarts and config layering |
 | `splice-peer` | The channel order above, peer names and IDs, launching detached worker seats, sending and checking receipts, reading, stopping and resuming peer sessions, `--as` rules, pruning and delivery troubleshooting |
 | `splice-mods` | Writing TypeScript Mods v2 (`splice mod install`) and external JAR modes (`[[mods.jar]]`), MCP tools, `ui://` apps, door hooks and routes, and checking them against the live daemon |
 | `splice-desktop-policy` | Claude Desktop third-party managed policy on splice: policy layers and overrides, the model picker, Code-tab context windows, `behavesAs` and `maxEffort`, and the managed `processWrapper` |

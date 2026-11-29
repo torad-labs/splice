@@ -160,7 +160,12 @@ public class UpstreamApi(
      *  operator. */
     internal fun noneUp(head: String): String? {
         val pool = upstreams.of(head)?.takeUnless { it.up } ?: return null
-        val names = pool.upstreams.joinToString(", ") { it.name }
+        val listed = pool.upstreams
+        if (listed.isEmpty()) {
+            return "no upstream of ${pool.provider} is available right now: its upstream source lists none; " +
+                "a turn is served as soon as one appears"
+        }
+        val names = listed.joinToString(", ") { it.name }
         return "no upstream of ${pool.provider} is up ($names): none passed its last health check; " +
             "a turn is served again as soon as one does"
     }

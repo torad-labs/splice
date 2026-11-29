@@ -233,13 +233,13 @@ Account pools (more than one sign-in for one provider) are not declared in `spli
 
 ### Pooled upstreams
 
-`[[providers.<id>.upstreams]]` lists several servers that run the same model behind one provider ([UpstreamConfig.kt](../../core/src/main/kotlin/splice/core/topology/UpstreamConfig.kt)). Each entry takes a required `name` (a letter or digit, then up to 63 letters, digits, `.`, `_` or `-`; unique within the provider) and a required `url` (the server's API root, an `http` or `https` URL with a host). Rules checked at boot:
+`[[providers.<id>.upstreams]]` lists several servers that run the same model behind one provider ([UpstreamConfig.kt](../../core/src/main/kotlin/splice/core/topology/UpstreamConfig.kt)). Each entry takes a required `name` (a letter or digit, then up to 63 letters, digits, `.`, `_` or `-`; unique within the provider) and a required `url` (the server's API root, an `http` or `https` URL with a host), and an optional `health_path` (a path starting with `/`, asked in place of `/health`). Rules checked at boot:
 
 - Pools are for `openai-chat` providers only.
 - Leave `base_url` out, or set it to the first upstream's URL.
 - Each server is asked `GET /health` beside its API root (`http://host:8080/v1` is checked at `http://host:8080/health`) every `health_seconds`. A turn goes to a healthy server with the fewest turns in flight. A [`[server.probe]`](#server-mode) of kind `completion` replaces the health check for team servers.
 
-There is no `[server.upstreams]` table: the pool is the provider's, and `GET /api/server/upstreams` lists each upstream's provider, name, URL, health and turns in flight. See [Several model servers behind one provider](team-server-mode.md#several-model-servers-behind-one-provider).
+`[server.upstreams.<provider>]` can supply this list from a file, a URL or a command and re-read it without a restart; a provider that has one may leave out both `base_url` and `[[providers.<id>.upstreams]]`. See [Server mode](#server-mode) for its keys and [Upstream addresses that change while the server runs](team-server-mode.md#upstream-addresses-that-change-while-the-server-runs). `GET /api/server/upstreams` lists each upstream's provider, name, URL, health and turns in flight. See [Several model servers behind one provider](team-server-mode.md#several-model-servers-behind-one-provider).
 
 ```toml
 [providers.vllm]
@@ -519,6 +519,7 @@ TypeScript mods installed with `splice mod install` live under `<state>/mods/` a
 | `limits`, `reference`, `teams`, `export`, `budgets`, `client`, `signin`, `telemetry`, `forward_auth`, `backup` | table | as below | Server controls. |
 | `state` | table | unset | External upstream state signal. |
 | `probe` | table | health check | Pooled upstream readiness check. |
+| `upstreams` | map of tables | empty | `[server.upstreams.<provider>]`: a source that supplies an `openai-chat` provider's servers and is re-read without a restart. |
 | `cost_meters` | map of tables | empty | Named external hourly cost meters. |
 
 `[server]` cannot run beside an enabled `[share]`. Keys imported from another gateway keep their own prefix (4 to 64 ASCII letters, digits, `_` and `-`); import is an admin API call, not a setting. See [Key format and import](team-server-mode.md#key-format-and-import).
@@ -539,6 +540,8 @@ TypeScript mods installed with `splice mod install` live under `<state>/mods/` a
 | `[server.probe]` | `timeout_seconds`, `every_seconds` | integers / 30, 60 | Completion probe timeout and interval, each at least 1. A health probe keeps the provider's `health_seconds`. |
 | `[server.probe]` | `at_start` | bool / true | With a completion probe, hold each pool member out until it first passes. |
 | `[server.probe]` | `single_url` | string array / empty | `openai-chat` providers on one `base_url` to probe like a one-server pool; each takes no turn until its probe passes. |
+| `[server.upstreams.<provider>]` | `file`, `url`, `command` | string; string; string array / unset | Exactly one source of the provider's servers as JSON (`name`, `url`, optional `health_path`): a file path (relative to `splice.toml`'s folder), an `http(s)` URL, or a command and its arguments. The provider must be declared and speak `openai-chat`. See [the operator guide](team-server-mode.md#upstream-addresses-that-change-while-the-server-runs). |
+| `[server.upstreams.<provider>]` | `every_seconds` | integer / 5 | How often the source is re-read, at least 1. |
 | `[server.reference]` | `input_usd_per_mtok`, `cached_usd_per_mtok`, `output_usd_per_mtok` | numbers / unset each | A hosted model's prices per million tokens, shown beside each report's cost. 0 or more. |
 | `[server.teams]` | `by_domain` | map of string / empty | Quoted email domain to team, for a person with no team of their own. |
 | `[server.budgets]` | `person_daily_usd` | number / unset | Default daily USD budget per person, more than 0. |

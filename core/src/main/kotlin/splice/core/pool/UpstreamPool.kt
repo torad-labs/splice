@@ -38,6 +38,13 @@ public data class UpstreamReading(
     val inflight: Int,
 )
 
+/** What changed when [UpstreamPool.updateServers] applied a new server list at runtime. */
+public data class UpstreamDiff(
+    val added: List<UpstreamConfig>,
+    val removed: List<UpstreamConfig>,
+    val changed: Boolean,
+)
+
 /** One server's state, read and changed only under its pool's lock. */
 internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) {
     /** Held out from the start and not yet passed a check, so it has never taken a turn. */
@@ -49,6 +56,28 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
 
     fun reading(provider: String): UpstreamReading =
         UpstreamReading(provider, config.name, config.url, healthy, inflight)
+
+    fun markDown(provider: String, why: String, othersUp: Boolean, log: LogSink, loud: Boolean = healthy) {
+        if (loud) {
+            val others = if (othersUp) "the others take its turns" else "none is up"
+            log("[$provider] upstream ${config.name} $why; $others until it passes a health check\n")
+        }
+        healthy = false
+    }
+
+    fun markChecked(provider: String, ready: Boolean, said: String, othersUp: Boolean, log: LogSink) {
+        val first = !asked
+        asked = true
+        if (ready) {
+            val again = if (held) "" else " again"
+            if (!healthy) log("[$provider] upstream ${config.name} passed its health check; it takes turns$again\n")
+            healthy = true
+            held = false
+        } else {
+            // A server held out from the start says why at its first check, as one taken out does when it goes down.
+            markDown(provider, "failed its health check ($said)", othersUp, log, loud = healthy || held && first)
+        }
+    }
 }
 
 public class UpstreamPool(
@@ -61,7 +90,7 @@ public class UpstreamPool(
     cap: Int = 0,
     /** Whether a server takes turns before its first check answers: true, as server mode always did, unless a
      *  completion probe holds each one out until it passes. */
-    startHealthy: Boolean = true,
+    private val startHealthy: Boolean = true,
     /** Whether an uncapped pool may still try down servers when none is up, for legacy health checks only. */
     private val allowUnhealthyFallback: Boolean = startHealthy,
     /** The seconds between two checks of a server, server mode's `Retry-After` on a turn refused because none is up
@@ -69,7 +98,7 @@ public class UpstreamPool(
      *  already under way; a client that tries sooner is only refused again. */
     public val recheckSeconds: Long = 1,
 ) {
-    private val members = upstreams.map { UpstreamMember(it, startHealthy) }
+    private var members: List<UpstreamMember> = upstreams.map { UpstreamMember(it, startHealthy) }
     private val homes = SessionHomes()
 
     // The most turns each server takes at once (server mode's `inflight_per_upstream`); 0 takes any number.
@@ -78,16 +107,36 @@ public class UpstreamPool(
     // The turns server mode admitted that have not leased yet, by the id it named each by: each holds a place.
     private val reservations = HashSet<String>()
 
-    /** The servers as the file lists them: their names, and where each is asked for its health. */
-    public val upstreams: List<UpstreamConfig> = upstreams.toList()
+    /** The servers as the pool currently lists them: their names, and where each is asked for its health. */
+    public val upstreams: List<UpstreamConfig>
+        @Synchronized get() = members.map { it.config }
 
     /** Whether any server can take a turn. */
     public val up: Boolean
         @Synchronized get() = members.any { it.healthy }
 
-    /** Every server as it reads now, in the file's order. */
+    /** Every server as it reads now, in the pool's current order. */
     @Synchronized
     public fun readings(): List<UpstreamReading> = members.map { it.reading(provider) }
+
+    /** Hot-swaps this pool's active server list without restarting. Entries matching an existing `(name, url,
+     *  healthPath)` reuse their exact member instance (keeping health and in-flight count). Entries whose URL or
+     *  health path changed under the same name get a new member while in-flight leases keep finishing on the old
+     *  member and session stickiness follows the server's name to the new address. */
+    @Synchronized
+    public fun updateServers(next: List<UpstreamConfig>): UpstreamDiff {
+        val previous = members
+        val nextConfigs = next.toList()
+        if (previous.map { it.config } == nextConfigs) {
+            return UpstreamDiff(emptyList(), emptyList(), changed = false)
+        }
+        val previousByConfig = previous.associateBy { it.config }
+        val nextConfigSet = nextConfigs.toSet()
+        members = nextConfigs.map { cfg -> previousByConfig[cfg] ?: UpstreamMember(cfg, startHealthy) }
+        val added = nextConfigs.filter { it !in previousByConfig }
+        val removed = previous.map { it.config }.filter { it !in nextConfigSet }
+        return UpstreamDiff(added = added, removed = removed, changed = true)
+    }
 
     /** A place for the turn server mode names [turn], with each server taking at most [most] turns at once from now
      *  (`inflight_per_upstream`, #791): true when the healthy servers' room, less the places already reserved, has one
@@ -159,26 +208,31 @@ public class UpstreamPool(
     private fun room(servers: List<UpstreamMember>): Long =
         servers.sumOf { (each - it.inflight).coerceAtLeast(0).toLong() }
 
+    /** What a health check of the exact server [upstream] found; ignored if that server was removed or replaced by a
+     *  different address under the same name while the check was in flight. */
+    @Synchronized
+    public fun checked(upstream: UpstreamConfig, healthy: Boolean, said: String) {
+        val member = members.firstOrNull { it.config == upstream } ?: return
+        val othersUp = members.any { it !== member && it.healthy }
+        member.markChecked(provider, healthy, said, othersUp, log)
+    }
+
     /** What a health check of the server [name] found; [said] is how it answered, for the log. */
     @Synchronized
     public fun checked(name: String, healthy: Boolean, said: String) {
         val member = members.firstOrNull { it.config.name == name } ?: return
-        val first = !member.asked
-        member.asked = true
-        if (healthy) {
-            val again = if (member.held) "" else " again"
-            if (!member.healthy) log("[$provider] upstream $name passed its health check; it takes turns$again\n")
-            member.healthy = true
-            member.held = false
-        } else {
-            // A server held out from the start says why at its first check, as one taken out does when it goes down.
-            down(member, "failed its health check ($said)", loud = member.healthy || member.held && first)
-        }
+        val othersUp = members.any { it !== member && it.healthy }
+        member.markChecked(provider, healthy, said, othersUp, log)
     }
 
     @Synchronized
     internal fun refused(member: UpstreamMember) {
-        down(member, "took no connection")
+        if (members.none { it === member }) {
+            member.healthy = false
+            return
+        }
+        val othersUp = members.any { it !== member && it.healthy }
+        member.markDown(provider, "took no connection", othersUp, log)
     }
 
     @Synchronized
@@ -188,14 +242,6 @@ public class UpstreamPool(
 
     @Synchronized
     internal fun healthy(member: UpstreamMember): Boolean = member.healthy
-
-    private fun down(member: UpstreamMember, why: String, loud: Boolean = member.healthy) {
-        if (loud) {
-            val others = if (members.any { it !== member && it.healthy }) "the others take its turns" else "none is up"
-            log("[$provider] upstream ${member.config.name} $why; $others until it passes a health check\n")
-        }
-        member.healthy = false
-    }
 }
 
 /** One turn's place on one server of a pool, given back once however often [release] is called. */

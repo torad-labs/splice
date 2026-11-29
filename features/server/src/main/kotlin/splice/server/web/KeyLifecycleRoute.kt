@@ -97,7 +97,15 @@ private class KeyRevocationStream(private val credentials: KeyAdmission, private
 
 private val peoplePath = listOf(SERVER_ROOT, "people")
 private val eventsPath = listOf(SERVER_ROOT, "keys", "events")
+
+// why: The owner follows the two fixed prefix segments, server and people, in the normalized path.
 private const val PERSON_SEGMENT = 2
+
+// why: Only /server/people/{person}/status is a status read; extra segments belong to other routes.
 private const val STATUS_SEGMENTS = 4
+
+// why: Even with no revocations, recheck admin access and keep the idle SSE connection active every five seconds.
 private const val HEARTBEAT_MS = 5_000L
+
+// why: A client that stops reading must not hold a bounded subscriber slot indefinitely while a frame flushes.
 private const val WRITE_MS = 5_000L

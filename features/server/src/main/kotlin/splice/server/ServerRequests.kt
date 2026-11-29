@@ -138,7 +138,7 @@ internal class ServerRequests(
     private val drain = DrainGate(parts.limits.load)
     private val forwardAuth = ForwardAuthRoute(server, parts.keys, parts.people, adminAccess, browser, voice, drain)
     private val publicRoutes = ServerPublicRoutes(server, addresses, secure, voice, forwardAuth)
-    private val keyAdmission = KeyAdmission(parts.keys, addresses, log)
+    private val keyAdmission = KeyAdmission(parts.keys, addresses, drain, log)
     private val lifecycle = KeyLifecycleRoute(parts.keys, keyAdmission, adminAccess, voice, drain)
     private val readiness = ServerReadinessRoute(
         keyAdmission,

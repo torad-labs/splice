@@ -109,11 +109,19 @@ internal class Succession(
     private fun succeed(lock: DaemonLock, controlPort: Int): LockOutcome {
         container?.requestingRetirement()
         val status = ask.ask(controlPort)
+        if (container?.recovering == true) return recoverAfterAsk(lock, controlPort, status)
         if (status == HTTP_ACCEPTED) return lockWait.awaitHandOver(lock)
         err.line(
             "[daemon] the daemon on :$controlPort did not take the hand-over (${status ?: "no answer"}); " +
                 "this start leaves it serving",
         )
         return lockWait.acquire(lock, controlPort)
+    }
+
+    private fun recoverAfterAsk(lock: DaemonLock, controlPort: Int, status: Int?): LockOutcome {
+        // The old listener can already be detached even when its worker still owns state.
+        if (status != HTTP_ACCEPTED && lockWait.peerServing(controlPort)) return LockOutcome.PEER_SERVING
+        err.line("[daemon] waiting for the predecessor to release state for container recovery")
+        return if (lock.awaitRelease()) LockOutcome.WON else LockOutcome.EXPIRED
     }
 }

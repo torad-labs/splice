@@ -67,7 +67,9 @@ function select(root: string, name: string): void {
 
 // The daemon discovers models before it starts its listeners. Hold that real upstream request to
 // observe the gap without adding a timing hook to the executable.
-function holdDiscovery(upstream: Upstream) {
+function holdDiscovery(upstream: { port: number | undefined }) {
+  const port = upstream.port;
+  if (port === undefined) throw new Error("discovery fixture requires a TCP upstream");
   const asked = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
   const server = Bun.serve({
@@ -78,7 +80,7 @@ function holdDiscovery(upstream: Upstream) {
         asked.resolve();
         await proceed.promise;
       }
-      return fetch(new Request(`http://127.0.0.1:${upstream.port}${path}`, req));
+      return fetch(new Request(`http://127.0.0.1:${port}${path}`, req));
     },
   });
   return { asked: asked.promise, release: proceed.resolve, server, url: `http://127.0.0.1:${server.port}/v1` };
@@ -325,6 +327,107 @@ test.skipIf(process.platform !== "linux")("an unrecorded transfer cannot start t
     candidate.release();
     candidate.server.stop(true);
     upstream.stop();
+    await s.dispose();
+  }
+}, 180_000);
+
+test.skipIf(process.platform !== "linux")("cold recovery waits past the ordinary lock window without cutting a held answer", async () => {
+  const s = await Splice.create("");
+  const releases = join(s.home, "releases");
+  mkdirSync(releases);
+  const [team, head] = [await freePort(), await freePort()];
+  const finish = Promise.withResolvers<void>();
+  let discoveries = 0;
+  let fencedPredecessor: number | undefined;
+  let recoveredBeforeExit = false;
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname.endsWith("/models")) {
+        discoveries++;
+        if (fencedPredecessor !== undefined && existsSync(`/proc/${fencedPredecessor}`)) recoveredBeforeExit = true;
+        return Response.json({ data: [{ id: model }] });
+      }
+      const chunk = (word: string, stop: string | null) =>
+        `data: ${JSON.stringify({ id: "held", model, choices: [{ index: 0, delta: { content: word }, finish_reason: stop }] })}\n\n`;
+      return new Response(new ReadableStream({
+        async start(out) {
+          const encoder = new TextEncoder();
+          out.enqueue(encoder.encode(chunk("recovery-prefix", null)));
+          await finish.promise;
+          out.enqueue(encoder.encode(chunk("recovery-tail", "stop") + "data: [DONE]\n\n"));
+          out.close();
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const candidate = holdDiscovery(upstream);
+  const config = (url: string) => `[server]\nlisten = "127.0.0.1:${team}"\ncommands = ["${command}"]\ndrain_seconds = 90\n` +
+    mockHead({ key: "mock", port: head, command, url, model, provider: "local = false" });
+  stage(s, releases, "good-held", config(`http://127.0.0.1:${upstream.port}/v1`));
+  stage(s, releases, "unproven-held", config(candidate.url));
+  select(releases, "good-held");
+  const owner = activate(s, releases, team, head);
+  try {
+    const predecessor = await servingPid(s);
+    await until("the initial release is ready", () => s.logTail().includes("container release good-held is ready"));
+    const key = json<{ key: string }>(s.cli(["server", "key", "create", "--person", person, "--json"])).key;
+    const held = await fetch(`http://127.0.0.1:${team}/${command}/v1/messages`, {
+      method: "POST", headers: { "x-api-key": key, "content-type": "application/json" }, body: requestBody(true),
+    });
+    expect(held.status).toBe(200);
+    const stream = held.body!.getReader();
+    await readUntil(stream, "recovery-prefix");
+    let ended = false;
+    const tail = readUntil(stream).then(
+      (body) => { ended = true; return body; },
+      (failure) => { ended = true; return String(failure); },
+    );
+
+    const run = readdirSync(s.home).map((name) => join(s.home, name)).find((path) => existsSync(join(path, "1.ready")));
+    if (run === undefined) throw new Error("could not find the socket owner's state directory");
+    mkdirSync(join(run, "1.transferred"));
+    const bootsBeforeHandover = discoveries;
+    select(releases, "unproven-held");
+    owner.kill("SIGHUP");
+    await until("the predecessor has fenced its listeners", () => s.logTail().includes("retire: background work closed"));
+    fencedPredecessor = predecessor;
+    const abandoned = s.logTail().match(/starting container release unproven-held \(pid (\d+)\)/)?.[1];
+    if (abandoned === undefined) throw new Error("owner did not name the replacement it started");
+    // Force rollback now, so the test crosses one 57-second wait, not two.
+    process.kill(Number(abandoned), "SIGTERM");
+    await until("the rollback worker begins waiting on state", () => {
+      if (ended) throw new Error("ordered stop cut the held answer before its upstream finished");
+      return s.logTail().includes("waiting for the predecessor to release state for container recovery");
+    });
+    const beganWaiting = Date.now();
+    await until("recovery waits longer than ordinary succession", () => {
+      if (ended) throw new Error("ordered stop cut the held answer before its upstream finished");
+      if (owner.exitCode !== null) throw new Error("socket owner gave up while its predecessor was alive");
+      if (discoveries !== bootsBeforeHandover || existsSync(join(run, "3.ready"))) {
+        throw new Error("recovery entered startup before the unrecorded predecessor exited");
+      }
+      return Date.now() - beganWaiting > 59_000;
+    }, 70_000);
+    expect(existsSync(`/proc/${predecessor}`)).toBe(true);
+    finish.resolve();
+    const answer = await tail;
+    expect(answer).toContain("recovery-tail");
+    expect(answer).toContain('"message_stop"');
+    await until("the last ready release serves after the predecessor exits", () =>
+      readFileSync(s.log, "utf8").split("container release good-held is ready").length === 3, 60_000);
+    expect(await servingPid(s)).not.toBe(predecessor);
+    expect(existsSync(`/proc/${predecessor}`)).toBe(false);
+    expect(recoveredBeforeExit).toBe(false);
+    expect((await fetch(`http://127.0.0.1:${team}/server/profile`, { headers: { "x-api-key": key } })).status).toBe(200);
+  } catch (failure) {
+    throw new Error(`${failure}\n${s.logTail(12_000)}`, { cause: failure });
+  } finally {
+    finish.resolve();
+    owner.kill("SIGTERM");
+    candidate.release();
+    candidate.server.stop(true);
+    upstream.stop(true);
     await s.dispose();
   }
 }, 180_000);

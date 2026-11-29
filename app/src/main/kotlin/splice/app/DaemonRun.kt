@@ -22,6 +22,7 @@ import splice.app.daemon.DaemonLock
 import splice.core.util.AsyncFileIo
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -139,6 +140,7 @@ internal class DaemonRun(
         shutdownSignal: CompletableDeferred<Unit>,
         budgets: ResolvedBudgets,
     ) {
+        var unrecorded: IOException? = null
         process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
             if (container == null) {
                 startup.join()
@@ -149,16 +151,33 @@ internal class DaemonRun(
                 daemon.retire()
                 daemon.adopted.requireDetached()
                 check(AsyncFileIo.drain()) { "container handover could not flush the file lane" }
-                container.transferred()
-                lock.close()
+                try {
+                    container.transferred()
+                    lock.close()
+                } catch (failure: IOException) {
+                    unrecorded = failure
+                }
             }
         }
-        // Kept turns get their full drain window; cleanup still has the same ceiling as an ordinary stop.
-        val finishCap = budgets.retiredFinishMs + budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS
+        // A failed receipt does not transfer ownership. Finish already-detached answers within the
+        // configured stop drain while still holding the lock, then go through ordered stop.
+        val finishMs = unrecorded?.let { TimeUnit.SECONDS.toMillis(daemon.serverDrainSeconds.toLong()) }
+            ?: budgets.retiredFinishMs
+        finishAnswers(daemon, shutdownSignal, finishMs, budgets.stopDeadlineMs)
+        unrecorded?.let { throw it }
+    }
+
+    private suspend fun finishAnswers(
+        daemon: Daemon,
+        shutdownSignal: CompletableDeferred<Unit>,
+        finishMs: Long,
+        stopDeadlineMs: Long,
+    ) {
+        val finishCap = finishMs + stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS
         process.runBoundedTeardown(finishCap, hardHalt) {
             coroutineScope {
                 val finishing = launch {
-                    boundary.runCatchingDaemonBoundary { daemon.finish(budgets.retiredFinishMs) }
+                    boundary.runCatchingDaemonBoundary { daemon.finish(finishMs) }
                 }
                 select<Unit> {
                     shutdownSignal.onAwait { }

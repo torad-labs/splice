@@ -12,7 +12,6 @@ import splice.daemonclient.ControlPlaneClient
 import splice.server.ServerTlsPreflight
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 
 /**
  * Private status between a Linux socket owner and the JVMs it starts. Only the serving worker records readiness;
@@ -23,7 +22,7 @@ internal class ContainerWorker(private val env: EnvReader) {
     private val predecessor = env(SPLICE_SUCCEEDS)?.takeIf(String::isNotBlank)?.let {
         Predecessor(it.toLong(), requireNotNull(env("SPLICE_CONTAINER_PREDECESSOR")?.toLongOrNull()))
     }
-    private val recovery = env("SPLICE_CONTAINER_RECOVERY") == "yes"
+    val recovering: Boolean = env("SPLICE_CONTAINER_RECOVERY") == "yes"
     private val ticket = requireNotNull(env("SPLICE_CONTAINER_TICKET")?.toLongOrNull()?.takeIf { it > 0L }) {
         "socket-worker requires a container owner's generation ticket"
     }
@@ -64,11 +63,11 @@ internal class ContainerWorker(private val env: EnvReader) {
     fun requireTransfer() {
         val previous = predecessor ?: return
         if (Files.isRegularFile(receipt(previous.ticket))) return
-        check(recovery) { "container handover was not completed by the predecessor" }
+        check(recovering) { "container handover was not completed by the predecessor" }
         // A last-good restart authorised by the owner is a cold recovery, not a successful live transfer.
         ProcessHandle.of(previous.pid).orElse(null)
-            ?.takeIf { it.parent().orElse(null) == parent }
-            ?.onExit()?.get(LOCK_WAIT_POLLS * LOCK_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)
+            ?.takeIf { it != ProcessHandle.current() && it.parent().orElse(null) == parent }
+            ?.onExit()?.get()
     }
 
     fun transferred() {

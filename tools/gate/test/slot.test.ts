@@ -34,6 +34,8 @@ const SYSTEM_PATH = ((): string => {
   return `${bin}:/usr/bin:/bin`;
 })();
 
+const GIB = 2 ** 30;
+
 /** A build root whose `gradlew` records how it was called — and what the holder file said. `$DIR` is this
  *  root, spelled out: a fake build that computes it with `$(dirname "$0")` INSIDE a trap body makes bash
  *  parse that substitution at the moment the signal lands, and bash loses that parse (see the signalled
@@ -187,7 +189,7 @@ describe("the gradle slot", () => {
   test("the pre-push tree's gradle gets one worker per idle core, never fewer than 2 nor more than 6", async () => {
     const workers = async (cores: number, load: number): Promise<string> => {
       const push = fakeBuildRoot();
-      await runUnderSlot({ layout: push.layout, label: "pre-push", args: ["help"], env: { CI: "", PATH: push.path }, machine: () => ({ cores, load }) });
+      await runUnderSlot({ layout: push.layout, label: "pre-push", args: ["help"], env: { CI: "", PATH: push.path }, machine: () => ({ cores, load, memory: 16 * GIB }) });
       return /--max-workers=(\d+)/.exec(readFileSync(push.receipt, "utf8"))?.[1] ?? "no --max-workers";
     };
     // 16 threads at load 120, the plan's own case: no core is idle, so the floor.
@@ -199,6 +201,21 @@ describe("the gradle slot", () => {
     // An idle machine stops at the cap.
     expect(await workers(16, 0.3)).toBe("6");
     expect(await workers(4, 0)).toBe("4");
+  });
+
+  // One Kotlin daemon serves every build on the machine, so its heap is a share of the machine's memory: on Nov 29, 2026 the
+  // build box's daemon ran out at 1536m while a campaign's builds compiled beside a pre-push. A small machine keeps one build's cap.
+  test("the Kotlin daemon's heap is an eighth of the machine's memory, never below one build's 1536m", async () => {
+    const kotlinArgs = async (memory: number): Promise<string> => {
+      const local = fakeBuildRoot();
+      await runUnderSlot({ layout: local.layout, label: "local", args: ["help"], env: { CI: "", PATH: local.path }, machine: () => ({ cores: 16, load: 0, memory }) });
+      return /-Pkotlin\.daemon\.jvmargs=(\S+(?: -X\S+)*)/.exec(readFileSync(local.receipt, "utf8"))?.[1] ?? "no kotlin.daemon.jvmargs";
+    };
+    expect(await kotlinArgs(8 * GIB)).toBe("-Xmx1536m -XX:MaxMetaspaceSize=512m -Xms256m -XX:G1PeriodicGCInterval=30000 -XX:+UseG1GC");
+    expect(await kotlinArgs(16 * GIB)).toStartWith("-Xmx2048m ");
+    expect(await kotlinArgs(64 * GIB)).toStartWith("-Xmx8192m ");
+    // The build box: a container capped at 91.5 GB.
+    expect(await kotlinArgs(91_571_093_504)).toStartWith("-Xmx10752m ");
   });
 
   test("the shell script's flock and this CLI's cannot both hold the slot", async () => {

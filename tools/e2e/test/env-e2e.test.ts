@@ -299,8 +299,8 @@ describe("Tier 1 Environment E2E Matrix", () => {
       ],
       trailingReplies: [
         { match: "space ticks a row · enter continues", reply: "\r" },
-        { match: /\[y\/N\] $/, reply: "n\n" },
-        { match: /\[Y\/n\] $/, reply: "n\n" },
+        { match: " [y/N] ", reply: "n\n" },
+        { match: " [Y/n] ", reply: "n\n" },
       ],
       timeoutMs: 45_000,
     });

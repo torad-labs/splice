@@ -348,14 +348,19 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
   installStubGh("missing-attestation");
 
   const installStubDesktopBinary = () => {
-    writeStub(
-      join(tools, "claude-desktop"),
+    const body =
       [
         'import { appendFileSync } from "node:fs";',
         `appendFileSync(${JSON.stringify(desktopLaunchLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
         "process.exit(0);",
-      ].join("\n") + "\n",
-    );
+      ].join("\n") + "\n";
+    if (process.platform === "darwin") {
+      const macBin = join(box.home, "Applications", "Claude.app", "Contents", "MacOS", "Claude");
+      mkdirSync(dirname(macBin), { recursive: true });
+      writeStub(macBin, body);
+    } else {
+      writeStub(join(tools, "claude-desktop"), body);
+    }
   };
 
   const env = (extra: Record<string, string> = {}): Record<string, string> => {

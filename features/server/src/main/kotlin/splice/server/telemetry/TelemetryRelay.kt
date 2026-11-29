@@ -21,6 +21,7 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.server.ServerCredentials
 import splice.share.CappedBodies
 import splice.share.RefusalVoice
 import java.io.IOException
@@ -37,9 +38,11 @@ internal class TelemetryRelay(
     telemetry: ServerTelemetry,
     private val voice: RefusalVoice,
     private val log: LogSink,
+    private val credentials: ServerCredentials,
 ) {
     private val collector = telemetry.collector
     private val identity = telemetry.identityAttributes
+    private val laneHeaders = telemetry.laneHeaders
     private val bodies = CappedBodies(voice)
     private val json = JsonStamp()
     private val proto = ProtoStamp()
@@ -63,8 +66,20 @@ internal class TelemetryRelay(
             }
             !asJson && mediaType !in PROTOBUF_TYPES ->
                 voice.refuse(call, HttpStatus.BAD_REQUEST, "an OTLP request is $JSON_TYPE or ${PROTOBUF_TYPES[0]}")
-            else -> relayed(call, signal, type, asJson, ResourceStamp(person, team, identity))
+            else -> relayed(call, signal, type, asJson, stamp(call, signal, person, team))
         }
+    }
+
+    private fun stamp(call: ApplicationCall, signal: OtlpSignal, person: String, team: String?): ResourceStamp {
+        val lanes = if (signal == OtlpSignal.METRICS || laneHeaders.isEmpty()) {
+            emptyMap()
+        } else {
+            laneHeaders.associate { (header, lane) ->
+                val value = call.request.headers.getAll(header)?.singleOrNull()
+                lane.attribute to value?.takeIf { lane.allows(it) && !credentials.inText(it) }
+            }
+        }
+        return ResourceStamp(person, team, identity, lanes)
     }
 
     /** Reads [call]'s body of [signal] in [type] (JSON when [asJson]), stamps it with [stamp] and forwards it. */

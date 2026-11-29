@@ -27,7 +27,7 @@ internal class ProtoStamp {
         val fields = UnknownFieldSet.parseFrom(entry)
         // Protobuf merges an embedded message that occurs more than once, so every occurrence is read as one.
         val resource = UnknownFieldSet.parseFrom(ByteString.copyFrom(fields.getField(LISTED).lengthDelimitedList))
-        val kept = resource.getField(LISTED).lengthDelimitedList.filterNot { keyOf(it) in stamp.owned }
+        val kept = resource.getField(LISTED).lengthDelimitedList.filterNot { keyOf(it)?.let(stamp::owns) == true }
         val written = stamp.written.map { (key, value) -> keyValue(key, value) }
         val stamped = replaced(resource, LISTED, kept + written).toByteString()
         return replaced(fields, LISTED, listOf(stamped)).toByteString()

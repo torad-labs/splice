@@ -155,7 +155,7 @@ internal class ServerRequests(
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
-    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log) }
+    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
     private val mods =
         ModRoute(optional.mods, server.teams, parts.people, adminAccess, voice, io, ServerCredentials(parts.keys))
 

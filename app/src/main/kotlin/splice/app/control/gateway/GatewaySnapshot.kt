@@ -16,26 +16,18 @@ import splice.app.desktop.DesktopService
 import splice.app.desktop.GatewayModels
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.LatestModelSelector
-import splice.app.desktop.catalog.LeftOut
-import splice.app.desktop.catalog.ServedModel
 import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopPrograms
-import splice.app.provider.ServedProvider
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
 import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.config.KnobWords
-import splice.core.model.ModelTierSuffix
-import splice.core.topology.ProviderFamilyRule
-import splice.core.usage.QuotaFullWindow
 import splice.lifecycle.seatd.SeatdInstaller
 
 internal class GatewaySnapshot {
     private val gatewayModels = GatewayModels()
-    private val latestSelector = LatestModelSelector()
-    private val familyRule = ProviderFamilyRule()
+    private val providerSnapshots = GatewayProviderSnapshots()
     private val managedSettings = ManagedSettings()
 
     suspend fun build(
@@ -45,7 +37,7 @@ internal class GatewaySnapshot {
     ): JsonObject {
         val lineup = opened.lineup()
         val catalog = DoorCatalog(lineup, daemon.topology.desktop)
-        val providers = buildProviders(daemon, lineup, catalog)
+        val providers = providerSnapshots.build(daemon, lineup, catalog)
         val totalDiscovered = providers.sumOf { it.totalCount }
         val totalServed = providers.sumOf { it.servedCount }
         val effective = config.getConfig()
@@ -136,99 +128,6 @@ internal class GatewaySnapshot {
         }
     }
 
-    private fun buildProviders(
-        daemon: DaemonDesktop,
-        lineup: DesktopLineup,
-        catalog: DoorCatalog,
-    ): List<ProviderSummary> {
-        val regular = lineup.providers.map { provider ->
-            val models = catalog.discovered.filter { it.provider.key == provider.key }
-            activeProviderSummary(daemon, lineup, provider, models, desktopOnly = false)
-        }
-        val desktopOnly = lineup.desktopOnly.map { provider ->
-            val models = catalog.discoveredDesktopOnly.filter { it.provider.key == provider.key }
-            activeProviderSummary(daemon, lineup, provider, models, desktopOnly = true)
-        }
-        val leftOut = lineup.leftOut.map { entry -> leftOutProviderSummary(daemon, lineup, entry) }
-        return regular + desktopOnly + leftOut
-    }
-
-    private fun activeProviderSummary(
-        daemon: DaemonDesktop,
-        lineup: DesktopLineup,
-        provider: ServedProvider,
-        models: List<ServedModel>,
-        desktopOnly: Boolean,
-    ): ProviderSummary {
-        val candidateIds = models.map { ModelTierSuffix.strip(it.fact.id) }
-        val latestIds = lineup.catalog.modelPolicy.latestIds(provider, models, latestSelector)
-        val servedIds = lineup.catalog.modelPolicy.servedIds(provider, models, latestSelector)
-        val rule = lineup.catalog.modelPolicy.forProvider(provider.key)
-        val family = familyOf(daemon, provider.key)
-        val full = provider.quotaFull()
-        val accountStatus = if (full != null) STATUS_QUOTA_FULL else STATUS_READY
-        val accountDetail = full?.let {
-            val window = if (it.window == QuotaFullWindow.FIVE_HOUR) "5h" else "7d"
-            "Plan window full ($window)"
-        } ?: "Ready"
-        val json = buildJsonObject {
-            put("key", provider.key)
-            put("label", providerLabel(provider.key, family))
-            put("family", family)
-            put("auth_kind", provider.authKind)
-            put("account_status", accountStatus)
-            put("account_detail", accountDetail)
-            put("desktop_only", desktopOnly)
-            put("mode", rule.mode.wire)
-            put("total_count", models.size)
-            put("served_count", models.count { ModelTierSuffix.strip(it.fact.id) in servedIds })
-            putJsonArray("latest_ids") {
-                candidateIds.filter { it in latestIds }.distinct().forEach { add(JsonPrimitive(it)) }
-            }
-            putJsonArray("models") {
-                models.forEach { servedModel ->
-                    val canonicalId = ModelTierSuffix.strip(servedModel.fact.id)
-                    addJsonObject {
-                        put("id", canonicalId)
-                        put("label", servedModel.fact.label)
-                        put("selector", servedModel.rows.firstOrNull()?.model ?: servedModel.gatewayId)
-                        put("gateway_id", servedModel.gatewayId)
-                        put("served", canonicalId in servedIds)
-                        put("is_latest", canonicalId in latestIds)
-                        put("context_window", servedModel.fact.contextWindow)
-                    }
-                }
-            }
-        }
-        val servedCount = models.count { ModelTierSuffix.strip(it.fact.id) in servedIds }
-        return ProviderSummary(models.size, servedCount, json)
-    }
-
-    private fun leftOutProviderSummary(
-        daemon: DaemonDesktop,
-        lineup: DesktopLineup,
-        leftOut: LeftOut,
-    ): ProviderSummary {
-        val rule = lineup.catalog.modelPolicy.forProvider(leftOut.provider)
-        val family = familyOf(daemon, leftOut.provider)
-        val authKind = daemon.topology.providers[leftOut.provider]?.auth?.kind
-        val json = buildJsonObject {
-            put("key", leftOut.provider)
-            put("label", providerLabel(leftOut.provider, family))
-            put("family", family)
-            put("auth_kind", authKind)
-            put("account_status", STATUS_NEEDS_SIGNIN)
-            put("account_detail", leftOut.reason)
-            put("desktop_only", false)
-            put("mode", rule.mode.wire)
-            put("total_count", 0)
-            put("served_count", 0)
-            putJsonArray("latest_ids") { }
-            putJsonArray("models") { }
-        }
-        return ProviderSummary(0, 0, json)
-    }
-
     private fun previewJson(lineup: DesktopLineup): JsonArray = buildJsonArray {
         gatewayModels.of(lineup).forEach { model ->
             addJsonObject {
@@ -246,42 +145,9 @@ internal class GatewaySnapshot {
             }
             ?.fact
             ?.label
-
-    private fun familyOf(daemon: DaemonDesktop, providerKey: String): String? =
-        daemon.topology.providers[providerKey]?.let { familyRule.of(providerKey, it) }
-
-    private fun providerLabel(key: String, family: String?): String =
-        FAMILY_LABELS[family?.lowercase()] ?: key.replaceFirstChar { it.uppercase() }
 }
-
-private data class ProviderSummary(
-    val totalCount: Int,
-    val servedCount: Int,
-    val json: JsonObject,
-)
-
-private val FAMILY_LABELS = mapOf(
-    "anthropic" to "Claude",
-    "openai" to "ChatGPT",
-    "codex" to "ChatGPT",
-    "xai" to "Grok",
-    "grok" to "Grok",
-    "moonshot" to "Kimi",
-    "kimi" to "Kimi",
-    "meta" to "Muse",
-    "muse" to "Muse",
-    "deepseek" to "DeepSeek",
-    "openrouter" to "OpenRouter",
-    "router" to "OpenRouter",
-    "antigravity" to "Antigravity",
-    "google" to "Antigravity",
-    "gemini" to "Antigravity",
-)
 
 private const val POLICY_CURRENT = "current"
 private const val POLICY_PARTIAL = "partial"
 private const val POLICY_MISSING = "missing"
 private const val POLICY_UNREADABLE = "unreadable"
-private const val STATUS_READY = "ready"
-private const val STATUS_QUOTA_FULL = "quota_full"
-private const val STATUS_NEEDS_SIGNIN = "needs_signin"

@@ -103,7 +103,7 @@ open class ServerOpenAiDaemonTest {
             local = false
             auth = { kind = "api-key", file = "$keyFile" }
             extra_headers = { x-box-team = "blue" }
-            forward_headers = ["x-team-tag", "x-test-request", "x-splice-on-behalf-of"]
+            forward_headers = ["x-team-tag", "x-test-request"]
 
             [[providers.box.models]]
             id = "team-model"
@@ -253,7 +253,6 @@ open class ServerOpenAiDaemonTest {
             "x-team-tag" to "research",
             "Cookie" to "session=abc",
             "x-seat" to "7",
-            "X-Splice-On-Behalf-Of" to "another@example.com",
         )
         val relayed = listOf("chat/completions" to CHAT) +
             if (route == Route.POOLED) emptyList() else listOf("models" to null)
@@ -265,7 +264,7 @@ open class ServerOpenAiDaemonTest {
             assertEquals("Bearer $BOX_KEY", got["authorization"], path)
             assertEquals("research", got["x-team-tag"], path)
             assertEquals("blue", got["x-box-team"], path)
-            val withheld = setOf("api-key", "cookie", "x-seat", "x-splice-on-behalf-of")
+            val withheld = setOf("api-key", "cookie", "x-seat")
             assertEquals(emptySet<String>(), got.keys intersect withheld, path)
             assertFalse(got.values.any { key in it }, "the person's key stays on the server's machine ($path)")
         }

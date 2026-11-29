@@ -14,6 +14,7 @@ import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
+import splice.http.listen.ExpectedEndpoint
 
 internal sealed class Handoff {
     /** Nothing was handed over: every listener binds its own port, exactly as without a manager. */
@@ -32,19 +33,22 @@ internal class SocketHandoff(
     private val names = ListenerNames()
 
     fun resolve(topology: Topology, controlPort: Int): Handoff {
-        val ports = linkedMapOf(names.control to controlPort)
-        topology.heads.forEach { (key, head) -> ports[names.head(key)] = head.port }
-        return when (val plan = InheritedSockets(pid).plan(env, ports.keys)) {
+        val endpoints = linkedMapOf(names.control to ExpectedEndpoint(controlPort))
+        topology.heads.forEach { (key, head) -> endpoints[names.head(key)] = ExpectedEndpoint(head.port) }
+        topology.server.address?.let { address ->
+            endpoints[names.server] = ExpectedEndpoint(address.port, address.host, allowNonLoopback = true)
+        }
+        return when (val plan = InheritedSockets(pid).plan(env, endpoints.keys)) {
             InheritedPlan.None -> Handoff.Nothing
             is InheritedPlan.Refuse -> Handoff.Refused(plan.reasons)
-            is InheritedPlan.Adopt -> when (val result = adoption.adopt(plan.fds, ports)) {
+            is InheritedPlan.Adopt -> when (val result = adoption.adoptEndpoints(plan.fds, endpoints)) {
                 is Adoption.Refused -> Handoff.Refused(result.reasons)
                 is Adoption.Ready -> {
                     val served = plan.fds.size - result.left.size
                     val left = (plan.left + result.left).joinToString("") { "; left: $it" }
                     Handoff.Adopted(
                         result.listeners,
-                        "socket-activation: inherited=$served self-bound=${ports.size - served}$left",
+                        "socket-activation: inherited=$served self-bound=${endpoints.size - served}$left",
                     )
                 }
             }
@@ -54,8 +58,8 @@ internal class SocketHandoff(
 
 /**
  * Which listener serves on which handed-over socket, and the one place in the daemon that knows adoption exists: the
- * control plane, the head factory and Daemon itself read their listener from here and never name a socket type, so
- * none of them gains a dependency on the listen packages (concentration). Built with no
+ * control plane, the head factory, the team server and Daemon itself read their listener from here and never name a
+ * socket type, so none of them gains a dependency on the listen packages (concentration). Built with no
  * listeners — the default — every listener binds its own port, which is every start without a socket manager.
  */
 internal class AdoptedServing(private val listeners: AdoptedListeners? = null) {
@@ -66,6 +70,9 @@ internal class AdoptedServing(private val listeners: AdoptedListeners? = null) {
 
     /** Head [key]'s socket, or null when the hand-off named none and the head binds its own port. */
     fun head(key: String): AdoptedBootstrap? = socketFor(names.head(key))
+
+    /** The team server's socket, or null when the hand-off named none and it binds its own address. */
+    fun server(): AdoptedBootstrap? = socketFor(names.server)
 
     private fun socketFor(name: String): AdoptedBootstrap? =
         listeners?.takeIf { it.has(name) }?.bootstrapFor(name)

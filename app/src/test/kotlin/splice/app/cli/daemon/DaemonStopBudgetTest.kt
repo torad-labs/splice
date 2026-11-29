@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.app.DaemonProcess
+import splice.app.DaemonStopBudgets
+import splice.app.RETIRED_FINISH_MS
 import splice.app.STOP_DEADLINE_MS
 import splice.app.TEARDOWN_TAIL_GRACE_MS
 import splice.app.daemon.LOCK_POLL_INTERVAL_MS
@@ -101,6 +103,28 @@ class DaemonStopBudgetTest {
             "the SIGTERM rung ($sigtermRungMs) must wait past the halt floor ($haltFloorMs), " +
                 "which is the whole reason it is longer than the graceful rung",
         )
+    }
+
+    @Test
+    fun `stop deadline and retired finish budget scale with server drain_seconds without altering the zero default`() {
+        assertEquals(STOP_DEADLINE_MS, DaemonStopBudgets.stopDeadlineMs(0))
+        assertEquals(RETIRED_FINISH_MS, DaemonStopBudgets.retiredFinishMs(0))
+
+        for (drainSeconds in listOf(30, 300, 900, 1800)) {
+            val drainMs = drainSeconds * 1_000L
+            val cap = DaemonStopBudgets.stopDeadlineMs(drainSeconds)
+            assertTrue(
+                drainMs + HEAD_STOP_BUDGET_MS < cap,
+                "for drain_seconds=$drainSeconds, cap ($cap) must clear drain ($drainMs) + " +
+                    "HEAD_STOP_BUDGET_MS ($HEAD_STOP_BUDGET_MS) so neither server drain nor head stop is cut",
+            )
+            val finish = DaemonStopBudgets.retiredFinishMs(drainSeconds)
+            assertTrue(
+                finish >= maxOf(RETIRED_FINISH_MS, drainMs),
+                "retired finish budget ($finish) must cover both default ($RETIRED_FINISH_MS) and drain ($drainMs)",
+            )
+        }
+        assertEquals(1_800_000L, DaemonStopBudgets.retiredFinishMs(1800))
     }
 
     /** V4-74's other half: the daemon's ordered stop is the ONLY shutdown owner. Ktor registers its

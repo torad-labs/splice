@@ -132,6 +132,7 @@ internal class ServerChecks(
         val rule = "must be 0 (no cap) or more"
         val limits = server.limits
         val busy = setOf(HttpStatus.TOO_MANY_REQUESTS, HttpStatus.SERVICE_UNAVAILABLE)
+        val drainMax = server.drainMaxSeconds.coerceIn(1, MAX_SERVER_DRAIN_MAX_SECONDS)
         return listOfNotNull(
             TopologyFinding("$SERVER_LIMITS.inflight_per_person", rule).takeIf { limits.inflightPerPerson < 0 },
             TopologyFinding("$SERVER_LIMITS.rpm_per_person", rule).takeIf { limits.rpmPerPerson < 0 },
@@ -148,9 +149,13 @@ internal class ServerChecks(
             TopologyFinding("$SERVER_TABLE.stream_idle_seconds", "must be 0 (no deadline) or a number of seconds")
                 .takeIf { server.streamIdleSeconds < 0 },
             TopologyFinding(
+                "$SERVER_TABLE.drain_max_seconds",
+                "must be between 1 and $MAX_SERVER_DRAIN_MAX_SECONDS seconds",
+            ).takeIf { server.drainMaxSeconds !in 1..MAX_SERVER_DRAIN_MAX_SECONDS },
+            TopologyFinding(
                 "$SERVER_TABLE.drain_seconds",
-                "must be 0 (no drain) or a number of seconds up to $SERVER_DRAIN_MAX_SECONDS, which a stop waits out",
-            ).takeIf { server.drainSeconds !in 0..SERVER_DRAIN_MAX_SECONDS },
+                "must be 0 (no drain) or a number of seconds up to $drainMax, which a stop waits out",
+            ).takeIf { server.drainSeconds !in 0..drainMax },
         )
     }
 
@@ -210,11 +215,6 @@ internal class ServerChecks(
 }
 
 private const val SERVER_TABLE = "server"
-
-// why: a stop waits for the server's drain and then for the heads, and the daemon's whole cooperative stop is cut
-// at 55 s, under the service manager's own bound; the heads' part of it is 50 s, which the drain spends first
-// (Daemon.stop). A longer drain would be cut by the halt and promise turns a finish they never get.
-private const val SERVER_DRAIN_MAX_SECONDS = 45
 private const val SERVER_SIGNIN = "$SERVER_TABLE.signin"
 private const val SERVER_LIMITS = "$SERVER_TABLE.limits"
 private const val SERVER_COMMANDS = "$SERVER_TABLE.commands"

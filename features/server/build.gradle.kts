@@ -20,6 +20,7 @@ dependencies {
     // A test stands in for a head, whose contract (SharedHead) names features-launch's LaunchSpec.
     testImplementation(project(":features-launch"))
     testImplementation(testFixtures(project(":core")))
+    testImplementation(variantOf(libs.netty.transport.native.epoll) { classifier("linux-x86_64") })
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit.platform.launcher)
 }

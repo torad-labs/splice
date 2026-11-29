@@ -1,0 +1,191 @@
+// Zero-cut handover on the team server listener (#885): a socket manager holds the non-loopback `server` socket, the
+// first ServerMode adopts it and begins a long turn, retires (pausing accepting and closing idle connections), and the
+// second ServerMode adopts the same socket and answers new turns immediately while the first finishes its turn whole.
+package splice.server
+
+import com.sun.net.httpserver.HttpServer
+import io.netty.channel.MultiThreadIoEventLoopGroup
+import io.netty.channel.epoll.Epoll
+import io.netty.channel.epoll.EpollIoHandler
+import io.netty.channel.epoll.EpollServerSocketChannel
+import io.netty.channel.socket.SocketProtocolFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import splice.core.config.MgmtKey
+import splice.core.config.StatePaths
+import splice.core.config.TurnKey
+import splice.core.server.ServedTurnBoard
+import splice.core.topology.ServerAddress
+import splice.core.topology.ServerConfig
+import splice.core.util.LogSink
+import splice.http.listen.AdoptedListeners
+import splice.http.listen.Adoption
+import splice.http.listen.DescriptorAdoption
+import splice.http.listen.ExpectedEndpoint
+import splice.share.SharedHead
+import splice.share.SharedHeads
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+
+@EnabledOnOs(OS.LINUX)
+@Timeout(60)
+internal class ServerHandoverTest {
+    @TempDir
+    lateinit var state: Path
+
+    private val workers = Executors.newCachedThreadPool()
+    private val release = CountDownLatch(1)
+    private val held = Semaphore(0)
+
+    private val head = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        executor = workers
+        createContext("/v1/messages") { exchange ->
+            val asked = exchange.requestBody.use { it.readBytes() }.decodeToString()
+            val replyText = if ("hold-me" in asked) {
+                held.release()
+                release.await()
+                "finished-on-old"
+            } else {
+                "answered-on-new"
+            }
+            val body = """{"type":"message","content":[{"type":"text","text":"$replyText"}]}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        start()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        release.countDown()
+        head.stop(0)
+        workers.shutdownNow()
+    }
+
+    private fun openManager(): Pair<MultiThreadIoEventLoopGroup, EpollServerSocketChannel> {
+        val loops = MultiThreadIoEventLoopGroup(1, EpollIoHandler.newFactory())
+        val channel = EpollServerSocketChannel(SocketProtocolFamily.INET).apply {
+            config().isAutoRead = false
+            loops.register(this).sync()
+            bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 0)).sync()
+        }
+        return loops to channel
+    }
+
+    private fun adoptServer(channel: EpollServerSocketChannel): Pair<Int, AdoptedListeners> {
+        val port = (channel.localAddress() as InetSocketAddress).port
+        val fd = channel.fd().intValue()
+        val adopted = assertInstanceOf(
+            Adoption.Ready::class.java,
+            DescriptorAdoption().adoptEndpoints(
+                mapOf("server" to fd),
+                mapOf("server" to ExpectedEndpoint(port, "0.0.0.0", allowNonLoopback = true)),
+            ),
+        ).listeners
+        return port to adopted
+    }
+
+    private fun turnRequest(port: Int, key: String, content: String): HttpRequest {
+        val body = """{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"$content"}]}"""
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/claude-team/v1/messages"))
+            .header("Content-Type", "application/json")
+            .header("x-api-key", key)
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build()
+    }
+
+    private fun openIdleKeepAlive(port: Int): Socket = Socket("127.0.0.1", port).apply {
+        soTimeout = 10_000
+        getOutputStream().write("GET /health HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray())
+        getOutputStream().flush()
+        val buf = ByteArray(512)
+        val n = getInputStream().read(buf)
+        assertTrue(String(buf, 0, n).startsWith("HTTP/1.1 200"))
+    }
+
+    private fun openMode(config: ServerConfig, port: Int, adopted: AdoptedListeners): ServerMode {
+        val machine = object : SharedHeads {
+            override val machine: String = "gpu-box"
+            override fun offered(): List<SharedHead> = listOf(StandInHead(head.address.port))
+        }
+        val reach = ServerReach(
+            TurnKey(MgmtKey(StatePaths(baseOverride = state))),
+            ServedTurnBoard(),
+            adopted = adopted.bootstrapFor("server"),
+        )
+        return ServerMode(config, state.resolve("server"), Dispatchers.IO, LogSink { }).also {
+            it.open(ServerAddress("0.0.0.0", port), machine, reach, state)
+        }
+    }
+
+    @Test
+    fun `adopted team server hands new turns to the next daemon while finishing an in-flight turn whole`() {
+        assertTrue(Epoll.isAvailable(), "epoll unavailable: ${Epoll.unavailabilityCause()}")
+        val (loops, channel) = openManager()
+        val (port, adopted) = adoptServer(channel)
+        val config = ServerConfig(listen = "0.0.0.0:$port", commands = listOf("claude-team"), drainSeconds = 300)
+        val oldMode = openMode(config, port, adopted)
+        var newMode: ServerMode? = null
+        try {
+            val created = runBlocking { oldMode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
+            val createdBody = assertInstanceOf(ServerAnswer.Done::class.java, created).body
+            val key = createdBody.getValue("key").jsonPrimitive.content
+            val idle = openIdleKeepAlive(port)
+            val inFlight = HttpClient.newHttpClient()
+                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofString())
+            assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
+
+            assertTrue(runBlocking { oldMode.retire() }, "adopted server listener must retire without blocking")
+            idle.use { assertEquals(-1, it.getInputStream().read(), "idle keep-alive connection must close on retire") }
+
+            newMode = openMode(config, port, adopted)
+            val fresh = HttpClient.newHttpClient()
+                .send(turnRequest(port, key, "fresh"), HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, fresh.statusCode(), fresh.body())
+            assertTrue("answered-on-new" in fresh.body(), fresh.body())
+
+            val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
+            release.countDown()
+            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
+            assertEquals(200, oldAnswer.statusCode(), oldAnswer.body())
+            assertTrue("finished-on-old" in oldAnswer.body(), oldAnswer.body())
+            finishing.get(10, TimeUnit.SECONDS)
+
+            assertTrue(channel.isActive, "manager's server socket must survive old daemon finish")
+            val afterFinish = HttpClient.newHttpClient()
+                .send(turnRequest(port, key, "after"), HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, afterFinish.statusCode(), afterFinish.body())
+        } finally {
+            runBlocking {
+                newMode?.close(drain = false)
+                oldMode.close(drain = false)
+            }
+            channel.close().sync()
+            loops.shutdownGracefully()
+        }
+    }
+}

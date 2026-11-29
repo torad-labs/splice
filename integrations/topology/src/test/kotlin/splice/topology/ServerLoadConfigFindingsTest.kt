@@ -77,7 +77,7 @@ class ServerLoadConfigFindingsTest {
     fun `a load cap, a busy answer, a stream idle deadline or a drain that cannot be served is each refused`() {
         val lines = """
             stream_idle_seconds = -1
-            drain_seconds = 600
+            drain_seconds = 901
             [server.limits]
             inflight_total = -1
             inflight_per_upstream = -2
@@ -98,6 +98,39 @@ class ServerLoadConfigFindingsTest {
         )
         val status = found.single { it.path == "server.limits.busy_status" }.message
         assertTrue(listOf("429", "503").all(status::contains), status)
+    }
+
+    @Test
+    fun `drain_seconds accepts long drains up to default 900s and respects configurable drain_max_seconds`() {
+        val defaultLong = ConfigFindings.read(
+            server("drain_seconds = 900") + head(),
+            directory,
+            configDir = directory,
+        )
+        val defaultServer = assertInstanceOf(ConfigRead.Ready::class.java, defaultLong, defaultLong.toString())
+            .topology.server
+        assertEquals(900, defaultServer.drainSeconds)
+        assertEquals(900, defaultServer.drainMaxSeconds)
+
+        val customMax = ConfigFindings.read(
+            server("drain_max_seconds = 1800\ndrain_seconds = 1200") + head(),
+            directory,
+            configDir = directory,
+        )
+        val customServer = assertInstanceOf(ConfigRead.Ready::class.java, customMax, customMax.toString())
+            .topology.server
+        assertEquals(1800, customServer.drainMaxSeconds)
+        assertEquals(1200, customServer.drainSeconds)
+
+        val overCustom = refused(server("drain_max_seconds = 120\ndrain_seconds = 121") + head())
+        assertEquals(setOf("server.drain_seconds"), overCustom.map { it.path }.toSet())
+        assertTrue("120" in overCustom.single().message, overCustom.single().message)
+
+        val badMaxZero = refused(server("drain_max_seconds = 0") + head())
+        assertEquals(setOf("server.drain_max_seconds"), badMaxZero.map { it.path }.toSet())
+
+        val badMaxTooHigh = refused(server("drain_max_seconds = 3601") + head())
+        assertEquals(setOf("server.drain_max_seconds"), badMaxTooHigh.map { it.path }.toSet())
     }
 }
 

@@ -37,6 +37,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val CONTROL = "control"
+private const val SERVER = "server"
 private const val GRACE_MS = 100L
 private const val TIMEOUT_MS = 15_000L
 private const val QUIET_MS = 1_500
@@ -55,19 +56,20 @@ class DescriptorAdoptionTest {
         )
     }
 
-    /** The socket manager: a listening loopback socket this test keeps, whose descriptor it hands over. */
-    private class Manager {
+    /** The socket manager: a listening socket this test keeps, whose descriptor it hands over. */
+    private class Manager(
+        family: SocketProtocolFamily = SocketProtocolFamily.INET,
+        bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
+    ) {
         private val loops = MultiThreadIoEventLoopGroup(1, EpollIoHandler.newFactory())
 
-        // INET, not Netty's dual-stack default: systemd's ListenStream=127.0.0.1:PORT makes an AF_INET socket, and an
-        // IPv4 socket is what /proc/net/tcp lists and what the validation accepts.
-        val channel: EpollServerSocketChannel = EpollServerSocketChannel(SocketProtocolFamily.INET).also { channel ->
+        val channel: EpollServerSocketChannel = EpollServerSocketChannel(family).also { channel ->
             // AUTOREAD OFF, which is what makes this a manager and not a server: systemd holds the listening socket
             // and never accepts on it, so connections queue in the kernel until a daemon adopts the descriptor and
             // accepts them. A manager that accepts would answer nothing and swallow the very connection under test.
             channel.config().isAutoRead = false
             loops.register(channel).sync()
-            channel.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0)).sync()
+            channel.bind(InetSocketAddress(bindAddress, 0)).sync()
         }
         val fd: Int get() = channel.fd().intValue()
         val port: Int get() = (channel.localAddress() as InetSocketAddress).port
@@ -339,6 +341,56 @@ class DescriptorAdoptionTest {
             assertTrue(assertInstanceOf<Adoption.Refused>(notASocket).reasons.single().startsWith("malformed"))
         } finally {
             manager.close()
+        }
+    }
+
+    @Test
+    fun `server listener adopts non-loopback IPv4 and IPv6 sockets while control still refuses them`() {
+        val wildcardV4 = Manager(SocketProtocolFamily.INET, InetAddress.getByName("0.0.0.0"))
+        val wildcardV6 = Manager(SocketProtocolFamily.INET6, InetAddress.getByName("::"))
+        try {
+            // Control still refuses non-loopback sockets (both 0.0.0.0 and ::).
+            val refusedV4 = DescriptorAdoption().adopt(
+                mapOf(CONTROL to wildcardV4.fd),
+                mapOf(CONTROL to wildcardV4.port),
+            )
+            assertTrue(assertInstanceOf<Adoption.Refused>(refusedV4).reasons.single().startsWith("wrong_endpoint"))
+            val refusedV6 = DescriptorAdoption().adopt(
+                mapOf(CONTROL to wildcardV6.fd),
+                mapOf(CONTROL to wildcardV6.port),
+            )
+            assertTrue(assertInstanceOf<Adoption.Refused>(refusedV6).reasons.single().startsWith("wrong_endpoint"))
+
+            // Server adopts 0.0.0.0 and serves real HTTP on it.
+            val adoptedV4 = assertInstanceOf<Adoption.Ready>(
+                DescriptorAdoption().adoptEndpoints(
+                    mapOf(SERVER to wildcardV4.fd),
+                    mapOf(SERVER to ExpectedEndpoint(wildcardV4.port, "0.0.0.0", allowNonLoopback = true)),
+                ),
+            ).listeners
+            val engineV4 = serve(wildcardV4.port, adoptedV4, "team-v4", adoptedV4.bootstrapFor(SERVER))
+            try {
+                assertTrue(ask(wildcardV4.port).endsWith("team-v4"))
+            } finally {
+                engineV4.stop(GRACE_MS, TIMEOUT_MS)
+            }
+
+            // Server adopts dual-stack [::] both for "::" and for "0.0.0.0" and serves real HTTP on it.
+            val adoptedV6 = assertInstanceOf<Adoption.Ready>(
+                DescriptorAdoption().adoptEndpoints(
+                    mapOf(SERVER to wildcardV6.fd),
+                    mapOf(SERVER to ExpectedEndpoint(wildcardV6.port, "0.0.0.0", allowNonLoopback = true)),
+                ),
+            ).listeners
+            val engineV6 = serve(wildcardV6.port, adoptedV6, "team-v6", adoptedV6.bootstrapFor(SERVER))
+            try {
+                assertTrue(ask(wildcardV6.port).endsWith("team-v6"))
+            } finally {
+                engineV6.stop(GRACE_MS, TIMEOUT_MS)
+            }
+        } finally {
+            wildcardV4.close()
+            wildcardV6.close()
         }
     }
 }

@@ -12,25 +12,18 @@ import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.http.listen.AdoptedBootstrap
 import splice.server.audit.ServerAudit
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
 import splice.server.load.ServerLoad
 import splice.server.metrics.MetricPeople
 import splice.server.metrics.ServerMetrics
-import splice.share.SharedHead
 import splice.share.SharedHeads
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path
 import java.time.Clock
-
-/** Of the heads this machine can offer, the ones `[server] commands` names, by command or by head key. */
-internal class ServedHeads(private val all: SharedHeads, private val server: ServerConfig) : SharedHeads {
-    override val machine: String get() = all.machine
-
-    override fun offered(): List<SharedHead> = all.offered().filter { server.serves(it.key, it.command) }
-}
 
 /** How the listener reaches this machine's heads: the turn key they admit, and the board they say on how each turn the
  *  listener handed them went (F5); the environment a bucket export's key is read from (F5); the [gateway] that
@@ -42,6 +35,7 @@ public data class ServerReach(
     val env: EnvReader = EnvReader { null },
     val gateway: TeamGateway? = null,
     val mods: ServerModRoutes? = null,
+    val adopted: AdoptedBootstrap? = null,
 )
 
 public class ServerMode(
@@ -117,9 +111,37 @@ public class ServerMode(
         backup.open(reach.env)
     }
 
-    /** Closes the listener and writes when each key was last used, so a restart loses none of it. */
-    public suspend fun close() {
-        listener?.stop()
+    /** Hand-over step (#885): when serving on an adopted socket, stops accepting new connections (so the next daemon
+     *  takes them immediately), closes idle keep-alive connections, flushes key timestamps and stops background jobs,
+     *  returning true so [finish] waits out in-flight answers after the daemon lock is released. When self-bound,
+     *  closes the listener now so the next daemon can bind the port, returning false. */
+    public suspend fun retire(): Boolean {
+        val active = listener
+        if (active == null || !active.isAdopted) {
+            close()
+            return false
+        }
+        active.pauseAccepting()
+        books.stopBackground()
+        keys.keepUse(olderThanMs = 0)
+        backup.close()
+        return true
+    }
+
+    /** Waits up to [withinMs] for answers retained across a hand-over to finish writing, then closes the listener and
+     *  flushes the books. */
+    public suspend fun finish(withinMs: Long) {
+        listener?.stop(withinMs)
+        listener = null
+        books.close()
+        keys.keepUse(olderThanMs = 0)
+        backup.close()
+    }
+
+    /** Closes the listener and writes when each key was last used, so a restart loses none of it. Set [drain] to false
+     *  when cutting a retired listener on forced stop. */
+    public suspend fun close(drain: Boolean = true) {
+        if (drain) listener?.stop() else listener?.stop(drainMs = 0L)
         listener = null
         books.close()
         keys.keepUse(olderThanMs = 0)

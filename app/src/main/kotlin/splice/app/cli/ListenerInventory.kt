@@ -67,8 +67,13 @@ internal class ListenerInventory(
                 put(
                     "listeners",
                     buildJsonArray {
-                        add(row("control", null, names.control, control))
-                        topology?.heads?.forEach { (key, head) -> add(row("head", key, names.head(key), head.port)) }
+                        add(row("control", null, names.control, LISTEN_BIND, control))
+                        topology?.heads?.forEach { (key, head) ->
+                            add(row("head", key, names.head(key), LISTEN_BIND, head.port))
+                        }
+                        topology?.server?.address?.let { address ->
+                            add(row("server", null, names.server, address.host, address.port))
+                        }
                     },
                 )
             }.toString(),
@@ -76,11 +81,11 @@ internal class ListenerInventory(
         return 0
     }
 
-    private fun row(role: String, head: String?, name: String, port: Int) = buildJsonObject {
+    private fun row(role: String, head: String?, name: String, bind: String, port: Int) = buildJsonObject {
         put("role", role)
         if (head != null) put("head", head)
         put("name", name)
-        put("bind", LISTEN_BIND)
+        put("bind", bind)
         put("port", port)
     }
 }

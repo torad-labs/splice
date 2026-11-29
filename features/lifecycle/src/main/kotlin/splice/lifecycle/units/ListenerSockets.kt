@@ -9,15 +9,20 @@
 // splice since Oct 25, so splice lays them itself, beside splice.service, in splice's units folder.
 package splice.lifecycle.units
 
+import splice.core.listen.IpLiterals
+import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** One listener's bind target for a systemd socket unit: loopback by default, or `[server] listen`'s IP literal. */
+public data class ListenerSocketTarget(val port: Int, val host: String = LOOPBACK_BIND)
+
 /** What a restart through the daemon's unit does first about the sockets systemd holds for the daemon. */
 public fun interface RestartSockets {
-    /** [listeners] is each listener's name, as the daemon matches a handed socket, to its port. */
-    public fun prepare(unit: String, listeners: Map<String, Int>)
+    /** [listeners] is each listener's name, as the daemon matches a handed socket, to its bind target. */
+    public fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>)
 }
 
 /** The cgroup membership of the process running a restart, as /proc/self/cgroup reads. */
@@ -34,14 +39,21 @@ public class ListenerSockets(
         Cancellables.runCatchingBestEffort { Files.readString(Path.of("/proc/self/cgroup")) }.getOrNull().orEmpty()
     },
 ) : RestartSockets {
-    /** Unit name to splice's bytes for each listener's socket. A listener whose name a unit name cannot carry gets
-     *  none, and binds its own port as it does without systemd. */
-    public fun templates(listeners: Map<String, Int>): Map<String, ByteArray> {
+    /** Unit name to splice's bytes for each loopback listener's socket. */
+    public fun templates(listeners: Map<String, Int>): Map<String, ByteArray> =
+        templatesFor(listeners.mapValues { ListenerSocketTarget(it.value) })
+
+    /** Unit name to splice's bytes for each listener's socket. A listener whose name a unit name cannot carry, or
+     *  whose host is not an IP literal systemd's `ListenStream=` accepts, gets none and binds its own port. */
+    public fun templatesFor(listeners: Map<String, ListenerSocketTarget>): Map<String, ByteArray> {
         val template = javaClass.getResourceAsStream(LISTENER_TEMPLATE)?.use { it.readBytes().decodeToString() }
             ?: return emptyMap()
-        val carried = listeners.filter { (name, port) -> CARRIED.matches(name) && port in PORTS }
-        return carried.entries.associate { (name, port) ->
-            val unit = SLOT.replace(template) { if (it.value == NAME_SLOT) name else port.toString() }
+        val carried = listeners.filter { (name, target) ->
+            CARRIED.matches(name) && target.port in PORTS && IpLiterals.parse(target.host) != null
+        }
+        return carried.entries.associate { (name, target) ->
+            val address = if (':' in target.host) "[${target.host}]:${target.port}" else "${target.host}:${target.port}"
+            val unit = SLOT.replace(template) { if (it.value == NAME_SLOT) name else address }
             unitName(name) to unit.encodeToByteArray()
         }
     }
@@ -50,9 +62,9 @@ public class ListenerSockets(
      *  splice laid it, nothing is done, and the restart queues every request for the next daemon. Otherwise the daemon
      *  is stopped first, since systemd cannot take a port the daemon holds; the sockets of listeners splice.toml no
      *  longer has go, each socket is laid and started, and the restart that follows starts the daemon on them. */
-    override fun prepare(unit: String, listeners: Map<String, Int>) {
+    override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
         if (unit != DAEMON_UNIT_NAME) return
-        val wanted = templates(listeners)
+        val wanted = templatesFor(listeners)
         val stale = units.laid().filter(::isListenerSocket) - wanted.keys.toSet()
         val laidAsWanted = stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) }
         if (laidAsWanted && wanted.keys.all(::running)) return
@@ -98,15 +110,18 @@ public class ListenerSockets(
 
     private fun unitName(listener: String): String = "$PREFIX$listener.socket"
 
-    private fun isListenerSocket(name: String): Boolean = name == unitName(CONTROL) || HEAD_SOCKET.matches(name)
+    private fun isListenerSocket(name: String): Boolean {
+        val names = ListenerNames()
+        return name == unitName(names.control) || name == unitName(names.server) || HEAD_SOCKET.matches(name)
+    }
 }
 
+private const val LOOPBACK_BIND = "127.0.0.1"
 private const val LISTENER_TEMPLATE = "/splice/lifecycle/units/splice-listener.socket"
 private const val PREFIX = "splice-"
-private const val CONTROL = "control"
 private const val NAME_SLOT = "@NAME@"
 private val HEAD_SOCKET = Regex("splice-head-.+[.]socket")
-private val SLOT = Regex("@NAME@|@PORT@")
+private val SLOT = Regex("@NAME@|@ADDRESS@")
 
 // why: a unit name and a FileDescriptorName both carry these as written; anything else would be escaped or refused.
 private val CARRIED = Regex("[A-Za-z0-9_.-]{1,200}")

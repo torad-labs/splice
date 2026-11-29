@@ -6,6 +6,10 @@
 // caller's headers ride on to it (forward_headers) the daemon says of every head's provider (DaemonServer).
 package splice.app.server
 
+import splice.app.control.ManagedHead
+import splice.core.model.TurnPrice
+import splice.core.perf.PerfKeys
+import splice.core.server.ServedTokens
 import splice.core.topology.ProviderConfig
 import splice.dialect.chat.ChatPassthrough
 import splice.dialect.chat.PassedChatStream
@@ -14,6 +18,20 @@ import splice.server.ChatServer
 import splice.share.StreamEdit
 import splice.share.WholeAnswer
 import splice.share.WholeEdit
+
+/** Prices an OpenAI-style relayed turn from the serving head's rate card. */
+internal class DaemonTurnPricing {
+    fun usd(heads: Map<String, ManagedHead>, head: String, model: String, tokens: ServedTokens): Double? {
+        val catalog = heads[head]?.statusline?.catalog ?: return null
+        val billed = mapOf(
+            PerfKeys.IN_TOKENS to tokens.prompt,
+            PerfKeys.CACHED_TOKENS to tokens.cached,
+            PerfKeys.OUT_TOKENS to tokens.completion,
+            PerfKeys.CACHE_WRITE_TOKENS to 0L,
+        )
+        return TurnPrice(catalog).usd(model, billed)
+    }
+}
 
 internal class DaemonChatServer(
     /** The provider's key in splice.toml. */

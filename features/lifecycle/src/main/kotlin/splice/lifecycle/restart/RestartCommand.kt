@@ -8,7 +8,6 @@ package splice.lifecycle.restart
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.config.RunningJar
-import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
@@ -16,6 +15,7 @@ import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.CompactionWaitMode
@@ -68,16 +68,19 @@ public class RestartCommand(
 
         // V4-395: before any stop or unit verb. A unit that is another home's is never this verb's to touch.
         val refusal = coldStart.foreignUnitRefusal(port)
-        val names = ListenerNames()
-        val heads = topology.heads.map { (key, head) -> names.head(key) to head.port }
-        val listeners = mapOf(names.control to port) + heads
+        val targets = RestartTargets(
+            listeners = topologyRead.listenerTargets(topology, port),
+            controlPort = port,
+            headPorts = topology.heads.values.map { it.port },
+            drainSeconds = topology.server.drainSeconds,
+        )
         val policy = when {
             !waitForCompactions -> WaitPolicy.NONE
             waitAll -> WaitPolicy.ALL
             else -> WaitPolicy.DEFAULT
         }
         return if (refusal == null) {
-            restartOwn(listeners, port, expectedVersion, policy, sockets)
+            restartOwn(targets, expectedVersion, policy, sockets)
         } else {
             output.line(refusal)
             false
@@ -86,15 +89,22 @@ public class RestartCommand(
 
     private enum class WaitPolicy { NONE, DEFAULT, ALL }
 
-    /** The daemon on [port] is this home's, or no unit claims it: restart it through its unit when the
-     *  unit runs it, else stop it here (the head ports [tomlPorts] must free too) and cold-start. */
+    private data class RestartTargets(
+        val listeners: Map<String, ListenerSocketTarget>,
+        val controlPort: Int,
+        val headPorts: List<Int>,
+        val drainSeconds: Int,
+    )
+
+    /** The daemon on [targets.controlPort] is this home's, or no unit claims it: restart it through its unit when the
+     *  unit runs it, else stop it here (the head ports must free too) and cold-start. */
     private fun restartOwn(
-        listeners: Map<String, Int>,
-        port: Int,
+        targets: RestartTargets,
         expectedVersion: String,
         policy: WaitPolicy,
         sockets: RestartSockets,
     ): Boolean {
+        val port = targets.controlPort
         val unit = coldStart.activeUnit()
         if (unit != null) {
             val view = DaemonProbe.healthView(port)
@@ -106,11 +116,17 @@ public class RestartCommand(
                 }
                 CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
             }
-            sockets.prepare(unit, listeners)
+            sockets.prepare(unit, targets.listeners)
             return restartThroughUnit(unit, port, expectedVersion)
         }
-        val tomlPorts = listeners.filterKeys { it != ListenerNames().control }.values.toList()
-        return if (stopIfRunning(port, tomlPorts, policy != WaitPolicy.NONE, policy == WaitPolicy.ALL)) {
+        val stopped = stopIfRunning(
+            port,
+            targets.headPorts,
+            policy != WaitPolicy.NONE,
+            policy == WaitPolicy.ALL,
+            targets.drainSeconds,
+        )
+        return if (stopped) {
             coldStart.ensureDaemon(port, expectedVersion).also { started ->
                 if (started) output.line("splice: daemon restarted")
             }
@@ -138,6 +154,7 @@ public class RestartCommand(
         tomlPorts: List<Int>,
         waitForCompactions: Boolean = true,
         waitAll: Boolean = false,
+        drainSeconds: Int = 0,
     ): Boolean {
         val running = running(port) ?: return true
         val key = stopKeyOrExplain() ?: return false
@@ -154,7 +171,7 @@ public class RestartCommand(
             )
         }
         output.line("splice: stopping daemon $running on :$port…")
-        return daemonStop.stopDaemon(port, key, scope.ports).also { stopped ->
+        return daemonStop.stopDaemon(port, key, scope.ports, drainSeconds).also { stopped ->
             if (!stopped) output.line("splice: the daemon did not stop; terminate it manually and retry")
         }
     }

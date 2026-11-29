@@ -259,7 +259,8 @@ that dies mid-answer to end, and a stop that lets turns finish. Each is a settin
 ```toml
 [server]
 stream_idle_seconds = 0      # 0: a silent answer is waited on however long
-drain_seconds = 0            # 0: the listener's one second of grace at stop; at most 45
+drain_seconds = 0            # 0: the listener's one second of grace at stop; up to drain_max_seconds (default 900)
+drain_max_seconds = 900      # configurable ceiling for drain_seconds (1..3600)
 
 [server.limits]
 inflight_total = 0           # the whole server's turns in flight at once; 0: no cap
@@ -290,8 +291,12 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   answer the listener has begun to be written to its client's connection, then closes the listener. That is every
   answer, not only a turn's: a slow download, a mode's long poll on `/server/mod/` and the drain's own 503s hold the
   stop too, until their last bytes are on the socket or their connection closes, and whatever is still unwritten when
-  the time is up is cut. The drain is spent before the heads' own stop budget, which shrinks by what it took, so the daemon's whole
-  stop stays inside its cooperative cap; hence the 45-second ceiling, a boot finding past it.
+  the time is up is cut. When `drain_seconds` is positive, the daemon's cooperative stop cap scales by `drain_seconds`
+  plus close margin so the server gets its full drain and heads still keep their stop budget afterward; `drain_seconds`
+  may be set up to `drain_max_seconds` (default 900, configurable 1..3600). Under systemd socket activation, the team
+  listener is adoptable by name (`LISTEN_FDNAMES` entry `server`) on its configured non-loopback IPv4/IPv6 address,
+  allowing zero-cut handover where the retiring daemon pauses accepting and drains in-flight turns while the new daemon
+  takes new connections immediately.
 - `stream_idle_seconds`: a streamed answer silent that long after its last word is hung up on at the upstream, and the
   stream ends with an error event (504 in the ledger), on the Messages route and the OpenAI route alike, never with an
   ending. The relay passes a stream on event by event, so that error always follows a whole event; and a stream whose

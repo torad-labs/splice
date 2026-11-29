@@ -13,6 +13,7 @@
 package splice.app
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.app.control.FailedHeads
@@ -126,6 +127,9 @@ public class Daemon(
                 DaemonModes(it.catalog, topology.modes, topology.heads.keys.toList(), statePaths.stateDir, theirs)
             }
         }
+
+    /** `[server] drain_seconds` as booted, so [DaemonRun] scales its stop and handover deadlines to match (#885). */
+    internal val serverDrainSeconds: Int get() = topology.server.drainSeconds
 
     /** The modes as this daemon holds them; null until Main assigns [modeBoot], and in a daemon a test builds. */
     internal val modes: DaemonModes? get() = controlPlane.modes
@@ -412,7 +416,7 @@ public class Daemon(
         // door-network: it answers the door too, which opens below, so a turn that comes first is told to wait.
         share.open(desktop.network)
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
-        server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes))
+        server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         controlPlane.serverMode = server
         // The desktop door, on the control port, choosing among these heads.
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
@@ -491,7 +495,7 @@ public class Daemon(
         controlPlane.ownership.quiet()
         headProbes.fenceStarts()
         controlPlane.ownership.fence()
-        closeListeners()
+        retireListeners()
         headProbes.closeStarts()
         val routes = heads.values.map { it.head } + providers.running()
         val kept = headShutdown.retireHeads(routes, HEAD_STOP_BUDGET_MS, log) {
@@ -512,10 +516,15 @@ public class Daemon(
         kept
     }
 
-    /** Finish retained replies before closing the old control engine. No daemon lock is held while they end. */
+    /** Finish retained replies (heads, providers and any adopted team server listener) before closing the old control
+     *  engine. No daemon lock is held while they end. */
     public suspend fun finish(withinMs: Long) {
         val routes = heads.values.map { it.head } + providers.running()
-        headShutdown.finishHeads(routes, withinMs, log) { controlPlane.ownership.close() }
+        supervisorScope {
+            val serverFinish = launch { server.finish(withinMs) }
+            headShutdown.finishHeads(routes, withinMs, log) { controlPlane.ownership.close() }
+            serverFinish.join()
+        }
         controlPlane.modRunner.stop("handover")
     }
 
@@ -526,11 +535,12 @@ public class Daemon(
             // at the END, so a pass that was cut short is finished by the next call, never taken for done.
             headProbes.fenceStarts()
             controlPlane.ownership.fence()
-            // No other machine's turn starts on a head that is about to drain. Server mode's drain (#791,
-            // `[server] drain_seconds`) runs here, while the heads still serve the turns it waits for, and what it
-            // spent comes out of the heads' budget, so the whole stop still ends inside Main's cooperative cap.
+            // No other machine's turn starts on a head that is about to drain. Server mode's drain (#791, #885,
+            // `[server] drain_seconds`) runs here while the heads still serve the turns it waits for. When
+            // `drain_seconds` is positive, Main scaled the cooperative cap by that drain + close margin so the server
+            // gets its full drain and the heads still keep [HEAD_STOP_BUDGET_MS] afterward.
             val began = System.nanoTime()
-            if (!retired) closeListeners()
+            if (!retired) closeListeners() else server.close(drain = false)
             val listenersMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
 
             // Heads stop in PARALLEL under a phase DEADLINE, then control stops — see
@@ -541,7 +551,11 @@ public class Daemon(
             // stderr to /dev/null.
             headProbes.closeStarts()
             val routes = heads.values.map { it.head } + providers.running()
-            val headBudgetMs = (HEAD_STOP_BUDGET_MS - listenersMs).coerceAtLeast(0L)
+            val headBudgetMs = if (topology.server.drainSeconds > 0 && !retired) {
+                HEAD_STOP_BUDGET_MS
+            } else {
+                (HEAD_STOP_BUDGET_MS - listenersMs).coerceAtLeast(0L)
+            }
             headShutdown.stopHeads(routes, headBudgetMs, log) { controlPlane.ownership.close() }
             controlPlane.modLaunches.stop()
             controlPlane.modTracking.stop()
@@ -551,6 +565,13 @@ public class Daemon(
             if (!retired) closeBackground()
             stopped = true
         }
+    }
+
+    /** Hand-over counterpart to [closeListeners]: closes LAN share and pauses an adopted team server listener without
+     *  draining behind the daemon lock (closing a self-bound one so the next daemon can bind it). */
+    private suspend fun retireListeners() {
+        share.close()
+        server.retire()
     }
 
     /** The two listeners that bring other machines' turns to the heads here: LAN share's and server mode's. */

@@ -269,6 +269,7 @@ server.cost_meters.*.file
 server.cost_meters.*.hourly_usd	
 server.cost_meters.*.poll_seconds	
 server.cost_meters.*.url	
+server.drain_max_seconds	
 server.drain_seconds	
 server.export	
 server.export.access_key_env	

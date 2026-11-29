@@ -49,7 +49,7 @@ class UninstallUnitsTest {
         units().systemctl(listOf("enable", DAEMON_UNIT_NAME, "splice-mcp-front.socket"))
         manager.activate(DAEMON_UNIT_NAME)
         manager.activate("splice-mcp-front.socket")
-        sockets().prepare(DAEMON_UNIT_NAME, PORTS)
+        sockets().prepare(DAEMON_UNIT_NAME, PORTS.mapValues { ListenerSocketTarget(it.value) })
         manager.activate(DAEMON_UNIT_NAME)
     }
 

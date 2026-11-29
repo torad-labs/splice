@@ -2,12 +2,15 @@
 // its own decisions (stop, start, wait) and this file keeps the one about a file that cannot serve.
 package splice.lifecycle.restart
 
+import splice.core.listen.IpLiterals
+import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
+import splice.lifecycle.units.ListenerSocketTarget
 import splice.topology.BootSettings
 import splice.topology.LocalRowFindings
 import splice.topology.TopologyLoader
@@ -50,6 +53,17 @@ internal class RestartTopology(
                 if (failure is TopologyRefusal) repaired(path) else unreadable(path)
             },
         )
+    }
+
+    /** Builds the listener socket targets systemd should hold for [topology] and [controlPort]. */
+    fun listenerTargets(topology: Topology, controlPort: Int): Map<String, ListenerSocketTarget> {
+        val names = ListenerNames()
+        val listeners = linkedMapOf(names.control to ListenerSocketTarget(controlPort))
+        topology.heads.forEach { (key, head) -> listeners[names.head(key)] = ListenerSocketTarget(head.port) }
+        topology.server.address
+            ?.takeIf { IpLiterals.parse(it.host) != null }
+            ?.let { listeners[names.server] = ListenerSocketTarget(it.port, it.host) }
+        return listeners
     }
 
     /** A splice.toml this build refuses: nothing is stopped, and on a terminal the fix session is offered and the file

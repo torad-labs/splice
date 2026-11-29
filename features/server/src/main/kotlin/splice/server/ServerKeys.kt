@@ -11,7 +11,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.topology.DEFAULT_SERVER_KEY_PREFIX
-import splice.core.topology.ServerKeyFormat
 import splice.server.keys.KeyImport
 import splice.server.keys.KeyMint
 import splice.server.keys.KeyRevocation
@@ -42,7 +41,11 @@ public data class ServerKey(
     @SerialName("superseded_by") val supersededBy: String? = null,
     /** Nonsecret store-local issuance ordinal; old files acquire it in their existing row order. */
     val generation: Long? = null,
+    /** Present only for a key explicitly issued with an inference-only grant. */
+    val service: ServiceGrant? = null,
 ) {
+    internal val ordinary: Boolean get() = source != BROWSER_SOURCE && service == null
+
     /** Why this key is refused at [nowMs]: revoked, or expired by then; null while it admits. The one rule the
      *  listener admits by (ServerKeys.admit) and the metrics list a person by (ServerKeys.livePeople, F6). */
     public fun refusalAt(nowMs: Long): KeyVerdict? = when {
@@ -65,7 +68,12 @@ public data class KeyRequest(
     val lifetimeMs: Long? = null,
     val source: String = OPERATOR_SOURCE,
     val device: String? = null,
-)
+    val service: ServiceGrant? = null,
+) {
+    init {
+        require(service == null || source == OPERATOR_SOURCE) { "only an operator can issue a service key" }
+    }
+}
 
 /** A key just minted, and [row], what the server keeps of it. The key is held out of sight, so nothing that prints or
  *  logs this object shows it: only [reveal] gives it, for the one answer that shows it to its person. */
@@ -107,6 +115,19 @@ public class ServerKeys(
     /** Minimal view for a canonical owner; neither verifying nor listing status counts as key use. */
     internal val status = KeyStatusLookup { person -> snapshot.status(person, clock.millis()) }
 
+    /** Live actor and target eligibility are read from the same committed snapshot. Refusals consume nothing. */
+    internal val delegation = DelegatedKeys { presented, targets ->
+        val hash = mint.presentedHash(presented)
+        if (writer.sealed || hash == null) {
+            DelegationVerdict.Refused(DelegationDenial.NoKey)
+        } else {
+            val now = clock.millis()
+            snapshot.delegation(hash, targets, now).also { result ->
+                if (result is DelegationVerdict.Granted) uses.record(result.principal.actor, now)
+            }
+        }
+    }
+
     /** Every key, oldest first, or only [person]'s: each with when it was last used, none with a secret. */
     public fun list(person: String? = null): List<ServerKey> = byHash.values
         .filter { person == null || it.person == person }
@@ -116,7 +137,7 @@ public class ServerKeys(
     /** Everyone who holds a key the listener would admit now: by the same rule admit() refuses one by. */
     public fun livePeople(): Set<String> {
         val now = clock.millis()
-        return byHash.values.filter { it.source != BROWSER_SOURCE && it.refusalAt(now) == null }
+        return byHash.values.filter { it.ordinary && it.refusalAt(now) == null }
             .mapTo(sortedSetOf()) { it.person }
     }
 
@@ -138,6 +159,7 @@ public class ServerKeys(
             createdAt = now,
             expiresAt = request.lifetimeMs?.let { now + it },
             generation = snapshot.nextGeneration.takeUnless { request.source == BROWSER_SOURCE },
+            service = request.service?.forStore(),
         )
         publish(kept + (row.hash to row))
         MintedKey(key, row)
@@ -180,9 +202,8 @@ public class ServerKeys(
 
     /** Verifies an inference key against committed state, without recording use or rotating any other key. */
     public fun verify(presented: String?): KeyVerdict {
-        val text = presented?.takeUnless { writer.sealed }?.takeIf(ServerKeyFormat::validPresentedKey)
-            ?: return KeyVerdict.Unknown
-        val hash = mint.hash(text)
+        if (writer.sealed) return KeyVerdict.Unknown
+        val hash = mint.presentedHash(presented) ?: return KeyVerdict.Unknown
         return snapshot.verdict(hash, clock.millis())
     }
 

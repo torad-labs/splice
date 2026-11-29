@@ -29,12 +29,11 @@ internal class LedgerRows(private val parts: LedgerParts) {
         val heard = end.served?.let(::fromHead) ?: fromChat(turn)
         val ending = ending(turn, end)
         val tokens = heard.tokens
-        val person = turn.key.person
         return LedgerRow(
             at = Instant.ofEpochMilli(turn.startedMs).toString(),
-            person = person,
+            person = turn.person,
             team = turn.team,
-            device = turn.key.prefix,
+            device = turn.principal.usageDevice,
             command = turn.command.name,
             model = heard.model,
             route = turn.route,

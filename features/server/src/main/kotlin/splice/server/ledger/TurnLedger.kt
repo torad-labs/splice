@@ -40,9 +40,10 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.server.ServedCommand
-import splice.server.ServerKey
 import splice.server.ServerPeople
+import splice.server.TurnPrincipal
 import splice.server.UpstreamApi
+import splice.server.audit.ServerAudit
 import splice.server.metrics.ServerMetrics
 import splice.share.AnsweredStatus
 import splice.upstream.LifecycleScope
@@ -63,7 +64,12 @@ internal data class LedgerParts(
     val metrics: ServerMetrics,
 )
 
-internal class TurnLedger(private val parts: LedgerParts, io: CoroutineDispatcher, private val log: LogSink) {
+internal class TurnLedger(
+    private val parts: LedgerParts,
+    io: CoroutineDispatcher,
+    private val log: LogSink,
+    private val audit: ServerAudit? = null,
+) {
     private val scope = LifecycleScope(io)
     private val job = scope.coroutineContext.job
     private val rows = LedgerRows(parts)
@@ -77,12 +83,19 @@ internal class TurnLedger(private val parts: LedgerParts, io: CoroutineDispatche
     // Why the ledger last refused rows, while it does; the log says so once as it stops and once as it starts again.
     private val broken = AtomicReference<String?>(null)
 
-    /** A turn of [key]'s person on [command], arriving now on [route], for the team they are on now. */
-    fun arrived(key: ServerKey, command: ServedCommand, route: String): LedgerTurn {
-        val turn = LedgerTurn(key, command, route, parts.clock.millis(), parts.people.team(key.person, parts.teams))
+    /** A turn of the effective person, for the person's team at admission rather than the actor's. */
+    fun arrived(principal: TurnPrincipal, command: ServedCommand, route: String): LedgerTurn {
+        val team = parts.people.team(principal.person, parts.teams)
+        val turn = LedgerTurn(principal, command, route, parts.clock.millis(), team)
         pending.add(turn)
         turn.row.invokeOnCompletion { pending.remove(turn) }
         return turn
+    }
+
+    suspend fun recordDelegation(turn: LedgerTurn): Boolean {
+        val delegated = turn.principal as? TurnPrincipal.Delegated ?: return true
+        val sink = audit ?: return false
+        return Cancellables.runCatchingCancellable { sink.delegated(delegated, turn.id, turn.command.name) }.isSuccess
     }
 
     /** The header that names [turn] to its head, which from now on is expected to say how it went. */
@@ -155,7 +168,7 @@ internal class TurnLedger(private val parts: LedgerParts, io: CoroutineDispatche
     suspend fun settled(person: String) {
         val team = parts.people.team(person, parts.teams)
         val theirs = pending.filter {
-            it.answered.isCompleted && !parts.board.holds(it.id) && (it.key.person == person || onTeam(it, team))
+            it.answered.isCompleted && !parts.board.holds(it.id) && (it.person == person || onTeam(it, team))
         }
         withTimeoutOrNull(HEAD_WORD_MS) { theirs.forEach { it.row.join() } }
     }

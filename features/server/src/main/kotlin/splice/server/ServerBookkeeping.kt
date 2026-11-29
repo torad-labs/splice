@@ -81,7 +81,7 @@ public class ServerBookkeeping internal constructor(
      *  each in [metrics] (F6), and the budgets each turn must be within. */
     internal fun open(reach: ServerReach, metrics: ServerMetrics): ServerBooks {
         val parts = LedgerParts(ledger, reach.served, people, server.teams, upstreams, run.clock, metrics)
-        val opened = TurnLedger(parts, run.io, run.log)
+        val opened = TurnLedger(parts, run.io, run.log, audit)
         turns = opened
         return ServerBooks(opened, budgets, tokens)
     }

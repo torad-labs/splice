@@ -32,9 +32,9 @@ internal class TurnAdmission(
     private val catalog: ShareCatalog,
     private val watched: WatchedRelay,
 ) {
-    /** A turn of [key]'s person on [command], arriving on [route]: it takes one of its person's slots or is refused, is
-     *  run by [relay] holding that slot until its answer ends or its client leaves, and however it ends, leaves its row
-     *  in the ledger. It is answered, and its person's next turn waits for its row, from the moment its slot is given
+    /** A turn on [command] for the authenticated actor's effective owner, arriving on [route]. It takes one of that
+     *  owner's slots or is refused. [relay] holds that slot until its answer ends or its client leaves, and however
+     *  it ends, leaves its row in the ledger. Its person's next turn waits for that row from the moment the slot is given
      *  back: as its answer's last part is handed to its client's connection (AnswersInFlight), before the client can
      *  have the whole answer and ask again, so a budget or a token cap is never read without it. */
     suspend fun served(
@@ -44,9 +44,9 @@ internal class TurnAdmission(
         route: String,
         relay: AdmittedRelay,
     ) {
-        val turn = parts.books.turns.arrived(key, command, route)
+        val turn = parts.books.turns.arrived(TurnIdentity.of(call, key), command, route)
         try {
-            if (refusesAccess(call, turn.key, turn.command)) return
+            if (!authorized(call, turn)) return
             val prepared = relay.prepare() ?: return
             val slot = admitted(call, turn, prepared.model)?.joined(TurnSlot(answered = turn.answered)) ?: return
             turn.gone = watched.turn(call, slot) { relay.relay(turn) }
@@ -55,9 +55,20 @@ internal class TurnAdmission(
         }
     }
 
+    private suspend fun authorized(call: ApplicationCall, turn: LedgerTurn): Boolean {
+        if (refusesPerson(call, turn.person, turn.command)) return false
+        if (parts.books.turns.recordDelegation(turn)) return true
+        turn.failedOwn = true
+        voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, "the delegated turn cannot be audited")
+        return false
+    }
+
     /** Metadata and upgrade notices use the same grant as a turn, without taking a slot. */
-    suspend fun refusesAccess(call: ApplicationCall, key: ServerKey, command: ServedCommand): Boolean {
-        val forbidden = parts.limits.access.refusal(key.person, command) ?: return false
+    suspend fun refusesAccess(call: ApplicationCall, key: ServerKey, command: ServedCommand): Boolean =
+        refusesPerson(call, TurnIdentity.of(call, key).person, command)
+
+    private suspend fun refusesPerson(call: ApplicationCall, person: String, command: ServedCommand): Boolean {
+        val forbidden = parts.limits.access.refusal(person, command) ?: return false
         voice.refuse(call, HttpStatus.FORBIDDEN, forbidden)
         return true
     }
@@ -92,7 +103,7 @@ internal class TurnAdmission(
     /** An upgrade notice normally bypasses admission; unavailable upstreams still refuse the turn. */
     suspend fun refusesNotice(call: ApplicationCall, key: ServerKey, command: ServedCommand): Boolean {
         val refused = parts.upstreams.externalRefusal() ?: return false
-        val forbidden = parts.limits.access.refusal(key.person, command)
+        val forbidden = parts.limits.access.refusal(TurnIdentity.of(call, key).person, command)
         refuse(call, if (forbidden == null) external(refused) else Refusal(HttpStatus.FORBIDDEN, forbidden))
         return true
     }
@@ -108,7 +119,7 @@ internal class TurnAdmission(
      *  server refuses must cost its person nothing. When the person's caps refuse, the server's place is given back at
      *  once, so a refused turn holds nothing. */
     private suspend fun capped(turn: LedgerTurn, model: PoolModelTurn?): LimitVerdict {
-        val person = turn.key.person
+        val person = turn.person
         overTokens(person)?.let { return it }
         val shared = parts.limits.load.begin(turn.command, turn.id, model)
         if (shared !is LimitVerdict.Admitted) return shared
@@ -125,7 +136,7 @@ internal class TurnAdmission(
             ?: parts.upstreams.noneUp(turn.command)?.let { why ->
                 Refusal(HttpStatus.SERVICE_UNAVAILABLE, why, parts.upstreams.recheck(turn.command))
             }
-            ?: spent(turn.key.person)?.let { Refusal(HttpStatus.BAD_REQUEST, it) }
+            ?: spent(turn.person)?.let { Refusal(HttpStatus.BAD_REQUEST, it) }
 
     private fun external(refusal: UpstreamRefusal): Refusal =
         Refusal(refusal.status, refusal.message, refusal.retryAfterSeconds)

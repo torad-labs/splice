@@ -56,11 +56,14 @@ public class KeyApi(
         val name = JsonScalars.str(body, "name")?.trim()?.takeIf(String::isNotEmpty)
         val expires = JsonScalars.str(body, "expires")
         val lifetime = expires?.let(ServerDurations::read)
+        val scope = ServiceGrantReader.read(body)
         return when {
             person == null -> invalidOwner()
             expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
             name != null && !nameShape.matches(name) -> refused("name must be one line of at most $NAME_MAX characters")
-            else -> minted(KeyRequest(person, name, lifetime), HttpStatusCode.Created, actor)
+            scope !is GrantRequest.Valid ->
+                refused("service keys require kind = service and 1–32 distinct canonical allowed_targets")
+            else -> minted(KeyRequest(person, name, lifetime, service = scope.grant), HttpStatusCode.Created, actor)
         }
     }
 
@@ -132,6 +135,7 @@ public class KeyApi(
                 put(KEY_PREFIX_FIELD, minted.row.prefix)
                 request.name?.let { put("name", it) }
                 put("source", minted.row.source)
+                minted.row.service?.describe(this)
             },
         )
         val answer = buildJsonObject {
@@ -175,6 +179,7 @@ public class KeyApi(
         put("last_used_at", key.lastUsedAt?.let(::at))
         put("revoked_at", key.revokedAt?.let(::at))
         put("superseded_by", key.supersededBy)
+        key.service?.describe(this)
     }
 
     private fun at(millis: Long): String = Instant.ofEpochMilli(millis).toString()

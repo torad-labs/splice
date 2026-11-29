@@ -10,19 +10,21 @@ import splice.core.turn.SERVED_TURN_HEADER
 import splice.server.ChatAsk
 import splice.server.ProviderWay
 import splice.server.ServedCommand
-import splice.server.ServerKey
+import splice.server.TurnPrincipal
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 /** One turn, from its arrival to its row. [team] is the team its person was on when it arrived, the one whose budget
  *  it was admitted under: a person moved to another team while their turn runs leaves that turn where it began. */
 internal class LedgerTurn(
-    val key: ServerKey,
+    val principal: TurnPrincipal,
     val command: ServedCommand,
     val route: String,
     val startedMs: Long,
     val team: String?,
 ) {
+    val person: String get() = principal.person
+
     /** The id its head is told it by, on the Messages route. */
     val id: String = UUID.randomUUID().toString()
 

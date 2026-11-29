@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonlSink
 import splice.server.ServerAnswer
+import splice.server.TurnPrincipal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -42,6 +43,20 @@ public class ServerAudit(
             file.parent?.let(Files::createDirectories)
             JsonlSink.appendLine(file, row.toString())
         }
+    }
+
+    /** A verified delegated principal, recorded before any model work and kept out of usage exports. */
+    internal suspend fun delegated(principal: TurnPrincipal.Delegated, turnId: String, command: String) {
+        record(
+            principal.actor.person,
+            "turn.delegate",
+            principal.person,
+            buildJsonObject {
+                put("turn_id", turnId)
+                put("key_generation", principal.actor.generation)
+                put("command", command)
+            },
+        )
     }
 
     /** The newest [tail] audit entries (clamped to 1..MAX_AUDIT_TAIL), oldest-first within the slice. */

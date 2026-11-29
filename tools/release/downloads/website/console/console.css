@@ -6,37 +6,33 @@
    title 2.1rem, a section 1.4, a sub-heading and a card's name about 1.1, body 1, rows .95, buttons .92, labels .88;
    hierarchy comes from weight, colour and place more than from size. */
 
-@font-face { font-family: "Fraunces"; font-weight: 100 900; src: url(fonts/fraunces-400.woff2) format("woff2"); }
-@font-face { font-family: "Source Serif 4"; font-weight: 200 900; src: url(fonts/source-serif-4-400.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url(fonts/ibm-plex-mono-400.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-weight: 500; src: url(fonts/ibm-plex-mono-500.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url(fonts/ibm-plex-mono-600.woff2) format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 100 900; src: url(fonts/inter-100-900.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url(fonts/geist-mono-100-900.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url(fonts/ibm-plex-mono-400.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; src: url(fonts/ibm-plex-mono-500.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url(fonts/ibm-plex-mono-600.woff2) format("woff2"); font-display: swap; }
 
 :root {
-  /* the film's model colours (tokens.css --splice-cable-*, the kit's provider colours); a provider keeps its colour on every
-     page. They are too pale to read on Paper, so the day block takes each one's darker day value. */
+  /* Night Deck provider colors; day block overrides for WCAG AA contrast on warm matte paper. */
   --claude: var(--splice-cable-claude); --gpt: var(--splice-cable-gpt); --grok: var(--splice-cable-grok); --kimi: var(--splice-cable-kimi); --muse: var(--splice-cable-muse);
   --router: var(--splice-cable-router); --local: var(--splice-cable-local); --deepseek: var(--splice-cable-deepseek);
-  --key-light: var(--splice-key);     /* the warm key: what is serving now is lit by it */
+  --key-light: var(--splice-key);
 
-  --font-lead: "Fraunces", serif;
-  --font-name: "Source Serif 4", serif;
-  --font-data: "IBM Plex Mono", monospace;
+  --font-lead: var(--splice-font-lead);
+  --font-name: var(--splice-font-name);
+  --font-data: var(--splice-font-data);
 
-  /* scale: the root grows with the screen, and every size below is in rem, so one factor sizes the whole page: text,
-     spacing, borders, radii and shadows together. Oct 8: everything was made 25% smaller (12 px at 1440, 18 px at 3828).
-     Still too big on a wide screen, so the root keeps 12 px at 1440 and now grows slower (14.6 px at 3394,
-     15.2 px at 3828). */
-  --scale: .75;
-  font-size: calc(var(--scale) * clamp(16px, calc(13.45px + 0.177vw), 22px));
+  /* Crisp, disciplined root scale: 14px on laptops, capped at 15px on desktop/ultrawide so components never look gigantic. */
+  --scale: 1;
+  font-size: clamp(14px, 0.9vw, 15px);
 
-  --r-obj: .55rem;                    /* cel objects: firm corners, never pills */
-  --r-in: .45rem;                     /* what sits inside one: a field, a picker, a chip, a sunk box */
-  --ctl-h: 2.4rem;                    /* a field, a picker and a button side by side stand the same height */
-  --ink-w: .16rem;                    /* the outline: thick enough to read as drawn */
-  --cast: .5rem;                      /* the hard shadow's offset */
-  --gap-col: 2rem; --gap-card: 1rem;
-  --bar-h: 3.4rem;                    /* the nav bar across the top; a sticky pane clears it */
+  --r-obj: var(--splice-r-obj);
+  --r-in: var(--splice-r-in);
+  --ctl-h: 2.35rem;
+  --ink-w: var(--splice-ink-w);
+  --cast: var(--splice-cast);
+  --gap-col: 1.5rem; --gap-card: 0.875rem;
+  --bar-h: 3.5rem;
 
   /* ONE SPACING UNIT for every page (the rhythm of Usage's drill-down panel, perf-heads.css's --u lifted here):
      u = .667rem = 10.11 px at 3822 and 8 px at 1440. 2u inside a section, 4u + a 1 px hairline + 4u between sections,
@@ -130,16 +126,10 @@ body {
   background: var(--wall);
   min-height: 100vh; position: relative;
 }
-/* the wall: grain over the whole page, and one still light shaft from the upper left. The shaft is a stripe
-   in width units that leaves through the left edge, so no page height cuts it. */
+/* Clean obsidian / warm matte ground without legacy diagonal light shaft or heavy grain overlay. */
+body::before,
 body::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0; background: var(--shaft);
-  clip-path: polygon(23.4vw 0, 44.2vw 0, 0 83.2vw, -20.8vw 83.2vw);
-}
-body::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  display: none;
 }
 button { font: inherit; color: inherit; }
 /* THE FOCUS RING IS NEUTRAL (the colour pass, Oct 26). It is drawn like the outline, in the full text ink, which reads

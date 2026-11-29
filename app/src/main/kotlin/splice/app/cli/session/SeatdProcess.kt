@@ -1,0 +1,63 @@
+// NEW: injectable subprocess execution seam for `seatd` and direct launch fallbacks.
+package splice.app.cli.session
+
+import splice.core.util.SafeFailureText
+import java.io.IOException
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.ForkJoinPool
+
+// why: POSIX standard exit code for a command that could not be executed.
+internal const val SEATD_EXEC_FAILED: Int = 127
+
+internal data class SeatdInvocation(
+    val binary: Path,
+    val args: List<String>,
+    val env: Map<String, String> = emptyMap(),
+    val workDir: Path? = null,
+    val inheritIo: Boolean = false,
+)
+
+internal data class SeatdCommandResult(
+    val exitCode: Int,
+    val stdout: String,
+    val stderr: String,
+)
+
+internal fun interface SeatdRunner {
+    fun run(invocation: SeatdInvocation): SeatdCommandResult
+}
+
+/** Runs `seatd` subprocesses, draining stdout and stderr concurrently so large captures never stall. */
+internal class ProcessSeatdRunner(
+    private val drains: Executor = ForkJoinPool.commonPool(),
+) : SeatdRunner {
+
+    override fun run(invocation: SeatdInvocation): SeatdCommandResult {
+        val command = listOf(invocation.binary.toString()) + invocation.args
+        val builder = ProcessBuilder(command)
+        invocation.workDir?.let { builder.directory(it.toFile()) }
+        if (invocation.env.isNotEmpty()) builder.environment().putAll(invocation.env)
+        if (invocation.inheritIo) builder.inheritIO()
+        return execute(builder, invocation.inheritIo)
+    }
+
+    private fun execute(builder: ProcessBuilder, inheritIo: Boolean): SeatdCommandResult = try {
+        val process = builder.start()
+        if (inheritIo) {
+            SeatdCommandResult(process.waitFor(), "", "")
+        } else {
+            process.outputStream.close()
+            val out = CompletableFuture.supplyAsync({ process.inputStream.bufferedReader().readText() }, drains)
+            val err = CompletableFuture.supplyAsync({ process.errorStream.bufferedReader().readText() }, drains)
+            val code = process.waitFor()
+            SeatdCommandResult(code, out.get(), err.get())
+        }
+    } catch (e: IOException) {
+        SeatdCommandResult(SEATD_EXEC_FAILED, "", SafeFailureText.render(e))
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        SeatdCommandResult(SEATD_EXEC_FAILED, "", SafeFailureText.render(e))
+    }
+}

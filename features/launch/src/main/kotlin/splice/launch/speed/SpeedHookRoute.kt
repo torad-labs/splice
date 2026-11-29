@@ -30,6 +30,7 @@ import splice.core.util.JsonWire
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.launch.LaunchHeads
+import splice.launch.LaunchModelSelection
 import splice.launch.recipe.LaunchSpeeds
 
 /** The same shape the resume hook admits as a session id. */
@@ -61,12 +62,14 @@ public class SpeedHookRoute(
         val command = hook?.let { JsonScalars.str(it, "prompt") }?.let(SpeedCommands::parse)
             ?: return JsonObject(emptyMap())
         val session = JsonScalars.str(hook, "session_id").orEmpty()
-        val head = heads.byKey(key)?.spec
+        val target = heads.byKey(key)
+        val head = target?.spec
         val unchanged = "so nothing changed."
         return when {
             !SESSION_ID_SHAPE.matches(session) -> blocked("${command.name} found no session to set, $unchanged")
             head != null -> {
-                val model = speeds.sessions.lastModel(session) ?: head.models.pinnedModel
+                val model = speeds.sessions.lastModel(session)
+                    ?: LaunchModelSelection.pinned(head.models.pinnedModel, target.catalog?.live())
                 blocked(switched(key, session, model, command))
             }
             doorResolve.isDoor(key) -> decideDoor(session, command, unchanged)
@@ -82,10 +85,9 @@ public class SpeedHookRoute(
         }
 
     /** What [command] does to [session], whose model is [model], said as the person reads it. */
-    private fun switched(key: String, session: String, model: String, command: SpeedCommand): String {
+    private fun switched(key: String, session: String, model: String?, command: SpeedCommand): String {
         val now = speeds.sessions.speedOf(session)
         val wanted = wanted(command, now)
-        val tier = wanted?.takeUnless { it == Speed.STANDARD }?.let { speeds.catalog.tierFor(key, model, it) }
         return when {
             wanted == null -> {
                 "${command.name} takes on, off or nothing: bare turns ${command.speed.title} on, or back to " +
@@ -96,13 +98,17 @@ public class SpeedHookRoute(
                 set(key, session, Speed.STANDARD)
                 if (now == Speed.STANDARD) "This session runs at standard speed." else BACK_TO_STANDARD
             }
-            tier == null -> refusal(key, model, wanted, now)
-            else -> {
-                set(key, session, wanted)
-                "This session now runs at ${SpeedCommands.costOf(wanted, tier)} " +
-                    "${command.name} again, or ${command.name} off, goes back to standard speed."
-            }
+            model == null -> "${LaunchModelSelection.UNAVAILABLE}; this session's speed is unchanged (${now.title})."
+            else -> sped(key, session, model, command, now)
         }
+    }
+
+    private fun sped(key: String, session: String, model: String, command: SpeedCommand, now: Speed): String {
+        val wanted = command.speed
+        val tier = speeds.catalog.tierFor(key, model, wanted) ?: return refusal(key, model, wanted, now)
+        set(key, session, wanted)
+        return "This session now runs at ${SpeedCommands.costOf(wanted, tier)} " +
+            "${command.name} again, or ${command.name} off, goes back to standard speed."
     }
 
     /** The speed [command] asks for when the session runs at [now], as Codex's commands toggle; null for an argument

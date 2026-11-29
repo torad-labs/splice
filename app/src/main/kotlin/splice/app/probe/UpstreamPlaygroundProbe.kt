@@ -61,6 +61,7 @@ import splice.head.usage.CompareSends
 import splice.head.usage.ProviderReply
 import splice.head.usage.ProviderReplyObserver
 import splice.head.usage.ProviderReplySender
+import splice.launch.LaunchModelSelection
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.failure.FailedReply
@@ -108,6 +109,17 @@ internal class UpstreamPlaygroundProbe(
                 PlaygroundFailureKind.NO_PROVIDER,
             )
         val provider = target.provider
+        val selected = model ?: LaunchModelSelection.pinned(provider.pinnedModel, provider.catalog.live())
+            ?: return PlaygroundFailure(LaunchModelSelection.UNAVAILABLE)
+        return withCredentials(head, target, prompt, selected)
+    }
+
+    private suspend fun withCredentials(
+        head: PlaygroundHead,
+        target: PlaygroundTarget,
+        prompt: String,
+        model: String,
+    ): PlaygroundOutcome {
         val login = target.login
         val auth = login?.auth ?: target.auth ?: head.auth
         val creds = Cancellables.runCatchingCancellable { auth.credentials() }
@@ -122,9 +134,9 @@ internal class UpstreamPlaygroundProbe(
                 PlaygroundFailure(why, PlaygroundFailureKind.CALLER_AUTH)
             }
             else -> build(
-                provider,
+                target.provider,
                 Sender(creds, login, auth, target.observer, target.sends, head.key),
-                model ?: provider.pinnedModel,
+                model,
                 prompt,
             )
         }

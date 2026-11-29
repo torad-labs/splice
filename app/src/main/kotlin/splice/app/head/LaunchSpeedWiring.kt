@@ -9,6 +9,7 @@ import splice.core.model.HeadDiscoveredModels
 import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
 import splice.core.topology.AuthKind
+import splice.launch.LaunchModelSelection
 import splice.launch.recipe.DoorSpeedTarget
 import splice.launch.recipe.DoorSpeedTargets
 import splice.launch.recipe.LaunchSpeeds
@@ -23,7 +24,8 @@ internal class LaunchSpeedWiring(private val sessions: SessionSpeeds, rosters: H
         catalog,
         chatGpt = { key ->
             val head = heads[key]?.takeIf { it.authSurface.authKind == AuthKind.ChatgptOAuth.wire }
-            head?.launchSpec?.models?.pinnedModel
+            val boot = head?.launchSpec?.models?.pinnedModel
+            boot?.let { LaunchModelSelection.pinned(it, head.statusline.catalog?.live()) }
         },
         door = DoorSpeedTargets {
             doorProviders?.invoke().orEmpty()

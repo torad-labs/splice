@@ -19,6 +19,7 @@ internal class ModeBoot(private val loader: ClassLoader = ClassLoader.getSystemC
     private val builtIn = ModeCatalogReader(loader).read()
     private var external: LoadedMods? = null
     val catalog: ModeCatalog get() = external?.catalog ?: builtIn
+    val externalNames: Set<String> get() = external?.externalNames.orEmpty()
 
     fun beside(env: EnvReader): BootSettings {
         val paths = TopologyStatePaths(env)

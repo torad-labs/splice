@@ -36,6 +36,29 @@
   --seg-c: 0.36;
   --seg-d: 0.2;
   --wait-ring: 0.16rem;
+  --mods-z: 45;
+  --mods-scrim: rgb(0 0 0 / 0.58);
+  --mods-modal-w: 68rem;
+  --mods-modal-vw: 92vw;
+  --mods-modal-vh: 84vh;
+  --mods-modal-max-h: 56rem;
+  --mods-search-w: 18rem;
+  --mods-ctrl-w: 24rem;
+  --mods-ctrl-cmd-w: 7.5rem;
+  --mods-badge-h: 1.7rem;
+  --mods-badge-pad: 0.55rem;
+  --mods-badge-bg-mcp: rgb(111 168 207 / 0.15);
+  --mods-badge-bg-door: rgb(91 181 156 / 0.15);
+  --mods-badge-bg-life: rgb(231 192 105 / 0.16);
+  --mods-badge-bg-ext: rgb(184 148 236 / 0.16);
+  --mods-badge-bg-warn: rgb(226 86 59 / 0.15);
+  --mods-card-bg: rgb(255 255 255 / 0.032);
+  --mods-ctrl-bg: rgb(255 255 255 / 0.035);
+}
+:root[data-theme="day"] {
+  --mods-scrim: rgb(20 24 30 / 0.34);
+  --mods-card-bg: rgb(0 0 0 / 0.028);
+  --mods-ctrl-bg: rgb(0 0 0 / 0.035);
 }
 
 /* the machine, framed: a wide screen draws the same machine larger */
@@ -144,8 +167,8 @@
   .mc-sys { padding-top: 0; border-top: 0; }
 }
 
-/* Desktop policy (deck-desktop-policy.js): a note over the rows when Desktop must be reopened or the overrides file is
-   unreadable, a whole number's field kept to a number's width, and a list with its add field */
+/* Claude Code Desktop Policy (deck-desktop-policy.js): a note over the rows when Desktop must be reopened or the
+   overrides file is unreadable, a whole number's field kept to a number's width, and a list with its add field */
 .lens .dp-note { padding: var(--sp-3); border-radius: var(--r-inner); background: var(--fill); }
 .lens .dp-note + .dp-note { border-top: 0; margin-top: var(--sp-2); }
 .lens .dp-note .lr-nm { display: block; }
@@ -154,7 +177,103 @@
 .lens .dp-list { flex: 1 1 100%; display: grid; gap: var(--sp-2); min-width: 0; }
 .lens .dp-add { display: flex; gap: var(--sp-2); min-width: 0; }
 .lens .dp-list .kvs div { align-items: center; }
-/* A mode's tools: each name as the model sees it over its description, so a long name reads whole in the glass's width
-   instead of wrapping a letter at a time beside the text. */
-.lens .lr-tools div { flex-direction: column-reverse; align-items: flex-start; gap: var(--sp-1); }
-.lens .lr-tools b { text-align: left; }
+
+/* Splice Mods full modal: centered spacious dialog above the field, sticky header + master toggle bar, grouped mod
+   cards separated cleanly into Splice Mods and Starter Templates. */
+.mods-backdrop { position: fixed; inset: 0; z-index: var(--mods-z); display: grid; place-items: center; padding: var(--sp-5); background: var(--mods-scrim); overscroll-behavior: contain; }
+.mods-modal { position: relative; width: min(var(--mods-modal-w), var(--mods-modal-vw)); max-height: min(var(--mods-modal-vh), var(--mods-modal-max-h)); border-radius: var(--r-lens); display: flex; flex-direction: column; overflow: hidden; outline: none; transform-origin: 50% 50%; transition: transform var(--dur) var(--ease), --mat var(--dur) var(--ease); }
+.mods-modal.is-entering { transform: scale(var(--morph-from)); }
+.mods-modal > * { transition: opacity var(--dur) var(--ease); }
+.mods-modal.is-entering > * { opacity: 0; }
+
+.mods-hd { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-5) var(--sp-6); border-bottom: var(--hair) solid var(--hairline); }
+.mods-hd-l { display: grid; gap: var(--sp-1); min-width: 0; }
+.mods-hd-l h2 { margin: 0; font-size: var(--fs-figure); font-weight: var(--w-med); line-height: var(--lh-tight); }
+.mods-hd-r { display: flex; align-items: center; gap: var(--sp-3); flex: none; }
+.mods-search { width: var(--mods-search-w); }
+.mods-modal .lr-in { min-width: 0; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink); font: inherit; font-family: var(--font-data); font-size: var(--fs-small); outline: none; }
+.mods-modal .lr-in::placeholder { color: var(--ink-faint); }
+.mods-modal .lr-in:focus-visible { background: var(--fill-hover); }
+.mods-modal .lr-why { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--vermilion-text); }
+.mods-modal .seg-o:disabled { opacity: var(--dim); cursor: default; }
+
+.mods-master { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-4); row-gap: var(--sp-2); padding: var(--sp-4) var(--sp-6); background: var(--fill); border-bottom: var(--hair) solid var(--hairline); }
+.mods-master-info { display: grid; gap: var(--sp-1); min-width: 0; }
+.mods-master-title { font-size: var(--fs-body); font-weight: var(--w-med); }
+.mods-master-ctl { display: flex; align-items: center; gap: var(--sp-3); justify-self: end; }
+.mods-master .lr-why { grid-column: 1 / -1; margin: 0; }
+
+.mods-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-6) var(--sp-6); display: grid; align-content: start; gap: var(--sp-6); }
+.mods-empty { padding: var(--sp-6) 0; text-align: center; }
+
+.mods-sec { display: grid; gap: var(--sp-4); }
+.mods-sec.is-templates { padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
+.mods-sec-hd { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); }
+.mods-sec-sub { margin: var(--sp-1) 0 0; font-size: var(--fs-small); color: var(--ink-quiet); }
+.mods-count { color: var(--ink-quiet); white-space: nowrap; }
+.mods-list { display: grid; gap: var(--sp-4); }
+
+.mod-card { display: grid; gap: var(--sp-4); padding: var(--sp-5); border-radius: var(--r-card); background: var(--mods-card-bg); border: var(--hair) solid var(--hairline); }
+.mod-card.is-template { border-style: dashed; }
+.mod-card.is-blocked { border-color: var(--mods-badge-bg-warn); }
+.mod-card-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
+.mod-card-id { display: grid; gap: var(--sp-2); min-width: 0; }
+.mod-title-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.mod-name { margin: 0; font-size: var(--fs-name); font-weight: var(--w-med); line-height: var(--lh-tight); }
+
+.mod-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.mod-badge { display: inline-flex; align-items: center; min-height: var(--mods-badge-h); padding: 0 var(--mods-badge-pad); border-radius: var(--r-btn); background: var(--fill); color: var(--ink-quiet); font-family: var(--font-data); font-size: var(--fs-micro); white-space: nowrap; }
+.mod-badge.is-mcp { background: var(--mods-badge-bg-mcp); color: var(--prussian-text); }
+.mod-badge.is-door { background: var(--mods-badge-bg-door); color: var(--verdigris-text); }
+.mod-badge.is-lifecycle { background: var(--mods-badge-bg-life); color: var(--ormolu-text); }
+.mod-badge.is-external { background: var(--mods-badge-bg-ext); color: var(--ink); }
+.mod-badge.is-template { background: var(--fill); color: var(--ink-faint); }
+.mod-badge.is-hook { background: var(--fill); color: var(--ink-quiet); }
+.mod-badge.is-subtle { background: transparent; border: var(--hair) solid var(--hairline); color: var(--ink-faint); }
+
+.mod-state { flex: none; display: inline-flex; align-items: center; min-height: var(--mods-badge-h); padding: 0 var(--sp-3); border-radius: var(--r-btn); font-family: var(--font-data); font-size: var(--fs-micro); white-space: nowrap; }
+.mod-state.is-on { background: var(--mods-badge-bg-door); color: var(--verdigris-text); }
+.mod-state.is-partial { background: var(--mods-badge-bg-life); color: var(--ormolu-text); }
+.mod-state.is-off { background: var(--fill); color: var(--ink-faint); }
+.mod-state.is-blocked { background: var(--mods-badge-bg-warn); color: var(--vermilion-text); }
+
+.mod-card-body { display: grid; grid-template-columns: minmax(0, 1fr) var(--mods-ctrl-w); gap: var(--sp-5); align-items: start; }
+.mod-info { display: grid; gap: var(--sp-3); min-width: 0; align-content: start; }
+.mod-summary { margin: 0; color: var(--ink); line-height: var(--lh); }
+.mod-meta { line-height: var(--lh); }
+.mod-callout { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--mods-badge-bg-warn); color: var(--vermilion-text); font-size: var(--fs-small); }
+
+.mod-detail-group { display: grid; gap: var(--sp-2); }
+.mod-tools, .mod-hooks { display: grid; gap: var(--sp-2); }
+.mod-tool { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--fill); }
+.mod-tool-id { font-family: var(--font-data); font-size: var(--fs-small); font-weight: var(--w-med); color: var(--ink); overflow-wrap: anywhere; }
+.mod-tool-desc { font-size: var(--fs-small); color: var(--ink-quiet); line-height: var(--lh); }
+.mod-hook { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--fill); font-size: var(--fs-small); }
+.mod-hook-m { color: var(--ink); font-family: var(--font-data); }
+.mod-hook-meta { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink-quiet); white-space: nowrap; }
+
+.mod-controls { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-inner); background: var(--mods-ctrl-bg); border: var(--hair) solid var(--hairline); min-width: 0; }
+.mod-ctrl-block { display: grid; gap: var(--sp-2); }
+.mod-cmds { display: grid; gap: var(--sp-2); padding-top: var(--sp-3); border-top: var(--hair) solid var(--hairline); }
+.mod-cmds-hd { margin-bottom: var(--sp-1); }
+.mods-modal .lr-cmd { display: grid; grid-template-columns: var(--mods-ctrl-cmd-w) auto minmax(0, 1fr); align-items: center; gap: var(--sp-2); }
+.mods-modal .lr-cmd > span:first-child { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mods-modal .lr-cmd > span:first-child i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc); }
+.mods-modal .lr-cmd > .seg { justify-self: start; }
+.mods-modal .lr-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); min-width: 0; }
+.mods-modal .lr-acts .sv { min-width: 0; max-width: 100%; }
+.mods-modal .lr-cmd .lr-why { grid-column: 1 / -1; margin-top: var(--sp-1); }
+.mods-modal .lr-now { line-height: var(--lh); }
+
+@media (max-width: 56rem) {
+  .mods-hd { flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); }
+  .mods-hd-r { width: 100%; justify-content: space-between; }
+  .mods-search { flex: 1 1 auto; width: auto; }
+  .mods-master { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4) var(--sp-5); }
+  .mods-master-ctl { justify-self: start; }
+  .mods-body { padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+  .mod-card-body { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mods-modal, .mods-modal > * { transition: none; }
+}

@@ -17,6 +17,31 @@ import splice.modes.api.ModeCaller
 import splice.modes.api.ModeHookWorker
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeState
+import java.util.Locale
+
+private val KNOWN_DISPLAY_NAMES = mapOf(
+    "ccdsession" to "Claude Desktop Sessions",
+    "tableapp" to "Interactive Tables",
+    "visual" to "Visual Stage",
+    "gather" to "Context Gatherer",
+    "template" to "Door Mod Template",
+    "templateapp" to "MCP App Mod Template",
+)
+private val TEMPLATE_MODES = setOf("template", "templateapp")
+private val ACRONYMS = mapOf(
+    "mcp" to "MCP",
+    "ui" to "UI",
+    "api" to "API",
+    "ccd" to "CCD",
+    "cli" to "CLI",
+    "id" to "ID",
+    "sql" to "SQL",
+    "url" to "URL",
+    "http" to "HTTP",
+    "sse" to "SSE",
+)
+private val CAMEL_SPLIT = Regex("([a-z0-9])([A-Z])")
+private val WORD_SPLIT = Regex("[_\\-\\s]+")
 
 internal class ModeRows(private val modes: DaemonModes) {
     /** `{modes:[...]}`, sorted by name. */
@@ -24,9 +49,21 @@ internal class ModeRows(private val modes: DaemonModes) {
         put("modes", JsonArray(modes.catalog.modes.sortedBy { it.name }.map(::row)))
     }
 
+    fun displayName(name: String): String = KNOWN_DISPLAY_NAMES[name] ?: CAMEL_SPLIT
+        .replace(name, "$1 $2")
+        .split(WORD_SPLIT)
+        .filter(String::isNotEmpty)
+        .joinToString(" ") { word ->
+            val lower = word.lowercase(Locale.ROOT)
+            ACRONYMS[lower] ?: lower.replaceFirstChar { ch -> ch.titlecase(Locale.ROOT) }
+        }
+
     fun row(mode: FoundMode): JsonObject = buildJsonObject {
         val manifest = mode.manifest
         put("name", mode.name)
+        put("display_name", displayName(mode.name))
+        put("is_template", mode.name in TEMPLATE_MODES)
+        if (modes.isExternal(mode)) put("external", true)
         put("summary", manifest.summary)
         put("kind", manifest.kind.wire)
         put("server", manifest.server)

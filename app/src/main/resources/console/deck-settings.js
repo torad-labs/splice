@@ -1,12 +1,14 @@
 /* Settings: the approved Night Deck machine (prototype settings/m-machine), on splice's live reads. Splice drawn as what
    it is: Sessions -> one gate per command -> Stalled responses -> Reasoning display back, and the system row (Usage
-   alerts, MCP servers, Modes, Desktop policy, Storage, Projects, Splice, Advanced; Modes since Nov 21, 2026: what each
-   mode adds to a session and its switch per command, modes/README.md; Desktop policy since Nov 23, 2026: the Claude
-   Desktop policy keys a person sets from splice, deck-desktop-policy.js); Desktop harnesses since Nov 23, 2026: which program a
-   Claude Desktop session runs on for each model family, deck-desktop-harnesses.js). Each part shows its live figure; pressing one grows its
-   glass holding only its controls. A value is picked, never typed, unless it truly is free, and every change saves the
-   moment it is made, its row saying what splice answered: Applied, At restart, or Not saved with why (the old value
-   back). At rest a row names where its value comes from. The model and every read and write are deck-settings-model.js. */
+   alerts, MCP servers, Splice Mods, Claude Code Desktop Policy, Desktop harnesses, Storage, Projects, Splice, Advanced;
+   Splice Mods since Nov 21, 2026: what each mod adds to a session and its switches in a full modal, modes/README.md;
+   Claude Code Desktop Policy since Nov 23, 2026: the Claude Desktop policy keys a person sets from splice,
+   deck-desktop-policy.js; Desktop harnesses since Nov 23, 2026: which program a Claude Desktop session runs on for each
+   model family, deck-desktop-harnesses.js). Each part shows its live figure; pressing one grows its glass (or full modal
+   for Splice Mods) holding only its controls. A value is picked, never typed, unless it truly is free, and every change
+   saves the moment it is made, its row saying what splice answered: Applied, At restart, or Not saved with why (the old
+   value back). At rest a row names where its value comes from. The model and every read and write are
+   deck-settings-model.js. */
 (() => {
   'use strict';
   const { $, $$, h } = Deck, S = window.SETTINGS_LIVE, F = S.fmt, SP = window.SPLICE, DP = window.DESKTOP_POLICY, DH = window.DESKTOP_HARNESSES;
@@ -29,14 +31,14 @@
     watch: ['stallLine'],
     limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'alerts', 'usageWarnTokens5h'],
     mcp: ['mcpShare', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
-    modes: [],   // no setting of /api/config: its rows are the modes GET /api/modes lists (modesLens)
-    desktop: [], // no setting of /api/config: its rows are Claude Desktop's policy, GET /api/desktop/policy (deck-desktop-policy.js)
+    modes: [],   // no setting of /api/config: its cards are the Splice Mods GET /api/modes lists (openModsModal)
+    desktop: [], // no setting of /api/config: its rows are Claude Code Desktop Policy, GET /api/desktop/policy (deck-desktop-policy.js)
     harnesses: [], // no setting of /api/config: its rows are the Desktop harness map, GET /api/desktop/harnesses (deck-desktop-harnesses.js)
     storage: ['transcriptView', 'keep', 'traceMaxBodyChars'],
     projects: ['projectsFolders', 'statuslineGitRoots'],
     splice: ['version', 'restart', 'debug', 'files', 'fixed'],
   };
-  const NAME = { cc: 'Sessions', reasoning: 'Reasoning display', gates: 'Concurrent requests', watch: 'Stalled responses', mcp: 'MCP servers', modes: 'Modes', desktop: 'Desktop policy', harnesses: 'Desktop harnesses', storage: 'Storage', limits: 'Usage alerts', projects: 'Projects', splice: 'Splice', internals: 'Advanced' };
+  const NAME = { cc: 'Sessions', reasoning: 'Reasoning display', gates: 'Concurrent requests', watch: 'Stalled responses', mcp: 'MCP servers', modes: 'Splice Mods', desktop: 'Claude Code Desktop Policy', harnesses: 'Desktop harnesses', storage: 'Storage', limits: 'Usage alerts', projects: 'Projects', splice: 'Splice', internals: 'Advanced' };
   const keysOf = item => {
     if (!item) return [];
     const ks = [];
@@ -105,10 +107,15 @@
     const hConn = hList.filter(x => x.connected).length;
     const mcpCap = [m.bytesIfShared != null ? `${F.bytes(m.bytesIfShared)} with one shared copy` : '', hConn ? `${Deck.count(hConn, 'harness', 'harnesses')} synced` : ''].filter(Boolean).join(' · ');
     fill($('[data-part="mcp"]'), { part: 'mcp', name: NAME.mcp, fig: F.bytes(m.bytesNow), cap: mcpCap, vis: mv });
-    // a mode counts as on when any command, or a caller on its own (Claude Desktop), has it on; the figure is how many
-    // are, of how many splice carries
-    const md = S.modes, mdOn = md ? md.filter(x => Object.values(x.heads || {}).some(st => st.on) || S.modeOnlyFor(x).length).length : null;
-    fill($('[data-part="modes"]'), { part: 'modes', name: NAME.modes, fig: md ? String(mdOn) : '—', unit: md ? `of ${md.length} on` : '', cap: md ? 'Tools Splice adds to a session' : 'Not read' });
+    // count real Splice Mods separately from starter templates so scaffolding never clutters the everyday figure
+    const md = S.modes;
+    const mdReal = md ? md.filter(x => !S.isTemplateMode(x)) : null;
+    const mdTpl = md ? md.filter(x => S.isTemplateMode(x)) : null;
+    const mdOn = mdReal ? mdReal.filter(x => S.isModeOn(x)).length : null;
+    const mdCap = !md ? 'Not read'
+      : mdTpl.length ? `Tools & hooks Splice adds · ${Deck.count(mdTpl.length, 'template')}`
+        : 'Tools & hooks Splice adds to a session';
+    fill($('[data-part="modes"]'), { part: 'modes', name: NAME.modes, fig: md ? String(mdOn) : '—', unit: md ? `of ${mdReal.length} on` : '', cap: mdCap });
     const dp = DP.summary();
     fill($('[data-part="desktop"]'), { part: 'desktop', name: NAME.desktop, fig: dp.fig, unit: dp.unit, cap: dp.cap, wait: dp.waiting, dot: dp.changed });
     const dh = DH.summary();
@@ -172,10 +179,55 @@
   }
   addEventListener('resize', () => requestAnimationFrame(wires));
 
-  /* ---------- the lens: one part's controls, grown out of the part ---------- */
+  /* ---------- the lens & full modal: one part's controls, grown out of the part ---------- */
   let openPart = null, openAnchor = null, busy = 0;
+  let modsOpen = false, modsOff = null, modsQuery = '', modsMasterError = null;
+  const modsBackdrop = h('div', 'mods-backdrop');
+  modsBackdrop.hidden = true;
+  const modsModal = h('div', 'glass mods-modal');
+  modsModal.hidden = true;
+  modsModal.tabIndex = -1;
+  modsModal.setAttribute('data-lens', '');
+  modsModal.setAttribute('role', 'dialog');
+  modsModal.setAttribute('aria-modal', 'true');
+  modsModal.setAttribute('aria-labelledby', 'modsModalTitle');
+  modsBackdrop.append(modsModal);
+  document.body.append(modsBackdrop);
+
+  function closeModsModal(refocus = true) {
+    if (!modsOpen) return;
+    const a = openPart === 'modes' ? openAnchor : null;
+    modsOpen = false;
+    modsMasterError = null;
+    if (openPart === 'modes') { openPart = null; openAnchor = null; }
+    if (a) a.setAttribute('aria-expanded', 'false');
+    modsOff && modsOff(); modsOff = null;
+    Deck.hide(modsModal).then(() => {
+      if (!modsOpen) modsBackdrop.hidden = true;
+      if (refocus && a && a.focus) a.focus({ preventScroll: true });
+    });
+  }
+  function openModsModal(anchor) {
+    anchor = anchor || $('[data-part="modes"]');
+    if (!ins.el.hidden) ins.close();
+    closeFind();
+    $$('[aria-expanded="true"]').forEach(x => x.setAttribute('aria-expanded', 'false'));
+    if (anchor) anchor.setAttribute('aria-expanded', 'true');
+    const wasOpen = modsOpen;
+    openPart = 'modes'; openAnchor = anchor; modsOpen = true;
+    paintModsModal();
+    if (!wasOpen) {
+      modsBackdrop.hidden = false;
+      Deck.show(modsModal);
+      modsOff = Deck.layer(modsModal, () => closeModsModal());
+      requestAnimationFrame(() => modsModal.focus({ preventScroll: true }));
+    }
+  }
+
   function open(part, anchor, focusItem) {
     anchor = anchor || $(`[data-part="${part}"]`);
+    if (part === 'modes') { openModsModal(anchor); return; }
+    closeModsModal(false);
     $$('[aria-expanded="true"]').forEach(x => x.setAttribute('aria-expanded', 'false'));
     anchor.setAttribute('aria-expanded', 'true');
     openPart = part; openAnchor = anchor;
@@ -191,100 +243,327 @@
     }, mc);
     if (focusItem) { const row = ins.el.querySelector(`[data-item="${CSS.escape(focusItem)}"]`); if (row) { row.classList.add('is-flash'); setTimeout(() => row.classList.remove('is-flash'), Deck.px('--dur') * 6); } }
   }
-  new MutationObserver(() => { if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openPart = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
-  const typing = () => !ins.el.hidden && ins.el.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  new MutationObserver(() => { if (ins.el.hidden && openAnchor && openPart !== 'modes') { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openPart = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
+  const typing = () => ((!ins.el.hidden && ins.el.contains(document.activeElement)) || (modsOpen && modsModal.contains(document.activeElement))) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
   /** an ask (a shorter keep, an upgrade) waits for its answer: a read never draws the glass again under it */
   const asking = () => !ins.el.hidden && !!ins.el.querySelector('.lr-ask');
   const reopen = () => {
     if (!openPart || !openAnchor || busy || typing() || asking()) return;
+    if (openPart === 'modes' && modsOpen) {
+      const b = modsModal.querySelector('.mods-body');
+      const sy = b ? b.scrollTop : 0;
+      paintModsModal();
+      const b2 = modsModal.querySelector('.mods-body');
+      if (b2) b2.scrollTop = sy;
+      return;
+    }
     const sy = ins.el.scrollTop, gate = openAnchor.dataset.gate;
     const a = gate ? $(`.gl[data-gate="${CSS.escape(gate)}"]`) : $(`[data-part="${openPart}"]`);
     if (!a) { ins.close(); return; }
     open(openPart, a); ins.el.scrollTop = sy;
   };
 
-  /* Modes (modes/README.md): one group a mode. Its summary and how it is answered, the tools it adds as the model sees
-     them, the callers it leaves out, and one row a command with On and Off, saved at once. A command the mode's
-     manifest never offers it on has no switch and says so. A mode whose manifest puts it on for Claude Desktop alone
-     (on_for) also has one switch for every session, Default, On or Off, with what Claude Desktop and the terminal get
-     now and what the default is, and its commands' rows are named as the terminal's. */
+  /* Splice Mods (modes/README.md): full spacious modal grouped by mod, with human-readable display names, real mods
+     separated from starter templates, one master switch to turn all eligible real mods on/off at once, plus per-mod
+     session switches and per-provider overrides. */
   const MODE_KIND = { door: 'Answered inside Splice', mcp: 'MCP server' };
   const MODE_LEFT_OUT = { desktop: "Not offered to Claude Desktop's own sessions", door: 'Not offered to claude on the door', head: "Not offered to a command's own sessions" };
   const MODE_ONLY_FOR = { desktop: 'Claude Desktop', door: 'claude on the door', head: "a command's own sessions" };
   const onOff = st => (st && st.on ? 'on' : 'off');
-  /** the switch for every session of a mode with on_for: Default (splice.toml says nothing), On or Off, and a line on
+  const modMatches = (m, q) => {
+    if (!q) return true;
+    const hay = [
+      S.modeDisplayName(m), m.name, m.summary, m.kind,
+      ...(m.tools || []).flatMap(t => [t.name, t.offered_as, t.description]),
+      ...(m.hooks || []).map(hk => hk.moment),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  };
+  /** status lamp, badge label and CSS modifier for one mod card */
+  function modStatus(m, blocked) {
+    if (blocked) return { state: 'limit', color: 'var(--vermilion)', word: 'Blocked', cls: 'is-blocked' };
+    if (S.isModeFullyOn(m)) return { state: 'ready', color: 'var(--verdigris)', word: 'On', cls: 'is-on' };
+    const heads = Object.values(m.heads || {});
+    const anyHead = heads.some(st => st && st.on);
+    const onlyFor = S.modeOnlyFor(m);
+    if (onlyFor.includes('desktop') && !anyHead) return { state: 'next', color: 'var(--ormolu)', word: 'Desktop only', cls: 'is-partial' };
+    if (S.isModeOn(m)) return { state: 'next', color: 'var(--ormolu)', word: 'Custom', cls: 'is-partial' };
+    return { state: 'idle', color: 'var(--ink-faint)', word: 'Off', cls: 'is-off' };
+  }
+  /** kind & capability badges for one mod card */
+  function modBadges(m, isTemplate) {
+    const wrap = h('div', 'mod-badges');
+    const tools = m.tools || [], hooks = m.hooks || [], resources = m.resources || [];
+    if (!tools.length && hooks.length) {
+      wrap.append(h('span', 'mod-badge is-lifecycle', 'Request Lifecycle'), h('span', 'mod-badge is-subtle', 'Hooks-only'));
+    } else if (m.kind === 'mcp' && resources.length) {
+      wrap.append(h('span', 'mod-badge is-mcp', 'MCP App'));
+    } else if (m.kind === 'mcp') {
+      wrap.append(h('span', 'mod-badge is-mcp', 'MCP Server'));
+    } else if (m.kind === 'door') {
+      wrap.append(h('span', 'mod-badge is-door', 'Door Tools'));
+    } else if (m.kind) {
+      wrap.append(h('span', 'mod-badge', m.kind));
+    }
+    if (m.external) wrap.append(h('span', 'mod-badge is-external', 'External'));
+    if (isTemplate) wrap.append(h('span', 'mod-badge is-template', 'Starter Template'));
+    hooks.forEach(hk => wrap.append(h('span', 'mod-badge is-hook', hk.moment)));
+    return wrap;
+  }
+  /** the switch for every session of a mod with on_for: Default (splice.toml says nothing), On or Off, and a line on
    *  what Claude Desktop and claude in a terminal get now and what the default is */
-  function modeEvery(m) {
-    const box = h('div', 'lr'); box.dataset.item = 'mode:' + m.name + ':every';
-    const sub = h('div', 'lr-sub');
-    const line = h('div', 'lr-cmd'); line.dataset.mode = m.name; line.dataset.every = ''; line.dataset.item = 'mode:' + m.name + ':every-switch';
+  function modeEvery(m, displayName, blocked) {
+    const box = h('div', 'mod-ctrl-block'); box.dataset.item = 'mode:' + m.name + ':every';
+    const line = h('div', 'lr-cmd mod-scope-line'); line.dataset.mode = m.name; line.dataset.every = ''; line.dataset.item = 'mode:' + m.name + ':every-switch';
     const sv = Deck.saveState({ rest: () => '' });
     const t = told.get(line.dataset.item);
     if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
     const held = x => (x.on && x.on.from === 'splice.toml' ? x.on.value : null);
     const opts = [{ v: null, label: 'Default' }, { v: true, label: 'On' }, { v: false, label: 'Off' }];
-    // a save changes every line of the mode (what Desktop and the terminal get, each command's switch): the glass is drawn again
     const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v), () => c.set(held((S.modes || []).find(x => x.name === m.name) || m)))
       .then(res => { if (res.state !== 'refused') reopen(); });
-    let c; c = Deck.choice(opts, held(m), pick, { label: m.name + ' in every session' });
+    let c; c = Deck.choice(opts, held(m), pick, { label: displayName + ' in every session' });
+    if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const right = h('span', 'lr-acts'); right.append(sv);
-    line.append(h('span', '', 'Every session'), c, right);
+    line.append(h('span', 'mod-scope-lbl', 'Every session'), c, right);
     const callers = m.callers || {};
     const dflt = (m.on_for || []).map(x => MODE_ONLY_FOR[x] || x).join(', ');
     const now = h('div', 'faint small lr-now');
     now.textContent = `Now ${onOff(callers.desktop)} in Claude Desktop, ${onOff(callers.door)} in claude in a terminal. Default: on in ${dflt} only. Claude Desktop takes a change when it is reopened.`;
-    sub.append(line, now); box.append(sub);
+    box.append(line, now);
     return box;
   }
-  function modesLens(body) {
-    const list = S.modes;
-    if (!list) { const { r, ctl } = row('modes', 'Modes'); r.querySelector('.sv').remove(); ctl.append(h('span', 'faint', 'Not read')); body.append(r); return; }
-    if (!list.length) { const { r, ctl } = row('modes', 'Modes'); r.querySelector('.sv').remove(); ctl.append(h('span', 'faint', 'This Splice carries no mode')); body.append(r); return; }
-    for (const m of list) {
-      body.append(h('div', 'eyebrow lr-sec', m.name));
-      const about = row('mode:' + m.name, m.summary || m.name, [MODE_KIND[m.kind] || m.kind, ...(m.callers_off || []).map(c => MODE_LEFT_OUT[c])].filter(Boolean).join(' · '));
-      about.r.querySelector('.sv').remove();
-      const tools = h('div', 'kvs fill lr-tools');
-      (m.tools || []).forEach(t => { const d = h('div'); d.append(h('span', '', t.description || t.name), h('b', '', t.offered_as || t.name)); tools.append(d); });
-      if (!(m.tools || []).length) tools.append(h('div', 'faint', 'No tools'));
-      about.ctl.append(tools);
-      if ((m.hooks || []).length) {
-        const hooks = h('div', 'kvs fill lr-sub');
-        m.hooks.forEach(hk => {
-          const w = typeof hk.worker === 'string' ? hk.worker : hk.worker && hk.worker.kind ? hk.worker.kind : 'in-process';
-          const d = h('div');
-          d.append(h('span', '', `Hook · ${hk.moment}`), h('b', '', `${w} · ${hk.timeout_s}s · ${hk.on_failure}`));
-          hooks.append(d);
-        });
-        about.r.append(hooks);
-      }
-      body.append(about.r);
-      const partly = (m.on_for || []).length > 0;
-      if (partly) body.append(modeEvery(m));
-      // one line a command, as a setting's per-command values are drawn: its dot and name, the switch, what splice said
-      const box = h('div', 'lr'); box.dataset.item = 'mode:' + m.name + ':cmds';
-      const sub = h('div', 'lr-sub');
-      if (partly && Object.keys(m.heads || {}).length) sub.append(h('div', 'faint small', 'In the terminal, by command'));
-      for (const [cmd, st] of Object.entries(m.heads || {})) {
+  /** all-sessions switch for a standard mod (without on_for): turns every offerable provider on/off together */
+  function modeAllSessions(m, displayName, blocked) {
+    const box = h('div', 'mod-ctrl-block'); box.dataset.item = 'mode:' + m.name + ':all';
+    const line = h('div', 'lr-cmd mod-scope-line'); line.dataset.mode = m.name; line.dataset.allSessions = ''; line.dataset.item = 'mode:' + m.name + ':all-switch';
+    const sv = Deck.saveState({ rest: () => '' });
+    const t = told.get(line.dataset.item);
+    if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
+    const curVal = () => {
+      const now = (S.modes || []).find(x => x.name === m.name) || m;
+      return S.isModeFullyOn(now) ? true : !S.isModeOn(now) ? false : null;
+    };
+    const opts = [{ v: false, label: 'Off' }, { v: true, label: 'On' }];
+    const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v, true), () => c.set(curVal()))
+      .then(res => { if (res.state !== 'refused') reopen(); });
+    let c; c = Deck.choice(opts, curVal(), pick, { label: displayName + ' in all sessions' });
+    if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const right = h('span', 'lr-acts'); right.append(sv);
+    line.append(h('span', 'mod-scope-lbl', 'All sessions'), c, right);
+    box.append(line);
+    return box;
+  }
+  /** one grouped card for a single Splice Mod */
+  function modCard(m, isTemplate) {
+    const displayName = S.modeDisplayName(m);
+    const blocked = S.modeBlockedReason(m);
+    const stInfo = modStatus(m, blocked);
+    const card = h('article', 'mod-card' + (blocked ? ' is-blocked' : '') + (isTemplate ? ' is-template' : ''));
+    card.dataset.modCard = m.name;
+
+    const hd = h('div', 'mod-card-hd');
+    const id = h('div', 'mod-card-id');
+    const titleRow = h('div', 'mod-title-row');
+    titleRow.append(Deck.lamp(stInfo.state, stInfo.color), h('h3', 'mod-name', displayName));
+    id.append(titleRow, modBadges(m, isTemplate));
+    const pill = h('span', 'mod-state ' + stInfo.cls, stInfo.word);
+    hd.append(id, pill);
+    card.append(hd);
+
+    const body = h('div', 'mod-card-body');
+    const info = h('div', 'mod-info');
+    info.append(h('p', 'mod-summary', m.summary || displayName));
+    const metaParts = [MODE_KIND[m.kind] || m.kind, ...(m.callers_off || []).map(c => MODE_LEFT_OUT[c])].filter(Boolean);
+    if (metaParts.length) info.append(h('div', 'mod-meta faint small', metaParts.join(' · ')));
+    if (blocked) info.append(h('div', 'mod-callout', blocked));
+
+    const tools = m.tools || [], hooks = m.hooks || [];
+    if (tools.length) {
+      const sec = h('div', 'mod-detail-group');
+      sec.append(h('div', 'eyebrow', `Tools · ${tools.length}`));
+      const tlist = h('div', 'mod-tools');
+      tools.forEach(t => {
+        const d = h('div', 'mod-tool');
+        d.append(h('code', 'mod-tool-id', t.offered_as || t.name), h('span', 'mod-tool-desc', t.description || t.name));
+        tlist.append(d);
+      });
+      sec.append(tlist);
+      info.append(sec);
+    }
+    if (hooks.length) {
+      const sec = h('div', 'mod-detail-group');
+      sec.append(h('div', 'eyebrow', `Lifecycle hooks · ${hooks.length}`));
+      const hlist = h('div', 'mod-hooks');
+      hooks.forEach(hk => {
+        const w = typeof hk.worker === 'string' ? hk.worker : hk.worker && hk.worker.kind ? hk.worker.kind : 'in-process';
+        const d = h('div', 'mod-hook');
+        d.append(h('span', 'mod-hook-m', `Hook · ${hk.moment}`), h('b', 'mod-hook-meta', `${w} · ${hk.timeout_s}s · ${hk.on_failure}`));
+        hlist.append(d);
+      });
+      sec.append(hlist);
+      info.append(sec);
+    }
+    if (!tools.length && !hooks.length) info.append(h('div', 'faint small', 'No tools or hooks'));
+
+    const controls = h('div', 'mod-controls');
+    const partly = (m.on_for || []).length > 0;
+    controls.append(partly ? modeEvery(m, displayName, blocked) : modeAllSessions(m, displayName, blocked));
+
+    const headEntries = Object.entries(m.heads || {});
+    if (headEntries.length) {
+      const cmdBox = h('div', 'mod-cmds'); cmdBox.dataset.item = 'mode:' + m.name + ':cmds';
+      cmdBox.append(h('div', 'eyebrow mod-cmds-hd', partly ? 'In the terminal, by command' : 'By provider'));
+      for (const [cmd, st] of headEntries) {
         const line = h('div', 'lr-cmd'), nm = h('span'), dot = h('i'); dot.style.setProperty('--pc', pc(cmd)); nm.append(dot, provName(cmd)); nm.title = cmdName(cmd);
         line.dataset.mode = m.name; line.dataset.cmd = cmd; line.dataset.item = 'mode:' + m.name + ':' + cmd;
-        if (st.from === 'never') line.append(nm, h('span', 'faint small', 'Never offered on this command'), h('span'));
-        else {
-          const sv = Deck.saveState({ rest: () => '' });
-          // a refused save puts the switch back where splice holds it now, which an earlier save on this glass may have moved
+        if (st.from === 'never') {
+          line.append(nm, h('span', 'faint small', 'Never offered on this command'), h('span'));
+        } else if (blocked) {
+          line.append(nm, h('span', 'faint small', 'Unavailable'), h('span'));
+        } else {
+          const sv = Deck.saveState({ rest: () => (st.from === 'head' ? 'Override' : '') });
+          const prev = told.get(line.dataset.item);
+          if (prev && Date.now() - prev.at < Deck.px('--dur') * 8) sv.set(prev.state, prev.word);
           const held = () => { const now = ((S.modes || []).find(x => x.name === m.name) || m).heads[cmd]; return !!(now && now.on); };
-          let c; c = Deck.choice([{ v: true, label: 'On' }, { v: false, label: 'Off' }], !!st.on, v => commit(line, sv, () => S.setMode(m.name, cmd, v), () => c.set(held())), { label: m.name + ' on ' + provName(cmd) });
+          let c; c = Deck.choice(
+            [{ v: true, label: 'On' }, { v: false, label: 'Off' }],
+            !!st.on,
+            v => commit(line, sv, () => S.setMode(m.name, cmd, v), () => c.set(held())).then(res => { if (res.state !== 'refused') reopen(); }),
+            { label: displayName + ' on ' + provName(cmd) },
+          );
           const right = h('span', 'lr-acts'); right.append(sv);
           line.append(nm, c, right);
         }
-        sub.append(line);
+        cmdBox.append(line);
       }
-      box.append(sub); body.append(box);
+      controls.append(cmdBox);
+    }
+
+    body.append(info, controls);
+    card.append(body);
+    return card;
+  }
+  /** render the scrollable mod groups inside [bodyEl], filtered by modsQuery */
+  function paintModsBody(bodyEl) {
+    bodyEl.replaceChildren();
+    const list = S.modes;
+    if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
+    if (!list.length) { bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods')); return; }
+    const q = modsQuery.trim().toLowerCase();
+    const byName = (a, b) => S.modeDisplayName(a).localeCompare(S.modeDisplayName(b));
+    const real = list.filter(m => !S.isTemplateMode(m) && modMatches(m, q)).sort(byName);
+    const templates = list.filter(m => S.isTemplateMode(m) && modMatches(m, q)).sort(byName);
+    if (!real.length && !templates.length) {
+      bodyEl.append(h('div', 'mods-empty faint', `No Splice Mods match "${modsQuery.trim()}"`));
+      return;
+    }
+    if (real.length) {
+      const sec = h('section', 'mods-sec'); sec.dataset.section = 'real';
+      const shd = h('div', 'mods-sec-hd');
+      const onCount = real.filter(m => S.isModeOn(m)).length;
+      const left = h('div');
+      left.append(h('div', 'eyebrow', 'Splice Mods'), h('p', 'mods-sec-sub', 'Active capabilities Splice adds to sessions'));
+      shd.append(left, h('span', 'mods-count mono small', `${onCount} of ${real.length} on`));
+      sec.append(shd);
+      const grid = h('div', 'mods-list');
+      real.forEach(m => grid.append(modCard(m, false)));
+      sec.append(grid);
+      bodyEl.append(sec);
+    }
+    if (templates.length) {
+      const sec = h('section', 'mods-sec is-templates'); sec.dataset.section = 'templates';
+      const shd = h('div', 'mods-sec-hd');
+      const left = h('div');
+      left.append(h('div', 'eyebrow', 'Starter Templates'), h('p', 'mods-sec-sub', 'Developer scaffolding and copyable examples · skipped by Enable all'));
+      shd.append(left, h('span', 'mods-count mono small', Deck.count(templates.length, 'template')));
+      sec.append(shd);
+      const grid = h('div', 'mods-list');
+      templates.forEach(m => grid.append(modCard(m, true)));
+      sec.append(grid);
+      bodyEl.append(sec);
     }
   }
+  /** render the full Splice Mods modal: sticky header, Enable-all master bar, and grouped mod cards */
+  function paintModsModal() {
+    const list = S.modes;
+    const real = list ? list.filter(m => !S.isTemplateMode(m)) : [];
+    const templates = list ? list.filter(m => S.isTemplateMode(m)) : [];
+    const realOn = real.filter(m => S.isModeOn(m)).length;
+
+    modsModal.replaceChildren();
+
+    const hd = h('header', 'mods-hd');
+    const hdLeft = h('div', 'mods-hd-l');
+    const title = h('h2', '', NAME.modes); title.id = 'modsModalTitle';
+    const subText = !list ? 'Not read'
+      : !list.length ? 'No mods loaded'
+        : `${realOn} of ${real.length} on` + (templates.length ? ` · ${Deck.count(templates.length, 'starter template')}` : '');
+    hdLeft.append(title, h('div', 'mods-hd-sub faint small mono', subText));
+
+    const hdRight = h('div', 'mods-hd-r');
+    const bodyEl = h('div', 'mods-body');
+    if (list && list.length) {
+      const search = h('input', 'lr-in mods-search');
+      search.type = 'search';
+      search.placeholder = 'Filter mods, tools, or hooks';
+      search.setAttribute('aria-label', 'Filter Splice Mods');
+      search.value = modsQuery;
+      search.addEventListener('input', () => { modsQuery = search.value; paintModsBody(bodyEl); });
+      search.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
+      hdRight.append(search);
+    }
+    const closeBtn = Deck.iconBtn('close', 'Close');
+    closeBtn.addEventListener('click', () => closeModsModal());
+    hdRight.append(closeBtn);
+    hd.append(hdLeft, hdRight);
+    modsModal.append(hd);
+
+    if (real.length) {
+      const eligible = real.filter(m => !S.modeBlockedReason(m));
+      const blockedCount = real.length - eligible.length;
+      const allOn = eligible.length > 0 && eligible.every(m => S.isModeFullyOn(m));
+      const allOff = eligible.length > 0 && eligible.every(m => !S.isModeOn(m));
+      const masterVal = allOn ? true : allOff ? false : null;
+
+      const master = h('div', 'mods-master'); master.dataset.item = 'mods:all';
+      const mInfo = h('div', 'mods-master-info');
+      const mTitle = h('div', 'mods-master-title', 'Enable all Splice Mods');
+      const subParts = [
+        eligible.length ? `Switch all ${Deck.count(eligible.length, 'real mod')} on or off at once` : 'No eligible real mods to toggle',
+        templates.length ? 'skips Starter Templates' : '',
+        blockedCount ? `${blockedCount} blocked` : '',
+      ].filter(Boolean);
+      mInfo.append(mTitle, h('div', 'faint small', subParts.join(' · ')));
+
+      const mCtl = h('div', 'mods-master-ctl');
+      const mSv = Deck.saveState({ rest: () => (allOn ? 'All on' : allOff ? 'All off' : `${realOn} of ${real.length} on`) });
+      const prev = told.get('mods:all');
+      if (prev && Date.now() - prev.at < Deck.px('--dur') * 8) mSv.set(prev.state, prev.word);
+      const runMaster = v => {
+        modsMasterError = null;
+        const buttons = [...modsModal.querySelectorAll('.seg-o')].filter(b => !b.disabled);
+        buttons.forEach(b => { b.disabled = true; });
+        return commit(master, mSv, () => S.setAllRealModes(v), () => c.set(masterVal)).then(res => {
+          if (res.state === 'refused') modsMasterError = res.why || 'Not saved';
+          reopen();
+          return res;
+        });
+      };
+      let c; c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], masterVal, runMaster, { label: 'Enable all Splice Mods' });
+      if (!eligible.length) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
+      mCtl.append(c, mSv);
+      master.append(mInfo, mCtl);
+      if (modsMasterError) master.append(h('div', 'lr-why', modsMasterError));
+      modsModal.append(master);
+    }
+
+    paintModsBody(bodyEl);
+    modsModal.append(bodyEl);
+  }
+
   function lensFor(part, body) {
     if (part === 'internals') return internalsLens(body);
-    if (part === 'modes') return modesLens(body);
     if (part === 'desktop') return DP.lens(body, { commit, reopen });
     if (part === 'harnesses') return DH.lens(body, { commit, reopen });
     PARTS[part].map(S.item).filter(i => i && !i.adv).forEach(i => body.append(...render(i, 'main')));
@@ -723,6 +1002,7 @@
     if (!S.deck.length) return;
     const g = e.target.closest('.gl'); if (g) { if (ins.open === g) ins.close(); else open('gates', g); return; }
     const p = e.target.closest('.pt'); if (!p || !p.dataset.part) return;
+    if (p.dataset.part === 'modes') { if (modsOpen) closeModsModal(); else open('modes', p); return; }
     if (ins.open === p) ins.close(); else open(p.dataset.part, p);
   });
 
@@ -750,7 +1030,9 @@
   });
   addEventListener('keydown', e => {
     if (e.key !== '/' || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-    e.preventDefault(); ins.close(); fin.value = ''; paintFind();
+    e.preventDefault();
+    if (modsOpen) { const s = modsModal.querySelector('.mods-search'); if (s) { s.focus(); return; } }
+    ins.close(); closeModsModal(false); fin.value = ''; paintFind();
     Deck.show(find, [find.offsetWidth / 2, 0]); fOff = Deck.layer(find, closeFind); fin.focus();
   });
 
@@ -759,7 +1041,7 @@
   clock(); setInterval(clock, 30000);
   S.onWeek(() => { if (!busy) { draw(); reopen(); } });
   /* an address names a part to open (other pages' doors: #data, #projects), and only a part this page has */
-  const HASH = { data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
+  const HASH = { data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', mods: 'modes', 'splice-mods': 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', 'claude-code-desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
   let hashDone = false;
   const openFromHash = () => {
     if (hashDone) return; hashDone = true;

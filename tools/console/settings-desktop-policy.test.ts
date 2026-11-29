@@ -1,7 +1,7 @@
-// Settings' Desktop policy part (GET and PATCH /api/desktop/policy), through the real page against a stub daemon with
-// made-up keys: a choice the daemon holds no value for says Default, never "null"; Enter in a list's field adds the
-// entry, empties the field and draws the glass again; every control waits while a save is out, so a second press can't
-// race the first; and a value splice refuses keeps its reason under its row across later reads, until it saves.
+// Settings' Claude Code Desktop Policy part (GET and PATCH /api/desktop/policy), through the real page against a stub
+// daemon with made-up keys: a choice the daemon holds no value for says Default, never "null"; Enter in a list's field
+// adds the entry, empties the field and draws the glass again; every control waits while a save is out, so a second
+// press can't race the first; and a value splice refuses keeps its reason under its row across later reads, until it saves.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, stub, type Stub } from "./deck-stub.ts";
@@ -55,9 +55,10 @@ beforeEach(() => { held = {}; hold = null; s.calls.length = 0; });
 async function glass(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await page.goto(`${s.url}/settings.html`);
+  await expect(page.locator('[data-part="desktop"] .pt-name')).toHaveText("Claude Code Desktop Policy", { timeout: 10_000 });
   await expect(page.locator('[data-part="desktop"] .pt-fig')).toHaveText("0 set here", { timeout: 10_000 });
   await page.locator('[data-part="desktop"]').click();
-  await expect(page.locator(".lens:not([hidden]) h3")).toHaveText("Desktop policy");
+  await expect(page.locator(".lens:not([hidden]) h3")).toHaveText("Claude Code Desktop Policy");
   return page;
 }
 const row = (page: Page, key: string) => page.locator(`.lens:not([hidden]) [data-item="dp:${key}"]`);

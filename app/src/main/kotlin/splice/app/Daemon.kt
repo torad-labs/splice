@@ -124,7 +124,14 @@ public class Daemon(
             // folder is
             val theirs = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
             controlPlane.modes = boot?.let {
-                DaemonModes(it.catalog, topology.modes, topology.heads.keys.toList(), statePaths.stateDir, theirs)
+                DaemonModes(
+                    it.catalog,
+                    topology.modes,
+                    topology.heads.keys.toList(),
+                    statePaths.stateDir,
+                    theirs,
+                    it.externalNames,
+                )
             }
         }
 

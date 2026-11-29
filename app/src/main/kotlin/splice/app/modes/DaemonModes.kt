@@ -25,6 +25,8 @@ internal class DaemonModes(
     private val stateDir: Path,
     /** The names of the person's own MCP servers; none where null. */
     private val theirs: PersonMcpNames? = null,
+    /** The names of modes loaded from external mod archives. */
+    private val externalNames: Set<String> = emptySet(),
 ) {
     private val switches = AtomicReference(settings)
     private val stores = ConcurrentHashMap<String, ModeStore>()
@@ -60,6 +62,9 @@ internal class DaemonModes(
     /** Whether [mode] is an mcp mode whose server name the person's own MCP server has, which keeps it. */
     fun taken(mode: FoundMode): Boolean =
         mode.manifest.kind == ModeKind.MCP && theirs?.names()?.contains(mode.manifest.server) == true
+
+    /** Whether [mode] was loaded from an external mod archive rather than built into splice. */
+    fun isExternal(mode: FoundMode): Boolean = mode.name in externalNames
 
     fun store(mode: String): ModeStore = stores.computeIfAbsent(mode) { FileModeStore(stateDir, it) }
 }

@@ -1,15 +1,16 @@
 package splice.app.daemon
 
+import kotlinx.serialization.builtins.serializer
 import splice.app.Handoff
 import splice.app.SocketHandoff
 import splice.app.SocketMode
 import splice.app.StartState
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader
-import splice.core.util.SecureFile
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.server.ServerTlsPreflight
+import splice.share.StateFile
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -27,7 +28,6 @@ internal class ContainerWorker(private val env: EnvReader) {
         "socket-worker requires a container owner's generation ticket"
     }
     private val parent = ProcessHandle.current().parent().orElseThrow()
-    private val stateAnchor = directory.resolve("state")
 
     val retirementTarget: Long? get() = predecessor?.pid
 
@@ -51,20 +51,20 @@ internal class ContainerWorker(private val env: EnvReader) {
     }
 
     private fun checkState(paths: StatePaths) {
-        val state = location(paths)
-        if (predecessor != null || Files.exists(stateAnchor)) {
-            require(Files.readString(stateAnchor) == state) { "container worker must keep the owner's state directory" }
+        val previous = predecessor ?: return
+        require(readiness(previous.ticket).read() == location(paths)) {
+            "container worker must keep the owner's state directory"
         }
     }
 
     fun requestingRetirement() {
-        SecureFile.writeAtomic0600(directory.resolve("$ticket.requested"), "")
+        StateFile(directory.resolve("$ticket.requested"), Unit.serializer()).write(Unit)
     }
 
     /** The lock only excludes writers; a crashed predecessor has not completed a live transfer. */
     fun requireTransfer() {
         val previous = predecessor ?: return
-        if (Files.isRegularFile(receipt(previous.ticket))) return
+        if (Files.isRegularFile(receipt(previous.ticket).path)) return
         check(recovering) { "container handover was not completed by the predecessor" }
         // A last-good restart authorised by the owner is a cold recovery, not a successful live transfer.
         ProcessHandle.of(previous.pid).orElse(null)
@@ -73,10 +73,14 @@ internal class ContainerWorker(private val env: EnvReader) {
     }
 
     fun transferred() {
-        SecureFile.writeAtomic0600(receipt(ticket), "")
+        receipt(ticket).write(Unit)
     }
 
-    private fun receipt(generation: Long): Path = directory.resolve("$generation.transferred")
+    private fun receipt(generation: Long): StateFile<Unit> =
+        StateFile(directory.resolve("$generation.transferred"), Unit.serializer())
+
+    private fun readiness(generation: Long): StateFile<String> =
+        StateFile(directory.resolve("$generation.ready"), String.serializer())
 
     fun ready(paths: StatePaths, controlPort: Int) {
         val key = Files.readString(paths.mgmtKeyFile).trim()
@@ -85,8 +89,7 @@ internal class ContainerWorker(private val env: EnvReader) {
         check(parent.isAlive && ProcessHandle.current().parent().orElse(null) == parent) {
             "container worker's socket owner exited"
         }
-        if (!Files.exists(stateAnchor)) SecureFile.writeAtomic0600(stateAnchor, location(paths))
-        SecureFile.writeAtomic0600(directory.resolve("$ticket.ready"), "")
+        readiness(ticket).write(location(paths))
         ProcessBuilder("kill", "-USR1", parent.pid().toString()).start().waitFor()
     }
 
@@ -94,4 +97,4 @@ internal class ContainerWorker(private val env: EnvReader) {
 }
 
 internal const val CONTAINER_RUN: String = "SPLICE_CONTAINER_RUN"
-internal const val SOCKET_WORKER_COMMAND: String = "socket-worker-v2"
+internal const val SOCKET_WORKER_COMMAND: String = "socket-worker-v3"

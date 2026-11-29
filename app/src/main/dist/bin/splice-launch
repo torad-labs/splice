@@ -520,7 +520,7 @@ co_spawn() {
   SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run SPLICE_CONTAINER_TICKET=$co_ticket \
   SPLICE_CONTAINER_PREDECESSOR=$co_active_ticket SPLICE_CONTAINER_RECOVERY=$co_recovery \
     sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" \
-      -jar "$co_pending_release/splice.jar" socket-worker-v2 &
+      -jar "$co_pending_release/splice.jar" socket-worker-v3 &
   co_pending=$!
   sd_all="$sd_all $co_pending"
   warn "splice: starting container release ${co_pending_release##*/} (pid $co_pending)"

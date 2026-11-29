@@ -2,7 +2,6 @@ package splice.server
 
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
-import splice.core.wire.HttpStatus
 
 /** Verified credential and effective owner remain different values; the credential is never copied or rewritten. */
 internal sealed class TurnPrincipal {
@@ -50,17 +49,14 @@ internal fun interface DelegatedKeys {
 internal sealed class DelegationVerdict {
     data class Granted(val principal: TurnPrincipal.Delegated) : DelegationVerdict()
 
-    class Refused(denial: DelegationDenial) : DelegationVerdict() {
-        val status: Int = denial.status
-        val why: String = denial.why
-    }
+    data class Refused(val denial: DelegationDenial) : DelegationVerdict()
 }
 
-internal enum class DelegationDenial(val status: Int, val why: String) {
-    NoKey(HttpStatus.UNAUTHORIZED, "a live server key is required"),
-    NotService(HttpStatus.FORBIDDEN, "delegation requires an operator-issued service key"),
-    InvalidTarget(HttpStatus.BAD_REQUEST, "send one canonical owner ID in X-Splice-On-Behalf-Of"),
-    UnavailableTarget(HttpStatus.FORBIDDEN, "the service cannot act for this owner"),
+internal enum class DelegationDenial {
+    NoKey,
+    NotService,
+    InvalidTarget,
+    UnavailableTarget,
 }
 
 internal const val ON_BEHALF_OF_HEADER: String = "x-splice-on-behalf-of"

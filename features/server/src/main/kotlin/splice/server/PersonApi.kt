@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.audit.CONTROL_ACTOR

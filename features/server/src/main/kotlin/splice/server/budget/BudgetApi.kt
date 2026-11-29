@@ -16,7 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import splice.core.config.KnobWords
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink

@@ -3,6 +3,9 @@ package splice.server
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,6 +51,35 @@ internal class ServerKeyLifecycleTest {
             assertInstanceOf(KeyVerdict.Admitted::class.java, reopened.verify(another.reveal()))
             assertNotNull(reopened.list(PERSON).first { it.prefix == newer.row.prefix }.lastUsedAt)
         }
+    }
+
+    @Test
+    fun `old flat key rows still round trip with their persisted field names`(): Unit = runBlocking {
+        val file = folder.resolve("keys.json")
+        val now = clock.millis()
+        val flat = """
+            {"keys":[{"prefix":"fixture","hash":"${"a".repeat(64)}","person":"$PERSON",
+            "name":"Laptop","source":"signin","device":"station","created_at":$now,"expires_at":${now + 1_000}}]}
+        """.trimIndent()
+        Files.writeString(file, flat)
+        val keys = store()
+        val before = keys.list(PERSON).single()
+        assertEquals("Laptop", before.name)
+        assertEquals("station", before.device)
+        assertEquals(now + 1_000, before.expiresAt)
+        assertNotNull(before.generation)
+        keys.revoke("fixture")
+
+        val persisted = Json.parseToJsonElement(Files.readString(file)).jsonObject
+            .getValue("keys").jsonArray.single().jsonObject
+        assertEquals(
+            setOf(
+                "prefix", "hash", "person", "name", "source", "device",
+                "created_at", "expires_at", "last_used_at", "revoked_at", "superseded_by", "generation", "service",
+            ),
+            persisted.keys,
+        )
+        assertEquals(now, store().list(PERSON).single().revokedAt)
     }
 
     @Test

@@ -38,12 +38,24 @@ internal class DelegatedTurnRoute(
 
     private suspend fun serve(call: ApplicationCall, scope: List<String>, turn: InferenceRelay, voice: RefusalVoice) {
         when (val verdict = keys.delegation(call, scope)) {
-            is DelegationVerdict.Refused -> voice.refuse(call, verdict.status, verdict.why)
+            is DelegationVerdict.Refused -> refuse(call, voice, verdict.denial)
             is DelegationVerdict.Granted -> {
                 TurnIdentity.attach(call, verdict.principal)
                 turn.answer(verdict.principal.actor)
                 parts.keys.keepUse()
             }
+        }
+    }
+
+    private suspend fun refuse(call: ApplicationCall, voice: RefusalVoice, denied: DelegationDenial) {
+        when (denied) {
+            DelegationDenial.NoKey -> voice.refuse(call, HttpStatus.UNAUTHORIZED, "a live server key is required")
+            DelegationDenial.NotService ->
+                voice.refuse(call, HttpStatus.FORBIDDEN, "delegation requires an operator-issued service key")
+            DelegationDenial.InvalidTarget ->
+                voice.refuse(call, HttpStatus.BAD_REQUEST, "send one canonical owner ID in X-Splice-On-Behalf-Of")
+            DelegationDenial.UnavailableTarget ->
+                voice.refuse(call, HttpStatus.FORBIDDEN, "the service cannot act for this owner")
         }
     }
 

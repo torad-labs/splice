@@ -15,7 +15,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.topology.ServerConfig
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.server.PERSON
 import splice.server.ServerAnswer
 import splice.server.ServerPeople

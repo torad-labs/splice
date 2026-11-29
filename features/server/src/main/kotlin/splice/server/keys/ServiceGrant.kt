@@ -1,4 +1,4 @@
-package splice.server
+package splice.server.keys
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 
 /** An inference-only grant, stored on one key at issuance. No grant is inferred from its owner or its source. */
 @Serializable
@@ -67,5 +67,8 @@ internal object ServiceGrantReader {
     }
 }
 
+// why: Bound the reach and stored size of one service grant; split larger delegations into separately revocable keys.
 private const val MAX_TARGETS = 32
+
+// why: A delegated owner must fit in one small header even when the canonical owner is an email address.
 private const val MAX_TARGET_LENGTH = 128

@@ -8,8 +8,6 @@ import splice.server.DelegationVerdict
 import splice.server.KeyVerdict
 import splice.server.SIGNIN_SOURCE
 import splice.server.ServerKey
-import splice.server.ServiceGrant
-import splice.server.ServiceTarget
 import splice.server.TurnPrincipal
 
 @Serializable
@@ -19,7 +17,7 @@ internal data class KeyFile(val keys: List<ServerKey> = emptyList()) {
         var generation = keys.maxOfOrNull { it.generation ?: 0L } ?: 0L
         val indexed = keys.associate { key ->
             val row = if (key.source != BROWSER_SOURCE && key.generation == null) {
-                key.copy(generation = ++generation)
+                key.numbered(++generation)
             } else {
                 key
             }
@@ -62,11 +60,12 @@ internal class KeyState(val byHash: Map<String, ServerKey>) {
     fun delegation(hash: String, targets: List<String>, now: Long): DelegationVerdict {
         val actor = byHash[hash]
         val target = targets.singleOrNull()?.let(ServiceTarget::canonical)
+        val grant = actor?.service
         return when {
             actor == null || !liveActor(actor, now) -> DelegationVerdict.Refused(DelegationDenial.NoKey)
-            actor.service == null -> DelegationVerdict.Refused(DelegationDenial.NotService)
+            grant == null -> DelegationVerdict.Refused(DelegationDenial.NotService)
             target == null -> DelegationVerdict.Refused(DelegationDenial.InvalidTarget)
-            !canAct(actor.service, target, now) -> DelegationVerdict.Refused(DelegationDenial.UnavailableTarget)
+            !canAct(grant, target, now) -> DelegationVerdict.Refused(DelegationDenial.UnavailableTarget)
             else -> DelegationVerdict.Granted(TurnPrincipal.Delegated(actor, target))
         }
     }
@@ -81,8 +80,8 @@ internal class KeyState(val byHash: Map<String, ServerKey>) {
     fun rotated(newer: ServerKey, now: Long): Map<String, ServerKey>? {
         val elders = byHash.filterValues { isElder(it, newer, now) }
         if (elders.isEmpty()) return null
-        val retired = elders.mapValues { (_, key) -> key.copy(revokedAt = now, supersededBy = newer.prefix) }
-        return byHash + retired + (newer.hash to newer.copy(lastUsedAt = now))
+        val retired = elders.mapValues { (_, key) -> key.revoked(now, newer.prefix) }
+        return byHash + retired + (newer.hash to newer.used(now))
     }
 
     private fun isElder(key: ServerKey, newer: ServerKey, now: Long): Boolean {

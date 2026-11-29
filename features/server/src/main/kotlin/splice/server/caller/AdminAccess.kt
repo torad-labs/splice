@@ -6,7 +6,7 @@ import io.ktor.server.plugins.origin
 import splice.core.listen.IpLiterals
 import splice.core.topology.PersonEmails
 import splice.core.topology.ServerConfig
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 
 internal class AdminAccess(
     server: ServerConfig,

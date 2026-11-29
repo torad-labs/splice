@@ -43,7 +43,7 @@ internal class KeyUses(clock: Clock) {
     fun merged(key: ServerKey): ServerKey {
         val latest = used[key.prefix] ?: return key
         val monotonic = key.lastUsedAt?.let { maxOf(it, latest) } ?: latest
-        return if (monotonic == key.lastUsedAt) key else key.copy(lastUsedAt = monotonic)
+        return if (monotonic == key.lastUsedAt) key else key.used(monotonic)
     }
 
     fun observed(): Long = version.get()

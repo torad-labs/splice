@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import splice.core.server.SERVER_ROOT
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.wire.HttpStatus
 import splice.http.SseChannelResponse
 import splice.server.ServerKeys
@@ -72,7 +72,7 @@ private class KeyRevocationStream(private val credentials: KeyAdmission, private
         if (!allowed(call)) return
         write(out, "event: resync\ndata: {}\n\n")
         while (true) {
-            val received = withTimeoutOrNull(HEARTBEAT_MS) { opened.changes.receiveCatching() }
+            val received = withTimeoutOrNull(REVOCATION_HEARTBEAT_MS) { opened.changes.receiveCatching() }
             if (received?.isClosed == true || !allowed(call)) break
             val change = received?.getOrNull()
             val frame = if (change == null) {
@@ -88,7 +88,7 @@ private class KeyRevocationStream(private val credentials: KeyAdmission, private
         credentials.verified(call)?.let { access.allowsOwner(call, it.person) } == true
 
     private suspend fun write(out: ByteWriteChannel, frame: String) {
-        withTimeout(WRITE_MS) {
+        withTimeout(REVOCATION_FRAME_WRITE_MS) {
             out.writeStringUtf8(frame)
             out.flush()
         }
@@ -105,7 +105,7 @@ private const val PERSON_SEGMENT = 2
 private const val STATUS_SEGMENTS = 4
 
 // why: Even with no revocations, recheck admin access and keep the idle SSE connection active every five seconds.
-private const val HEARTBEAT_MS = 5_000L
+private const val REVOCATION_HEARTBEAT_MS = 5_000L
 
 // why: A client that stops reading must not hold a bounded subscriber slot indefinitely while a frame flushes.
-private const val WRITE_MS = 5_000L
+private const val REVOCATION_FRAME_WRITE_MS = 5_000L

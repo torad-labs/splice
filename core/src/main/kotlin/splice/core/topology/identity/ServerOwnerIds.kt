@@ -1,4 +1,6 @@
-package splice.core.topology
+package splice.core.topology.identity
+
+import splice.core.topology.PersonEmails
 
 /** The IDs that own server keys, settings and usage. They are not necessarily email addresses. */
 public object ServerOwnerIds {

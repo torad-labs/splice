@@ -61,5 +61,8 @@ internal class KeyRevocations {
     }
 }
 
+// why: Absorb short revoke bursts without making a slow client delay durable mutations; lagging clients must resync.
 private const val MAX_PENDING = 16
+
+// why: Bound the streams and their queues held by one listener even if an admin opens many feeds.
 private const val MAX_SUBSCRIBERS = 32

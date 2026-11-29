@@ -6,7 +6,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.topology.ServerKeyFormat
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.server.IMPORT_SOURCE
 import splice.server.ServerKey
 import java.time.Instant
@@ -32,15 +32,8 @@ internal class KeyImport(
     val team: String? get() = labels.team
 
     fun row(now: Long): ServerKey = ServerKey(
-        prefix = prefix,
-        hash = hash,
-        person = person,
-        name = labels.name,
-        source = IMPORT_SOURCE,
-        device = labels.device,
-        createdAt = now,
-        expiresAt = expiresAt,
-        revokedAt = revokedAt,
+        KeyIdentity(prefix, hash, person, labels.name, IMPORT_SOURCE, labels.device),
+        KeyLifecycle(createdAt = now, expiresAt = expiresAt, revokedAt = revokedAt),
     )
 }
 

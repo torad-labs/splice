@@ -46,7 +46,7 @@ internal class ServerDelegatedIdentityTest {
         assertEquals(target.row.person, granted.principal.person)
         assertEquals("delegated", granted.principal.usageDevice)
         reopened.revokePerson(TARGET)
-        assertRefused(403, reopened.delegation(bearer, listOf(TARGET)))
+        assertRefused(DelegationDenial.UnavailableTarget, reopened.delegation(bearer, listOf(TARGET)))
     }
 
     @Test
@@ -57,12 +57,12 @@ internal class ServerDelegatedIdentityTest {
         val ordinary = keys.mint(KeyRequest(ACTOR))
         keys.mint(KeyRequest(TARGET))
         keys.mint(KeyRequest("alternate"))
-        assertRefused(403, keys.delegation(ordinary.reveal(), listOf(TARGET)))
-        assertRefused(403, keys.delegation(bearer, listOf("alternate")))
-        assertRefused(400, keys.delegation(bearer, listOf(TARGET, TARGET)))
-        assertRefused(400, keys.delegation(bearer, listOf(" $TARGET")))
-        assertRefused(400, keys.delegation(bearer, listOf("a".repeat(129))))
-        assertRefused(400, keys.delegation(bearer, emptyList()))
+        assertRefused(DelegationDenial.NotService, keys.delegation(ordinary.reveal(), listOf(TARGET)))
+        assertRefused(DelegationDenial.UnavailableTarget, keys.delegation(bearer, listOf("alternate")))
+        assertRefused(DelegationDenial.InvalidTarget, keys.delegation(bearer, listOf(TARGET, TARGET)))
+        assertRefused(DelegationDenial.InvalidTarget, keys.delegation(bearer, listOf(" $TARGET")))
+        assertRefused(DelegationDenial.InvalidTarget, keys.delegation(bearer, listOf("a".repeat(129))))
+        assertRefused(DelegationDenial.InvalidTarget, keys.delegation(bearer, emptyList()))
         assertNull(keys.list(ACTOR).first { it.service != null }.lastUsedAt)
     }
 
@@ -84,7 +84,7 @@ internal class ServerDelegatedIdentityTest {
         assertEquals(emptyList<ServerKey>(), keys.list())
         val ordinary = issued(api, buildJsonObject { put("person", ACTOR) })
         assertInstanceOf(KeyVerdict.Admitted::class.java, keys.verify(ordinary))
-        assertRefused(403, keys.delegation(ordinary, listOf(TARGET)))
+        assertRefused(DelegationDenial.NotService, keys.delegation(ordinary, listOf(TARGET)))
     }
 
     @Test
@@ -115,8 +115,8 @@ internal class ServerDelegatedIdentityTest {
     private suspend fun issued(api: KeyApi, body: JsonObject): String =
         assertInstanceOf(ServerAnswer.Done::class.java, api.create(body)).body.getValue("key").jsonPrimitive.content
 
-    private fun assertRefused(status: Int, result: DelegationVerdict) {
-        assertEquals(status, assertInstanceOf(DelegationVerdict.Refused::class.java, result).status)
+    private fun assertRefused(denial: DelegationDenial, result: DelegationVerdict) {
+        assertEquals(denial, assertInstanceOf(DelegationVerdict.Refused::class.java, result).denial)
     }
 
     private fun grant(vararg targets: String): JsonObject = buildJsonObject {

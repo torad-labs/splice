@@ -8,10 +8,11 @@
 package splice.server
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.topology.DEFAULT_SERVER_KEY_PREFIX
+import splice.server.keys.KeyIdentity
 import splice.server.keys.KeyImport
+import splice.server.keys.KeyLifecycle
 import splice.server.keys.KeyMint
 import splice.server.keys.KeyRevocation
 import splice.server.keys.KeyRevocations
@@ -19,38 +20,43 @@ import splice.server.keys.KeyState
 import splice.server.keys.KeyStatusLookup
 import splice.server.keys.KeyUses
 import splice.server.keys.KeyWriter
+import splice.server.keys.ServerKeyCodec
+import splice.server.keys.ServiceGrant
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Clock
 
 /** One key as the server keeps and lists it: its [hash], never the key. Times are epoch milliseconds. */
-@Serializable
-public data class ServerKey(
-    val prefix: String,
-    val hash: String,
-    val person: String,
-    val name: String? = null,
-    val source: String = OPERATOR_SOURCE,
-    /** The device a sign-in minted or an import recorded this key for; null when unlabeled. */
-    val device: String? = null,
-    @SerialName("created_at") val createdAt: Long,
-    @SerialName("expires_at") val expiresAt: Long? = null,
-    @SerialName("last_used_at") val lastUsedAt: Long? = null,
-    @SerialName("revoked_at") val revokedAt: Long? = null,
-    /** The prefix of the newer sign-in key on the same device whose first use revoked this one. */
-    @SerialName("superseded_by") val supersededBy: String? = null,
-    /** Nonsecret store-local issuance ordinal; old files acquire it in their existing row order. */
-    val generation: Long? = null,
-    /** Present only for a key explicitly issued with an inference-only grant. */
-    val service: ServiceGrant? = null,
-) {
+@Serializable(with = ServerKeyCodec::class)
+public data class ServerKey(val identity: KeyIdentity, val lifecycle: KeyLifecycle) {
+    public val prefix: String get() = identity.prefix
+    public val hash: String get() = identity.hash
+    public val person: String get() = identity.person
+    public val name: String? get() = identity.name
+    public val source: String get() = identity.source
+    public val device: String? get() = identity.device
+    public val createdAt: Long get() = lifecycle.createdAt
+    public val expiresAt: Long? get() = lifecycle.expiresAt
+    public val lastUsedAt: Long? get() = lifecycle.lastUsedAt
+    public val revokedAt: Long? get() = lifecycle.revokedAt
+    public val supersededBy: String? get() = lifecycle.supersededBy
+    public val generation: Long? get() = lifecycle.generation
+    public val service: ServiceGrant? get() = lifecycle.service
+
     internal val ordinary: Boolean get() = source != BROWSER_SOURCE && service == null
+
+    internal fun numbered(generation: Long): ServerKey = copy(lifecycle = lifecycle.copy(generation = generation))
+
+    internal fun used(now: Long): ServerKey = copy(lifecycle = lifecycle.copy(lastUsedAt = now))
+
+    internal fun revoked(now: Long, replacement: String? = supersededBy): ServerKey =
+        copy(lifecycle = lifecycle.copy(revokedAt = now, supersededBy = replacement))
 
     /** Why this key is refused at [nowMs]: revoked, or expired by then; null while it admits. The one rule the
      *  listener admits by (ServerKeys.admit) and the metrics list a person by (ServerKeys.livePeople, F6). */
     public fun refusalAt(nowMs: Long): KeyVerdict? = when {
         revokedAt != null -> KeyVerdict.Revoked(this)
-        expiresAt != null && nowMs >= expiresAt -> KeyVerdict.Expired(this)
+        lifecycle.expiresAt?.let { nowMs >= it } == true -> KeyVerdict.Expired(this)
         else -> null
     }
 
@@ -150,16 +156,13 @@ public class ServerKeys(
         val prefix = mint.prefix(kept.values.mapTo(HashSet()) { it.prefix })
         val key = mint.key(prefix)
         val row = ServerKey(
-            prefix = prefix,
-            hash = mint.hash(key),
-            person = request.person,
-            name = request.name,
-            source = request.source,
-            device = request.device,
-            createdAt = now,
-            expiresAt = request.lifetimeMs?.let { now + it },
-            generation = snapshot.nextGeneration.takeUnless { request.source == BROWSER_SOURCE },
-            service = request.service?.forStore(),
+            KeyIdentity(prefix, mint.hash(key), request.person, request.name, request.source, request.device),
+            KeyLifecycle(
+                createdAt = now,
+                expiresAt = request.lifetimeMs?.let { now + it },
+                generation = snapshot.nextGeneration.takeUnless { request.source == BROWSER_SOURCE },
+                service = request.service?.forStore(),
+            ),
         )
         publish(kept + (row.hash to row))
         MintedKey(key, row)
@@ -167,7 +170,7 @@ public class ServerKeys(
 
     /** Imports a hash once. Conflicts include revoked and expired rows, which a repeat import must not revive. */
     internal suspend fun importKey(asked: KeyImport): ServerKey? = writer {
-        val key = asked.row(clock.millis()).copy(generation = snapshot.nextGeneration)
+        val key = asked.row(clock.millis()).numbered(snapshot.nextGeneration)
         if (key.hash in byHash || byHash.values.any { it.prefix == key.prefix }) return@writer null
         publish(byHash + (key.hash to key))
         key
@@ -184,7 +187,7 @@ public class ServerKeys(
         val key = byHash.values.firstOrNull { it.prefix == prefix } ?: return@writer null
         if (key.revokedAt != null) return@writer uses.merged(key)
         val now = clock.millis()
-        val revoked = key.copy(revokedAt = now)
+        val revoked = key.revoked(now)
         publish(byHash + (revoked.hash to revoked), KeyRevocation(key.person, now))
         uses.merged(revoked)
     }
@@ -194,7 +197,7 @@ public class ServerKeys(
         val now = clock.millis()
         val affected = byHash.filterValues { it.person == person && it.revokedAt == null }
         if (affected.isNotEmpty()) {
-            val revoked = affected.mapValues { (_, key) -> key.copy(revokedAt = now) }
+            val revoked = affected.mapValues { (_, key) -> key.revoked(now) }
             publish(byHash + revoked, KeyRevocation(person, now))
         }
         affected.size

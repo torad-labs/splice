@@ -10,15 +10,18 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.topology.ServerDurations
-import splice.core.topology.ServerOwnerIds
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.audit.AuditActor
 import splice.server.audit.CONTROL_ACTOR
 import splice.server.audit.ServerAudit
+import splice.server.caller.AdminAccess
+import splice.server.keys.GrantRequest
 import splice.server.keys.KeyImport
 import splice.server.keys.KeyImportReader
+import splice.server.keys.ServiceGrantReader
 import java.time.Duration
 import java.time.Instant
 
@@ -30,10 +33,6 @@ public sealed class ServerAnswer {
 
     /** A body that is no JSON, such as a CSV report, of [contentType]. */
     public data class Text(val status: HttpStatusCode, val contentType: String, val text: String) : ServerAnswer()
-}
-
-internal fun interface ImportTargetPolicy {
-    operator fun invoke(person: String): Boolean
 }
 
 public class KeyApi(
@@ -72,34 +71,28 @@ public class KeyApi(
         }
     }
 
-    /** Imports a hash on the local control plane without allowing identity mapping. */
+    /** Imports a hash from the local control plane. Identity mapping is listener-admin only. */
     public suspend fun importKey(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer =
-        importKey(body, AuditActor.Control(actor), ImportTargetPolicy { false })
+        importKey(body, AuditActor.Control(actor), admin = null)
 
-    /** Imports a hash; a mapping may only name an existing person the admin import route allows. */
-    internal suspend fun importKey(
-        body: JsonObject?,
-        actor: AuditActor,
-        mayMapTo: ImportTargetPolicy = ImportTargetPolicy { false },
-    ): ServerAnswer {
+    /** The listener supplies the same authority that admitted the authenticated administrator. */
+    internal suspend fun importKey(body: JsonObject?, actor: AuditActor, admin: AdminAccess?): ServerAnswer {
         val asked = KeyImportReader.read(body) ?: return refused(
             "send a person (email or plain owner ID), a key prefix (4-64 ASCII letters, digits, _ or -) and its " +
                 "SHA-256 hex hash; expires_at and revoked_at may be UTC times, and team, device and name " +
                 "may be single-line labels; map_to_person is an optional owner ID",
         )
-        mappingRefusal(asked, mayMapTo)?.let { return it }
-        return keepImport(asked, actor)
-    }
-
-    private fun mappingRefusal(asked: KeyImport, mayMapTo: ImportTargetPolicy): ServerAnswer? = when {
-        asked.mappedFrom == null -> null
-        !mayMapTo(asked.person) -> ServerAnswer.Refused(
-            HttpStatusCode.Forbidden,
-            "map_to_person cannot name this owner",
-        )
-        people?.configured(asked.person) != true -> refused("map_to_person must name a configured person")
-        asked.team != null -> refused("map_to_person uses the target's team; omit team")
-        else -> null
+        val refusal = when {
+            asked.mappedFrom == null -> null
+            admin == null || admin.names(asked.person) -> ServerAnswer.Refused(
+                HttpStatusCode.Forbidden,
+                "map_to_person cannot name this owner",
+            )
+            people?.configured(asked.person) != true -> refused("map_to_person must name a configured person")
+            asked.team != null -> refused("map_to_person uses the target's team; omit team")
+            else -> null
+        }
+        return refusal ?: keepImport(asked, actor)
     }
 
     private suspend fun keepImport(asked: KeyImport, actor: AuditActor): ServerAnswer {

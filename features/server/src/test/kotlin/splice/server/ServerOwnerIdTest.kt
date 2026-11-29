@@ -89,6 +89,8 @@ internal class ServerOwnerIdTest {
         val member = rig.keyFor("member@team.example")
         val existing = buildJsonObject { put("team", "docs") }
         assertInstanceOf(ServerAnswer.Done::class.java, runBlocking { mode.personApi.set("Alice", existing) })
+        val local = runBlocking { mode.keyApi.importKey(importBody("CI", "alice", team = null)) }
+        assertEquals(403, assertInstanceOf(ServerAnswer.Refused::class.java, local).status.value)
         assertEquals(403, importOwner(member, "CI", "alice").statusCode())
         assertEquals(400, importOwner(admin, "CI", "unknown").statusCode())
         assertEquals(403, importOwner(admin, "CI", ADMIN).statusCode())
@@ -145,16 +147,17 @@ internal class ServerOwnerIdTest {
         owner: String,
         target: String? = null,
         team: String? = null,
-    ): HttpResponse<String> {
+    ): HttpResponse<String> = send("/server/api/keys/import", admin, importBody(owner, target, team).toString())
+
+    private fun importBody(owner: String, target: String?, team: String?): JsonObject {
         val digest = MessageDigest.getInstance("SHA-256").digest(IMPORTED_KEY.toByteArray())
-        val body = buildJsonObject {
+        return buildJsonObject {
             put("person", owner)
             put("prefix", PREFIX)
             put("hash", HexFormat.of().formatHex(digest))
             target?.let { put("map_to_person", it) }
             team?.let { put("team", it) }
         }
-        return send("/server/api/keys/import", admin, body.toString())
     }
 
     private fun turn(): HttpResponse<String> = send(

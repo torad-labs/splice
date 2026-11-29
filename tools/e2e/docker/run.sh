@@ -145,6 +145,7 @@ command -v docker >/dev/null || { echo "run.sh: docker is required" >&2; exit 2;
 ART="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-artifacts.XXXXXX")"
 FROM_ART=""
 RUN_OUT=""
+MANAGED_DIR=""
 OUT="$ROOT/tools/e2e/receipts"
 mkdir -p "$OUT"
 # One trap covers EVERY temp dir on every exit path (review of #116: RUN_OUT used to be removed by
@@ -157,6 +158,7 @@ cleanup() {
     [ -z "$FROM_ART" ] || rm -rf "$FROM_ART"
     [ -z "$RUN_OUT" ] || rm -rf "$RUN_OUT" 2>/dev/null || true
   fi
+  [ -z "$MANAGED_DIR" ] || rm -rf "$MANAGED_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -242,6 +244,13 @@ fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_OUT="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-out.XXXXXX")"
 chmod 0777 "$RUN_OUT"
+# For the fresh-machine scenario, mount a clean writable /etc/claude-code directory so
+# `splice desktop wrapper --install` can verify real 0644 creation and merge without rebuilding Dockerfile.
+if [ "$SCENARIO" = "inside.sh" ]; then
+  MANAGED_DIR="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-managed.XXXXXX")"
+  chmod 0755 "$MANAGED_DIR"
+  MODE_ARGS+=(-v "$MANAGED_DIR:/etc/claude-code")
+fi
 echo "run.sh: running $SCENARIO with --network none"
 set +e
 docker run --rm --network none \

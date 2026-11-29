@@ -56,16 +56,19 @@ public class DesktopAppConfig(
      *  `/Library/Managed Preferences/` (`com.anthropic.claudefordesktop.plist`). Checking file existence without
      *  opening or parsing macOS MDM plists is intentionally conservative per `docs/specs/desktop-full.md`. */
     public val managedFiles: List<Path>
-        get() = if (isMac) {
-            listOfNotNull(
-                Path.of(DESKTOP_MAC_MANAGED_PREFS_DIR, DESKTOP_MAC_MANAGED_PLIST),
-                userName.takeIf(String::isNotBlank)?.let {
-                    Path.of(DESKTOP_MAC_MANAGED_PREFS_DIR, it, DESKTOP_MAC_MANAGED_PLIST)
-                },
-            )
-        } else {
-            listOf(Path.of(DESKTOP_MANAGED_FILE))
-        }
+        get() = System.getProperty(DESKTOP_MANAGED_PROPERTY)
+            ?.takeIf(String::isNotBlank)
+            ?.let { listOf(Path.of(it)) }
+            ?: if (isMac) {
+                listOfNotNull(
+                    Path.of(DESKTOP_MAC_MANAGED_PREFS_DIR, DESKTOP_MAC_MANAGED_PLIST),
+                    userName.takeIf(String::isNotBlank)?.let {
+                        Path.of(DESKTOP_MAC_MANAGED_PREFS_DIR, it, DESKTOP_MAC_MANAGED_PLIST)
+                    },
+                )
+            } else {
+                listOf(Path.of(DESKTOP_MANAGED_FILE))
+            }
 
     /** The configuration of each Claude Desktop started on a config folder of its own one folder below this one's
      *  (`~/.config/<name>` or `$XDG_CONFIG_HOME/<name>` on Linux, `~/Library/Application Support/<name>` on macOS):
@@ -170,6 +173,7 @@ public class DesktopAppConfig(
  *  [DesktopAppConfig.managedFiles]). Nothing in the environment moves it. splice only asks whether it exists, and
  *  never opens it. */
 internal const val DESKTOP_MANAGED_FILE: String = "/etc/claude-desktop/managed-settings.json"
+private const val DESKTOP_MANAGED_PROPERTY: String = "splice.desktopManagedFile"
 
 /** The header every request Desktop sends in app mode carries, which splice writes into its configuration's custom
  *  headers: how the door tells an app-mode request from a standard one. */

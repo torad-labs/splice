@@ -194,6 +194,8 @@ jobs:
         run: ./gradlew :app:shadowJar
       - name: launcher ownership across exec
         run: bun test tools/e2e/test/launch-owner.test.ts
+      - name: environment E2E matrix
+        run: bun test tools/e2e/test/env-e2e.test.ts
       - name: packaged daemon conformance
         run: |
           mkdir -p test-results

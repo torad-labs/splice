@@ -111,4 +111,27 @@ class HooksReadTest {
         assertTrue(faults.any { "kind is neither http nor mcp" in it }, faults.joinToString("\n"))
         assertTrue(faults.any { "worker.server is not a key this worker kind takes" in it }, faults.joinToString("\n"))
     }
+
+    @Test
+    fun `non-string and empty on_failure values fail validation instead of defaulting to open`() {
+        val cases = listOf(
+            "on_failure = true",
+            "on_failure = false",
+            "on_failure = 1",
+            """on_failure = ["closed"]""",
+            """on_failure = { mode = "closed" }""",
+            """on_failure = "" """,
+        )
+        cases.forEach { line ->
+            val (hooks, faults) = read(
+                """
+                [hooks]
+                [hooks.session_start]
+                $line
+                """.trimIndent(),
+            )
+            assertEquals(emptyList<ModeHook>(), hooks.hooks, "invalid `$line` must not produce a fail-open hook")
+            assertTrue(faults.any { "on_failure" in it }, "invalid `$line` must report a fault: $faults")
+        }
+    }
 }

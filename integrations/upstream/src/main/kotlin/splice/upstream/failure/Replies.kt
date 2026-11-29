@@ -33,10 +33,13 @@ public class Replies(
     public fun recording(key: String): Replies = Replies(standard, deviation, whole, key)
 
     public fun http(reply: FailedReply): FailureCause.Provider {
-        val message = ErrorMessage.of(reply.body) ?: reply.body
-        val cause = quoted(foreignKey(reply) ?: deviation?.http(reply) ?: standard.http(reply), message)
+        val rawMessage = ErrorMessage.of(reply.body)
+        val maskedMessage = rawMessage?.let(reply.sent::mask)
+        val fallback = maskedMessage ?: reply.sent.mask(reply.body)
+        val rawCause = foreignKey(reply) ?: deviation?.http(reply) ?: standard.http(reply)
+        val cause = redact(quoted(rawCause, fallback), reply.sent, rawMessage, maskedMessage)
         provider?.let { key ->
-            val said = cause.said?.text ?: ProviderWordsFilter.of(message)?.text.orEmpty()
+            val said = cause.said?.text ?: ProviderWordsFilter.of(fallback)?.text.orEmpty()
             ProviderErrors.record(key, ProviderError(reply.answeredAt, reply.status, said))
         }
         return cause
@@ -47,6 +50,27 @@ public class Replies(
 
     private fun quoted(cause: FailureCause.Provider, message: String?): FailureCause.Provider =
         if (whole) ProviderWordsFilter.whole(message)?.let(cause::saying) ?: cause else cause
+
+    /** Ensures no exact sent credential survives in a client quote or named model, whatever shape the secret has. */
+    private fun redact(
+        cause: FailureCause.Provider,
+        sent: SentKey,
+        rawMessage: String?,
+        maskedMessage: String?,
+    ): FailureCause.Provider {
+        val cleaned = if (cause is FailureCause.Provider.ModelMissing && sent.mask(cause.model) != cause.model) {
+            cause.copy(model = "")
+        } else {
+            cause
+        }
+        val current = cleaned.said ?: return cleaned
+        val maskedSaid = sent.mask(current.text)
+        val messageChanged = rawMessage != null && maskedMessage != rawMessage
+        if (!messageChanged && maskedSaid == current.text) return cleaned
+        val source = if (messageChanged) maskedMessage else maskedSaid
+        val replacement = if (whole) ProviderWordsFilter.whole(source) else ProviderWordsFilter.of(source)
+        return cleaned.saying(replacement)
+    }
 
     /** Whether this provider names [reply] a dead credential though its status is not 401 (ProviderDeviation). */
     public fun deadCredential(reply: FailedReply): Boolean = deviation?.deadCredential(reply) == true

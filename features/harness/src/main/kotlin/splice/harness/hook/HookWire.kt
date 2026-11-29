@@ -6,36 +6,49 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
 import splice.core.util.JsonScalars
 
+/** Result of parsing an out-of-process hook worker's wire reply. */
+internal sealed class HookWireAnswer {
+    data class Parsed(val answer: HookAnswer) : HookWireAnswer()
+
+    data class Invalid(val why: String) : HookWireAnswer()
+}
+
 internal class HookWire {
-    /** The answer [text] holds, an unreadable or unknown answer being [HookAnswer.Pass]. */
-    fun answer(text: String, mode: String): HookAnswer {
-        val obj = JsonScalars.objectOrNull(lenientJson, text.trim()) ?: return HookAnswer.Pass
-        val name = JsonScalars.str(obj, HOOK_ANSWER_KEY) ?: return HookAnswer.Pass
+    /** The answer [text] holds, or [HookWireAnswer.Invalid] when malformed, unknown, or missing required fields. */
+    fun answer(text: String, mode: String): HookWireAnswer {
+        val obj = JsonScalars.strictObjectOrNull(lenientJson, text.trim())
+            ?: return HookWireAnswer.Invalid("returned malformed JSON")
+        val name = JsonScalars.strIfString(obj[HOOK_ANSWER_KEY]).takeIf(String::isNotEmpty)
+            ?: return HookWireAnswer.Invalid("returned no answer")
         return read(name, obj, mode)
     }
 
     /** [answer] when its moment takes it, else null. */
     fun valid(answer: HookAnswer, moment: HookMoment): HookAnswer? = answer.takeIf { moment in moments(it) }
 
-    private fun read(name: String, obj: JsonObject, mode: String): HookAnswer = when (name) {
-        "context" -> HookAnswer.AddContext(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty())
-        "model" -> HookAnswer.ChooseModel(
-            JsonScalars.str(obj, HOOK_MODEL_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty(),
-        )
-        "refuse" -> reason(obj, mode)
+    private fun read(name: String, obj: JsonObject, mode: String): HookWireAnswer = when (name) {
+        "pass" -> HookWireAnswer.Parsed(HookAnswer.Pass)
+        "context" -> HookWireAnswer.Parsed(HookAnswer.AddContext(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
+        "model" -> HookWireAnswer.Parsed(chosenModel(obj))
+        "refuse" -> HookWireAnswer.Parsed(reason(obj, mode))
         "rewrite" -> rewritten(obj)
-        "replace" -> HookAnswer.Replace(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty())
-        "continue" -> HookAnswer.Continue(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty())
-        else -> HookAnswer.Pass
+        "replace" -> HookWireAnswer.Parsed(HookAnswer.Replace(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
+        "continue" -> HookWireAnswer.Parsed(HookAnswer.Continue(JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty()))
+        else -> HookWireAnswer.Invalid("returned an unknown answer")
     }
+
+    private fun chosenModel(obj: JsonObject): HookAnswer = HookAnswer.ChooseModel(
+        JsonScalars.str(obj, HOOK_MODEL_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY).orEmpty(),
+    )
 
     private fun reason(obj: JsonObject, mode: String): HookAnswer {
         val reason = JsonScalars.str(obj, HOOK_REASON_KEY) ?: JsonScalars.str(obj, HOOK_TEXT_KEY)
         return HookAnswer.Refuse(reason ?: "mode $mode refused the turn")
     }
 
-    private fun rewritten(obj: JsonObject): HookAnswer =
-        (obj[HOOK_BODY_KEY] as? JsonObject)?.let(HookAnswer::Rewrite) ?: HookAnswer.Pass
+    private fun rewritten(obj: JsonObject): HookWireAnswer =
+        (obj[HOOK_BODY_KEY] as? JsonObject)?.let { HookWireAnswer.Parsed(HookAnswer.Rewrite(it)) }
+            ?: HookWireAnswer.Invalid("returned rewrite without a JSON object body")
 
     /** The moments each answer is taken at (modes/README.md, "Hooks"): a hook may answer for its own moment only. */
     private fun moments(answer: HookAnswer): Set<HookMoment> = when (answer) {

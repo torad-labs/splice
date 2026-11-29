@@ -49,6 +49,7 @@ internal class DoorAgySession(
     private val bridge = DoorToolBridge()
     private var connection: AcpConnection? = null
     private var session: AgySession? = null
+    private var mcpApplied: Boolean = false
     private var activePromptId: Long? = null
     private var processedMessages: Int = 0
     private val toolNamesAtStart: Set<String> = initialTools.mapTo(HashSet()) { it.name }
@@ -91,7 +92,7 @@ internal class DoorAgySession(
                 ?: return@withLock DoorAgyTurnResult.Failed("agy ended before accepting prompt")
         }
         activePromptId = promptId
-        val driver = PromptDriver(activeSession, promptId, initialTools, bridge, sink)
+        val driver = PromptDriver(activeSession, promptId, mcpApplied, bridge, sink)
         val outcome = driver.drive()
         settleOutcome(outcome, ask)
         outcome
@@ -100,6 +101,7 @@ internal class DoorAgySession(
     override fun close() {
         dead = true
         activePromptId = null
+        mcpApplied = false
         Cancellables.runCatchingBestEffort { bridge.close() }
         Cancellables.runCatchingBestEffort { connection?.close() }
         connection = null
@@ -178,6 +180,7 @@ internal class DoorAgySession(
         return when (val open = opened.open) {
             is AgyOpen.Ready -> {
                 session = open.session
+                mcpApplied = opened.mcpApplied
                 applySelection(open.session, ask)
                 open.session
             }
@@ -206,12 +209,13 @@ internal class DoorAgySession(
 private class PromptDriver(
     private val agy: AgySession,
     private val promptId: Long,
-    private val initialTools: List<AnthropicToolDef>,
+    mcpApplied: Boolean,
     private val bridge: DoorToolBridge,
     private val sink: DoorAgySink,
 ) {
     private val toolCalls = Channel<BridgedToolCall>(Channel.UNLIMITED)
     private val counts = UsageCounts()
+    private val permission = DoorToolPermission(mcpApplied)
 
     suspend fun drive(): DoorAgyTurnResult {
         var pausedForTools = false
@@ -323,19 +327,10 @@ private class PromptDriver(
         }
     }
 
-    /** Allows only our virtual Desktop Chat MCP server tools; rejects every built-in agy shell/file tool. */
+    /** Allows only registered tools from our virtual Desktop Chat MCP server, one call at a time; declines everything
+     *  else (including native tools, colliding names/suffixes, and requests lacking a one-time allow option). */
     private fun answerPermission(reqId: JsonElement, params: JsonObject) {
-        val options = params["options"] as? JsonArray ?: JsonArray(emptyList())
-        val call = params["toolCall"] as? JsonObject
-        val name = JsonScalars.str(call, "name").orEmpty()
-        val isBridged = name.startsWith(CHAT_MCP_TOOL_PREFIX) ||
-            initialTools.any { name == it.name || name.endsWith("_${it.name}") }
-        val kind = if (isBridged) PERMISSION_ALLOW else PERMISSION_REJECT
-        val pick = options.mapNotNull { it as? JsonObject }.let { offered ->
-            offered.firstOrNull { JsonScalars.str(it, "kind") == "${kind}_once" }
-                ?: offered.firstOrNull { JsonScalars.str(it, "kind")?.startsWith(kind) == true }
-        }
-        agy.answer(reqId, JsonScalars.str(pick, "optionId"))
+        agy.answer(reqId, permission.decide(params, bridge.registeredToolNames()))
     }
 
     private data class UsageCounts(var input: Long = 0L, var output: Long = 0L)
@@ -347,10 +342,65 @@ private class PromptDriver(
     }
 }
 
+/** Strict permission gate for Desktop Chat door sessions on `agy acp`: only registered tools originating from our
+ *  applied virtual loopback MCP server (`mcp_chat_<tool>`) may be approved, and only via a one-time allow option. */
+internal class DoorToolPermission(private val mcpApplied: Boolean) {
+    /** Returns the `optionId` to answer `session/request_permission` with, or null to cancel/decline. */
+    fun decide(params: JsonObject, registeredTools: Set<String>): String? {
+        val options = (params["options"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val call = params["toolCall"] as? JsonObject
+        val allowOnce = if (isAuthorizedBridgedCall(call, registeredTools)) {
+            options.firstOrNull { JsonScalars.str(it, "kind") == PERMISSION_ALLOW_ONCE }
+        } else {
+            null
+        }
+        val pick = allowOnce ?: rejectOption(options)
+        return JsonScalars.str(pick, "optionId")
+    }
+
+    private fun isAuthorizedBridgedCall(call: JsonObject?, registeredTools: Set<String>): Boolean =
+        mcpApplied &&
+            call != null &&
+            hasAllowedKind(call) &&
+            matchesBridgeServer(call) &&
+            registeredToolName(call, registeredTools) != null
+
+    private fun hasAllowedKind(call: JsonObject): Boolean {
+        val kind = JsonScalars.str(call, "kind")
+        return kind == null || kind == PERMISSION_MCP_KIND
+    }
+
+    private fun matchesBridgeServer(call: JsonObject): Boolean {
+        val server = explicitServer(call)
+        return server == null || server == CHAT_MCP_SERVER
+    }
+
+    private fun registeredToolName(call: JsonObject, registeredTools: Set<String>): String? {
+        val name = JsonScalars.str(call, "name") ?: return null
+        if (!name.startsWith(CHAT_MCP_TOOL_PREFIX)) return null
+        val toolName = name.removePrefix(CHAT_MCP_TOOL_PREFIX)
+        return toolName.takeIf { it.isNotEmpty() && it in registeredTools }
+    }
+
+    private fun explicitServer(call: JsonObject): String? {
+        val meta = call["_meta"] as? JsonObject
+        return JsonScalars.str(call, "serverName")
+            ?: JsonScalars.str(call, "mcpServer")
+            ?: JsonScalars.str(meta, "serverName")
+            ?: JsonScalars.str(meta, "mcpServer")
+    }
+
+    private fun rejectOption(options: List<JsonObject>): JsonObject? =
+        options.firstOrNull { JsonScalars.str(it, "kind") == PERMISSION_REJECT_ONCE }
+            ?: options.firstOrNull { JsonScalars.str(it, "kind")?.startsWith(PERMISSION_REJECT) == true }
+}
+
 // why: gives `agy acp` up to 30 seconds to initialize and connect our virtual loopback MCP server.
 private const val OPEN_TIMEOUT_MS = 30_000L
 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L
-private const val PERMISSION_ALLOW = "allow"
+private const val PERMISSION_ALLOW_ONCE = "allow_once"
 private const val PERMISSION_REJECT = "reject"
+private const val PERMISSION_REJECT_ONCE = "reject_once"
+private const val PERMISSION_MCP_KIND = "other"

@@ -93,7 +93,7 @@ public object ProviderWordsFilter {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() && json(it) == null } ?: return null
         val capped = text.take(MAX_READ).trim()
         val safe = DROP.fold(capped) { body, rule -> rule.replace(body, " ") }
-        return ProviderWords(SPACES.replace(safe, " ").trim())
+        return SPACES.replace(safe, " ").trim().takeIf { it.isNotEmpty() }?.let(::ProviderWords)
     }
 
     /** [text] read as JSON, or null when it is not JSON as a whole. The parser takes any unquoted token as a value, so

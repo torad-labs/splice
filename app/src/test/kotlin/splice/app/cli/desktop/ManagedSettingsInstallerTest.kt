@@ -179,6 +179,170 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
         assertTrue(failErr.any { "failed to install managed settings" in it }, failErr.toString())
     }
 
+    @Test
+    fun `uninstall removes Splice-only managed-settings json cleanly after creating a timestamped backup`() {
+        val inst = installer(directWritable = true)
+        assertTrue(inst.install(launch) is ManagedInstallResult.Installed)
+        val original = Files.readString(managedFile)
+
+        val result = inst.uninstall(launch)
+        assertTrue(result is ManagedUninstallResult.Uninstalled, result.toString())
+        val removed = result as ManagedUninstallResult.Uninstalled
+        assertEquals(managedFile, removed.file)
+        assertTrue(removed.removedFile)
+        assertFalse(removed.usedSudo)
+        assertFalse(removed.dropIn)
+        assertFalse(Files.exists(managedFile), "Splice-only managed-settings.json should be deleted")
+        val backup = removed.backup
+        assertNotNull(backup)
+        assertEquals(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000"), backup)
+        assertEquals(original, Files.readString(checkNotNull(backup)))
+        assertEquals(ManagedUninstallResult.NotInstalled, inst.uninstall(launch))
+    }
+
+    @Test
+    fun `uninstall on mixed org and Splice managed-settings preserves all org keys and removes only processWrapper`() {
+        Files.createDirectories(platformDir)
+        val original = """{"permissions":{"deny":["Bash(rm:*)"]},"env":{"CORP":"yes"},""" +
+            """"processWrapper":"$launch","parentSettingsBehavior":"merge"}"""
+        Files.writeString(managedFile, original)
+
+        val result = installer(directWritable = true).uninstall(launch)
+        assertTrue(result is ManagedUninstallResult.Uninstalled, result.toString())
+        val updated = result as ManagedUninstallResult.Uninstalled
+        assertFalse(updated.removedFile)
+        assertFalse(updated.dropIn)
+        assertTrue(Files.exists(managedFile))
+        assertEquals(original, Files.readString(checkNotNull(updated.backup)))
+
+        val remaining = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
+        assertFalse("processWrapper" in remaining, remaining.toString())
+        assertEquals("merge", remaining.getValue("parentSettingsBehavior").jsonPrimitive.content)
+        assertEquals("yes", remaining.getValue("env").jsonObject.getValue("CORP").jsonPrimitive.content)
+        assertEquals(
+            listOf("Bash(rm:*)"),
+            remaining.getValue("permissions").jsonObject.getValue("deny").jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
+    fun `uninstall never touches an unrelated administrator processWrapper`() {
+        Files.createDirectories(platformDir)
+        val adminContent = """{"processWrapper":"/opt/corp/claude-wrapper","parentSettingsBehavior":"first-wins"}"""
+        Files.writeString(managedFile, adminContent)
+
+        val result = installer(directWritable = true).uninstall(launch)
+        assertEquals(ManagedUninstallResult.NotInstalled, result)
+        assertEquals(adminContent, Files.readString(managedFile))
+        assertFalse(Files.exists(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000")))
+    }
+
+    @Test
+    fun `uninstall removes Splice drop-in 99-splice json without touching main file or sibling drop-ins`() {
+        val dropInDir = Files.createDirectories(platformDir.resolve("managed-settings.d"))
+        Files.writeString(managedFile, "{ org-owned main")
+        val sibling = dropInDir.resolve("10-org.json")
+        Files.writeString(sibling, """{"env":{"ORG":"1"}}""")
+        val spliceDropIn = dropInDir.resolve("99-splice.json")
+        val dropInText = """{"processWrapper":"$launch","parentSettingsBehavior":"merge"}"""
+        Files.writeString(spliceDropIn, dropInText)
+
+        val result = installer(directWritable = true).uninstall(launch)
+        assertTrue(result is ManagedUninstallResult.Uninstalled, result.toString())
+        val removed = result as ManagedUninstallResult.Uninstalled
+        assertTrue(removed.dropIn)
+        assertTrue(removed.removedFile)
+        assertEquals(spliceDropIn, removed.file)
+        assertFalse(Files.exists(spliceDropIn))
+        assertEquals(dropInText, Files.readString(checkNotNull(removed.backup)))
+        assertEquals("{ org-owned main", Files.readString(managedFile))
+        assertEquals("""{"env":{"ORG":"1"}}""", Files.readString(sibling))
+    }
+
+    @Test
+    fun `uninstall uses sudo when not directly writable and falls back to manual commands when unavailable`() {
+        Files.createDirectories(state)
+        Files.createDirectories(platformDir)
+        Files.writeString(managedFile, """{"processWrapper":"$launch","parentSettingsBehavior":"merge"}""")
+
+        val manual = installer(directWritable = false).uninstall(launch, allowSudo = false)
+        assertTrue(manual is ManagedUninstallResult.ManualRequired, manual.toString())
+        val manualRequired = manual as ManagedUninstallResult.ManualRequired
+        assertTrue(manualRequired.commands.any { "splice desktop wrapper --uninstall" in it })
+        assertTrue(manualRequired.commands.any { "sudo cp -p" in it && "sudo rm -f" in it })
+
+        val commands = mutableListOf<List<String>>()
+        val okRunner = PrivilegeRunner { cmd ->
+            commands += cmd
+            PrivilegeExit(0, "")
+        }
+        val sudoOk = installer(directWritable = false, runner = okRunner).uninstall(launch, allowSudo = true)
+        assertTrue(sudoOk is ManagedUninstallResult.Uninstalled, sudoOk.toString())
+        val uninstalled = sudoOk as ManagedUninstallResult.Uninstalled
+        assertTrue(uninstalled.usedSudo)
+        assertTrue(uninstalled.removedFile)
+        assertEquals("sudo", commands.single().first())
+
+        val failRunner = PrivilegeRunner { PrivilegeExit(1, "sudo: permission denied") }
+        val sudoFail = installer(directWritable = false, runner = failRunner).uninstall(launch, allowSudo = true)
+        assertTrue(sudoFail is ManagedUninstallResult.Failed, sudoFail.toString())
+        val failed = sudoFail as ManagedUninstallResult.Failed
+        assertTrue("permission denied" in failed.reason, failed.reason)
+        assertTrue(failed.commands.isNotEmpty())
+    }
+
+    @Test
+    fun `desktop wrapper --uninstall exits 0 on remove or not-installed and 1 on failure`() {
+        val settings = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
+        val emptyOut = mutableListOf<String>()
+        val emptyErr = mutableListOf<String>()
+        val noneCode = UserHome.within(home) {
+            DesktopWrapper(
+                env,
+                TerminalOutput { emptyOut += it },
+                TerminalOutput { emptyErr += it },
+                osName = "Linux",
+                managed = settings,
+                installer = installer(directWritable = true),
+            ).run(listOf("--uninstall"))
+        }
+        assertEquals(0, noneCode)
+        assertTrue(emptyOut.any { "no Splice managed settings wrapper found" in it }, emptyOut.toString())
+
+        assertTrue(installer(directWritable = true).install(launch) is ManagedInstallResult.Installed)
+        val okOut = mutableListOf<String>()
+        val okErr = mutableListOf<String>()
+        val okCode = UserHome.within(home) {
+            DesktopWrapper(
+                env,
+                TerminalOutput { okOut += it },
+                TerminalOutput { okErr += it },
+                osName = "Linux",
+                managed = settings,
+                installer = installer(directWritable = true),
+            ).run(listOf("--uninstall"))
+        }
+        assertEquals(0, okCode, okOut.toString() + okErr.toString())
+        assertTrue(okOut.any { "removed managed settings" in it }, okOut.toString())
+        assertFalse(Files.exists(managedFile))
+
+        assertTrue(installer(directWritable = true).install(launch) is ManagedInstallResult.Installed)
+        val failOut = mutableListOf<String>()
+        val failErr = mutableListOf<String>()
+        val failCode = UserHome.within(home) {
+            DesktopWrapper(
+                env,
+                TerminalOutput { failOut += it },
+                TerminalOutput { failErr += it },
+                osName = "Linux",
+                managed = settings,
+                installer = installer(directWritable = false, runner = PrivilegeRunner { PrivilegeExit(1, "denied") }),
+            ).run(listOf("--uninstall"))
+        }
+        assertEquals(1, failCode)
+        assertTrue(failErr.any { "failed to revert managed settings" in it }, failErr.toString())
+    }
+
     private fun installer(
         directWritable: Boolean,
         runner: PrivilegeRunner = PrivilegeRunner { error("unexpected sudo call: $it") },

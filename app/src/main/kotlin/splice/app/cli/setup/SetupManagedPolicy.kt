@@ -6,6 +6,7 @@ import splice.app.capability.AFTER_CHANGE
 import splice.app.capability.WrapperSettings
 import splice.app.cli.desktop.ManagedInstallResult
 import splice.app.cli.desktop.ManagedSettingsInstaller
+import splice.app.cli.desktop.ManagedUninstallResult
 import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.core.terminal.TerminalOutput
@@ -81,11 +82,11 @@ internal class SetupManagedPolicy(
     }
 
     private fun reportInstalled(result: ManagedInstallResult.Installed): ManagedPolicyOutcome {
-        val how = if (result.usedSudo) "using sudo" else "directly"
-        val kind = if (result.dropIn) "drop-in " else ""
+        val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT
+        val kind = if (result.dropIn) KIND_DROP_IN else ""
         out.line("Installed managed settings ${kind}at ${result.file} ($how).")
         result.backup?.let { out.line("Backed up previous managed settings to $it.") }
-        out.line("${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}.")
+        out.line(AFTER_CHANGE_SENTENCE)
         return ManagedPolicyOutcome.INSTALLED
     }
 
@@ -97,15 +98,50 @@ internal class SetupManagedPolicy(
     ): ManagedPolicyOutcome {
         out.line(headline)
         commands.forEach { out.line("  $it") }
-        if (mentionRestart) out.line("${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}.")
+        if (mentionRestart) out.line(AFTER_CHANGE_SENTENCE)
         return outcome
     }
 
     private fun showManual(launch: Path): ManagedPolicyOutcome {
         out.line("Run later to configure managed settings:")
         installer.manualCommands(launch).forEach { out.line("  $it") }
-        out.line("${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}.")
+        out.line(AFTER_CHANGE_SENTENCE)
         return ManagedPolicyOutcome.MANUAL_SHOWN
+    }
+
+    /** Reverts Splice's managed wrapper if installed, or prints manual revert commands without throwing. */
+    fun revert(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+        allowSudo: Boolean = true,
+    ): ManagedUninstallResult {
+        val result = installer.uninstall(launch, allowSudo = allowSudo)
+        when (result) {
+            ManagedUninstallResult.NotInstalled -> Unit
+            is ManagedUninstallResult.Uninstalled -> reportUninstalled(result)
+            is ManagedUninstallResult.ManualRequired -> reportRevertFallback(
+                "Managed settings at ${result.file} still name Splice's wrapper (${result.reason}).",
+                result.commands,
+            )
+            is ManagedUninstallResult.Failed -> reportRevertFallback(
+                "Could not automatically revert managed settings at ${result.file} (${result.reason}).",
+                result.commands,
+            )
+        }
+        return result
+    }
+
+    private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
+        val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT
+        val kind = if (result.dropIn) KIND_DROP_IN else ""
+        val verb = if (result.removedFile) "Removed" else "Stripped Splice keys from"
+        out.line("$verb managed settings ${kind}at ${result.file} ($how).")
+        result.backup?.let { out.line("Backed up previous managed settings to $it.") }
+        out.line(AFTER_CHANGE_SENTENCE)
+    }
+
+    private fun reportRevertFallback(headline: String, commands: List<String>) {
+        out.line(headline)
+        commands.forEach { out.line("  $it") }
     }
 
     private fun skip(): ManagedPolicyOutcome {
@@ -116,6 +152,11 @@ internal class SetupManagedPolicy(
         return ManagedPolicyOutcome.SKIPPED
     }
 }
+
+private const val MODE_SUDO = "using sudo"
+private const val MODE_DIRECT = "directly"
+private const val KIND_DROP_IN = "drop-in "
+private val AFTER_CHANGE_SENTENCE = "${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}."
 
 private val POLICY_OPTIONS = listOf(
     RecoveryOption("Install/merge managed policy now (uses sudo, backs up existing file)"),

@@ -46,6 +46,11 @@ internal data class DesktopCommandHooks(
         agyCheck.check()
     }
 
+    /** Reverts Splice's managed wrapper right after Desktop is disabled; never blocks `desktop off`. */
+    fun afterDisabled(allowSudo: Boolean) {
+        managedPolicy.revert(allowSudo = allowSudo)
+    }
+
     /** Maps a daemon refusal string to an interactive recovery menu instead of a dead-end exit. */
     suspend fun recoverRefusal(reason: String, out: TerminalOutput): Int = when {
         MDM_REFUSAL_MARKER in reason -> recoverMdmBlock(reason, out)

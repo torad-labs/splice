@@ -83,3 +83,17 @@ ENV HOME=/home/tester
 ENV PATH="/home/tester/.local/bin:${PATH}"
 # Claude Code's native installer, pinned to the tested version.
 RUN curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}"
+
+# A clean Linux machine with NO Java anywhere (neither on PATH nor in /usr/lib/jvm): proves
+# install.sh refuses clearly under SPLICE_NO_JAVA_DOWNLOAD=1 and otherwise downloads Eclipse
+# Temurin 21 JRE for splice alone, links $HOME/.local/share/splice/java, and runs `splice version`.
+FROM ubuntu:24.04 AS nojava
+ARG UID=1000
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl bash \
+ && rm -rf /var/lib/apt/lists/*
+RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u "${UID}" -s /bin/bash tester
+USER tester
+WORKDIR /home/tester
+ENV HOME=/home/tester
+ENV PATH="/home/tester/.local/bin:/usr/bin:/bin"

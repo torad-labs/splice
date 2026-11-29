@@ -51,6 +51,31 @@ internal sealed class ManagedInstallResult {
     ) : ManagedInstallResult()
 }
 
+/** Result of reverting or removing Splice's managed settings keys. */
+internal sealed class ManagedUninstallResult {
+    data object NotInstalled : ManagedUninstallResult()
+
+    data class Uninstalled(
+        val file: Path,
+        val backup: Path?,
+        val removedFile: Boolean,
+        val usedSudo: Boolean,
+        val dropIn: Boolean,
+    ) : ManagedUninstallResult()
+
+    data class ManualRequired(
+        val file: Path,
+        val reason: String,
+        val commands: List<String>,
+    ) : ManagedUninstallResult()
+
+    data class Failed(
+        val file: Path,
+        val reason: String,
+        val commands: List<String>,
+    ) : ManagedUninstallResult()
+}
+
 internal object ManagedSettingsOs {
     fun backupStampNow(): String = BACKUP_STAMP.format(Instant.now())
 
@@ -101,9 +126,20 @@ internal object ManagedSettingsOs {
             )
         }
     }
+
+    fun buildSudoRemoveCommand(target: Path, backup: Path): List<String> = listOf(
+        "sudo",
+        "sh",
+        "-c",
+        SUDO_BACKUP_AND_REMOVE,
+        "_",
+        target.toString(),
+        backup.toString(),
+    )
 }
 
 private val BACKUP_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
 private const val SUDO_INSTALL_ONLY = "mkdir -p \"\$1\" && install -m 0644 \"\$2\" \"\$3\""
 private const val SUDO_BACKUP_AND_INSTALL =
     "mkdir -p \"\$1\" && cp -p \"\$3\" \"\$4\" && install -m 0644 \"\$2\" \"\$3\""
+private const val SUDO_BACKUP_AND_REMOVE = "cp -p \"\$1\" \"\$2\" && rm -f \"\$1\""

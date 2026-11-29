@@ -1,7 +1,8 @@
 // NEW: signin-e2e (signin-claude-cli) — `splice login <client-head>` runs the same Claude Code sign-in
 // the console's Sign in runs: when the daemon is answering, it starts POST /api/auth/{head}/login,
 // prints and opens the sign-in page Claude Code names, reads a pasted code from stdin when needed
-// and submits it to /code; otherwise it runs NativeClaudeAuth directly in-process.
+// and submits it to /code; otherwise it runs NativeClaudeAuth directly in-process and persists into
+// the real Claude account store.
 package splice.app.cli.auth
 
 import kotlinx.serialization.json.JsonObject
@@ -10,12 +11,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.auth.claude.NativeAuthLink
-import splice.app.auth.claude.NativeClaudeAuth
 import splice.app.auth.claude.NativeClaudeAuthRun
-import splice.app.auth.claude.NativeSignIn
 import splice.app.cli.AdminSupport
-import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -23,11 +20,9 @@ import splice.core.util.JsonScalars
 import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
 import splice.upstream.Ticker
-import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 
 // why: polls the daemon's sign-in status four times a second so the browser URL and completion land promptly.
@@ -36,14 +31,16 @@ private const val SIGNIN_POLL_INTERVAL_MS = 250L
 // why: caps how long `splice login <claude-head>` waits for a sign-in before giving up cleanly.
 private const val MAX_SIGNIN_MS = 10L * 60L * 1000L
 
+private enum class PasteOutcome { SENT, REJECTED, EOF }
+
 internal class ClaudeCliSignIn(
     private val output: TerminalOutput,
     private val browser: BrowserOpener = SystemBrowserOpener(output),
     private val stdin: BufferedReader = BufferedReader(InputStreamReader(System.`in`)),
     private val ticker: Ticker = ProcessTicker(),
+    private val client: ClaudeCliSignInClient = ClaudeCliSignInHttp(),
+    private val localSignIn: LocalClaudeSignIn = DefaultLocalClaudeSignIn(),
 ) {
-    private val client = ClaudeCliSignInHttp()
-
     internal suspend fun login(headKey: String, topology: Topology): Boolean {
         val port = AdminSupport.controlPort(topology)
         val key = client.mgmtKey()
@@ -51,7 +48,7 @@ internal class ClaudeCliSignIn(
             val started = client.postJson("http://127.0.0.1:$port/api/auth/$headKey/login", key, "{}")
             if (started != null) return followDaemon(port, key, headKey, started)
         }
-        return runLocally()
+        return runLocally(headKey, topology)
     }
 
     private suspend fun followDaemon(port: Int, key: String, headKey: String, initial: JsonObject): Boolean {
@@ -86,46 +83,63 @@ internal class ClaudeCliSignIn(
     private inner class PollTracker {
         private var announcedUrl: String? = null
         private var codeSent = false
+        private var pasteEnded = false
 
         fun advance(status: JsonObject, port: Int, key: String, headKey: String, id: String) {
+            announceIfNew(status)
+            val needsPaste = (status["paste_code"] as? JsonPrimitive)?.booleanOrNull == true
+            val canPaste = needsPaste && !codeSent && !pasteEnded
+            if (canPaste && announcedUrl != null) {
+                recordPaste(submitPastedCode(port, key, headKey, id))
+            }
+        }
+
+        private fun announceIfNew(status: JsonObject) {
             val url = JsonScalars.str(status, "browser_url") ?: JsonScalars.str(status, "verification_uri")
             if (url != null && url != announcedUrl) {
                 announcedUrl = url
                 announceLink(url)
             }
-            val needsPaste = (status["paste_code"] as? JsonPrimitive)?.booleanOrNull == true
-            val canPaste = needsPaste && !codeSent
-            if (canPaste && announcedUrl != null) {
-                codeSent = true
-                submitPastedCode(port, key, headKey, id)
+        }
+
+        private fun recordPaste(outcome: PasteOutcome) {
+            when (outcome) {
+                PasteOutcome.SENT -> codeSent = true
+                PasteOutcome.REJECTED -> Unit
+                PasteOutcome.EOF -> pasteEnded = true
             }
         }
     }
 
-    private fun submitPastedCode(port: Int, key: String, headKey: String, id: String) {
+    private fun submitPastedCode(port: Int, key: String, headKey: String, id: String): PasteOutcome {
         output.line("Paste the code from the sign-in page:")
-        val line = Cancellables.runCatchingBestEffort { stdin.readLine() }.getOrNull()?.trim().orEmpty()
-        if (line.isEmpty()) return
+        val raw = Cancellables.runCatchingBestEffort { stdin.readLine() }.getOrNull() ?: return PasteOutcome.EOF
+        val line = raw.trim()
+        if (line.isEmpty()) return PasteOutcome.REJECTED
         val body = buildJsonObject { put("code", line) }.toString()
-        client.postJson("http://127.0.0.1:$port/api/auth/$headKey/login/$id/code", key, body)
-    }
-
-    private suspend fun runLocally(): Boolean {
-        val home = UserHome.dir()
-        val auth = NativeClaudeAuth(WrappedHead(home), mapOf("HOME" to home.toString()), ProcessDispatchers().io())
-        val configDir = Files.createTempDirectory("splice-cli-claude-")
-        return try {
-            when (val started = auth.begin(configDir)) {
-                is NativeSignIn.Refused -> {
-                    output.line("splice: ${started.reason}")
-                    false
-                }
-                is NativeSignIn.Running -> driveLocal(started.run)
-            }
-        } finally {
-            configDir.toFile().deleteRecursively()
+        val response = client.post("http://127.0.0.1:$port/api/auth/$headKey/login/$id/code", key, body)
+        return if (response.ok) {
+            PasteOutcome.SENT
+        } else {
+            val detail = response.body?.let {
+                JsonScalars.str(it, "error") ?: JsonScalars.str(it, "failure_reason") ?: JsonScalars.str(it, "reason")
+            } ?: response.failure ?: "HTTP ${response.status}"
+            output.line("splice: sign-in code rejected ($detail)")
+            PasteOutcome.REJECTED
         }
     }
+
+    private suspend fun runLocally(headKey: String, topology: Topology): Boolean =
+        when (val result = localSignIn.run(headKey, topology, LocalSignInDriver(::driveLocal))) {
+            is LocalSignInResult.SignedIn -> {
+                output.line("splice: signed in as ${result.label}")
+                true
+            }
+            is LocalSignInResult.Failed -> {
+                output.line("splice: ${result.reason}")
+                false
+            }
+        }
 
     private suspend fun driveLocal(run: NativeClaudeAuthRun): Boolean = run.use { child ->
         val prompted = AtomicBoolean(false)
@@ -134,7 +148,9 @@ internal class ClaudeCliSignIn(
             if (link.pasteBack && prompted.compareAndSet(false, true)) {
                 output.line("Paste the code from the sign-in page:")
                 val line = Cancellables.runCatchingBestEffort { stdin.readLine() }.getOrNull()?.trim().orEmpty()
-                if (line.isNotEmpty()) child.submit(line)
+                if (line.isNotEmpty() && !child.submit(line)) {
+                    output.line("splice: Claude Code did not accept the pasted code")
+                }
             }
         }
     }

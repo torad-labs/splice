@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.mcp.TEMPLE_MCP_NAME
 import splice.core.config.StatePaths
+import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Path
 
@@ -19,24 +20,27 @@ private const val CODEX_CONFIG_WRITE_REASON = "The Codex config API could not up
 private const val CODEX_CONFIG_RELOAD_REASON = "The Codex MCP server config could not be reloaded."
 private const val CODEX_CONFIG_ENTRY_REASON = "An existing Codex mcp_servers entry is not an object."
 private const val CODEX_FIELD_COMMAND = "command"
+private const val CODEX_FIELD_URL = "url"
 private const val CODEX_FIELD_ENV_VARS = "env_vars"
 private const val CODEX_FIELD_HEADERS = "headers"
 private const val CODEX_FIELD_HTTP_HEADERS = "http_headers"
 private const val CODEX_FIELD_AUTHORIZATION = "authorization"
 private const val CODEX_FIELD_BEARER_ENV = "bearer_token_env_var"
+private const val CODEX_FIELD_ENV_HTTP_HEADERS = "env_http_headers"
 
 internal class NativeCodexMcpConfig(paths: StatePaths) {
     private val files = NativeCodexMcpFiles(paths)
+    private val authPolicy = CodexMcpAuthPolicy()
     private val coreTransportFields = setOf(
         CODEX_FIELD_COMMAND,
         "args",
         "env",
         "cwd",
-        "url",
+        CODEX_FIELD_URL,
         CODEX_FIELD_HEADERS,
         CODEX_FIELD_HTTP_HEADERS,
     )
-    private val authEnvFields = setOf(CODEX_FIELD_BEARER_ENV, "env_http_headers")
+    private val authEnvFields = setOf(CODEX_FIELD_BEARER_ENV, CODEX_FIELD_ENV_HTTP_HEADERS)
 
     suspend fun install(
         session: NativeCodexMcpRpcSession,
@@ -72,10 +76,11 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
         val out = LinkedHashMap<String, JsonObject>()
         entries.forEach { (name, entry) ->
             val currentEntry = serverEntry(config, name)
-            val replacesAuth = hasExplicitAuthHeader(entry) || entry.containsKey(CODEX_FIELD_COMMAND)
-            val replacesEnvVars = entry.containsKey("url") || entry.containsKey(CODEX_FIELD_ENV_VARS)
+            val existingUrl = currentEntry?.let { JsonScalars.str(it, CODEX_FIELD_URL) }
+            val replacesAuth = authPolicy.replacesAuth(existingUrl, entry)
+            val replacesEnvVars = entry.containsKey(CODEX_FIELD_URL) || entry.containsKey(CODEX_FIELD_ENV_VARS)
             val preserved = currentEntry?.filterKeys { key ->
-                keepExistingField(key, replacesAuth, replacesEnvVars)
+                key !in entry && keepExistingField(key, replacesAuth, replacesEnvVars)
             }.orEmpty()
             val desiredEntry = JsonObject(entry + preserved)
             if (desiredEntry != currentEntry) out[name] = desiredEntry
@@ -88,14 +93,6 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
         key in authEnvFields -> !replacesAuth
         key == CODEX_FIELD_ENV_VARS -> !replacesEnvVars
         else -> true
-    }
-
-    private fun hasExplicitAuthHeader(entry: JsonObject): Boolean {
-        val httpHeaders = entry[CODEX_FIELD_HTTP_HEADERS] as? JsonObject
-        val plainHeaders = entry[CODEX_FIELD_HEADERS] as? JsonObject
-        val inHttp = httpHeaders?.keys?.any { it.equals(CODEX_FIELD_AUTHORIZATION, ignoreCase = true) } == true
-        val inPlain = plainHeaders?.keys?.any { it.equals(CODEX_FIELD_AUTHORIZATION, ignoreCase = true) } == true
-        return inHttp || inPlain
     }
 
     private fun serverEntry(config: JsonObject, name: String): JsonObject? =
@@ -170,3 +167,30 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
 }
 
 internal class NativeCodexMcpConfigFailure(val reason: String) : Exception(reason)
+
+/** Decides whether an incoming Codex MCP server entry may keep inherited env-based auth from an existing entry. */
+internal class CodexMcpAuthPolicy {
+    fun hasExplicitAuthHeader(entry: JsonObject): Boolean {
+        val httpHeaders = entry[CODEX_FIELD_HTTP_HEADERS] as? JsonObject
+        val plainHeaders = entry[CODEX_FIELD_HEADERS] as? JsonObject
+        val inHttp = httpHeaders?.keys?.any { it.equals(CODEX_FIELD_AUTHORIZATION, ignoreCase = true) } == true
+        val inPlain = plainHeaders?.keys?.any { it.equals(CODEX_FIELD_AUTHORIZATION, ignoreCase = true) } == true
+        return inHttp || inPlain
+    }
+
+    /** Returns true when inherited `bearer_token_env_var` and `env_http_headers` must be dropped. */
+    fun replacesAuth(existingUrl: String?, replacement: JsonObject?): Boolean {
+        if (replacement == null) return false
+        if (hasExplicitAuthHeader(replacement) || replacement[CODEX_FIELD_COMMAND] != null) return true
+        val currentUrl = existingUrl?.takeIf(String::isNotBlank)
+        val nextUrl = JsonScalars.str(replacement, CODEX_FIELD_URL)?.takeIf(String::isNotBlank)
+        return currentUrl == null || currentUrl != nextUrl
+    }
+
+    /** Extracts a non-blank `url = "..."` value from a single TOML line, or null when the line is another key. */
+    fun tomlUrl(scan: CodexMcpTomlScan, line: String): String? {
+        val eq = scan.indexOfTopLevel(line, '=')
+        if (eq <= 0 || scan.unquoteKey(line.substring(0, eq).trim()) != CODEX_FIELD_URL) return null
+        return scan.parseScalarString(line.substring(eq + 1).trim())?.takeIf(String::isNotBlank)
+    }
+}

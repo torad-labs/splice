@@ -15,6 +15,7 @@ import splice.core.util.JsonScalars
 // why: a Codex MCP subtable header has three dotted segments: mcp_servers.<name>.<subtable>.
 private const val SUBTABLE_SEGMENT_COUNT = 3
 private const val CODEX_TOML_COMMAND = "command"
+private const val CODEX_TOML_URL = "url"
 private const val CODEX_TOML_HEADERS = "headers"
 private const val CODEX_TOML_HTTP_HEADERS = "http_headers"
 private const val CODEX_TOML_ENV = "env"
@@ -37,6 +38,7 @@ private val CODEX_TRANSPORT_SUBTABLES = setOf(CODEX_TOML_HTTP_HEADERS, CODEX_TOM
 /** Parses and updates `[mcp_servers.<name>]` tables in Codex `config.toml` text. */
 internal class CodexMcpTomlCodec {
     private val scan = CodexMcpTomlScan()
+    private val authPolicy = CodexMcpAuthPolicy()
 
     /** Reads enabled `[mcp_servers.<name>]` entries into canonical Claude-style MCP JSON objects. */
     fun parse(tomlText: String): Map<String, JsonObject> {
@@ -62,8 +64,9 @@ internal class CodexMcpTomlCodec {
     /** Replaces or appends `[mcp_servers.<name>]` blocks for [entries], preserving unrelated TOML verbatim. */
     fun upsert(existing: String, entries: Map<String, JsonObject>): String {
         if (entries.isEmpty()) return existing
-        val preserved = extractNonTransportLines(existing, entries)
-        val filtered = stripTargetSections(existing, entries).trimEnd()
+        val existingUrls = existingUrls(existing)
+        val preserved = extractNonTransportLines(existing, entries, existingUrls)
+        val filtered = stripTargetSections(existing, entries, existingUrls).trimEnd()
         val blocks = entries.entries.sortedBy { it.key }.map { (name, entry) ->
             renderServerBlock(name, entry, preserved[name].orEmpty())
         }
@@ -77,7 +80,26 @@ internal class CodexMcpTomlCodec {
         }
     }
 
-    private fun extractNonTransportLines(text: String, entries: Map<String, JsonObject>): Map<String, List<String>> {
+    private fun existingUrls(text: String): Map<String, String> {
+        val urls = LinkedHashMap<String, String>()
+        var activeName: String? = null
+        scan.joinMultilineValues(text.lines()).forEach { rawLine ->
+            val stripped = scan.stripComment(rawLine).trim()
+            val boundary = if (stripped.isEmpty()) null else matchSectionBoundary(stripped)
+            val name = activeName
+            when {
+                boundary != null -> activeName = boundary.target?.takeIf { it.subtable == null }?.name
+                name != null && stripped.isNotEmpty() -> authPolicy.tomlUrl(scan, stripped)?.let { urls[name] = it }
+            }
+        }
+        return urls
+    }
+
+    private fun extractNonTransportLines(
+        text: String,
+        entries: Map<String, JsonObject>,
+        existingUrls: Map<String, String>,
+    ): Map<String, List<String>> {
         val kept = LinkedHashMap<String, MutableList<String>>()
         var activeName: String? = null
         var inSubtable = false
@@ -90,7 +112,7 @@ internal class CodexMcpTomlCodec {
             } else {
                 val targetName = activeName
                 val inMain = targetName != null && !inSubtable
-                if (inMain && shouldPreserveLine(trimmed, entries[targetName])) {
+                if (inMain && shouldPreserveLine(trimmed, existingUrls[targetName], entries[targetName])) {
                     kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(line.trim())
                 }
             }
@@ -98,28 +120,23 @@ internal class CodexMcpTomlCodec {
         return kept
     }
 
-    private fun shouldPreserveLine(trimmed: String, replacement: JsonObject?): Boolean {
+    private fun shouldPreserveLine(trimmed: String, existingUrl: String?, replacement: JsonObject?): Boolean {
         val eq = scan.indexOfTopLevel(trimmed, '=')
         if (eq <= 0) return false
         val topKey = scan.splitDottedPath(trimmed.substring(0, eq).trim()).firstOrNull().orEmpty()
-        val replacesAuth = replacesAuth(replacement)
-        val replacesEnvVars = replacement?.get("url") != null || replacement?.get(CODEX_TOML_ENV_VARS) != null
+        val replacesAuth = authPolicy.replacesAuth(existingUrl, replacement)
+        val replacesEnvVars = replacement?.get(CODEX_TOML_URL) != null || replacement?.get(CODEX_TOML_ENV_VARS) != null
         val dropped = topKey in CODEX_CORE_TRANSPORT_KEYS ||
             (replacesAuth && topKey in CODEX_AUTH_ENV_KEYS) ||
             (replacesEnvVars && topKey == CODEX_TOML_ENV_VARS)
         return !dropped
     }
 
-    private fun replacesAuth(replacement: JsonObject?): Boolean {
-        if (replacement == null) return false
-        val httpHeaders = replacement[CODEX_TOML_HTTP_HEADERS] as? JsonObject
-        val plainHeaders = replacement[CODEX_TOML_HEADERS] as? JsonObject
-        val hasAuth = httpHeaders?.keys?.any { it.equals("authorization", ignoreCase = true) } == true ||
-            plainHeaders?.keys?.any { it.equals("authorization", ignoreCase = true) } == true
-        return hasAuth || replacement[CODEX_TOML_COMMAND] != null
-    }
-
-    private fun stripTargetSections(text: String, entries: Map<String, JsonObject>): String {
+    private fun stripTargetSections(
+        text: String,
+        entries: Map<String, JsonObject>,
+        existingUrls: Map<String, String>,
+    ): String {
         val out = mutableListOf<String>()
         val tracker = TomlMultilineTracker()
         var skipping = false
@@ -130,7 +147,7 @@ internal class CodexMcpTomlCodec {
                 val trimmed = scan.stripComment(line).trim()
                 val boundary = matchSectionBoundary(trimmed)
                 if (boundary != null) {
-                    skipping = shouldStripSection(boundary.target, entries)
+                    skipping = shouldStripSection(boundary.target, entries, existingUrls)
                 } else if ('=' in trimmed) {
                     tracker.advanceLine(line)
                 }
@@ -140,12 +157,16 @@ internal class CodexMcpTomlCodec {
         return out.joinToString("\n")
     }
 
-    private fun shouldStripSection(target: SectionTarget?, entries: Map<String, JsonObject>): Boolean {
+    private fun shouldStripSection(
+        target: SectionTarget?,
+        entries: Map<String, JsonObject>,
+        existingUrls: Map<String, String>,
+    ): Boolean {
         if (target == null || target.name !in entries) return false
         val sub = target.subtable
-        return sub == null ||
-            sub in CODEX_TRANSPORT_SUBTABLES ||
-            (sub == CODEX_TOML_ENV_HTTP_HEADERS && replacesAuth(entries[target.name]))
+        val dropEnvHeaders = sub == CODEX_TOML_ENV_HTTP_HEADERS &&
+            authPolicy.replacesAuth(existingUrls[target.name], entries[target.name])
+        return sub == null || sub in CODEX_TRANSPORT_SUBTABLES || dropEnvHeaders
     }
 
     private fun matchSectionBoundary(trimmed: String): SectionBoundary? {

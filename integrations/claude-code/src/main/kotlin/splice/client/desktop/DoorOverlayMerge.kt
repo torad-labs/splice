@@ -39,8 +39,14 @@ public class DoorOverlayMerge(
      *  cannot start. */
     public sealed class Merged {
         /** [headers]: the ANTHROPIC_CUSTOM_HEADERS the person's `--settings` named, taken out of [overlay], where it
-         *  would outrank the launch's own (its client wall), for the launch to set beside them (#791). */
-        public data class Ready(val overlay: String, val args: List<String>, val headers: String? = null) : Merged()
+         *  would outrank the launch's own (its client wall), for the launch to set beside them (#791).
+         *  [hasCallerSettings]: true when the caller supplied at least one `--settings` option before `--`. */
+        public data class Ready(
+            val overlay: String,
+            val args: List<String>,
+            val headers: String? = null,
+            val hasCallerSettings: Boolean = false,
+        ) : Merged()
 
         public data class Refused(val reason: String) : Merged()
     }
@@ -56,11 +62,17 @@ public class DoorOverlayMerge(
         val own = withHeld(Json.parseToJsonElement(overlay) as JsonObject)
         val person = theirs.fold(JsonObject(emptyMap())) { merged, next -> merged(merged, next) }
         val headers = JsonScalars.str(person[ENV_KEY] as? JsonObject, GATEWAY_HEADERS)
-        return Merged.Ready(kept(own, merged(own, person)).toString(), given.rest, headers)
+        return Merged.Ready(
+            kept(own, merged(own, person)).toString(),
+            given.rest,
+            headers,
+            hasCallerSettings = given.values.isNotEmpty(),
+        )
     }
 
-    /** The person's arguments, sorted: each `--settings X` or `--settings=X` value, in order, and every other argument,
-     *  in order. [missing]: a `--settings` ends them with no value after it. */
+    /** The person's arguments, sorted: each `--settings X` or `--settings=X` value before `--`, in order, and every
+     *  other argument (including `--` and everything after it), in order. [missing]: a `--settings` ends options with
+     *  no value after it. */
     private class SettingsArgs(args: List<String>) {
         val values = mutableListOf<String>()
         val rest = mutableListOf<String>()
@@ -72,6 +84,10 @@ public class DoorOverlayMerge(
             while (i < args.size) {
                 val arg = args[i]
                 when {
+                    arg == SETTINGS_OPTIONS_END -> {
+                        rest.addAll(args.subList(i, args.size))
+                        break
+                    }
                     arg == LaunchMarker.SETTINGS_FLAG -> args.getOrNull(++i)?.let(values::add) ?: run { missing = true }
                     arg.startsWith(SETTINGS_EQUALS) -> values += arg.removePrefix(SETTINGS_EQUALS)
                     else -> rest += arg
@@ -156,6 +172,7 @@ public class DoorOverlayMerge(
 }
 
 private const val SETTINGS_EQUALS = "${LaunchMarker.SETTINGS_FLAG}="
+private const val SETTINGS_OPTIONS_END = "--"
 private const val ENV_KEY = "env"
 
 /** What keeps a session on the door: the variables a person's settings may never move. */

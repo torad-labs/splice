@@ -24,7 +24,9 @@ import splice.client.wrap.WrappedHead
 import splice.core.util.EnvReader
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchRecipe
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 // why: a terminal key's shape, recognisable wherever it would leak
 private const val KEY = "splice-terminal-secret-key-0123456789"
@@ -66,12 +68,16 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         return (outcome as LaunchOutcome.Ready).recipe
     }
 
-    /** The one `--settings` overlay the recipe hands Claude Code. */
+    /** The one `--settings` overlay the recipe hands Claude Code, reading its 0600 file when a path is passed. */
     private fun overlayOf(recipe: LaunchRecipe): JsonObject {
-        val at = recipe.argv.indexOf("--settings")
+        val optionEnd = recipe.argv.indexOf("--").takeIf { it >= 0 } ?: recipe.argv.size
+        val options = recipe.argv.subList(0, optionEnd)
+        val at = options.indexOf("--settings")
         assertTrue(at > 0, "the launch carries a --settings overlay: ${recipe.argv}")
-        assertEquals(1, recipe.argv.count { it == "--settings" }, "one overlay")
-        return Json.parseToJsonElement(recipe.argv[at + 1]).jsonObject
+        assertEquals(1, options.count { it == "--settings" }, "one overlay")
+        val raw = options[at + 1]
+        val text = if (raw.trimStart().startsWith("{")) raw else Files.readString(Path.of(raw))
+        return Json.parseToJsonElement(text).jsonObject
     }
 
     private fun ownerHeader(recipe: LaunchRecipe): String =
@@ -301,5 +307,41 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
             assertEquals(Json.parseToJsonElement(status), overlay["statusLine"], "$args")
             assertEquals(JsonPrimitive(WALL.toString()), overlay.getValue("env").jsonObject["API_TIMEOUT_MS"], "$args")
         }
+    }
+
+    @Test
+    fun `merged --settings writes a 0600 file path and never places caller secrets inline in argv`() {
+        val secret = "wrapper-super-secret-token-987654"
+        val callerFile = tmp.resolve("caller-secrets.json")
+        Files.writeString(callerFile, """{"env":{"WRAPPER_SECRET":"$secret","OTEL_SERVICE_NAME":"acme"}}""")
+
+        val recipe = launch(listOf("--settings", callerFile.toString()))
+        val at = recipe.argv.indexOf("--settings")
+        assertTrue(at > 0, "expected --settings in argv: ${recipe.argv}")
+        val argValue = recipe.argv[at + 1]
+        assertFalse(argValue.trimStart().startsWith("{"), "merged settings must pass a file path, not inline JSON")
+        assertFalse(secret in recipe.argv.joinToString(" "), "caller secrets must never appear in argv")
+
+        val mergedPath = Path.of(argValue)
+        assertTrue(Files.isRegularFile(mergedPath), "merged settings file must exist: $mergedPath")
+        if ("posix" in mergedPath.fileSystem.supportedFileAttributeViews()) {
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(mergedPath)))
+        }
+        val overlay = Json.parseToJsonElement(Files.readString(mergedPath)).jsonObject
+        assertEquals(secret, overlay.getValue("env").jsonObject.getValue("WRAPPER_SECRET").jsonPrimitive.content)
+        assertEquals(STARTING, overlay.getValue("env").jsonObject.getValue("ANTHROPIC_MODEL").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `arguments after -- are never parsed as --settings in DoorRecipe`() {
+        val secret = "positional-secret-not-merged"
+        val callerFile = tmp.resolve("after-separator.json")
+        Files.writeString(callerFile, """{"env":{"SHOULD_NOT_MERGE":"$secret"}}""")
+        val tail = listOf("--", "--settings", callerFile.toString(), "--settings=/missing.json")
+
+        val recipe = launch(tail)
+        assertEquals(tail, recipe.argv.takeLast(tail.size))
+        assertNull(overlayEnv(recipe)["SHOULD_NOT_MERGE"])
+        assertFalse(secret in recipe.argv.joinToString(" "))
     }
 }

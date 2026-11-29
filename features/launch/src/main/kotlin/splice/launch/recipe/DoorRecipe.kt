@@ -17,9 +17,13 @@ import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
 import splice.core.client.NO_HOLD_HEADER
+import splice.core.config.StatePaths
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.SafeFailureText
 import splice.launch.LaunchOutcome
 import splice.sessions.registry.LaunchMarker
+import java.io.IOException
 import java.nio.file.Path
 
 internal class DoorRecipe(
@@ -31,9 +35,14 @@ internal class DoorRecipe(
     /** The MCP servers the daemon answers itself (the mcp modes that are on), read at each launch, so a mode switched
      *  on reaches the next one; null adds none. */
     private val notices: LaunchNoticesNow = LaunchNoticesNow { null },
+    settingsDir: Path = StatePaths(
+        envReader = envReader,
+        homeDir = wrap.ownHome().configDir.parent ?: UserHome.dir(envReader),
+    ).stateDir.resolve(DOOR_SETTINGS_DIR),
     private val ownMcp: OwnMcpNow,
 ) {
     private val ambient = LaunchAmbient(envReader)
+    private val settingsFiles = DoorSettingsFiles(settingsDir)
 
     /** The launch [door] carries, with the person's [extraArgs]. An inherited CLAUDE_CONFIG_DIR that is one of
      *  [headDirs] (a session started inside a head's) is taken out, and a root of the person's own is kept; [door]'s
@@ -51,37 +60,46 @@ internal class DoorRecipe(
         val noHold = caller.ambient.noHold == true
         val modelGiven = ClaudeArgv.options(extraArgs).namesModel
         val held = held(door, modelGiven, caller.ambient)
-        val merged = when (val m = DoorOverlayMerge(door.overlay, caller.cwd, held).merge(extraArgs)) {
-            is DoorOverlayMerge.Merged.Refused -> return LaunchOutcome.Refused(m.reason)
-            is DoorOverlayMerge.Merged.Ready -> m
+        return when (val merged = DoorOverlayMerge(door.overlay, caller.cwd, held).merge(extraArgs)) {
+            is DoorOverlayMerge.Merged.Refused -> LaunchOutcome.Refused(merged.reason)
+            is DoorOverlayMerge.Merged.Ready -> try {
+                val settingsArg = settingsArg(merged, caller.launch)
+                val argv = buildList {
+                    add((chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary)
+                    if (dangerouslySkipPermissions) add("--dangerously-skip-permissions")
+                    addAll(LaunchMarker.settingsArgs(settingsArg))
+                    // the file of the daemon's own servers goes with splice's words, in front of the person's; the door
+                    // runs no head here, so a mode's every-head value decides, and its server is asked for with none
+                    addAll(ownMcp()?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, merged.args).orEmpty())
+                    addAll(merged.args)
+                }
+                val config = wrap.ownHome().configRootUnsets(caller.inheritedConfigDir, headDirs)
+                val wallMs = door.wallMs?.let { LaunchClientTimers.wallMs(it, noHold) }
+                val ownHeaders = if (noHold) listOf("$NO_HOLD_HEADER: 1") else emptyList()
+                val headers = ambient.customHeaders(
+                    wallMs,
+                    ownHeaders,
+                    merged.headers,
+                    stripNoHold = caller.ambient.noHold != null,
+                )
+                // what the overlay says empty, the process environment takes out
+                val cleared = held.filterValues(String::isEmpty).keys
+                val env = door.env - cleared + held.filterValues(String::isNotEmpty) + headers
+                val unset = door.unset + config + cleared
+                val danger = "dangerouslySkipPermissions engaged: $DANGER".takeIf { dangerouslySkipPermissions }
+                val warning = listOfNotNull(danger, door.notice).takeIf { it.isNotEmpty() }?.joinToString("\n")
+                val launch = LaunchEnvironment(env, (unset - env.keys).distinct())
+                LaunchOutcome.Ready(launch.recipe(argv, warning, caller, notices()))
+            } catch (e: IOException) {
+                LaunchOutcome.Refused(
+                    "could not write merged ${LaunchMarker.SETTINGS_FLAG} file: ${SafeFailureText.render(e)}",
+                )
+            }
         }
-        val argv = buildList {
-            add((chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary)
-            if (dangerouslySkipPermissions) add("--dangerously-skip-permissions")
-            addAll(LaunchMarker.settingsArgs(merged.overlay))
-            // the file of the daemon's own servers goes with splice's words, in front of the person's; the door runs no
-            // head here, so a mode's every-head value decides, and its server is asked for with none
-            addAll(ownMcp()?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, merged.args).orEmpty())
-            addAll(merged.args)
-        }
-        val config = wrap.ownHome().configRootUnsets(caller.inheritedConfigDir, headDirs)
-        val wallMs = door.wallMs?.let { LaunchClientTimers.wallMs(it, noHold) }
-        val ownHeaders = if (noHold) listOf("$NO_HOLD_HEADER: 1") else emptyList()
-        val headers = ambient.customHeaders(
-            wallMs,
-            ownHeaders,
-            merged.headers,
-            stripNoHold = caller.ambient.noHold != null,
-        )
-        // what the overlay says empty, the process environment takes out
-        val cleared = held.filterValues(String::isEmpty).keys
-        val env = door.env - cleared + held.filterValues(String::isNotEmpty) + headers
-        val unset = door.unset + config + cleared
-        val danger = "dangerouslySkipPermissions engaged: $DANGER".takeIf { dangerouslySkipPermissions }
-        val warning = listOfNotNull(danger, door.notice).takeIf { it.isNotEmpty() }?.joinToString("\n")
-        val launch = LaunchEnvironment(env, (unset - env.keys).distinct())
-        return LaunchOutcome.Ready(launch.recipe(argv, warning, caller, notices()))
     }
+
+    private fun settingsArg(merged: DoorOverlayMerge.Merged.Ready, launchId: String?): String =
+        if (merged.hasCallerSettings) settingsFiles.write(launchId, merged.overlay).toString() else merged.overlay
 
     /** What [door]'s launch plants beside what it carries, each in the process environment and in the overlay's `env`:
      *  the client's timers for the longest wall of its providers and heads, the door's window as the context and
@@ -101,6 +119,7 @@ internal class DoorRecipe(
 
 /** Claude Code's variable for the model a session starts on, which its `--model` outranks. */
 private const val STARTING_MODEL = "ANTHROPIC_MODEL"
+private const val DOOR_SETTINGS_DIR = "door-settings"
 
 /** What a launch with `--dangerously-skip-permissions` is told, after where it runs. */
 internal const val DANGER = "Claude Code runs with --dangerously-skip-permissions (no permission prompts)."

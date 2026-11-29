@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -82,5 +83,25 @@ class DoorOverlayMergeTest(@param:TempDir private val tmp: Path) {
         assertFalse("ANTHROPIC_CUSTOM_HEADERS" in env)
         assertEquals("bar", env["FOO"])
         assertEquals("x-splice-wrapper: acme-ai/1.4.0", result.headers)
+        assertTrue(result.hasCallerSettings)
+    }
+
+    @Test
+    fun `arguments after -- are never parsed as --settings and stay intact`() {
+        val after = listOf("--model", "opus", "--", "--settings", "/nonexistent.json", "--settings=/also-nope")
+        val result = merged(after) as DoorOverlayMerge.Merged.Ready
+        assertFalse(result.hasCallerSettings)
+        assertEquals(after, result.args)
+
+        val trailingFlag = merged(listOf("--", "--settings")) as DoorOverlayMerge.Merged.Ready
+        assertFalse(trailingFlag.hasCallerSettings)
+        assertEquals(listOf("--", "--settings"), trailingFlag.args)
+
+        val beforeAndAfter = merged(
+            listOf("--settings", """{"env":{"FOO":"bar"}}""", "--", "--settings", "/ignored.json"),
+        ) as DoorOverlayMerge.Merged.Ready
+        assertTrue(beforeAndAfter.hasCallerSettings)
+        assertEquals("bar", envOf(overlayOf(beforeAndAfter))["FOO"])
+        assertEquals(listOf("--", "--settings", "/ignored.json"), beforeAndAfter.args)
     }
 }

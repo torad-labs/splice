@@ -524,6 +524,27 @@ printf %s "$THE_KEY" | sha256sum | cut -d' ' -f1
 
 Without a mapping, `person` is the owner the key authenticates and is metered as. To map an external owner to an existing record instead, send `"person": "build-runner", "map_to_person": "docs-bot"` with the same required prefix and hash. Create the target first with `splice server person set docs-bot --team docs`. Omit `team` from a mapped import: the key uses the target's existing settings and cannot map to an admin. Only an admin can set this field on the HTTP import endpoint. There is no CLI verb or flag for the mapping, and the key holder cannot claim it on a request.
 
+### Let a service act for specific owners
+
+Issue a separate service key with JSON at `POST /api/server/keys` on the local control plane (management key), or `POST /server/api/keys` on the team listener (ordinary admin key, subject to `admin_cidrs`):
+
+```json
+{"person":"docs-bot","kind":"service","allowed_targets":["alice"],"expires":"30d"}
+```
+
+Supply 1–32 distinct canonical owner IDs. The grant is stored with the issued key; it is not inferred from the owner's name or supplied through TOML, a CLI flag, import, or sign-in. Keep the returned key in a secrets store, never in `splice.toml`.
+
+Send the service key as a bearer token or `x-api-key` and exactly one `X-Splice-On-Behalf-Of: alice` header on a supported POST Messages or Chat Completions route. The target must still have at least one live ordinary inference key. Their command grants, caps, budget, team and usage apply. The server audit identifies the acting service with `actor_kind: service`; the actor key and delegation header are not forwarded to the provider. Service keys cannot make ordinary requests, administer the server or open a dashboard, even if their owner is an admin. See the [delegation contract](../specs/delegated-turns.md#listener-behavior) for refusals and audit details.
+
+### Check key status and watch revocations
+
+Use a live **ordinary admin key** in `Authorization: Bearer` or `x-api-key`, subject to the same client CIDR checks as other listener admin APIs. Both reads are non-consuming and return `Cache-Control: no-store`; they do not update last use or rotate a sign-in key. Never put a key in a URL.
+
+- `GET /server/people/{person}/status` returns `live` (any live ordinary inference key), `active_generation` (its newest live key's generation, or `null`), and `revoked_at` (latest ordinary-key revocation in epoch milliseconds, or `null`). Browser sessions and service keys do not count. Expiry can make `live` false without a revocation.
+- `GET /server/keys/events` opens a live SSE feed. The initial `resync` event means to read status for the owners you track. Subsequent `revoke` events carry `person` and `revoked_at`; use them to refresh that owner's status, not as proof they have no other live key. There is no historical replay. Re-read status after every reconnect; an expiry alone emits no revocation.
+
+While a draining listener can still authorize read-only checks, status stays available; the feed refuses new subscriptions and closes existing ones on shutdown. This is separate from the [dashboard forward-auth setting](#forward-auth-for-your-dashboards).
+
 ### Keys never leave the server
 
 A key is the server's secret on the way out too:

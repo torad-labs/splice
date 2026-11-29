@@ -464,14 +464,7 @@ A client that cannot change its base path, such as an OpenAI tool fixed on `/v1`
 "/v1" = "claude-team"   # /v1/chat/completions, /v1/models, /v1/messages and /v1/messages/count_tokens are claude-team's
 ```
 
-The path is read as the one it stands for before anything judges it, so the key, the caps, the allowlist and the minimum client hold at `/v1/...` exactly as at `/claude-team/v1/...`. An alias is one path segment after a `/` and cannot be `/server`, `/health`, `/door` or a served head's own key or command. It targets a served head by key or command, or `door`. A provider key served without a head has no per-command routes and is not a valid target. For a provider-only deployment, use:
-
-```toml
-[server.aliases]
-"/v1" = "door"
-```
-
-The door serves Messages, token counts and model discovery, not OpenAI `/v1/chat/completions`.
+An alias uses the target route's key checks, command grants, caps and client minimum. Its name is one path segment after `/` and cannot take `/server`, `/health`, `/door` or a served command's name. Target a served head by key or command, a served `openai-chat` provider by key for [native OpenAI routes](#openai-compatible-clients), or `"door"` for the team's Anthropic Messages, token counts and model discovery. The door does not serve OpenAI Chat Completions.
 
 ### Owners without an email
 
@@ -487,7 +480,7 @@ splice server budget set --person docs-bot --daily-usd 5
 # splice server key revoke-person docs-bot
 ```
 
-Set a plain owner's team explicitly; `[server.teams] by_domain` only applies to email owners without an explicit team. `person set <owner-id> --upstream ""` clears their preferred upstream. A plain ID does not replace an email for OpenID Connect sign-in or the dashboard email/domain allowlist. A plain owner still qualifies as a dashboard admin if explicitly configured as one and allowed from that address. The auth response's `email_header` carries the admitted owner ID, so dashboard code that needs a real email should not assume the header contains one.
+Set a plain owner's team explicitly; `[server.teams] by_domain` only applies to email owners without an explicit team. `person set <owner-id> --upstream ""` clears their preferred upstream. OpenID Connect sign-in and dashboard forward-auth require an email owner, even for a dashboard admin. A plain owner listed in `[server] admins` can still use the team listener's admin APIs from an allowed address.
 
 ```toml
 [server.teams]
@@ -820,6 +813,8 @@ Each read is bounded: a file, URL answer or command output over 16 KiB, or a rea
   "last_error": null, "last_checked": "2026-11-29T10:15:00Z"}}
 ```
 
+The daemon asks each member for its ordered OpenAI model rows as soon as it passes a check, then refreshes the roster every 60 seconds after a sample (with a 5-second request deadline). This is a background check; model and readiness requests do not poll the upstream. Replacing a member's address discards that generation's roster. Losing health also clears model evidence, and recovery needs a fresh roster. A failed model poll is unknown, not an empty list or a retained last-good list; that is separate from retaining the last good directory of member addresses.
+
 Use `[server.probe]` to check whether members of an `openai-chat` pool, or a provider on a single `base_url`, can
 actually complete a request rather than just answer `/health`.
 
@@ -860,6 +855,18 @@ See the [configuration reference](configuration-reference.md#server-mode) for de
 [server mode spec](../specs/server-mode.md#external-upstream-state-serverstate) for signal formats, failure
 handling and exact retry rules.
 
+### Readiness for schedulers
+
+Use `GET /server/readiness` on the team listener with a live admin key in `Authorization: Bearer` or `x-api-key`. Normal `admin_cidrs` and trusted-proxy rules apply. An invalid key gets 401; a live non-admin key or denied admin address gets 403. The response has `Cache-Control: no-store`. This check does not probe upstreams, admit turns, record key use or trigger first-use rotation.
+
+For an authorized caller, the JSON gives `ready`, `draining` and `pools`. **200** means the listener is not draining and every registered pool has at least one checked healthy member. An empty pool is not ready. With no registered pools, 200 only means the listener is not draining. **503** returns the same JSON shape with `ready: false`, including during drain while the listener can still reply. This aggregate does not check capacity, external admission state or whether a particular model is available.
+
+- A pool includes its `provider`, its own `ready` flag and `members`, in current pool order.
+- A member includes its `name`, process-local `generation`, `readiness`, `healthy` and `models`. Generation stays the same through reordering and checks, and changes if the member is replaced or removed and re-added.
+- `readiness` is `not_checked`, `down`, or `ready` (checked healthy). Optimistic startup can show `healthy: true` before a check has passed. `models: null` means no reportable roster; `models: []` is a known empty answer. Nonempty lists show safe, distinct model IDs in upstream order, not raw model fields, URLs or credentials.
+
+A health check alone does not prove a generation can run a model. Before scheduling work on a newly provisioned member, check that the expected member has the intended generation, is `ready`, and lists the expected model IDs. Recheck after replacement or loss of health. Use a completion probe if you also need evidence that the member can complete a request for the configured probe model. The unauthenticated `GET /health` remains a liveness check. See the [readiness response example](../specs/server-readiness.md).
+
 ### Pool limits, draining and stalled streams
 
 A small fixed pool of model servers takes only so many turns at once, whoever sends them. `[server.limits] inflight_total` caps the whole server's turns in flight, and `inflight_per_upstream` caps each server of a provider that lists `[[providers.<p>.upstreams]]` or that `[server.probe] single_url` names: a turn on such a provider is refused while every healthy server holds that many. A turn past either is refused at once, never queued, with `busy_status` (429, the default, which Claude Code and the OpenAI SDKs back off and retry on, or 503), `Retry-After: busy_retry_after` (5 seconds when left out) and `busy_message` or splice's own sentence naming the cap; it holds no slot of its person's and spends none of their turns a minute. With `inflight_per_upstream` a session's own server, or a person's preferred one, that is full hands the turn to a healthy server with room. A client that hangs up gives its place back at once, as it does its person's.
@@ -890,25 +897,52 @@ Tokens are relayed as the model server sends them. Such a turn has answered 200 
 
 ## OpenAI-compatible clients
 
-A script or another tool that speaks OpenAI's API uses the same server and keys. A command whose provider speaks `openai-chat` also answers `POST /<command>/v1/chat/completions`, `GET /<command>/v1/models` and `GET /<command>/v1/models/<id>`:
+OpenAI clients use a team server key on `POST /<command>/v1/chat/completions`, `GET /<command>/v1/models` and `GET /<command>/v1/models/<id>`. The served command can be a legacy head on an `openai-chat` provider or the provider itself. A completion with `stream: false` returns native OpenAI JSON; with `stream: true` it returns native OpenAI SSE. These routes don't translate the request to Anthropic Messages.
 
-```bash
-OPENAI_BASE_URL=https://gateway.team.example:3443/claude-team/v1 OPENAI_API_KEY=spk_… python script.py
+### Use a provider without a head
+
+This loopback example has no `[heads]` table. `BOX_API_KEY` is the name of the upstream credential variable, not the team server key.
+
+```toml
+[providers.box]
+dialect = "openai-chat"
+base_url = "http://127.0.0.1:8080/v1"
+local = false
+auth = { kind = "api-key", env = "BOX_API_KEY" }
+
+[[providers.box.models]]
+id = "team-model"
+context_window = 32768
+
+[server]
+listen = "127.0.0.1:3443"
+commands = ["box"]
+
+[server.aliases]
+"/v1" = "box"
 ```
+
+Set the OpenAI client's base URL to `http://127.0.0.1:3443/v1` and supply its team server key as a bearer token or `x-api-key`. Without the alias, use `http://127.0.0.1:3443/box/v1`. The same command grant covers completions and both model routes. This native provider command does not add `/v1/messages`; use the team door or a served head for Anthropic clients.
 
 | What | Behavior |
 | --- | --- |
-| Request body | Goes to the provider's own server as the client sent it, under the provider's key and its `extra_headers` |
+| Request body | Speaks native OpenAI Chat to the provider, using its credentials and `extra_headers`. Non-streaming requests retain their body; streaming adds the usage request described below |
 | Client headers | Only the ones the provider's `forward_headers` names ride on. The person's key stays on the server in whatever header it came (some tools send it as `api-key` beside `Authorization`), and so do cookies, the client's address and its `User-Agent`. A named header or query parameter holding one of the server's keys is not sent, and the log says so |
 | Answer | Status, body, content type and, on a refusal, `Retry-After`, as the server gave them; a stream event by event. The server's other response headers (cookies, request ids, rate-limit counts) stay on the server |
 | Usage | A streamed request always asks for usage (`stream_options.include_usage`); it reaches a client only when it asked, whether sent as its own chunk or on the finishing chunk. A stream the server ended whole ends with `data: [DONE]` |
 | Broken-off answer | A stream ends, after the chunks already relayed, with one `data: {"error": {…}}` event and no `[DONE]` (the OpenAI SDKs raise it); a non-streamed answer is a 502 with an error body. The log names the server that broke off |
 | Refusals | OpenAI's error shape: 401 without a live key, 429 with `Retry-After` at a cap, 503 naming the upstreams when none is up |
 | Keepalive | With `keepalive_seconds`, as a streamed turn: when the answer hasn't started within a second the stream opens and gets SSE comments, which the OpenAI SDKs skip; it ends with `data: [DONE]`. A refusal or failure after that arrives as one error event, the model server's own where it gave one. A non-streamed completion gets one JSON body and no keepalive |
-| Models | The provider server's own list; a lookup is answered from it, or a 404 in OpenAI's error shape for any other id. Claude Code's models request (which carries `anthropic-version`) is answered by the command as before |
-| Caps | A chat completion counts against its person's caps like any turn, and a multi-server provider places it like one |
+| Models | A non-pooled provider relays its own list and lookup. A pooled provider answers from its current checked-healthy members, as below. Requests carrying `anthropic-version` do not use these native model routes |
+| Caps | A chat completion counts against its owner's caps like any turn. A pool applies capacity limits to the members eligible for that model |
 
-A command whose provider speaks another dialect answers no chat completions.
+### Native OpenAI models in a pool
+
+The list preserves the pool's member order and each member's published row order. The first row for each ID supplies the upstream's public model fields, not a synthesized picker row. If at least one ready member has a known roster but the union has no rows, the endpoint returns an empty list. If no ready member has a known roster, it returns 503. An ID lookup returns 404 when the ID is absent from all ready members and their rosters are all known, or 503 if there is no known roster or some ready member's roster is unknown.
+
+Pooled Chat Completions require a model ID. Admission and retries can only choose checked-healthy members that currently list that ID. An unknown roster is not evidence that a member serves a model. If all members that serve the model are full, the request is busy even when members for a different model have room. See [native OpenAI routes on a pool](../specs/server-readiness.md#native-openai-routes-on-a-pool) for details.
+
+A command whose provider speaks another dialect answers no native Chat Completions.
 
 ## The splice server commands
 

@@ -4,7 +4,7 @@
 upstream, admits a turn, records key use, or triggers key rotation. Use an existing live admin key as
 `Authorization: Bearer …` or `x-api-key`. The listener applies the usual admin CIDR and trusted-proxy rules.
 Missing, unknown, revoked, and expired keys receive 401; a live non-admin key or a denied address receives 403.
-The response is not cacheable.
+The response carries `Cache-Control: no-store`.
 
 An authorized response is a JSON document:
 
@@ -30,8 +30,10 @@ An authorized response is a JSON document:
   member. Pools with no members or no checked healthy members are not ready. With no pools, only listener drain
   affects readiness; this endpoint does not assert health for providers that are not pooled.
 - HTTP **503** for an authorized caller returns the **same document** with `ready: false`, including during drain
-  while the listener can still respond. Capacity and model availability are separate from the health predicate.
-- Pools and members are in their current daemon order. `generation` identifies a member in this daemon process:
+  while the listener can still respond. Capacity, external admission state and model availability are separate from
+  the health predicate. Each pool's `ready` is its own checked-health predicate, independent of listener drain.
+- Pools and members are in their current daemon order. The `provider` and `name` labels can be null if unsafe to
+  publish. `generation` identifies a member in this daemon process:
   it survives reordering and health checks, but changes if the member is replaced or removed and re-added.
 - `readiness` is `not_checked`, `down`, or `ready`. `healthy` can be true before the first probe under
   optimistic startup; that does not count as readiness.
@@ -39,15 +41,20 @@ An authorized response is a JSON document:
   Only safe model IDs are shown, in upstream order without duplicates. URLs, raw model fields, probe errors and
   credentials are not shown.
 
+For scheduler handoff, check that the member's generation is the one you meant to provision, its
+`readiness` is `ready`, and its list includes the expected model IDs. A passing health check by itself
+does not prove that a new generation can serve a particular model. A completion probe tests only its
+configured model. Do not compare generation numbers across daemon restarts.
+
 `/health` retains its existing unauthenticated liveness response. The loopback upstream list is unchanged.
 
 ## Native OpenAI routes on a pool
 
 For a provider with a live pool, native `/v1/models` and model lookup read these same observations, in pool then
-upstream row order. The first row for each ID supplies its public fields. No known current roster returns 503;
-a valid empty roster returns a list with no rows. Lookup of an absent ID returns 404 when every ready member
-has published a roster, or 503 when an unchecked roster could still contain the ID. Providers without a pool
-keep their existing native metadata relay.
+upstream row order, considering checked-healthy members only. The first original upstream row for each ID supplies its
+public fields. No known current roster returns 503; a known union with no rows returns an empty list. Lookup of an
+absent ID returns 404 when all ready member rosters are known, or 503 if none are known or any ready member's roster is
+unknown. Providers without a pool keep their existing native metadata relay.
 
 After the normal command grant, a Chat completion's parsed model narrows admission and retries to checked,
 healthy members that list that model. The server takes a place on an eligible member before charging the

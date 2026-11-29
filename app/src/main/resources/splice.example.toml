@@ -155,7 +155,9 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # outdated_message = "Run team-update: {version} is older than {minimum}."
 # checkin = true                        # POST /server/client/checkin {"version": "0.10.2"}, kept per person in memory
 # [server.aliases]
-# "/v1" = "claude-team"                 # /v1/chat/completions, /v1/models, /v1/messages are claude-team's; or = "door"
+# "/v1" = "claude-team"                 # or "door" for the team door's Messages API
+# # For native Chat and /v1/models without a head, list an openai-chat provider such as "box" in
+# # [server] commands and target it here: "/v1" = "box". This alias does not add /v1/messages.
 
 # ── compaction instructions: your text after Claude Code's own summarizer prompt ──
 # Most specific scope wins and REPLACES the others (project+model > project > model > global);

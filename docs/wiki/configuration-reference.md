@@ -560,7 +560,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | Key | TOML type | Default | Meaning |
 |---|---|---|---|
 | `listen` | string | `""` | `host:port` to listen on: a name, an IPv4 address, or `[IPv6]`. Port 1 to 65535. |
-| `commands` | string array | empty | Commands served to key holders, by a head's command or key, or by a provider key (served at the team's door). At least one; none may be `server`, and none may sign in with a personal plan login. |
+| `commands` | string array | empty | Commands served to key holders, by a head's command or key, or by a provider key. A head-free `openai-chat` provider can serve native OpenAI routes. At least one; none may be `server`, and none may sign in with a personal plan login. |
 | `tls_cert`, `tls_key` | string | unset | PEM certificate chain and unencrypted PKCS#8 private key, both or neither; relative to the config directory. |
 | `trusted_proxies` | string array | empty | Addresses or CIDR prefixes whose `X-Forwarded-For` names the client. |
 | `admins` | string array | empty | Admin owner IDs (emails or explicitly named plain IDs). |
@@ -569,7 +569,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `stream_idle_seconds` | integer | 0 | End a streamed answer that falls silent this long after its last word, with an error event; 0 never does. |
 | `drain_seconds` | integer | 0 | At stop, refuse keyed requests with 503 and `Retry-After`, answer `/health` `draining`, and give answers in flight up to this many seconds. 0 to `drain_max_seconds`. |
 | `drain_max_seconds` | integer | 900 | Upper bound for `drain_seconds`, 1 to 3600. |
-| `aliases` | map of string | empty | `[server.aliases]`: a quoted one-segment path such as `"/v1"` to a served head (key or command) or `"door"`. A provider served without a head is reached as `"door"`. An alias may not be `/server`, `/health`, a dot segment, a served name, or written twice. |
+| `aliases` | map of string | empty | `[server.aliases]`: a quoted one-segment path such as `"/v1"` to a served head (key or command), a native head-free provider, or `"door"`. An alias may not be `/server`, `/health`, a dot segment, a served name, or written twice. |
 | `key_prefix` | string | `spk_` | Prefix of newly minted keys: a letter first, `_` last, at most 24 ASCII letters, digits, `-` and `_`. Stored keys keep working when it changes. |
 | `metrics_prefix` | string | `splice_server_` | Literal prefix of every server Prometheus series: letters, digits, `_` or `:`, not starting with `__`. |
 | `limits`, `reference`, `teams`, `export`, `budgets`, `client`, `signin`, `telemetry`, `forward_auth`, `backup` | table | as below | Server controls. |

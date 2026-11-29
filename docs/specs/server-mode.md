@@ -201,7 +201,7 @@ commands = ["box"]
 
 With the `[providers.box]` pool above, no `base_url` or `[heads.box]` is needed. An OpenAI client sends its
 server key to `/v1/models` or `/v1/chat/completions`; the server uses the provider's own credentials and live pool.
-The command grant applies to model queries as well as turns. The model list is the upstream's own list.
+The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows.
 `/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
 
 What F4's reviewers found outside its items' words was built next as the feature `server-hardening`

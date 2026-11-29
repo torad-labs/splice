@@ -47,8 +47,11 @@ public class PersonApi(
             (grant as? GrantReading.Granted)?.grant,
         )
         val why = (grant as? GrantReading.Refused)?.why ?: whyNot(body, change)
-        why?.let { return refused(it) }
-        val now = people.set(who, change)
+        if (why != null) return refused(why)
+        return people.set(who, change)?.let { confirmed(who, it, actor) } ?: ServerStateWrite.retired
+    }
+
+    private suspend fun confirmed(who: String, now: PersonSettings, actor: String): ServerAnswer {
         log("[server] settings of ${LogSafe.str(who)} changed\n")
         val reply = buildJsonObject {
             put(PERSON, who)

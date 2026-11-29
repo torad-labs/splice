@@ -90,6 +90,8 @@ public class ServerMode(
     @Volatile
     private var listener: ServerListener? = null
 
+    private var transfersOwnership = false
+
     /** Opens the listener on [address], serving the heads of [heads] that `[server] commands` names. [configDir] is
      *  splice.toml's directory, which a relative PEM path is under. Throws when the address cannot be bound or the
      *  PEM files cannot be read. [signinSecret] is the client secret `[server.signin] client_secret_env` names, as
@@ -106,6 +108,7 @@ public class ServerMode(
         val opened = ServerListenerWiring(server, stores, io, log, clock, waiter)
             .build(heads, reach, configDir, signinSecret)
         opened.start(address)
+        transfersOwnership = reach.adopted?.checkedRetirement == true
         listener = opened
         books.start(reach.env, configDir)
         backup.open(reach.env)
@@ -123,7 +126,13 @@ public class ServerMode(
         }
         active.pauseAccepting()
         books.stopBackground()
-        keys.keepUse(olderThanMs = 0)
+        if (transfersOwnership) {
+            people.sealForHandover()
+            books.budgetApi.sealForHandover()
+            keys.sealForHandover()
+        } else {
+            keys.keepUse(olderThanMs = 0)
+        }
         backup.close()
         return true
     }
@@ -141,6 +150,7 @@ public class ServerMode(
     /** Closes the listener and writes when each key was last used, so a restart loses none of it. Set [drain] to false
      *  when cutting a retired listener on forced stop. */
     public suspend fun close(drain: Boolean = true) {
+        keys.revocations.shutdown()
         if (drain) listener?.stop() else listener?.stop(drainMs = 0L)
         listener = null
         books.close()

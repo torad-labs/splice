@@ -8,6 +8,7 @@
 package splice.app
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.app.daemon.ContainerWorker
 import splice.app.daemon.DaemonLock
 import splice.core.util.AsyncFileIo
 import splice.upstream.LifecycleScope
@@ -29,6 +31,7 @@ internal class DaemonRun(
     private val boundary: DaemonBoundary = DaemonBoundary(),
     private val stopDeadlineMs: Long? = null,
     private val retiredFinishMs: Long? = null,
+    private val container: ContainerWorker? = null,
 ) {
 
     /** Registers the JVM shutdown hook and serves until the signal: the whole process-level stop path, as one seam so a
@@ -132,14 +135,23 @@ internal class DaemonRun(
     private suspend fun handOver(
         daemon: Daemon,
         lock: DaemonLock,
-        startup: Job,
+        startup: Deferred<Unit>,
         shutdownSignal: CompletableDeferred<Unit>,
         budgets: ResolvedBudgets,
     ) {
         process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
-            startup.join()
-            boundary.runCatchingDaemonBoundary { daemon.retire() }
-            release(lock)
+            if (container == null) {
+                startup.join()
+                boundary.runCatchingDaemonBoundary { daemon.retire() }
+                release(lock)
+            } else {
+                startup.await()
+                daemon.retire()
+                daemon.adopted.requireDetached()
+                check(AsyncFileIo.drain()) { "container handover could not flush the file lane" }
+                container.transferred()
+                lock.close()
+            }
         }
         // Kept turns get their full drain window; cleanup still has the same ceiling as an ordinary stop.
         val finishCap = budgets.retiredFinishMs + budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS

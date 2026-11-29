@@ -33,7 +33,7 @@ public class TeamApi(
             val why = (read as? GrantReading.Refused)?.why ?: "name the team's commands, as in [\"claude-x\"]"
             return refused(if (name == null) "the team must be a name, as in core" else why)
         }
-        val now = people.setTeam(name, TeamSettings(commands = grant.names))
+        val now = people.setTeam(name, TeamSettings(commands = grant.names)) ?: return ServerStateWrite.retired
         log("[server] settings of team ${LogSafe.str(name)} changed\n")
         val reply = buildJsonObject {
             put(TEAM, name)

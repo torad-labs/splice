@@ -11,12 +11,15 @@ import io.netty.channel.epoll.EpollServerSocketChannel
 import io.netty.channel.socket.SocketProtocolFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -100,6 +103,7 @@ internal class ServerHandoverTest {
             config().isAutoRead = false
             loops.register(this).sync()
             bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 0)).sync()
+            deregister().sync()
         }
         return loops to channel
     }
@@ -160,13 +164,37 @@ internal class ServerHandoverTest {
         }
     }
 
+    private fun assertWritesRetired(mode: ServerMode) = runBlocking {
+        val person = mode.personApi.set("ada@team.example", buildJsonObject { put("inflight", 4) })
+        val teamChange = buildJsonObject { putJsonArray("commands") { add(JsonPrimitive("claude-team")) } }
+        val team = mode.teamApi.set("core", teamChange)
+        val budgetChange = buildJsonObject {
+            put("scope", "person")
+            put("name", "ada@team.example")
+            put("daily_usd", 1)
+        }
+        val budget = mode.books.budgetApi.set(budgetChange)
+        for (answer in listOf(person, team, budget)) {
+            assertEquals(503, assertInstanceOf(ServerAnswer.Refused::class.java, answer).status.value)
+        }
+    }
+
+    private fun retireChecked(mode: ServerMode, adopted: AdoptedListeners) {
+        val stillServing = assertThrows(IllegalStateException::class.java, adopted::requireDetached)
+        assertTrue(stillServing.message.orEmpty().contains("server"))
+        assertTrue(runBlocking { mode.retire() }, "adopted server listener must retire without blocking")
+        adopted.requireDetached()
+        assertWritesRetired(mode)
+    }
+
     @Test
     fun `adopted team server hands new turns to the next daemon while finishing an in-flight turn whole`() {
         assertTrue(Epoll.isAvailable(), "epoll unavailable: ${Epoll.unavailabilityCause()}")
         val (loops, channel) = openManager()
         val (port, adopted) = adoptServer(channel)
         val config = ServerConfig(listen = "0.0.0.0:$port", commands = listOf("claude-team"), drainSeconds = 300)
-        val oldMode = openMode(config, port, adopted)
+        val retiring = adopted.withCheckedRetirement()
+        val oldMode = openMode(config, port, retiring)
         var newMode: ServerMode? = null
         try {
             val created = runBlocking { oldMode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
@@ -181,7 +209,7 @@ internal class ServerHandoverTest {
             val stream = oldAnswer.body().bufferedReader()
             assertEquals("event: message_start", stream.readLine())
 
-            assertTrue(runBlocking { oldMode.retire() }, "adopted server listener must retire without blocking")
+            retireChecked(oldMode, retiring)
             idle.use { assertEquals(-1, it.getInputStream().read(), "idle keep-alive connection must close on retire") }
 
             connectDuringTransfer(port, key).use { queued ->

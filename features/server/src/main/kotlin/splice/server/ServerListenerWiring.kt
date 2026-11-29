@@ -6,6 +6,7 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerSignin
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.server.load.DrainGate
 import splice.server.metrics.ServerMetrics
 import splice.server.signin.IdTokens
 import splice.server.signin.SigninClient
@@ -72,7 +73,7 @@ internal class ServerListenerWiring(
 
     private fun signin(policy: ServerSignin, secret: String?): SigninParts {
         val issuer = SigninIssuer(SigninClient(policy, secret), io, clock)
-        return SigninParts(policy, issuer, IdTokens(policy, issuer, clock))
+        return SigninParts(policy, issuer, IdTokens(policy, issuer, clock), DrainGate(stores.limits.load))
     }
 
     private fun browserSignin(cli: SigninParts?, env: EnvReader): SigninParts? {

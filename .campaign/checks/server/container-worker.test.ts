@@ -1,7 +1,7 @@
 // Credential-free Linux lifecycle proof: a shipped launcher and real JVMs inherit one owner-held listener set.
 import { expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { health, servingPid } from "./lib/handover.ts";
@@ -32,8 +32,8 @@ function responseOn(socket: Socket): Promise<string> {
 }
 
 function activate(s: Splice, releases: string, team: number, head: number): ChildProcess {
-  const env = { ...s.env(), SPLICE_HEAD: "splice", SPLICE_CONTAINER_RELEASES: releases, SPLICE_JVM_OPTS: "-Xmx1g" };
-  const flags = Object.entries(env).filter(([k]) => k === "HOME" || /^(SPLICE_|XDG_|MOCK_UPSTREAM_KEY$)/.test(k))
+  const env = { ...s.env(), TMPDIR: s.home, SPLICE_HEAD: "splice", SPLICE_CONTAINER_RELEASES: releases, SPLICE_JVM_OPTS: "-Xmx1g" };
+  const flags = Object.entries(env).filter(([k]) => /^(HOME$|TMPDIR$|SPLICE_|XDG_|MOCK_UPSTREAM_KEY$)/.test(k))
     .flatMap(([k, v]) => ["-E", `${k}=${v}`]);
   const log = openSync(s.log, "a");
   try {
@@ -171,6 +171,8 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     expect(b).not.toBe(a);
     await until("owner names ready release B", () => s.logTail().includes("container release B is ready"));
     expect(owner.exitCode).toBeNull();
+    expect(s.cli(["server", "key", "revoke-person", person]).code).toBe(0);
+    const nextKey = json<{ key: string }>(s.cli(["server", "key", "create", "--person", person, "--json"])).key;
 
     select(releases, "loses-startup");
     owner.kill("SIGHUP");
@@ -194,6 +196,10 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     }
     expect(tail).toContain("old-tail");
     expect(tail).toContain('"message_stop"');
+    await until("the original worker exits", () => !existsSync(`/proc/${a}`));
+    const profile = `http://127.0.0.1:${team}/server/profile`;
+    expect((await fetch(profile, { headers: { "x-api-key": key } })).status).toBe(401);
+    expect((await fetch(profile, { headers: { "x-api-key": nextKey } })).status).toBe(200);
   } finally {
     complete.resolve();
     for (const socket of sockets) socket.destroy();
@@ -204,6 +210,50 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     queuedBoot.server.stop(true);
     lostBoot.server.stop(true);
     next.stop();
+    await s.dispose();
+  }
+}, 180_000);
+
+test.skipIf(process.platform !== "linux")("an unrecorded transfer cannot start the replacement even after the predecessor stops", async () => {
+  const s = await Splice.create("");
+  const releases = join(s.home, "releases");
+  mkdirSync(releases);
+  const [team, head] = [await freePort(), await freePort()];
+  const upstream = new Upstream("last-good", model).start();
+  const candidate = holdDiscovery(upstream);
+  let candidateBooted = false;
+  void candidate.asked.then(() => { candidateBooted = true; });
+  const config = (url: string) => `[server]\nlisten = "127.0.0.1:${team}"\ncommands = ["${command}"]\n` +
+    mockHead({ key: "mock", port: head, command, url, model, provider: "local = false" });
+  stage(s, releases, "good", config(upstream.url));
+  stage(s, releases, "unproven", config(candidate.url));
+  select(releases, "good");
+  const owner = activate(s, releases, team, head);
+  try {
+    const predecessor = await servingPid(s);
+    await until("the initial release is ready", () => s.logTail().includes("container release good is ready"));
+    const run = readdirSync(s.home).map((name) => join(s.home, name)).find((path) => existsSync(join(path, "1.ready")));
+    if (run === undefined) throw new Error("could not find the socket owner's state directory");
+    // Make the predecessor's atomic receipt write fail without touching its daemon lock.
+    mkdirSync(join(run, "1.transferred"));
+    select(releases, "unproven");
+    owner.kill("SIGHUP");
+    await until("only the last ready release boots after the rejected transfer", () => {
+      if (candidateBooted) throw new Error("the replacement started without a completed transfer");
+      if (owner.exitCode !== null) throw new Error("the socket owner exited without recovering the last release");
+      const history = readFileSync(s.log, "utf8");
+      return history.includes("container handover was not completed by the predecessor") &&
+        history.split("container release good is ready").length === 3;
+    }, 60_000);
+    expect(await servingPid(s)).not.toBe(predecessor);
+    expect(existsSync(`/proc/${predecessor}`)).toBe(false);
+  } catch (failure) {
+    throw new Error(`${failure}\n${s.logTail(12_000)}`, { cause: failure });
+  } finally {
+    owner.kill("SIGTERM");
+    candidate.release();
+    candidate.server.stop(true);
+    upstream.stop();
     await s.dispose();
   }
 }, 180_000);

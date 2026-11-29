@@ -80,8 +80,12 @@ internal class SocketHandoff(
         if (contract == SocketMode.Container && result.left.isNotEmpty()) return Handoff.Refused(result.left)
         val served = plan.fds.size - result.left.size
         val left = (plan.left + result.left).joinToString("") { "; left: $it" }
+        val listeners = when (contract) {
+            SocketMode.Container -> result.listeners.withCheckedRetirement()
+            SocketMode.System -> result.listeners
+        }
         return Handoff.Adopted(
-            result.listeners,
+            listeners,
             "socket-activation: inherited=$served self-bound=${expectedCount - served}$left",
         )
     }
@@ -104,6 +108,8 @@ internal class AdoptedServing(private val listeners: AdoptedListeners? = null) {
 
     /** The team server's socket, or null when the hand-off named none and it binds its own address. */
     fun server(): AdoptedBootstrap? = socketFor(names.server)
+
+    fun requireDetached() = checkNotNull(listeners).requireDetached()
 
     private fun socketFor(name: String): AdoptedBootstrap? =
         listeners?.takeIf { it.has(name) }?.bootstrapFor(name)

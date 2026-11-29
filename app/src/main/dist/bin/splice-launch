@@ -513,12 +513,14 @@ co_selection() {
 
 co_spawn() {
   co_pending_release=$1
+  co_recovery=${2-}
   co_ticket=$((co_ticket + 1))
   eval "set -- $sd_argv"
   SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$co_active \
   SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run SPLICE_CONTAINER_TICKET=$co_ticket \
+  SPLICE_CONTAINER_PREDECESSOR=$co_active_ticket SPLICE_CONTAINER_RECOVERY=$co_recovery \
     sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" \
-      -jar "$co_pending_release/splice.jar" socket-worker &
+      -jar "$co_pending_release/splice.jar" socket-worker-v2 &
   co_pending=$!
   sd_all="$sd_all $co_pending"
   warn "splice: starting container release ${co_pending_release##*/} (pid $co_pending)"
@@ -527,9 +529,10 @@ co_spawn() {
 co_promote() {
   [ -n "$co_pending" ] && [ -f "$co_run/$co_ticket.ready" ] || return 0
   co_active=$co_pending
+  co_active_ticket=$co_ticket
   co_good=$co_pending_release
-  co_pending=""
   co_rollback=""
+  co_pending=""
   warn "splice: container release ${co_good##*/} is ready"
 }
 
@@ -549,7 +552,7 @@ co_failed() {
   fi
   warn "splice: candidate did not become ready; starting the last ready release"
   co_rollback=yes
-  co_spawn "$co_good"
+  co_spawn "$co_good" yes
 }
 
 co_stop() {
@@ -568,6 +571,7 @@ supervise_container() {
   sd_argv=$(quote_words "$@")
   sd_all=""
   co_active=""
+  co_active_ticket=""
   co_pending=""
   co_good=""
   co_rollback=""

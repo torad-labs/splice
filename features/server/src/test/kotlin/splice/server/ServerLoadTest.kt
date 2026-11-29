@@ -17,6 +17,7 @@ import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.topology.ServerLimits
+import splice.core.topology.ServerSignin
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
 import java.net.InetSocketAddress
@@ -296,7 +297,9 @@ internal class ServerLoadTest {
     @Test
     fun `forward-auth still checks identities while other keyed routes drain`() {
         val dashboards = ServerForwardAuth(allow = listOf("ada@team.example"))
-        serve(rig.config.copy(drainSeconds = 20, forwardAuth = dashboards))
+        val signin = ServerSignin("http://127.0.0.1:${head.address.port}", "splice", domains = listOf("team.example"))
+        serve(rig.config.copy(drainSeconds = 20, forwardAuth = dashboards, signin = signin))
+        assertEquals(401, ask("", "/server/signin/token", "{}").statusCode())
         val ada = rig.keyFor("ada@team.example")
         assertEquals(200, ask(ada, "/server/forward-auth").statusCode(), "forward_auth does not admit Ada")
         val other = rig.keyFor("other@team.example")
@@ -310,6 +313,7 @@ internal class ServerLoadTest {
             "a models list" to ask(ada, "/claude-team/v1/models"),
             "a turn on the team's door" to ask(ada, "/door/v1/messages", TURN),
             "the server's profile" to ask(ada, "/server/profile"),
+            "a CLI sign-in trade" to ask("", "/server/signin/token", "{}"),
         )
         val accepted = ask(ada, "/server/forward-auth")
         assertEquals(200, accepted.statusCode(), accepted.body())

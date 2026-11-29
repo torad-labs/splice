@@ -21,6 +21,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.ServerAnswer
+import splice.server.ServerStateWrite
 import splice.server.audit.CONTROL_ACTOR
 import splice.server.audit.ServerAudit
 
@@ -37,19 +38,23 @@ public class BudgetApi internal constructor(
         return ServerAnswer.Done(HttpStatusCode.OK, body)
     }
 
+    internal suspend fun sealForHandover() = book.sealForHandover()
+
     /** Sets the budget [body] names. */
     public suspend fun set(
         body: JsonObject?,
         actor: String = CONTROL_ACTOR,
     ): ServerAnswer = when (val read = read(body)) {
         is BudgetAsk.Unread -> refused(read.why)
-        is BudgetAsk.Read -> {
-            val set = book.set(read.setting)
-            log("[server] budget of ${set.scope} ${LogSafe.str(set.name)} set\n")
-            val reply = row(gate.readings().first { it.setting == set })
-            audit?.record(actor, "budget.set", "${set.scope}:${set.name}", reply)
-            ServerAnswer.Done(HttpStatusCode.OK, reply)
-        }
+        is BudgetAsk.Read -> save(read.setting, actor)
+    }
+
+    private suspend fun save(setting: BudgetSetting, actor: String): ServerAnswer {
+        val set = book.set(setting) ?: return ServerStateWrite.retired
+        log("[server] budget of ${set.scope} ${LogSafe.str(set.name)} set\n")
+        val reply = row(gate.readings().first { it.setting == set })
+        audit?.record(actor, "budget.set", "${set.scope}:${set.name}", reply)
+        return ServerAnswer.Done(HttpStatusCode.OK, reply)
     }
 
     /** The budget [body] asks for, or why it is none. */

@@ -121,9 +121,15 @@ internal class DaemonProcess(
         // #523: a daemon the launcher started beside a running one asks it to hand over, then waits for the lock.
         val succession = Succession(EnvReader(System::getenv), lockWait, err, container)
         // #525: what this start can make without the lock is begun before the wait for it, not after.
-        boundary.beginAheadOfLock()
+        if (container == null) boundary.beginAheadOfLock()
         if (lockLost(start, succession.acquire(lock, controlPort), lost, err)) return
-        serveOwned(start, inherited, lock, controlPort)
+        lock.use {
+            if (container != null) {
+                container.requireTransfer()
+                boundary.beginAheadOfLock()
+            }
+            serveOwned(start, inherited, lock, controlPort)
+        }
     }
 
     private suspend fun serveOwned(start: StartState, inherited: Handoff?, lock: DaemonLock, controlPort: Int) {
@@ -175,7 +181,7 @@ internal class DaemonProcess(
         WrapGuard(WrappedHead(UserHome.dir()), InstallPaths().binDir, log).use { guard ->
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
-            DaemonRun(this, boundary).serve(daemon, lock, shutdownSignal, retireSignal)
+            DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)
         }
     }
 
@@ -251,9 +257,12 @@ internal class DaemonProcess(
             deadlineMs,
             TimeUnit.MILLISECONDS,
         )
-        teardown()
-        halted.set(true)
-        watchdog.shutdownNow()
+        try {
+            teardown()
+        } finally {
+            halted.set(true)
+            watchdog.shutdownNow()
+        }
     }
 
     /** V4-258: a launcher that sends this daemon's stderr into daemon-boot.log passes [BOOT_LOG_FLAG],

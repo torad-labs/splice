@@ -46,18 +46,13 @@ internal class TurnAdmission(
     ) {
         val turn = parts.books.turns.arrived(key, command, route)
         try {
-            val slot = slot(call, turn)?.joined(TurnSlot(answered = turn.answered)) ?: return
+            if (refusesAccess(call, turn.key, turn.command)) return
+            val prepared = relay.prepare() ?: return
+            val slot = admitted(call, turn, prepared.model)?.joined(TurnSlot(answered = turn.answered)) ?: return
             turn.gone = watched.turn(call, slot) { relay.relay(turn) }
         } finally {
             parts.books.turns.ended(call, turn)
         }
-    }
-
-    /** The slot [turn] takes among those of its person, or null with it refused: first one on a command its person may
-     *  not use (F12), then as [admitted] says. */
-    private suspend fun slot(call: ApplicationCall, turn: LedgerTurn): TurnSlot? {
-        if (refusesAccess(call, turn.key, turn.command)) return null
-        return admitted(call, turn)
     }
 
     /** Metadata and upgrade notices use the same grant as a turn, without taking a slot. */
@@ -72,7 +67,7 @@ internal class TurnAdmission(
      *  whose command is not running. A turn that arrives while the server drains never reaches here: the listener
      *  refuses every keyed request then (ServerListener), and one that slips in as the drain begins is refused by the
      *  server's own cap ([capped]). */
-    private suspend fun admitted(call: ApplicationCall, turn: LedgerTurn): TurnSlot? {
+    private suspend fun admitted(call: ApplicationCall, turn: LedgerTurn, model: PoolModelTurn?): TurnSlot? {
         if (!turn.command.running()) {
             // A command of splice's own that is down is splice's failure, never the upstream's (F5).
             turn.failedOwn = true
@@ -84,7 +79,7 @@ internal class TurnAdmission(
             refuse(call, refused)
             return null
         }
-        return when (val verdict = capped(turn)) {
+        return when (val verdict = capped(turn, model)) {
             is LimitVerdict.Admitted -> verdict.slot
             is LimitVerdict.Refused -> {
                 call.response.headers.append(HttpHeaders.RetryAfter, verdict.retryAfterSeconds.toString())
@@ -112,10 +107,10 @@ internal class TurnAdmission(
      *  because a person's place spends one of their minute's turns, which giving it back does not return: a turn the
      *  server refuses must cost its person nothing. When the person's caps refuse, the server's place is given back at
      *  once, so a refused turn holds nothing. */
-    private suspend fun capped(turn: LedgerTurn): LimitVerdict {
+    private suspend fun capped(turn: LedgerTurn, model: PoolModelTurn?): LimitVerdict {
         val person = turn.key.person
         overTokens(person)?.let { return it }
-        val shared = parts.limits.load.begin(turn.command, turn.id)
+        val shared = parts.limits.load.begin(turn.command, turn.id, model)
         if (shared !is LimitVerdict.Admitted) return shared
         return when (val own = parts.limits.begin(person)) {
             is LimitVerdict.Admitted -> LimitVerdict.Admitted(own.slot.joined(shared.slot))
@@ -158,7 +153,13 @@ internal class TurnAdmission(
 /** An admitted turn's relay, run while it holds its slot; a cancel ends it. */
 internal fun interface AdmittedRelay {
     suspend fun relay(turn: LedgerTurn)
+
+    /** Reads a native request once after checking access, before taking any capacity. Null has answered a refusal. */
+    suspend fun prepare(): TurnPreparation? = ordinaryPreparation
 }
+
+internal data class TurnPreparation(val model: PoolModelTurn?)
+private val ordinaryPreparation = TurnPreparation(model = null)
 
 /** A turn refused with [status], and why. */
 private data class Refusal(val status: Int, val why: String, val retryAfter: Long? = null)

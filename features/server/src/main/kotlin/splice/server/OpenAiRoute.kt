@@ -7,8 +7,10 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import splice.core.pool.UpstreamPool
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
+import splice.core.wire.HttpStatus
 import splice.server.client.ClientMinimum
 import splice.server.client.OpenAiNotice
 import splice.server.ledger.LedgerTurn
@@ -42,6 +44,7 @@ internal class OpenAiRoute(
     private val chatPath = listOf(HEAD_API_ROOT, "chat", "completions")
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
     private val notice = OpenAiNotice()
+    private val poolModels = PoolModelListing(voice)
 
     internal data class Api(val path: String, val model: String? = null) {
         val completion: Boolean get() = path == CHAT_API
@@ -69,13 +72,20 @@ internal class OpenAiRoute(
         if (api.completion) {
             val told = minimum.told(call, asked.key.person)
             if (told != null) return outdated(call, asked, told)
-            admission.served(call, asked.key, asked.command, ROUTE_CHAT) { turn ->
-                relayed(call, asked, api, turn)
-            }
+            admission.served(call, asked.key, asked.command, ROUTE_CHAT, ChatRelay(call, asked, api))
         } else {
-            if (admission.refusesAccess(call, asked.key, asked.command)) return
-            if (!asked.command.running()) return catalog.notRunning(call, asked.command.name)
-            watched.turn(call, slot = null) { relayed(call, asked, api) }
+            models(call, asked, api)
+        }
+    }
+
+    private suspend fun models(call: ApplicationCall, asked: Asked, api: Api) {
+        if (admission.refusesAccess(call, asked.key, asked.command)) return
+        if (!asked.command.running()) return catalog.notRunning(call, asked.command.name)
+        val observed = parts.upstreams.pool(asked.command)?.let(parts.upstreams::observation)
+        if (observed != null) return poolModels.answer(call, observed, api.model)
+        watched.turn(call, slot = null) {
+            val body = sent(call, asked.endpoint) ?: return@turn
+            relayed(call, asked, api, NativeRelay(ChatAsk(body, stream = null)))
         }
     }
 
@@ -91,23 +101,76 @@ internal class OpenAiRoute(
         return bodies.read(call, limits.maxBytes, limits.readTimeoutMs)
     }
 
-    /** The shared native dispatch seam. Parse/meter once, then pass the admitted turn's ID to its live pool. */
-    private suspend fun relayed(call: ApplicationCall, asked: Asked, api: Api, turn: LedgerTurn? = null) {
-        val sent = sent(call, asked.endpoint) ?: return
-        val chat = if (api.completion) asked.endpoint.server.chat(sent) else ChatAsk(sent, stream = null)
+    /** Dispatches the already parsed native request without touching its wire bytes or metering. */
+    private suspend fun relayed(call: ApplicationCall, asked: Asked, api: Api, native: NativeRelay) {
+        val chat = native.chat
         val whole = api.model?.let { ModelLookup(it, asked.command.name) } ?: chat.whole
         val every = keepalive?.takeIf { chat.stream != null }
         val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, whole, every, streamIdleMs)
         val path = api.path + bound.query(paths.query(call))
         val preferred = parts.people.of(asked.key.person).preferred
-        val way = ProviderWay(asked.command, path, asked.endpoint.server.base, parts.upstreams, preferred, turn?.id)
-        turn?.chat = chat
-        turn?.way = way
+        val way = ProviderWay(
+            asked.command,
+            path,
+            asked.endpoint.server.base,
+            parts.upstreams,
+            preferred,
+            native.turn?.id,
+            native.placement,
+        )
+        native.turn?.chat = chat
+        native.turn?.way = way
         try {
             relay.outward(call, ask, way)
         } finally {
             way.end()
         }
+    }
+
+    private data class NativeRelay(
+        val chat: ChatAsk,
+        val turn: LedgerTurn? = null,
+        val placement: PoolModelTurn? = null,
+    )
+
+    private inner class ChatRelay(
+        private val call: ApplicationCall,
+        private val asked: Asked,
+        private val api: Api,
+    ) : AdmittedRelay {
+        private var parsed: ChatAsk? = null
+        private var placement: PoolModelTurn? = null
+
+        override suspend fun prepare(): TurnPreparation? {
+            val bytes = sent(call, asked.endpoint) ?: return null
+            val chat = asked.endpoint.server.chat(bytes)
+            parsed = chat
+            val pool = parts.upstreams.pool(asked.command)
+            val observed = pool?.let(parts.upstreams::observation)
+            return if (pool == null || observed == null) TurnPreparation(model = null) else onPool(pool, observed, chat)
+        }
+
+        private suspend fun onPool(
+            pool: UpstreamPool,
+            observed: PoolObservation,
+            chat: ChatAsk,
+        ): TurnPreparation? {
+            val id = chat.model?.takeIf(String::isNotBlank)
+            if (id == null) {
+                voice.refuse(call, HttpStatus.BAD_REQUEST, "a model ID is required for this pool")
+                return null
+            }
+            if (observed.rows.none { it.id == id }) {
+                poolModels.missing(call, observed)
+                return null
+            }
+            val preferred = parts.people.of(asked.key.person).preferred
+            placement = PoolModelTurn(pool, id, preferred) { parts.upstreams.observation(pool) }
+            return TurnPreparation(placement)
+        }
+
+        override suspend fun relay(turn: LedgerTurn) =
+            relayed(call, asked, api, NativeRelay(checkNotNull(parsed), turn, placement))
     }
 
     private suspend fun headers(call: ApplicationCall, asked: Asked): OutwardHeaders {

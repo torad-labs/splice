@@ -6,7 +6,9 @@ package splice.app.server
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -34,6 +36,7 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 open class ServerOpenAiDaemonTest {
@@ -153,6 +156,16 @@ open class ServerOpenAiDaemonTest {
         awaitListening(control, listen)
         vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
         key = serve("key", "create", "--person", "ola@example.com")
+        if (route == Route.POOLED) {
+            runBlocking {
+                val models = request("models", null)
+                withTimeout(10_000) {
+                    while (http.send(models, HttpResponse.BodyHandlers.ofString()).statusCode() != 200) {
+                        delay(50.milliseconds)
+                    }
+                }
+            }
+        }
     }
 
     private fun serve(vararg args: String): String {
@@ -242,7 +255,9 @@ open class ServerOpenAiDaemonTest {
             "x-seat" to "7",
             "X-Splice-On-Behalf-Of" to "another@example.com",
         )
-        for ((path, body) in listOf("chat/completions" to CHAT, "models" to null)) {
+        val relayed = listOf("chat/completions" to CHAT) +
+            if (route == Route.POOLED) emptyList() else listOf("models" to null)
+        for ((path, body) in relayed) {
             val before = asked.size
             val answer = http.send(request(path, body, own = own), HttpResponse.BodyHandlers.ofString())
             assertEquals(200, answer.statusCode(), answer.body())
@@ -295,7 +310,7 @@ open class ServerOpenAiDaemonTest {
             Json.parseToJsonElement("""{"id":"team-model","object":"model","owned_by":"box"}"""),
             Json.parseToJsonElement(listed.body()),
         )
-        assertEquals("/v1/models?view=detail", asked.last().path)
+        if (route != Route.POOLED) assertEquals("/v1/models?view=detail", asked.last().path)
 
         val completion = """{"model":"team-model","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
         val streamed = http.send(request("chat/completions", completion, limited), HttpResponse.BodyHandlers.ofString())

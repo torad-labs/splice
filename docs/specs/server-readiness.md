@@ -40,3 +40,17 @@ An authorized response is a JSON document:
   credentials are not shown.
 
 `/health` retains its existing unauthenticated liveness response. The loopback upstream list is unchanged.
+
+## Native OpenAI routes on a pool
+
+For a provider with a live pool, native `/v1/models` and model lookup read these same observations, in pool then
+upstream row order. The first row for each ID supplies its public fields. No known current roster returns 503;
+a valid empty roster returns a list with no rows. Lookup of an absent ID returns 404 when every ready member
+has published a roster, or 503 when an unchecked roster could still contain the ID. Providers without a pool
+keep their existing native metadata relay.
+
+After the normal command grant, a Chat completion's parsed model narrows admission and retries to checked,
+healthy members that list that model. The server takes a place on an eligible member before charging the
+caller's per-person allowance. An exhausted cohort is busy even if a server for a different model has room.
+The member identity and checked-health period are revalidated before forwarding; replacement or recovery does
+not let an old lease cross onto a newly eligible member. Native request and response wire formats are unchanged.

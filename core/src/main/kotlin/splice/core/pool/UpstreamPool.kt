@@ -60,6 +60,8 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
 
     fun probeState(): UpstreamProbeState = UpstreamProbeState(identity, healthy, asked, readiness.value)
 
+    fun hold(pool: UpstreamPool): UpstreamLease = UpstreamLease(pool, this).also { inflight++ }
+
     fun retire() {
         readiness.value = null
     }
@@ -190,30 +192,32 @@ public class UpstreamPool(
         val healthy = members.filter { it.healthy }
         val open = open(healthy, reserved) ?: return null
         val home = homes.of(session)?.let { name -> healthy.firstOrNull { it.config.name == name } }
-        val chosen = choose(open, home, preferred)
+        val chosen = UpstreamChoices.choose(open, home, preferred)
         // A session with no healthy home makes its home where its turn went; one whose home is only full keeps it.
         val moves = home == null && chosen.healthy
         if (session != null && moves) homes.served(session, chosen.config.name)
-        chosen.inflight++
-        return UpstreamLease(this, chosen)
+        return chosen.hold(this)
     }
 
-    /** The server of [open] a turn goes to: its session's healthy [home] while that one has room, the least busy when
-     *  it is full, and for a turn with no home [preferred] while that one has room, else the least busy. */
-    private fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
-        home != null && home in open -> home
-        home != null -> open.minBy { it.inflight }
-        else -> open.firstOrNull { it.config.name == preferred } ?: open.minBy { it.inflight }
+    /** Takes a real slot on one of this model's current members before spending a person's turn allowance. */
+    @Synchronized
+    public fun offer(allowed: UpstreamCandidates, preferred: String?, cap: Int? = null): UpstreamOffer {
+        if (cap != null) each = cap
+        val eligible = members.filter { allowed.allows(it.identity) }
+        if (eligible.isEmpty()) return UpstreamOffer.Unavailable
+        val totalRoom = room(members.filter { it.healthy })
+        val available = open(eligible, reserved = false, totalRoom) ?: return UpstreamOffer.Full
+        return UpstreamOffer.Held(UpstreamChoices.choose(available, home = null, preferred = preferred).hold(this))
     }
 
     /** Healthy servers with room, or all servers if the uncapped legacy fallback applies; null if no lease is possible. */
-    private fun open(healthy: List<UpstreamMember>, reserved: Boolean): List<UpstreamMember>? {
+    private fun open(healthy: List<UpstreamMember>, reserved: Boolean, totalRoom: Long? = null): List<UpstreamMember>? {
         if (each <= 0) {
             val available = if (healthy.isEmpty() && allowUnhealthyFallback) members else healthy
             return available.takeIf { it.isNotEmpty() }
         }
         val roomy = healthy.filter { it.inflight < each }
-        val spare = reserved || room(healthy) > reservations.size
+        val spare = reserved || (totalRoom ?: room(healthy)) > reservations.size
         return roomy.takeIf { spare && it.isNotEmpty() }
     }
 
@@ -265,6 +269,8 @@ public class UpstreamPool(
 public class UpstreamLease internal constructor(private val pool: UpstreamPool, private val member: UpstreamMember) {
     private var released = false
 
+    public val identity: UpstreamIdentity get() = member.identity
+    public val readyEpoch: UpstreamReadyEpoch? = member.identity.readyEpoch.value
     public val name: String get() = member.config.name
 
     /** The server's API root, without a trailing slash. */
@@ -283,6 +289,14 @@ public class UpstreamLease internal constructor(private val pool: UpstreamPool, 
     public fun release() {
         if (!released) pool.released(member)
         released = true
+    }
+}
+
+private object UpstreamChoices {
+    fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
+        home != null && home in open -> home
+        home != null -> open.minBy { it.inflight }
+        else -> open.firstOrNull { it.config.name == preferred } ?: open.minBy { it.inflight }
     }
 }
 

@@ -111,9 +111,11 @@ public class UpstreamApi(
 ) {
     private val policy = state?.let(::UpstreamStatePolicy)
 
+    internal fun observation(pool: UpstreamPool): PoolObservation? = upstreams.modelSnapshot(pool.provider)
+
     internal val observations: List<PoolObservation>
         get() = upstreams.all().map { pool ->
-            upstreams.modelSnapshot(pool.provider) ?: PoolObservation(
+            observation(pool) ?: PoolObservation(
                 pool.provider,
                 pool.probeStates.map { PoolMemberObservation(it, models = null) },
             )

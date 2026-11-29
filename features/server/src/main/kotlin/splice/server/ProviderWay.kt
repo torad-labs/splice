@@ -22,9 +22,10 @@ internal class ProviderWay(
     private val upstreams: UpstreamApi,
     preferred: String?,
     turn: String? = null,
+    private val model: PoolModelTurn? = null,
 ) : OutwardWay {
     private val pool = upstreams.pool(command)
-    private val walk = pool?.let { PoolWalk(it, preferred, turn = turn) }
+    private val walk = pool?.let { PoolWalk(it, preferred, turn = turn, source = model) }
 
     // How the client hears a provider named that is one server.
     private val alone = "the model server behind ${command.name}"
@@ -41,11 +42,14 @@ internal class ProviderWay(
         val left = if (first) pool.up else walk.moved()
         val server = if (left) walk.server() else null
         // A server left to ask that the cap gives no place on: every one is full, and none is asked (#791).
-        if (left && server == null) full = pool.full()
+        if (left && server == null) full = pool.takeIf { model == null }?.full()
         return server?.let { OutwardServer(URI.create(it.url + path), "upstream ${it.name} of ${pool.provider}") }
     }
 
-    override fun noneTook(): String = full?.let(::busy) ?: upstreams.noneUp(command) ?: "$alone is not answering"
+    override fun noneTook(): String = when {
+        model != null -> "no current upstream for this model took the request"
+        else -> full?.let(::busy) ?: upstreams.noneUp(command) ?: "$alone is not answering"
+    }
 
     /** What a request no server had a place for is told, [full] under the cap (#791): no server was asked. */
     private fun busy(full: Decline.UpstreamsFull): String =

@@ -95,6 +95,7 @@ class ServerDynamicUpstreamsTest {
                     // OpenAI chat route also serves from the updated directory without restart.
                     server.writeUpstreams("""[{"name":"gpu-1","url":"${newBox.baseUrl}"}]""")
                     server.awaitUpstreamCount(1)
+                    awaitListed(server, "team-model")
                     val openAi = server.turn("/claude-dyn/v1/chat/completions", prompt = "openai turn")
                     assertEquals(200, openAi.statusCode(), openAi.body())
                     assertTrue("new-box" in openAi.body(), openAi.body())
@@ -210,7 +211,7 @@ class ServerDynamicUpstreamsTest {
 internal class ChatBoxServer(
     private val label: String,
     private val onChat: () -> Unit = {},
-    private val onModels: () -> String = { """{"data":[]}""" },
+    private val onModels: () -> String = { """{"data":[{"id":"team-model"}]}""" },
 ) {
     private val handlers = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -271,7 +272,11 @@ internal class ChatBoxServer(
     }
 }
 
-internal class DynamicUpstreamsServer(private val dir: Path) {
+internal class DynamicUpstreamsServer(
+    private val dir: Path,
+    private val headless: Boolean = false,
+    private val maxAtMember: Int = 0,
+) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val upstreamsFile = dir.resolve("upstreams.json")
@@ -290,8 +295,12 @@ internal class DynamicUpstreamsServer(private val dir: Path) {
             control_port = $control
             [server]
             listen = "127.0.0.1:$listen"
-            commands = ["claude-dyn"]
+            commands = ["${if (headless) "box" else "claude-dyn"}"]
             admins = ["ops@team.example"]
+            [server.aliases]
+            "/v1" = "${if (headless) "box" else "claude-dyn"}"
+            [server.limits]
+            inflight_per_upstream = $maxAtMember
             [server.upstreams.box]
             file = "upstreams.json"
             every_seconds = 1
@@ -304,17 +313,20 @@ internal class DynamicUpstreamsServer(private val dir: Path) {
             [[providers.box.models]]
             id = "team-model"
             context_window = 131072
-            [heads.box]
-            provider = "box"
-            port = ${TestPorts.reserve()}
-            discovery_prefix = "claude-dyn--"
-            pinned_model = "team-model"
-            [heads.box.claude]
-            command = "claude-dyn"
-        """.trimIndent()
+        """.trimIndent() + if (headless) "" else "\n" + headConfig()
         Files.writeString(config, toml)
         daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
     }
+
+    private fun headConfig() = """
+        [heads.box]
+        provider = "box"
+        port = ${TestPorts.reserve()}
+        discovery_prefix = "claude-dyn--"
+        pinned_model = "team-model"
+        [heads.box.claude]
+        command = "claude-dyn"
+    """.trimIndent()
 
     suspend fun start() {
         daemon.start()
@@ -366,23 +378,40 @@ internal class DynamicUpstreamsServer(private val dir: Path) {
         }
     }
 
-    fun turn(path: String, sessionId: String? = null, prompt: String = "hi"): HttpResponse<String> =
-        http.send(turnRequest(path, sessionId, prompt), HttpResponse.BodyHandlers.ofString())
+    fun openAiModels(id: String? = null): HttpResponse<String> {
+        val suffix = id?.let { "/$it" }.orEmpty()
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/v1/models$suffix"))
+            .timeout(Duration.ofSeconds(10))
+            .header("Authorization", "Bearer $key")
+            .build()
+        return http.send(request, HttpResponse.BodyHandlers.ofString())
+    }
+
+    fun turn(
+        path: String,
+        sessionId: String? = null,
+        prompt: String = "hi",
+        model: String = "team-model",
+    ): HttpResponse<String> {
+        val request = turnRequest(path, sessionId, prompt, model)
+        return http.send(request, HttpResponse.BodyHandlers.ofString())
+    }
 
     fun turnAsync(
         path: String,
         sessionId: String? = null,
         prompt: String = "hi",
+        model: String = "team-model",
     ): CompletableFuture<HttpResponse<String>> =
-        http.sendAsync(turnRequest(path, sessionId, prompt), HttpResponse.BodyHandlers.ofString())
+        http.sendAsync(turnRequest(path, sessionId, prompt, model), HttpResponse.BodyHandlers.ofString())
 
     suspend fun close() {
         daemon.stop()
         http.close()
     }
 
-    private fun turnRequest(path: String, sessionId: String?, prompt: String): HttpRequest {
-        val body = """{"model":"team-model","max_tokens":32,"messages":[{"role":"user","content":"$prompt"}]}"""
+    private fun turnRequest(path: String, sessionId: String?, prompt: String, model: String): HttpRequest {
+        val body = """{"model":"$model","max_tokens":32,"messages":[{"role":"user","content":"$prompt"}]}"""
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen$path"))
             .timeout(Duration.ofSeconds(10))
             .header("Authorization", "Bearer $key")
@@ -402,6 +431,10 @@ internal class DynamicUpstreamsServer(private val dir: Path) {
         assertEquals(200, reply.statusCode(), reply.body())
         return Json.parseToJsonElement(reply.body()).jsonObject
     }
+}
+
+private suspend fun awaitListed(server: DynamicUpstreamsServer, id: String) = withTimeout(10_000) {
+    while (server.openAiModels(id).statusCode() != 200) delay(API_CHECK_INTERVAL_MS)
 }
 
 private const val API_CHECK_INTERVAL_MS = 50L

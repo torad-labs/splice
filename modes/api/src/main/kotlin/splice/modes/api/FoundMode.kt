@@ -67,4 +67,7 @@ public data class FoundMode(
     val hookOrder: Int = 0,
 ) {
     val name: String get() = manifest.name
+
+    /** True when this mode declares no tools and no UI resources, acting solely on request lifecycle hooks. */
+    val lifecycleOnly: Boolean get() = tools.isEmpty() && resources.isEmpty() && hooks.isNotEmpty()
 }

@@ -286,8 +286,9 @@ public class Daemon(
                 controlPlane.gatherers,
                 HeadMcpServers(launchSpecFactory.headConfigDirs(), statePaths),
                 HeadAgentTools { key ->
-                    controlPlane.modes?.takeIf { m -> m.catalog.modes.any { it.manifest.kind == ModeKind.DOOR } }
-                        ?.let { ModeTools(it, key) }
+                    controlPlane.modes?.takeIf { m ->
+                        m.catalog.modes.any { it.manifest.kind == ModeKind.DOOR && it.tools.isNotEmpty() }
+                    }?.let { ModeTools(it, key) }
                 },
                 hooks = HeadModeHooks { key ->
                     controlPlane.modes?.takeIf { m -> m.catalog.modes.any { it.hooks.isNotEmpty() } }

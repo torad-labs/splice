@@ -98,9 +98,11 @@ internal class McpHarnessSync(
 
     private fun syncAgy(inputs: List<McpServerInput>, sharing: McpSharing): HarnessSyncOutcome {
         val plan = sharing.plan(inputs, McpHarness.AGY.wire)
-        val entries = plan.rewritten.entries.mapNotNull { (name, elem) ->
-            (elem as? JsonObject)?.let { name to it }
-        }.toMap()
+        val entries = LinkedHashMap<String, JsonObject>()
+        plan.rewritten.forEach { (name, elem) -> (elem as? JsonObject)?.let { entries[name] = it } }
+        if (McpHarness.AGY.definition.peer?.autoSubscribe == true) {
+            entries[PEER_MCP_SERVER] = PeerMcpLaunch(env).entry()
+        }
         val target = discovery.agyConfigFile()
         return try {
             val changed = agyWriter.sync(target, entries)

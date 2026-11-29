@@ -8,10 +8,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal const val PEER_USAGE =
-    "register <name> [--cwd DIR] [--send-to A,B] [--owner PID] | " +
+    "register <name> [--cwd DIR] [--send-to A,B] [--owner PID] [--display-name NAME] [--seat SEAT] | " +
         "attach [<name>] [--name NAME] [--cwd DIR] [--send-to A,B] [--owner PID] [--harness NAME] " +
         "[--env] [--json] [--hook] | " +
-        "list [--json] | revoke <name> [--purge] | " +
+        "list [--json] | prune [--stale-days N] [--purge] [--dry-run] [--json] | revoke <name> [--purge] | " +
         "rotate <name> | " +
         "webhook set <name> <url> [--bearer-file F] | webhook clear <name> | webhook test <name> | " +
         "limit <name> <per-minute> <burst> | limit <name> --default | " +

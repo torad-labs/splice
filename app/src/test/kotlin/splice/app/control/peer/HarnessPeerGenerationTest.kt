@@ -31,7 +31,7 @@ class HarnessPeerGenerationTest {
             val store = PeerStore(dir)
             val drivers = drivers(store, output)
             val processes = PeerOwnerProcesses()
-            val child = ProcessBuilder("/bin/cat").start()
+            val child = ProcessBuilder("/bin/sh", "-c", "read _").start()
             val old = try {
                 val owner = checkNotNull(processes.capture(child.pid()))
                 val request = PeerRequest("local-peer", dir.toString(), listOf("*"), owner, harness = "local-agent")

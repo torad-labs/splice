@@ -16,6 +16,7 @@ import splice.core.harness.HarnessPeerProtocol
 import splice.core.mcp.McpHarness
 import splice.core.util.LogSafe
 import splice.http.JsonBody
+import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRefusal
@@ -49,7 +50,10 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
         val harness = McpHarness.CLAUDE.definition
         if (harness.peer?.autoSubscribe != true) return false
         val owner = processes.capture(pid) ?: return false
-        val registered = registerValid(PeerRequest("cc-$pid", cwd, listOf("*"), owner, true, harness.wire), owner)
+        val seat = parts.seatd?.resolveSeat("cc-$pid", pid = pid)?.seat
+        val label = seat?.let { PeerLabel(displayName = it, seat = it) } ?: PeerLabel()
+        val request = PeerRequest("cc-$pid", cwd, listOf("*"), owner, true, harness.wire, label)
+        val registered = registerValid(request, owner)
         return registered.status == HttpStatusCode.Created || registered.status == HttpStatusCode.OK
     }
 
@@ -77,7 +81,9 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
         val cwd = if (body?.containsKey("cwd") == true) PeerReplies.string(body, "cwd") else UserHome.dir().toString()
         val sendTo = sendTo(body)
         if (cwd == null || sendTo == null) return ParsedRequest.Bad("cwd is a path and sendTo a list of names")
-        return bind(body, PeerRequest(name, cwd, sendTo, owner))
+        val displayName = PeerReplies.string(body, "displayName")?.trim()?.takeIf(String::isNotEmpty)
+        val seat = PeerReplies.string(body, "seat")?.trim()?.takeIf(String::isNotEmpty)
+        return bind(body, PeerRequest(name, cwd, sendTo, owner, label = PeerLabel(displayName ?: seat, seat)))
     }
 
     private fun bind(body: JsonObject?, request: PeerRequest): ParsedRequest {
@@ -116,10 +122,14 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
         } else {
             parts.log("[peers] registered ${LogSafe.str(name)} again\n")
         }
+        val label = store.labels[name]
         return PeerReplies.ok(
             if (created) HttpStatusCode.Created else HttpStatusCode.OK,
             buildJsonObject {
                 put("name", name)
+                put("peerId", name)
+                label?.displayName?.let { put("displayName", it) }
+                label?.seat?.let { put("seat", it) }
                 put("sessionId", outcome.config.sessionId)
                 put("keyFile", outcome.keyFile.toString())
                 put("socket", socket)

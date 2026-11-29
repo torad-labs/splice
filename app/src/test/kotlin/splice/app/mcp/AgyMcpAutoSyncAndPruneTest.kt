@@ -221,7 +221,7 @@ class AgyMcpAutoSyncAndPruneTest {
                 while (ticks.isEmpty()) yield()
 
                 val afterStart = readServers(fixture.agyFile)
-                assertEquals(setOf("eli-brain", "exa", "user-only"), afterStart.keys)
+                assertEquals(setOf("eli-brain", "exa", "splice-peers", "user-only"), afterStart.keys)
                 val exa = afterStart.getValue("exa").jsonObject
                 assertEquals("https://mcp.exa.ai/mcp", exa.getValue("serverUrl").jsonPrimitive.content)
                 assertEquals("test-key", exa.getValue("headers").jsonObject.getValue("x-api-key").jsonPrimitive.content)
@@ -234,18 +234,20 @@ class AgyMcpAutoSyncAndPruneTest {
 
                 fixture.writeClaude(3, onlyBrain, 20)
                 driveTick(ticks)
-                assertEquals(setOf("eli-brain", "user-only"), readServers(fixture.agyFile).keys)
+                assertEquals(setOf("eli-brain", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
 
                 Files.writeString(fixture.claudeJson, "{broken-half-written-json")
                 Files.setLastModifiedTime(fixture.claudeJson, FileTime.from(Instant.now().plusSeconds(30)))
                 driveTick(ticks)
-                assertEquals(setOf("eli-brain", "user-only"), readServers(fixture.agyFile).keys)
+                assertEquals(setOf("eli-brain", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
                 assertTrue(logs.any { "startup" in it || "change skipped" in it })
 
                 fixture.writeClaude(4, "", 40)
                 driveTick(ticks)
-                assertEquals(setOf("user-only"), readServers(fixture.agyFile).keys)
-                assertTrue(readRoot(AgyMcpManagedState(fixture.paths).file).getValue("managed").jsonArray.isEmpty())
+                assertEquals(setOf("splice-peers", "user-only"), readServers(fixture.agyFile).keys)
+                val managed = readRoot(AgyMcpManagedState(fixture.paths).file)
+                    .getValue("managed").jsonArray.map { it.jsonPrimitive.content }
+                assertEquals(listOf("splice-peers"), managed)
 
                 ticks.removeFirst().complete(false)
             }

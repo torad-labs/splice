@@ -14,7 +14,10 @@ import splice.app.control.peer.PeerMail
 import splice.app.control.peer.PriorSend
 import splice.app.control.peer.SentRecord
 import splice.app.control.peer.WebhookTestResult
+import splice.core.util.Cancellables
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.peer.PeerSubmission
 import splice.sessions.peer.SendOutcome
@@ -28,6 +31,24 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+private const val STATUS_UNAVAILABLE = "unavailable"
+
+private val RECEIPT_STATUS_MAP: Map<String, String> = mapOf(
+    "delivered" to PeerSubmission.DELIVERED.wire,
+    "held" to PeerSubmission.QUEUED.wire,
+    "unconfirmed" to "unconfirmed",
+    "denied" to STATUS_UNAVAILABLE,
+    "refused" to STATUS_UNAVAILABLE,
+    "dropped" to STATUS_UNAVAILABLE,
+    "expired" to STATUS_UNAVAILABLE,
+)
+
+private val OUTCOME_STATUS_MAP: Map<String, String> = mapOf(
+    "submitted" to PeerSubmission.ACCEPTED.wire,
+    "failed" to STATUS_UNAVAILABLE,
+    "refused" to STATUS_UNAVAILABLE,
+)
 
 internal class PeerMailbox(
     private val store: PeerStore,
@@ -60,7 +81,7 @@ internal class PeerMailbox(
             }
             put("at", record.at)
             put("outcome", record.outcome)
-            put("status", status(record.outcome, receipt?.status))
+            put("status", RECEIPT_STATUS_MAP[receipt?.status] ?: OUTCOME_STATUS_MAP[record.outcome] ?: record.outcome)
             put("reason", receipt?.detail ?: record.detail)
             put("detail", record.detail)
             if (receipt == null) {
@@ -72,18 +93,6 @@ internal class PeerMailbox(
                     put("at", receipt.at)
                 }
             }
-        }
-    }
-
-    private fun status(outcome: String, receipt: String?): String = when (receipt) {
-        "delivered" -> PeerSubmission.DELIVERED.wire
-        "held", "queued" -> PeerSubmission.QUEUED.wire
-        "unconfirmed" -> "unconfirmed"
-        "denied", "refused", "dropped", "expired" -> "unavailable"
-        else -> when (outcome) {
-            "submitted" -> PeerSubmission.ACCEPTED.wire
-            "failed", "refused" -> "unavailable"
-            else -> outcome
         }
     }
 
@@ -142,6 +151,21 @@ internal class PeerMailbox(
 
     override fun webhookChanged(name: String) {
         journal(name).resetWebhookCursor()
+    }
+
+    override fun lastActivityAt(name: String): Long? {
+        val peerDir = dir(name)
+        return listOf("journal.jsonl", "outbox.jsonl", "helper.json")
+            .map { peerDir.resolve(it) }
+            .filter { Files.isRegularFile(it) }
+            .mapNotNull { file ->
+                Cancellables.runCatchingCancellable { Files.getLastModifiedTime(file).toMillis() }
+                    .onFailure {
+                        log("[peers] ${LogSafe.str(name)}: stat failed (${SafeFailureText.render(it)})\n")
+                    }
+                    .getOrNull()
+            }
+            .maxOrNull()
     }
 
     private fun dir(name: String): Path = stateDir.resolve("peers").resolve(name)

@@ -19,8 +19,11 @@ class SplicePluginTest {
     private val plugin = SplicePlugin()
 
     @Test
-    fun `all 10 bundled resources load, plugin json has real version, and copied refs match sources`() {
-        assertEquals(listOf("splice-mods", "splice-usage", "splice-desktop-policy"), plugin.skillNames())
+    fun `all 11 bundled resources load, plugin json has real version, and copied refs match sources`() {
+        assertEquals(
+            listOf("splice-mods", "splice-usage", "splice-desktop-policy", "splice-peer"),
+            plugin.skillNames(),
+        )
         assertNull(plugin.readSkill("nonexistent"))
 
         val loader = SplicePlugin::class.java.classLoader
@@ -50,12 +53,16 @@ class SplicePluginTest {
             "skills/splice-desktop-policy/SKILL.md",
             "skills/splice-desktop-policy/references/policy-catalog.md",
             "skills/splice-desktop-policy/references/ccd-policy.json",
+            "skills/splice-peer/SKILL.md",
         )
         expectedResources.forEach { rel ->
             val bytes = loader.getResourceAsStream("splice/plugin/$rel")?.use { it.readBytes() }
             assertTrue(bytes != null && bytes.isNotEmpty(), "missing or empty classpath resource: $rel")
         }
+        assertCopiedRefsMatchSources(loader)
+    }
 
+    private fun assertCopiedRefsMatchSources(loader: ClassLoader) {
         val contractPath = listOf(Path.of("../mods/contract/index.ts"), Path.of("mods/contract/index.ts"))
             .first { Files.isRegularFile(it) }
         val bundledContract = requireNotNull(
@@ -83,6 +90,7 @@ class SplicePluginTest {
         assertTrue(Files.isRegularFile(target.resolve("skills/splice-mods/references/contract.ts")))
         assertTrue(Files.isRegularFile(target.resolve("skills/splice-usage/references/cli-and-api.md")))
         assertTrue(Files.isRegularFile(target.resolve("skills/splice-desktop-policy/references/ccd-policy.json")))
+        assertTrue(Files.isRegularFile(target.resolve("skills/splice-peer/SKILL.md")))
 
         assertEquals(PluginLayResult.Current(target), plugin.layPlugin(target))
 
@@ -119,12 +127,14 @@ class SplicePluginTest {
                 PluginLayResult.Written(agentsSkills.resolve("splice-mods")),
                 PluginLayResult.SkippedUserOwned(userDir),
                 PluginLayResult.Written(agentsSkills.resolve("splice-desktop-policy")),
+                PluginLayResult.Written(agentsSkills.resolve("splice-peer")),
             ),
             laid,
         )
         assertEquals(userContent, Files.readString(userDir.resolve("SKILL.md")))
         assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-mods/references/contract.ts")))
         assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-desktop-policy/references/ccd-policy.json")))
+        assertTrue(Files.isRegularFile(agentsSkills.resolve("splice-peer/SKILL.md")))
 
         val retired = plugin.retireAgentSkills(agentsSkills)
         assertEquals(
@@ -132,11 +142,13 @@ class SplicePluginTest {
                 PluginRetireResult.Removed(agentsSkills.resolve("splice-mods")),
                 PluginRetireResult.SkippedUserOwned(userDir),
                 PluginRetireResult.Removed(agentsSkills.resolve("splice-desktop-policy")),
+                PluginRetireResult.Removed(agentsSkills.resolve("splice-peer")),
             ),
             retired,
         )
         assertFalse(Files.exists(agentsSkills.resolve("splice-mods")))
         assertFalse(Files.exists(agentsSkills.resolve("splice-desktop-policy")))
+        assertFalse(Files.exists(agentsSkills.resolve("splice-peer")))
         assertEquals(userContent, Files.readString(userDir.resolve("SKILL.md")))
     }
 
@@ -167,7 +179,7 @@ class SplicePluginTest {
 
             val laid = plugin.layDefaults(env)
             assertEquals(PluginLayResult.Written(home.resolve(".claude/skills/splice")), laid.plugin)
-            assertEquals(3, laid.agentSkills.size)
+            assertEquals(4, laid.agentSkills.size)
             assertTrue(laid.agentSkills.all { it is PluginLayResult.Written })
             assertTrue(plugin.statusDefaults(env).all { it.state == PluginTargetState.Installed })
 

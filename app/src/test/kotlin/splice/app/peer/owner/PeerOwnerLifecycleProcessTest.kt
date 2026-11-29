@@ -63,7 +63,7 @@ private class OwnedPeerProcesses(private val dir: Path) : AutoCloseable {
         check(SecureFile.ownerOnlyDirectory(PeerStateFiles(state, PROCESS_PEER).dir) == null)
     }
 
-    val harness: Process = ProcessBuilder("sleep", "120").start()
+    val harness: Process = ProcessBuilder("/bin/sh", "-c", "read _").start()
 
     suspend fun start(): Process {
         val owner = checkNotNull(PeerOwnerProcesses().capture(harness.pid()))

@@ -10,14 +10,20 @@ import splice.app.control.peer.PeerParts
 import splice.app.control.peer.PeerServiceSource
 import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
+import splice.app.control.peer.ProcessSeatdCommandRunner
+import splice.app.control.peer.SeatdPeerBridge
 import splice.core.config.UserHome
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.SessionSource
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class PeersWiring(private val env: EnvReader = EnvReader(System::getenv)) {
@@ -42,7 +48,8 @@ internal class PeersWiring(private val env: EnvReader = EnvReader(System::getenv
         services: PeerServiceSource,
     ): PeersMount {
         val outbox = PeerNoteSocket(ProcessDispatchers().io(), registryDirs = registryDirs())
-        return PeersMount(PeerParts(store, sessions, outbox, services, log), guard)
+        val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env))
+        return PeersMount(PeerParts(store, sessions, outbox, services, log, seatd = seatd), guard)
     }
 
     /**
@@ -53,15 +60,31 @@ internal class PeersWiring(private val env: EnvReader = EnvReader(System::getenv
      */
     fun services(store: PeerStore?, stateDir: Path, slice: String, scope: CoroutineScope, log: LogSink): PeerServices {
         if (store == null) return PeerServices()
-        val runtimeDir = env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        val runtimeDir = resolveRuntimeDir(log)
         val places = PeerPlaces(settingsDir(), stateDir, registryDirs(), runtimeDir, slice)
-        val supervisor = PeerSupervisor(store, places, env, ProcessDispatchers().io(), log)
+        val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env))
+        val supervisor = PeerSupervisor(store, places, env, ProcessDispatchers().io(), log, seatd = seatd)
         scope.launch { supervisor.run() }
         return PeerServices(supervisor, PeerMailbox(store, stateDir, log))
     }
 
     /** Where Claude Code's registry records sit; a send's key file and a receipt's are looked for here. */
     fun registryDirs(): List<Path> = listOf(UserHome.claudeDir(env).resolve("sessions"))
+
+    /** Resolves `$XDG_RUNTIME_DIR`, falling back to `/run/user/<uid>` on Linux so sockets match Claude's folder. */
+    private fun resolveRuntimeDir(log: LogSink): Path? {
+        val explicit = env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        if (explicit != null) return explicit
+        return Cancellables.runCatchingCancellable {
+            val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Int)?.toLong() ?: return null
+            val candidate = Path.of("/run/user", uid.toString())
+            val ok = Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS) &&
+                Files.getOwner(candidate, LinkOption.NOFOLLOW_LINKS).name == System.getProperty("user.name").orEmpty()
+            candidate.takeIf { ok }
+        }.onFailure {
+            log("[peers] runtime directory probe failed: ${SafeFailureText.render(it)}\n")
+        }.getOrNull()
+    }
 
     private fun settingsDir(): Path = TopologyLoader.configPath(env).toAbsolutePath().parent
 }

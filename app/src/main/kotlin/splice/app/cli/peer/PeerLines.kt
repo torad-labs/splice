@@ -41,7 +41,7 @@ internal class PeerLines(private val out: TerminalOutput) {
     }
 
     fun status(body: JsonObject) {
-        out.line(JsonScalars.str(body, OUTCOME) ?: "unknown")
+        out.line(JsonScalars.str(body, OUTCOME) ?: JsonScalars.str(body, "status") ?: "unknown")
         val receipt = body["receipt"] as? JsonObject
         if (receipt == null) {
             out.line("no problem reported")
@@ -64,7 +64,24 @@ internal class PeerLines(private val out: TerminalOutput) {
         val scope = (peer["sendTo"] as? JsonArray).orEmpty().joinToString(",") { JsonScalars.strOrEmpty(it) }
         val webhook = (peer["webhook"] as? JsonObject)?.let { host(JsonScalars.str(it, "url")) } ?: "none"
         val unread = (peer["inbox"] as? JsonObject)?.let { JsonScalars.long(it, "unread") } ?: 0L
-        return "${JsonScalars.str(peer, "name")}  $alive  pid $pid  send-to $scope  webhook $webhook  unread $unread"
+        val identity = peerIdentity(peer)
+        return "$identity  $alive  pid $pid  send-to $scope  webhook $webhook  unread $unread"
+    }
+
+    private fun peerIdentity(peer: JsonObject): String {
+        val name = JsonScalars.str(peer, "name").orEmpty()
+        val display = JsonScalars.str(peer, "displayName")?.takeIf(String::isNotBlank) ?: name
+        val peerId = JsonScalars.str(peer, "peerId")?.takeIf(String::isNotBlank) ?: name
+        val seat = JsonScalars.str(peer, "seat")?.takeIf(String::isNotBlank)
+        val session = JsonScalars.str(peer, "sessionId")?.takeIf(String::isNotBlank)
+        val transport = JsonScalars.str(peer, "transport")?.takeIf(String::isNotBlank)
+        val details = buildList {
+            seat?.let { add("seat: $it") }
+            add("id: $peerId")
+            session?.let { add("session: $it") }
+            transport?.let { add("transport: $it") }
+        }
+        return "$display (${details.joinToString(" · ")})"
     }
 
     private fun headline(record: JsonObject): String {

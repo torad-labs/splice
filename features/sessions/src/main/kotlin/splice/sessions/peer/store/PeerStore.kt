@@ -9,6 +9,7 @@ import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.PeerKeyRef
+import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.PeerPrincipal
 import splice.sessions.peer.PeerWebhook
 import splice.sessions.peer.codex.CodexBinding
@@ -28,36 +29,6 @@ private const val PEER_KEY = "peer.key"
 internal const val WEBHOOK_SECRET = "webhook.secret"
 private const val WEBHOOK_BEARER = "webhook.bearer"
 private const val FIRST_KEY_ID = "k1"
-
-/** What a register asks for. [cwd] is absolute; [sendTo] is `["*"]` or names and session ids. */
-public data class PeerRequest(
-    val name: String,
-    val cwd: String,
-    val sendTo: List<String>,
-    val owner: NativeProcess? = null,
-    val nativeInbox: Boolean = false,
-    val harness: String? = null,
-)
-
-/** Why a register was refused: a request that can never succeed, or a name that is reserved or taken (400 and 409). */
-public enum class PeerRefusal { INVALID, TAKEN }
-
-/** What a register did to the peer it answers: made it, brought the one there up to date, or found it as asked. */
-public enum class RegisterOutcome { CREATED, UPDATED, SAME }
-
-/** The answer to a register: the peer and its key file, or why not. */
-public sealed class PeerRegistration {
-    public data class Registered(
-        val config: PeerConfig,
-        val keyFile: Path,
-        val outcome: RegisterOutcome = RegisterOutcome.CREATED,
-    ) : PeerRegistration()
-
-    public data class Refused(val why: PeerRefusal, val reason: String) : PeerRegistration()
-}
-
-/** The webhook files a set wrote; never their contents. */
-public data class WebhookFiles(val secretFile: Path, val bearer: Boolean)
 
 /**
  * The peers a user registered, under `<settings dir>/peers/<name>/` (spec 2 and 2.1): peer.json, the one copy of each
@@ -114,6 +85,11 @@ public class PeerStore(
     }.toMap()
 
     @Volatile
+    private var peerLabels: Map<String, PeerLabel> = booted.mapNotNull { file ->
+        folder.readLabel(file.name)?.let { file.name to it }
+    }.toMap()
+
+    @Volatile
     private var byKeyHash: Map<String, String> = peers.values.associate { it.keySha256 to it.name }
 
     /** When each codex peer last attached since this store loaded: a thread's end before it does not revoke it. */
@@ -145,6 +121,9 @@ public class PeerStore(
 
     /** The configured harness, when this peer was registered by a launch. */
     public val harnesses: Map<String, String> get() = harnessIds
+
+    /** Optional readable display name and seatd seat name per registered peer. */
+    public val labels: Map<String, PeerLabel> get() = peerLabels
 
     /**
      * Registers [request]'s thread as the codex peer `codex-<thread>`, or brings the one there up to date: peer.key
@@ -182,11 +161,17 @@ public class PeerStore(
         return byKeyHash[keys.hash(bearer)]?.let { PeerPrincipal(it) }
     }
 
-    /** Whether [config]'s send scope admits a resolved target, by its name or its session id (spec 10, scope). */
-    public fun mayReach(config: PeerConfig, targetName: String?, targetSessionId: String?): Boolean =
+    /** Whether [config]'s send scope admits a resolved target, by its name, session id, or seat aliases (spec 10). */
+    public fun mayReach(
+        config: PeerConfig,
+        targetName: String?,
+        targetSessionId: String?,
+        targetAliases: Collection<String> = emptyList(),
+    ): Boolean =
         ANY_TARGET in config.sendTo ||
             (targetName != null && targetName in config.sendTo) ||
-            (targetSessionId != null && targetSessionId in config.sendTo)
+            (targetSessionId != null && targetSessionId in config.sendTo) ||
+            targetAliases.any { it in config.sendTo }
 
     /**
      * Registers [request]'s peer: peer.key, then peer.json. [liveNames] are the names running registry records carry
@@ -202,27 +187,21 @@ public class PeerStore(
                 return@withLock when (val again = reregister.decide(existing, request)) {
                     is RegisterAgain.Refused -> again.answer
                     is RegisterAgain.Keep -> {
+                        val merged = PeerMapOps.saveLabel(folder, request.name, peerLabels[request.name], request.label)
+                        val outcome = PeerMapOps.outcome(again.outcome, merged != peerLabels[request.name])
                         if (again.outcome == RegisterOutcome.UPDATED) folder.write(again.file)
-                        PeerRegistration.Registered(publish(again.file), folder.keyFile(request.name), again.outcome)
+                        peerLabels = PeerMapOps.putOrRemove(peerLabels, request.name, merged)
+                        PeerRegistration.Registered(publish(again.file), folder.keyFile(request.name), outcome)
                     }
                 }
             }
             val refused = rules.taken(request, liveNames, handNamed, folder)
             if (refused != null) return@withLock refused
             val key = keys.mint()
-            val now = clock.millis()
-            val file = PeerFile(
-                name = request.name,
-                sessionId = UUID.randomUUID().toString(),
-                createdAt = now,
-                cwd = request.cwd,
-                key = PeerFileKey(FIRST_KEY_ID, keys.hash(key), rotatedAt = now),
-                scope = PeerFileScope(request.sendTo),
-                owner = request.owner?.let { PeerFileOwner(it.pid, it.procStart, it.pidDomain) },
-                nativeInbox = request.nativeInbox,
-                harness = request.harness,
-            )
+            val file = PeerMapOps.newFile(request, keys.hash(key), clock.millis())
             folder.create(file, key)
+            val label = PeerMapOps.saveLabel(folder, request.name, null, request.label)
+            peerLabels = PeerMapOps.putOrRemove(peerLabels, request.name, label)
             PeerRegistration.Registered(publish(file), folder.keyFile(request.name))
         }
 
@@ -245,6 +224,7 @@ public class PeerStore(
         owners = owners - name
         nativeInboxNames = nativeInboxNames - name
         harnessIds = harnessIds - name
+        peerLabels = peerLabels - name
         attachedAt.remove(name)
         byKeyHash = byKeyHash.filterValues { it != name }
         folder.deleteTree(folder.dir(name))
@@ -297,13 +277,46 @@ public class PeerStore(
     private fun publish(file: PeerFile): PeerConfig {
         val config = folder.config(file)
         peers = peers + (file.name to config)
-        codexes = codexPeers.binding(file)?.let { codexes + (file.name to it) } ?: (codexes - file.name)
-        owners = file.owner?.let { owners + (file.name to NativeProcess(it.pid, it.procStart, it.pidDomain)) }
-            ?: (owners - file.name)
-        nativeInboxNames = if (file.nativeInbox) nativeInboxNames + file.name else nativeInboxNames - file.name
-        harnessIds = file.harness?.let { harnessIds + (file.name to it) } ?: (harnessIds - file.name)
+        codexes = PeerMapOps.putOrRemove(codexes, file.name, codexPeers.binding(file))
+        owners = PeerMapOps.putOrRemove(owners, file.name, PeerMapOps.owner(file))
+        nativeInboxNames = PeerMapOps.toggle(nativeInboxNames, file.name, file.nativeInbox)
+        harnessIds = PeerMapOps.putOrRemove(harnessIds, file.name, file.harness)
         byKeyHash = byKeyHash.filterValues { it != file.name } + (config.keySha256 to file.name)
         return config
+    }
+
+    private object PeerMapOps {
+        fun owner(file: PeerFile): NativeProcess? =
+            file.owner?.let { NativeProcess(it.pid, it.procStart, it.pidDomain) }
+
+        fun newFile(request: PeerRequest, keyHash: String, now: Long): PeerFile = PeerFile(
+            name = request.name,
+            sessionId = UUID.randomUUID().toString(),
+            createdAt = now,
+            cwd = request.cwd,
+            key = PeerFileKey(FIRST_KEY_ID, keyHash, rotatedAt = now),
+            scope = PeerFileScope(request.sendTo),
+            owner = request.owner?.let { PeerFileOwner(it.pid, it.procStart, it.pidDomain) },
+            nativeInbox = request.nativeInbox,
+            harness = request.harness,
+        )
+
+        fun saveLabel(folder: PeerFolder, name: String, existing: PeerLabel?, incoming: PeerLabel): PeerLabel? {
+            val display = incoming.displayName ?: existing?.displayName
+            val seat = incoming.seat ?: existing?.seat
+            val merged = PeerLabel(display, seat).takeIf { it.displayName != null || it.seat != null }
+            if (merged != null && merged != existing) folder.writeLabel(name, merged)
+            return merged
+        }
+
+        fun outcome(base: RegisterOutcome, labelChanged: Boolean): RegisterOutcome =
+            if (labelChanged) RegisterOutcome.UPDATED else base
+
+        fun <T> putOrRemove(map: Map<String, T>, key: String, value: T?): Map<String, T> =
+            if (value == null) map - key else map + (key to value)
+
+        fun toggle(set: Set<String>, key: String, include: Boolean): Set<String> =
+            if (include) set + key else set - key
     }
 }
 
@@ -328,8 +341,10 @@ internal class PeerFolder(val root: Path) {
      *  be registered again. */
     fun create(file: PeerFile, key: String) {
         Cancellables.runCatchingCancellable {
-            ownerOnly(root)
-            ownerOnly(dir(file.name))
+            for (folder in listOf(root, dir(file.name))) {
+                val open = SecureFile.ownerOnlyDirectory(folder)
+                check(open == null) { "peer folder $folder is not owner-only: $open" }
+            }
             writeKey(file.name, key)
             write(file)
         }.onFailure { failure ->
@@ -343,8 +358,25 @@ internal class PeerFolder(val root: Path) {
     }
 
     fun write(file: PeerFile) {
-        val text = json.encodeToString(PeerFile.serializer(), file) + "\n"
-        SecureFile.writeAtomic0600(dir(file.name).resolve(PEER_JSON), text)
+        writeJson(file.name, PEER_JSON, json.encodeToString(PeerFile.serializer(), file) + "\n")
+    }
+
+    fun writeLabel(name: String, label: PeerLabel) {
+        val text = json.encodeToString(PeerFileLabel.serializer(), PeerFileLabel(label.displayName, label.seat)) + "\n"
+        writeJson(name, "label.json", text)
+    }
+
+    private fun writeJson(name: String, fileName: String, text: String) {
+        SecureFile.writeAtomic0600(dir(name).resolve(fileName), text)
+    }
+
+    fun readLabel(name: String): PeerLabel? {
+        val path = dir(name).resolve("label.json")
+        if (!Files.isRegularFile(path)) return null
+        val parsed = Cancellables.runCatchingBestEffort {
+            json.decodeFromString(PeerFileLabel.serializer(), Files.readString(path))
+        }.getOrNull() ?: return null
+        return PeerLabel(parsed.displayName, parsed.seat).takeIf { it.displayName != null || it.seat != null }
     }
 
     /** Writes webhook.secret and, when given, webhook.bearer; an older bearer is removed when none is given. */
@@ -396,10 +428,5 @@ internal class PeerFolder(val root: Path) {
         if (!Files.exists(dir)) return
         val paths = Files.walk(dir).use { stream -> stream.sorted(Comparator.reverseOrder()).toList() }
         paths.forEach { Files.deleteIfExists(it) }
-    }
-
-    private fun ownerOnly(dir: Path) {
-        val open = SecureFile.ownerOnlyDirectory(dir)
-        check(open == null) { "peer folder $dir is not owner-only: $open" }
     }
 }

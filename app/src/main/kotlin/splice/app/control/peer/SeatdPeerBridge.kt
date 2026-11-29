@@ -1,0 +1,192 @@
+// Bridge to the local `seatd` CLI (--json mode) for seat discovery, readable peer display names, liveness checks,
+// and session inspection/control (`read_peer_session`, `stop_peer_session`, `resume_peer_session`).
+// Agent-to-agent messaging NEVER routes through `seatd send-message` / `seatd inbox send` — those stay reserved for
+// human / app / voice input, while peer messages travel strictly over Splice's UDS socket system.
+package splice.app.control.peer
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.app.cli.session.SEATD_JSON_FLAG
+import splice.core.perf.OutcomeTag
+import splice.core.util.JsonScalars
+
+// why: list/status/screen/stop/resume are local socket calls that finish in milliseconds; cap hung daemons.
+private const val SEATD_QUICK_TIMEOUT_MS = 5_000L
+
+private const val SEATD_RESULT_KEY = "result"
+
+internal data class SeatdSeat(
+    val seat: String,
+    val pid: Long? = null,
+    val exited: Boolean = false,
+    val workDir: String? = null,
+    val activity: String? = null,
+    val transport: Transport = Transport(),
+    val session: Session = Session(),
+) {
+    data class Transport(val io: String? = null)
+
+    data class Session(val hostSession: String? = null, val launchedAs: String? = null)
+
+    val io: String? get() = transport.io
+    val hostSession: String? get() = session.hostSession
+    val launchedAs: String? get() = session.launchedAs
+    val isPipe: Boolean get() = io == "pipe"
+    val alive: Boolean get() = !exited
+}
+
+internal data class SeatdActionResult(
+    val ok: Boolean,
+    val seat: String,
+    val body: JsonObject?,
+    val error: String?,
+)
+
+internal class SeatdPeerBridge(
+    private val runner: SeatdCommandRunner = ProcessSeatdCommandRunner(),
+) {
+    /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable. */
+    suspend fun listSeats(): List<SeatdSeat>? {
+        val exec = runner.run(listOf("list", "--by", "none", SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
+        val result = Wire.okResult(exec) ?: return null
+        val seats = result["seats"] as? JsonArray ?: return emptyList()
+        return seats.mapNotNull { Wire.parseSeat(it as? JsonObject) }
+    }
+
+    /** Matches a live seat by explicit hint, seat name, session id, launchedAs, or pid / `cc-<pid>`. */
+    suspend fun resolveSeat(
+        query: String,
+        pid: Long? = null,
+        sessionId: String? = null,
+        seatHint: String? = null,
+    ): SeatdSeat? = listSeats()?.let { matchSeat(it, query, pid, sessionId, seatHint) }
+
+    fun matchSeat(
+        seats: List<SeatdSeat>,
+        query: String,
+        pid: Long? = null,
+        sessionId: String? = null,
+        seatHint: String? = null,
+    ): SeatdSeat? {
+        val live = seats.filter { it.alive }
+        return Wire.matchByName(live, query, sessionId, seatHint) ?: Wire.matchByPid(live, query, pid)
+    }
+
+    /** Reads `seatd status` plus `seatd read-screen` or `seatd capture` for [seatName]. */
+    suspend fun readSession(
+        seatName: String,
+        since: String? = null,
+        capture: Boolean = false,
+        lines: Int? = null,
+    ): SeatdActionResult {
+        val statusExec = runner.run(listOf("status", seatName, SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
+        val statusResult = Wire.okResult(statusExec)
+            ?: return SeatdActionResult(false, seatName, null, Wire.failureReason(statusExec))
+        val screenExec = runner.run(Wire.screenArgs(seatName, since, capture, lines), SEATD_QUICK_TIMEOUT_MS)
+        return SeatdActionResult(true, seatName, Wire.sessionBody(seatName, statusResult, screenExec, capture), null)
+    }
+
+    suspend fun stopSeat(seatName: String): SeatdActionResult {
+        val exec = runner.run(listOf("stop", seatName, SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
+        val result = Wire.okResult(exec)
+        return if (result != null) {
+            SeatdActionResult(true, seatName, result, null)
+        } else {
+            SeatdActionResult(false, seatName, null, Wire.failureReason(exec))
+        }
+    }
+
+    suspend fun resumeSeat(seatName: String, session: String? = null): SeatdActionResult {
+        val extra = session?.let { listOf("--session", it) }.orEmpty()
+        val exec = runner.run(listOf("resume", seatName) + extra + SEATD_JSON_FLAG, SEATD_QUICK_TIMEOUT_MS)
+        val result = Wire.okResult(exec)
+        return if (result != null) {
+            SeatdActionResult(true, seatName, result, null)
+        } else {
+            SeatdActionResult(false, seatName, null, Wire.failureReason(exec))
+        }
+    }
+
+    private object Wire {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        fun okResult(exec: SeatdExecResult): JsonObject? {
+            val env = parseEnvelope(exec) ?: return null
+            if ((env[OutcomeTag.OK.wire] as? JsonPrimitive)?.booleanOrNull != true) return null
+            return env[SEATD_RESULT_KEY] as? JsonObject ?: JsonObject(emptyMap())
+        }
+
+        fun matchByName(live: List<SeatdSeat>, query: String, sessionId: String?, seatHint: String?): SeatdSeat? =
+            live.firstOrNull { seatHint != null && it.seat == seatHint }
+                ?: live.firstOrNull { it.seat == query }
+                ?: live.firstOrNull { it.hostSession == query }
+                ?: live.firstOrNull { sessionId != null && it.hostSession == sessionId }
+                ?: live.firstOrNull { it.launchedAs == query }
+
+        fun matchByPid(live: List<SeatdSeat>, query: String, pid: Long?): SeatdSeat? {
+            val fromQuery = query.removePrefix("cc-").takeIf { query.startsWith("cc-") }?.toLongOrNull()
+                ?: query.toLongOrNull()
+            return live.firstOrNull { pid != null && it.pid == pid }
+                ?: live.firstOrNull { fromQuery != null && it.pid == fromQuery }
+        }
+
+        fun screenArgs(seatName: String, since: String?, capture: Boolean, lines: Int?): List<String> =
+            if (capture) {
+                val extra = lines?.let { listOf("--lines", it.toString()) }.orEmpty()
+                listOf("capture", seatName) + extra + SEATD_JSON_FLAG
+            } else {
+                val extra = since?.let { listOf("--since", it) }.orEmpty()
+                listOf("read-screen", seatName) + extra + SEATD_JSON_FLAG
+            }
+
+        fun sessionBody(
+            seatName: String,
+            statusResult: JsonObject,
+            screenExec: SeatdExecResult,
+            capture: Boolean,
+        ): JsonObject {
+            val field = if (capture) "capture" else "screen"
+            val screenResult = okResult(screenExec)
+            return buildJsonObject {
+                put("seat", seatName)
+                put("status", statusResult)
+                if (screenResult != null) put(field, screenResult) else put("${field}Error", failureReason(screenExec))
+            }
+        }
+
+        fun parseSeat(obj: JsonObject?): SeatdSeat? {
+            val name = JsonScalars.str(obj, "seat") ?: return null
+            val exited = (obj?.get("exited") as? JsonPrimitive)?.booleanOrNull ?: false
+            return SeatdSeat(
+                seat = name,
+                pid = JsonScalars.long(obj, "pid"),
+                exited = exited,
+                workDir = JsonScalars.str(obj, "workDir"),
+                activity = JsonScalars.str(obj, "assessedActivity") ?: JsonScalars.str(obj, "activity"),
+                transport = SeatdSeat.Transport(io = JsonScalars.str(obj, "io")),
+                session = SeatdSeat.Session(
+                    hostSession = JsonScalars.str(obj, "hostSession"),
+                    launchedAs = JsonScalars.str(obj, "launchedAs"),
+                ),
+            )
+        }
+
+        fun failureReason(exec: SeatdExecResult): String {
+            val env = parseEnvelope(exec)
+            return JsonScalars.str(env, "reason")
+                ?: JsonScalars.str(env, "error")
+                ?: exec.stderr.trim().takeIf(String::isNotEmpty)
+                ?: "seatd exited with code ${exec.exitCode}"
+        }
+
+        private fun parseEnvelope(exec: SeatdExecResult): JsonObject? {
+            val line = exec.stdout.lines().lastOrNull { it.trim().startsWith("{") } ?: return null
+            return JsonScalars.objectOrNull(json, line)
+        }
+    }
+}

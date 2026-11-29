@@ -199,7 +199,14 @@ class PeerNativeInboxRouteTest {
         val advertised = request(client, PEER_MCP_ENDPOINT, sender, rpc("tools/list")).second
         val tools = advertised.getValue("result").jsonObject.getValue("tools").jsonArray
         assertEquals(
-            setOf("list_peers", "send_peer_message", "peer_status"),
+            setOf(
+                "list_peers",
+                "send_peer_message",
+                "peer_status",
+                "read_peer_session",
+                "stop_peer_session",
+                "resume_peer_session",
+            ),
             tools.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet(),
         )
         val listed = tool(client, sender, "list_peers")

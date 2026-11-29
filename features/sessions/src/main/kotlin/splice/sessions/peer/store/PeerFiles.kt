@@ -24,6 +24,10 @@ internal data class PeerFile(
     val harness: String? = null,
 )
 
+/** Optional readable label persisted in `label.json` beside `peer.json`. */
+@Serializable
+internal data class PeerFileLabel(val displayName: String? = null, val seat: String? = null)
+
 /** A codex peer's thread (docs/peers.md): its id, its Codex home, and the Codex process that attached it, if any. */
 @Serializable
 internal data class PeerFileCodex(val thread: String, val home: String, val owner: PeerFileOwner? = null)

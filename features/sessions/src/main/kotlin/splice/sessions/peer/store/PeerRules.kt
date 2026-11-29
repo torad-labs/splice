@@ -6,8 +6,8 @@ import splice.core.topology.PEER_NAME_PATTERN
 import java.nio.file.Files
 import java.nio.file.Path
 
-// why: a sendTo entry is a name or a session id (a uuid); both fit this, and it keeps quotes and brackets out.
-private const val SEND_TO_ENTRY_PATTERN = "^[A-Za-z0-9-]{1,64}$"
+// why: a sendTo entry is a name, a seat name, or a session id (uuid or local_<uuid>); keep quotes and brackets out.
+private const val SEND_TO_ENTRY_PATTERN = "^[A-Za-z0-9_-]{1,128}$"
 
 internal const val ANY_TARGET = "*"
 

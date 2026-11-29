@@ -16,6 +16,12 @@ private val BUILTIN_HARNESS_PROGRAMS: Set<String> = setOf("codex", "claude", "ag
 /** Interactive/login shells that are never a harness owner: binding to them would either retire too early or leak. */
 private val PLAIN_SHELL_PROGRAMS: Set<String> = setOf("sh", "bash", "zsh", "fish", "dash")
 
+/** Short-lived pipe/helper utilities that must never hold a peer slot after their parent harness dies. */
+private val ORPHAN_HELPER_PROGRAMS: Set<String> = setOf("cat", "sleep", "tail", "tee")
+
+/** Linux `/proc/<pid>/stat` process state characters for dead or zombie processes. */
+private val ZOMBIE_STATES: Set<Char> = setOf('Z', 'X', 'x')
+
 /** A matched harness ancestor: its normalized executable name and kernel-verified process identity. */
 public data class OwnedHarness(val program: String, val process: NativeProcess)
 
@@ -59,12 +65,49 @@ public class PeerOwnerProcesses(
             .mapNotNull(::capture)
             .toList()
 
-    /** Capture a live pid's whole kernel identity; unknown identity is never replaced by pid alone. */
+    /** Capture a live pid's whole kernel identity; unknown, zombie, or orphan-helper pids return null. */
     public fun capture(pid: Long): NativeProcess? =
-        if (pid <= 0L) null else ProcessHandle.of(pid).orElse(null)?.let(::capture)
+        if (pid <= 0L || isDeadOrOrphan(pid)) {
+            null
+        } else {
+            ProcessHandle.of(pid).orElse(null)?.let(::capture)
+        }
 
-    /** All three parts must still identify this live process, including after a pid has been reused. */
-    public fun live(owner: NativeProcess): Boolean = capture(owner.pid) == owner
+    /** All three parts must still identify this live non-zombie, non-orphan-helper process. */
+    public fun live(owner: NativeProcess): Boolean =
+        !isDeadOrOrphan(owner.pid) && capture(owner.pid) == owner
+
+    private fun isDeadOrOrphan(pid: Long): Boolean = isZombie(pid) || isOrphanHelper(pid)
+
+    /** True when `/proc/<pid>/stat` reports a zombie or dead process state (`Z`/`X`). */
+    internal fun isZombie(pid: Long): Boolean {
+        val statFile = proc.resolve(pid.toString()).resolve("stat")
+        if (!Files.isRegularFile(statFile)) return false
+        val raw = try {
+            Files.readString(statFile)
+        } catch (_: IOException) {
+            return true
+        }
+        val close = raw.lastIndexOf(')')
+        val state = if (close >= 0) raw.substring(close + 1).trimStart().firstOrNull() else null
+        return state in ZOMBIE_STATES
+    }
+
+    /** True when [pid] executes an orphaned pipe/helper utility (`cat`, `sleep`, `tail`, `tee`). */
+    internal fun isOrphanHelper(pid: Long): Boolean {
+        val name = (program(pid) ?: commName(pid))?.lowercase() ?: return false
+        return name in ORPHAN_HELPER_PROGRAMS
+    }
+
+    private fun commName(pid: Long): String? {
+        val comm = proc.resolve(pid.toString()).resolve("comm")
+        if (!Files.isRegularFile(comm)) return null
+        return try {
+            Files.readString(comm).trim().takeIf(String::isNotEmpty)
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     /** The executable's name. Claude Code's native installer runs `.../claude/versions/<version>`, whose own name is a
      *  version number, so that layout reads as `claude`; an update that replaced it leaves ` (deleted)` on the link. */

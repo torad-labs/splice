@@ -3,6 +3,7 @@
 // management verbs present the management key, and the `--as` verbs present the peer's own key from its file.
 package splice.app.cli.peer
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.cli.hook.HarnessHook
@@ -12,6 +13,8 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import java.nio.file.Path
+
+private const val PURGE_SWITCH = "--purge"
 
 /** `splice peer <verb>`. [out] is stdout, [err] stderr, so `--json | jq` never reads a refusal. */
 internal class PeerCommand(
@@ -30,7 +33,7 @@ internal class PeerCommand(
         val verb = args.firstOrNull().orEmpty()
         val rest = args.drop(1)
         val code = when (verb) {
-            "register", "attach", "list", "revoke", "rotate", "webhook" -> manage(verb, rest)
+            "register", "attach", "list", "prune", "revoke", "rotate", "webhook" -> manage(verb, rest)
             "send", "inbox", "status" -> asPeer(verb, rest)
             "mcp" -> PeerMcpStdio(env).run(rest)
             "codex" -> PeerCodexCommand(call, out, env, hooks).run(rest)
@@ -46,6 +49,7 @@ internal class PeerCommand(
         "register" -> PeerRegisterVerb(call, out, err, env).run(rest)
         "attach" -> PeerAttachVerb(call, out, err, env, hooks).run(rest)
         "list" -> list(rest)
+        "prune" -> prune(rest)
         "revoke" -> revoke(rest)
         "rotate" -> rotate(rest)
         else -> webhook(rest)
@@ -68,10 +72,33 @@ internal class PeerCommand(
         }
     }
 
+    private fun prune(args: List<String>): Int? {
+        val parsed = PeerArgsParser(setOf("--stale-days"), setOf(PURGE_SWITCH, "--dry-run", JSON_SWITCH))
+            .parse(args)?.takeIf { it.words.isEmpty() } ?: return null
+        val staleDays = parsed.values["--stale-days"]?.let { it.toLongOrNull()?.takeIf { n -> n >= 1L } ?: return null }
+        val dryRun = "--dry-run" in parsed.switches
+        val body = buildJsonObject {
+            staleDays?.let { put("staleDays", it) }
+            if (PURGE_SWITCH in parsed.switches) put("purge", true)
+            if (dryRun) put("dryRun", true)
+        }
+        return ask.managed(ControlRequest("POST", "/api/peers/prune", body), JSON_SWITCH in parsed.switches) { reply ->
+            val retired = (reply["retired"] as? JsonArray).orEmpty().map(JsonScalars::strOrEmpty)
+            val pruned = (reply["pruned"] as? JsonArray).orEmpty().map(JsonScalars::strOrEmpty)
+            val total = retired + pruned
+            if (total.isEmpty()) {
+                "no stale peers"
+            } else {
+                val verb = if (dryRun) "would prune" else "pruned"
+                "$verb ${total.size}: ${total.joinToString(", ")}"
+            }
+        }
+    }
+
     private fun revoke(args: List<String>): Int? {
-        val parsed = PeerArgsParser(emptySet(), setOf("--purge")).parse(args)
+        val parsed = PeerArgsParser(emptySet(), setOf(PURGE_SWITCH)).parse(args)
         val name = parsed?.words?.singleOrNull() ?: return null
-        val purge = "--purge" in parsed.switches
+        val purge = PURGE_SWITCH in parsed.switches
         return ask.managed(ControlRequest("DELETE", "/api/peers/${ask.segment(name)}?purge=$purge")) { "revoked $name" }
     }
 

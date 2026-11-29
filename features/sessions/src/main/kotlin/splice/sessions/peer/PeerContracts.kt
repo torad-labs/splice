@@ -17,8 +17,8 @@ public enum class DeliveryStatus(public val wire: String) {
 
 /** Who a frame Splice writes is from: the peer's helper socket and its registered name. Built only from PeerStore.
  *  [socket] is the frame's `from`, where receipts go; [replySocket] is the envelope's `from`, the one address a model
- *  reads and replies to. They differ only for a Claude Code peer, whose receipts go to its return helper and whose
- *  replies go to its session's own inbox. */
+ *  reads and replies to. They differ for native-inbox peers whose receipts go to a return helper and whose replies go
+ *  to their session's own inbox. */
 public data class PeerSender(val socket: String, val name: String, val replySocket: String = socket) {
     public val address: String get() = "uds:$socket"
     public val replyAddress: String get() = "uds:$replySocket"
@@ -49,6 +49,9 @@ public enum class PeerSubmission(public val wire: String) {
     QUEUED("queued"),
     DELIVERED("delivered"),
 }
+
+/** Optional readable name and seatd seat name paired with a peer's stable registration ID. */
+public data class PeerLabel(val displayName: String? = null, val seat: String? = null)
 
 public sealed class SendOutcome {
     public data class Submitted(

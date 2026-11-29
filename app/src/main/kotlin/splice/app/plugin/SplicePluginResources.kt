@@ -42,7 +42,7 @@ internal class SplicePluginResources(private val classLoader: ClassLoader? = nul
 private const val RESOURCE_ROOT = "splice/plugin"
 private const val SPLICE_PLUGIN_MARKER_TEXT = "splice-plugin\n"
 
-private val SKILL_NAMES = listOf("splice-mods", "splice-usage", "splice-desktop-policy")
+private val SKILL_NAMES = listOf("splice-mods", "splice-usage", "splice-desktop-policy", "splice-peer")
 
 // Explicit manifest of every packaged plugin file so install/retire never scans JAR entries at runtime.
 private val PLUGIN_FILES = listOf(
@@ -56,4 +56,5 @@ private val PLUGIN_FILES = listOf(
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_SKILL_MD",
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_REFERENCES_DIR/policy-catalog.md",
     "$PLUGIN_SKILLS_DIR/splice-desktop-policy/$PLUGIN_REFERENCES_DIR/ccd-policy.json",
+    "$PLUGIN_SKILLS_DIR/splice-peer/$PLUGIN_SKILL_MD",
 )

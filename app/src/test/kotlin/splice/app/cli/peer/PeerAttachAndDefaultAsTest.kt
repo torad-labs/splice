@@ -114,7 +114,7 @@ class PeerAttachAndDefaultAsTest {
     }
 
     @Test
-    fun `send without --as defaults to SPLICE_PEER_NAME and explicit --as overrides inherited env`(@TempDir dir: Path) {
+    fun `send defaults to bound peer and refuses cross-peer --as spoofing`(@TempDir dir: Path) {
         val peers = Files.createDirectories(dir.resolve("peers"))
         val alphaKey = Files.createDirectories(peers.resolve("alpha")).resolve("peer.key")
         val betaKey = Files.createDirectories(peers.resolve("beta")).resolve("peer.key")
@@ -129,19 +129,62 @@ class PeerAttachAndDefaultAsTest {
         assertEquals(PeerExit.DONE, fromEnv.code, fromEnv.err)
         assertEquals("Bearer splp_alpha_key", capture.auth)
 
-        val explicitWins = withServer(dir, reply, capture) { base ->
+        val sameAsBound = withServer(dir, reply, capture) { base ->
+            runPeer(
+                listOf("send", "--as", "alpha", "target", "hello"),
+                base + mapOf("SPLICE_PEER_NAME" to "alpha", "SPLICE_PEER_KEY_FILE" to alphaKey.toString()),
+                terminal = true,
+            )
+        }
+        assertEquals(PeerExit.DONE, sameAsBound.code, sameAsBound.err)
+        assertEquals("Bearer splp_alpha_key", capture.auth)
+
+        val spoofRefused = withServer(dir, reply, capture) { base ->
             runPeer(
                 listOf("send", "--as", "beta", "target", "hello"),
                 base + mapOf("SPLICE_PEER_NAME" to "alpha", "SPLICE_PEER_KEY_FILE" to alphaKey.toString()),
                 terminal = true,
             )
         }
-        assertEquals(PeerExit.DONE, explicitWins.code, explicitWins.err)
-        assertEquals("Bearer splp_beta_key", capture.auth)
+        assertEquals(PeerExit.REFUSED, spoofRefused.code, spoofRefused.err)
+        assertTrue(
+            "cannot act as 'beta' from session bound to 'alpha'; cross-peer impersonation is not allowed" in
+                spoofRefused.err,
+            spoofRefused.err,
+        )
     }
 
     @Test
-    fun `send without --as or peer env falls back to an ancestor-owned peer`(@TempDir dir: Path) {
+    fun `unbound --as requires a readable management key`(@TempDir dir: Path) {
+        val betaKey = Files.createDirectories(dir.resolve("peers/beta")).resolve("peer.key")
+        Files.writeString(betaKey, "splp_beta_key\n")
+        val capture = RequestCapture()
+        val reply = StubReply(202, """{"msgId":"m-1","to":{"name":"target","sessionId":"s-t"}}""")
+
+        val operatorAllowed = withServer(dir, reply, capture) { base ->
+            runPeer(listOf("send", "--as", "beta", "target", "operator msg"), base, terminal = true)
+        }
+        assertEquals(PeerExit.DONE, operatorAllowed.code, operatorAllowed.err)
+        assertEquals("Bearer splp_beta_key", capture.auth)
+
+        val noKeyDir = Files.createDirectories(dir.resolve("unprivileged"))
+        val noKeyConfig = noKeyDir.resolve("splice.toml")
+        Files.writeString(noKeyConfig, "[daemon]\nstate_dir = \"${noKeyDir.resolve("state").toAbsolutePath()}\"\n")
+        val unprivileged = runPeer(
+            listOf("send", "--as", "beta", "target", "no mgmt key"),
+            mapOf(
+                "SPLICE_CONFIG" to noKeyConfig.toAbsolutePath().toString(),
+                "SPLICE_STATE_DIR" to noKeyDir.resolve("state").toAbsolutePath().toString(),
+                "SPLICE_CONTROL_PORT" to "1",
+            ),
+            terminal = true,
+        )
+        assertEquals(PeerExit.REFUSED, unprivileged.code, unprivileged.err)
+        assertTrue("without a bound peer identity or readable management key" in unprivileged.err, unprivileged.err)
+    }
+
+    @Test
+    fun `send without --as or peer env falls back to ancestor peer and refuses --as other`(@TempDir dir: Path) {
         val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
         val parentOwner = checkNotNull(PeerOwnerProcesses().capture(parentPid))
         val store = PeerStore(dir)
@@ -157,6 +200,16 @@ class PeerAttachAndDefaultAsTest {
         }
         assertEquals(PeerExit.DONE, ran.code, ran.err)
         assertEquals("Bearer $expectedKey", capture.auth)
+
+        val spoof = withServer(dir, reply, capture) { base ->
+            runPeer(listOf("send", "--as", "other-peer", "target", "spoof"), base, terminal = true)
+        }
+        assertEquals(PeerExit.REFUSED, spoof.code, spoof.err)
+        assertTrue(
+            "cannot act as 'other-peer' from session bound to 'agy-owned'; cross-peer impersonation is not allowed" in
+                spoof.err,
+            spoof.err,
+        )
     }
 
     private fun runPeer(

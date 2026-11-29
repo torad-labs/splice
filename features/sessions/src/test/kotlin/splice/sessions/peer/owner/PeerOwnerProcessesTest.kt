@@ -78,4 +78,28 @@ class PeerOwnerProcessesTest {
         assertFalse("bash" in bashProc.harnessPrograms(setOf("bash", "opencode")))
         assertTrue("opencode" in bashProc.harnessPrograms(setOf("bash", "opencode")))
     }
+
+    @Test
+    fun `zombie processes and orphaned pipe helpers are not live owners`(@TempDir proc: Path) {
+        val liveOwner = checkNotNull(PeerOwnerProcesses().capture(parent))
+
+        val zombieProc = Files.createDirectories(proc.resolve("zombie"))
+        val zombieDir = Files.createDirectories(zombieProc.resolve(parent.toString()))
+        Files.createSymbolicLink(zombieDir.resolve("exe"), Path.of("/usr/local/bin/claude"))
+        Files.writeString(zombieDir.resolve("stat"), "$parent (claude) Z 1 1 1 0 -1 4194304 0\n")
+        val zombieChecker = PeerOwnerProcesses(proc = zombieProc)
+        assertTrue(zombieChecker.isZombie(parent))
+        assertNull(zombieChecker.capture(parent))
+        assertFalse(zombieChecker.live(liveOwner))
+
+        for (helper in listOf("cat", "sleep", "tail", "tee")) {
+            val helperProc = Files.createDirectories(proc.resolve("helper-$helper"))
+            val helperDir = Files.createDirectories(helperProc.resolve(parent.toString()))
+            Files.createSymbolicLink(helperDir.resolve("exe"), Path.of("/usr/bin/$helper"))
+            val checker = PeerOwnerProcesses(proc = helperProc)
+            assertTrue(checker.isOrphanHelper(parent), "expected $helper to be treated as orphan helper")
+            assertNull(checker.capture(parent), "expected $helper capture to return null")
+            assertFalse(checker.live(liveOwner), "expected $helper owner to be treated as dead")
+        }
+    }
 }

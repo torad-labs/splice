@@ -294,7 +294,7 @@
   function modBadges(m, isTemplate) {
     const wrap = h('div', 'mod-badges');
     const tools = m.tools || [], hooks = m.hooks || [], resources = m.resources || [];
-    if (!tools.length && hooks.length) {
+    if (m.lifecycle_only || (!tools.length && hooks.length)) {
       wrap.append(h('span', 'mod-badge is-lifecycle', 'Request Lifecycle'), h('span', 'mod-badge is-subtle', 'Hooks-only'));
     } else if (m.kind === 'mcp' && resources.length) {
       wrap.append(h('span', 'mod-badge is-mcp', 'MCP App'));

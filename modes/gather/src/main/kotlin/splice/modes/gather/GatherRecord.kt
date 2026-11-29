@@ -1,0 +1,69 @@
+// Per-session gather metadata persisted in ModeStore and served on GET /api/modes/gather/last: tracks counts, sizes,
+// manifest/doc filenames, and elapsed timing — never secrets or raw workspace file contents.
+package splice.modes.gather
+
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.core.util.JsonWire
+import splice.modes.api.ModeStore
+
+private const val LATEST_KEY = "_latest"
+
+/** Summary metadata recorded for one session_start gather invocation. */
+internal data class GatherRecord(
+    val session: String,
+    val project: String,
+    val counts: Counts,
+    val inventory: Inventory,
+    val outcome: String,
+) {
+    internal data class Counts(
+        val briefBytes: Int,
+        val filesScanned: Int,
+        val matchedFiles: Int,
+        val elapsedMs: Long,
+    )
+
+    internal data class Inventory(
+        val manifestsFound: List<String>,
+        val docsFound: List<String>,
+    )
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("session", session)
+        put("project", project)
+        put("brief_bytes", counts.briefBytes)
+        put("files_scanned", counts.filesScanned)
+        put("matched_files", counts.matchedFiles)
+        put("manifests_found", buildJsonArray { inventory.manifestsFound.forEach(::add) })
+        put("docs_found", buildJsonArray { inventory.docsFound.forEach(::add) })
+        put("elapsed_ms", counts.elapsedMs)
+        put("outcome", outcome)
+    }
+}
+
+/** Reads and writes [GatherRecord] JSON in a mode's [ModeStore]. */
+internal class GatherRecords {
+    fun save(store: ModeStore, record: GatherRecord) {
+        val wire = JsonWire.string(record.toJson())
+        if (record.session.isNotBlank()) store.write(record.session, wire)
+        store.write(LATEST_KEY, wire)
+    }
+
+    fun read(store: ModeStore, session: String?): JsonObject? {
+        val key = session?.takeIf(String::isNotBlank) ?: LATEST_KEY
+        val raw = store.read(key) ?: return null
+        return try {
+            Json.parseToJsonElement(raw) as? JsonObject
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+}

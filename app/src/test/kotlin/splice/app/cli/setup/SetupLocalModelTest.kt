@@ -168,6 +168,7 @@ class SetupLocalModelTest {
             "ask Run one short live turn against 'codex' once it is up?",
             "ask local",
             "ask Share MCP servers between sessions? It uses less memory.",
+            "ask mode gather",
             "ask mode tableapp",
             "ask Install new splice releases automatically? The daemon installs each one itself.",
             "ask Install seatd?",

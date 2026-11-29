@@ -31,15 +31,38 @@ internal class ManifestCheck(private val folder: ModeFolder, private val handler
     private fun whole(manifest: ModeManifest, resources: List<ModeResource>, hooks: ModeHooksRead): FoundMode? {
         val tools = ToolsRead(folder, faults).tools(manifest.tools, manifest.server)
         val handler = handlers[manifest.handler]
-        if (handler == null) faults.report("handler ${manifest.handler} is not a class splice could load for it")
-        if (handler != null && hooks.hooks.any { it.worker == null }) {
-            if (handler !is ModeHooks) {
-                faults.report(
-                    "a hook with no worker is answered in-process, and ${manifest.handler} is not a ModeHooks",
-                )
-            }
+        if (handler == null) {
+            faults.report("handler ${manifest.handler} is not a class splice could load for it")
+        } else {
+            checkHandler(manifest, hooks, handler)
         }
+        checkSurface(manifest, resources, hooks, handler)
         if (handler == null || faults.any()) return null
         return FoundMode(manifest, tools, resources, folder.read(PROMPT)?.trim(), handler, hooks.hooks, hooks.order)
+    }
+
+    private fun checkHandler(manifest: ModeManifest, hooks: ModeHooksRead, handler: Mode) {
+        val needsInProcess = hooks.hooks.any { it.worker == null }
+        if (needsInProcess && handler !is ModeHooks) {
+            faults.report(
+                "a hook with no worker is answered in-process, and ${manifest.handler} is not a ModeHooks",
+            )
+        }
+    }
+
+    private fun checkSurface(
+        manifest: ModeManifest,
+        resources: List<ModeResource>,
+        hooks: ModeHooksRead,
+        handler: Mode?,
+    ) {
+        val noMcpSurface = manifest.tools.isEmpty() && resources.isEmpty()
+        if (manifest.kind == ModeKind.MCP && noMcpSurface) {
+            faults.report("an mcp mode needs at least one tool or resource; use kind = \"door\" for a hook-only mode")
+        }
+        val noBehavior = manifest.tools.isEmpty() && hooks.hooks.isEmpty()
+        if (noBehavior && handler?.routes?.isEmpty() == true) {
+            faults.report("mode declares no tools, no hooks and no routes")
+        }
     }
 }

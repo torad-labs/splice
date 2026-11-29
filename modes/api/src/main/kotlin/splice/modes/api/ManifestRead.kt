@@ -21,10 +21,10 @@ internal class ManifestRead(
         keys.unknown(TOP_KEYS)
         val name = keys.string("name")?.also(::checkName)
         val summary = keys.string("summary")
-        val server = keys.string("server")?.also(::checkServer)
         val handler = keys.string("handler")
-        val tools = keys.strings("tools")?.also { list -> list.forEach(::checkTool) }
         val kind = kind()
+        val tools = readTools()
+        val server = readServer(name, kind, tools)
         val offer = offer()
         // Every key that reads as null has reported why, so a manifest with no finding has all of them.
         if (fault.any()) return null
@@ -37,6 +37,25 @@ internal class ManifestRead(
             checkNotNull(kind),
             offer,
         )
+    }
+
+    /** `tools` is optional for request-lifecycle-only or route-only modes; when present it must be a list of valid
+     *  tool names. ManifestCheck still requires at least one tool, hook or route. */
+    private fun readTools(): List<String>? = if ("tools" in toml) {
+        keys.strings("tools", required = false)?.also { list -> list.forEach(::checkTool) }
+    } else {
+        emptyList()
+    }
+
+    /** `server` is required for mcp modes and for any mode that declares tools; for a zero-tool door mode it defaults
+     *  to the mode's own name when omitted. */
+    private fun readServer(name: String?, kind: ModeKind?, tools: List<String>?): String? {
+        val optional = kind == ModeKind.DOOR && tools.orEmpty().isEmpty()
+        return if ("server" in toml || !optional) {
+            keys.string("server")?.also(::checkServer)
+        } else {
+            name
+        }
     }
 
     private fun checkName(name: String) {

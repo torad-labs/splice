@@ -38,7 +38,7 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
         val held = modes.held() ?: return emptyList()
         val asking = ModeCaller.entries.firstOrNull { it.wire == caller } ?: return emptyList()
         return held.catalog.modes.filter { mode ->
-            mode.manifest.kind == ModeKind.MCP && held.state(mode, head, asking).on
+            servesMcp(mode) && held.state(mode, head, asking).on
         }.filterNot(held::taken)
     }
 
@@ -53,8 +53,7 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
      *  (DaemonModes.taken). */
     override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? {
         val held = modes.held() ?: return null
-        val mode = held.catalog.modes.firstOrNull { it.manifest.kind == ModeKind.MCP && it.manifest.server == name }
-            ?: return null
+        val mode = held.catalog.modes.firstOrNull { servesMcp(it) && it.manifest.server == name } ?: return null
         val asking = ModeCaller.entries.firstOrNull { it.wire == caller }
         // a caller not known is answered for whichever caller the mode is on for: the name grants nothing either way
         val callers = asking?.let(::listOf) ?: (listOf(null) + mode.manifest.offer.onFor)
@@ -62,6 +61,11 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
             if (head == null) held.everyHead(mode, by).on else held.state(mode, head, by).on
         }
         return if (offered && !held.taken(mode)) ModeMcpServer(mode, held.store(mode.name), head, asking) else null
+    }
+
+    private fun servesMcp(mode: FoundMode): Boolean {
+        val hasSurface = mode.tools.isNotEmpty() || mode.resources.isNotEmpty()
+        return mode.manifest.kind == ModeKind.MCP && hasSurface
     }
 }
 

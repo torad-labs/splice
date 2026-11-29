@@ -49,9 +49,10 @@ internal class DaemonModes(
     fun everyHead(mode: FoundMode, caller: ModeCaller? = null): ModeState =
         ModeRule.everyHead(mode.manifest, settings[mode.name], caller)
 
-    /** The door modes on for a session of [head] whose requests come from [caller], in name order. */
+    /** The door modes with tools that are on for a session of [head] whose requests come from [caller], in name
+     *  order. Request-lifecycle-only modes (zero tools) run through [hooksOn] and never enter the tool surface. */
     fun offered(head: String, caller: ModeCaller): List<FoundMode> = catalog.modes.filter { mode ->
-        mode.manifest.kind == ModeKind.DOOR && state(mode, head, caller).on
+        mode.manifest.kind == ModeKind.DOOR && mode.tools.isNotEmpty() && state(mode, head, caller).on
     }
 
     /** Every mode on for a session of [head] whose requests come from [caller], door or mcp: what may hook it. */

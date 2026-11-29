@@ -122,6 +122,13 @@ internal data class DesktopLineup(
         return providers.firstOrNull { it.key == model.provider }?.let { it to model }
     }
 
+    /** Resolves a qualified selector without claiming that its provider currently lists the model. */
+    fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
+        val named = aliases.of(discovery.selectorOf(selector) ?: selector) ?: return null
+        val model = ModelTierSuffix.strip(named.model).takeIf(String::isNotBlank) ?: return null
+        return providers.firstOrNull { it.key == named.provider }?.let { it to model }
+    }
+
     private fun standingFor(selector: String): String? = aliases.canonical(selector).takeIf { it != selector }
         ?: providers.firstNotNullOfOrNull { it.catalog.names.selectorOf(selector) }
 
@@ -154,7 +161,15 @@ internal class DesktopProviders(
     private val aliases: SelectorAliases,
     private val published: PublishedCatalog,
     private val modelPolicy: GatewayModelPolicySource = GatewayModelPolicySource { GatewayModelPolicy() },
+    private val poolModels: DoorPoolModels? = null,
 ) {
+    /** Only a caller's allowed, configured provider can say that lack of model evidence is transient. */
+    fun waiting(
+        lineup: DesktopLineup,
+        selector: String,
+        allowed: ProviderSelection = ProviderSelection { true },
+    ): Pair<ServedProvider, String>? = poolModels?.waiting(lineup, selector, allowed)
+
     /** The door now, with the catalog published last and the live gateway model serving policy. */
     suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog().copy(modelPolicy = modelPolicy()))
 

@@ -17,6 +17,7 @@ import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
+import splice.app.desktop.catalog.DoorPoolModels
 import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.GatewayModelPolicyStore
 import splice.app.desktop.catalog.PublishedCatalog
@@ -37,6 +38,7 @@ import splice.app.desktop.setup.DesktopSettingsFile
 import splice.app.desktop.setup.DesktopSettingsTidy
 import splice.app.desktop.setup.DesktopSwitch
 import splice.app.desktop.setup.SeatdPresence
+import splice.app.models.PoolCatalogRosters
 import splice.app.provider.CredentialChanged
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -141,15 +143,18 @@ internal class DaemonDesktop(
         desktopOnly: ServingProviders,
         controlPort: Int,
         rosters: ModelRosters,
+        poolRosters: PoolCatalogRosters,
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogBuild(), CatalogFile(statePaths.modelCatalogFile, log), io)
+        val pools = DoorPoolModels(topology.providers, poolRosters)
         val lineups = DesktopProviders(
             providers,
             desktopOnly,
             aliases,
             catalog,
             GatewayModelPolicySource(modelPolicies::get),
+            pools,
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly

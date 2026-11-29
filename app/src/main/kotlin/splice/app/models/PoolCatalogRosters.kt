@@ -22,6 +22,10 @@ internal class PoolCatalogRosters(
 
     fun owns(key: String): Boolean = key in keys
 
+    /** Null means this is not an authoritative live pool, including explicit discovery opt-out. */
+    fun coverage(key: String): PoolModelCoverage? =
+        keys[key]?.let { snapshots.of(it)?.coverage ?: PoolModelCoverage.INCOMPLETE }
+
     override fun forHead(key: String): List<DiscoveredModel> = rosterFor(key).models
 
     override fun rosterFor(key: String): DiscoveredRoster {

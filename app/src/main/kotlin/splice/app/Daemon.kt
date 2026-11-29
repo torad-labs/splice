@@ -448,7 +448,7 @@ public class Daemon(
     private suspend fun openDesktop(controlPort: Int) {
         val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
         val openingRevision = changes.value
-        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
+        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
         controlPlane.desktop = desktop
         if (topology.server.upstreams.isNotEmpty()) {
             controlPlane.probeScope.launch {

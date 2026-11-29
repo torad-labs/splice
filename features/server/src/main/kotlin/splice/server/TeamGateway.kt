@@ -13,13 +13,15 @@ import splice.share.RefusalVoice
 public interface TeamGateway {
     /** [call]'s turn (or, with [counting], its token count) read and routed to the provider its model names, among the
      *  providers [serves] says this server serves; null once [call] has been answered: a body past what a provider
-     *  takes, one that is no JSON, or a model no served provider runs. Nothing is served until
+     *  takes, one that is no JSON, or a model no served provider runs. Before checking pending model evidence,
+     *  [mayInspectPending] must allow this caller to see that provider. Nothing is served until
      *  [RoutedTeamTurn.serve]. */
     public suspend fun routed(
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
         serves: ProviderFilter,
+        mayInspectPending: ProviderFilter,
     ): RoutedTeamTurn?
 
     /** The models a person may pick, as a gateway client's `GET /v1/models` reads them: those of the providers
@@ -40,6 +42,9 @@ public interface RoutedTeamTurn {
 
     /** What an operator calls it in `[server] commands` and in a person's allowlist. */
     public val names: Set<String>
+
+    /** A pending model observation, not a dispatchable route. Refuse after the listener's admission gates. */
+    public val modelUnavailable: String? get() = null
 
     /** The turn served on [provider] with [meta], which the listener authored: the provider reads these from here and
      *  never from a request header. */

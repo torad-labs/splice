@@ -13,6 +13,7 @@ import io.ktor.server.request.httpMethod
 import splice.core.topology.ServerConfig
 import splice.core.wire.HttpStatus
 import splice.server.client.ClientMinimum
+import splice.server.ledger.LedgerTurn
 import splice.server.ledger.ROUTE_MESSAGES
 import splice.share.HEAD_API_ROOT
 import splice.share.RefusalVoice
@@ -53,21 +54,27 @@ internal class TeamDoorRoute(
     /** A turn: one of the person's slots, or refused; an older laptop's is answered in the conversation, or refused
      *  with `[server.client] outdated_status`, and takes none (F9). */
     private suspend fun turn(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
-        val routed = gateway.routed(call, voice, counting = false, served()) ?: return
-        val provider = ProviderCommand(routed.provider, routed.names)
         val person = TurnIdentity.of(call, key).person
+        val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
+        val provider = ProviderCommand(routed.provider, routed.names)
         val notice = minimum.told(call, person)
         val withheld = withheld(call)
         if (notice != null) {
             if (refusesUpgrade(call, key, provider, notice)) return
             return routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld))
         }
-        admission.served(call, key, provider, ROUTE_MESSAGES) { turn ->
-            val preferred = parts.people.of(person).preferred
-            val named = parts.books.turns.named(turn).second
-            val said = TeamTurnMeta(preferred, named, keepaliveMs = keepaliveMs, withheldHeaders = withheld)
-            routed.serve(said.copy(streamIdleMs = streamIdleMs))
+        val relay = object : AdmittedRelay {
+            override suspend fun prepare(): TurnPreparation? =
+                if (refusesPending(call, routed)) null else ordinaryPreparation
+
+            override suspend fun relay(turn: LedgerTurn) {
+                val preferred = parts.people.of(person).preferred
+                val named = parts.books.turns.named(turn).second
+                val said = TeamTurnMeta(preferred, named, keepaliveMs = keepaliveMs, withheldHeaders = withheld)
+                routed.serve(said.copy(streamIdleMs = streamIdleMs))
+            }
         }
+        admission.served(call, key, provider, ROUTE_MESSAGES, relay)
     }
 
     private suspend fun refusesUpgrade(
@@ -84,10 +91,20 @@ internal class TeamDoorRoute(
 
     /** A token count: no slot, but the person's allowlist holds as it does for a turn. */
     private suspend fun counted(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
-        val routed = gateway.routed(call, voice, counting = true, served()) ?: return
+        val routed = gateway.routed(call, voice, counting = true, served(), mayInspect(key.person)) ?: return
         val refusal = parts.limits.access.refusal(key.person, ProviderCommand(routed.provider, routed.names))
         if (refusal != null) return voice.refuse(call, HttpStatus.FORBIDDEN, refusal)
-        routed.serve(TeamTurnMeta(withheldHeaders = withheld(call)))
+        if (!refusesPending(call, routed)) routed.serve(TeamTurnMeta(withheldHeaders = withheld(call)))
+    }
+
+    private suspend fun refusesPending(call: ApplicationCall, routed: RoutedTeamTurn): Boolean {
+        val unavailable = routed.modelUnavailable ?: return false
+        voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, unavailable)
+        return true
+    }
+
+    private fun mayInspect(person: String): ProviderFilter = ProviderFilter { provider, names ->
+        parts.limits.access.refusal(person, ProviderCommand(provider, names)) == null
     }
 
     /** The models the person may pick: those of the providers this server serves and their allowlist lets them use. */

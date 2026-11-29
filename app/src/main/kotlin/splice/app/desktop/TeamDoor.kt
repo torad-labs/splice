@@ -10,6 +10,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.app.desktop.catalog.DOOR_MODEL_WAITING
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
@@ -49,9 +50,11 @@ internal class TeamDoor : TeamGateway {
         voice: RefusalVoice,
         counting: Boolean,
         serves: ProviderFilter,
+        mayInspectPending: ProviderFilter,
     ): RoutedTeamTurn? {
         val open = opened ?: return refused(call, voice, HttpStatus.SERVICE_UNAVAILABLE, STARTING)
-        return routedOn(open, call, voice, counting, serves)
+        val scope = TurnProviders(serves, mayInspectPending)
+        return routedOn(open, call, voice, counting, scope)
     }
 
     private suspend fun routedOn(
@@ -59,9 +62,9 @@ internal class TeamDoor : TeamGateway {
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
+        scope: TurnProviders,
     ): RoutedTeamTurn? {
-        val lineup = open.providers.lineup().serving { open.allows(it, serves) }
+        val lineup = open.providers.lineup().serving { open.allows(it, scope.serves) }
         val request = read(call, voice, lineup) ?: return null
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val ask = DoorAsk(
@@ -70,9 +73,12 @@ internal class TeamDoor : TeamGateway {
             call.request.headers[SESSION_HEADER],
             autoModeReview = AutoModeReviewMarker.matchesRequest(request),
         )
-        val route = routing.of(lineup, ask, default = null, named = true)
+        val served = routing.of(lineup, ask, default = null, named = true)
+        val route = served ?: open.providers.waiting(lineup, model) { open.allows(it, scope.mayInspectPending) }
+            ?.let { (provider, id) -> DoorRoute(provider, id) }
             ?: return refused(call, voice, HttpStatus.BAD_REQUEST, "model \"$model\" is not served here")
-        return Routed(call, route, ask, counting, open.namesOf(route.provider.key))
+        val unavailable = DOOR_MODEL_WAITING.takeIf { served == null }
+        return Routed(call, route, ask, counting, open.namesOf(route.provider.key), unavailable)
     }
 
     override suspend fun models(call: ApplicationCall, voice: RefusalVoice, serves: ProviderFilter) {
@@ -97,6 +103,8 @@ internal class TeamDoor : TeamGateway {
         return null
     }
 
+    private data class TurnProviders(val serves: ProviderFilter, val mayInspectPending: ProviderFilter)
+
     private class Opened(val providers: DesktopProviders, private val names: Map<String, Set<String>>) {
         fun namesOf(provider: String): Set<String> = names[provider].orEmpty()
 
@@ -111,6 +119,7 @@ internal class TeamDoor : TeamGateway {
         private val ask: DoorAsk,
         private val counting: Boolean,
         override val names: Set<String>,
+        override val modelUnavailable: String?,
     ) : RoutedTeamTurn {
         override val provider: String = route.provider.key
 

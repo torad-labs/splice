@@ -278,6 +278,7 @@ internal class DynamicUpstreamsServer(
     private val headless: Boolean = false,
     private val maxAtMember: Int = 0,
     private val disableDiscovery: Boolean = false,
+    private val alternateBase: String? = null,
 ) {
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
@@ -291,13 +292,15 @@ internal class DynamicUpstreamsServer(
 
     init {
         val providerKey = Files.writeString(dir.resolve("box.key"), "box-key")
+        val command = if (headless) "box" else "claude-dyn"
+        val commands = listOfNotNull(command, "other".takeIf { alternateBase != null }).joinToString(", ") { "\"$it\"" }
         // Deliberately omits BOTH base_url and static [[providers.box.upstreams]]!
         val toml = """
             [daemon]
             control_port = $control
             [server]
             listen = "127.0.0.1:$listen"
-            commands = ["${if (headless) "box" else "claude-dyn"}"]
+            commands = [$commands]
             admins = ["ops@team.example"]
             [server.aliases]
             "/v1" = "${if (headless) "box" else "claude-dyn"}"
@@ -316,9 +319,22 @@ internal class DynamicUpstreamsServer(
             [[providers.box.models]]
             id = "team-model"
             context_window = 131072
-        """.trimIndent() + if (headless) "" else "\n" + headConfig()
+        """.trimIndent() + alternateConfig(providerKey) + if (headless) "" else "\n" + headConfig()
         Files.writeString(config, toml)
         daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = {}, topologyPath = config)
+    }
+
+    private fun alternateConfig(key: Path): String {
+        val base = alternateBase ?: return ""
+        return "\n" + """
+            [providers.other]
+            dialect = "openai-chat"
+            base_url = "$base"
+            auth = { kind = "api-key", file = "$key" }
+            [[providers.other.models]]
+            id = "team-model"
+            context_window = 131072
+        """.trimIndent()
     }
 
     private fun headConfig() = """
@@ -337,7 +353,18 @@ internal class DynamicUpstreamsServer(
         key = mint("ola@example.com")
     }
 
-    fun mint(person: String): String {
+    fun mint(person: String): String = serverCommand(listOf("key", "create", "--person", person))
+
+    fun keyAllowedOn(person: String, command: String): String = mint(person).also {
+        serverCommand(listOf("person", "set", person, "--commands", command))
+    }
+
+    fun teamDoorTurn(model: String, teamKey: String): HttpResponse<String> {
+        val request = turnRequest("/door/v1/messages", null, "hi", "claude-box--$model", teamKey)
+        return http.send(request, HttpResponse.BodyHandlers.ofString())
+    }
+
+    private fun serverCommand(args: List<String>): String {
         val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
         val printed = StringBuilder()
         val command = ServerCommand(
@@ -345,7 +372,7 @@ internal class DynamicUpstreamsServer(
             TerminalOutput { },
             EnvReader { env[it] },
         )
-        assertEquals(0, command.run(listOf("key", "create", "--person", person)), printed.toString())
+        assertEquals(0, command.run(args), printed.toString())
         return printed.lines().first()
     }
 
@@ -425,11 +452,17 @@ internal class DynamicUpstreamsServer(
         http.close()
     }
 
-    private fun turnRequest(path: String, sessionId: String?, prompt: String, model: String): HttpRequest {
+    private fun turnRequest(
+        path: String,
+        sessionId: String?,
+        prompt: String,
+        model: String,
+        teamKey: String = key,
+    ): HttpRequest {
         val body = """{"model":"$model","max_tokens":32,"messages":[{"role":"user","content":"$prompt"}]}"""
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen$path"))
             .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $key")
+            .header("Authorization", "Bearer $teamKey")
             .header("Content-Type", "application/json")
             .apply { sessionId?.let { header("X-Claude-Code-Session-Id", it) } }
             .POST(HttpRequest.BodyPublishers.ofString(body))

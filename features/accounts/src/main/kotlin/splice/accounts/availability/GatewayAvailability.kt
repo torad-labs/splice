@@ -22,7 +22,7 @@ public class GatewayAvailability {
     ): ProviderAvailability {
         if (roster == null) {
             return ProviderAvailability(
-                ProviderTarget(key),
+                key,
                 AvailabilityStatus.UNKNOWN,
                 AccountCounts(null, null),
                 ProviderModelAvailability(),
@@ -36,7 +36,7 @@ public class GatewayAvailability {
             val descriptor = AccountDescriptor(account.label, fields?.get("display_name"), authKind, account.plan)
             login(account, pool.blockedUntilEpochSecondsByLabel[account.label], models, nowSeconds, descriptor)
         }
-        return aggregate.aggregateProvider(ProviderTarget(key), logins, models.keys.toList(), false, nowSeconds)
+        return aggregate.aggregateProvider(key, logins, models.keys.toList(), nowSeconds)
     }
 
     private fun login(

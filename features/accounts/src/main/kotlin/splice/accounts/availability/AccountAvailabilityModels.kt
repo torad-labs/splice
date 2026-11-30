@@ -1,12 +1,11 @@
 // Live availability models for logged-in providers, accounts, and selectable models.
 package splice.accounts.availability
 
-/** Availability status of a provider/head or individual account right now. */
+/** Availability status of a provider or an individual account right now. */
 public enum class AvailabilityStatus(public val wire: String, public val label: String) {
     AVAILABLE("available", "AVAILABLE"),
     PARTIAL("partial", "PARTIAL"),
     EXHAUSTED("exhausted", "EXHAUSTED"),
-    OFFLINE("offline", "OFFLINE"),
     UNKNOWN("unknown", "UNKNOWN"),
     UNAUTHENTICATED("unauthenticated", "UNAUTHENTICATED"),
     ;
@@ -14,12 +13,6 @@ public enum class AvailabilityStatus(public val wire: String, public val label: 
     public val usable: Boolean get() = this == AVAILABLE || this == PARTIAL
     public val knownUnavailable: Boolean get() = !usable && this != UNKNOWN
 }
-
-/** Identifies a provider and its head key together. */
-public data class ProviderTarget(
-    val provider: String,
-    val head: String = provider,
-)
 
 /** One model or model family currently held/exhausted and when it is expected to reopen. */
 public data class HeldModel(
@@ -69,36 +62,32 @@ public data class AccountStatusView(
     public val partial: Boolean get() = status == AvailabilityStatus.PARTIAL
 }
 
-/** Open vs total account counts for a provider/head. */
+/** Open vs total account counts for a provider; null when splice has no reading of its logins. */
 public data class AccountCounts(
     val open: Int?,
     val total: Int?,
 )
 
-/** Model-level availability aggregated across all accounts of a provider/head. */
+/** Model-level availability aggregated across all accounts of a provider. */
 public data class ProviderModelAvailability(
     val readyModels: List<String> = emptyList(),
     val heldModels: List<HeldModel> = emptyList(),
 )
 
-/** Live availability summary for one provider/head. */
+/** Live availability summary for one gateway provider. */
 public data class ProviderAvailability(
-    val target: ProviderTarget,
+    val provider: String,
     val status: AvailabilityStatus,
     val counts: AccountCounts,
     val models: ProviderModelAvailability,
     val earliestResetEpochSeconds: Long?,
     val reason: String,
     val accounts: List<AccountStatusView> = emptyList(),
-) {
-    public val provider: String get() = target.provider
-    public val head: String get() = target.head
-}
+)
 
 /** Concise entry in the top-level unavailable_providers list. */
 public data class UnavailableProvider(
     val provider: String,
-    val head: String,
     val status: AvailabilityStatus,
     val earliestResetEpochSeconds: Long?,
     val reason: String,
@@ -126,14 +115,6 @@ public data class AvailabilityReport(
         )
     }
 }
-
-/** Additional daemon/catalog context folded into live availability computation. */
-public data class AvailabilityContext(
-    val modelsByHead: Map<String, List<String>> = emptyMap(),
-    val offlineHeads: Set<String> = emptySet(),
-    val providersByHead: Map<String, String> = emptyMap(),
-    val defaultModel: String? = null,
-)
 
 /** Pre-launch warning when the target model/provider is currently exhausted or held. */
 public data class LaunchAvailabilityWarning(

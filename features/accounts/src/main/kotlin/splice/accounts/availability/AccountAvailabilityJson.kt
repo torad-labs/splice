@@ -40,7 +40,6 @@ public object AccountAvailabilityJson {
 
     private fun encodeProvider(provider: ProviderAvailability): JsonObject = buildJsonObject {
         put(AVAIL_FIELD_PROVIDER, provider.provider)
-        put(AVAIL_FIELD_HEAD, provider.head)
         put(AVAIL_FIELD_STATUS, provider.status.wire)
         put("open_accounts", provider.counts.open)
         put("total_accounts", provider.counts.total)
@@ -74,7 +73,6 @@ public object AccountAvailabilityJson {
 
     private fun encodeUnavailable(entry: UnavailableProvider): JsonObject = buildJsonObject {
         put(AVAIL_FIELD_PROVIDER, entry.provider)
-        put(AVAIL_FIELD_HEAD, entry.head)
         put(AVAIL_FIELD_STATUS, entry.status.wire)
         put(AVAIL_FIELD_EARLIEST_RESET, entry.earliestResetEpochSeconds)
         put(AVAIL_FIELD_REASON, entry.reason)
@@ -82,7 +80,6 @@ public object AccountAvailabilityJson {
 
     private fun decodeProvider(obj: JsonObject): ProviderAvailability? {
         val provider = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_PROVIDER) ?: return null
-        val head = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_HEAD) ?: provider
         val status = parseStatus(AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_STATUS)) ?: return null
         val counts = AccountCounts(
             open = JsonScalars.int(obj, "open_accounts"),
@@ -93,7 +90,7 @@ public object AccountAvailabilityJson {
             heldModels = AvailabilityJsonRead.arrayObjects(obj, AVAIL_FIELD_HELD_MODELS).mapNotNull(::decodeHeld),
         )
         return ProviderAvailability(
-            target = ProviderTarget(provider, head),
+            provider = provider,
             status = status,
             counts = counts,
             models = models,
@@ -133,11 +130,9 @@ public object AccountAvailabilityJson {
 
     private fun decodeUnavailable(obj: JsonObject): UnavailableProvider? {
         val provider = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_PROVIDER) ?: return null
-        val head = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_HEAD) ?: provider
         val status = parseStatus(AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_STATUS)) ?: return null
         return UnavailableProvider(
             provider = provider,
-            head = head,
             status = status,
             earliestResetEpochSeconds = JsonScalars.long(obj, AVAIL_FIELD_EARLIEST_RESET),
             reason = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_REASON).orEmpty(),
@@ -150,7 +145,6 @@ public object AccountAvailabilityJson {
 
 private const val AVAIL_FIELD_PROVIDERS = "providers"
 private const val AVAIL_FIELD_PROVIDER = "provider"
-private const val AVAIL_FIELD_HEAD = "head"
 private const val AVAIL_FIELD_STATUS = "status"
 private const val AVAIL_FIELD_READY_MODELS = "ready_models"
 private const val AVAIL_FIELD_HELD_MODELS = "held_models"

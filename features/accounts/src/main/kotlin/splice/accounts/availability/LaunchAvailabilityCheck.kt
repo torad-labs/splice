@@ -41,9 +41,7 @@ public class LaunchAvailabilityCheck(private val times: LocalTimeText = LocalTim
         val prefix = target.substringBefore("--").lowercase(Locale.ROOT)
         val trimmed = prefix.removePrefix("claude-")
         return report.providers.firstOrNull { provider ->
-            provider.head.equals(prefix, ignoreCase = true) ||
-                provider.provider.equals(prefix, ignoreCase = true) ||
-                provider.provider.equals(trimmed, ignoreCase = true)
+            provider.provider.equals(prefix, ignoreCase = true) || provider.provider.equals(trimmed, ignoreCase = true)
         }
     }
 
@@ -52,9 +50,7 @@ public class LaunchAvailabilityCheck(private val times: LocalTimeText = LocalTim
         val isClaudeModel = lower.startsWith("claude-") && "--" !in lower ||
             lower in CLAUDE_TIER_NAMES
         if (!isClaudeModel) return null
-        return report.providers.firstOrNull {
-            it.provider.equals("claude", ignoreCase = true) || it.head.equals("claude-splice", ignoreCase = true)
-        }
+        return report.providers.firstOrNull { it.provider.equals("claude", ignoreCase = true) }
     }
 
     private fun evaluateMatch(

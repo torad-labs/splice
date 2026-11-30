@@ -33,14 +33,13 @@ internal class GatewayAccountsHttp(
 
     fun report() = requireNotNull(AccountAvailabilityJson.decode(get("/api/accounts/availability")))
 
-    fun assertRoster(headCount: Int) {
+    fun assertRoster() {
         val roster = Json.parseToJsonElement(get("/api/accounts")).jsonObject
         val rows = roster.getValue("accounts").jsonArray.map { it.jsonObject }
-        assertEquals(2, rows.size, "a shared credential has one row, with or without its legacy head")
+        assertEquals(2, rows.size, "one row per gateway login, whatever an old config declares")
         assertEquals(1, rows.count { it["available"].toString() == "true" })
         val labels = rows.map { it.getValue("gateway_labels").jsonObject.getValue("codex").jsonPrimitive.content }
         assertEquals(setOf("primary", "backup"), labels.toSet())
-        assertEquals(setOf(headCount), rows.map { it.getValue("heads").jsonArray.size }.toSet())
         assertEquals(setOf("100.0"), rows.map { it["seven_day_used_percent"].toString() }.toSet())
         assertEquals(setOf("codex"), roster.getValue("provider_pools").jsonObject.keys)
     }

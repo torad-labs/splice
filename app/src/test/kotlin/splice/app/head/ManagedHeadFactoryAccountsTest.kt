@@ -133,13 +133,14 @@ class ManagedHeadFactoryAccountsTest {
             as Selection.Chosen
         assertEquals(backup.label, selection.account.account.label)
 
-        val head = factory.assembleHead(build(paths), controlPort = 3098)
-        for (heads in listOf(emptyMap(), mapOf(HEAD to head))) {
+        // An old config that still declares a head must not duplicate or distort the provider's row.
+        val oldConfig = mapOf(HEAD to factory.assembleHead(build(paths), controlPort = 3098))
+        for (heads in listOf(oldConfig, emptyMap())) {
             GatewayAccountsHttp(paths, heads, desktop).use { http ->
                 http.start()
-                http.assertRoster(heads.size)
+                http.assertRoster()
                 assertRefusalCycle(http, backup.cooldown, refusal, selector)
-                if (heads.isEmpty()) return@use
+                if (heads.isNotEmpty()) return@use
                 desktop.modelPolicies.update {
                     val hidden = ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())
                     GatewayModelPolicy(providers = mapOf("codex" to hidden))
@@ -192,6 +193,7 @@ class ManagedHeadFactoryAccountsTest {
         selector: String,
     ) {
         val before = http.report()
+        assertEquals(listOf("codex"), before.providers.map { it.provider })
         assertEquals(AccountCounts(1, 2), before.providers.single().counts)
         val openLogin = before.providers.single().accounts.single { it.available }
         assertEquals(100.0, openLogin.details.usage.sevenDayUsedPercent)

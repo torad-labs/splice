@@ -82,7 +82,7 @@ internal class AccountsMount(
 
     // Read at CALL time, like [loginRoutes]' port: ConsoleWiring assigns [ConsolePorts.keys] after construction.
     private val keyRoutes = KeyRoutes(accountHeads, KeyStoreSource { ports.keys }, log)
-    private val availabilityBuilder = AccountsAvailabilityBuilder(heads, ports)
+    private val availabilityBuilder = AccountsAvailabilityBuilder(ports)
 
     /** The /api/auth body, for the daemon's own doctor (V4-230). */
     suspend fun authJson(): String = authStatusRoutes.authJson()
@@ -122,7 +122,8 @@ internal class AccountsMount(
         }
         route.get("/api/accounts/availability") {
             guard.guarded(call) {
-                ControlReplies.respond(call, availabilityBuilder.buildJson(AccountRoster { accountsJson() }))
+                availabilityBuilder.buildJson()?.let { ControlReplies.respond(call, it) }
+                    ?: ControlReplies.unavailable(call, GATEWAY_NOT_OPEN)
             }
         }
         route.post("/api/auth/{head}/login") { guard.guarded(call) { loginRoutes.startLogin(call) } }
@@ -165,3 +166,6 @@ internal class AccountsMount(
         private fun oauth(kind: String): AuthKind.OAuth? = AuthKindRegistry.from(kind) as? AuthKind.OAuth
     }
 }
+
+// why: availability is the gateway's lineup; before the door opens there is no lineup to report, not an empty one.
+private const val GATEWAY_NOT_OPEN = "splice accounts: the gateway opens once the daemon's providers are up"

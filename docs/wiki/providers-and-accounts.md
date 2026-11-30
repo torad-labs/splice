@@ -494,7 +494,7 @@ recorded accounts. Re-save it from a live login: sign in to that account with `/
 
 New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The gateway reports the credentials it can select for the models in its picker.
 A login can read 100% and still serve: the selector prefers another login with room, but only an actual hold
-or credential exclusion takes a login out. A legacy head's roster does not decide gateway availability.
+or credential exclusion takes a login out.
 
 | Status | A provider is this when | A login is this when |
 | --- | --- | --- |
@@ -502,14 +502,13 @@ or credential exclusion takes a login out. A legacy head's roster does not decid
 | `partial` | Some of its models are held, and at least one model is ready on an open login. | Some models are held on it and others are not. |
 | `exhausted` | No login is open, or every model it serves is held. | The pool holds it, or every model it serves is held. |
 | `unknown` | The gateway lists the provider but cannot observe its accounts. Counts and quota are unknown, not zero. | - |
-| `offline` | Its head's listener is not running (a provider the door serves is never offline). | - |
 | `unauthenticated` | It has no signed-in login, or the door left it out (the reason is the door's, as `splice claude` prints it). | It has no credential, or its credential is expired, refused or blocked. |
 
 `available` and `partial` count as usable. A window whose reset time has passed no longer counts against a login.
 
-In `GET /api/accounts`, `gateway_labels` maps a provider to the selector it uses for that login.
-`heads` and `account_labels` still name only actual legacy heads; `heads` can be empty. `provider_pools` gives
-each observed gateway pool in the same format as `head_pools`. A shared credential has one roster row.
+Availability comes only from the gateway: before its lineup is up, the route answers 503 and `splice accounts` says the
+daemon gave no availability. In `GET /api/accounts`, read a login by `provider` and `gateway_labels` (the label each
+provider's pool knows it by), and each pool from `provider_pools`. A credential the gateway selects has one row.
 
 ### `splice accounts`
 
@@ -520,7 +519,7 @@ splice accounts --json           # the same report as one line of JSON
 splice accounts --available --json
 ```
 
-The table has one row per provider (`provider (head)` when a head of another name runs it), with how many logins are
+The table has one row per gateway provider, in the gateway's order, with how many logins are
 open, up to three ready models, and a note:
 
 ```text
@@ -539,8 +538,7 @@ available (earliest reset: <time>)`.
 `unavailable_providers` is empty. The command asks the running daemon over the control port with the management key and
 waits at most 1.5 seconds. It exits 0 whenever the daemon answered, whatever the statuses. It exits 1 when there is no answer, saying that the
 daemon gave no account availability and that `splice status` says whether it is running, and 2 on an
-unknown or repeated option. Against an older daemon without the route, it reports the legacy heads from
-`GET /api/accounts` and `GET /api/models`.
+unknown or repeated option. A daemon without the route, or one whose gateway has not opened yet, gives no availability.
 
 ### `GET /api/accounts/availability`
 
@@ -554,7 +552,6 @@ prints exactly this document:
   "providers": [
     {
       "provider": "codex",
-      "head": "codex",
       "status": "available",
       "open_accounts": 1,
       "total_accounts": 1,
@@ -585,7 +582,6 @@ prints exactly this document:
   "unavailable_providers": [
     {
       "provider": "anthropic",
-      "head": "anthropic",
       "status": "exhausted",
       "earliest_reset_epoch_seconds": 1796137200,
       "reason": "0 of 2 logins open · provider limit, resets Dec 1, 9:00 AM CST"

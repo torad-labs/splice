@@ -17,7 +17,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.accounts.availability.AccountAvailability
 import splice.accounts.availability.AccountStatusView
-import splice.accounts.availability.ProviderTarget
 import splice.app.cli.auth.CliSignIn
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -107,7 +106,7 @@ internal class UsageJson(
         nowSeconds: Long,
     ): JsonObject {
         val pool = (pools?.get(head) as? JsonObject)?.get("account_pool") as? JsonObject
-        val evaluated = availability.evaluateHead(ProviderTarget(head, head), logins, pools, nowSeconds = nowSeconds)
+        val evaluated = availability.evaluateHead(head, logins, pools, nowSeconds = nowSeconds)
         return buildJsonObject {
             put("head", head)
             put("command", typed)

@@ -15,10 +15,12 @@ import splice.client.Keys
 import splice.sessions.registry.LaunchMarker
 
 public class GatewayMode {
-    /** What a gateway-mode launch sets: [base] the gateway's address, [key] its key, and [model] the selector the
-     *  session starts on, when there is one. */
+    /** What a gateway-mode launch sets: [base] the gateway's address, [key] its key, [model] the selector the
+     *  session starts on (when there is one), and 1-hour main-thread prompt caching (gateway auth has no direct
+     *  Claude.ai OAuth token, so Claude Code otherwise falls back to 5-minute caching). Kept in process env alone,
+     *  never the `--settings` overlay, so an explicit user setting or `FORCE_PROMPT_CACHING_5M=1` still wins. */
     public fun env(base: String, key: String, model: String?): Map<String, String> =
-        settings(base, model) + (GATEWAY_TOKEN to key)
+        settings(base, model) + mapOf(GATEWAY_TOKEN to key, GATEWAY_PROMPT_CACHE_TTL to PROMPT_CACHE_TTL_1H)
 
     /** What a gateway-mode launch sets that is no secret: [env] without the key, which a `--settings` overlay may carry
      *  (#791): an overlay is an argument every local user can read, and the key stays in the process environment. */
@@ -63,6 +65,13 @@ public const val GATEWAY_DISCOVERY: String = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_D
 
 /** The headers Claude Code adds to every request, one per line, where a launch names its client wall to the gateway. */
 public const val GATEWAY_HEADERS: String = "ANTHROPIC_CUSTOM_HEADERS"
+
+/** Claude Code's main-thread prompt cache TTL override (`interactive`, `-p`, SDK): gateway mode carries no direct
+ *  Claude.ai OAuth token, so Claude Code's subscriber check would otherwise downgrade from 1h to 5m. */
+public const val GATEWAY_PROMPT_CACHE_TTL: String = "CLAUDE_CODE_PROMPT_CACHE_TTL"
+
+/** The 1-hour prompt cache TTL matching Claude Code's native subscriber default for main threads. */
+public const val PROMPT_CACHE_TTL_1H: String = "1h"
 
 /** Claude Code's word that ANTHROPIC_BASE_URL is Anthropic's own API behind another address (read in the 2.1.326
  *  client, where it is that variable's declared companion): set only by a head's launch that reaches Anthropic, and

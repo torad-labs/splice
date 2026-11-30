@@ -34,6 +34,9 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
     esac
   fi
 fi
+if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE_URL:-}"; then
+  [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
+fi
 if [ -f "$pipe" ] && [ -x "$pipe" ]; then
   exec "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"
 fi

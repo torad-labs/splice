@@ -1118,6 +1118,7 @@ apply_recipe() {
   drop_own_token
   caller_headers
   ar_thinking=${MAX_THINKING_TOKENS-}
+  ar_cache_ttl=${CLAUDE_CODE_PROMPT_CACHE_TTL-}
   ar_argc=0
   ar_warning=""
   ar_end=0
@@ -1139,6 +1140,7 @@ apply_recipe() {
         case $ar_name in
           '' | [0-9]* | *[!A-Za-z0-9_]*) warn "splice: ignoring malformed env key from daemon: '$ar_name'" ;;
           MAX_THINKING_TOKENS) [ -n "$ar_thinking" ] || { unescape "${ar_rest#*=}"; export "$ar_name=$UNESCAPED"; } ;;
+          CLAUDE_CODE_PROMPT_CACHE_TTL) [ -n "$ar_cache_ttl" ] || { unescape "${ar_rest#*=}"; export "$ar_name=$UNESCAPED"; } ;;
           ANTHROPIC_CUSTOM_HEADERS)
             unescape "${ar_rest#*=}"
             merged_headers "$UNESCAPED"

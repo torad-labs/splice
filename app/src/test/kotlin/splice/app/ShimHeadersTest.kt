@@ -84,4 +84,30 @@ class ShimHeadersTest {
             sent(ambient, "x-splice-client-wall-ms: 99\nx-splice-no-hold: 1", noHold = "1").lines(),
         )
     }
+
+    @Test
+    fun `apply_recipe defaults CLAUDE_CODE_PROMPT_CACHE_TTL when unset and preserves caller shell value`() {
+        fun applied(ambient: String?): String {
+            val recipe = "splice-launch 1\nE CLAUDE_CODE_PROMPT_CACHE_TTL=1h\nA claude\nend\n"
+            val script = "SPLICE_LAUNCH_FUNCTIONS_ONLY=1 . \"\$SHIM\"; " +
+                "record_launch() { :; }; " +
+                "exec_argv() { printf '%s' \"\${CLAUDE_CODE_PROMPT_CACHE_TTL-}\"; }; " +
+                "LAUNCH_RECIPE=\"\$RECIPE\"; apply_recipe"
+            val builder = ProcessBuilder("sh", "-c", script)
+            builder.environment().apply {
+                remove("CLAUDE_CODE_PROMPT_CACHE_TTL")
+                ambient?.let { put("CLAUDE_CODE_PROMPT_CACHE_TTL", it) }
+                put("SHIM", shim)
+                put("RECIPE", recipe)
+            }
+            builder.redirectErrorStream(true)
+            val process = builder.start()
+            val output = process.inputStream.readBytes().decodeToString()
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "apply_recipe did not finish")
+            assertEquals(0, process.exitValue(), output)
+            return output
+        }
+        assertEquals("1h", applied(null))
+        assertEquals("5m", applied("5m"))
+    }
 }

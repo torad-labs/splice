@@ -49,8 +49,9 @@ public data class DoorSession(
 ) {
     private val gateway = GatewayMode()
 
-    /** What the launch sets: [told], and the terminal's key. */
-    public fun env(): Map<String, String> = told() + (GATEWAY_TOKEN to key)
+    /** What the launch sets: [told], the terminal's key, and the 1-hour main-thread prompt cache TTL default. */
+    public fun env(): Map<String, String> =
+        told() + mapOf(GATEWAY_TOKEN to key, GATEWAY_PROMPT_CACHE_TTL to PROMPT_CACHE_TTL_1H)
 
     /** What the launch takes out of the environment it inherits: every other way to a provider, every model list but
      *  the gateway's, a starting model when the gateway names none, and `DISABLE_LOGIN_COMMAND`/`DISABLE_LOGOUT_COMMAND`

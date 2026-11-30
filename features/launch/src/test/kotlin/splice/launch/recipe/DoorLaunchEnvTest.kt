@@ -344,4 +344,16 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         assertNull(overlayEnv(recipe)["SHOULD_NOT_MERGE"])
         assertFalse(secret in recipe.argv.joinToString(" "))
     }
+
+    @Test
+    fun `gateway launch defaults prompt cache TTL to 1h in env alone so caller settings override wins`() {
+        val defaultRecipe = launch()
+        assertEquals("1h", defaultRecipe.env["CLAUDE_CODE_PROMPT_CACHE_TTL"])
+        assertNull(overlayEnv(defaultRecipe)["CLAUDE_CODE_PROMPT_CACHE_TTL"])
+
+        val override = """{"env":{"CLAUDE_CODE_PROMPT_CACHE_TTL":"5m"}}"""
+        val overridden = launch(listOf("--settings", override))
+        assertEquals("1h", overridden.env["CLAUDE_CODE_PROMPT_CACHE_TTL"])
+        assertEquals("5m", overlayEnv(overridden)["CLAUDE_CODE_PROMPT_CACHE_TTL"])
+    }
 }

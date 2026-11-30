@@ -354,8 +354,8 @@ status_step() {
   # PORT", or "daemon stopped (starts on first launch)"); the old labelled row is gone.
   printf '%s\n' "$out" | grep -qE "^\s*splice \S+\s+daemon running on $CONTROL_PORT\s*$" ||
     { echo "status does not report the daemon running on :$CONTROL_PORT"; return 1; }
-  { printf '%s\n' "$out" | grep -q 'claudex' && printf '%s\n' "$out" | grep -q 'claude-mockchat2'; } ||
-    { echo "status lacks a head row"; return 1; }
+  { printf '%s\n' "$out" | grep -qE '\bcodex\b' && printf '%s\n' "$out" | grep -qE '\bmockchat2\b'; } ||
+    { echo "status lacks a provider row"; return 1; }
 }
 
 uninstall_step() {

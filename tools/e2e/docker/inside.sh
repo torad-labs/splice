@@ -267,8 +267,8 @@ step "cross-head ListAgents: claude-mockchat2 lists a session held on claude-moc
 example_heads() { # example.toml
   for _ in $(seq 1 60); do curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1 && break; sleep 1; done
   curl -s -m 3 "http://127.0.0.1:$CONTROL_PORT/health"; echo
-  curl_mgmt "http://127.0.0.1:$CONTROL_PORT/api/heads" > "$OUT/example-heads.json" || return 1
-  MGMT_KEY="$(mgmt)" bun "$TOPOLOGY_CHECKS" example-heads "$1" "$OUT/example-heads.json" "$CONTROL_PORT" "$HOME"
+  curl_mgmt "http://127.0.0.1:$CONTROL_PORT/api/gateway" > "$OUT/example-gateway.json" || return 1
+  MGMT_KEY="$(mgmt)" bun "$TOPOLOGY_CHECKS" example-heads "$1" "$OUT/example-gateway.json" "$CONTROL_PORT" "$HOME"
 }
 example_topology() {
   local example="$REPO/app/src/main/resources/splice.example.toml" live="$HOME/.config/splice/splice.toml" rc=0
@@ -316,9 +316,9 @@ add_second_step() {
   out="$(splice add api-key --name mockchat3 --base-url "http://127.0.0.1:$CHAT_MOCK_PORT" --model mock-chat:128000 --yes </dev/null 2>&1 | strip_ansi)" || {
     printf '%s\n' "$out" | tail -20; return 1; }
   printf '%s\n' "$out" | tail -12
-  grep -q '^\[heads\.mockchat3\]' "$HOME/.config/splice/splice.toml" || { echo "no mockchat3 head saved"; return 1; }
-  grep -q '^\[heads\.mockchat\]' "$HOME/.config/splice/splice.toml" || { echo "the first mockchat head was lost"; return 1; }
-  [ -x "$HOME/.local/bin/claude-mockchat3" ] || { echo "claude-mockchat3 wrapper not linked"; return 1; }
+  grep -q '^\[providers\.mockchat3\]' "$HOME/.config/splice/splice.toml" || { echo "no mockchat3 provider saved"; return 1; }
+  grep -q '^\[providers\.mockchat\]' "$HOME/.config/splice/splice.toml" || { echo "the first mockchat provider was lost"; return 1; }
+  [ ! -e "$HOME/.local/bin/claude-mockchat3" ] || { echo "deprecated claude-mockchat3 wrapper unexpectedly linked"; return 1; }
 }
 step "splice add api-key --name <second> on a provider that already has a head" add_second_step
 

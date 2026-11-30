@@ -372,7 +372,7 @@ need "A: first wrapper turn requests the installer handover" wrapper_at 3
 need "A: first wrapper replaced old daemon with ready candidate on expected shim and bytes" handover \
   "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
 retained_readings() {
-  curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head claude-kimi 1 42 "record:$PRIVATE/kimi-candidate" &&
+  curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-candidate" &&
     cmp -s "$PRIVATE/kimi-before" "$PRIVATE/kimi-candidate" &&
     bun "$LIB_TS" perf-rows "$STATE/claudex-perf.jsonl" 1
 }

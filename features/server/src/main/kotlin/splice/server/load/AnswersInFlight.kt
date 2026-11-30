@@ -19,9 +19,10 @@
 package splice.server.load
 
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.netty.NettyApplicationCall
+import io.ktor.server.netty.http1.NettyHttp1ApplicationCall
 import io.netty.channel.Channel
 import io.netty.channel.ChannelDuplexHandler
+import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelPipeline
 import io.netty.channel.ChannelPromise
@@ -69,12 +70,13 @@ internal class AnswersInFlight {
         }
     }
 
-    /** Gives [slot] back the moment the last part of [call]'s answer is handed to its connection, before its client
-     *  can have it all. A call no watched connection carries gives it back only as its holder does. */
-    fun freesAtLastPart(call: ApplicationCall, slot: TurnSlot) {
-        val netty = call as? NettyApplicationCall ?: return
-        val connection = netty.context.pipeline().get(WATCH_HANDLER) as? Connection ?: return
-        connection.newest()?.frees(slot)
+    /** The write of [call]'s own answer. Its [slot] is returned as that write begins, before the client can ask again. */
+    fun delivery(call: ApplicationCall, slot: TurnSlot?): Answer? {
+        val netty = call as? NettyHttp1ApplicationCall ?: return null
+        val connection = netty.context.pipeline().get(WATCH_HANDLER) as? Connection ?: return null
+        val answer = connection.awaiting(netty.httpRequest)
+        if (slot != null) answer?.frees(slot)
+        return answer
     }
 
     /** Waits up to [withinMs] for every answer begun to be written. Answers whether they all were. */
@@ -83,23 +85,23 @@ internal class AnswersInFlight {
     /** How many answers are begun and not yet written now. */
     fun unwritten(): Int = open.value
 
-    /** One request's answer, from the moment it is read until its last part is handed to the socket. */
-    private class Answer {
-        // The turn's slot this answer gives back, once, as its last part goes out.
+    /** The final write's result is set before any of its listeners can close the connection. */
+    internal class Answer(val request: HttpRequest) {
         private val held = AtomicReference<TurnSlot?>()
 
         @Volatile
-        private var ended = false
+        private var lastWrite: ChannelFuture? = null
+
+        val delivered: Boolean get() = lastWrite?.isSuccess == true
 
         /** [slot] is given back as this answer's last part goes out, or now if it already has. */
         fun frees(slot: TurnSlot) {
             held.set(slot)
-            if (ended) held.getAndSet(null)?.release()
+            if (lastWrite != null) held.getAndSet(null)?.release()
         }
 
-        /** The last part of this answer is being handed to the socket. */
-        fun ending() {
-            ended = true
+        fun ending(write: ChannelFuture) {
+            lastWrite = write
             held.getAndSet(null)?.release()
         }
     }
@@ -114,17 +116,14 @@ internal class AnswersInFlight {
         private var writing = 0
         private var answered = false
 
-        /** The answer to the request read last on this connection, while its last part is still to go; asked from a
-         *  call's own thread. A call is that request's unless its client asked again before its answer (pipelining):
-         *  then it is a later one, whose answer goes out after the call's own, so a slot it frees is never freed
-         *  early. */
-        fun newest(): Answer? = unanswered.peekLast()
+        /** Match the native request, not the newest one: a pipelined request has a different delivery outcome. */
+        fun awaiting(request: HttpRequest): Answer? = unanswered.firstOrNull { it.request === request }
 
         fun isAnsweredIdle(): Boolean = answered && unanswered.isEmpty() && writing == 0
 
         override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
             if (msg is HttpRequest) {
-                unanswered.addLast(Answer())
+                unanswered.addLast(Answer(msg))
                 open.update { it + 1 }
             }
             ctx.fireChannelRead(msg)
@@ -136,9 +135,9 @@ internal class AnswersInFlight {
                 ctx.write(msg, promise)
                 return
             }
-            answer.ending()
             // Written or failed, this answer is no longer the drain's to wait for.
             val done = promise.unvoid()
+            answer.ending(done)
             writing++
             done.addListener {
                 writing--

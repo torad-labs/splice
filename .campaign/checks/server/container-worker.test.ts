@@ -104,7 +104,15 @@ async function readUntil(stream: Pick<ReadableStreamDefaultReader<Uint8Array>, "
   }
 }
 
-type UsedRow = { person: string; status: number; prompt_tokens: number; completion_tokens: number; cost_usd: number };
+type UsedRow = {
+  person: string; status: number; outcome: string; prompt_tokens: number; completion_tokens: number; cost_usd: number;
+};
+
+function journalUsage(journal: string, owner: string): UsedRow | undefined {
+  if (!existsSync(journal)) return;
+  return readFileSync(journal, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line) as UsedRow)
+    .find((row) => row.person === owner && row.prompt_tokens === 600 && row.completion_tokens === 12);
+}
 async function personRows(s: Splice, owner = person): Promise<UsedRow[]> {
   const response = await s.api(`/api/server/usage/rows?person=${encodeURIComponent(owner)}`);
   expect(response.status).toBe(200);
@@ -212,19 +220,19 @@ test.skipIf(process.platform !== "linux")("named socket owner rejects a broken r
     expect(tail).toContain("old-tail");
     expect(tail).toContain('"message_stop"');
     const journal = join(s.state, "server", "ledger.jsonl");
-    await until("A makes its completed row durable", () =>
-      existsSync(journal) && readFileSync(journal, "utf8").split("\n").slice(0, -1).some((line) =>
-        line.includes(`"person":"${person}"`) && line.includes('"completion_tokens":12'),
-      ),
-    );
+    let late: UsedRow | undefined;
+    await until("A appends its complete journal row", () => (late = journalUsage(journal, person)) !== undefined);
     expect(existsSync(`/proc/${a}`)).toBe(true);
     // No usage or budget read primes B's caches before it judges this turn.
     const capped = await turn(nextKey, requestBody(false));
     expect(capped.status).toBe(429);
     expect(await capped.text()).toContain("612 tokens");
-    const counted = completedUsage(await personRows(s));
-    expect(counted).toHaveLength(1);
-    expect(counted[0]).toMatchObject({ person, prompt_tokens: 600, completion_tokens: 12 });
+    const committed = late!; // The wait above returns only after finding this complete row.
+    const rows = await personRows(s);
+    expect(rows).toContainEqual(committed);
+    const counted = completedUsage(rows);
+    expect(counted).toEqual([committed]);
+    expect(counted[0]).toMatchObject({ person, outcome: "ok", prompt_tokens: 600, completion_tokens: 12 });
     expect(counted[0]?.cost_usd).toBeCloseTo(0.001296, 9);
     const budgetReply = await s.api("/api/server/budgets");
     expect(budgetReply.status).toBe(200);

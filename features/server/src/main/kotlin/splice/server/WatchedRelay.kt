@@ -32,15 +32,18 @@ internal class WatchedRelay(
      *  the turn ended. */
     suspend fun turn(call: ApplicationCall, slot: TurnSlot?, turn: RelayedTurn): Boolean {
         var left = false
-        slot?.let { answers.freesAtLastPart(call, it) }
+        val delivery = answers.delivery(call, slot)
         try {
             coroutineScope {
                 val relayed = launch { turn.relay() }
                 val gone = launch {
                     ClientConnectionClose.await(call)
-                    left = true
-                    slot?.release()
-                    relayed.cancel()
+                    // Retirement can close the socket after a successful final write, before the relay returns.
+                    if (delivery?.delivered != true) {
+                        left = true
+                        slot?.release()
+                        relayed.cancel()
+                    }
                 }
                 relayed.join()
                 gone.cancel()

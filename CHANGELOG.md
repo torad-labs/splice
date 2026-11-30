@@ -116,6 +116,18 @@
   `providers.html`, `compare.html` on `providers.html?open=compare`.
 
 ### Added
+- **Auto mode rules and its classifier model are set from the console (#920).** Settings, Desktop policy has an
+  **Auto mode classifier model** picker (the gateway's served models, Claude Code's default, or an ID you type) and an
+  **Auto mode rules** editor: allow, soft deny, hard deny and environment lists, each keeping Claude Code's built-in
+  rules unless you untick them, a switch to check every shell command, and a count against Desktop's 16,384-character
+  limit. Rules already in your Claude Code settings are the starting point. `GET` and `PATCH /api/desktop/policy`
+  carry both keys.
+- **`splice desktop off` takes splice's managed settings back out (#917).** `splice desktop off`,
+  `splice desktop wrapper --uninstall` and `splice uninstall --all` remove splice's `processWrapper` from Claude
+  Code's managed settings when it still points at splice's launcher, after writing a dated backup, and leave every other
+  key an administrator set. Without the privileges to do it, they print the exact commands and carry on.
+- **A mod runs without a separate Bun (#917).** With no Bun installed, a mod's host runs on the installed
+  `seatd-pipe`. A Bun you have is still used first.
 - **The README is a short front door, and the documentation is a wiki.** Everything the README held now lives in
   16 pages under `docs/wiki/`, starting at `docs/wiki/README.md`, with a guide for upgrading to 0.7.0
   (`docs/wiki/upgrading-to-0.7.0.md`) and a page on reading what a turn did
@@ -261,6 +273,14 @@
   model takes.
 
 ### Fixed
+- **Auto mode works on a session whose model is not Claude's (#920, #922).** Claude Code asks a Claude model to review
+  each action in auto mode. On a door with no Anthropic provider (or one at its limit) that request was refused, so
+  every reviewed action failed; it now runs on the session's own provider, and a review never moves the session to
+  another provider. `CLAUDE_CODE_AUTO_MODE_MODEL` still names a different reviewer when you want one. On a model that
+  reasons, each review also took six upstream calls and 12 to 15 seconds: the review's 64-token first request was
+  spent on hidden reasoning before any answer, and Claude Code repeated it five times. A small output cap now goes
+  upstream with room to reason on the OpenAI-shaped routes, and a review takes one call when it allows (about 2
+  seconds) and two when it denies. Reported usage still never exceeds the cap the client set.
 - **`splice launch claude` routes through the CLI seat launcher (`shim-33`, #908).** Removed the hardcoded
   `splice launch claude` → `HEAD=claude-splice` shell hijack in `splice-launch` so `splice launch claude` reaches
   `LaunchCommand` / `ClaudeSeatLauncher` (`seatd` flags, peer registration, pre-launch availability checks,

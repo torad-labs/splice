@@ -1,8 +1,24 @@
 # Changelog
 
-## Unreleased: a provider is served with no head, Claude Desktop sets itself up, and one model catalog
+## splice v0.7.0: a provider is served with no head, Claude Desktop sets itself up, and one model catalog - 2026-11-30
 
 ### Highlights
+- **Gateway launches default Claude Code prompt caching to 1h (#938).** `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` is now set in
+  the launch environment for gateway-mode terminal and Desktop sessions (preserving any caller override), preventing
+  Claude Code's silent 5-minute TTL fallback when running through a gateway instead of direct Claude.ai OAuth.
+- **The commands that report what splice is doing read the gateway (#939).** `splice status`, `splice doctor`,
+  `splice usage`, `splice trace`, and `splice logs --provider` report every served provider whether or not a head runs
+  on it, including provider account pools, active pins, and non-destructive seeding of legacy head 5h usage rings on
+  upgrade.
+- **A mode is switched on for one provider, and a file that still carries a head-keyed mode switch still boots (#939).**
+  Upgrading a 0.6 console config with a per-head mode switch continues to boot cleanly.
+- **Switching capture off takes effect on providers (#939).** Disabling capture writes `[providers.<key>.overrides]
+  trace = "false"` and updates the live switch the provider's turns read across restarts on both providers-only and
+  legacy multi-head installs.
+- **The console lists the gateway's providers on every page (#939)**, names a provider that could not start along with
+  the reason, and no longer labels an unbuilt provider "Account: Ready" or a row with another provider's model name.
+- **`splice upgrade --wait` and `splice restart` wait for in-flight gateway turns (#939)**, so a streaming answer on a
+  provider with no head is no longer cut.
 - **Restarts and upgrades hand over at once.** `splice restart`, `splice upgrade` and `POST /api/daemon/restart` no
   longer wait by default for turns or compactions on commands that hand over under systemd (`hands_over = true`). Only
   compactions that a restart would cut — on Muse, a local runtime with `slot_affinity`, or a daemon outside the unit —
@@ -337,6 +353,22 @@
   as "no head named 'openrouter'" while its door turns were on disk. A provider the gateway serves with no head is now
   read by its own name, with `--last`, `--session`, `--turn`, `--json` and `--purge` as for a head, and a name that is
   neither is refused with the heads and the providers listed.
+
+### Limitations
+- **Turning capture off deletes that key's retained trace days at the next start** (`HeadKeptFiles.atStart`, V4-260).
+  Copy anything you want to keep out first. This now applies to a provider.
+- **Trace is on by default** and records every request, upstream attempt, response and client frame in owner-only day
+  files. On an install with no head, nothing is recorded until trace is enabled per provider.
+- **`splice wire` still takes a head.** Its help says so truthfully; a providers-only install has no wire command.
+- **`splice claude head` is removed**, with `POST /api/claude/head` and `POST /api/manager/head`. `splice claude door`
+  moves a `claude` to the gateway; `splice claude retire` / `restore` are unchanged.
+- **`splice upgrade --wait` does not count Antigravity turns**, so a Desktop `agy` turn can still be cut mid-answer.
+- **An api-key provider's key is read from the gateway provider's env name**, so a head whose key differs from its
+  provider's needs the provider's name.
+- **Teams and Sessions' "Continue on" need a launcher command**, which only a head has, so neither works on a
+  providers-only install. "Continue on" is not offered; New team says why.
+- **Settings' "Concurrent requests" and "Stalled responses" read a dash** on a providers-only install even with traffic,
+  because those figures and the limit are kept per head.
 
 ## splice v0.6.4: `claude` runs on splice's door, and the door answers on your network - 2026-11-19
 

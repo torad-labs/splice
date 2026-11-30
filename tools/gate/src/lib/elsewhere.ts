@@ -3,6 +3,7 @@ import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSy
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { portableConsoleRun } from "./console-assets.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
 
 export const BUILD_HERE = "SPLICE_GRADLE_HERE";
@@ -42,8 +43,8 @@ export function keptOffThisMachine(run: Location): boolean {
 }
 
 /** Only a known missing runner is unrun. A runner's nonzero status might be a failed check, not unavailability. */
-export function noMachineFor(run: Location): string | undefined {
-  return runnersFor(run)?.matching === null ? `no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}` : undefined;
+export function noMachineFor(run: Location, args: readonly string[] = []): string | undefined {
+  return !portableConsoleRun(args) && runnersFor(run)?.matching === null ? `no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}` : undefined;
 }
 
 // Check the actual host before judging anything; ON_MAC_HOST can redirect either runner. Keep jar bytes on
@@ -90,15 +91,16 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   const artifact = run.args.some((arg) => SHADOW_JAR.test(arg)) ? APP_JAR : undefined;
   const jarOnly = artifact !== undefined && run.args.every((arg) => arg.startsWith("-") || SHADOW_JAR.test(arg));
   const platforms = run.args.find((arg) => arg.startsWith(ALL_PLATFORMS));
-  const portable = jarOnly && (platforms === undefined || platforms === `${ALL_PLATFORMS}=true`);
-  // A portable jar can use the Mac without occupying the Linux test runner.
+  const portableJar = jarOnly && (platforms === undefined || platforms === `${ALL_PLATFORMS}=true`);
+  const portable = portableJar || portableConsoleRun(run.args);
+  // A portable check or jar can use the Mac without occupying the Linux test runner.
   const runner = portable && SYSTEM_RUNNER === "on-box" ? runners.other ?? runners.matching : runners.matching ?? (portable ? runners.other : null);
   if (runner === null) {
     console.error(`gradle-slot: ${run.label} did not run: no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}. Nothing ran here in its place.`);
     return NOT_STARTED;
   }
   if (output.cancel?.aborted) return exitForSignal("SIGTERM");
-  const args = portable && platforms === undefined ? [...run.args, `${ALL_PLATFORMS}=true`] : run.args;
+  const args = portableJar && platforms === undefined ? [...run.args, `${ALL_PLATFORMS}=true`] : run.args;
   console.error(`gradle-slot: ${run.label} goes through ${runner.split("/").at(-1)}${portable ? "" : ` (${SYSTEM})`}`);
   const argv = [
     runner, "sh", "-c", REMOTE_SLOT, "splice-gradle", portable ? "" : SYSTEM, artifact ?? "",

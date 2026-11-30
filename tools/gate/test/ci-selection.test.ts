@@ -24,3 +24,19 @@ test('all declared modules participate in a full-scope change',()=>{
 test('unread prose does not acquire JVM work',()=>{
  expect(ciSelection(root,['docs/notes/a-new-note.md']).gradle).toEqual([]);
 });
+
+test('reply-view.js selects Chromium and its JVM resource consumers, not the unrelated app suite',()=>{
+ const asset='app/src/main/resources/console/reply-view/reply-view.js';
+ const scope=ciSelection(root,[asset]);
+ expect(scope.gradle).toContain(':consoleTests');
+ expect(scope.gradle).toContain('lawSuites');
+ expect(scope.gradle).toContain(':app:test');
+ expect(scope.gradle).toContain('--tests=splice.app.console.SettingsCoverageTest');
+ expect(scope.gradle).toContain('--tests=splice.app.control.ControlServerAccessTest');
+ expect(scope.gradle).not.toContain(':app:check');
+ expect(scope.direct.map(row=>row.task)).toContain('gateRules');
+ const mixed=ciSelection(root,[asset,'app/src/main/resources/splice.example.toml']);
+ expect(mixed.gradle).toContain(':app:check');
+ expect(mixed.gradle).toContain(':consoleTests');
+ expect(mixed.gradle.some(task=>task.startsWith('--tests'))).toBe(false);
+});

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 
 // Keep the fixture's existing HTTP byte ceiling; the declared 10,000-message workload
 // fits within the structural limits without allowing unbounded JSON traversal.
@@ -74,6 +75,6 @@ export function requestBodyMatcher(expected: Uint8Array | string): (body: Uint8A
   const value = parseBody(expected);
   return body => {
     try { return isDeepStrictEqual(parseBody(body), value); }
-    catch { return false; }
+    catch (err) { recordHandledError('bench.request-body.match', err); return false; }
   };
 }

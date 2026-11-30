@@ -58,8 +58,8 @@ window.SETTINGS_LIVE = (() => {
 
   /* ---------- changes that wait for a restart, kept for this tab until splice restarts ---------- */
   let pending = [];
-  try { pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) || '[]'); } catch { pending = []; }
-  const keepPending = () => { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch { /* storage off */ } };
+  try { pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) || '[]'); } catch (err) { API.recordError('settings.loadPending', err); pending = []; }
+  const keepPending = () => { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (err) { API.recordError('settings.savePending', err); } };
   S.pending = () => pending;
   S.changes = [];
 

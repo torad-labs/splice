@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 import { Probe } from "./probe";
 
 type Row = Record<string, unknown>;
@@ -91,7 +92,10 @@ export class CaptureProbe {
 
   async beforeRecovery(): Promise<DelayedCapture> {
     const identity = this.identity("capture", { delayMs: 6_000 });
-    const request = this.probe.post(this.packet(identity), undefined, 12_000).then(() => true, () => false);
+    const request = this.probe.post(this.packet(identity), undefined, 12_000).then(
+      () => true,
+      (err) => { recordHandledError("hub-standin.capture.before-recovery", err); return false; },
+    );
     await until(async () => (await this.events()).some((event) => event.phase === "started" && this.matches(event, identity)), "The native peer did not start its recovery call");
     const front = row(JSON.parse(await readFile(join(this.environment.state, "mcp-hub", "front.json"), "utf8")));
     const calls = row(row(front.relay).calls);
@@ -106,7 +110,8 @@ export class CaptureProbe {
   async afterRecovery(delayed: DelayedCapture): Promise<void> {
     const packet = await this.observed(delayed.identity);
     await until(async () => {
-      try { await readFile(this.path(delayed.identity), "utf8"); return true; } catch { return false; }
+      try { await readFile(this.path(delayed.identity), "utf8"); return true; }
+      catch (err) { if (isErrno(err, "ENOENT")) return false; throw err; }
     }, "The recovered front did not capture the peer's actual delayed reply");
     invariant(!(await delayed.request), "The old HTTP connection unexpectedly survived an abrupt front kill");
     await this.verify(delayed.identity, packet, "outstanding callback after cold-front recovery");
@@ -201,7 +206,7 @@ export class CaptureProbe {
       const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
       child.once("error", () => { clearTimeout(timer); reject(new Error("The core reader fixture could not start")); });
       child.once("exit", (code) => { clearTimeout(timer); if (code !== 0) reject(new Error("The real candidate core reader fixture failed"));
-        else { try { resolve(row(JSON.parse(output))); } catch { reject(new Error("The real core reader returned no complete JSON receipt")); } } });
+        else { try { resolve(row(JSON.parse(output))); } catch (err) { reject(new Error("The real core reader returned no complete JSON receipt", { cause: err })); } } });
     });
   }
 }

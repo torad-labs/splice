@@ -7,6 +7,7 @@ import { candidateCommand } from "./candidate-command";
 import { capturedCommand } from "./current-command";
 import { historicalCodexSource, resolveCurrentSource } from "./current-source";
 import { assertRustDependencyClosure, matchingRustToolchain, rustCompiler } from "./current-rust-build";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 const revision = "17a9df60e420b58e3edc55efb1bb052e39492bbc";
 export const audioManifest = `[package]
@@ -158,7 +159,7 @@ export async function runAudioCases(java: string, jar: string, evidence: string,
   } catch (error) { family.findings.push(`Native audio oracle: ${error instanceof Error ? error.message : String(error)}`); }
   for (const name of ["oracle.rs", "Cargo.toml", "Cargo.lock", "native-audio.rs", "native-cache.rs", "native-string.rs", "build.json", "native-output.json", "comparison.json", "target/debug/native-audio-oracle",
     ...(sourceRevision === revision ? [] : ["official-Cargo.lock", "official-workspace-Cargo.toml", "official-audio-Cargo.toml", "official-cache-Cargo.toml", "official-config-Cargo.toml", "compiler.json", "features.json", "source-context.json"])]) {
-    try { family.artifacts.push(await artifact(resolve(directory, name))); } catch { /* Failure is already a qualification finding. */ }
+    try { family.artifacts.push(await artifact(resolve(directory, name))); } catch (err) { recordHandledError("parity.audio.collect-artifact", err); }
   }
   for (const sample of samples) family.artifacts.push(await artifact(sample.path));
 }

@@ -1,5 +1,6 @@
 import type { Manifest } from './manifest';
 import { requestBodyLimit, requestBodyMatcher } from './request-body';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, ms)));
 export function requestBytes(m: Manifest): Uint8Array {
   const messages = Array.from({ length: m.fixture.history_messages }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }));
@@ -62,7 +63,8 @@ export function startUpstream(m: Manifest) {
   const all = frames(upstreamManifest);
   const validBody = (body: Uint8Array | string, websocket: boolean) => {
     if (m.target.kind === 'direct' || !m.upstream || m.upstream.protocol === 'anthropic') return matchesBody(body);
-    try { const v = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return v.model === 'fixture-model' && Array.isArray(v.input) && (websocket ? v.type === 'response.create' : typeof v.stream === 'boolean'); } catch { return false; }
+    try { const v = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return v.model === 'fixture-model' && Array.isArray(v.input) && (websocket ? v.type === 'response.create' : typeof v.stream === 'boolean'); }
+    catch (err) { recordHandledError('bench.fixture.parse-upstream-body', err); return false; }
   };
   const schedule = async (emit: (value: any) => void, alive: () => boolean) => {
     for (let i = 0; i < all.length && alive(); i++) {
@@ -87,7 +89,7 @@ export function startUpstream(m: Manifest) {
         async start(controller) {
           const encoder = new TextEncoder();
           try { await schedule(value => controller.enqueue(encoder.encode(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`)), () => !cancelled); if (!cancelled) controller.close(); }
-          catch { if (!cancelled) { cancelled = true; try { controller.error(new Error('fixture_stream_failure')); } catch {} } }
+          catch (err) { recordHandledError('bench.fixture.sse-stream', err); if (!cancelled) { cancelled = true; try { controller.error(new Error('fixture_stream_failure', { cause: err })); } catch (ctrlErr) { recordHandledError('bench.fixture.sse-controller-error', ctrlErr); } } }
           finally { active--; }
         }, cancel() { cancelled = true; },
       }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });

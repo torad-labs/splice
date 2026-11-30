@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorMessage, recordHandledError } from "../gate/src/lib/handled-error";
 
 const session = "f8f8f8f8-0000-4000-8000-000000000008";
 const project = "/tmp/resume-smaller-project";
@@ -162,7 +163,9 @@ async function ready(control: number, daemon: ChildProcessWithoutNullStreams): P
       const reply = await fetch("http://127.0.0.1:" + control + "/health");
       const body = await reply.json() as { readyHeads?: number };
       if (reply.ok && body.readyHeads === 2) return;
-    } catch { /* only the fixture's bounded startup wait */ }
+    } catch (err) {
+      recordHandledError("probe.resume-smaller.ready-poll", err);
+    }
     await Bun.sleep(100);
   }
   throw new Error("fixture daemon readiness timed out");
@@ -201,7 +204,13 @@ async function clientRun(binary: string, launch: Recipe, resume: boolean): Promi
       const line = buffer.slice(0, at);
       buffer = buffer.slice(at + 1);
       let event: Record<string, unknown>;
-      try { event = JSON.parse(line); } catch { continue; }
+      try {
+        event = JSON.parse(line);
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+        recordHandledError("probe.resume-smaller.stdout-json", err);
+        continue;
+      }
       events.push(String(event.type) + (event.subtype ? "/" + String(event.subtype) : ""));
       if (event.subtype === "compact_boundary") compactBoundary = true;
       if (event.subtype === "init") sessionMatches = event.session_id === session;
@@ -246,8 +255,9 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
   try {
     try {
       await ready(control, daemon);
-    } catch {
-      return { verdict: "FAIL", phase, exit: daemon.exitCode, diagnostic: safeLog(bootLog) };
+    } catch (err) {
+      recordHandledError("probe.resume-smaller.daemon-boot", err);
+      return { verdict: "FAIL", phase, exit: daemon.exitCode, diagnostic: safeLog(bootLog || errorMessage(err)) };
     }
     phase = "large launch";
     const first = await recipe(control, "large", []);

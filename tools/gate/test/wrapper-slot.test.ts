@@ -21,6 +21,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno } from "../src/lib/handled-error.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const { repoRoot } = layout();
@@ -169,8 +170,9 @@ function deadPid(): number {
     const pid = Bun.spawnSync(["true"]).pid;
     try {
       process.kill(pid, 0);
-    } catch {
-      return pid;
+    } catch (err) {
+      if (isErrno(err, "ESRCH")) return pid;
+      throw err;
     }
   }
   throw new Error("eight exited processes' pids were all taken again at once, so this arm cannot name a dead one");

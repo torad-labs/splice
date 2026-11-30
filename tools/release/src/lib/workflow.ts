@@ -73,8 +73,8 @@ export function parseWorkflow(text: string): Workflow | Error {
 export function readWorkflow(path: string): Workflow | Error {
   try {
     return parseWorkflow(readFileSync(path, "utf8"));
-  } catch {
-    return new Error(`release verify: cannot read the release workflow at ${path}`);
+  } catch (err) {
+    return new Error(`release verify: cannot read the release workflow at ${path}`, { cause: err });
   }
 }
 

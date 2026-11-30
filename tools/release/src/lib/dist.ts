@@ -36,8 +36,8 @@ export function readManifest(distDir: string): StagedManifest | Error {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
-    return new Error(`release accept: missing or EMPTY ${path}`);
+  } catch (err) {
+    return new Error(`release accept: missing or EMPTY ${path}`, { cause: err });
   }
   if (text.length === 0) return new Error(`release accept: missing or EMPTY ${path}`);
   const assets: string[] = [];

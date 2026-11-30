@@ -6,6 +6,7 @@ import { candidateCommand } from "../candidate-command";
 import { candidateOutcomesMatch, compareControlPackets, sourceGatewayInputBytes } from "./compare";
 import type { CliRun, ObjectValue } from "./types";
 import { assertReviewProviderRun } from "./review-contract";
+import { recordHandledError } from "../../gate/src/lib/handled-error";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -28,7 +29,7 @@ export async function compareGatewayScenario(options: {
   const stop = () => {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     if (process.platform === "win32") child.kill("SIGKILL");
-    else { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } }
+    else { try { process.kill(-child.pid, "SIGKILL"); } catch (err) { recordHandledError("parity.cli-gateway.kill-group", err); child.kill("SIGKILL"); } }
   };
   child.stdout.on("data", bytes => {
     stdout += bytes.toString();
@@ -54,7 +55,7 @@ export async function compareGatewayScenario(options: {
   if (candidate.pid !== child.pid || candidate.caseId !== "runtime.current-scenario" || candidate.scope !== scope) throw Error("Gateway observation is not bound to the actual packaged process");
   if (!candidateOutcomesMatch(options.source, candidate)) throw Error("Gateway scenario did not complete through its required production outcomes");
   const identities = stderr.split("\n").filter(line => line.startsWith("{")).flatMap(line => {
-    try { const value = JSON.parse(line) as ObjectValue; return value.type === "parity/identity" ? [value] : []; } catch { return []; }
+    try { const value = JSON.parse(line) as ObjectValue; return value.type === "parity/identity" ? [value] : []; } catch (err) { recordHandledError("parity.cli-gateway.parse-stderr-line", err); return []; }
   });
   const hosts = identities.filter(value => typeof value.nativeHostPid === "number" && value.nativeHostPid > 0);
   if (options.source.scenario.availability) {

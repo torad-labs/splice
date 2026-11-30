@@ -1,6 +1,7 @@
 import { boundedBody } from './control';
 import { decodeOtlp, type OtlpSignal } from './otlp';
 import { sleep } from './fixture';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 export { startProfile } from './profile';
 export type { ProfileReceipt } from './profile';
 
@@ -25,7 +26,7 @@ export function collector(enabled: boolean, maxBytes: number, fault: CollectorFa
       if (fault.mode === 'slow') await sleep(fault.delay_ms);
       if (fault.mode === 'unavailable') { counts.failed++; counts.refused++; return new Response(null, { status: 503 }); }
       return new Response(new Uint8Array(), { headers: { 'content-type': 'application/x-protobuf' } });
-    } catch { counts.failed++; counts.wire_invalid++; return new Response(null, { status: 400 }); }
+    } catch (err) { recordHandledError('bench.adapters.otlp-request', err); counts.failed++; counts.wire_invalid++; return new Response(null, { status: 400 }); }
     finally { counts.active--; counts.elapsed_ms += performance.now() - start; }
   } }) : null;
   return { endpoint: server ? `http://127.0.0.1:${server.port}` : null, counts, stop: async () => { if (server) await server.stop(true); } };

@@ -6,6 +6,7 @@ import { join, basename, resolve } from "node:path";
 import xterm from "@xterm/headless";
 import { nativeCompletion } from "../current-cli/native-events";
 import { isTitleRequest } from "../current-cli/scripted-upstream";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error";
 
 const configuration = await Bun.file(process.argv[2]!).json();
 const cli: string = configuration.cli.path, host: string = configuration.host.path;
@@ -41,7 +42,8 @@ const terminal = new Bun.Terminal({ cols: 120, rows: 40, name: "xterm-256color",
 } });
 emulator.onData(value => { event("terminal_query_reply", { raw_base64: Buffer.from(value).toString("base64") }); terminal.write(value); });
 const ttyIndexes = readdirSync("/proc/self/fd").filter(fd => !fds.has(fd)).flatMap(fd => {
-  try { const match = /^tty-index:\s*(\d+)$/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8")); return match ? [match[1]!] : []; } catch { return []; }
+  try { const match = /^tty-index:\s*(\d+)$/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8")); return match ? [match[1]!] : []; }
+  catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM")) recordHandledError("parity.pre-dispatch.read-fdinfo", err); return []; }
 });
 assert.equal(new Set(ttyIndexes).size, 1); const tty = `/dev/pts/${ttyIndexes[0]}`;
 event("owned_pty", { tty });
@@ -138,14 +140,15 @@ function breakpoint(line: string) { const match = /bkpt=\{number="(\d+)"/.exec(l
 function descendants(pid: number) {
   const queue = [pid], found = new Set<number>();
   while (queue.length && found.size < 128) { const current = queue.pop()!; try { for (const task of readdirSync(`/proc/${current}/task`)) {
-    let children; try { children = readFileSync(`/proc/${current}/task/${task}/children`, "utf8"); } catch { continue; }
+    let children; try { children = readFileSync(`/proc/${current}/task/${task}/children`, "utf8"); } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.read-task-children", err); continue; }
     for (const raw of children.trim().split(/\s+/)) { const next = Number(raw); if (next > 0 && !found.has(next)) { found.add(next); queue.push(next); } }
-  } } catch {} } return [...found];
+  } } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.list-tasks", err); } } return [...found];
 }
 function interruption() {
   const directory = join(home, "sessions");
   let files: string[];
-  try { files = readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith(".jsonl") && !entry.parentPath.split("/").includes("subagents")).map(entry => join(entry.parentPath, entry.name)); } catch { return; }
+  try { files = readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith(".jsonl") && !entry.parentPath.split("/").includes("subagents")).map(entry => join(entry.parentPath, entry.name)); }
+  catch (err) { if (isErrno(err, "ENOENT")) return; throw err; }
   if (files.length !== 1) return;
   const sourceFile = files[0]!, bytes = readFileSync(sourceFile); assert.ok(bytes.length <= 16 * 1024 * 1024);
   const text = bytes.toString(); if (!text.endsWith("\n")) return;
@@ -231,11 +234,13 @@ try {
   server.stop(true);
   const owned = new Map<number, string>();
   for (const pid of [...descendants(gdb.pid), ...(inferior ? [inferior, ...descendants(inferior)] : [])]) {
-    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); owned.set(pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]!); } catch {}
+    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); owned.set(pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]!); }
+    catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.snapshot-owned-proc", err); }
   }
-  if (gdb.exitCode === null) { try { gdb.stdin.write(`${++token}-gdb-exit\n`); await gdb.stdin.flush(); } catch {} await Promise.race([gdb.exited, Bun.sleep(1000)]); if (gdb.exitCode === null) { gdb.kill("SIGKILL"); await gdb.exited; } }
+  if (gdb.exitCode === null) { try { gdb.stdin.write(`${++token}-gdb-exit\n`); await gdb.stdin.flush(); } catch (err) { recordHandledError("parity.pre-dispatch.gdb-exit-write", err); } await Promise.race([gdb.exited, Bun.sleep(1000)]); if (gdb.exitCode === null) { gdb.kill("SIGKILL"); await gdb.exited; } }
   for (const [pid, ticks] of [...owned].reverse()) {
-    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"), current = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]; if (current === ticks && (pid !== inferior || !inferiorStartTicks || current === inferiorStartTicks)) process.kill(pid, "SIGKILL"); } catch {}
+    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"), current = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]; if (current === ticks && (pid !== inferior || !inferiorStartTicks || current === inferiorStartTicks)) process.kill(pid, "SIGKILL"); }
+    catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.pre-dispatch.kill-owned-proc", err); }
   }
   await reader;
   const observed = interruption(); if (observed) await writeFile(join(directory, "native-events.jsonl"), await readFile(observed.sourceFile));

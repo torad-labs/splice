@@ -5,6 +5,7 @@ import { capturedCommand } from "./current-command";
 import { preDispatchControl, preDispatchInputSha256, preDispatchScenario } from "./current-pre-dispatch-contract";
 import { preDispatchArtifact, preDispatchBoundedArgs, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 import type { Artifact, Identity } from "./qualification";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 export type PreDispatchKotlinCompiler = { compiler: Artifact; dependencies: Artifact[]; version: "2.3.21" };
 export type PreDispatchCandidateOptions = {
@@ -13,12 +14,12 @@ export type PreDispatchCandidateOptions = {
 export type PreDispatchCandidate = { directory: string; config: Artifact; driver: Artifact; command: Artifact; result: Artifact;
   compile: Artifact; receipt: Artifact; recipe: Artifact; events: Artifact; posted: Artifact; nativeDecoded: Artifact; files: Artifact[] };
 async function retireOwnedNative(directory: string): Promise<void> {
-  let events: any[]; try { events = (await readFile(resolve(directory, "events.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line)); } catch { return; }
+  let events: any[]; try { events = (await readFile(resolve(directory, "events.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line)); } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.pre-dispatch.read-events", err); return; }
   const owned = events.filter(event => event.kind === "native_process");
   const cleanup: unknown[] = [];
   for (const event of owned) {
     const pid = event.value.pid, startTicks = event.value.stat.slice(event.value.stat.lastIndexOf(")") + 2).split(" ")[19];
-    const same = async () => { try { const stat = await readFile(`/proc/${pid}/stat`, "utf8"); return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] === startTicks; } catch { return false; } };
+    const same = async () => { try { const stat = await readFile(`/proc/${pid}/stat`, "utf8"); return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] === startTicks; } catch (err) { if (isErrno(err, "ENOENT", "ESRCH")) return false; throw err; } };
     const deadline = Date.now() + 2000; while (await same() && Date.now() < deadline) await Bun.sleep(25);
     const leaked = await same(); if (leaked) process.kill(pid, "SIGKILL");
     cleanup.push({ pid, startTicks, leaked, action: leaked ? "killed exact owned lifetime" : "already exited" });

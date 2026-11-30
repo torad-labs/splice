@@ -18,12 +18,12 @@ window.PROVIDER_COMPARE = (() => {
   const n = v => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
   const usd = v => (v == null ? '—' : v < 0.01 && v > 0 ? '<$0.01' : `$${v.toFixed(v < 1 ? 3 : 2)}`);
   const store = {
-    get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
-    set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage off: nothing kept */ } },
+    get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (err) { API.recordError(`compare.storageGet.${k}`, err); return d; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch (err) { API.recordError(`compare.storageSet.${k}`, err); } },
   };
   let prompt = store.get(KEPT, '');
   /** the models picked last time in this browser, as `<command>|<model id>` */
-  function kept() { try { const v = JSON.parse(store.get(KEPT_MODELS, '[]')); return Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, MAX) : []; } catch { return []; } }
+  function kept() { try { const v = JSON.parse(store.get(KEPT_MODELS, '[]')); return Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, MAX) : []; } catch (err) { API.recordError('compare.parseKeptModels', err); return []; } }
   const keep = keys => store.set(KEPT_MODELS, JSON.stringify(keys.slice(0, MAX)));
 
   /* ---------- reading an answer: the provider's stream, frame by frame, in whichever dialect it came ---------- */
@@ -32,7 +32,7 @@ window.PROVIDER_COMPARE = (() => {
       const data = [];
       for (const line of chunk.split(/\r?\n/)) if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
       if (!data.length) return null;
-      try { return JSON.parse(data.join('\n')); } catch { return null; }
+      try { return JSON.parse(data.join('\n')); } catch (err) { if (err instanceof SyntaxError) return null; throw err; }
     }).filter(Boolean);
   }
   function readFrames(frames) {

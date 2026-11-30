@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { createInterface } from "node:readline";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 // A stdio MCP server that keeps MCP's cancellation rule, as the TypeScript SDK does: a request it was told to cancel
 // gets no response (modelcontextprotocol.io/specification/2025-06-18/basic/utilities/cancellation). Its `wait` tool
@@ -21,8 +22,12 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   let request: Message;
   try {
     request = JSON.parse(line) as Message;
-  } catch {
-    return;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      recordHandledError("hub-standin.holding.parse-request", err);
+      return;
+    }
+    throw err;
   }
   // A notification, notifications/cancelled included, gets nothing back.
   if (request.id === undefined) return;

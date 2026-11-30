@@ -50,7 +50,7 @@ const PILOT = (() => {
   }
   const mainNode = () => document.querySelector("main.field");
   function modal() {
-    try { return [...document.querySelectorAll("dialog")].find((d) => d.matches(":modal")) || null; } catch { return null; }
+    try { return [...document.querySelectorAll("dialog")].find((d) => d.matches(":modal")) || null; } catch (err) { API.recordError("pilot.modalCheck", err); return null; }
   }
   const scope = () => modal() || document;
   const composerOpen = () => Boolean(document.querySelector(".cmp .cmp-sheet")?.getClientRects().length);
@@ -193,7 +193,7 @@ const PILOT = (() => {
     } else if (t.startsWith("css:")) {
       const sel = t.slice(4);
       let all;
-      try { all = [...scope().querySelectorAll(sel)].filter(shown); } catch { throw refuse(`"${sel}" is not a CSS selector.`); }
+      try { all = [...scope().querySelectorAll(sel)].filter(shown); } catch (err) { if (err instanceof DOMException && err.name === "SyntaxError") throw refuse(`"${sel}" is not a CSS selector.`); throw err; }
       if (!all.length) throw refuse(`Nothing showing matches ${t}.`);
       const again = () => [...scope().querySelectorAll(sel)].filter(shown)[0] || null;
       picked = { el: all[0], again, ref: remember(all[0], describe(all[0]), again) };

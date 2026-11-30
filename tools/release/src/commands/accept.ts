@@ -27,6 +27,7 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SUMS, readManifest } from "../lib/dist.ts";
 import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts";
 import { shimMarkers, stagedGatewayVersion } from "../lib/shim.ts";
@@ -116,8 +117,8 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     let size = -1;
     try {
       size = statSync(path).size;
-    } catch {
-      /* missing reports as EMPTY does */
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "ENOTDIR")) throw err;
     }
     if (size <= 0) return fail(`release accept: missing or EMPTY ${path}`);
   }
@@ -212,7 +213,9 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   const isCommand = (() => {
     try {
       return lstatSync(command).isSymbolicLink() && existsSync(command);
-    } catch {
+    } catch (err) {
+      if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
+      recordHandledError("release.accept.lstatCommand", err);
       return false;
     }
   })();

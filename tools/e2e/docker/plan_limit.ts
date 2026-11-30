@@ -27,6 +27,7 @@
  */
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "../../gate/src/lib/handled-error.ts";
 
 class CheckFailed extends Error {}
 
@@ -111,8 +112,8 @@ function heldLine(answer: Answer, expected: NativeReply, label: string): void {
   let got: Envelope;
   try {
     got = JSON.parse(answer.body) as Envelope;
-  } catch {
-    throw new CheckFailed(`${label}: the refusal body is not JSON: ${answer.body}`);
+  } catch (err) {
+    throw new CheckFailed(`${label}: the refusal body is not JSON (${errorMessage(err)}): ${answer.body}`, { cause: err });
   }
   check(got.type === native.type && got.error?.type === native.error?.type,
     `${label}: the refusal's type changed: native ${native.type}/${native.error?.type}, got ${got.type}/${got.error?.type}`);

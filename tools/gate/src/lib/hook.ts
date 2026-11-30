@@ -38,6 +38,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as pathResolve } from "node:path";
 import { astGrepBin } from "./astgrep.ts";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 import { findRepoRoot } from "./repo.ts";
 import {
   CANONICAL_MIRROR_FILE,
@@ -96,7 +97,9 @@ function resolveProposed(p: string): string {
   let real = existing;
   try {
     real = realpathSync(existing);
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
+    recordHandledError("hook.resolveProposed", err);
     real = existing;
   }
   return [real.replace(/\/$/, ""), ...parts.slice(index)].join("/");
@@ -129,7 +132,9 @@ function proposedContent(tool: string, toolInput: Record<string, unknown>, path:
   let content: string;
   try {
     content = readFileSync(path, "utf8");
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT", "EISDIR", "ENOTDIR", "EACCES")) throw err;
+    recordHandledError("hook.readProposedBase", err);
     // No readable base file (Claude Code will reject the Edit anyway) —
     // scan the raw replacement text so shape violations still surface.
     return edits
@@ -205,8 +210,9 @@ function logError(r: Roots, text: string): void {
     mkdirSync(dirname(r.errorLog), { recursive: true });
     const stamp = new Date().toISOString();
     writeFileSync(r.errorLog, `[${stamp}]\n${text}\n${"-".repeat(80)}\n`, { flag: "a", encoding: "utf8" });
-  } catch {
+  } catch (err) {
     // never let observability break the hook
+    recordHandledError("hook.logError", err);
   }
 }
 
@@ -269,8 +275,9 @@ export function hook(stdin: string, env: Record<string, string | undefined> = Bu
   let data: unknown;
   try {
     data = JSON.parse(stdin || "");
-  } catch {
-    return 0;
+  } catch (err) {
+    if (err instanceof SyntaxError) return 0;
+    throw err;
   }
   if (data === null || typeof data !== "object" || Array.isArray(data)) return 0;
   const r = roots(env);

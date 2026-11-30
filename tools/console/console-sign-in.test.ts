@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { chromium, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { recordHandledError } from "../gate/src/lib/handled-error.ts";
 import { layout } from "../gate/src/lib/repo.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
@@ -27,7 +28,7 @@ const server = Bun.serve({
     addresses.push(req.url);
     if (path === "/") return new Response(null, { status: 302, headers: { Location: "/accounts.html" } });
     if (path === "/api/console/key" && req.method === "POST") {
-      const code = String(((await req.json().catch(() => ({}))) as { code?: unknown }).code ?? "");
+      const code = String(((await req.json().catch((err) => { recordHandledError("console-sign-in.test.parseKeyBody", err); return {}; })) as { code?: unknown }).code ?? "");
       traded.push(code);
       if (!fresh.delete(code)) return Response.json({ error: "spent, expired or unknown" }, { status: 401 });
       return Response.json({ key: consoleKey }, { headers: { "Cache-Control": "no-store" } });

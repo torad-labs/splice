@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno } from "../src/lib/handled-error.ts";
 import { acquireRunSentinel, describeOpenRun, probeRunSentinel, releaseForTests, sentinelPath } from "../src/lib/sentinel.ts";
 
 const workspaces: string[] = [];
@@ -24,8 +25,10 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ESRCH")) return false;
+    if (isErrno(err, "EPERM")) return true;
+    throw err;
   }
 }
 

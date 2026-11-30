@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { archiveRun, verifyArchive } from './archive';
 import { readRun } from './analyze';
 import { hash, validate, type Manifest } from './manifest';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 
 const GIB = 1024 ** 3;
 const LOG_LIMIT = 16 * 1024 ** 2;
@@ -67,7 +68,7 @@ async function runChild(manifest: Manifest, manifestPath: string, output: string
       child!.once('exit', (exit_code, signal) => resolveExit({ exit_code, signal }));
     });
     // Attach rejection handling before the ownership receipt's asynchronous write.
-    void exited.catch(() => {});
+    void exited.catch((err) => { recordHandledError('bench.serial.child-exit', err); });
     await writeNew(join(logs, 'started.json'), { pid: child.pid ?? null, process_group: child.pid ?? null,
       started_at: now(), timeout_ms: timeoutMs });
     if (reason) stop(reason);
@@ -79,7 +80,7 @@ async function runChild(manifest: Manifest, manifestPath: string, output: string
       void Promise.all([stdout.stat(), stderr.stat(), capacity(logs, 1)]).then(([out, err, disk]) => {
         if (out.size > LOG_LIMIT || err.size > LOG_LIMIT) stop('run_log_limit');
         if (disk.free_bytes < disk.floor_bytes) stop('run_disk_reserve');
-      }).catch(() => stop('run_monitor_failed')).finally(() => { checking = false; });
+      }).catch((err) => { recordHandledError('bench.serial.monitor', err); stop('run_monitor_failed'); }).finally(() => { checking = false; });
     }, 1000);
     const result = await exited;
     ended = true;

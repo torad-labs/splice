@@ -3,6 +3,7 @@
 // and actually sent by Splice on inference requests so Step 3 proves the gateway used the newly
 // minted credential and no other.
 import { createHash, randomBytes } from "node:crypto";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import type { SignInFlow } from "./signin-registry.ts";
 
 export interface ProviderProfile {
@@ -261,7 +262,9 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         try {
           const parsed = (await req.json()) as { stream?: boolean };
           stream = parsed.stream !== false;
-        } catch {
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err;
+          recordHandledError("e2e.signin-standin.request-json", err);
           stream = true;
         }
         return profile.dialect === "openai-responses" ? responsesReply() : anthropicReply(stream);

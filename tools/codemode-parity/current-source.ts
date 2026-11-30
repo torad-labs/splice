@@ -1,6 +1,7 @@
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
+import { isErrno } from "../gate/src/lib/handled-error";
 
 type SourcePin = { sourceRevision: string; tag: string; repository: string };
 async function git(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -28,7 +29,8 @@ export async function resolveCurrentSource(pin: SourcePin, explicit?: string): P
   const cache = resolve(process.env.XDG_CACHE_HOME ?? resolve(homedir(), ".cache"), "splice/codemode-reference", `${pin.sourceRevision}.git`);
   await mkdir(cache, { recursive: true });
   try { await stat(resolve(cache, "HEAD")); }
-  catch {
+  catch (err) {
+    if (!isErrno(err, "ENOENT")) throw err;
     const initialized = await git(cache, ["init", "--bare", "--quiet"]);
     if (initialized.code) throw new Error(`cannot initialize current source cache ${cache}: ${initialized.stderr.trim()}`);
   }

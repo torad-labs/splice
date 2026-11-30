@@ -12,6 +12,7 @@ import { assertAcceptedCallbackText, assertInterruptedCallbackText } from "./int
 import { interactiveClient } from "./interactive-client";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 // why: Claude Code 2.1.310 where its installer keeps it, in the home of whoever runs the qualification.
 export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.310");
@@ -47,7 +48,7 @@ function child(cmd: string[], cwd: string, env: Record<string, string>): ChildPr
 }
 async function stop(p?: ChildProcess): Promise<void> {
   if (!p?.pid) return;
-  const signal = (s: NodeJS.Signals) => { try { process.kill(-p.pid!, s); } catch { /* exited */ } };
+  const signal = (s: NodeJS.Signals) => { try { process.kill(-p.pid!, s); } catch (err) { if (!isErrno(err, "ESRCH")) recordHandledError("parity.interactive-gateway.signal-group", err); } };
   signal("SIGTERM");
   for (let i = 0; i < 40 && p.exitCode === null && p.signalCode === null; i++) await Bun.sleep(100);
   // Also kills any remaining code-mode workers in this probe-owned process group.
@@ -64,7 +65,7 @@ async function freePort(): Promise<number> {
 }
 function parseEvents(line: string): Obj | undefined {
   const s = line.startsWith("data:") ? line.slice(5).trim() : line;
-  try { return JSON.parse(s); } catch { return undefined; }
+  try { return JSON.parse(s); } catch (err) { recordHandledError("parity.interactive-gateway.parse-sse-event", err); return undefined; }
 }
 export function toolDefinitions(body: Obj): Obj[] {
   const additional = (Array.isArray(body.input) ? body.input : [])
@@ -276,7 +277,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     releaseFirstTerminal();
   };
   const schedule = (b: Obj, send: (e: Obj) => void): Promise<void> => {
-    const p = run(b, send).catch(() => { releaseFirstTerminal(); errors.push("mock stream failed or request budget exceeded"); });
+    const p = run(b, send).catch((err) => { recordHandledError("parity.interactive-gateway.mock-stream", err); releaseFirstTerminal(); errors.push("mock stream failed or request budget exceeded"); });
     pending.add(p); void p.finally(() => pending.delete(p)); return p;
   };
   const upstream = Bun.serve<{ transport: string }>({ hostname: "127.0.0.1", port: 0, idleTimeout: 30,
@@ -292,7 +293,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
       if (req.headers.get("content-encoding") === "zstd") raw = Buffer.from(Bun.zstdDecompressSync(raw));
       const b = JSON.parse(raw.toString());
       return new Response(new ReadableStream<Uint8Array>({ start(c) {
-        void schedule(b, e => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`))).finally(() => { try { c.close(); } catch {} });
+        void schedule(b, e => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`))).finally(() => { try { c.close(); } catch (err) { recordHandledError("parity.interactive-gateway.close-sse-stream", err); } });
       } }), { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
     },
     websocket: { message(ws, message) {
@@ -320,7 +321,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
           const r = await fetch(`http://127.0.0.1:${headPort}/v1/models`, { headers: {
             authorization: `Bearer ${readFileSync(join(home, "state/mgmt-key"), "utf8").trim()}` }, signal: AbortSignal.timeout(500) });
           if (r.ok) { mark("daemon_ready", { pid: daemon.pid }); return; }
-        } catch {}
+        } catch (err) { recordHandledError("parity.interactive-gateway.boot-probe", err); }
       }
       await Bun.sleep(100);
     }
@@ -373,7 +374,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
         buffer += decoder.decode(chunk, { stream: true });
         const lines = buffer.split("\n"); buffer = lines.pop() ?? "";
         for (const line of lines) inspect(line); c.enqueue(chunk);
-      } if (buffer) inspect(buffer); c.close(); } catch { c.error(new Error("probe relay stream ended")); }
+      } if (buffer) inspect(buffer); c.close(); } catch (err) { c.error(new Error("probe relay stream ended", { cause: err })); }
     } }), { status: response.status, headers: response.headers });
   } });
   let visibleTail = "";

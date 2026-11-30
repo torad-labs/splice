@@ -36,6 +36,7 @@
  *  another head listing its peers.
  */
 import { appendFileSync, readFileSync } from "node:fs";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { loads, dumps, obj, num, objGet, isPyObj, type PyValue, type PyObj } from "../../../tools/e2e/src/compat/python-json.ts";
 
 const REPLY_WORDS = ["Hello", " from", " the", " chat", " mock", ".", " 1,", " 2,", " 3", " END"];
@@ -187,7 +188,8 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
   let body: PyValue;
   try {
     body = raw === "" ? loads("{}") : loads(raw);
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.mock-chat.request-json", err);
     return jsonResponse(400, obj([["error", obj([["message", "bad json"], ["type", "invalid_request_error"]])]]));
   }
   if (!trimmed.endsWith("/chat/completions")) {

@@ -65,7 +65,8 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
   const key = () => {
     try {
       return localStorage.getItem(KEY_STORE) || "";
-    } catch {
+    } catch (err) {
+      console.warn("[reply-view] read access key from localStorage failed", err);
       return "";
     }
   };
@@ -123,7 +124,10 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     let res;
     try {
       res = await get(`${base}/transcript?${query}`, "application/json");
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        console.warn("[reply-view] transcript request failed", err);
+      }
       tell("failed");
       return null;
     }
@@ -134,8 +138,10 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
       try {
         const body = await res.json();
         if (body && typeof body.error === "string") said = body.error;
-      } catch {
-        /* a refusal with no body says nothing more */
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) {
+          console.warn("[reply-view] failed reading refusal body", err);
+        }
       }
       tell(res.status === 404 ? "gone" : "failed", said);
       return null;
@@ -148,7 +154,8 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
       }
       tell("read");
       return page;
-    } catch {
+    } catch (err) {
+      console.warn("[reply-view] transcript response JSON parse failed", err);
       tell("failed");
       return null;
     }
@@ -186,8 +193,8 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     reading = (async () => {
       try {
         await what();
-      } catch {
-        /* a failed read is tried again by the next turn, end, hello or poll */
+      } catch (err) {
+        console.warn("[reply-view] scheduled history read failed", err);
       }
       reading = null;
       if (again && !closed && !locked) {
@@ -233,8 +240,9 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
     let parsed;
     try {
       parsed = JSON.parse(data.join("\n"));
-    } catch {
-      return;
+    } catch (err) {
+      if (err instanceof SyntaxError) return;
+      throw err;
     }
     if (closed || locked) return;
     view.addLive({ event, data: parsed });
@@ -282,8 +290,10 @@ export function connect(view, { session, onLocked, onEarlier, onState } = {}) {
           if (closed || locked) return;
         }
       }
-    } catch {
-      /* the stream failed or was aborted: joined again below unless the connector stopped */
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        console.warn("[reply-view] live SSE stream disconnected", err);
+      }
     }
     aborts.delete(abort);
     if (closed || locked) return;

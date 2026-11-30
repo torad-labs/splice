@@ -5,6 +5,7 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 
 export const TIMINGS_FILE = join(homedir(), ".local", "state", "splice-gate", "timings.jsonl");
 const TOP_TASKS = 10;
@@ -70,8 +71,8 @@ export function readProfile(root: string, sinceMs: number): Profile {
       if (at >= sinceMs && (newest === undefined || at > newest.at)) newest = { path, at };
     }
     if (newest !== undefined) return parseProfile(readFileSync(newest.path, "utf8"));
-  } catch {
-    /* no report, or one that cannot be read: the line carries what it has */
+  } catch (err) {
+    if (!isErrno(err, "ENOENT", "ENOTDIR")) recordHandledError("prepush-timing.readProfile", err);
   }
   return { configS: null, tasks: [] };
 }

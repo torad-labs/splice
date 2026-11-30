@@ -33,6 +33,7 @@
  *  through a JS number.
  */
 import { appendFileSync } from "node:fs";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, loads, obj, objGet, isPyObj, fromJS, quote, type PyValue, type PyObj } from "../src/compat/python-json.ts";
 
 const TOOL_NAME = "read_process_output";
@@ -66,8 +67,8 @@ function receipt(method: string, extra: [string, PyValue][] = []): void {
   const row = obj([["ts", fromJS(Date.now())], ["method", method], ...extra]);
   try {
     appendFileSync(path, dumps(row) + "\n", "utf8");
-  } catch {
-    // deliberately swallowed: OSError in Python, any fs failure here
+  } catch (err) {
+    recordHandledError("e2e.mcp-overlong.receipt-append", err);
   }
 }
 
@@ -172,7 +173,8 @@ async function main(): Promise<number> {
       let msg: PyValue;
       try {
         msg = loads(line);
-      } catch {
+      } catch (err) {
+        recordHandledError("e2e.mcp-overlong.stdin-json", err);
         continue;
       }
       if (isPyObj(msg)) {

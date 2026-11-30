@@ -35,6 +35,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv } from "../daemon-env.ts";
 
@@ -193,7 +194,9 @@ function toolCalls(dialect: string, body: Json): Array<[string, Json]> {
   const parse = (s: Json | undefined): Json => {
     try {
       return JSON.parse(String(s)) as Json;
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("e2e.conformance.tool-args-json", err);
       return String(s);
     }
   };
@@ -428,9 +431,11 @@ class FakeUpstream {
     if (!dialect) return void res.writeHead(404).end();
     try {
       this.turns.push({ dialect, body: JSON.parse(raw) as Json });
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.conformance.upstream-json", err);
       res.writeHead(400);
-      return void res.end("not json");
+      res.end("not json");
+      return;
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(RIGS[dialect]!.stream);
@@ -466,7 +471,8 @@ async function waitHttp(port: number, path: string, tries = 240): Promise<void> 
         });
       });
       return;
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.conformance.wait-http", err);
       await sleep(250);
     }
   }
@@ -612,12 +618,14 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
   daemon.stdout.on("data", (c) => (dlog += c));
   daemon.stderr.on("data", (c) => (dlog += c));
   const dead = new Promise<never>((_, bad) => daemon.once("exit", (code) => bad(new HarnessError(`daemon exited (${code}) before it answered\n${dlog.slice(-1500)}`))));
-  dead.catch(() => {});
+  dead.catch((err) => {
+    recordHandledError("e2e.conformance.daemon-dead-race", err);
+  });
   const kill = () => {
     try {
       daemon.kill("SIGKILL");
-    } catch {
-      /* already gone */
+    } catch (err) {
+      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.conformance.daemon-kill", err);
     }
   };
   process.on("exit", kill);
@@ -628,7 +636,12 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
     await Promise.race([
       (async () => {
         await waitHttp(ports.control, "/health");
-        for (const k of heads) await waitHttp(ports.heads[k]!, "/health").catch(() => waitHttp(ports.heads[k]!, "/"));
+        for (const k of heads) {
+          await waitHttp(ports.heads[k]!, "/health").catch((err) => {
+            recordHandledError("e2e.conformance.head-health-fallback", err);
+            return waitHttp(ports.heads[k]!, "/");
+          });
+        }
       })(),
       dead,
     ]);

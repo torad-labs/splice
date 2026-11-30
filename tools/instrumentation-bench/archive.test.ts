@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { archiveRun, restoreArchive, verifyArchive } from './archive';
+import { isErrno } from '../gate/src/lib/handled-error';
 
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const deadProcessGroup = 2_000_000_000;
@@ -121,7 +122,7 @@ test('refuses a live process group without touching desk state', async () => {
     await expect(archiveRun(f.output, { artifact: f.artifact, processGroup: child.pid! })).rejects.toThrow('benchmark_process_group_still_alive');
     expect(await readFile(join(f.output, 'desk-0', 'state', 'trace', 'events.jsonl'), 'utf8')).toBe('event\n'.repeat(5000));
   } finally {
-    if (child.pid) { const exited = once(child, 'exit'); try { process.kill(-child.pid, 'SIGTERM'); } catch {} await exited; }
+    if (child.pid) { const exited = once(child, 'exit'); try { process.kill(-child.pid, 'SIGTERM'); } catch (err) { if (!isErrno(err, 'ESRCH')) throw err; } await exited; }
     await rm(f.root, { recursive: true, force: true });
   }
 });

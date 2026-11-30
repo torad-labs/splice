@@ -7,6 +7,7 @@ import type { CliProcess, NativeCompletion, NativeHostExpectation } from "./type
 import { fileIdentity } from "./file-identity";
 import { captureTerminalWarnings } from "./terminal-warnings";
 import { nativeReviewCompletion } from "./review-native-events";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error";
 
 interface TerminalOptions {
   argv: string[];
@@ -31,13 +32,14 @@ function descendants(pid: number): number[] {
     try {
       for (const task of readdirSync(`/proc/${current}/task`)) {
         let children: string;
-        try { children = readFileSync(`/proc/${current}/task/${task}/children`, "utf8"); } catch { continue; }
+        try { children = readFileSync(`/proc/${current}/task/${task}/children`, "utf8"); }
+        catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.terminal.read-task-children", err); continue; }
         for (const value of children.trim().split(/\s+/)) {
           const child = Number(value);
           if (child > 0 && !found.has(child)) { found.add(child); pending.push(child); }
         }
       }
-    } catch { /* A child may exit between the native event and this ownership observation. */ }
+    } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.terminal.read-tasks", err); }
   }
   return [...found];
 }
@@ -101,7 +103,7 @@ export async function runTerminal(options: TerminalOptions): Promise<{
           observedHosts.add(pid);
           const sha256 = createHash("sha256").update(readFileSync(`/proc/${pid}/exe`)).digest("hex");
           if (sha256 === options.expectedHostSha256) { hosts.set(pid, sha256); attestedHost = { pid, sha256 }; }
-        } catch { /* Observation is retried while the controlled client owns its child. */ }
+        } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.terminal.inspect-child-exe", err); }
         if (attestedHost) { record("native_host_attested", JSON.stringify(attestedHost)); options.onHostAttested?.(attestedHost); }
       }
       if (options.hostExpectation.kind === "disabled" && observedHosts.size) throw Error("Controlled disabled-host case exposed a native host child");

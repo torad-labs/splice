@@ -37,6 +37,7 @@
  *    falsy-coalescing and the raise, because "reports a violation" and "crashes" are different
  *    observable outcomes even when both exit non-zero.
  */
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, loads, obj, isPyObj, isPyNum, floatRepr, type PyValue } from "../src/compat/python-json.ts";
 
 interface Args {
@@ -229,7 +230,8 @@ class SseCollector {
       if (payload) {
         try {
           data = loads(payload);
-        } catch {
+        } catch (err) {
+          recordHandledError("e2e.stream-probe.sse-json", err);
           data = obj([["_unparseable", payload.slice(0, 200)]]);
         }
       }

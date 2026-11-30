@@ -39,6 +39,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { recordHandledError } from "./handled-error.ts";
 import { layout } from "./repo.ts";
 import {
   analyzeShell,
@@ -175,8 +176,8 @@ function dockerExtract(text: string, out: Extract): void {
           out.argv.push(argv.map(word));
           continue;
         }
-      } catch {
-        // `[ -f x ]` is a shell test, not an exec form
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
       }
     }
     out.shell.push(rest);
@@ -219,7 +220,8 @@ function extract(path: string, text: string, lenient: boolean): Extract {
           try {
             const value = Bun.YAML.parse(m[1]!);
             if (typeof value === "string") out.shell.push(value);
-          } catch {
+          } catch (lineErr) {
+            recordHandledError("no-python.yamlLineFallback", lineErr);
             out.shell.push(m[1]!);
           }
         }

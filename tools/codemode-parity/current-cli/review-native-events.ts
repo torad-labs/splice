@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { NativeCompletion, ObjectValue } from "./types";
+import { recordHandledError } from "../../gate/src/lib/handled-error";
 
 type Row = { type: string; payload?: ObjectValue };
 type Conversation = { sourceFile: string; rows: Row[]; meta: ObjectValue };
@@ -60,5 +61,5 @@ export function nativeReviewCompletion(home: string, cwd: string, expectedReview
     return { sessionId: parent.meta.id as string, sourceFile: parent.sourceFile, finalText: "",
       review: { sessionId: child.meta.id as string, parentSessionId: parent.meta.id as string,
         rootTurnId: parentEnd.turn_id, turnId: childEnd.turn_id, sourceFile: child.sourceFile, finalText: expectedReviewText } };
-  } catch { return null; }
+  } catch (err) { recordHandledError("parity.review-native-events.scan-completion", err); return null; }
 }

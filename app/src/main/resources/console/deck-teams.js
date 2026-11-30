@@ -28,10 +28,10 @@
     try {
       const raw = JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]');
       return new Set(Array.isArray(raw) ? raw.filter(x => typeof x === 'string') : []);
-    } catch { return new Set(); }
+    } catch (err) { API.recordError('teams.loadDismissed', err); return new Set(); }
   })();
   function saveDismissed() {
-    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed])); } catch { /* storage off */ }
+    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed])); } catch (err) { API.recordError('teams.saveDismissed', err); }
   }
 
   /* ---------- words and figures ---------- */

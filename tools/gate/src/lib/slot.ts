@@ -19,6 +19,7 @@ import { availableParallelism, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { gradleElsewhere } from "./elsewhere.ts";
 import { takeExclusive } from "./flock.ts";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 import type { Layout } from "./repo.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
 
@@ -168,7 +169,8 @@ export function liveHolder(holderPath: string): string | null {
   try {
     const line = readFileSync(holderPath, "utf8").trim();
     return line && holderAlive(line) ? line : null;
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) recordHandledError("slot.readHolder", err);
     return null;
   }
 }
@@ -190,7 +192,8 @@ function supportsJoint(buildgate: string, buildRoot: string, env: Record<string,
 function signalGroup(child: Bun.Subprocess, signal: NodeJS.Signals): void {
   try {
     process.kill(-child.pid, signal);
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ESRCH", "EPERM")) recordHandledError("slot.signalGroup", err);
     child.kill(signal);
   }
 }
@@ -219,7 +222,8 @@ function groupHasRunningMember(group: number): boolean {
       }
     }
     return false;
-  } catch {
+  } catch (err) {
+    recordHandledError("slot.readProcGroup", err);
     return true;
   }
 }
@@ -232,8 +236,8 @@ async function groupDrained(pid: number, graceMs: number): Promise<void> {
   if (!groupAlive(pid)) return;
   try {
     process.kill(-pid, "SIGKILL");
-  } catch {
-    /* gone in the meantime */
+  } catch (err) {
+    if (!isErrno(err, "ESRCH")) recordHandledError("slot.killDrainedGroup", err);
   }
   for (let deadline = until(GROUP_KILL_WAIT_MS); groupAlive(pid) && Date.now() < deadline; ) await Bun.sleep(25);
 }
@@ -281,8 +285,9 @@ export async function runUnderSlot(options: SlotOptions): Promise<number> {
       // the host started did, then became gradle and left nothing to remove it, so the record outlived every joint build.
       // After our child is gone it removes a record whose process is gone too, and never one a live build wrote.
       if (slot || (existsSync(holderPath) && liveHolder(holderPath) === null)) rmSync(holderPath, { force: true });
-    } catch {
+    } catch (err) {
       /* the trap in gradle-slot.sh is best-effort too */
+      recordHandledError("slot.dropHolder", err);
     }
   };
   process.once("exit", drop);

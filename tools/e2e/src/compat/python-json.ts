@@ -206,8 +206,8 @@ export function loadsBytes(data: Uint8Array): PyValue {
   let text: string;
   try {
     text = utf8Strict.decode(bom ? data.subarray(3) : data);
-  } catch {
-    const e = new SyntaxError("'utf-8' codec can't decode bytes");
+  } catch (err) {
+    const e = new SyntaxError("'utf-8' codec can't decode bytes", { cause: err });
     e.name = "UnicodeDecodeError";
     throw e;
   }

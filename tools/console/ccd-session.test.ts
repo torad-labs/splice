@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect as bunExpect, setDefaultTimeout, test } fro
 import { chromium, expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { recordHandledError } from "../gate/src/lib/handled-error.ts";
 
 setDefaultTimeout(60_000);
 
@@ -39,7 +40,7 @@ const server = Bun.serve({
     const url = new URL(req.url);
     const path = url.pathname;
     if (req.method === "POST" && path.startsWith("/api/suggested-tasks/")) {
-      const body = await req.json().catch(() => ({}));
+      const body = await req.json().catch((err) => { recordHandledError("ccd-session.test.parseTaskBody", err); return {}; });
       calls.push({ method: req.method, path, body });
       if (path.endsWith("/claim")) {
         tasks = tasks.map((t) => ({ ...t, state: "in_flight" }));
@@ -52,7 +53,7 @@ const server = Bun.serve({
       }
     }
     if (req.method === "POST" && path === "/api/sessions/sess-ccd-1/say") {
-      const body = await req.json().catch(() => ({}));
+      const body = await req.json().catch((err) => { recordHandledError("ccd-session.test.parseSayBody", err); return {}; });
       calls.push({ method: req.method, path, body });
       return Response.json({ ok: true });
     }

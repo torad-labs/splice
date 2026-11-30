@@ -17,6 +17,7 @@
 // a SUBdirectory of a routed ruleDir is read.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 import { ruleFiles } from "./ruledocs.ts";
 import { readSgConfig } from "./rules.ts";
 
@@ -48,15 +49,16 @@ function directoriesUnder(root: string): string[] {
     let entries: string[];
     try {
       entries = readdirSync(dir).sort();
-    } catch {
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) recordHandledError("routing.readDir", err);
       return;
     }
     for (const name of entries) {
       const p = join(dir, name);
       try {
         if (statSync(p).isDirectory()) visit(p);
-      } catch {
-        /* a vanished entry is not a directory */
+      } catch (err) {
+        if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
       }
     }
   };

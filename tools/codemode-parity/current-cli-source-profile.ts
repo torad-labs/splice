@@ -23,6 +23,7 @@ import { verifyArtifact } from "./current-cli/file-identity";
 import { interruptionScenario } from "./current-cli/interruption-contract";
 import { cliResponseMemberValues } from "./current-cli-response-values";
 import { cliSearchMemberValues } from "./current-cli-search-values";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 import type { CoreValueWitness } from "./current-core-values";
 import { assertReviewProviderRun, reviewFinalText, reviewProviderScenario, reviewProbeFile } from "./current-cli/review-contract";
 import { nativeReviewCompletion } from "./current-cli/review-native-events";
@@ -251,7 +252,7 @@ export async function sourceCliWitnessFindings(cases: CliSourceCaseWitness[], in
     assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", candidateJar.path, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, source.reference.host.path).slice(1));
     assert.equal(candidateProcess.exitCode, 0); assert.equal(candidateProcess.failure, undefined); assert.ok(Number.isSafeInteger(candidateProcess.pid) && candidateProcess.pid > 0); assert.equal(candidate.pid, candidateProcess.pid);
     assert.equal(candidate.caseId, "runtime.current-scenario"); assert.equal(candidate.scope, source.scenario.availability ? "production-gateway-unavailable-provider" : "real-native-runtime-through-production-gateway"); assert.ok(candidateOutcomesMatch(source, candidate));
-    const stderr = (await candidateFile("stderr.txt")).toString(), launches = stderr.split("\n").flatMap(line => { try { const event = JSON.parse(line); return event.type === "parity/identity" ? [event] : []; } catch { return []; } });
+    const stderr = (await candidateFile("stderr.txt")).toString(), launches = stderr.split("\n").flatMap(line => { try { const event = JSON.parse(line); return event.type === "parity/identity" ? [event] : []; } catch (err) { recordHandledError("parity.cli-source-profile.parse-stderr-line", err); return []; } });
     if (source.scenario.availability) assert.deepEqual(launches, [], "unavailable candidate launched a native host");
     else assert.ok(launches.some(event => Number.isSafeInteger(event.nativeHostPid) && event.nativeHostPid > 0));
     compareControlPackets(source, candidate, candidateDirectory);

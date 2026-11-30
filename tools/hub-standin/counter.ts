@@ -54,8 +54,9 @@ input.on("line", (line) => {
     const parsed: unknown = JSON.parse(line);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid request");
     request = parsed as Record<string, unknown>;
-  } catch {
-    failure(null, -32700, "The stand-in could not parse the request");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    failure(null, -32700, `The stand-in could not parse the request: ${detail}`);
     return;
   }
   if (!("id" in request)) return;

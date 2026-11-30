@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";
@@ -155,8 +156,10 @@ function alive(pid: number | null | undefined): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ESRCH")) return false;
+    if (isErrno(err, "EPERM")) return true;
+    throw err;
   }
 }
 
@@ -164,10 +167,13 @@ export function stopProcess(pid: number | null | undefined): void {
   if (!alive(pid)) return;
   try {
     process.kill(-pid!, "SIGTERM");
-  } catch {
+  } catch (groupErr) {
+    if (!isErrno(groupErr, "ESRCH", "EPERM")) recordHandledError("desktop-sandbox.sigtermGroup", groupErr);
     try {
       process.kill(pid!, "SIGTERM");
-    } catch {}
+    } catch (procErr) {
+      if (!isErrno(procErr, "ESRCH")) recordHandledError("desktop-sandbox.sigtermProcess", procErr);
+    }
   }
   const deadline = Date.now() + 3_000;
   while (Date.now() < deadline && alive(pid)) {
@@ -176,10 +182,13 @@ export function stopProcess(pid: number | null | undefined): void {
   if (alive(pid)) {
     try {
       process.kill(-pid!, "SIGKILL");
-    } catch {
+    } catch (groupErr) {
+      if (!isErrno(groupErr, "ESRCH", "EPERM")) recordHandledError("desktop-sandbox.sigkillGroup", groupErr);
       try {
         process.kill(pid!, "SIGKILL");
-      } catch {}
+      } catch (procErr) {
+        if (!isErrno(procErr, "ESRCH")) recordHandledError("desktop-sandbox.sigkillProcess", procErr);
+      }
     }
   }
 }
@@ -276,7 +285,9 @@ async function startDaemon(
     try {
       const res = await fetch(`http://127.0.0.1:${controlPort}/health`);
       if (res.ok) return child.pid;
-    } catch {}
+    } catch (err) {
+      recordHandledError("desktop-sandbox.daemonHealthPoll", err);
+    }
     await sleep(150);
   }
   throw new Error(`timed out waiting for splice daemon on :${controlPort}`);

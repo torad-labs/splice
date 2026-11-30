@@ -18,6 +18,7 @@
 // reject a sequence-root rule file anyway). Do not copy it to a corpus where that is untrue.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 import { readSgConfig } from "./rules.ts";
 
 const RULE_SUFFIXES = [".yml", ".yaml"];
@@ -51,7 +52,8 @@ function walk(root: string, maxdepth: number): string[] {
     let entries: string[];
     try {
       entries = readdirSync(dir).sort();
-    } catch {
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) recordHandledError("ruledocs.readDir", err);
       return;
     }
     for (const name of entries) {
@@ -59,8 +61,9 @@ function walk(root: string, maxdepth: number): string[] {
       let st;
       try {
         st = statSync(p);
-      } catch {
-        continue;
+      } catch (err) {
+        if (isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) continue;
+        throw err;
       }
       if (st.isDirectory()) {
         if (depth < maxdepth) visit(p, depth + 1);
@@ -83,7 +86,8 @@ export function ruleFiles(root: string, maxdepth: number): string[] {
     if (path.slice(base.length + 1).split("/").length > maxdepth) continue;
     try {
       if (documents(path).some(([, doc]) => isAstGrepDoc(doc))) found.push(path);
-    } catch {
+    } catch (err) {
+      recordHandledError("ruledocs.parseUnreadableRule", err);
       found.push(path);
     }
   }

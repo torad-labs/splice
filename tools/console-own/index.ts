@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error.ts";
 import { layout } from "../gate/src/lib/repo.ts";
 import { homeAt, homeEnv, isOwnHome, makeHome, pidsOf, PREFIX, type Home } from "./home.ts";
 import { startProbe, stopProbe } from "./probe.ts";
@@ -52,7 +53,7 @@ async function up(json: boolean): Promise<void> {
     if (json) console.log(JSON.stringify({ home: h.root, console: d.url, key: d.key(), launch }));
     else console.log(`console-own: up in ${h.root}: console ${d.url}, sign in with ${launch}, stop with: bun tools/console-own down ${h.root}`);
   } catch (e) {
-    await down(h.root).catch(() => {});
+    await down(h.root).catch((cleanupErr) => { recordHandledError("console-own.up.cleanup", cleanupErr, { stderr: true }); });
     throw e;
   }
 }
@@ -79,8 +80,8 @@ async function down(path: string): Promise<void> {
     for (const pid of pidsOf(h)) {
       try {
         process.kill(pid, sig);
-      } catch {
-        /* gone already */
+      } catch (err) {
+        if (!isErrno(err, "ESRCH")) recordHandledError(`console-own.down.kill.${sig}`, err, { stderr: true });
       }
     }
     for (let i = 0; i < 40 && pidsOf(h).length; i++) await Bun.sleep(250);

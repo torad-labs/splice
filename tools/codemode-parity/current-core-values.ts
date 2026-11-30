@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
 import type { FunctionWitness, InstrumentedSource } from "./current-witness";
 import { sha256 } from "./qualification";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 export type CoreValueWitness = {
   id: string; sha256: string; relation: "rendered-source-value-v1" | "typed-source-shape-v1" | "parsed-source-value-v1";
@@ -148,7 +149,7 @@ export function coreValueWitnesses(input: any, result: any, functions: FunctionW
     const firstLine = typeof raw === "string" ? raw.split("\n", 1)[0]!.trimStart() : "";
     const pragmaPrefix = rawConstant("CODE_MODE_PRAGMA_PREFIX"), hasPragma = !wait && pragmaPrefix && firstLine.startsWith(pragmaPrefix);
     let supplied: Record<string, unknown> = {};
-    try { supplied = JSON.parse(wait ? raw : hasPragma ? firstLine.slice(pragmaPrefix!.length).trim() : "{}"); } catch { /* Invalid input has no parsed member witness. */ }
+    try { supplied = JSON.parse(wait ? raw : hasPragma ? firstLine.slice(pragmaPrefix!.length).trim() : "{}"); } catch (err) { recordHandledError("parity.core-values.parse-supplied", err); }
     if (!result.error && supplied && typeof supplied === "object" && !Array.isArray(supplied)) {
       for (const ownerName of wait ? ["ExecWaitArgs"] : hasPragma ? ["CodeModeExecPragma", "ParsedExecSource"] : ["ParsedExecSource"]) {
         const owner = argumentUnits.find(unit => unit.kind === "struct_item" && unit.label === ownerName); if (!owner) continue;

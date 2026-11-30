@@ -69,6 +69,7 @@ import {
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorMessage, isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { exitStatusOf } from "../../../gate/src/lib/status.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv } from "../daemon-env.ts";
@@ -245,7 +246,8 @@ async function reachable(url: string, timeoutMs: number): Promise<boolean> {
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     await res.text();
     return true;
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.heads.reachable", err);
     return false;
   }
 }
@@ -401,14 +403,20 @@ export function perfRowsOk(path: string, since: number, want: number): { ok: boo
   let text = "";
   try {
     text = readFileSync(path, "utf8");
-  } catch {
-    text = "";
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) {
+      text = "";
+    } else {
+      throw err;
+    }
   }
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line) as Row);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("e2e.heads.perf-row-json", err);
       continue;
     }
   }
@@ -580,7 +588,9 @@ export function mcpSurfaceOk(scratch: string): { ok: boolean; verdict: string } 
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line) as Record<string, unknown>);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("e2e.heads.mcp-receipt-json", err);
       continue;
     }
   }
@@ -668,8 +678,9 @@ async function tier1(ctx: Context, head: Head): Promise<void> {
       // Without it the head correctly answers authentication_error and discovery died on a KeyError.
       const catalog = await authed(bearer, `http://127.0.0.1:${port}/v1/models`, 5000);
       picked = pickModel(catalog.body, process.env.E2E_CHEAP_MODEL_RE || DEFAULT_CHEAP_MODEL_RE);
-    } catch {
-      ctx.report.bad(`${key}/wire`, "model discovery failed");
+    } catch (err) {
+      recordHandledError("e2e.heads.model-discovery", err);
+      ctx.report.bad(`${key}/wire`, `model discovery failed: ${errorMessage(err)}`);
       return;
     }
     model = picked.model;
@@ -701,8 +712,9 @@ async function tier1(ctx: Context, head: Head): Promise<void> {
     let why2 = "probe crashed";
     try {
       why2 = ((JSON.parse(summary) as { violations: string[] }).violations ?? []).join("; ").slice(0, 300);
-    } catch {
-      /* the probe crashed before it could write its one-line JSON summary */
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("e2e.heads.probe-summary-json", err);
     }
     ctx.report.bad(`${key}/wire`, why2);
   }
@@ -724,7 +736,9 @@ async function tier1(ctx: Context, head: Head): Promise<void> {
   let counted = false;
   try {
     counted = Number.isInteger((JSON.parse(ct) as { input_tokens: unknown }).input_tokens);
-  } catch {
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    recordHandledError("e2e.heads.count-tokens-json", err);
     counted = false;
   }
   if (counted) ctx.report.ok(`${key}/count_tokens`);
@@ -794,8 +808,8 @@ function tier2Cleanup(key: string, sess: string, scratch: string, keep = false):
   }
   try {
     writeFileSync(join(tmpdir(), `splice-e2e-${key}-pane.txt`), pane(sess));
-  } catch {
-    /* a pane that cannot be captured is not worth failing a cleanup over */
+  } catch (err) {
+    recordHandledError("e2e.heads.tier2-pane-capture", err);
   }
   tmux(["kill-session", "-t", sess]);
   rmSync(scratch, { recursive: true, force: true });
@@ -904,8 +918,12 @@ async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<
   let mgmt = "";
   try {
     mgmt = readFileSync(join(stateDir, "mgmt-key"), "utf8");
-  } catch {
-    mgmt = "";
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) {
+      mgmt = "";
+    } else {
+      throw err;
+    }
   }
   if (!mgmt) throw new FatalError(`mgmt-key missing at ${join(stateDir, "mgmt-key")}`);
 
@@ -1208,7 +1226,8 @@ export async function reasoningCacheHeadReady(url: string, timeoutMs = 2000): Pr
     const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     await response.body?.cancel();
     return response.ok;
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.heads.reasoning-cache-ready", err);
     return false;
   }
 }

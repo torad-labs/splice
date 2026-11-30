@@ -16,7 +16,7 @@ window.DeckRequest = (() => {
   // the words a request reads in are request-words.js's, the same on Compare and Models
   const { STOP_WORD, failureWords } = REQUEST_WORDS;
   const secs = ms => (ms == null ? '—' : REQUEST_WORDS.secs(ms));
-  const jsonOf = t => { if (t == null) return null; try { return JSON.parse(t); } catch { return t; } };
+  const jsonOf = t => { if (t == null) return null; try { return JSON.parse(t); } catch (err) { if (err instanceof SyntaxError) return t; throw err; } };
 
   /* ---------- a body as a tree: a kept value, or a document read a page at a time as it is opened ---------- */
   const prim = v => (typeof v === 'string' ? h('span', 'rq-str', `"${v}"`) : h('span', typeof v === 'number' ? 'rq-num' : 'rq-bool', String(v)));

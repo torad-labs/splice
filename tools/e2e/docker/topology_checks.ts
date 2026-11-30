@@ -11,6 +11,7 @@
 // environment, never argv, where a process listing would show it.
 import { accessSync, constants, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { isErrno } from "../../gate/src/lib/handled-error.ts";
 
 type Json = Record<string, any>;
 
@@ -119,16 +120,18 @@ const pickerFree = (settings: Json) =>
 const isLink = (path: string) => {
   try {
     return lstatSync(path).isSymbolicLink();
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
+    throw err;
   }
 };
 const executable = (path: string) => {
   try {
     accessSync(path, constants.X_OK);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR", "EACCES", "EPERM")) return false;
+    throw err;
   }
 };
 
@@ -185,8 +188,12 @@ async function exampleHeads(example: string, headsFile: string, port: string, ho
     let linked = false;
     try {
       linked = ownHome ? !("CLAUDE_CONFIG_DIR" in env) : isLink(sessions) && realpathSync(sessions) === registry;
-    } catch {
-      linked = false;
+    } catch (err) {
+      if (isErrno(err, "ENOENT", "ENOTDIR", "ELOOP")) {
+        linked = false;
+      } else {
+        throw err;
+      }
     }
     // Foreign heads own the declared window. Client-login heads leave window and tier selection to Claude Code.
     const isClient = String(obj(prov["auth"])["kind"] ?? "").toLowerCase() === "client";

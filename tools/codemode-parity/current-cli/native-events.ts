@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { NativeCompletion, ObjectValue } from "./types";
+import { recordHandledError } from "../../gate/src/lib/handled-error";
 
 function ownedRows(home: string): { sourceFile: string; rows: Array<{ type: string; payload?: ObjectValue }> } | null {
   const directory = join(home, "sessions");
@@ -10,7 +11,7 @@ function ownedRows(home: string): { sourceFile: string; rows: Array<{ type: stri
     .map(entry => join(entry.parentPath, entry.name));
   if (files.length !== 1 || statSync(files[0]!).size > 16 * 1024 * 1024) return null;
   const text = readFileSync(files[0]!, "utf8"); if (!text.endsWith("\n")) return null;
-  try { return { sourceFile: files[0]!, rows: text.trimEnd().split("\n").map(line => JSON.parse(line)) }; } catch { return null; }
+  try { return { sourceFile: files[0]!, rows: text.trimEnd().split("\n").map(line => JSON.parse(line)) }; } catch (err) { recordHandledError("parity.native-events.parse-session", err); return null; }
 }
 
 /** Only a persisted notification from this exact outer call may trigger the user's PTY interruption. */
@@ -41,6 +42,6 @@ export function nativeCompletion(home: string): NativeCompletion | null {
         finalText = typeof payload.last_agent_message === "string" ? payload.last_agent_message : "";
       }
     }
-  } catch { return null; }
+  } catch (err) { recordHandledError("parity.native-events.scan-completion", err); return null; }
   return complete && sessionId ? { sessionId, finalText: finalText ?? "", sourceFile: file.sourceFile } : null;
 }

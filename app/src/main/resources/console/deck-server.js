@@ -91,7 +91,7 @@
   async function copyText(text, btn) {
     const orig = btn.textContent;
     try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; }
-    catch { btn.textContent = 'Copy failed'; }
+    catch (err) { API.recordError('server.copyText', err); btn.textContent = 'Copy failed'; }
     setTimeout(() => { btn.textContent = orig; }, 1400);
   }
 

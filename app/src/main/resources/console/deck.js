@@ -9,7 +9,7 @@
 /* ---------- the theme, applied before the page paints ----------
    Saved where the console has always saved it, so the choice holds across reloads and across every page. */
 const DECK_THEME_KEY = 'splice-console-theme';
-try { const saved = localStorage.getItem(DECK_THEME_KEY); if (saved === 'day' || saved === 'night') document.documentElement.dataset.theme = saved; } catch { /* storage off: the page keeps its own theme */ }
+try { const saved = localStorage.getItem(DECK_THEME_KEY); if (saved === 'day' || saved === 'night') document.documentElement.dataset.theme = saved; } catch (err) { API.recordError('deck.readTheme', err); }
 
 /* ---------- the shell's markup, around the page's own field and rails ---------- */
 /** The console's pages, in the nav's order: the one list every part of the console names them by (pilot.js too). */
@@ -216,7 +216,7 @@ window.Deck = (() => {
   /** the theme in use, saved so it holds across reloads and pages; the favicon follows it where a page links one */
   function setTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(DECK_THEME_KEY, theme); } catch { /* storage off: this page still switches */ }
+    try { localStorage.setItem(DECK_THEME_KEY, theme); } catch (err) { API.recordError('deck.saveTheme', err); }
     const sw = $('.switch'); if (sw) sw.dataset.on = theme;
     $$('[data-theme-set]').forEach(x => x.setAttribute('aria-checked', x.dataset.themeSet === theme));
     favicon();

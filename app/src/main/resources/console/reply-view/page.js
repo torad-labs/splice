@@ -15,7 +15,8 @@ const LOCKED = "This browser is not signed in to splice. Run ";
 try {
   const saved = localStorage.getItem(THEME_STORE);
   document.documentElement.dataset.theme = saved === "day" ? "day" : "night";
-} catch {
+} catch (err) {
+  console.warn("[reply-view] read theme from localStorage failed", err);
   document.documentElement.dataset.theme = "night";
 }
 
@@ -25,7 +26,8 @@ const session = new URLSearchParams(location.search).get("session");
 function key() {
   try {
     return localStorage.getItem(KEY_STORE) || "";
-  } catch {
+  } catch (err) {
+    console.warn("[reply-view] read access key from localStorage failed", err);
     return "";
   }
 }
@@ -56,7 +58,8 @@ async function sessions() {
     if (!res.ok) return null;
     const body = await res.json();
     return Array.isArray(body?.sessions) ? body.sessions : [];
-  } catch {
+  } catch (err) {
+    console.warn("[reply-view] fetch /api/sessions failed", err);
     return null;
   }
 }

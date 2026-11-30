@@ -1,4 +1,5 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 
 // Packaged JVMs boot alongside module tests on CI. Twenty seconds mistakes contention for failure.
 export const DAEMON_READY_SECONDS = 60;
@@ -58,7 +59,8 @@ export function readCredentialBootLog(logPath: string, authPath: string, bearer:
   try {
     const credentials: unknown = JSON.parse(readFileSync(authPath, "utf8"));
     return redactBootCredentials(readBootLog(logPath), credentials, bearer);
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.daemon-startup.credential-boot-log", err);
     // Without the credential denominator, printing any raw line would violate the auth boundary.
     return "[boot log withheld: credential redaction unavailable]";
   }

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { zipEntry } from "../release/src/lib/zip";
 import { artifact, sha256, type Artifact } from "./qualification";
 import { capturedCommand } from "./current-command";
+import { errorMessage, isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 export const rustCompiler = { toolchain: "1.99.1", commit: "58cf8f9c35b355199727627d07ae34a4e2846d67", llvm: "23.1.1" } as const;
 export const kotlinCompiler = { version: "2.3.21", archiveSha256: "a8cfc1d62cd4d0de4d04f42575e40135bd620588c17d568a20eb9c7c259af14f" } as const;
@@ -40,7 +41,10 @@ export async function matchingRustToolchain(directory: string, llvm: boolean, sa
   const root = await capturedCommand(["rustup", "run", rustCompiler.toolchain, "rustc", "--print", "sysroot"], directory); assert.equal(root.exitCode, 0);
   const host = compiler.stdout.match(/^host: (.+)$/m)![1]!, sysroot = root.stdout.trim(), llvmDirectory = resolve(sysroot, "lib/rustlib", host, "bin");
   if (llvm) {
-    let probe = await capturedCommand([resolve(llvmDirectory, "llvm-cov"), "--version"], directory).catch(() => ({ exitCode: -1, stdout: "", stderr: "missing llvm-tools" }));
+    let probe = await capturedCommand([resolve(llvmDirectory, "llvm-cov"), "--version"], directory).catch((err) => {
+      recordHandledError("parity.rust-build.llvm-cov-probe", err);
+      return { exitCode: -1, stdout: "", stderr: `missing llvm-tools: ${errorMessage(err)}` };
+    });
     if (probe.exitCode !== 0) {
       const install = await capturedCommand(["rustup", "component", "add", "llvm-tools", "--toolchain", rustCompiler.toolchain], directory, undefined, 180_000);
       await save("llvm-install.json", JSON.stringify(install)); assert.equal(install.exitCode, 0, install.stderr);
@@ -54,7 +58,7 @@ export async function matchingRustToolchain(directory: string, llvm: boolean, sa
 export async function compileCandidateWrapper(java: string, jar: string, source: string | string[], directory: string): Promise<{ jar: string; compilerArchive: Artifact; source: Artifact; sources: Artifact[]; build: Artifact; entries: string[] }> {
   const root = resolve(process.env.XDG_CACHE_HOME ?? resolve(homedir(), ".cache"), "splice/codemode-tools", `kotlin-${kotlinCompiler.version}`);
   await mkdir(root, { recursive: true }); const archive = resolve(root, "compiler.zip");
-  let cached = false; try { cached = sha256(await readFile(archive)) === kotlinCompiler.archiveSha256; } catch { /* bootstrap */ }
+  let cached = false; try { cached = sha256(await readFile(archive)) === kotlinCompiler.archiveSha256; } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.rust-build.cached-kotlin-compiler", err); }
   if (!cached) {
     const partial = `${archive}.${crypto.randomUUID()}.part`;
     try {

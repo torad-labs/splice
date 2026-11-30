@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 type Arm = "accepted" | "mutant";
 type Result = { arm: Arm; pass: boolean; socketAppeared: boolean; wrote: boolean; requests: number; noteInSecondRequest: boolean; clientExit: number | null };
@@ -33,7 +34,12 @@ async function isolated(client: string, arm: Arm, repo: string): Promise<Result>
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     let body: Record<string, unknown> = {};
-    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* malformed fixture request */ }
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("probe.peer-note.request-json", err);
+    }
     function answer(status: number, value: string, type = "application/json"): void {
       response.writeHead(status, { "Content-Type": type, "Content-Length": Buffer.byteLength(value) });
       response.end(value);

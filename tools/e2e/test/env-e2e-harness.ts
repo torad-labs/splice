@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
@@ -404,8 +405,8 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
     if (existsSync(managedDir)) {
       try {
         chmodSync(managedDir, 0o755);
-      } catch {
-        // Best-effort restore before teardown.
+      } catch (err) {
+        if (!isErrno(err, "ENOENT")) recordHandledError("e2e.env-harness.restore-managed-chmod", err);
       }
     }
   };
@@ -525,14 +526,14 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
         const body = (await res.json()) as { process?: { pid?: number } };
         if (body.process?.pid) trackedPids.add(body.process.pid);
       }
-    } catch {
-      // Daemon already down.
+    } catch (err) {
+      recordHandledError("e2e.env-harness.stop-daemon-health", err);
     }
     for (const pid of trackedPids) {
       try {
         process.kill(pid, "SIGTERM");
-      } catch {
-        // Already exited.
+      } catch (err) {
+        if (!isErrno(err, "ESRCH")) throw err;
       }
     }
     const deadline = Date.now() + 5_000;
@@ -541,14 +542,15 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
         try {
           process.kill(pid, 0);
           await Bun.sleep(100);
-        } catch {
-          break;
+        } catch (err) {
+          if (isErrno(err, "ESRCH")) break;
+          throw err;
         }
       }
       try {
         process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone.
+      } catch (err) {
+        if (!isErrno(err, "ESRCH")) throw err;
       }
     }
     trackedPids.clear();
@@ -572,8 +574,8 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
           if (body.process?.pid) trackedPids.add(body.process.pid);
           if (body.ok) return body.process?.pid ?? proc.pid;
         }
-      } catch {
-        // Still booting.
+      } catch (err) {
+        recordHandledError("e2e.env-harness.start-daemon-health", err);
       }
       await Bun.sleep(150);
     }
@@ -695,8 +697,8 @@ export async function runPty(
     timedOut = true;
     try {
       proc.kill("SIGKILL");
-    } catch {
-      // Already exited.
+    } catch (err) {
+      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.env-harness.pty-kill", err);
     }
   }, timeoutMs);
 
@@ -739,8 +741,8 @@ export async function runQuiet(
   const timer = setTimeout(() => {
     try {
       proc.kill("SIGKILL");
-    } catch {
-      // Already exited.
+    } catch (err) {
+      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.env-harness.quiet-kill", err);
     }
   }, options.timeoutMs ?? 30_000);
   try {

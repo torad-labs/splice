@@ -1,6 +1,7 @@
 /** An actual Claude TUI in an isolated PTY; its session log is the client receipt. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 type Obj = Record<string, any>;
 const TERM_GRACE_MS = 250;
@@ -91,8 +92,9 @@ export async function interactiveClient(options: {
   const blocks = (): Obj[] => {
     const entries = new Map<string, Obj>();
     for (const line of transcript.split("\n")) {
+      if (!line.trim()) continue;
       let entry: Obj;
-      try { entry = JSON.parse(line); } catch { continue; }
+      try { entry = JSON.parse(line); } catch (err) { recordHandledError("parity.interactive-client.parse-transcript-line", err); continue; }
       if (entry.type === "assistant" && entry.uuid) entries.set(entry.uuid, entry);
     }
     return [...entries.values()].flatMap(entry => entry.message?.content ?? []);

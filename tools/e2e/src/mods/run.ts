@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { homeEnv, makeHome, writeText } from "../../../console-own/home.ts";
 import { Daemon, providers, toml } from "../../../console-own/splice.ts";
 import type { EventName, ModManifest } from "../../../../mods/contract/index.ts";
@@ -294,7 +295,9 @@ export class ModRun {
       return value;
     });
     // The caller of a held turn can check the recorder before awaiting its answer.
-    void report.catch(() => {});
+    void report.catch((err) => {
+      recordHandledError("e2e.mods.fake-claude-report", err);
+    });
     const release = async () => {
       p.stdin.write("turn\n");
       await p.stdin.flush();

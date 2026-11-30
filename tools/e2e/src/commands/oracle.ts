@@ -69,6 +69,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { bootFailure, DAEMON_READY_SECONDS } from "../daemon-startup.ts";
@@ -343,7 +344,8 @@ function acquireRunLock(lockPath: string): boolean {
     writeFileSync(fd, String(process.pid));
     closeSync(fd);
     return true;
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "EEXIST")) throw err;
     // FAIL CLOSED on an unreadable owner. openSync+writeFileSync are two syscalls, so a competing
     // run can read this file in the microseconds after it is CREATED and before the pid lands.
     // Treating that empty read as "no owner => dead" let the second run delete a LIVE run's lock
@@ -357,16 +359,17 @@ function acquireRunLock(lockPath: string): boolean {
     if (!reclaimable) return false;
     try {
       rmSync(lockPath, { force: true });
-    } catch {
-      /* raced */
+    } catch (rmErr) {
+      if (!isErrno(rmErr, "ENOENT")) recordHandledError("e2e.oracle.reclaim-lock-rm", rmErr);
     }
     try {
       const fd = openSync(lockPath, "wx");
       writeFileSync(fd, String(process.pid));
       closeSync(fd);
       return true;
-    } catch {
-      return false;
+    } catch (retryErr) {
+      if (isErrno(retryErr, "EEXIST")) return false;
+      throw retryErr;
     }
   }
 }
@@ -375,15 +378,17 @@ function acquireRunLock(lockPath: string): boolean {
 function ageMs(p: string): number {
   try {
     return Date.now() - statSync(p).mtimeMs;
-  } catch {
-    return Infinity;
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) return Infinity;
+    throw err;
   }
 }
 function runCatchRead(p: string): string {
   try {
     return readFileSync(p, "utf8");
-  } catch {
-    return "";
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) return "";
+    throw err;
   }
 }
 function pidAlive(pid: number): boolean {
@@ -412,7 +417,8 @@ function killLeakedOracleDaemon(port: number): boolean {
       }
     }
     return killed;
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.oracle.kill-leaked-daemon", err);
     return false;
   }
 }
@@ -626,7 +632,8 @@ export async function waitHttp(
         });
       });
       return;
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.oracle.wait-http", err);
       await sleep(Math.max(0, Math.min(250, deadline - performance.now())));
     }
   }
@@ -822,8 +829,8 @@ command = "claudex"
   process.on("exit", () => {
     try {
       rmSync(lockPath, { force: true });
-    } catch {
-      /* already gone */
+    } catch (err) {
+      if (!isErrno(err, "ENOENT")) recordHandledError("e2e.oracle.exit-lock-rm", err);
     }
   });
 
@@ -860,8 +867,8 @@ command = "claudex"
   const killDaemon = () => {
     try {
       daemon.kill("SIGKILL");
-    } catch {
-      /* already gone */
+    } catch (err) {
+      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.oracle.kill-daemon", err);
     }
   };
   process.on("exit", killDaemon);
@@ -879,7 +886,9 @@ command = "claudex"
   const deadBeforeHealthy = dead.then((code) => {
     throw new HarnessError(`daemon exited (${code}) before healthy`);
   });
-  deadBeforeHealthy.catch(() => {}); // mark handled; the race keeps its own rejecting reference
+  deadBeforeHealthy.catch((err) => {
+    recordHandledError("e2e.oracle.daemon-dead-race", err);
+  }); // mark handled; the race keeps its own rejecting reference
 
   interface Verdict {
     pass: boolean;
@@ -897,7 +906,10 @@ command = "claudex"
       (async () => {
         const deadline = bootStarted + DAEMON_READY_SECONDS * 1000;
         await waitHttp(CONTROL_PORT, "/health", deadline);
-        await waitHttp(HEAD_PORT, "/health", deadline).catch(() => waitHttp(HEAD_PORT, "/", deadline));
+        await waitHttp(HEAD_PORT, "/health", deadline).catch((err) => {
+          recordHandledError("e2e.oracle.head-health-fallback", err);
+          return waitHttp(HEAD_PORT, "/", deadline);
+        });
       })(),
       deadBeforeHealthy,
     ]).catch((error: Error) => {

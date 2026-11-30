@@ -110,8 +110,9 @@ export function keyringAccess(): S3Access | Error {
     if (typeof access.endpoint === "string" && typeof access.accessKeyId === "string" && typeof access.secretAccessKey === "string") {
       return { endpoint: access.endpoint, accessKeyId: access.accessKeyId, secretAccessKey: access.secretAccessKey };
     }
-  } catch {
+  } catch (err) {
     // reported below, without the entry's contents
+    if (!(err instanceof SyntaxError)) throw err;
   }
   return new Error(`${where} is not {endpoint, accessKeyId, secretAccessKey}`);
 }

@@ -3,6 +3,7 @@ import { resolve, basename } from "node:path";
 import { homedir } from "node:os";
 import { candidateCommand } from "./candidate-command";
 import { sha256 } from "./qualification";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 /** [pid] is the daemon's JVM. Since launcher shim-25 the unit's first process is the launcher, which holds the sockets
  *  and runs the daemon as its child, so [parentPid] names the process that started the JVM; before shim-25 the JVM was
@@ -61,9 +62,9 @@ async function owners(inodes: string[]): Promise<number[]> {
     try {
       for (const fd of await readdir(`/proc/${entry}/fd`)) {
         try { if (sockets.has(await readlink(`/proc/${entry}/fd/${fd}`))) { found.push(Number(entry)); break; } }
-        catch { /* A descriptor can close during inspection. */ }
+        catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.installed.read-fd", err); }
       }
-    } catch { /* Foreign/exited process descriptors cannot establish ownership. */ }
+    } catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.installed.list-fds", err); }
   }
   return [...new Set(found)].sort((left, right) => left - right);
 }
@@ -75,10 +76,10 @@ async function descendants(pid: number): Promise<number[]> {
       const children = new Set<number>();
       for (const task of await readdir(`/proc/${parent}/task`)) {
         try { (await readFile(`/proc/${parent}/task/${task}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number).forEach(child => children.add(child)); }
-        catch { /* Threads may finish while the process remains alive. */ }
+        catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.installed.read-task-children", err); }
       }
       for (const child of children) if (!found.includes(child)) { found.push(child); pending.push(child); }
-    } catch { /* Exited process is not usable identity evidence. */ }
+    } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.installed.list-tasks", err); }
   }
   return found;
 }
@@ -92,7 +93,7 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
   const settingsResult = await execute(settingsCommand);
   if (settingsResult.exitCode !== 0) throw new Error(`installed jar cannot resolve authoritative listener settings: ${settingsResult.stderr.trim()}`);
   let settings: any;
-  try { settings = JSON.parse(settingsResult.stdout.trim()); } catch { throw new Error("installed settings diagnostic did not return a single JSON result"); }
+  try { settings = JSON.parse(settingsResult.stdout.trim()); } catch (err) { throw new Error("installed settings diagnostic did not return a single JSON result", { cause: err }); }
   if (settings.nonce !== nonce || !Number.isSafeInteger(settings.controlPort) || typeof settings.supervisorUnit !== "string" || !settings.supervisorUnit) throw new Error("installed settings diagnostic returned unbound/malformed settings");
   const service = await execute(["systemctl", "--user", "show", settings.supervisorUnit, "--property=MainPID", "--value"]);
   const servicePid = service.exitCode === 0 && /^\d+$/.test(service.stdout.trim()) ? Number(service.stdout.trim()) : 0;
@@ -105,7 +106,7 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
   const boundSettings = await execute(settingsCommand, daemonEnvironment);
   if (boundSettings.exitCode !== 0) throw new Error("installed settings diagnostic is unsupported in the actual daemon environment");
   let actualSettings: any;
-  try { actualSettings = JSON.parse(boundSettings.stdout.trim()); } catch { throw new Error("daemon-bound settings diagnostic returned malformed JSON"); }
+  try { actualSettings = JSON.parse(boundSettings.stdout.trim()); } catch (err) { throw new Error("daemon-bound settings diagnostic returned malformed JSON", { cause: err }); }
   if (actualSettings.nonce !== nonce || actualSettings.supervisorUnit !== settings.supervisorUnit || !Number.isSafeInteger(actualSettings.controlPort)) throw new Error("daemon environment changed the configured service selection or returned unbound settings");
   settings = actualSettings;
   const tables = await Promise.all(["tcp", "tcp6"].map(protocol => readFile(`/proc/net/${protocol}`, "utf8")));
@@ -126,13 +127,13 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
     const path = `/proc/${pid}/fd/${descriptor}`;
     try {
       if ((await readlink(path)).replace(/ \(deleted\)$/, "") === installedPath && (await stat(path)).isFile() && sha256(await readFile(path)) === candidateJarHash) { jarFd = path; break; }
-    } catch { /* A closing descriptor does not prove the open jar. */ }
+    } catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.installed.inspect-jar-fd", err); }
   }
   if (!jarFd) throw new Error("configured listener is not holding the qualified installed jar open");
   let hostPid: number | undefined;
   for (const child of await descendants(pid)) {
     try { if (sha256(await readFile(`/proc/${child}/exe`)) === nativeHash) { hostPid = child; break; } }
-    catch { /* A different/exited child cannot prove the selected native executable. */ }
+    catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.installed.inspect-child-exe", err); }
   }
   if (!hostPid) throw new Error("configured listener has no live owned native host matching the current reference");
   const listener: ListenerIdentity = { pid, startTicks, bootId: bootId.trim(), controlPort: settings.controlPort, socketInodes,

@@ -228,7 +228,11 @@ class LaunchSpecClientAuthTest {
         val shown = ModelEntry(id = "shown", label = "Shown", contextWindow = 500_000)
         val hidden = ModelEntry(id = "hidden", label = "Hidden", contextWindow = 256_000)
         val base = build(tmp, Dialect.OPENAI_CHAT)
-        val head = base.head.copy(pinnedModel = shown.id, models = listOf(HeadModel(shown.id, slot = "opus")))
+        val head = base.head.copy(
+            pinnedModel = shown.id,
+            models = listOf(HeadModel(shown.id, slot = "opus")),
+            claude = base.head.claude.copy(configDir = "$tmp/.claude-labels"),
+        )
         val provider = base.providerCfg.copy(
             auth = AuthConfig(kind = "api-key", env = "FIXTURE_KEY"),
             models = listOf(hidden, shown),

@@ -32,6 +32,7 @@ import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.healthFor
+import splice.app.control.providerBooks
 import splice.app.control.readinessFor
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
@@ -176,7 +177,7 @@ class SpentReadingSurfacesTest {
 
     private fun warn(head: ManagedHead): JsonObject {
         val payloads = UsagePayloads(
-            UsageHeadAdapter.heads(mapOf(KEY to head)),
+            UsageHeadAdapter.providers(providerBooks(mapOf(KEY to head))),
             WallClock(System::currentTimeMillis),
         )
         val row = Json.parseToJsonElement(payloads.usageJson()).jsonObject.getValue("heads").jsonArray.single()

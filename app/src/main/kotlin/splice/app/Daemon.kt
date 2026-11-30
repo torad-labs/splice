@@ -48,7 +48,6 @@ import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
 import splice.app.head.QuotaPollSeams
 import splice.app.head.ServedProviderAssembly
-import splice.app.head.books.BooksKeys
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
@@ -72,6 +71,7 @@ import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.retired.RetiredHeads
+import splice.core.topology.BooksKeys
 import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
@@ -230,7 +230,8 @@ public class Daemon(
     )
     private val performance = splice.app.observability.PerfTelemetry(
         config,
-        topology.heads.keys,
+        // the key each provider's turns are booked under: every turn runs through the gateway, none on a head
+        BooksKeys(topology).all(),
         controlPlane.perfRows,
         controlPlane.alerts,
         log,

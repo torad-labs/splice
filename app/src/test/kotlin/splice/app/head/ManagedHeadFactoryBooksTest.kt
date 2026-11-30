@@ -123,7 +123,7 @@ class ManagedHeadFactoryBooksTest {
         val routeCtx = build(statePaths, key = "codex", provider = "codex", quotaPoll = "auto")
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.codex", registers = true)
+        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.codex")
         val headBooks = rig.factory.booksOf(headCtx, rig.assembly.buildProvider(headCtx))
 
         route.books.stores.usageStore.appendOutputTokens(123L)
@@ -160,7 +160,7 @@ class ManagedHeadFactoryBooksTest {
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
         val headBooks = rig.factory.booksOf(headCtx, rig.assembly.buildProvider(headCtx))
 
         route.books.stores.usageStore.appendOutputTokens(456L)

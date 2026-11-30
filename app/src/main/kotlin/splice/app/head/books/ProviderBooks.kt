@@ -5,6 +5,8 @@
 // copies and write each other's hours over, so the books are built once per key and asked for by key.
 package splice.app.head.books
 
+import splice.accounts.pool.HeadAccountPoolSource
+import splice.app.control.HeadSources
 import splice.app.head.HeadQuotaPolling
 import splice.app.head.HeadStores
 import splice.app.provider.Wired
@@ -38,4 +40,9 @@ internal data class AssembledRoute(
     val wired: Wired,
     val books: ProviderBooks,
     val runtime: ProviderRuntime,
+    /** What the control plane reads these books by: the same readers a head of the same key has (GatewayBooks). */
+    val sources: HeadSources,
+    /** A read of the books' account pool, null where they keep none: a view only, which sets no order or pin (a head
+     *  keeps the policy it always had, and the gateway's choice of account is the pool's own). */
+    val accounts: HeadAccountPoolSource? = null,
 )

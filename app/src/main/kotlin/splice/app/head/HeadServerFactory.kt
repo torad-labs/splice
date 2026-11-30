@@ -115,11 +115,12 @@ internal class HeadServerFactory(
         inherited = adopted.head(ctx.key),
         voiceFacts = voices.of(ctx.head.provider, ctx.providerCfg),
         forwarded = ctx.providerCfg.forwarded,
-        deps = depsFor(ctx, stores, compactionRecordings, RouteScope(ctx.key, registers = true, forwardClientAuth)),
+        deps = depsFor(ctx, stores, compactionRecordings, RouteScope(ctx.key, forwardClientAuth)),
     )
 
     /** gateway-no-heads: the provider's runtime for the gateway, over [stores] (the provider's books), built from the
-     *  same deps a head's is. [scope] says which config layer it reads and whether it registers with the console. */
+     *  same deps a head's is. [scope] says which config layer it reads. It takes the console's registries for its key
+     *  (live turns, wire tap, inflight gate) over a head of the same key: the gateway carries the key's turns now. */
     internal fun runtimeFor(
         ctx: ProviderBuild,
         provider: Provider,
@@ -133,8 +134,8 @@ internal class HeadServerFactory(
         ctx.providerCfg.forwarded,
     )
 
-    /** What a route over a provider's books runs on, whoever stands in front of it. [scope] decides the two things a
-     *  head and the gateway differ in: the config layer it reads, and whether it registers with the console. */
+    /** What a route over a provider's books runs on, whoever stands in front of it. [scope] decides what a head and
+     *  the gateway differ in: the config layer it reads, and whose login it runs on. */
     private fun depsFor(
         ctx: ProviderBuild,
         stores: HeadStores,
@@ -155,7 +156,7 @@ internal class HeadServerFactory(
             // feature — a head may legitimately run without economics or quota, and the tests
             // that decline them say so through ONE testFixtures builder — but a DEFAULT let a
             // caller that simply forgot get the same head as one that chose.
-            stores = headStores(key, stores, cfg, compactionRecordings, scope),
+            stores = headStores(key, stores, cfg, compactionRecordings),
             quotaBundle = HeadDeps.HeadQuota(
                 quota = stores.quota,
                 accountPool = stores.accounts.pool,
@@ -210,7 +211,7 @@ internal class HeadServerFactory(
             // cooldown — measured 67% turn failure at inflight=100 vs 0.3% at <=14 (perf jsonl,
             // 2026-07-24). Per-head lets a slow upstream sit low while a fast one stays high.
             gate = gateFor(ctx.key, scope),
-            liveTurns = liveTurnsFor(ctx.key, scope),
+            liveTurns = liveTurnsFor(ctx.key),
             // Fix 3 (Oct 27): a turn waits for this head's list to follow the credential it is sent with (ModelRosters).
             models = HeadDeps.CurrentModels { ctx.roster.discovered.awaitCurrent(ctx.key) },
             others = others.forHead(ctx.key),
@@ -225,7 +226,6 @@ internal class HeadServerFactory(
         stores: HeadStores,
         cfg: SpliceConfig,
         compactionRecordings: CompactionRecordings,
-        scope: RouteScope,
     ): HeadDeps.HeadStores = HeadDeps.HeadStores(
         usageStore = stores.usageStore,
         perfStats = stores.telemetry.perfStats,
@@ -242,7 +242,7 @@ internal class HeadServerFactory(
             // every other head's bodies unkept. V4-239: registered, or its old one taken out, in the
             // console's registry, which GET /api/heads/{head}/wire reads.
             wireTap = cfg.wireTap.takeIf { it > 0 }?.let { WireTap(it) }
-                .also { tap -> if (scope.registers) console?.wires?.put(key, tap) },
+                .also { tap -> console?.wires?.put(key, tap) },
             trace = stores.trace,
             // reply-stream: the console's one hub, which this head's turns tap and the live route reads.
             replies = console?.replies,
@@ -251,8 +251,8 @@ internal class HeadServerFactory(
 
     /** V4-319: this head's live turns, registered in the console's registry as the head is built, the
      *  way its wire tap is, so the console's live-turn routes read and stop this head's own turns. */
-    private fun liveTurnsFor(key: String, scope: RouteScope): LiveTurns =
-        LiveTurns().also { live -> if (scope.registers) console?.liveTurns?.put(key, live) }
+    private fun liveTurnsFor(key: String): LiveTurns =
+        LiveTurns().also { live -> console?.liveTurns?.put(key, live) }
 
     private fun gateFor(key: String, scope: RouteScope): InflightGate {
         val telemetry = performance
@@ -268,7 +268,7 @@ internal class HeadServerFactory(
                 GateObservation(telemetry.recorder, key),
             )
         }
-        if (scope.registers) telemetry?.gate(key, gate)
+        telemetry?.gate(key, gate)
         return gate
     }
 
@@ -292,11 +292,13 @@ internal class HeadServerFactory(
 }
 
 /** What a route over a provider's books differs in from another: [configKey] is the config layer it reads, a head's own
- *  `[heads.<key>.overrides]` for a head and the global layer (null) for the gateway, which holds no head block; and
- *  [registers] is whether it takes the console's registries for its key (live turns, wire tap, inflight gate), which
- *  hold one entry per key, so a gateway route takes them only where no head already has; and [forwardClientAuth] is
- *  whether it forwards its caller's own login rather than running on one splice holds. */
-internal data class RouteScope(val configKey: String?, val registers: Boolean, val forwardClientAuth: Boolean)
+ *  `[heads.<key>.overrides]` for a head and the provider's own layer for the gateway, which holds no head block; and
+ *  [forwardClientAuth] is whether it forwards its caller's own login rather than running on one splice holds. Both
+ *  take the console's registries for their key (live turns, wire tap, inflight gate), one entry per key: the gateway's
+ *  route is built after the heads, so where a head of the same key stands the gateway's, which carries the turns, holds
+ *  them (usage-gateway-turns, Nov 30, 2026).
+ */
+internal data class RouteScope(val configKey: String?, val forwardClientAuth: Boolean)
 
 /** The requests each head hands to other heads, by the head's key. */
 internal fun interface HeadOthers {

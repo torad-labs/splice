@@ -161,9 +161,9 @@ internal class HeadServing(
     ) = headServerFactory.headServerFor(ctx, wired.provider, stores, forwardClientAuth, recordings)
         .also { playgroundProviders.bind(ctx.key, wired, stores.accounts.pool, it.providerReplies, it.compareSends) }
 
-    /** gateway-no-heads: [ctx]'s provider as the gateway serves it, over [books]' stores. It reads the global config layer
-     *  (it holds no head block) and registers with the console's per-key registries only where [registers] says no head
-     *  already has. It is not bound into the Playground, which is a head's. */
+    /** gateway-no-heads: [ctx]'s provider as the gateway serves it, over [books]' stores. It reads the provider's config layer
+     *  (it holds no head block) and takes the console's per-key registries. It is not bound into the Playground, which is a
+     *  head's. */
     fun runtimeFor(ctx: ProviderBuild, wired: Wired, books: ProviderBooks, scope: RouteScope): ProviderRuntime =
         headServerFactory.runtimeFor(ctx, wired.provider, books.stores, books.recordings, scope)
 }
@@ -197,6 +197,10 @@ internal class ManagedHeadFactory(
     /** The books each persisted key accounts into, built for the first route that asks and the same books for every
      *  other: a legacy head and the gateway's runtime for the same provider are two routes over one set (ProviderBooks). */
     private val books = java.util.concurrent.ConcurrentHashMap<String, ProviderBooks>()
+
+    /** What the control plane reads each key's books by, built once per key like the books: a head and the gateway's
+     *  route over one key read one set, and an economics read that backfills the store has one owner. */
+    private val readers = java.util.concurrent.ConcurrentHashMap<String, HeadSources>()
 
     /** Shared live account pools, quota trackers, holds, cooldowns and pollers keyed by provider + credential owners,
      *  so a legacy head and the gateway's provider runtime over the same accounts share one live pool while keeping
@@ -265,9 +269,9 @@ internal class ManagedHeadFactory(
 
     /** gateway-no-heads: [ctx]'s provider assembled for the gateway, with no head to serve it: the provider and its
      *  credential, the books it accounts into (the same books a head of the same identity has), and the runtime a gateway
-     *  turn runs through. [layer] is the config layer it reads (the provider's own overrides), and [registers] is whether the runtime takes the console's per-key registries, which a head of
-     *  the same key already holds. */
-    internal fun assembleRoute(ctx: ProviderBuild, layer: String, registers: Boolean): AssembledRoute {
+     *  turn runs through, with what the control plane reads the books by. [layer] is the config layer it reads (the
+     *  provider's own overrides). */
+    internal fun assembleRoute(ctx: ProviderBuild, layer: String): AssembledRoute {
         val key = ctx.key
         if (swept.add(key)) {
             keptFiles.atStart(
@@ -280,8 +284,10 @@ internal class ManagedHeadFactory(
         val wired = providerAssembly.buildProvider(ctx)
         val shared = booksOf(ctx, wired)
         sharedPools.bindRoute(shared)
-        val scope = RouteScope(layer, registers, forwardClientAuth = wired.auth is ClientAuthProvider)
-        return AssembledRoute(wired, shared, serving.runtimeFor(ctx, wired, shared, scope))
+        val scope = RouteScope(layer, forwardClientAuth = wired.auth is ClientAuthProvider)
+        val sources = sourcesFor(key, shared.stores, shared.quota.pollers, TurnPrice(ctx.catalog), perfSources.kept)
+        val runtime = serving.runtimeFor(ctx, wired, shared, scope)
+        return AssembledRoute(wired, shared, runtime, sources, accountPools.source(shared.stores.accounts.pool))
     }
 
     // Common assembly shared by every provider: stores, the generic HeadServer, launch spec.
@@ -356,9 +362,9 @@ internal class ManagedHeadFactory(
         /** The same window the store trims by, so the hours it backfills reach as far as the ones
          *  it keeps. Left at its default, an install that keeps 90 days or forever rebuilt only 35. */
         kept: KeptHistory,
-    ): HeadSources {
+    ): HeadSources = readers.computeIfAbsent(key) {
         val perfRows = perfSources.rowsFor(key)
-        return HeadSources(
+        HeadSources(
             usage = UsageStoreSource(stores.usageStore, stores.quota, quotaPollers),
             compact = CompactStatsSource(stores.telemetry.compactStats),
             logs = LogFileSource(statePaths.logsDir.resolve("daemon.log"), "[$key]"),

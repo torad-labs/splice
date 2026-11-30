@@ -111,7 +111,7 @@ internal fun controlServerFor(
             signals,
         ),
         runtime = runtime,
-    )
+    ).servingAsProviders(heads)
 }
 
 /** A rig whose /health body is [health], on a port the OS picks. */
@@ -129,4 +129,32 @@ internal fun controlServerWith(
     auth.log,
     readings = ControlReadings(health, signalsFor(heads)),
     runtime = runtime,
-)
+).servingAsProviders(heads)
+
+/** usage-gateway-turns (Nov 30, 2026): the usage, perf, economics and live-turn routes read the providers the gateway
+ *  serves, never the heads. A rig's entries stand for those providers here, each under its own key, so a rig that feeds
+ *  synthetic books reads them back on the routes as a daemon reads its providers'. A family a rig declares late, on
+ *  `declaredHeads`, is the family its provider is read with, as a provider's own config names one. */
+internal fun ControlServer.servingAsProviders(heads: Map<String, ManagedHead>): ControlServer =
+    also { ports.gatewayBooks = providerBooks(heads) { key -> ports.declaredHeads?.invoke()?.get(key)?.family } }
+
+/** [heads] as the gateway's books of the providers they stand for, read at call time. */
+internal fun providerBooks(
+    heads: Map<String, ManagedHead>,
+    family: (String) -> String? = { null },
+): GatewayBooksSource = GatewayBooksSource {
+    heads.values.map { managed ->
+        GatewayBooks(
+            provider = managed.head.key,
+            key = managed.head.key,
+            sources = managed.sources,
+            usageWarning = managed.usageWarning,
+            billing = GatewayBilling(
+                managed.authSurface.authKind,
+                family(managed.head.key),
+                managed.statusline.catalog,
+            ),
+            accounts = managed.authSurface.accountPool,
+        )
+    }
+}

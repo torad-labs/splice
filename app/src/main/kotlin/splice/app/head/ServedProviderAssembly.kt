@@ -4,13 +4,13 @@
 // every provider. A provider that cannot be built is left out with a line saying why; it never stops the daemon.
 package splice.app.head
 
-import splice.app.head.books.BooksKeys
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.config.PROVIDER_LAYER_PREFIX
+import splice.core.topology.BooksKeys
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.topology.gateway.GatewayProviderRoute
@@ -82,7 +82,7 @@ internal class ServedProviderAssembly(
             configKey = layer,
         )
         val live = LiveRosterCatalog(ctx).attached()
-        val route = managedHeadFactory.assembleRoute(live, layer, registers = key !in topology.heads)
+        val route = managedHeadFactory.assembleRoute(live, layer)
         route.runtime.start()
         runtimes += route.runtime
         served += ServedProviderRoute(provider, live, route, logins)

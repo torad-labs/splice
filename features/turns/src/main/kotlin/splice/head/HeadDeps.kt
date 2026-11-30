@@ -44,6 +44,7 @@ import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
 import splice.sessions.prompt.SlotInstructions
+import splice.upstream.Provider
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessTicker
@@ -99,6 +100,14 @@ public data class HeadDeps(
     /** The single resolver for which quota tracker a turn reads (V4-99): the SELECTED account's
      *  tracker, else the primary's. Read through the bundle, which alone holds the trackers. */
     internal val turnQuota: TurnQuota get() = quotaBundle.turnQuota
+
+    /** Milliseconds until [provider] stops refusing turns, 0 when it is not refusing or names no instant (V4-398). The one
+     *  reading a head and the gateway's route over the same books both answer with: a route with a login of its own
+     *  holds that login's refusal alone (the file of a token it renewed since is restored at every boot and no send can
+     *  answer it, claudex, Nov 5), and a route that forwards its callers' logins reads every caller's. */
+    public fun providerResetForMs(provider: Provider): Long = quotaBundle.activePool?.providerResetForMs
+        ?: provider.auth.observedCredentialKey()?.let { traffic.upstream.providerResetForMs(it) }
+        ?: traffic.upstream.providerResetForMs
 
     init {
         require(tokens.inferenceToken.isNotBlank()) { "inferenceToken must not be blank" }

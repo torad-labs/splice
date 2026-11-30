@@ -330,6 +330,7 @@ internal class ControlPlane(
         srv.ports.claudeLogins = claudeLogin.owner
         srv.ports.serverMode = serverMode
         srv.ports.desktop = desktop
+        srv.ports.gatewayBooks = splice.app.control.GatewayBooksSource { desktop?.books().orEmpty() }
         srv.ports.modes = modes
         srv.ports.mods = stores.mods
         srv.ports.modRunner = modRunner

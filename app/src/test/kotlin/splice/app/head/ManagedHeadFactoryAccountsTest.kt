@@ -112,7 +112,7 @@ class ManagedHeadFactoryAccountsTest {
         val authFile = primaryFile(ctx)
         seed(authFile)
         val factory = factory(paths, backgroundScope)
-        val route = factory.assembleRoute(ctx, "providers.codex", registers = true)
+        val route = factory.assembleRoute(ctx, "providers.codex")
         val served = ServedProviderRoute("codex", ctx, route, ProviderLogins())
         val pool = requireNotNull(route.books.stores.accounts.pool)
         val at = System.currentTimeMillis()

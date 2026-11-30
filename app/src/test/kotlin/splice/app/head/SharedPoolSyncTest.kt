@@ -74,7 +74,7 @@ class SharedPoolSyncTest {
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
         val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
 
         assertTrue(served.login() is ProviderLogin.Missing)
@@ -107,7 +107,7 @@ class SharedPoolSyncTest {
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
         val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
 
         assertTrue(served.login() is ProviderLogin.Ready)
@@ -132,7 +132,7 @@ class SharedPoolSyncTest {
         rig.factory.assembleHead(claudeBuild(statePaths, key = "claude"), controlPort = 3098)
         val head2 = rig.factory.assembleHead(claudeBuild(statePaths, key = "claude2"), controlPort = 3100)
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
-        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
         val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
         assertTrue(served.login() is ProviderLogin.Missing)
 
@@ -202,7 +202,7 @@ class SharedPoolSyncTest {
 
         val boot1 = rig(statePaths, backgroundScope, declared)
         val head1 = boot1.factory.assembleHead(headCtx, controlPort = 3098)
-        boot1.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        boot1.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
         val accounts1 = requireNotNull(head1.authSurface.accountPool).view(null).accounts.associateBy { it.label }
         assertEquals(block, accounts1.getValue("acct-a").credential.ownerBlock, "canonical legacy block survives boot")
         assertEquals(block, accounts1.getValue("acct-b").credential.ownerBlock, "migrated legacy block survives boot")
@@ -245,7 +245,7 @@ class SharedPoolSyncTest {
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
 
         val managed = firstRig.factory.assembleHead(headCtx, controlPort = 3098)
-        firstRig.factory.assembleRoute(routeCtx, layer = "providers.anthropic", registers = true)
+        firstRig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
 
         val migrated = requireNotNull(managed.authSurface.accountPool).view(null).accounts.associateBy { it.label }
         assertEquals(resetEpochSeconds, migrated.getValue("acct-a").quota.holds.wholeLogin?.resetEpochSeconds)
@@ -286,7 +286,7 @@ class SharedPoolSyncTest {
         val routeCtx = codexBuild(statePaths, key = "codex", authFile = authFile)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        rig.factory.assembleRoute(routeCtx, layer = "providers.codex", registers = true)
+        rig.factory.assembleRoute(routeCtx, layer = "providers.codex")
 
         assertTrue(managed.head.providerResetForMs() > 0L, "migrated credential-scoped hold is visible on legacy head")
         assertTrue(Files.exists(statePaths.stateDir.resolve("codex-provider-hold.json")), "unscoped legacy file kept")
@@ -368,7 +368,7 @@ class SharedPoolSyncTest {
         val routeCtx = codexBuild(statePaths, key = routeKey, authFile = authFile, port = 0)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.codex", registers = true)
+        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.codex")
         val pool = requireNotNull(route.books.stores.accounts.pool)
 
         val chosen = pool.select("sess-sticky") as Selection.Chosen

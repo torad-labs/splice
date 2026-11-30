@@ -3,6 +3,10 @@
 package splice.app.head
 
 import io.ktor.server.application.ApplicationCall
+import splice.app.control.GatewayBilling
+import splice.app.control.GatewayBooks
+import splice.app.control.UsageWarning
+import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
 import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogin
@@ -13,6 +17,7 @@ import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
+import splice.core.topology.ProviderFamilyRule
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
@@ -50,6 +55,18 @@ internal class ServedProviderRoute(
 
     override val usage: HeadUsageSource =
         UsageStoreSource(route.books.stores.usageStore, route.books.stores.quota, route.books.quota.pollers)
+
+    override val books: GatewayBooks = GatewayBooks(
+        provider = key,
+        key = ctx.key,
+        sources = route.sources,
+        usageWarning = UsageWarningSource {
+            ctx.cfg.current().let { UsageWarning(warnPct = it.usageWarnPct, warnTokens5h = it.usageWarnTokens5h) }
+        },
+        billing = GatewayBilling(ctx.providerCfg.auth.kind, ProviderFamilyRule().of(key, ctx.providerCfg), ctx.catalog),
+        runtime = route.runtime,
+        accounts = route.accounts,
+    )
 
     override val forwardsClientAuth: Boolean get() = route.wired.auth is ClientAuthProvider
 

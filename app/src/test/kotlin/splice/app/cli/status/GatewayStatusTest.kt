@@ -24,6 +24,7 @@ import splice.app.provider.ServingProviders
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.ConfigService
 import splice.core.config.StatePaths
+import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -58,7 +59,11 @@ class GatewayStatusTest {
     )
 
     private val served = listOf(
-        StubProvider("codex", listOf("gpt-6.2", "gpt-6.2-codex"), health = ProviderHealth(0, 2, RateLimitHealth(1, 0))),
+        StubProvider(
+            "codex",
+            listOf("gpt-6.2", "gpt-6.2-codex"),
+            health = ProviderHealth(0, 2, RateLimitHealth(1, 0), GateHealth()),
+        ),
         StubProvider("deepseek", listOf("deepseek-v4")),
         StubProvider("kimi", listOf("kimi-k3"), ProviderLogin.Missing(signedOut)),
     )

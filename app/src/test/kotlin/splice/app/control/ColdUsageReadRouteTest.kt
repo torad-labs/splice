@@ -171,7 +171,7 @@ class ColdUsageReadRouteTest {
             try {
                 UsageReadWarmup(
                     scope,
-                    UsageHeadAdapter.heads(mapOf("synthetic" to fixture.managed())),
+                    UsageHeadAdapter.providers(providerBooks(mapOf("synthetic" to fixture.managed()))),
                     Dispatchers.IO,
                 ).start()
                 withTimeout(5_000) { fixture.entered.await() }
@@ -196,7 +196,7 @@ class ColdUsageReadRouteTest {
     ) = runBlocking<Unit> {
         val fixture = Fixture(dir)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val heads = UsageHeadAdapter.heads(mapOf("synthetic" to fixture.managed()))
+        val heads = UsageHeadAdapter.providers(providerBooks(mapOf("synthetic" to fixture.managed())))
         val tick = CompletableDeferred<Unit>()
         val ticks = AtomicInteger()
         try {
@@ -227,7 +227,7 @@ class ColdUsageReadRouteTest {
     ) = runBlocking<Unit> {
         val fixture = Fixture(dir, holdWindow = true)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val heads = UsageHeadAdapter.heads(mapOf("synthetic" to fixture.managed()))
+        val heads = UsageHeadAdapter.providers(providerBooks(mapOf("synthetic" to fixture.managed())))
         try {
             fixture.release.countDown()
             val warmup = UsageReadWarmup(scope, heads, Dispatchers.IO)

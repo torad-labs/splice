@@ -24,6 +24,7 @@ import splice.app.sources.mcp.McpSignatures
 import splice.control.mcp.APP_MCP_SLICE
 import splice.core.config.ConfigService
 import splice.core.config.Knob
+import splice.core.retired.RetiredHeads
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.upstream.codemode.ProcessDispatchers
@@ -51,13 +52,17 @@ internal class UsageMount(
     /** The daemon log, where the startup scan says when each command's history is ready. */
     log: LogSink? = null,
 ) {
-    private val usageHeads = UsageHeadAdapter.heads(heads, ClaudeLoginPlacesSource { ports.claudeLogins }, ports)
-    private val usageLookup = UsageHeadAdapter.consoleLookup(resolver, ports, config.statePaths)
+    // usage-gateway-turns: the readers read the providers the gateway serves, never the heads (UsageHeadAdapter).
+    private val books = UsageHeadAdapter.consoleBooks(ports)
+    private val native = ClaudeLoginPlacesSource { ports.claudeLogins }
+    private val usageHeads = UsageHeadAdapter.providers(books, native)
+    private val usageLookup =
+        UsageHeadAdapter.lookup(books, RetiredHeads(config.statePaths.stateDir), config.statePaths, native)
     private val usagePayloads = UsagePayloads(usageHeads)
     private val perfPayloads = PerfPayloads(usageHeads)
     private val performance = splice.app.control.perf.PerfMount(ports, guard)
 
-    private val statusline = StatuslineMount(usageLookup, config, clientVersions, guard)
+    private val statusline = StatuslineMount(UsageHeadAdapter.statuslineLookup(resolver), config, clientVersions, guard)
 
     /** What each session's status line last said, written by each post and read by the manager's state. */
     val lines get() = statusline.lines
@@ -86,7 +91,7 @@ internal class UsageMount(
 
     // V4-133 (FEATURES.md §5/§6): read at CALL time through the same BudgetSource/AlertSource
     // discipline every other console port keeps — see ConsolePorts.
-    private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup)
+    private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
     private val alertRoutes = AlertRoutes(AlertSource { ports.alerts })
 
     /** Which project each request row belongs to, set once the sessions wiring exists. */

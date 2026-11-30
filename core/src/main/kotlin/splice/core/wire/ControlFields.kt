@@ -8,4 +8,7 @@ public object ControlFields {
     public const val HEADS: String = "heads"
     public const val KEY: String = "key"
     public const val LABEL: String = "label"
+
+    /** The provider in splice.toml a usage row's turns ran on. */
+    public const val PROVIDER: String = "provider"
 }

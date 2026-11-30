@@ -6,6 +6,7 @@ package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall
 import splice.accounts.pool.GatewayRoster
+import splice.app.control.GatewayBooks
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
@@ -46,6 +47,10 @@ internal interface ServedProvider {
 
     /** Where the provider's plan windows are read, which the usage meter reads. */
     val usage: HeadUsageSource
+
+    /** The books its turns are written into, as the control plane's usage, perf, economics and live-turn readers read
+     *  them (GatewayBooks); null for a provider whose turns run elsewhere and keep none of splice's. */
+    val books: GatewayBooks? get() = null
 
     /** Whether the provider is called with a login splice holds (a ChatGPT, Grok, Kimi or Muse sign-in, or accounts added
      *  to a Claude one), as against an API key or a local server: a login provider lists all its models in a picker, a

@@ -4,22 +4,26 @@
 // that head serves that provider (the canonical `[heads.grok] provider = "grok"`), so the two are one identity and share
 // their books. Only a head that carries a provider's name and serves ANOTHER provider owns that name's files, and the
 // provider's books move off it: two identities never share a file by sharing a name.
-package splice.app.head.books
+//
+// Moved from :app to core (usage-gateway-turns, Nov 30, 2026) because the readers need it as much as the writers: the
+// usage, perf and economics readers listed only head keys, so every turn the gateway served on a provider whose books
+// key no head holds was written and never read. `splice perf`, which reads the files with no daemon, lives in
+// features/usage and could not reach :app.
+package splice.core.topology
 
-import splice.core.topology.Topology
-
-internal class BooksKeys(private val topology: Topology) {
+public class BooksKeys(private val topology: Topology) {
     /** The key the gateway keeps provider [provider]'s books under. */
-    fun forProvider(provider: String): String =
+    public fun forProvider(provider: String): String =
         if (headNamedLikeServingAnother(provider)) "$MOVED_PREFIX$provider" else provider
 
-    /** Every key the gateway keeps books under, one per provider. A start that sweeps the kept files of heads no longer
+    /** Every key the gateway keeps books under, one per provider: the keys every reader of turns lists, since every turn
+     *  runs through the gateway (usage-gateway-turns). A start that sweeps the kept files of heads no longer
      *  in splice.toml (HeadKeptFiles.ofRemovedHeads) must be told these too, or it deletes a headless provider's kept
      *  state as the state of a head that is gone. */
-    fun all(): Set<String> = topology.providers.keys.map(::forProvider).toSet()
+    public fun all(): Set<String> = topology.providers.keys.map(::forProvider).toSet()
 
     /** Each catalog key backed by a dynamic pool, mapped to the pool's provider key. */
-    fun poolCatalogKeys(): Map<String, String> = buildMap {
+    public fun poolCatalogKeys(): Map<String, String> = buildMap {
         val dynamic = topology.server.upstreams.keys
         dynamic.forEach { provider -> put(forProvider(provider), provider) }
         topology.heads.forEach { (head, config) ->

@@ -131,9 +131,8 @@ internal class DaemonDesktop(
     private val io = ProcessDispatchers().io()
     private val publishing = Mutex()
 
-    /** The gateway's usage source for [providerKey], or null before [open] or when no provider of that name serves. */
-    fun usageOf(providerKey: String): splice.usage.quota.HeadUsageSource? =
-        servedProviders?.invoke()?.firstOrNull { it.key == providerKey }?.usage
+    /** The gateway's books of every provider it serves (GatewayBooks), once [open] has run; none before. */
+    fun books(): List<splice.app.control.GatewayBooks> = servedProviders?.invoke().orEmpty().mapNotNull { it.books }
 
     /** The door on [controlPort], serving [providers], with the model catalog of the providers signed in now published
      *  before any route serves it, and again whenever [rosters] ask a provider's list with a new credential. Claude

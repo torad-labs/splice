@@ -27,14 +27,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginFailure
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import java.util.UUID
@@ -146,9 +146,10 @@ internal class ClaudeAccountSignIn(
      *  False when no sign-in by that id is running, or it would not take the code. */
     fun submit(id: String, code: String): Boolean {
         val child = synchronized(lock) { active.values.firstOrNull { it.status.get().id == id }?.child } ?: return false
-        return Cancellables.runCatchingCancellable { child.submit(code) }
-            .onFailure { /* Closed stdin refuses submission; neither code nor child text enters diagnostics. */ }
-            .getOrDefault(false)
+        return Cancellables.runCatchingCancellable { child.submit(code) }.getOrElse { failure ->
+            HandledFailures.record("auth.claude_sign_in.submit_code", failure, log)
+            false
+        }
     }
 
     /** The attempt, its pending folder and its job (not yet started), or null with the refusal already on [cell].
@@ -197,14 +198,19 @@ internal class ClaudeAccountSignIn(
     private suspend fun run(attempt: Attempt, restart: HeadRestart?) {
         try {
             val outcome = Cancellables.runCatchingCancellable {
-                withTimeout(ADD_ACCOUNT_TIMEOUT_MS) { authenticate(attempt, restart) }
-            }.onFailure { why ->
+                val finished = withTimeoutOrNull(ADD_ACCOUNT_TIMEOUT_MS) {
+                    authenticate(attempt, restart)
+                    true
+                }
+                if (finished == null) {
+                    attempt.close(LoginFailure.EXPIRED, "the sign-in page was not finished within 10 minutes")
+                }
+            }
+            outcome.exceptionOrNull()?.let { why ->
+                HandledFailures.record("auth.claude_sign_in.run", why, log)
                 val said = "Claude Code's sign-in stopped unexpectedly (${why::class.simpleName})"
                 attempt.close(LoginFailure.STOPPED, said)
             }
-            Cancellables.discard(outcome, "the attempt status records a classified sign-in failure")
-        } catch (_: TimeoutCancellationException) {
-            attempt.close(LoginFailure.EXPIRED, "the sign-in page was not finished within 10 minutes")
         } catch (cancelled: CancellationException) {
             // Whoever cancelled it has said why already; only the daemon stopping leaves it open until here.
             attempt.close(LoginFailure.CANCELLED, STOPPED_WITH_SPLICE)
@@ -259,7 +265,11 @@ internal class ClaudeAccountSignIn(
                 // sign-in's to undo.
                 if (!landed.membershipPublished) {
                     restart?.let {
-                        Cancellables.discard(Cancellables.runCatchingBestEffort { it.restart() }, RESTARTED)
+                        HandledFailures.recordResult(
+                            Cancellables.runCatchingBestEffort { it.restart() },
+                            "auth.claude_sign_in.restart_head",
+                            log,
+                        )
                     }
                 }
             }
@@ -310,7 +320,3 @@ internal class ClaudeAccountSignIn(
 
     private fun key(head: String, label: String): String = "$head/$label"
 }
-
-// why: the landed account is filed whether or not the head comes up again, so a refused restart is reported by the
-// head's own surface rather than turned into a sign-in failure the person cannot act on.
-private const val RESTARTED = "the head restart after an added account is the head surface's to report"

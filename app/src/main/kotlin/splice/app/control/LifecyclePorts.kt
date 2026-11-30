@@ -33,6 +33,7 @@ import splice.core.config.DASHBOARD_PAGE
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -159,7 +160,8 @@ internal class KeyRotation(
     /** Deletes [page] from the state folder when it is there. One that cannot be deleted stays, and is not named. */
     private fun deleted(page: String): Boolean = try {
         Files.deleteIfExists(statePaths.stateDir.resolve(page))
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("control.key_rotation.delete_page", failure, log)
         false
     }
 
@@ -168,7 +170,8 @@ internal class KeyRotation(
         MCP_REPLACED
     } catch (e: IOException) {
         SafeFailureText.render(e)
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("control.key_rotation.replace_mcp_access", failure, log)
         "MCP state requires owner-only filesystem permissions"
     }
 }

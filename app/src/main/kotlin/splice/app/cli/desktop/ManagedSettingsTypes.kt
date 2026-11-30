@@ -1,6 +1,7 @@
 // NEW: result types, privilege seams, and OS helpers for `ManagedSettingsInstaller`.
 package splice.app.cli.desktop
 
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -94,8 +95,8 @@ internal object ManagedSettingsOs {
         PrivilegeExit(code, "")
     } catch (failure: IOException) {
         PrivilegeExit(1, SafeFailureText.render(failure))
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("cli.managed_settings.run_privileged", failure)
         PrivilegeExit(1, "interrupted while running sudo")
     }
 

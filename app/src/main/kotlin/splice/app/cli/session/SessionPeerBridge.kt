@@ -21,7 +21,6 @@ import splice.daemonclient.PostReading
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 internal class HttpPeerControlTransport : PeerControlTransport {
@@ -119,11 +118,10 @@ internal class ControlPlanePeerBridge(
         val path = explicitFile ?: peerName?.let {
             KeyStorePath.defaultPath(env).toAbsolutePath().parent.resolve("peers").resolve(it).resolve("peer.key")
         } ?: return KeyRead.Failed("caller peer key is not configured")
+        if (!Files.exists(path)) return KeyRead.Failed("peer key file not found at $path")
         return try {
             val secret = Files.readString(path).trim()
             if (secret.isEmpty()) KeyRead.Failed("peer key file $path is empty") else KeyRead.Ok(secret)
-        } catch (_: NoSuchFileException) {
-            KeyRead.Failed("peer key file not found at $path")
         } catch (e: IOException) {
             KeyRead.Failed("cannot read peer key file $path: ${SafeFailureText.render(e)}")
         }

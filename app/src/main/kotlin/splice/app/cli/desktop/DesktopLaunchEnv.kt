@@ -21,6 +21,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -87,7 +88,8 @@ internal class DesktopLaunchEnv(
     private fun onDoor(url: String?, port: Int): Boolean {
         val uri = try {
             URI(url?.takeIf(String::isNotBlank) ?: return false)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("cli.desktop_launch_env.parse_uri", failure)
             return false
         }
         return uri.host in LOOPBACK && uri.port == port && uri.path.orEmpty().trimEnd('/') in DOOR_PATHS

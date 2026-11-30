@@ -13,6 +13,8 @@ import splice.app.control.mount.ControlReplies
 import splice.app.control.mount.UsageReadWarmup
 import splice.app.sources.mcp.McpMemory
 import splice.core.util.Cancellables
+import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHeadLookup
@@ -54,7 +56,11 @@ internal class UsageReadRoutes(
             warmup.start()
             // the first project snapshot decodes every transcript head once; build it now, not on the first read
             app.launch(io) {
-                Cancellables.discard(Cancellables.runCatchingBestEffort { perf.projects() }, TAGS_WARM_BEST_EFFORT)
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingBestEffort { perf.projects() },
+                    "control.usage_read_routes.warm_project_tags",
+                    log ?: LogSink(DaemonLog::write),
+                )
             }
         }
     }
@@ -96,6 +102,3 @@ internal class UsageReadRoutes(
         }
     }
 }
-
-// why: the first request that needs the project snapshot builds it again, so a failure here costs only the head start.
-private const val TAGS_WARM_BEST_EFFORT = "the first project snapshot is rebuilt by the request that needs it"

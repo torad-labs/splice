@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
@@ -92,7 +93,8 @@ internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClie
 
     private fun parsed(body: String): List<JsonObject>? = try {
         ((Json.parseToJsonElement(body) as? JsonObject)?.get("modes") as? JsonArray)?.filterIsInstance<JsonObject>()
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("cli.mode_lines.parse_modes", failure)
         null
     }
 

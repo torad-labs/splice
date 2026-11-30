@@ -21,6 +21,7 @@ import splice.accounts.availability.ProviderTarget
 import splice.app.cli.auth.CliSignIn
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LocalTimeText
 import splice.daemonclient.ControlPlaneClient
@@ -70,7 +71,8 @@ internal class UsageJson(
     ): JsonObject? {
         val reply = try {
             Json.parseToJsonElement(accountsReply) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("cli.usage_json.parse_accounts", failure)
             null
         }
         val rows = (reply?.get("accounts") as? JsonArray)?.filterIsInstance<JsonObject>() ?: return null

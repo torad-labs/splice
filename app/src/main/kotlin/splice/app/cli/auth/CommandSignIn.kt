@@ -28,6 +28,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import splice.daemonclient.ControlPlaneClient
@@ -153,11 +154,23 @@ internal class CommandSignIn(
     /** What the daemon's /api/auth [body] says of this head: signed in until when, or why not. */
     private fun stateOf(body: String): Renewed {
         val auth = Cancellables.runCatchingCancellable { Json.parseToJsonElement(body) as? JsonObject }
-            .fold(onSuccess = { it?.get(head) as? JsonObject }, onFailure = { null })
+            .fold(
+                onSuccess = { it?.get(head) as? JsonObject },
+                onFailure = { failure ->
+                    HandledFailures.record("cli.command_sign_in.parse_auth", failure)
+                    null
+                },
+            )
             ?: return Renewed.NotSignedIn("splice's daemon does not know $head")
         if ((auth["present"] as? JsonPrimitive)?.booleanOrNull == true) {
             val expires = JsonScalars.str(auth, "expires_at")?.let { at ->
-                Cancellables.runCatchingCancellable { Instant.parse(at) }.fold(onSuccess = { it }, onFailure = { null })
+                Cancellables.runCatchingCancellable { Instant.parse(at) }.fold(
+                    onSuccess = { it },
+                    onFailure = { failure ->
+                        HandledFailures.record("cli.command_sign_in.parse_expires_at", failure)
+                        null
+                    },
+                )
             }
             return Renewed.SignedIn(expires)
         }

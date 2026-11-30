@@ -19,13 +19,13 @@ package splice.app.auth.claude
 
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.upstream.credentials.AccountLabelPolicy
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -300,12 +300,9 @@ internal class ClaudeAccountFolders(
     private fun read(head: String): List<Pair<String, ClaudeAccount?>> {
         if (!paths.names(head)) return emptyList()
         val directory = paths.accounts(head)
-        val labels = try {
-            Files.list(directory).use { entries ->
-                entries.filter { Files.isDirectory(it) }.map { it.fileName.toString() }.toList()
-            }
-        } catch (_: NoSuchFileException) {
-            return emptyList() // No directory yet is no account added yet.
+        if (!Files.exists(directory)) return emptyList()
+        val labels = Files.list(directory).use { entries ->
+            entries.filter { Files.isDirectory(it) }.map { it.fileName.toString() }.toList()
         }
         val (taken, skipped) = labels.partition(paths::label)
         skipped.filter(skippedLabels::add).forEach { name ->
@@ -330,14 +327,15 @@ internal class ClaudeAccountFolders(
     /** Deletes [directory] and everything in it: a sign-in's pending folder once the attempt ends, or a removed
      *  account's folder. Best effort; what cannot be deleted is left for the next sign-in of that label to clear. */
     fun discard(directory: Path) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort {
                 if (!Files.isDirectory(directory)) return@runCatchingBestEffort
                 Files.walk(directory).use { entries ->
                     entries.sorted(Comparator.reverseOrder()).forEach(Files::delete)
                 }
             },
-            "a pending or removed folder that cannot be deleted is left for the next sign-in to replace",
+            "auth.claude_account_folders.discard",
+            log,
         )
     }
 }

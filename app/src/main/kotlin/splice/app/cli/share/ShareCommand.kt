@@ -135,16 +135,17 @@ internal class ShareCommand(
 
     /** Why [port] can't be bound on every address, as the share listener binds it, in the OS's words; null when it can,
      *  or when it is no port at all, which the writer refuses in its own words. */
-    private fun bindRefusal(port: Int): String? = try {
-        ServerSocket().use { socket ->
-            socket.reuseAddress = false
-            socket.bind(InetSocketAddress(port))
+    private fun bindRefusal(port: Int): String? {
+        if (port !in 0..MAX_TCP_PORT) return null
+        return try {
+            ServerSocket().use { socket ->
+                socket.reuseAddress = false
+                socket.bind(InetSocketAddress(port))
+            }
+            null
+        } catch (refused: BindException) {
+            refused.message ?: "the OS refused it"
         }
-        null
-    } catch (refused: BindException) {
-        refused.message ?: "the OS refused it"
-    } catch (_: IllegalArgumentException) {
-        null
     }
 
     private fun usage(): Int {
@@ -154,3 +155,4 @@ internal class ShareCommand(
 }
 
 private const val SHARE_VERB = "splice share"
+private const val MAX_TCP_PORT = 65_535

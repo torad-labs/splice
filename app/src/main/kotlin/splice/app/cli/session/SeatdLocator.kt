@@ -3,6 +3,7 @@ package splice.app.cli.session
 
 import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -47,7 +48,8 @@ internal class DefaultSeatdLocator(
                     .sorted(compareByDescending<Path> { it.fileName?.toString().orEmpty() })
                     .toList()
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("cli.seatd_locator.list_versions", failure)
             emptyList()
         }
         return subdirs.firstNotNullOfOrNull { dir ->

@@ -3,6 +3,7 @@ package splice.app.cli.launch
 
 import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -37,7 +38,8 @@ internal class DefaultShimLocator(
             ?: return false
         return try {
             Files.isSameFile(firstClaude, shim)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("cli.launch_shims.compare_claude_bin", failure)
             false
         }
     }

@@ -18,6 +18,7 @@ import splice.core.auth.CredentialRunResult
 import splice.core.auth.CredentialRuns
 import splice.core.process.ProcessTree
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.File
 import java.time.OffsetDateTime
 import java.util.concurrent.CompletableFuture
@@ -70,14 +71,24 @@ internal class CredentialCommand(private val command: String, private val io: Co
     }
 
     private fun fromJson(text: String): CredentialRunResult.Key? {
-        val json = Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) as? JsonObject }
-            .fold(onSuccess = { it }, onFailure = { null })
+        val json = Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) as? JsonObject }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("provider.credential_command.parse_json", failure)
+                null
+            },
+        )
         val token = (json?.get(TOKEN) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?.takeIf(String::isNotEmpty) ?: return null
         val expires = (json[COMMAND_EXPIRES_FIELD] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: return CredentialRunResult.Key(token, null)
-        return Cancellables.runCatchingCancellable { OffsetDateTime.parse(expires).toInstant() }
-            .fold(onSuccess = { CredentialRunResult.Key(token, it) }, onFailure = { null })
+        return Cancellables.runCatchingCancellable { OffsetDateTime.parse(expires).toInstant() }.fold(
+            onSuccess = { CredentialRunResult.Key(token, it) },
+            onFailure = { failure ->
+                HandledFailures.record("provider.credential_command.parse_expires_at", failure)
+                null
+            },
+        )
     }
 
     private fun words(stderr: String): String = stderr.trim().take(MAX_WORDS)

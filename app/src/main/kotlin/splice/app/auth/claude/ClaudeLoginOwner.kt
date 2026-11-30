@@ -15,6 +15,7 @@ import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
 import splice.client.ClaudeLogins
 import splice.launch.recipe.LaunchLoginGuard
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
@@ -98,9 +99,6 @@ internal class ClaudeLoginOwner(
 private class ConfigDirs {
     fun same(first: Path, second: Path): Boolean = canonical(first) == canonical(second)
 
-    private fun canonical(path: Path): Path = try {
-        path.toRealPath()
-    } catch (_: java.nio.file.NoSuchFileException) {
-        path.toAbsolutePath().normalize()
-    }
+    private fun canonical(path: Path): Path =
+        if (Files.exists(path)) path.toRealPath() else path.toAbsolutePath().normalize()
 }

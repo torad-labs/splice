@@ -27,7 +27,6 @@ import splice.oauth.AuthHttpClientFactory
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -56,17 +55,19 @@ private data class ClaudeProfileAccount(val uuid: String? = null, val email: Str
 internal class ClaudeCredentialProfiles(private val stateDir: Path, private val log: LogSink) {
     private val json = Json
 
-    fun read(key: String): ClaudeAccountIdentity? = try {
-        val account = json.decodeFromString<ClaudeProfileAccount>(Files.readString(file(key)))
-        account.uuid?.takeIf(String::isNotBlank)?.let { ClaudeAccountIdentity(it, account.email) }
-    } catch (_: NoSuchFileException) {
-        null
-    } catch (failure: java.io.IOException) {
-        log("[claude-profile] verified identity unreadable (${failure::class.simpleName})\n")
-        null
-    } catch (failure: kotlinx.serialization.SerializationException) {
-        log("[claude-profile] verified identity malformed (${failure::class.simpleName})\n")
-        null
+    fun read(key: String): ClaudeAccountIdentity? {
+        val path = file(key)
+        if (!Files.exists(path)) return null
+        return try {
+            val account = json.decodeFromString<ClaudeProfileAccount>(Files.readString(path))
+            account.uuid?.takeIf(String::isNotBlank)?.let { ClaudeAccountIdentity(it, account.email) }
+        } catch (failure: java.io.IOException) {
+            log("[claude-profile] verified identity unreadable (${failure::class.simpleName})\n")
+            null
+        } catch (failure: kotlinx.serialization.SerializationException) {
+            log("[claude-profile] verified identity malformed (${failure::class.simpleName})\n")
+            null
+        }
     }
 
     fun observed(key: String, account: ClaudeAccountIdentity) {

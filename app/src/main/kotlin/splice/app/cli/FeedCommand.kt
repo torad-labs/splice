@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
@@ -204,13 +205,15 @@ internal class FeedCommand(
 
     private fun decode(bytes: ByteArray, size: Int = bytes.size): String? = try {
         bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true).trim { it in FEED_JSON_WHITESPACE }
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("cli.feed.decode_utf8", failure)
         null
     }
 
     private fun parsed(body: String): JsonObject? = try {
         Json.parseToJsonElement(body) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("cli.feed.parse_reply", failure)
         null
     }
 

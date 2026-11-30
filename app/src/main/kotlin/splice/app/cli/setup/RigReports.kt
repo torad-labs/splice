@@ -9,6 +9,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 
 /** rig's general failure. In `prepare` a required tool is missing and stderr names it (the compile
  *  toolchain too, with the glibc it found); in `up` a step failed, the head never came up, or
@@ -71,14 +72,24 @@ internal class RigReports {
     /** The no-prebuilt sentence, or null. A report that does not parse has no sentence to show and
      *  is not a failure: prepare already answered 0, and `rig up` runs prepare again first. */
     fun noPrebuilt(stdout: String): String? =
-        Cancellables.runCatchingCancellable { json.decodeFromString<PrepareReport>(stdout) }
-            .fold(onSuccess = { it.noPrebuilt }, onFailure = { null })
+        Cancellables.runCatchingCancellable { json.decodeFromString<PrepareReport>(stdout) }.fold(
+            onSuccess = { it.noPrebuilt },
+            onFailure = { failure ->
+                HandledFailures.record("cli.rig_reports.parse_prepare", failure)
+                null
+            },
+        )
 
     /** True only for an explicit `"linger": false`. A report that does not parse reads as absent —
      *  the head is up either way (exit 0), and absent means say nothing. */
     fun lingerOff(stdout: String): Boolean =
-        Cancellables.runCatchingCancellable { json.decodeFromString<UpReport>(stdout) }
-            .fold(onSuccess = { it.linger == false }, onFailure = { false })
+        Cancellables.runCatchingCancellable { json.decodeFromString<UpReport>(stdout) }.fold(
+            onSuccess = { it.linger == false },
+            onFailure = { failure ->
+                HandledFailures.record("cli.rig_reports.parse_up", failure)
+                false
+            },
+        )
 
     fun describe(stdout: String): Result<DescribeReport> =
         Cancellables.runCatchingCancellable { json.decodeFromString<DescribeReport>(stdout) }

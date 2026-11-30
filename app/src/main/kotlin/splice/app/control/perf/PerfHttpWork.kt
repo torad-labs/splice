@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.observability.PerfTelemetry
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
@@ -50,7 +51,8 @@ internal class PerfHttpWork(val io: CoroutineDispatcher = ProcessDispatchers().i
                 true
             }
             if (completed != true) refusal(call, "busy", "control_query_deadline", HttpStatusCode.ServiceUnavailable)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("control.perf_http_work.admission_io", failure)
             refusal(call, "error", "performance_io_failure", HttpStatusCode.InternalServerError)
         } finally {
             admitted.release()

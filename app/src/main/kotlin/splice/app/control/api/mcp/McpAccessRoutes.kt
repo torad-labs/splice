@@ -21,6 +21,7 @@ import splice.app.MCP_HUB_FRONT_PORT
 import splice.client.mcp.McpAccessKey
 import splice.client.mcp.McpHeaderRegeneration
 import splice.client.mcp.McpHeaderUpdate
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Path
@@ -59,9 +60,11 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
                 publish(call, updates, replacement, rotated)
             } catch (e: IOException) {
                 failure(call, rotated, "MCP publication or header preflight failed: ${SafeFailureText.render(e)}")
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("control.mcp_access.rotate_preflight", failure)
                 failure(call, rotated, "MCP header preflight requires valid JSON and file paths")
-            } catch (_: UnsupportedOperationException) {
+            } catch (failure: UnsupportedOperationException) {
+                HandledFailures.record("control.mcp_access.rotate_permissions", failure)
                 failure(call, rotated, "MCP state requires owner-only filesystem permissions")
             }
         }
@@ -80,9 +83,11 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
                 publish(call, prepare(call, request, previous), replacement, rotated = false)
             } catch (e: IOException) {
                 failure(call, false, "MCP publication or header preflight failed: ${SafeFailureText.render(e)}")
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("control.mcp_access.headers_preflight", failure)
                 failure(call, false, "MCP header preflight requires valid JSON and file paths")
-            } catch (_: UnsupportedOperationException) {
+            } catch (failure: UnsupportedOperationException) {
+                HandledFailures.record("control.mcp_access.headers_permissions", failure)
                 failure(call, false, "MCP state requires owner-only filesystem permissions")
             }
         }
@@ -90,7 +95,8 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
 
     private suspend fun request(call: ApplicationCall): McpAccessRequest? = try {
         Json.decodeFromString<McpAccessRequest>(call.receiveText().ifBlank { "{}" })
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("control.mcp_access.parse_request", failure)
         refuse(call, "expected a JSON object with header_files and optional previous_key")
         null
     }
@@ -121,7 +127,8 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
                 null
             } catch (e: IOException) {
                 "header publication failed (${SafeFailureText.render(e)}); retry regeneration, not rotation"
-            } catch (_: UnsupportedOperationException) {
+            } catch (failure: UnsupportedOperationException) {
+                HandledFailures.record("control.mcp_access.publish_permissions", failure)
                 "header publication requires owner-only filesystem permissions"
             }
             if (error != null) failed = true

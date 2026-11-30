@@ -6,6 +6,7 @@ import kotlinx.coroutines.runInterruptible
 import splice.core.config.InstallPaths
 import splice.core.process.ProcessTree
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.nio.file.Files
@@ -31,7 +32,8 @@ internal class ProcessSeatdCommandRunner(
         val binary = resolveBinary()
         val process = try {
             ProcessBuilder(listOf(binary) + args).start()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("control.seatd_peer_process.start_binary", failure)
             return@runInterruptible SeatdExecResult(-1, "", "seatd binary not found")
         }
         exec(process, timeoutMs)
@@ -69,7 +71,8 @@ internal class ProcessSeatdCommandRunner(
 
     private fun readStream(task: FutureTask<String>): String = try {
         task.get(SEATD_STREAM_DRAIN_MS, TimeUnit.MILLISECONDS)
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("control.seatd_peer_process.drain_stream", failure)
         ""
     }
 }

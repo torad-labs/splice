@@ -8,6 +8,7 @@ package splice.app.auth.claude
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonIgnoreUnknownKeys
+import splice.core.util.HandledFailures
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -80,7 +81,8 @@ internal data class ResetGrant(
         val ends = endsAt ?: return false
         return try {
             Instant.parse(ends).toEpochMilli() <= nowMs
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("auth.claude_reset_grants.parse_ends_at", failure)
             false
         }
     }

@@ -8,6 +8,7 @@ import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.TopologyBackupName
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.core.util.TopologyRefusal
 import splice.topology.ConfigFindings
@@ -34,11 +35,17 @@ internal class ConfigFixOffer(
     /** [broken] as the refusal listing every finding of splice.toml, when the file has findings; null otherwise. */
     fun refusalOf(broken: Throwable): TopologyRefusal? {
         if (broken is TopologyRefusal) return broken
-        val text = try {
-            Files.readString(TopologyLoader.configPath(env))
-        } catch (_: java.io.IOException) {
-            return null
-        }
+        val path = TopologyLoader.configPath(env)
+        val text = if (!Files.exists(path)) {
+            null
+        } else {
+            try {
+                Files.readString(path)
+            } catch (failure: java.io.IOException) {
+                HandledFailures.record("cli.config_fix_offer.read_topology", failure)
+                null
+            }
+        } ?: return null
         val read = ConfigFindings.read(text, backups, configDir(), runtimes, beside) as? ConfigRead.Refused
         return read?.let { TopologyRefusal(it.findings) }
     }

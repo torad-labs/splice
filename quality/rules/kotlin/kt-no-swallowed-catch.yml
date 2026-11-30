@@ -1,0 +1,74 @@
+# NO SWALLOWED EXCEPTIONS — Kotlin catch blocks.
+# Every catch block must name and genuinely handle the caught throwable (rethrow, wrap with cause,
+# return a typed failure / Result.failure(e), or record via HandledFailures.record). Discarding the
+# exception via `_`/`ignore*`/`expected*`, leaving an empty or comment-only catch body, or writing a
+# disguised no-op (`val _ = e`, `val _ = e.message`, `e.let {}`, `Unit.also { e }`, `run { e }`) is
+# forbidden.
+id: kt-no-swallowed-catch
+language: kotlin
+severity: error
+message: "Swallowed or disguised no-op catch block — name and genuinely handle, propagate, or record the caught exception."
+note: >
+  Do not discard caught exceptions with `_`/`ignore*`/`expected*`, empty or comment-only catch
+  bodies, or disguised no-ops (`val _ = e`, `val _ = e.message`, `e.let {}`, `Unit.also { e }`,
+  `run { e }`). Avoid throwing APIs where non-throwing alternatives exist (`toIntOrNull()`,
+  `Files.exists(...)`), propagate or wrap with `cause = e`, or record via
+  `HandledFailures.record(operation, e, log)`.
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+  - "**/src/test/**/*.kt"
+  - "**/src/test/**/*.kts"
+  - "**/src/testFixtures/**/*.kt"
+  - "**/src/testFixtures/**/*.kts"
+  - "build-logic/**/*.kt"
+  - "build-logic/**/*.kts"
+  - "quality/**/*.kt"
+rule:
+  kind: catch_block
+  any:
+    # (a) discarded or ignored catch parameter name
+    - has:
+        kind: simple_identifier
+        regex: '^(_|[Ii]gnore.*|[Ee]xpected.*)$'
+    # (b) empty or comment-only catch block (comments are not `statements`)
+    - not:
+        has:
+          kind: statements
+    # (c) disguised no-ops referencing the catch parameter $E without genuinely consuming it
+    - all:
+        - has:
+            kind: simple_identifier
+            pattern: $E
+        - has:
+            stopBy: end
+            any:
+              - pattern: val _ = $E
+              - pattern: var _ = $E
+              - pattern: val _ = $E.$M
+              - pattern: var _ = $E.$M
+              - pattern: val _ = $E.$M($$$A)
+              - pattern: var _ = $E.$M($$$A)
+              - all:
+                  - kind: call_expression
+                  - has:
+                      kind: navigation_expression
+                      all:
+                        - has:
+                            nthChild: 1
+                            pattern: $E
+                        - has:
+                            kind: navigation_suffix
+                            regex: '^\.(let|also)$'
+                  - has:
+                      kind: call_suffix
+                      has:
+                        kind: annotated_lambda
+                        has:
+                          kind: lambda_literal
+                          not:
+                            has:
+                              kind: statements
+              - pattern: Unit.also { $E }
+              - pattern: Unit.let { $E }
+              - pattern: run { $E }

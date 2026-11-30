@@ -1,5 +1,6 @@
 package splice.server.state
 
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -99,10 +100,14 @@ internal class UsageJournal(private val file: Path) {
         }
     }
 
-    private fun length(): Long = try {
-        Files.size(file)
-    } catch (_: NoSuchFileException) {
-        0L
+    private fun length(): Long {
+        if (!Files.exists(file)) return 0L
+        return try {
+            Files.size(file)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("usage_journal.length_absent", failure)
+            0L
+        }
     }
 
     private inline fun <T> locked(work: () -> T): T = synchronized(UsageJournalLock) {

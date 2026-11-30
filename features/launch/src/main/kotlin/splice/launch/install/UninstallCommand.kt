@@ -8,6 +8,7 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -67,10 +68,12 @@ internal class UninstallCommand(
         }
         // The failure is NOT dropped here: [attempt] itself is handed to allTargets below, which
         // refuses --all on an unreadable topology rather than silently shrinking it (DR-101).
-        val topology = attempt.getOrElse { null }
+        if (headArg == null || headArg == "--all") return allTargets(attempt, configPath)
+        val topology = attempt.getOrElse { failure ->
+            HandledFailures.record("uninstall_command.read_topology", failure)
+            return listOf(headArg)
+        }
         return when {
-            headArg == null || headArg == "--all" -> allTargets(attempt, configPath)
-            topology == null -> listOf(headArg)
             // A remote `claude`'s link is Claude Code's own, which no remote command removes (Topology.remoteLinks).
             headArg in topology.remote -> listOf(headArg).filter { it in topology.remoteLinks }
             else -> heads.resolveSpecificHead(topology, headArg)?.let { key ->

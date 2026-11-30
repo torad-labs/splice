@@ -2,6 +2,7 @@
 package splice.configuration.add
 
 import splice.core.topology.Topology
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -37,7 +38,8 @@ internal class AddPortChoice(private val bindable: HeadPortBindable, private val
 
     private fun parsedUri(baseUrl: String): URI? = try {
         URI(baseUrl)
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("add_port_choice.parse_uri", failure)
         null // the topology parser names an invalid URL after the port decision
     }
 

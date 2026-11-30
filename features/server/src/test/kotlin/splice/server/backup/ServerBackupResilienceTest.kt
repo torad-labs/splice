@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerBackup
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.server.ServerAnswer
 import splice.upstream.codemode.ProcessWaiter
@@ -193,9 +194,11 @@ internal class ServerBackupResilienceTest {
         } finally {
             Files.setPosixFilePermissions(dir, fullPerms)
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("server_backup_resilience_test.chmod_probe", failure)
         false
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("server_backup_resilience_test.posix_perms_unsupported", failure)
         false
     }
 

@@ -9,6 +9,7 @@ package splice.server.ledger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.server.state.PendingUsageRow
 import splice.server.state.UsageJournal
@@ -128,8 +129,9 @@ internal class UsageLedger(
 
     private fun decode(line: String): LedgerRow? = try {
         json.decodeFromString(LedgerRow.serializer(), line)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // A fragment left by a crash is skipped; the rows after it are still read.
+        HandledFailures.record("usage_ledger.decode_row", failure)
         null
     }
 }

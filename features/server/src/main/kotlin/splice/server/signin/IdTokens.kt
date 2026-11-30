@@ -14,6 +14,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import splice.core.topology.PersonEmails
 import splice.core.topology.ServerSignin
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.security.GeneralSecurityException
 import java.security.Signature
@@ -56,7 +57,8 @@ internal class IdTokens(
                 update(jwt.signed.toByteArray(Charsets.US_ASCII))
                 verify(bytes(jwt.signature) ?: ByteArray(0))
             }
-        } catch (_: GeneralSecurityException) {
+        } catch (failure: GeneralSecurityException) {
+            HandledFailures.record("id_tokens.verify_signature", failure)
             false
         }
         return if (verifies) null else "the ID token's signature does not verify against the identity provider's keys"
@@ -123,7 +125,8 @@ internal class IdTokens(
 
     private fun bytes(part: String): ByteArray? = try {
         decoder.decode(part)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("id_tokens.decode_base64", failure)
         null
     }
 

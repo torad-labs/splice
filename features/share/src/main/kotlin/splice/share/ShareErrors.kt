@@ -14,6 +14,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 
@@ -72,7 +73,8 @@ public class RefusalVoice(private val prefix: String, private val shape: Refusal
     internal fun relayed(status: Int, answer: String, who: String): String {
         val own = try {
             Json.parseToJsonElement(answer) as? JsonObject
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("share_errors.parse_relayed_error", failure)
             null
         }
         // An answer that refused nothing is still no stream, and that is its server's failure, not the request's.

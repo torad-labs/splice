@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.failure.SPLICE_PREFIX
 import splice.core.turn.SpliceNotice
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 internal class StreamIdle(private val ms: Long, private val clock: RelayClock, private val scope: CoroutineScope) {
@@ -72,12 +73,19 @@ internal class AnswerWords {
     private fun isWord(text: String): Boolean {
         if (!text.startsWith(IDLE_DATA_LINE)) return false
         val data = text.removePrefix(IDLE_DATA_LINE).trim()
-        val event = try {
-            Json.parseToJsonElement(data) as? JsonObject
-        } catch (_: IllegalArgumentException) {
-            null
-        } ?: return data.isNotEmpty()
-        return (event[IDLE_CHOICES_KEY] as? JsonArray)?.any(::chatSays) ?: messagesSays(event)
+        val event = if (data.startsWith('{')) parseEvent(data) else null
+        return if (event == null) {
+            data.isNotEmpty()
+        } else {
+            (event[IDLE_CHOICES_KEY] as? JsonArray)?.any(::chatSays) ?: messagesSays(event)
+        }
+    }
+
+    private fun parseEvent(data: String): JsonObject? = try {
+        Json.parseToJsonElement(data) as? JsonObject
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("stream_idle.parse_event", failure)
+        null
     }
 
     /** Whether an Anthropic Messages event carries any of the answer: anything but a frame that carries none and a

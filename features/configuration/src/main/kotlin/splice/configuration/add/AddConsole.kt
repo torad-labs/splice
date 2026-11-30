@@ -23,6 +23,7 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
@@ -227,7 +228,13 @@ public class AddConsole(
         /** An unreadable file may already hold the new head, so keep its placeholder. */
         private fun landed(s: AddSession): Boolean = Cancellables.runCatchingCancellable {
             s.candidate.key in TopologyLoader.parse(Files.readString(s.candidate.file.path)).providers
-        }.fold(onSuccess = { it }, onFailure = { true })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("add_console.landed_check", failure)
+                true
+            },
+        )
     }
 
     private fun running(s: AddSession): LoginStatus? =

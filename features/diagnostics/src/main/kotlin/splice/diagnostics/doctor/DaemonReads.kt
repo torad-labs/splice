@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonProbe
@@ -120,7 +121,10 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
 internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads {
     override fun health(port: Int): DaemonProbe.HealthProbe =
         Cancellables.runCatchingCancellable { DaemonProbe.HealthProbe.Up(DaemonProbe.parseHealth(answers.health)) }
-            .getOrElse { DaemonProbe.HealthProbe.Odd("its own /health answer did not parse") }
+            .getOrElse { failure ->
+                HandledFailures.record("daemon_reads.parse_health", failure)
+                DaemonProbe.HealthProbe.Odd("its own /health answer did not parse")
+            }
 
     override fun heads(port: Int, env: EnvReader): DaemonRead<List<DaemonProbe.HeadRuntime>> =
         DaemonRead.Answered(DaemonProbe.parseHeadsRuntime(answers.heads))

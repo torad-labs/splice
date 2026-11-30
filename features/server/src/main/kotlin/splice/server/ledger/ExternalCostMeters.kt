@@ -5,6 +5,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import splice.core.topology.ServerCostMeter
+import splice.core.util.HandledFailures
 import splice.server.BookRun
 import splice.upstream.LifecycleScope
 import java.io.IOException
@@ -30,7 +31,8 @@ internal class ExternalCostMeters(
                 while (isActive) {
                     try {
                         poll.sample(signals.running(meter))
-                    } catch (_: IOException) {
+                    } catch (failure: IOException) {
+                        HandledFailures.record("external_cost_meters.persist", failure, run.log)
                         run.log("[server] cost meter '$name': could not persist an interval\n")
                     }
                     run.waiter.wait(poll.periodMs)

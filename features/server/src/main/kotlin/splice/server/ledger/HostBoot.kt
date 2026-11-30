@@ -4,6 +4,7 @@
 // and started again.
 package splice.server.ledger
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -27,9 +28,11 @@ internal class KernelBoot(
     override fun at(): Instant = kernel() ?: started
 
     private fun kernel(): Instant? {
+        if (!Files.exists(stat)) return null
         val text = try {
             Files.readString(stat)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("host_boot.read_proc_stat", failure)
             return null
         }
         return btime.find(text)?.groupValues?.get(1)?.toLongOrNull()?.let(Instant::ofEpochSecond)

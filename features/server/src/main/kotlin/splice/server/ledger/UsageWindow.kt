@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.topology.ServerDurations
+import splice.core.util.HandledFailures
 import java.time.Clock
 import java.time.Instant
 import java.time.format.DateTimeParseException
@@ -56,7 +57,8 @@ internal class UsageWindows(private val clock: Clock) {
 
     private fun instant(text: String): Instant? = try {
         Instant.parse(text)
-    } catch (_: DateTimeParseException) {
+    } catch (failure: DateTimeParseException) {
+        HandledFailures.record("usage_window.parse_instant", failure)
         null
     }
 }

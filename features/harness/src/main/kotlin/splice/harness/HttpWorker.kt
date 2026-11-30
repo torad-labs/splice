@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonObject
 import splice.core.capability.CapabilityWorker
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import splice.harness.wire.SentRequests
@@ -50,7 +51,8 @@ internal class HttpWorker(
         }
         val response = try {
             sends.response(client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("http_worker.send", failure)
             return WorkerEnd.Failed("it could not be reached")
         }
         return response.body().use { stream ->
@@ -67,7 +69,8 @@ internal class HttpWorker(
     private fun request(worker: CapabilityWorker.Http, body: JsonObject, posted: WorkerPosted): Built {
         val uri = try {
             URI(worker.url)
-        } catch (_: java.net.URISyntaxException) {
+        } catch (failure: java.net.URISyntaxException) {
+            HandledFailures.record("http_worker.parse_uri", failure)
             return Built.Failed(WorkerEnd.Failed("its url is not a URL"))
         }
         val env = worker.authEnv
@@ -95,7 +98,8 @@ internal class HttpWorker(
             // splice stops reading at the line that ends the work: whatever the worker sends after it is not read.
             generateSequence { reader.readLine() }.firstNotNullOfOrNull { heard(it, progress) } ?: lines.unended()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("http_worker.read_stream", failure)
         WorkerEnd.Failed("its answer broke off")
     }
 

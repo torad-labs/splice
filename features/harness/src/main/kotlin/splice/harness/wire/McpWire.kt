@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 
 /** The conversation with the server could not be kept: [message] says why, in words that never hold a key. */
-internal class McpWireFailure(message: String) : IOException(message)
+internal class McpWireFailure(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** Hears each message a server sends while a request waits for its answer: a notification, or a request of its own. */
 internal fun interface McpHeard {

@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.io.IOException
@@ -46,8 +47,9 @@ internal class McpStdioWire(
             process.inputStream.bufferedReader(StandardCharsets.UTF_8).forEachLine { line ->
                 JsonScalars.objectOrNull(lenientJson, line.trim())?.let { incoming.trySend(it) }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // the process is gone: nothing more arrives
+            HandledFailures.record("mcp_stdio_wire.pump", failure)
         } finally {
             incoming.close()
         }
@@ -60,8 +62,8 @@ internal class McpStdioWire(
                 stdin.write(LINE_END)
                 stdin.flush()
             }
-        } catch (_: IOException) {
-            throw McpWireFailure("it stopped listening")
+        } catch (failure: IOException) {
+            throw McpWireFailure("it stopped listening", failure)
         }
     }
 
@@ -81,8 +83,9 @@ internal class McpStdioWire(
         incoming.close()
         try {
             stdin.close()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // already closed by the server's exit
+            HandledFailures.record("mcp_stdio_wire.close_stdin", failure)
         }
         val started = process.descendants().toList()
         // a server that ends on its input closing, as most do, has been told it is cancelled and gets to end by itself

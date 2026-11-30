@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import splice.core.GATEWAY_VERSION
 import splice.core.install.seatdPipePinDocument
+import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.ReleaseUrls
 import java.io.IOException
@@ -44,7 +45,8 @@ internal object SeatdPins {
     val bundled: SeatdPin? by lazy {
         try {
             seatdPipePinDocument?.let { Json.decodeFromJsonElement<SeatdPin>(it) }
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("seatd_pin.decode_bundled", failure)
             null
         }
     }
@@ -54,9 +56,11 @@ internal object SeatdPins {
         val override = System.getProperty(SEATD_PIN_FILE_PROPERTY)?.takeIf(String::isNotBlank) ?: return bundled
         return try {
             Json.decodeFromString<SeatdPin>(Files.readString(Path.of(override)))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_pin.read_override", failure)
             null
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("seatd_pin.decode_override", failure)
             null
         }
     }

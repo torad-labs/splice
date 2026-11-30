@@ -13,6 +13,7 @@ package splice.lifecycle.start
 
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonSettings
 import java.nio.file.Files
 import java.nio.file.Path
@@ -94,7 +95,10 @@ internal class JdkSystemctl(private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS) 
             process.destroyForcibly()
             SYSTEMCTL_TIMED_OUT
         }
-    }.getOrElse { SYSTEMCTL_ABSENT }
+    }.getOrElse { failure ->
+        HandledFailures.record("supervised_start.systemctl", failure)
+        SYSTEMCTL_ABSENT
+    }
 }
 
 /** The supervisor unit a cold start routes to: the operator's SPLICE_SUPERVISOR_UNIT (default

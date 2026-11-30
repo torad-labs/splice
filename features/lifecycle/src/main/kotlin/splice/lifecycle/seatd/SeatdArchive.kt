@@ -8,6 +8,7 @@ import org.apache.commons.compress.archivers.tar.TarConstants.LF_OFFSET
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_OLDNORM
 import org.apache.commons.compress.archivers.tar.TarConstants.LF_SYMLINK
 import org.apache.commons.compress.archivers.tar.TarConstants.NAMELEN
+import splice.core.util.HandledFailures
 import splice.lifecycle.upgrade.TRANSFER_BUFFER_BYTES
 import java.io.EOFException
 import java.io.InputStream
@@ -50,9 +51,11 @@ internal class SeatdArchive {
         Files.newInputStream(archive).use { raw ->
             GZIPInputStream(raw).use { input -> unpack(input, staging, version, platform) }
         }
-    } catch (_: ZipException) {
+    } catch (failure: ZipException) {
+        HandledFailures.record("seatd_archive.unpack_zip", failure)
         false
-    } catch (_: EOFException) {
+    } catch (failure: EOFException) {
+        HandledFailures.record("seatd_archive.unpack_eof", failure)
         false
     }
 
@@ -84,7 +87,8 @@ internal class SeatdArchive {
         val rawName = header.decodeToString(endIndex = NAMELEN).substringBefore('\u0000')
         return try {
             TarArchiveEntry(header).takeIf { it.isCheckSumOK && it.size >= 0 && it.name == rawName }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("seatd_archive.parse_header", failure)
             null
         }
     }

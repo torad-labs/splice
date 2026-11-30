@@ -13,6 +13,7 @@ import splice.core.auth.COMMAND_STATE_HELD
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
@@ -37,7 +38,13 @@ internal class DoctorCommandProviders(private val env: EnvReader) {
         val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key ?: return emptyList()
         val reply = ControlPlaneClient.send("http://127.0.0.1:$port/api/claude", "GET", key) ?: return emptyList()
         val state = Cancellables.runCatchingCancellable { Json.parseToJsonElement(reply.body) as? JsonObject }
-            .fold(onSuccess = { it }, onFailure = { null })
+            .fold(
+                onSuccess = { it },
+                onFailure = { failure ->
+                    HandledFailures.record("doctor_command_providers.parse_claude_state", failure)
+                    null
+                },
+            )
         return (state?.get("heads") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
     }
 

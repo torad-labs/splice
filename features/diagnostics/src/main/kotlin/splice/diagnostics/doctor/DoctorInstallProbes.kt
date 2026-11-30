@@ -13,6 +13,7 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallShim
 import splice.topology.TopologyLoader
@@ -164,7 +165,10 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
     internal fun ghCheck(envReader: EnvReader): DoctorCheck =
         Cancellables.runCatchingCancellable { path.binaryOnPath("gh", envReader) }.fold(
             onSuccess = ::ghPathCheck,
-            onFailure = { DoctorCheck("gh", CheckStatus.WARN, "user shell PATH could not be read; not checked") },
+            onFailure = { failure ->
+                HandledFailures.record("doctor_install_probes.gh_path", failure)
+                DoctorCheck("gh", CheckStatus.WARN, "user shell PATH could not be read; not checked")
+            },
         )
 
     private fun ghPathCheck(found: Path?): DoctorCheck {

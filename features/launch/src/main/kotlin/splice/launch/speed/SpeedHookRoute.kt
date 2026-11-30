@@ -25,6 +25,7 @@ import splice.client.speed.SpeedCommand
 import splice.client.speed.SpeedCommands
 import splice.core.speed.Speed
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSafe
@@ -51,7 +52,10 @@ public class SpeedHookRoute(
         val key = call.parameters["head"].orEmpty()
         val body = call.receiveText()
         val answer = Cancellables.runCatchingCancellable { decide(key, body) }
-            .getOrElse { blocked("splice could not switch this session's speed, so it is unchanged.") }
+            .getOrElse { failure ->
+                HandledFailures.record("speed_hook.decide", failure, log)
+                blocked("splice could not switch this session's speed, so it is unchanged.")
+            }
         call.respondText(JsonWire.string(answer), ContentType.Application.Json)
     }
 

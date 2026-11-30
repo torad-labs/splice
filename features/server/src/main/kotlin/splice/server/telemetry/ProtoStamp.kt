@@ -7,6 +7,7 @@ package splice.server.telemetry
 import com.google.protobuf.ByteString
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.UnknownFieldSet
+import splice.core.util.HandledFailures
 
 internal class ProtoStamp {
     /** [body], a protobuf export request, with [stamp] on each resource; null when it is no protobuf message. */
@@ -18,7 +19,8 @@ internal class ProtoStamp {
             val entries = request.getField(LISTED).lengthDelimitedList.map { stampedEntry(it, stamp) }
             replaced(request, LISTED, entries).toByteArray()
         }
-    } catch (_: InvalidProtocolBufferException) {
+    } catch (failure: InvalidProtocolBufferException) {
+        HandledFailures.record("proto_stamp.parse_request", failure)
         null
     }
 
@@ -36,7 +38,8 @@ internal class ProtoStamp {
     /** The key of an attribute, a KeyValue's field 1; null for one that is no message. */
     private fun keyOf(attribute: ByteString): String? = try {
         UnknownFieldSet.parseFrom(attribute).getField(LISTED).lengthDelimitedList.lastOrNull()?.toStringUtf8()
-    } catch (_: InvalidProtocolBufferException) {
+    } catch (failure: InvalidProtocolBufferException) {
+        HandledFailures.record("proto_stamp.parse_attribute", failure)
         null
     }
 

@@ -121,8 +121,8 @@ internal class Hearing(response: HttpResponse<InputStream>, readers: Executor) {
 /** What the client hears of [sent] from its headers on, which have come by now; its body is read on [readers]. */
 internal fun hearing(sent: CompletableFuture<HttpResponse<InputStream>>, readers: Executor): Hearing = try {
     Hearing(sent.get(HEARD_WITHIN_MS, TimeUnit.MILLISECONDS), readers)
-} catch (_: TimeoutException) {
-    fail("the client never had its answer's headers")
+} catch (failure: TimeoutException) {
+    fail("the client never had its answer's headers", failure)
 }
 
 /** Whether [block] is one an SSE reader skips: a comment, which is what a keepalive is. */

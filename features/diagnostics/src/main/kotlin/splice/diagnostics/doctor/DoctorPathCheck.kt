@@ -6,6 +6,7 @@ package splice.diagnostics.doctor
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -20,7 +21,8 @@ import java.util.concurrent.TimeoutException
 internal class DoctorPathCheck(private val probes: DoctorProbes) {
     fun check(binDir: Path, envReader: EnvReader): DoctorCheck {
         val value = Cancellables.runCatchingCancellable { envReader("PATH") }
-            .getOrElse {
+            .getOrElse { failure ->
+                HandledFailures.record("doctor_path_check.read_path", failure)
                 return DoctorCheck("PATH", CheckStatus.WARN, "user shell PATH could not be read; not checked")
             }
         val onPath = value.orEmpty().split(':')
@@ -110,10 +112,14 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
     /** [path] with its links resolved; null when it does not resolve. A shim that does not resolve is the shim row's
      *  own diagnosis (missing, dangling or unreadable, each with its remedy), and a link that does not resolve cannot
      *  resolve to our shim, the one fact the orphan filter asks. */
-    private fun resolved(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    private fun resolved(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("doctor_path_check.resolve_real_path", failure)
+            null
+        }
     }
 
     /** A name in [binDir] that resolves to OUR launch shim but that no head (nor `splice`) claims.
@@ -178,10 +184,10 @@ internal class DoctorShellPath {
 
     private fun readOutput(output: Future<ByteArray>): ByteArray = try {
         output.get(PROBE_SECONDS, TimeUnit.SECONDS)
-    } catch (_: TimeoutException) {
-        throw IOException("user shell PATH unavailable: output timed out")
-    } catch (_: ExecutionException) {
-        throw IOException("user shell PATH unavailable: output could not be read")
+    } catch (failure: TimeoutException) {
+        throw IOException("user shell PATH unavailable: output timed out", failure)
+    } catch (failure: ExecutionException) {
+        throw IOException("user shell PATH unavailable: output could not be read", failure)
     }
 
     private fun shell(env: EnvReader): String = env("SHELL")?.takeIf { it.isNotBlank() }

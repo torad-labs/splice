@@ -6,6 +6,7 @@ package splice.share
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -19,9 +20,11 @@ public class StateFile<T>(public val path: Path, private val serializer: KSerial
 
     /** What the file holds, or null when there is no file yet. Throws when one is there and cannot be read. */
     public fun read(): T? {
+        if (!Files.exists(path)) return null
         val text = try {
             Files.readString(path)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("state_file.read_absent", failure)
             return null
         }
         return json.decodeFromString(serializer, text)

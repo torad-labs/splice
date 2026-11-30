@@ -1,5 +1,6 @@
 package splice.lifecycle.seatd
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -35,18 +36,21 @@ internal class SeatdActivity(private val platform: SeatdPlatform, private val ro
 
     private fun executable(process: Path): LinuxExecutable? = try {
         Files.readSymbolicLink(process.resolve("exe")).takeIf { it.startsWith(root) }?.let(::LinuxExecutable)
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
         // The process exited, or has no user executable.
+        HandledFailures.record("seatd_activity.read_proc_exe_absent", failure)
         null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
         // Linux can hide exe even for our own process (for example, if it is not dumpable). An identifiable
         // companion without a visible executable path could be using any of the older directories.
+        HandledFailures.record("seatd_activity.read_proc_exe", failure)
         if (namesCompanion(process)) LinuxExecutable(null) else null
     }
 
     private fun namesCompanion(process: Path): Boolean = try {
         Files.readString(process.resolve("comm")).trimEnd() in seatdBinaryNames
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_activity.read_proc_comm", failure)
         false
     }
 
@@ -58,7 +62,8 @@ internal class SeatdActivity(private val platform: SeatdPlatform, private val ro
         } finally {
             if (probe.isAlive) probe.destroyForcibly()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_activity.mac_lsof", failure)
         SeatdUse.UNKNOWN
     }
 

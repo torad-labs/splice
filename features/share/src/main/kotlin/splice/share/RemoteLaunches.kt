@@ -27,6 +27,7 @@ import splice.core.topology.RemoteConfig
 import splice.core.topology.SHARE_AUTH_PARAM
 import splice.core.topology.SHARE_MODELS_PARAM
 import splice.core.topology.SHARE_NODE_TOKEN
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
@@ -121,9 +122,11 @@ public class RemoteLaunches(
 
     private fun decoded(kept: JsonElement): SharedLaunch? = try {
         json.decodeFromJsonElement(SharedLaunch.serializer(), kept)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("remote_launches.decode_kept_launch", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("remote_launches.decode_kept_launch_arg", failure)
         null
     }
 

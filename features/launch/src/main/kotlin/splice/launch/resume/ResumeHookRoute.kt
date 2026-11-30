@@ -44,6 +44,7 @@ import splice.core.client.ForegroundToolActivity
 import splice.core.client.ForegroundToolCall
 import splice.core.client.ForegroundToolPhase
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -215,16 +216,21 @@ public class ResumeHookRoute(
 
     /** [path] with its links resolved; null when it cannot be (absent, unreadable). That is the refusal case, and the
      *  caller names it in one sentence; a head whose projects tree cannot be resolved owns no transcript. */
-    private fun resolved(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    private fun resolved(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("resume_hook.resolve_path", failure, log)
+            null
+        }
     }
 
     /** [raw] as a path; null for text the filesystem cannot even spell (a NUL byte), the same refusal case. */
     private fun spelled(raw: String): Path? = try {
         Path.of(raw)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("resume_hook.spell_path", failure, log)
         null
     }
 
@@ -280,7 +286,8 @@ public class ResumeHookRoute(
 
     private fun parse(body: String): JsonObject? = try {
         json.parseToJsonElement(body) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("resume_hook.parse_body", failure, log)
         null
     }
 }

@@ -10,6 +10,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -34,7 +35,8 @@ internal val jdkPortBindable = HeadPortBindable { port ->
             socket.bind(InetSocketAddress("127.0.0.1", port))
         }
         true
-    } catch (_: java.io.IOException) {
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("add_prepare.bind_probe", failure)
         false
     }
 }

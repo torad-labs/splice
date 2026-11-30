@@ -1,5 +1,6 @@
 package splice.server.signin
 
+import splice.core.util.HandledFailures
 import splice.core.util.LoopbackOverride
 import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
@@ -30,7 +31,8 @@ internal object SigninRedirects {
 
     private fun parse(text: String): URI? = try {
         URI(text).takeIf { it.rawUserInfo == null && it.rawFragment == null }
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("signin_redirects.parse_uri", failure)
         null
     }
 }

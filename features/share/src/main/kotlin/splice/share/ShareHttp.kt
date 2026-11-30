@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
@@ -153,9 +154,11 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
     fun <T> decoded(body: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
         try {
             json.decodeFromString(serializer, body)
-        } catch (_: kotlinx.serialization.SerializationException) {
+        } catch (failure: kotlinx.serialization.SerializationException) {
+            HandledFailures.record("share_http.decode_body", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("share_http.decode_body_arg", failure)
             null
         }
 

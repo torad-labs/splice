@@ -2,11 +2,12 @@
 // the right rail, and from it is switched to, renamed and signed out on the routes of its own command, never Claude's;
 // a command with one login offers no Use now; a provider that signs in with a login takes another one from Add login,
 // and one that takes an API key has none. The old Accounts page managed every provider's logins this way; the page as
-// first rebuilt managed Claude's alone and only listed the rest (Nov 21, 2026). Through the real page against a stub
-// daemon with made-up rows.
+// first rebuilt managed Claude's alone and only listed the rest (Nov 21, 2026). Nov 30, 2026: the providers are the
+// gateway's, and a login's acts still go to the head it sits on, which the page never shows. Through the real page
+// against a stub daemon with made-up rows.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, stub, type Stub } from "./deck-stub.ts";
 
 const NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (head: string, provider: string, kind: string, label: string, name: string, over: Record<string, unknown> = {}) => ({
@@ -25,14 +26,12 @@ let s: Stub;
 let browser: Browser;
 beforeAll(async () => {
   s = stub({
-    "/api/heads": { heads: [{ key: "claude", label: "claude-splice" }, { key: "acme", label: "claude-acme" }, { key: "globex", label: "claude-globex" }, { key: "keyed", label: "claude-keyed" }] },
-    "/api/status": { registry: [
-      { key: "claude", label: "claude-splice", family: "anthropic", authKind: "client" },
-      { key: "acme", label: "claude-acme", family: "openai", authKind: "chatgpt-oauth" },
-      { key: "globex", label: "claude-globex", family: "xai", authKind: "grok-oauth" },
-      { key: "keyed", label: "claude-keyed", family: "deepseek", authKind: "api-key" },
-    ] },
-    "/api/models": { heads: [] },
+    ...served(
+      provider("anthropic", "Claude", "anthropic", [], { auth_kind: "client" }, ["claude"]),
+      provider("openai", "ChatGPT", "openai", [], { auth_kind: "chatgpt-oauth" }, ["acme"]),
+      provider("xai", "Grok", "xai", [], { auth_kind: "grok-oauth" }, ["globex"]),
+      provider("deepseek", "DeepSeek", "deepseek", [], { auth_kind: "api-key" }, ["keyed"]),
+    ),
     "/api/accounts": { accounts: ROWS },
     "/api/economics": { heads: [] },
     "/api/sessions": { sessions: [] },
@@ -102,9 +101,11 @@ test("Sign out removes the login from its own command on one press, and Rename n
 test("Add login starts a sign-in for that provider's command; a provider that takes a key has none", async () => {
   const page = await at();
   try {
-    await expect(page.locator('.rail-r [data-add="keyed"]')).toHaveCount(0);
-    await page.locator('.rail-r [data-add="acme"]').click();
-    await expect(glass(page)).toContainText("A ChatGPT login for claude-acme");
+    await expect(page.locator('.rail-r [data-add="deepseek"]')).toHaveCount(0);
+    await page.locator('.rail-r [data-add="openai"]').click();
+    await expect(glass(page)).toContainText("A ChatGPT login");
+    // the head the sign-in runs on is never named
+    await expect(page.locator("body")).not.toContainText("acme");
     await glass(page).locator('[data-act="signin"]').click();
     await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();

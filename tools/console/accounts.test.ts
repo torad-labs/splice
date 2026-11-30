@@ -6,7 +6,7 @@
 // accounts-restored and account-labels' Accounts case, which pinned the old page's cards.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (label: string, name: string, email: string, over: Record<string, unknown> = {}) => ({
@@ -31,14 +31,12 @@ let s: Stub;
 let browser: Browser;
 beforeAll(async () => {
   s = stub({
-    "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }] },
-    "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }] },
-    "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-1", label: "Made up 1" }] }] },
+    ...servedFamilies([{ key: "claude", family: "anthropic", authKind: "client", models: [["made-up-1", "Made up 1"]] }]),
     "/api/accounts": { accounts: ROWS },
     "/api/auth/claude/order": () => ({ order: ["harbor", "dock", "pier", "quay"], effective_order: ["harbor", "dock", "pier", "quay"], next_target: "dock", following_target: "pier" }),
     "PUT /api/auth/claude/order": () => (refuseOrder ? Response.json({ error: "order is locked" }, { status: 409 }) : { ok: true }),
     "/api/economics": () => ({
-      heads: [{ key: "claude", buckets: [{ hour: thisHour, turns: 7, cost_usd: 1.25, plan_value_usd: 3 }], not_read_hours: torn ? [thisHour] : [] }],
+      heads: [{ key: "anthropic", buckets: [{ hour: thisHour, turns: 7, cost_usd: 1.25, plan_value_usd: 3 }], not_read_hours: torn ? [thisHour] : [] }],
     }),
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [] },

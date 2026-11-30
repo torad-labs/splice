@@ -8,7 +8,7 @@
 // moving a run in four met one inside the seconds it watched.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const NOW = Date.now();
@@ -31,7 +31,8 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", state: "running", gate: { inflight: 1, queued: 0, max: 12 } }] },
-    "/api/status": { version: "9.8.7", registry: [{ key: "acme", label: "claude-acme", family: "anthropic", authKind: "client" }] },
+    "/api/status": { version: "9.8.7" },
+    ...servedFamilies([{ key: "acme", family: "anthropic", provider: "acme", authKind: "client", models: [["acme-1", "Acme 1"]] }]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": SESSIONS,
     "/api/teams": { teams: [TEAM] },

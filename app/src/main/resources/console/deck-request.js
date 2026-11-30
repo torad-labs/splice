@@ -119,7 +119,7 @@ window.DeckRequest = (() => {
         const kept = cap.ok && cap.body ? cap.body : null;
         const days = kept && kept.retention_days;
         state.textContent = res.body && res.body.code === 'trace_deleted' ? 'Deleted'
-          : kept && kept.enabled === false ? 'Not saved: prompts and answers are not kept for this command'
+          : kept && kept.enabled === false ? 'Not saved: prompts and answers are not kept for this provider'
             : days != null && row.ts < Date.now() - days * 864e5 ? `Older than ${n0(days)} ${days === 1 ? 'day' : 'days'}` : 'No records';
         return;
       }

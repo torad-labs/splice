@@ -3,14 +3,14 @@
 // to the page splice names for the sign-in. A sign-in that ends before splice names a page closes the tab it opened.
 // Through the real page against a stub daemon in the routes' own shapes (LoginRoutes.kt); the provider's page is one
 // the stub serves, so the tab has somewhere real to land.
-// Rewritten Nov 21, 2026 for the Night Deck from models-sign-in-opens, which pressed Sign in on the old Models page: a
-// signed-out command's Sign in is in its glass on Providers.
+// Rewritten Nov 21, 2026 for the Night Deck from models-sign-in-opens, which pressed Sign in on the old Models page, and
+// Nov 30, 2026 for a console that shows only the gateway's providers: a signed-out provider's Sign in is in its glass,
+// and runs on the head splice.toml links to it (the route's only key today), which the page never shows.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, stub, type Stub } from "./deck-stub.ts";
 
 const HEAD = "alpha";
-const COMMAND = `claude-${HEAD}`;
 // what the next sign-in does: names its page, or fails before it has one
 let failsAtOnce = false;
 
@@ -23,14 +23,7 @@ const status = () => {
 };
 beforeAll(async () => {
   s = stub({
-    "/api/heads": { heads: [{ key: HEAD, label: COMMAND, state: "running", port: 41002, dialect: "openai-responses", authKind: "chatgpt-oauth", gate: { inflight: 0 } }] },
-    "/api/status": { version: "9.8.7", registry: [{ key: HEAD, label: COMMAND, family: "openai", authKind: "chatgpt-oauth" }] },
-    "/api/models": { heads: [{ head: HEAD, pinned_model: null, models: [{ id: "alpha-one", label: "Alpha One" }] }] },
-    "/api/topology": {
-      topology: { heads: { [HEAD]: { provider: "alpha-co" } }, providers: { "alpha-co": { base_url: "https://api.alpha.example", auth: { kind: "chatgpt-oauth" } } } },
-      vocab: { auth_kinds: [{ kind: "chatgpt-oauth", label: "ChatGPT sign-in" }], share: ["settings", "mcps"], quirks: [] },
-    },
-    "/api/doctor": { checks: [{ id: `auth/${HEAD}`, status: "fail", cause: "signed_out" }] },
+    ...served(provider("alpha-co", "ChatGPT", "openai", [["alpha-one", "Alpha One"]], { auth_kind: "chatgpt-oauth", account_status: "needs_signin", account_detail: "Signed out", served_count: 0 }, [HEAD])),
     [`POST /api/auth/${HEAD}/login`]: () => status(),
     [`/api/auth/${HEAD}/login/login-1`]: () => status(),
     // the provider's own page, served from the stub so the tab has somewhere real to land
@@ -46,9 +39,10 @@ afterAll(async () => {
 async function pressSignIn() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  await page.goto(`${s.url}/providers.html?cmd=${COMMAND}`);
+  await page.goto(`${s.url}/providers.html?provider=alpha-co`);
   const glass = page.locator(".lens:not([hidden])");
-  await expect(glass.locator("h3")).toContainText(COMMAND, { timeout: 15_000 });
+  await expect(glass.locator("h3")).toContainText("ChatGPT", { timeout: 15_000 });
+  await expect(glass).not.toContainText(HEAD);
   const opened = context.waitForEvent("page", { timeout: 10_000 });
   await glass.locator('[data-item="fix"]').getByRole("button", { name: "Sign in" }).click({ timeout: 15_000 });
   return { context, glass, tab: await opened };

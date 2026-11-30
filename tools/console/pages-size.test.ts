@@ -8,7 +8,7 @@
 // made-up rows.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const NOW = Date.now();
@@ -33,7 +33,8 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: MAKERS.map(([key]) => ({ key, label: `claude-${key}`, state: "running", gate: { inflight: 0, queued: 0, max: 12 } })) },
-    "/api/status": { version: "9.8.7", registry: MAKERS.map(([key, family]) => ({ key, label: `claude-${key}`, family, authKind: key === "acme" ? "client" : "api-key" })) },
+    "/api/status": { version: "9.8.7" },
+    ...servedFamilies(MAKERS.map(([key, family]) => ({ key, family, provider: key, authKind: key === "acme" ? "client" : "api-key", models: [[`${key}-1`, `${key} 1`] as [string, string]] }))),
     "/api/models": { heads: MAKERS.map(([key]) => ({ head: key, models: [{ id: `${key}-1`, label: `${key} 1` }] })) },
     "/api/sessions": () => ({ reading: true, sessions: CREWS.slice(0, crews).flatMap((c) => [row(`${c}-1`, `${c}-lead`, c, { status: "working" }), row(`${c}-2`, `${c}-mate`, c)]) }),
     "/api/teams": () => ({ teams: CREWS.slice(0, crews).map((c) => ({

@@ -7,7 +7,7 @@
 // or [callers] off); per-mod Every session / All sessions and per-provider switches save at once and revert on refusal.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 type HeadRow = { on: boolean; from: string };
 type CallerRow = { on: boolean; from: string };
@@ -169,7 +169,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: { inflight: 0 } }, { key: "beta", label: "claude-beta", gate: { inflight: 0 } }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "openai" }, { key: "beta", label: "claude-beta", family: "xai" }] },
+    ...servedFamilies([{key: "acme", family: "openai", provider: "acme"}, {key: "beta", family: "xai", provider: "beta"}]),
     "/api/config": { effective: { effort: "high" }, layers: { perHead: {} }, knobs: {} },
     "/api/upgrade": { installed: "1.2.3", latest: "1.2.3", rollback_target: null },
     "/api/modes": () => ({ modes }),
@@ -342,7 +342,7 @@ test("a mod on for Claude Desktop alone says what Desktop and the terminal get, 
     await expect(card(page, "visual").locator(".mod-name")).toHaveText("Visual Stage");
     await expect(every().getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true");
     await expect(now()).toContainText("Now on in Claude Desktop, off in claude in a terminal. Default: on in Claude Desktop only.");
-    await expect(card(page, "visual")).toContainText("In the terminal, by command");
+    await expect(card(page, "visual")).toContainText("In the terminal, by provider");
     await expect(cmdRow(page, "visual", "acme").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
 
     await every().getByRole("radio", { name: "On" }).click();
@@ -369,7 +369,7 @@ test("per-provider switch saves at once, clears overrides back to default, marks
     await page.locator('[data-part="modes"]').click();
     // beta is never offered ccdsession
     const beta = cmdRow(page, "ccdsession", "beta");
-    await expect(beta).toContainText("Never offered on this command");
+    await expect(beta).toContainText("Never offered on this provider");
     await expect(beta.getByRole("radio")).toHaveCount(0);
 
     // toggle acme on tableapp (On -> override, Off -> clears override)

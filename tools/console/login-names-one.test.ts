@@ -9,6 +9,7 @@ import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { servedFamilies } from "./deck-stub.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 const now = Date.now();
@@ -35,7 +36,7 @@ const answers: Record<string, unknown> = {
   "/api/budgets": { budgets: [] },
   "/api/models": { heads: [] },
   "/api/heads": { heads: [{ key: "claude", label: "claude-splice" }, { key: "codex", label: "codex" }] },
-  "/api/topology": { topology: { providers: {} } },
+  ...servedFamilies([{ key: "claude", family: "anthropic", authKind: "client" }, { key: "codex", family: "openai", authKind: "oauth" }]),
   "/api/sessions": { sessions: [] },
   "/api/economics": { heads: [] },
 };

@@ -26,13 +26,20 @@
   const lim = (a, w) => (a.limits || []).find(l => l.window === w) || null;
   const rawIdOf = r => r.selector_key || r.label;
   const isClaude = r => r.provider === 'anthropic' || (SPLICE.providerOf((r.heads || [])[0]) || {}).family === 'anthropic';
-  const canLogin = p => !!p && (p.family === 'anthropic' ? !/key/i.test(p.auth || '') : !!(p.auth && !/key/i.test(p.auth) && p.auth !== 'client'));
+  // a login is signed in on a provider's route (/api/auth/{route}/login, SPLICE), so a provider with none takes none here
+  const canLogin = p => !!p && (p.family === 'anthropic' ? !/key/i.test(p.auth || '') : !!(p.route && p.auth && !/key/i.test(p.auth) && p.auth !== 'client'));
   const loginProviders = () => SPLICE.providers.filter(canLogin);
-  const providerOfHead = hd => SPLICE.providerOf(hd) || { id: 'local', key: hd, name: hd, command: hd, family: null, auth: null, color: 'var(--p-local)', models: [] };
-  const rowHead = r => (r.heads || [])[0] || (r.provider === 'anthropic' ? (SPLICE.providers.find(p => p.family === 'anthropic') || {}).key : null) || r.provider || 'claude';
+  /** the provider a login pool's head runs; a head the gateway names no provider for stands as its own */
+  const providerOfHead = hd => SPLICE.providerOf(hd) || { id: 'local', key: hd, name: 'Another provider', head: hd, heads: [hd], family: null, auth: null, color: 'var(--p-local)', models: [] };
+  const anthropicHead = () => (SPLICE.providers.find(p => p.family === 'anthropic' && p.route) || {}).route || null;
+  const rowHead = r => (r.heads || [])[0] || (r.provider === 'anthropic' ? anthropicHead() : null) || r.provider || 'claude';
+  /** the provider a login row belongs to: its head's, else the one it names */
+  const providerOfRow = r => ((r.heads || []).length ? providerOfHead(r.heads[0]) : SPLICE.providers.find(p => p.key === r.provider) || providerOfHead(rowHead(r)));
+  /** a provider by its key, as the mixer and its filter hold it */
+  const providerByKey = k => SPLICE.providers.find(p => p.key === k) || [...pools.values()].map(x => x.provider).find(p => p.key === k) || providerOfHead(k);
   const labelOn = (r, hd) => (r.account_labels && r.account_labels[hd]) || r.label;
 
-  /* ---------- persisted timeline filter: null = All providers, Set<headKey> = custom mix ---------- */
+  /* ---------- persisted timeline filter: null = All providers, Set<providerKey> = custom mix ---------- */
   function loadFilter() {
     try {
       const raw = localStorage.getItem(TIMELINE_KEY);
@@ -48,8 +55,10 @@
   let timelineFilter = loadFilter();
 
   /* ---------- live state: all accounts grouped by head, active timeline, and right rail ---------- */
-  let rows = [], sessions = [], keys = [], econ = [], readOk = null, head = null;
-  let pools = new Map();                 /* headKey -> { head, provider, accounts, order } */
+  let rows = [], sessions = [], keys = [], econ = [], econRead = null, readOk = null, head = null;
+  let pools = new Map();                 /* headKey -> { head, provider, accounts, order }: a pool is one command's logins */
+  /** the heads whose login pools belong to [p] */
+  const poolsOf = p => [...pools.keys()].filter(hd => pools.get(hd).provider.key === p.key);
   let timeline = { accounts: [], activeHeads: [], multiProvider: false, today: { requests: 0, dollars: 0, value: 0, hours: [] } };
   let byId = {}, order = [];
   /* the other providers' logins, by their place in the right rail, and the row each is drawn as */
@@ -78,9 +87,11 @@
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const moves = sessions.filter(x => x.account_switch && x.account_switch.to === labelOn(r, x.head) && (x.account_switch.at_epoch_millis || 0) >= +today)
       .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(x.head, x.account_switch.from)]);
-    return { id, key, rawId, head: hd, pool: poolSize, of: prov, row: r, name: nameOf(r), login: r.email || r.label, state, until, limits,
+    return { id, key, rawId, head: hd, pool: poolSize, of: prov, row: r, name: nameOf(r), login: r.email || r.label || '', state, until, limits,
       sessions: on.length, sessionNames: on.map(x => x.name || x.title || x.session_id.slice(0, 8)), moves: moves.length ? moves : null };
   }
+  /** who a login is, for the line under its name: its provider where several show, then the login itself */
+  const whereOf = (a, withProvider) => [withProvider ? a.of.name : null, a.login].filter(Boolean).join(' · ');
   /** a login as /api/accounts names it; logins nobody named, when there are two or more of them anywhere in the list, are
    *  told apart by one ordinal in the list's order (Account 1, Account 2), the same on every page */
   function nameOf(r) {
@@ -93,14 +104,15 @@
     const r = rows.find(x => (x.heads || []).includes(hd) && labelOn(x, hd) === label);
     return r ? nameOf(r) : String(label || '').startsWith('native:') ? "Claude Code's own sign-in" : 'another login';
   }
-  /** configured providers eligible for the timeline mixer: any provider with accounts or login capability */
+  /** providers eligible for the timeline mixer: any provider with logins or login capability, and a pool whose head the
+   *  gateway names no provider for */
   function mixerProviders() {
     const out = [], seen = new Set();
     for (const p of SPLICE.providers) {
-      if (pools.has(p.key) || canLogin(p)) { out.push(p); seen.add(p.key); }
+      if (poolsOf(p).length || canLogin(p)) { out.push(p); seen.add(p.key); }
     }
-    for (const [hd, pool] of pools) {
-      if (!seen.has(hd)) { out.push(pool.provider); seen.add(hd); }
+    for (const pool of pools.values()) {
+      if (!seen.has(pool.provider.key)) { out.push(pool.provider); seen.add(pool.provider.key); }
     }
     return out;
   }
@@ -113,8 +125,8 @@
   }
   function computeTimeline() {
     const mp = mixerProviders(), filter = effectiveFilter(mp);
-    const orderedHeads = [...mp.map(p => p.key), ...[...pools.keys()].filter(k => !mp.some(p => p.key === k))];
-    const activeHeads = orderedHeads.filter(k => pools.has(k) && (!filter || filter.has(k)));
+    const activeProvs = mp.filter(p => poolsOf(p).length && (!filter || filter.has(p.key)));
+    const activeHeads = activeProvs.flatMap(poolsOf);
     const accounts = [];
     const nextOrder = [];
     for (const hd of activeHeads) {
@@ -124,9 +136,10 @@
         if (a) { accounts.push(a); nextOrder.push(id); }
       }
     }
-    const econHeads = filter ? filter : activeHeads.length ? new Set(activeHeads) : new Set(SPLICE.providers.map(p => p.key));
-    const today = todayOf(ks => ks.some(k => econHeads.has(k)));
-    timeline = { accounts, activeHeads, multiProvider: activeHeads.length > 1, today, filter, mp };
+    // today's requests on the active providers, or on every provider where none is active
+    const econProvs = new Set((filter ? mp.filter(p => filter.has(p.key)) : activeProvs.length ? activeProvs : SPLICE.providers).map(p => p.key));
+    const today = todayOf(k => econProvs.has(k));
+    timeline = { accounts, activeHeads, activeProvs, multiProvider: activeProvs.length > 1, today, filter, mp };
     byId = Object.fromEntries(accounts.map(a => [a.id, a]));
     order = nextOrder;
   }
@@ -138,7 +151,7 @@
     rows = (ac.body && ac.body.accounts) || [];
     if (ss.ok) sessions = ((ss.body && ss.body.sessions) || []).filter(x => x.availability === 'live' && x.account && x.head);
     if (ks.ok) keys = (ks.body && ks.body.keys) || [];
-    if (ec.ok) econ = (ec.body && ec.body.heads) || [];
+    if (ec.ok) { econ = (ec.body && ec.body.heads) || []; econRead = true; }
 
     const byHead = new Map();
     for (const r of rows) {
@@ -146,8 +159,7 @@
       if (!byHead.has(hd)) byHead.set(hd, []);
       byHead.get(hd).push(r);
     }
-    const anthropicProv = SPLICE.providers.find(p => p.family === 'anthropic');
-    head = (anthropicProv && anthropicProv.key) || (rows.length ? rowHead(rows[0]) : null);
+    head = anthropicHead() || (rows.length ? rowHead(rows[0]) : null);
 
     // a command with one login has no pool to order, and its order route refuses that with a 409
     const multiHeads = [...byHead.entries()].filter(([, list]) => list.length > 1).map(([hd]) => hd);
@@ -182,13 +194,16 @@
     if (!drag) rebuild();
     prefetchResets();
   }
-  /** today since this browser's midnight, by hour, on the commands [pick] chooses: requests, what they cost, their value */
+  /** /api/economics rows kept under a provider's own key. Rows kept under a legacy head's key count only that head's own
+   *  port, not the gateway's requests, so they are not read: until splice keeps usage by provider, today reads a dash */
+  const econByProvider = () => econ.filter(x => SPLICE.providers.some(p => p.key === x.key));
+  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
     const hours = new Array(24).fill(0);
     let requests = 0, dollars = 0, value = 0, notRead = false;
-    for (const hd of econ) {
-      if (!pick([hd.key])) continue;
+    for (const hd of econByProvider()) {
+      if (!pick(hd.key)) continue;
       if ((hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
       for (const b of hd.buckets || []) {
         if (b.hour < +from) continue;
@@ -275,7 +290,7 @@
     allBtn.append(h('span', '', 'All'), h('span', 'pm-n', String(rows.length)));
     mixerEl.append(allBtn);
     for (const p of mp) {
-      const cnt = pools.has(p.key) ? pools.get(p.key).accounts.length : 0;
+      const cnt = poolsOf(p).reduce((s, hd) => s + pools.get(hd).accounts.length, 0);
       const on = !!(filter && filter.has(p.key));
       const b = h('button', 'pm-pill press' + (on ? ' is-on' : ''));
       b.type = 'button'; b.dataset.prov = p.key; b.setAttribute('aria-pressed', String(on));
@@ -319,7 +334,7 @@
     if (isFilterEmpty) {
       const filter = timeline.filter;
       const onlyKey = filter && filter.size === 1 ? [...filter][0] : null;
-      const onlyProv = onlyKey ? SPLICE.providers.find(p => p.key === onlyKey) || providerOfHead(onlyKey) : null;
+      const onlyProv = onlyKey ? providerByKey(onlyKey) : null;
       const box = h('div', 'filter-empty');
       box.append(
         h('h2', '', onlyProv ? 'No ' + onlyProv.name + ' accounts yet' : 'No accounts in selected providers'),
@@ -357,7 +372,7 @@
         const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = p.key;
         card.style.setProperty('--pc', p.color);
         const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', p.name));
-        card.append(top, h('span', 'st-card-cmd', p.command), h('span', 'st-card-go', 'Sign in'));
+        card.append(top, h('span', 'st-card-cmd', 'OAuth login'), h('span', 'st-card-go', 'Sign in'));
         grid.append(card);
       }
     } else {
@@ -552,9 +567,9 @@
   /* ---------- left rail ---------- */
   const left = {};
   function scopeLabel() {
-    const ah = timeline.activeHeads || [], filter = timeline.filter;
-    if (ah.length === 1) return providerOfHead(ah[0]).name;
-    if (filter && filter.size === 1) return providerOfHead([...filter][0]).name;
+    const ap = timeline.activeProvs || [], filter = timeline.filter;
+    if (ap.length === 1) return ap[0].name;
+    if (filter && filter.size === 1) return providerByKey([...filter][0]).name;
     return null;
   }
   function renderServing() {
@@ -570,7 +585,8 @@
       return;
     }
     const lede = h('div', 'lede'); lede.append(lamp('serving'), h('span', '', a.name)); s.append(lede);
-    s.append(h('div', 'mono small quiet', (timeline.multiProvider ? a.of.name + ' · ' : '') + a.login));
+    const where = whereOf(a, timeline.multiProvider);
+    if (where) s.append(h('div', 'mono small quiet', where));
     left.lims = {};
     for (const l of a.limits) {
       const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
@@ -606,8 +622,9 @@
     const sc = scopeLabel();
     s.textContent = '';
     s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
-    left.req = h('div', 'big', econ.length && !t.notRead ? fmt(t.requests) : '—');
-    left.spend = h('div', 'mono small quiet', !econ.length ? 'Today’s usage is still loading' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    const shown = econByProvider().length && !t.notRead;
+    left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econByProvider().length ? 'Usage by provider is not reported yet' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
     const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
     left.bars = [];
     for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
@@ -645,18 +662,27 @@
     const rail = $('.rail-r'); rail.textContent = '';
     railById = {}; for (const k of Object.keys(railRefs)) delete railRefs[k];
     const others = SPLICE.providers.filter(p => p.family !== 'anthropic');
-    const agy = antigravity();
+    // a provider whose Desktop sessions take the Antigravity harness carries that harness's switch in its own section
+    const agyFam = DH.family('antigravity');
+    const agyOwn = !!agyFam && others.some(p => { const dh = DH.of(p.key, p.family); return dh && dh.family === agyFam; });
+    const agy = agyOwn ? null : antigravity();
     if (!others.length && !agy) { const s = h('section', 'sec'); s.append(h('p', 'faint small', 'No other provider.')); rail.append(s); return; }
     for (const p of others) {
       const s = h('section', 'sec prov'); s.style.setProperty('--pc', p.color);
-      const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', p.name), h('span', 'cmd', p.command));
+      // what the gateway serves of it
+      const served = p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
+      const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', SPLICE.label(p)), h('span', 'cmd', served));
       s.append(hd);
-      const t = todayOf(ks => ks.some(k => SPLICE.providerOf(k) === p));
-      s.append(h('div', 'mono small quiet', econ.length && !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : !econ.length ? 'Today’s usage is still loading' : 'Part of today’s history could not be read'));
-      const mine = rows.filter(r => (r.heads || []).includes(p.key));
+      const mine = rows.filter(r => providerOfRow(r) === p);
+      if (econByProvider().length) {
+        const t = todayOf(k => k === p.key);
+        s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
+      }
+      // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
+      if (!mine.length && !p.heads.length) s.append(h('div', 'small faint', p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported'));
       const sel = mine.length > 1 ? mine.find(r => r.selected === true) : null;
       for (const r of mine) {
-        const a = accountOf(r, p.key, sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');
+        const a = accountOf(r, rowHead(r), sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');
         railById[a.id] = a;
         row.dataset.id = a.id; row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Inspect ' + a.name);
         const word = a.state === 'limit' && a.until ? 'back ' + whenOf(a.until) : a.state === 'out' ? 'needs sign-in' : a.state === 'serving' ? 'serving' : 'ready';
@@ -673,7 +699,8 @@
           box.append(top, m); s.append(box);
         }
       }
-      for (const k of keys.filter(x => (x.heads || []).includes(p.key) || x.head === p.key)) {
+      const own = [p.key, ...p.heads];
+      for (const k of keys.filter(x => (x.heads || []).some(k2 => own.includes(k2)) || own.includes(x.head))) {
         const row = h('div', 'acct'), st = h('span', 'st', k.source === 'missing' ? 'no key' : 'key set');
         st.style.setProperty('--c', STATE[k.source === 'missing' ? 'out' : 'ready'].c);
         row.append(h('span', '', 'API key · ' + k.name), st);
@@ -684,7 +711,7 @@
       // a provider that signs in with a login takes another one here; a key is added on Providers
       if (p.auth && !/key/i.test(p.auth) && p.auth !== 'client') {
         const add = h('button', 'btn quiet press rail-add', 'Add login'); add.type = 'button'; add.dataset.add = p.key;
-        add.setAttribute('aria-label', 'Add a ' + p.name + ' login to ' + p.command);
+        add.setAttribute('aria-label', 'Add a ' + p.name + ' login');
         railRefs['add:' + p.key] = { row: add };
         s.append(add);
       }
@@ -835,7 +862,8 @@
     const st = h('div', 'mono small', stateWord(a)); st.style.setProperty('color', STATE[a.state].c); title.append(st);
     const x = iconBtn('close', 'Close'); x.dataset.act = 'close';
     hd.append(lamp(a.state), title, x);
-    lens.append(hd, h('div', 'login', a.login));
+    lens.append(hd);
+    if (whereOf(a, false)) lens.append(h('div', 'login', whereOf(a, false)));
     // while splice signs the login in, its glass holds the sign-in's steps and nothing to press twice
     const s = signs.get(a.key), signing = !!s && s.state !== 'left' && s.state !== 'done';
     if (signing) {
@@ -943,7 +971,7 @@
     const key = a ? a.key : openKey || (p ? 'add:' + p.key : 'add');
     const viewId = a ? openId : key;
     const s = signs.get(key) || {};
-    const hd = a ? headOf(a) : (p && p.key) || head || (SPLICE.providers.find(x => x.family === 'anthropic') || {}).key || 'claude';
+    const hd = a ? headOf(a) : (p && p.route) || head || anthropicHead() || 'claude';
     s.how = { start: '/api/auth/' + enc(hd) + '/login', body: a ? { label: labelOn(a.row, hd) } : {}, poll: hd };
     s.on = {
       held: () => signs.get(key) === s,
@@ -978,7 +1006,8 @@
     const s = signs.get(sKey);
     const activeSign = !!(s && s.state !== 'left');
     const hd = h('div', 'hd'), title = h('div'), x = iconBtn('close', 'Close'); x.dataset.act = 'close';
-    const sub = p ? 'A ' + p.name + ' login for ' + p.command : target ? 'A ' + target.name + ' login for ' + target.command : 'A Claude login splice can move to';
+    const forOf = x => 'A ' + x.name + ' login';
+    const sub = p ? forOf(p) : target ? forOf(target) : 'A Claude login splice can move to';
     title.append(h('h3', '', p ? 'Add login' : 'Add account'), h('div', 'mono small quiet', sub));
     hd.append(lamp('out', target ? target.color : undefined), title, x);
     lens.append(hd);
@@ -990,7 +1019,7 @@
         const b = h('button', 'add-pill press'); b.type = 'button'; b.dataset.act = 'add-pick'; b.dataset.key = prov.key;
         b.setAttribute('aria-pressed', String(target && prov.key === target.key));
         b.style.setProperty('--pc', prov.color);
-        const lbl = nameCounts[prov.name] > 1 ? prov.name + ' · ' + prov.command : prov.name;
+        const lbl = nameCounts[prov.name] > 1 ? prov.name + ' · ' + prov.key : prov.name;
         b.append(h('i'), h('span', '', lbl));
         pick.append(b);
       }
@@ -1102,7 +1131,8 @@
     else if (a.state !== 'serving' && a.state !== 'limit' && a.pool > 1) items.push({ label: 'Use now', run: () => setServing(id) });
     items.push({ label: 'Inspect', run: () => openLens(id) }, { label: 'Rename', run: () => rename(id) });
     if (a.pool > 1) items.push({ label: 'Move to the top', run: () => moveTop(id) });
-    items.push({ label: 'Copy login', sub: a.login, run: () => copyLogin(id) }, '-',
+    if (a.login) items.push({ label: 'Copy login', sub: a.login, run: () => copyLogin(id) });
+    items.push('-',
       { label: 'Sign out', danger: true, run: () => { openLens(id); signOut(id); } });
     Deck.openMenu(btn, items);
   }
@@ -1270,18 +1300,18 @@
     modes: SPLICE.MODES, mode: 'ask',
     commands: CMDS,
     mentions: () => timeline.accounts.map(a => ({ label: a.name, sub: (timeline.multiProvider ? a.of.name + ' · ' : '') + stateWord(a), state: a.state, insert: '@' + a.name + ' ' }))
-      .concat(SPLICE.providers.filter(p => !timeline.activeHeads.includes(p.key)).map(p => ({ label: p.name, sub: 'provider · ' + p.command, color: p.color, insert: '@' + p.name + ' ' }))),
+      .concat(SPLICE.providers.filter(p => !(timeline.activeProvs || []).includes(p)).map(p => ({ label: p.name, sub: 'provider', color: p.color, insert: '@' + p.name + ' ' }))),
     context: () => { const s = timeline.accounts.find(a => a.state === 'serving'); return { state: 'serving', text: 'To the manager' + (s ? ' · runs on ' + s.name + ' · ' + s.of.name : '') }; },
     placeholder: 'Ask the manager anything. @ accounts, / commands',
     workingText: 'Sending to the manager',
     onSend: msg => SPLICE.manager.say(msg.text.trim()),
   });
   $('#compWrap .comp').setAttribute('aria-label', 'Ask the manager');
-  SPLICE.ready.then(() => { const p = SPLICE.providers.find(x => x.family === 'anthropic') || SPLICE.providers[0]; if (p) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.command); });
+  SPLICE.ready.then(() => { const p = SPLICE.providers.find(x => x.family === 'anthropic') || SPLICE.providers[0]; if (p) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
 
   /* ---------- build, and the reads on their own clock ---------- */
   function paintHead() {
-    const n = timeline.accounts.length, ah = timeline.activeHeads || [], filter = timeline.filter;
+    const n = timeline.accounts.length, ah = timeline.activeProvs || [], filter = timeline.filter;
     const kickLamp = $('.kick-lamp'), heading = $('#heading'), sub = $('#sub');
     if (readOk === true && rows.length === 0) {
       $('#kick').textContent = 'Accounts';
@@ -1289,7 +1319,7 @@
       heading.textContent = 'Set up your first account';
       sub.textContent = 'Connect a provider login or API key to get started with Splice.';
     } else if (ah.length === 1 || (filter && filter.size === 1)) {
-      const p = providerOfHead(ah.length === 1 ? ah[0] : [...filter][0]);
+      const p = ah.length === 1 ? ah[0] : providerByKey([...filter][0]);
       $('#kick').textContent = p.name + ' · ' + Deck.count(n, 'account');
       kickLamp.style.setProperty('--c', p.color);
       heading.textContent = 'When each account is usable again';
@@ -1298,7 +1328,7 @@
         : 'Click an account to inspect its limits and sessions.';
     } else {
       const label = filter && filter.size === 2
-        ? [...filter].map(k => providerOfHead(k).name).join(' + ')
+        ? [...filter].map(k => providerByKey(k).name).join(' + ')
         : ah.length ? (filter ? ah.length + ' providers' : 'All providers') : 'Accounts';
       $('#kick').textContent = label + ' · ' + Deck.count(n, 'account');
       kickLamp.style.setProperty('--c', 'var(--verdigris)');

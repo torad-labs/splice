@@ -3,7 +3,7 @@
 // ordering, and zero-Claude support), and first-run starter + filter-empty onboarding views.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (head: string, provider: string, kind: string, label: string, name: string, over: Record<string, unknown> = {}) => ({
@@ -46,7 +46,8 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": () => ({ heads: currentHeads }),
-    "/api/status": () => ({ registry: currentRegistry }),
+    "/api/gateway": () => servedFamilies(currentRegistry)["/api/gateway"],
+    "/api/topology": () => servedFamilies(currentRegistry)["/api/topology"],
     "/api/models": { heads: [] },
     "/api/accounts": () => ({ accounts: currentRows }),
     "/api/auth/acme/order": { order: ["north", "south"], effective_order: ["north", "south"], next_target: "south", following_target: null },
@@ -94,8 +95,8 @@ test("Add account lives prominently in the top-right header and offers a provide
     await expect(glass(page).locator('.add-foot a[href="providers.html"]')).toBeVisible();
 
     // pick ChatGPT right inside the Add glass and start sign-in
-    await glass(page).locator('.add-pill[data-key="acme"]').click();
-    await expect(glass(page)).toContainText("A ChatGPT login for claude-acme");
+    await glass(page).locator('.add-pill[data-key="openai"]').click();
+    await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
     await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();
@@ -155,20 +156,20 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
     await expect.poll(() => sent("PUT", "/api/auth/acme/order").map((c) => c.body)).toEqual([{ order: ["south", "north"] }]);
 
     // mixer bar: click ChatGPT to focus on ChatGPT alone
-    await page.locator('#mixer [data-prov="acme"]').click();
+    await page.locator('#mixer [data-prov="openai"]').click();
     await expect(page.locator(".lane")).toHaveCount(2);
     await expect(page.locator("#kick")).toHaveText("ChatGPT · 2 accounts");
     await expect(page.locator("#today .eyebrow")).toHaveText("Today on ChatGPT");
     await expect(page.locator(".lane .prov-tag")).toHaveCount(0);
 
     // mix and match: click Grok to show ChatGPT + Grok together
-    await page.locator('#mixer [data-prov="globex"]').click();
+    await page.locator('#mixer [data-prov="xai"]').click();
     await expect(page.locator(".lane")).toHaveCount(3);
     await expect(page.locator("#kick")).toHaveText("ChatGPT + Grok · 3 accounts");
 
     // selection persists across reload in localStorage
     const saved = await page.evaluate(() => localStorage.getItem("splice.accounts.timeline"));
-    bunExpect(JSON.parse(saved || "[]")).toEqual(["acme", "globex"]);
+    bunExpect(JSON.parse(saved || "[]")).toEqual(["openai", "xai"]);
     await page.reload();
     await expect(page.locator(".lane")).toHaveCount(3, { timeout: 10_000 });
     await expect(page.locator("#kick")).toHaveText("ChatGPT + Grok · 3 accounts");
@@ -176,11 +177,11 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
     // clicking a 0-account provider (Kimi) shows filter-empty with Add Kimi account & Show all providers
     await page.locator('#mixer [data-prov="all"]').click();
     await expect(page.locator(".lane")).toHaveCount(4);
-    await page.locator('#mixer [data-prov="kimi"]').click();
+    await page.locator('#mixer [data-prov="moonshot"]').click();
     await expect(page.locator(".filter-empty")).toBeVisible();
     await expect(page.locator(".filter-empty")).toContainText("No Kimi accounts yet");
-    await page.locator('.filter-empty [data-empty-add="kimi"]').click();
-    await expect(glass(page)).toContainText("A Kimi login for claude-kimi");
+    await page.locator('.filter-empty [data-empty-add="moonshot"]').click();
+    await expect(glass(page)).toContainText("A Kimi login");
     await glass(page).locator('[data-act="close"]').click();
     await page.locator('.filter-empty [data-act="show-all"]').click();
     await expect(page.locator(".lane")).toHaveCount(4);
@@ -226,8 +227,8 @@ test("first-run with zero accounts renders the starter onboarding view with live
     await expect(page.locator("#serving")).not.toContainText("No Claude account");
 
     // clicking a provider starter card opens its real Add/Sign-in glass directly
-    await starter.locator('[data-start-add="acme"]').click();
-    await expect(glass(page)).toContainText("A ChatGPT login for claude-acme");
+    await starter.locator('[data-start-add="openai"]').click();
+    await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
     await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
   } finally {

@@ -8,7 +8,7 @@
 // and pressing it leaves only them standing until it is pressed again.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 let reads = 0;
@@ -39,7 +39,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": (url: URL) => {
       reads++;
@@ -294,7 +294,7 @@ test("active project and team columns can collapse and expand in place, persisti
   void origHandler;
   const localStub = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": () => ({ reading: true, sessions: savedExtra }),
     "/api/teams": () => ({ teams: [] }),
@@ -367,7 +367,7 @@ test("project columns and badges carry deterministic accent colours, header chev
   ];
   const localStub = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": () => ({ reading: true, sessions: multiSessions }),
     "/api/teams": () => ({ teams: [] }),

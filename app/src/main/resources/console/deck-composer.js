@@ -1,11 +1,11 @@
 /* deck-composer.js: the Night Deck kit's one composer (the prototype kit's composer.js, ported on Nov 19, 2026). A provider
-   may carry its own colour (SPLICE gives each command one, by its family); one without draws in var(--p-<id>). */
+   may carry its own colour (SPLICE gives each provider one, by its family); one without draws in var(--p-<id>). */
 /* The Night Deck composer, after T3 Code's. Locked with Accounts on Nov 17, 2026.
    Always open; one control for model and effort (rising bars, Max named); permissions; dictation; a round send that
    becomes Stop while a run goes; @ mentions and / commands; files by + or by drop; a context strip on the field.
    Deck.composer(root, config) wires the markup in shell.html's composer slot.
    config: {
-     providers: [{ id, name, command, models: [[name, sub], ...] }],
+     providers: [{ id, name, models: [[name, sub], ...] }],
      selected: { provider, model }, effort: 'low'|'medium'|'high'|'max',
      modes: [[id, label, sub]], mode,
      commands: [[name, description]],
@@ -91,7 +91,7 @@ Deck.composer = (root, config) => {
     (query ? P : P.filter(p => p.id === viewProv)).forEach(p => {
       const rows = p.models.filter(m => !query || (m[0] + ' ' + p.name).toLowerCase().includes(query.toLowerCase()));
       if (!rows.length) return; any = true;
-      list.append(h('div', 'eyebrow pk-group', p.name + ' · ' + p.command));
+      list.append(h('div', 'eyebrow pk-group', p.name));
       rows.forEach(([name, sub]) => {
         const r = h('button', 'pk-row press'); r.type = 'button';
         const left = h('span'); left.append(h('span', 'nm', name), h('span', 'sub', sub || ''));

@@ -44,7 +44,8 @@
   };
   const slug = t => t.name.trim().toLowerCase().replace(/\s+/g, '-');
   const enc = encodeURIComponent;
-  const providerOf = s => SPLICE.providerOf(s.head) || null;
+  // a session on a legacy head is its provider's by that head; one on the gateway's door by the model it runs
+  const providerOf = s => SPLICE.providerOf(s.head) || SPLICE.providerOfModel(s.model) || null;
   const providerName = s => { const p = providerOf(s); return p ? p.name : 'Direct'; };
   const projAccent = key => (SPLICE.projectAccent ? SPLICE.projectAccent(key) : null);
   function colAccentKey(t, ms) {
@@ -133,7 +134,7 @@
     return Object.assign(was, {
       id, row, head: row.head, name: names.get(id) || row.name || row.title || workSummaryOf(row) || id.slice(0, 8),
       project: row.project ? row.project.name || row.project.label || null : null, worktree: wt, place: row.cwd || '',
-      command: head ? head.label || head.key : null, route: row.route,
+      route: row.route,
       model: (turn && turn.model) || row.model || row.served_model || null, account: row.account || null,
       state, stall, stale: row.availability === 'stale', since: Math.min(since, Date.now()),
       startedAt: epoch(row.started_at) || epoch(row.updated_at) || Date.now(), turns: row.turns == null ? null : row.turns,
@@ -1013,7 +1014,7 @@
         row = { ph: h('div', 'ph'), nm: h('span'), v: h('span', 'mono'), m: null, row: h('div', 'rl-prov') };
         const dot = h('span', 'rl-pdot');
         if (p) dot.style.setProperty('--pc', p.color);
-        row.nm.append(dot, p ? (SPLICE.providers.filter(x => x.name === p.name).length < 2 ? p.name : p.name + ' · ' + p.command) : 'Direct');
+        row.nm.append(dot, p ? SPLICE.label(p) : 'Direct');
         row.m = Deck.meter(0, p ? p.color : 'var(--ink-faint)');
         row.ph.append(row.nm, row.v);
         row.row.append(row.ph, row.m);
@@ -1379,7 +1380,7 @@
     F.endBtn = rowBtn('End this session', 'Its conversation is kept', () => endSession(openId), true);
     if (!s.ended) acts.append(
       rowBtn('Stop', 'Ends the current request', () => stopSession(openId)),
-      rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { key: s.head, model: s.model })),
+      rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model })),
       rowBtn('Switch account…', 'Another login of its command', e => pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account)),
       rowBtn('Move to team…', 'A team, or a new one', e => pickTeam(e.currentTarget, openId)),
       rowBtn('Copy SendMessage line', 'Lets another session message it', () => copyLine(openId)),
@@ -1504,7 +1505,7 @@
       F.provKey = pk;
       const dot = h('span', 'rl-pdot');
       if (pr) dot.style.setProperty('--pc', pr.color); else dot.hidden = true;
-      F.provider.v.replaceChildren(dot, pr ? (SPLICE.providers.filter(x => x.name === pr.name).length < 2 ? pr.name : pr.name + ' · ' + pr.command) : 'Direct');
+      F.provider.v.replaceChildren(dot, pr ? SPLICE.label(pr) : 'Direct');
     }
     setTxt(F.account.v, loginNameOf(s) || 'None');
     setTxt(F.stateV, ago(Date.now() - s.since));
@@ -1576,14 +1577,17 @@
     const showProviders = () => ins.openBeside(anchor, el => {
       el.append(h('div', 'eyebrow', 'Continue on'));
       const list = h('div', 'pick-list');
-      SPLICE.providers.forEach(p => list.append(pickRow(p.name, p.command, () => showModels(p), !!cur && cur.key === p.key)));
+      // a move starts the session again on a provider's route (SPLICE): a provider with none is left out
+      SPLICE.providers.filter(p => p.route && p.models.length).forEach(p => {
+        list.append(pickRow(SPLICE.label(p), Deck.count(p.models.length, 'model'), () => showModels(p), !!cur && cur.p === p));
+      });
       el.append(list);
     }, document.body);
     const showModels = p => ins.openBeside(anchor, el => {
-      el.append(h('div', 'eyebrow', p.name + ' · ' + p.command));
+      el.append(h('div', 'eyebrow', SPLICE.label(p)));
       const list = h('div', 'pick-list');
       list.append(pickRow('Providers', 'Back', showProviders, false));
-      p.models.forEach(m => list.append(pickRow(m[0], m[1], () => { ins.close(); cb(p, m); }, !!cur && cur.model === m[1])));
+      p.models.forEach(m => list.append(pickRow(m[0], m[1], () => { ins.close(); cb(p, m); }, !!cur && m.slice(1, 4).includes(cur.model))));
       el.append(list);
     }, document.body);
     showProviders();
@@ -1643,7 +1647,7 @@
     await read();
   }
   async function setModelOf(id, p, m) {
-    const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.key, model: m[1] });
+    const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.route, model: m[1] });
     said(r, 'Continued on ' + m[0], 'Not moved');
     if (r.ok && openId === id) composer.setModel(p.id, m[0]);
     await read();
@@ -1816,7 +1820,7 @@
     onSend,
     onStop: () => { if (openId) stopSession(openId); },
   });
-  SPLICE.ready.then(() => { const p = SPLICE.providers[0]; if (p && !openId) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.command); });
+  SPLICE.ready.then(() => { const p = SPLICE.providers[0]; if (p && !openId) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
 
   /* ---------- the steering row: message, redirect, continue on another model, switch account, stop ---------- */
   $('#stMsg').addEventListener('click', () => composer.focus());
@@ -1835,7 +1839,7 @@
     redir.hidden = true;
     stRedir.setAttribute('aria-expanded', 'false');
   });
-  $('#stModel').addEventListener('click', e => { const s = S.get(openId); if (s) pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { key: s.head, model: s.model }); });
+  $('#stModel').addEventListener('click', e => { const s = S.get(openId); if (s) pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model }); });
   $('#stAcct').addEventListener('click', e => { const s = S.get(openId); if (s) pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account); });
   $('#stStop').addEventListener('click', () => { if (openId) stopSession(openId); });
 

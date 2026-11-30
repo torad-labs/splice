@@ -47,10 +47,11 @@
   const when = ts => ymd(ts) === ymd(A.readAt) ? clockS(ts) : `${dayOf(ts)} ${clock(ts)}`;
   const hourWord = ts => (WINS[win].byDay ? `${dayOf(ts)} ${new Date(ts).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}` : `${dayOf(ts)} ${new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric' })}`);
 
+  // every figure, row and filter is keyed by provider (its key, in a row's cmd); the head a request was read through
+  // rides on the row only for the routes that still take it (its trace)
   const provOf = cmd => SP.providerOf(cmd);
   const pc = cmd => (provOf(cmd) || {}).color || 'var(--ink-faint)';
-  // a provider is named alone, as the approved pages name it; its command is added only where two commands share the provider
-  const pname = cmd => { const p = provOf(cmd); return p ? (p.name === p.command || SP.providers.filter(x => x.name === p.name).length < 2 ? p.name : `${p.name} · ${p.command}`) : retired.has(cmd) ? `${cmd} · removed` : cmd; };
+  const pname = cmd => (provOf(cmd) ? SP.label(provOf(cmd)) : 'Another provider');
   const mainCmd = o => Object.entries(o.by || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || o.cmd;
   const RANK_A = ['var(--seg-a)', 'var(--seg-b)', 'var(--seg-c)', 'var(--seg-d)', 'var(--seg-e)'];
   const modelName = key => (key ? SP.modelName(key) : 'Model not recorded');
@@ -71,7 +72,7 @@
 
   /* ---------- the live read, in the page's shape ---------- */
   let A = { readAt: Date.now(), edges: edgesFor(Date.now()), since: 0, totals: {}, providers: [], accounts: [], models: [], sessions: [], projects: [], rows: [], sessionCount: null, projectCount: null, modelCount: null, accountCount: null };
-  let readOk = null, gates = new Map(), retired = new Map();
+  let readOk = null, gates = new Map(), commands = [];
   /* the doors other pages open the list with (?why=), each asked of the daemon the way Requests asked it (TurnsFilter.kt),
      so it narrows the whole window and not only the newest rows; ?order=price lists each command's highest priced first */
   const WHY = {
@@ -105,14 +106,14 @@
     await SP.ready;
     const now = Date.now(), edges = edgesFor(now), since = sinceOf(now, edges), COLS = edges.length - 1, asked = win;
     const colOf = ts => { if (ts < edges[0] || ts >= edges[COLS]) return -1; let k = 0; while (edges[k + 1] <= ts) k++; return k; };
-    // commands removed from Providers keep their history: their requests are read and listed under their own name
-    const [hd, rt] = await Promise.all([API.get('/api/heads'), API.get('/api/heads/retired')]);
+    // the daemon keeps requests under the key of the legacy head they came through, so the read walks those keys and
+    // files each under its provider
+    const hd = await API.get('/api/heads');
+    if (hd.ok) commands = ((hd.body && hd.body.heads) || []).map(x => ({ key: x.key, command: (SP.providerOf(x.key) || { key: x.key }).key }));
     if (hd.ok) gates = new Map(((hd.body && hd.body.heads) || []).map(x => [x.key, x.gate || {}]));
-    retired = new Map(((rt.ok && rt.body && rt.body.retired) || []).filter(x => !SP.providers.some(p => p.key === x.key)).map(x => [x.command || x.key, x.key]));
     // a filter the daemon can apply narrows every figure, the week and Where it went with the list, as Usage's did: a
     // command reads that command alone, a model, a login or a session is asked of the daemon (TurnsFilter.kt)
-    const all = [...SP.providers, ...[...retired].map(([command, key]) => ({ key, command }))];
-    const heads = ui.filter && ui.filter.kind === 'provider' ? all.filter(p => p.command === ui.filter.key) : all;
+    const heads = ui.filter && ui.filter.kind === 'provider' ? commands.filter(p => p.command === ui.filter.key) : commands;
     const narrow = filterAsk();
     const q = (key, extra) => '/api/perf/turns?' + new URLSearchParams({ head: key, since: String(since), time_zone: ZONE, local: '0', ...extra });
     const rowAsk = key => { const a = { n: String(ROWS_N), usage: '0', ...filterAsk() }; if (ui.order === 'price') a.order = 'price'; return Object.assign(a, whyAsk(key)); };
@@ -173,11 +174,19 @@
       const has = t && num(t.requests) > 0;
       const requests = has ? t.requests : eReq;
       if (!requests) return;
-      providers.push({
-        cmd, key: p.key, name: pname(cmd), requests, out: has ? num(t.output_tokens) : null, in: has ? num(t.input_tokens) : null, cached: has ? num(t.cached_tokens) : null,
+      const one = {
+        cmd, key: cmd, name: pname(cmd), requests, out: has ? num(t.output_tokens) : null, in: has ? num(t.input_tokens) : null, cached: has ? num(t.cached_tokens) : null,
         value: has ? num(t.plan_value_usd) + num(t.cost_usd) : eVal, paid: has ? num(t.cost_usd) : ePaid, failed: has ? num(t.failed_requests) : eFail,
         limited: has ? num(t.rate_limited_requests) : eLim, hours, hfail, hval,
-      });
+      };
+      // two heads of one provider read as that provider once
+      const same = providers.find(x => x.cmd === cmd);
+      if (!same) providers.push(one);
+      else {
+        const plus = (a, b) => (a == null || b == null ? null : a + b);
+        for (const k of ['requests', 'out', 'in', 'cached', 'value', 'paid', 'failed', 'limited']) same[k] = plus(same[k], one[k]);
+        for (const k of ['hours', 'hfail', 'hval']) same[k] = same[k].map((v, j) => v + one[k][j]);
+      }
       if (u) {
         for (const a of u.accounts || []) add(accounts, a.label || 'No login', { label: a.label || 'No login', cmd }, a, cmd);
         for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key) }, m, cmd);
@@ -309,18 +318,18 @@
     text: r => found.has(r.id),
   };
   /* ---------- the search over what was sent and what came back (GET /api/heads/{head}/trace/search, as Requests read it):
-     every command, a removed one through its retired record; a hit the newest rows do not hold is listed as its own row ---------- */
+     every key requests are kept under; a hit the newest rows do not hold is listed as its own row ---------- */
   let found = new Map(), foundFor = '';
   async function searchText(q) {
     foundFor = q;
-    const heads = [...SP.providers.map(p => [p.key, p.command]), ...[...retired].map(([command, key]) => [key, command])];
+    const heads = commands.map(c => [c.key, c.command]);
     const since = A.since || A.edges[0];
     const got = await Promise.all(heads.map(([key]) => API.get('/api/heads/' + encodeURIComponent(key) + '/trace/search?' + new URLSearchParams({ q, since: String(since), limit: '100' }))));
     if (foundFor !== q) return;
     found = new Map();
     heads.forEach(([key, cmd], i) => {
       const res = got[i];
-      if (!res.ok) { console.warn('search ' + cmd + ': ' + ((res.body && res.body.error) || res.status)); return; }
+      if (!res.ok) { console.warn('search ' + pname(cmd) + ': ' + ((res.body && res.body.error) || res.status)); return; }
       for (const hit of (res.body && res.body.hits) || []) {
         const id = hit.turn_id || hit.turn;
         found.set(id, hit.text ? String(hit.text).replace(/\s+/g, ' ').slice(0, 160) : '');

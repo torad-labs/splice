@@ -1,5 +1,5 @@
 // Activity (Night Deck), where the old Requests page's content now lives: the latest requests in the page's outcome words,
-// a removed command's requests listed under its own name, the doors other pages open the list with asked of the daemon
+// each under the provider it ran on (Nov 30, 2026: a removed head's requests are no longer listed apart), the doors other pages open the list with asked of the daemon
 // (?why=queued, Waited in line; ?order=price, Highest price), a request's glass with what it was worth on a plan, how long
 // it waited in line and how many requests its command was running when it arrived, and its full request read only once
 // opened; a model in the address narrows every figure (rewritten from usage-model-filter); "/" searches what was sent and returned. Through the real page against a stub daemon with made-up rows. (Rewritten from requests-row-words,
@@ -8,7 +8,7 @@
 // requests-cut, requests-group-doors, requests-login-names and unsent-figures pinned its own drawing and went with it.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const NOW = Date.now(), MIN = 60_000;
 const row = (turn: string, agoMin: number, over: Record<string, unknown> = {}) => ({
@@ -20,7 +20,6 @@ const ROWS: Record<string, unknown[]> = {
     row("t-plan", 2, { cost_usd: null, plan_value_usd: 1.25, cost_reason: "plan", account_label: "Harbor work", admit_held_ms: 900, inflight: 21 }),
     row("t-429", 5, { outcome: "error:rate-limited", out_tokens: 0, first_byte: null }),
   ],
-  gone: [row("t-gone", 9, { model: "made-up-old" })],
 };
 const outline = { kind: "turn", ts: NOW, client: { headers: { "x-made-up": "1" }, body_deferred: true }, answer: { status: 200, body_deferred: true } };
 
@@ -29,8 +28,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: { inflight: 2 } }] },
-    "/api/heads/retired": { retired: [{ key: "gone", command: "claude-gone" }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["made-up-1", "Made Up 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "made-up-1", label: "Made Up 1" }] }] },
     "/api/sessions": { sessions: [{ session_id: "s1aaaaaa-0000", name: "chart-writer", head: "acme", availability: "live", project: { name: "harbor" } }] },
     "/api/perf/turns": (url: URL) => {
@@ -62,14 +60,14 @@ async function at(address = ""): Promise<Page> {
 const asked = (path: string) => s.calls.filter((c) => c.path === path).map((c) => c.query);
 const glass = (page: Page) => page.locator(".lens:not([hidden])");
 
-test("the latest requests read in the page's words, a removed command's under its own name, and nothing live is asked of it", async () => {
+test("the latest requests read in the page's words, each under its provider's name and never its head's", async () => {
   const page = await at();
   try {
-    await expect(page.locator(".rw")).toHaveCount(3);
+    await expect(page.locator(".rw")).toHaveCount(2);
     await expect(page.locator(".rw.is-bad")).toContainText("Rate limited");
-    await page.locator(".rw", { hasText: "made-up-old" }).click();
-    await expect(glass(page)).toContainText("claude-gone · removed");
-    bunExpect(s.calls.filter((c) => /^\/api\/heads\/gone\/(turns\/live|capture|trace)/.test(c.path))).toEqual([]);
+    await page.locator(".rw.is-bad").click();
+    await expect(glass(page).locator(".lx-kv div", { hasText: "Provider" })).toContainText("Claude");
+    await expect(page.locator("body")).not.toContainText("claude-acme");
   } finally {
     await page.close();
   }

@@ -5,7 +5,7 @@
 // there.) Through the real pages against a stub daemon with a made-up conversation.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const CODE = "```ts\nexport function row(line: string): Tide {\n  const n = Number(line) + 42; // a note\n  return { time: \"00:14\", phase: n };\n}\n```";
@@ -21,7 +21,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme"}]),
     "/api/sessions": { reading: true, sessions: [SESSION] },
     "/api/teams": { teams: [] },
     "/api/sessions/history": { sessions: [] },

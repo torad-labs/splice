@@ -6,6 +6,7 @@
 package splice.daemonclient
 
 import splice.core.GATEWAY_VERSION
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe.HealthView
 import java.io.IOException
 import java.net.ConnectException
@@ -30,11 +31,13 @@ public class DaemonHealth {
         try {
             Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), PROBE_TIMEOUT_MS) }
             true
-        } catch (_: ConnectException) {
+        } catch (failure: ConnectException) {
+            HandledFailures.record("daemonClient.health.portRefused", failure)
             false
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // A connect timeout or other transient I/O error is ambiguous — treat as still-bound so an
             // uncertain signal never green-lights a racing cold start.
+            HandledFailures.record("daemonClient.health.portProbe", failure)
             true
         }
 

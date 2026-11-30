@@ -10,6 +10,7 @@
 // system that does not show it answers unknown, and only ancestry is checked there.
 package splice.tmux
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,9 +39,12 @@ internal object ForegroundProcess {
 
     /** Whether [pid]'s process group owns its terminal's foreground, or null when this system does not say. */
     fun inFront(pid: Long, proc: Path = Path.of("/proc")): Boolean? {
+        val statPath = proc.resolve(pid.toString()).resolve("stat")
+        if (!Files.isRegularFile(statPath)) return null
         val fields = try {
-            Files.readString(proc.resolve(pid.toString()).resolve("stat")).substringAfterLast(')').trim().split(' ')
-        } catch (_: IOException) {
+            Files.readString(statPath).substringAfterLast(')').trim().split(' ')
+        } catch (failure: IOException) {
+            HandledFailures.record("tmux.foregroundProcess.readStat", failure)
             return null
         }
         val group = fields.getOrNull(PGRP_FIELD)?.toLongOrNull()

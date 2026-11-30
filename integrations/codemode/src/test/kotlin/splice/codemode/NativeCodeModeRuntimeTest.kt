@@ -252,13 +252,13 @@ class NativeCodeModeRuntimeTest {
                 NativeCodeModeOptions(),
             )
             assertTrue(cell.advance() is CodeModeStep.Yielded)
-            var refused = false
-            try {
+            val refused = try {
                 runtime.startSession("capacity", "text('must not start');", emptySet())
-            } catch (_: CodeModeCapacityException) {
-                refused = true
+                null
+            } catch (failure: CodeModeCapacityException) {
+                failure
             }
-            assertTrue(refused)
+            assertNotNull(refused)
             cell.terminate()
             val resumed = runtime.startSession("capacity", "text('after release');", emptySet()).advance()
             assertEquals("after release", (resumed as CodeModeStep.Completed).output)

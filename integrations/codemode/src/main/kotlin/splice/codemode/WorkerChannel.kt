@@ -2,10 +2,11 @@
 package splice.codemode
 
 import kotlinx.coroutines.CancellationException
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,40 +57,30 @@ internal class WorkerChannel(
     }
 
     private fun destroyProcess() {
-        try {
-            process.destroyForcibly()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: RuntimeException) {
-            // A failed destroy must not prevent cleanup of the remaining streams.
-        }
+        // A failed destroy must not prevent cleanup of the remaining streams.
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { process.destroyForcibly() },
+            "codemode.workerChannel.destroyProcess",
+        )
     }
 
     private fun closeStream(stream: Closeable) {
-        try {
-            stream.close()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: IOException) {
-            // Cleanup continues; the process exit observer is the lifetime evidence.
-        } catch (_: RuntimeException) {
-            // Custom streams may throw unchecked; the other stream still needs closing.
-        }
+        // Cleanup continues; the process exit observer is the lifetime evidence.
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { stream.close() },
+            "codemode.workerChannel.closeStream",
+        )
     }
 
     private fun observeExitAfterWait() {
         if (waitForExit()) exited.complete(Unit)
     }
 
-    private fun waitForExit(): Boolean = try {
+    private fun waitForExit(): Boolean = Cancellables.runCatchingBestEffort {
         process.waitFor(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        false
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: RuntimeException) {
+    }.getOrElse { failure ->
         // A failed wait is not evidence of exit; onExit retains ownership.
+        HandledFailures.record("codemode.workerChannel.waitForExit", failure)
         false
     }
 }

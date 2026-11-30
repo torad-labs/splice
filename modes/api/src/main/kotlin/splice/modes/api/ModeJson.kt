@@ -4,11 +4,13 @@ package splice.modes.api
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import splice.core.util.HandledFailures
 
 internal object ModeJson {
     fun parse(text: String): JsonElement? = try {
         Json.parseToJsonElement(text)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("modes.api.modeJson.parse", failure)
         null
     }
 }

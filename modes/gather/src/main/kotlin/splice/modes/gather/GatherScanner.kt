@@ -2,6 +2,7 @@
 // limits, and ranks workspace-relative paths matching non-stopword terms from the session's first user message.
 package splice.modes.gather
 
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import java.io.IOException
 import java.nio.file.Files
@@ -122,9 +123,11 @@ internal class GatherScanner(
         Files.list(dir).use { stream ->
             stream.sorted(compareBy { it.fileName?.toString().orEmpty() }).toList()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.scanner.listChildrenIo", failure)
         emptyList()
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("modes.gather.scanner.listChildrenSecurity", failure)
         emptyList()
     }
 

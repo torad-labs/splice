@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.wire.CodeModeFrames
+import splice.core.util.HandledFailures
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.failure.CodeModeWorkerLostException
@@ -220,8 +221,9 @@ internal class SharedWorkerChannel(
                 if (!closed.get()) control(id, HostProtocol.close(), session)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // A failed host already closes every cell; it cannot keep guest state.
+                HandledFailures.record("codemode.sharedWorkerChannel.closeCell", failure)
             } finally {
                 cells.remove(id, lifetime)
                 lifetime.exited.complete(Unit)

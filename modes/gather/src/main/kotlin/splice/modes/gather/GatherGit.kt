@@ -2,6 +2,7 @@
 // and runs a strictly bounded, optional `git status --porcelain=v1` for a clean/dirty summary.
 package splice.modes.gather
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -84,11 +85,14 @@ internal class GatherGit(private val policy: GatherPolicy) {
     private fun resolveExistingDir(base: Path, relativeOrAbs: String): Path? = try {
         val target = base.resolve(relativeOrAbs).normalize()
         if (Files.isDirectory(target)) target.toRealPath() else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.git.resolveDirIo", failure)
         null
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("modes.gather.git.resolveDirPath", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("modes.gather.git.resolveDirSecurity", failure)
         null
     }
 
@@ -97,7 +101,8 @@ internal class GatherGit(private val policy: GatherPolicy) {
         if (!Files.isRegularFile(packed)) return null
         return try {
             Files.newBufferedReader(packed).use { reader -> scanPackedRefs(reader, refPath) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("modes.gather.git.readPackedRefs", failure)
             null
         }
     }
@@ -131,9 +136,11 @@ internal class GatherGit(private val policy: GatherPolicy) {
             builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
             builder.redirectErrorStream(false)
             builder.start()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("modes.gather.git.startStatusIo", failure)
             null
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("modes.gather.git.startStatusSecurity", failure)
             null
         } ?: return null
         return readStatusProcess(process)
@@ -158,11 +165,12 @@ internal class GatherGit(private val policy: GatherPolicy) {
         } else {
             null
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.git.readStatusIo", failure)
         process.destroyForcibly()
         null
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (interrupted: InterruptedException) {
+        HandledFailures.record("modes.gather.git.readStatusInterrupted", interrupted)
         process.destroyForcibly()
         null
     }
@@ -190,9 +198,11 @@ internal class GatherGit(private val policy: GatherPolicy) {
         } else {
             null
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.git.readSmallIo", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("modes.gather.git.readSmallSecurity", failure)
         null
     }
 

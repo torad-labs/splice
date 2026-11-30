@@ -1,6 +1,7 @@
 // Test-only archive made from the same worker bytes as the module or packaged runtime suite.
 package splice.codemode
 
+import splice.core.util.HandledFailures
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -29,7 +30,8 @@ internal class SwappedWorkerArchive(root: Path, classpath: String, archiveName: 
             // busy machine; a copy is only for a temp folder on another filesystem, which cannot link.
             try {
                 Files.createLink(jar, archive)
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("codemode.test.swappedWorkerArchiveLink", failure)
                 Files.copy(archive, jar)
             }
             this.classpath = (listOf(jar) + entries.filterNot { it == archive })

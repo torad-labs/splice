@@ -37,6 +37,7 @@ import splice.codemode.host.CodeModePoolTimes
 import splice.codemode.host.HostLaunch
 import splice.codemode.host.PoolLimits
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
@@ -137,12 +138,8 @@ class CodeModeHostDeadlineTest {
             try {
                 lock.withLock {
                     val first = boots.open(host)
-                    try {
-                        runBlocking { first.await() }
-                        error("the first boot must fail")
-                    } catch (_: IOException) {
-                        // Its observer is blocked by this test's placement lock.
-                    }
+                    // Its observer is blocked by this test's placement lock.
+                    assertThrows(IOException::class.java) { runBlocking { first.await() } }
                     val replacement = boots.open(host)
                     assertNotSame(first, replacement, "a failed generation must not be returned to its retry")
                     assertTrue(List(10) { boots.open(host) }.all { it === replacement })
@@ -246,11 +243,9 @@ class CodeModeHostDeadlineTest {
                 host.boot = CompletableDeferred(channel)
                 channel.close()
                 host.boot = null
-                try {
-                    drains.admit(session, channel, CodeModeHostMetrics())
-                    error("an old channel cannot admit into its cleared host generation")
-                } catch (_: CodeModeWorkerLostException) {
-                    // The host exit observer cleared placement before this old caller reached admission.
+                // The host exit observer cleared placement before this old caller reached admission.
+                assertThrows(CodeModeWorkerLostException::class.java) {
+                    runBlocking { drains.admit(session, channel, CodeModeHostMetrics()) }
                 }
                 assertEquals(0, process.opens.get(), "the cleared generation must reject before sending an open")
                 assertTrue(session.opening == null, "a late old caller must not poison the next generation's open")
@@ -295,8 +290,9 @@ class CodeModeHostDeadlineTest {
                 channel.awaitReady()
                 try {
                     drains.admit(session, channel, CodeModeHostMetrics())
-                } catch (_: CodeModeWorkerLostException) {
+                } catch (failure: CodeModeWorkerLostException) {
                     // The exit observer may win before the independently dispatched open completes.
+                    HandledFailures.record("codemode.test.admitRace", failure)
                 }
                 observer.join(5_000)
                 assertEquals(Thread.State.TERMINATED, observer.state, "the exit observer must have run")

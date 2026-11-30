@@ -3,6 +3,7 @@
 // or IPv6 TCP socket with its local address, port and state, keyed by that same inode.
 package splice.http.listen
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -83,11 +84,14 @@ internal class ProcDescriptors(
 
     /** The row [tablePath] holds for [inode], or null when this process's socket table has none or cannot be read. */
     private fun rowFor(tablePath: String, inode: String): List<String>? {
+        val file = proc.resolve(tablePath)
+        if (!Files.exists(file)) return null
         val table = try {
-            Files.readAllLines(proc.resolve(tablePath))
-        } catch (_: IOException) {
+            Files.readAllLines(file)
+        } catch (failure: IOException) {
             // A restricted /proc or IPv6-disabled kernel: the socket cannot be inspected here, so the caller lists
             // it as not an inspectable TCP socket with every other defect instead of aborting boot on the first one.
+            HandledFailures.record("http.procDescriptors.readTable", failure)
             return null
         }
         return table
@@ -99,11 +103,14 @@ internal class ProcDescriptors(
 
     /** The socket inode descriptor [fd] points at, or null when it points at something that is not a socket. */
     private fun inodeOf(fd: Int): String? {
+        val link = proc.resolve("self/fd/$fd")
+        if (!Files.isSymbolicLink(link)) return null
         val target = try {
-            Files.readSymbolicLink(proc.resolve("self/fd/$fd")).toString()
-        } catch (_: IOException) {
+            Files.readSymbolicLink(link).toString()
+        } catch (failure: IOException) {
             // The descriptor is not open, or is not a symlink this process may read: either way it is not a socket
             // this daemon can serve on, and the caller refuses the hand-off naming it.
+            HandledFailures.record("http.procDescriptors.readFdLink", failure)
             return null
         }
         return SOCKET_INODE.matchEntire(target)?.groupValues?.get(1)

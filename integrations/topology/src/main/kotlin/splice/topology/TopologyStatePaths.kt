@@ -11,6 +11,7 @@ import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,11 +56,14 @@ public class TopologyStatePaths(
 
     private fun onDisk(): Topology? {
         val path = TopologyLoader.configPath(envReader)
+        if (!Files.exists(path)) return null
         return try {
             TopologyLoader.parse(Files.readString(path))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("topology.statePaths.readConfig", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("topology.statePaths.parseConfig", failure)
             null
         }
     }

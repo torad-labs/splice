@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.codemode.CodeModeInvocationAction
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -183,9 +184,12 @@ internal class NativeCell(
             callbacks.close()
             delegates.close()
             scope.launch {
-                Cancellables.runCatchingBestEffort {
-                    observations.abandon()
-                }
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingBestEffort {
+                        observations.abandon()
+                    },
+                    "codemode.nativeCell.abandonObservations",
+                )
                 lease.close()
                 if (!advancing.isLocked) connection.events.release(sessionId, wireCellId)
             }

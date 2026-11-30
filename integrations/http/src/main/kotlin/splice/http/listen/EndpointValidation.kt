@@ -4,6 +4,7 @@
 package splice.http.listen
 
 import splice.core.listen.IpLiterals
+import splice.core.util.HandledFailures
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -71,7 +72,8 @@ internal class EndpointValidation(private val inspector: DescriptorInspector) {
 
     private fun resolvedAddresses(host: String): List<InetAddress> = try {
         InetAddress.getAllByName(host).toList()
-    } catch (_: UnknownHostException) {
+    } catch (failure: UnknownHostException) {
+        HandledFailures.record("http.endpointValidation.resolveHost", failure)
         emptyList()
     }
 

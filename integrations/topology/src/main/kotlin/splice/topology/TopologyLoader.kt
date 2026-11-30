@@ -22,6 +22,7 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.core.util.TopologyRefusal
 import splice.core.util.TopologyTypeFailure
@@ -323,10 +324,14 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
     /** Digest of the file as it is on disk RIGHT NOW; null when unreadable (fail open — an
      *  unreadable file must degrade the staleness signal, never break /health or a launch). */
-    public fun currentDigest(path: Path): String? = try {
-        sha256Hex(Files.readAllBytes(path))
-    } catch (_: IOException) {
-        null
+    public fun currentDigest(path: Path): String? {
+        if (!Files.exists(path)) return null
+        return try {
+            sha256Hex(Files.readAllBytes(path))
+        } catch (failure: IOException) {
+            HandledFailures.record("topology.currentDigest.read", failure)
+            null
+        }
     }
 
     /** sha-256 of splice.toml bytes, the one spelling of a topology digest: boot, [currentDigest] and

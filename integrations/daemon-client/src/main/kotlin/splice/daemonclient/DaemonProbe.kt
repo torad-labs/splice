@@ -14,6 +14,7 @@ import splice.core.head.HeldTurnReading
 import splice.core.usage.QuotaFull
 import splice.core.util.Cancellables
 import splice.core.util.FormEncoding
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.daemonclient.health.DaemonAuthReading
@@ -165,7 +166,10 @@ public object DaemonProbe {
             HealthProbe.Odd("it answered HTTP $status")
         } else {
             Cancellables.runCatchingCancellable { HealthProbe.Up(parseHealth(body)) }
-                .getOrElse { HealthProbe.Odd("its answer is not splice's /health") }
+                .getOrElse { failure ->
+                    HandledFailures.record("daemonClient.probe.parseHealth", failure)
+                    HealthProbe.Odd("its answer is not splice's /health")
+                }
         }
 
     /** The /health payload of any splice-shaped listener, or null when none answered: the probe's
@@ -274,7 +278,10 @@ public class TraceConfigProbe {
             DaemonProbe.request("http://127.0.0.1:$port/api/config?head=$key", bearer = bearer) {
                 parse(DaemonProbe.body(it))
             }
-        }.fold(onSuccess = { it }, onFailure = { null })
+        }.getOrElse { failure ->
+            HandledFailures.record("daemonClient.traceConfigProbe.read", failure)
+            null
+        }
 
     /** Parse only the typed effective switch; a missing or non-Boolean trace is not "off". */
     public fun parse(body: String): DaemonProbe.HeadTrace? {

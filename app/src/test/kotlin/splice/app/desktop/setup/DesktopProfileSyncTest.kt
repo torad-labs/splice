@@ -17,11 +17,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class DesktopProfileSyncTest {
-    // Changed Nov 23, 2026 (desktop-3p-parity): Splice's MCP servers now reach the gateway profile as every harness
-    // gets them. A server Splice hosts and a remote HTTP server, both skipped before, are entries naming the stdio
-    // bridge; a server Desktop starts itself is still a plain command.
+    // Changed Nov 30, 2026: `claude_desktop_config.json` keeps Claude Desktop connectors (migrating missing 1P Desktop
+    // entries without overwriting 3P ones) and Desktop-only modes, without injecting `~/.claude.json` general MCP
+    // servers that already translate to Claude Code, Codex, and agy.
     @Test
-    fun `syncInto gives 3P Splice's MCP servers through the bridge and 1P settings without overwriting 3P entries`(
+    fun `syncInto migrates 1P Desktop connectors and settings without injecting claude json MCP servers`(
         @TempDir tmp: Path,
     ) {
         val configRoot = tmp.resolve("config")
@@ -38,16 +38,14 @@ class DesktopProfileSyncTest {
         val text = Files.readString(targetAppData.resolve("claude_desktop_config.json"))
         val written = Json.parseToJsonElement(text).jsonObject
         val servers = written.getValue("mcpServers").jsonObject
-        val bridge = tmp.resolve("state/desktop-mcp").toAbsolutePath().toString()
+        assertEquals(setOf("shared", "filesystem"), servers.keys)
         assertEquals("custom-3p-cmd", command(servers, "shared"))
         assertEquals("npx", command(servers, "filesystem"))
-        assertEquals(bridge, command(servers, "ast-grep"), "a server Splice hosts goes through the bridge")
-        assertEquals(listOf("ast-grep"), args(servers, "ast-grep"))
-        assertEquals(bridge, command(servers, "remote-http"), "a server at a URL goes through the bridge")
-        assertEquals("uvx", command(servers, "scoped"), "a server Splice does not host is started by Desktop")
-        assertFalse("type" in servers.getValue("scoped").jsonObject)
+        assertFalse("ast-grep" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
+        assertFalse("remote-http" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
+        assertFalse("scoped" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
         assertFalse("example.invalid" in text || "Authorization" in text || "SECRET" in text, "no address or header")
-        assertTrue(Files.isExecutable(tmp.resolve("state/desktop-mcp")), "the bridge program is laid")
+        assertFalse(Files.exists(tmp.resolve("state/desktop-mcp")), "no bridge laid when no Desktop mode is bridged")
         val prefs = written.getValue("preferences").jsonObject
         assertEquals("light", prefs.getValue("theme").jsonPrimitive.content)
         assertEquals("true", prefs.getValue("quickEntry").jsonPrimitive.content)
@@ -172,9 +170,6 @@ class DesktopProfileSyncTest {
 
     private fun command(servers: JsonObject, name: String): String =
         servers.getValue(name).jsonObject.getValue("command").jsonPrimitive.content
-
-    private fun args(servers: JsonObject, name: String): List<String> =
-        servers.getValue(name).jsonObject.getValue("args").jsonArray.map { it.jsonPrimitive.content }
 
     private fun stdio(): JsonObject = buildJsonObject {
         put("started", buildJsonObject { put("command", "stdio-cmd") })

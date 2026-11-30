@@ -162,13 +162,13 @@ class DesktopModeServersTest {
     @Test
     fun `a server of the person's by a mode's name keeps the name in Desktop and at the bridge`() {
         Files.createDirectories(home)
-        // A server bound to a folder of theirs, which Desktop starts itself, so its entry shows whose it is.
+        // A server in `~/.claude.json` keeps the mode's name without being duplicated into `claude_desktop_config.json`.
         val project = Files.createDirectories(tmp.resolve("project"))
         val theirs = """{"command":"uvx","args":["their-harbor","$project"]}"""
         Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"harbor":$theirs}}""")
         val held = modes(PersonMcpNames(home, paths, env, "Linux"))
-        daemonSync(held)
-        assertEquals(theirs, servers().getValue("harbor").toString())
+        assertFalse(daemonSync(held), "general ~/.claude.json servers are not written into claude_desktop_config.json")
+        assertFalse(Files.exists(profile.resolve("claude_desktop_config.json")))
         assertEquals("true", ModeRows(held).row(checkNotNull(held.mode("harbor"))).getValue("server_taken").toString())
         assertNull(ModeMcp { held }.server("harbor", null, null), "the daemon's address for the name is theirs too")
         val seams = McpHarnessSyncSeams(osName = "Linux", frontLive = McpFrontCheck { _, _ -> false })

@@ -77,7 +77,7 @@ internal class ModeRows(private val modes: DaemonModes) {
         put("on_for", buildJsonArray { manifest.offer.onFor.forEach { add(it.wire) } })
         put("on", state(modes.everyHead(mode), "value"))
         putJsonObject("callers") { ModeCaller.entries.forEach { put(it.wire, state(modes.everyHead(mode, it), "on")) } }
-        putJsonObject("heads") { modes.heads.forEach { put(it, state(modes.state(mode, it), "on")) } }
+        putJsonObject("heads") { modes.providers.forEach { put(it, state(modes.state(mode, it), "on")) } }
     }
 
     private fun tools(mode: FoundMode) = buildJsonArray {

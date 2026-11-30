@@ -67,6 +67,7 @@ import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.SessionProject
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.config.UserHome
@@ -129,7 +130,7 @@ public class Daemon(
                 DaemonModes(
                     it.catalog,
                     topology.modes,
-                    topology.heads.keys.toList(),
+                    topology.providers.keys.toList(),
                     statePaths.stateDir,
                     theirs,
                     it.externalNames,
@@ -281,14 +282,16 @@ public class Daemon(
                 statePaths.headsDir,
                 controlPlane.gatherers,
                 HeadMcpServers(launchSpecFactory.headConfigDirs(), statePaths),
+                // A gateway route is keyed `providers.<p>` where a head of an older splice.toml took the name p; its
+                // modes are p's, switched under `[modes.<name>] heads.<p>`.
                 HeadAgentTools { key ->
                     controlPlane.modes?.takeIf { m ->
                         m.catalog.modes.any { it.manifest.kind == ModeKind.DOOR && it.tools.isNotEmpty() }
-                    }?.let { ModeTools(it, key) }
+                    }?.let { ModeTools(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
                 hooks = HeadModeHooks { key ->
                     controlPlane.modes?.takeIf { m -> m.catalog.modes.any { it.hooks.isNotEmpty() } }
-                        ?.let { ModeHooks(it, key) }
+                        ?.let { ModeHooks(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
             )
         }

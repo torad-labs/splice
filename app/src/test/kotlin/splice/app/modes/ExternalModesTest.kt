@@ -70,7 +70,8 @@ class ExternalModesTest {
         val topology = start.loaded.topology
         assertEquals(320_000L, topology.desktop.codeWindow)
         assertNotNull(start.boot.modes.catalog.mode("template"))
-        val modes = DaemonModes(start.boot.modes.catalog, topology.modes, topology.heads.keys.toList(), fixture.state)
+        val providers = topology.providers.keys.toList()
+        val modes = DaemonModes(start.boot.modes.catalog, topology.modes, providers, fixture.state)
         val caller = ModCaller("ada@team.example", "core", false)
         val request = ModRequest("GET", listOf("demo"), caller, emptyMap(), emptyMap(), ByteArray(0))
         val answer = assertInstanceOf(ModAnswer.Answered::class.java, ModeServerRoutes(modes).answer("demo", request))

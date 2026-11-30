@@ -90,7 +90,9 @@ public object ConfigFindings {
         val declared = CapabilityDeclarations(topology?.heads?.keys, messages = messages)
             .read(parts.capabilities.tables)
         val found = beside.modes?.of(mods.config, configDir ?: stateBase, topology)
-        val modes = ModeSettingsReader(topology?.heads?.keys, found?.names, served(topology)).read(parts.modes.tables)
+        // `[modes.<name>] heads.<key>` names a provider (0.7.0).
+        val modes = ModeSettingsReader(topology?.providers?.keys, found?.names, served(topology))
+            .read(parts.modes.tables)
         val elsewhere = declared.findings + modes.findings + mods.findings + desktop.findings +
             found?.findings.orEmpty()
         if (decoded == null) return refused(structural + TopologyTypeMismatch.all(text) + elsewhere)

@@ -396,7 +396,13 @@ internal class ManagedHeadFactory(
     }
 
     private fun headStoresOf(ctx: ProviderBuild, shared: SharedPool): HeadStores = HeadStores(
-        usageStore = UsageStore(statePaths.usageFile(ctx.key), statePaths.ratelimitFile(ctx.key)),
+        usageStore = statePaths.usageFile(ctx.key).let { usageFile ->
+            UsageStore(
+                usageFile,
+                statePaths.ratelimitFile(ctx.key),
+                seedUsageFile = statePaths.usageFile(shared.ownerKey).takeIf { it != usageFile },
+            )
+        },
         telemetry = HeadTelemetryStores(
             compactStats = CompactStats(statePaths.compactStatsFile(ctx.key)),
             // V4-133's archive, wired: a generation the 64 MB rotate retires is kept for the

@@ -327,4 +327,22 @@ class AccountPoolReadTest {
         assertEquals("the daemon's /api/accounts answered HTTP 503", row.detail)
         assertEquals("splice logs", row.fix)
     }
+
+    @Test
+    fun `gateway provider pools and pins are projected by provider key`() {
+        val pool = """{"account_pool":{"selected_label":"work","pinned_label":"work","accounts":[""" +
+            """{"label":"primary","primary":true,"selected":false,"available":true},""" +
+            """{"label":"work","primary":false,"selected":true,"available":true}]}}"""
+        val body = """{"accounts":[""" +
+            """{"heads":["claudex"],"gateway_labels":{"codex":"primary"},"label":"primary",""" +
+            """"available":true,"credential_present":true},""" +
+            """{"heads":["claudex"],"gateway_labels":{"codex":"work"},"label":"work",""" +
+            """"available":true,"selected":true,"credential_present":true}],""" +
+            """"head_pools":{"claudex":$pool},"provider_pools":{"codex":$pool}}"""
+        val read = assertInstanceOf(AccountPoolsRead.Read::class.java, AccountRosterProjection().read(body))
+        val codex = read.pools.getValue("codex")
+        assertEquals("work", codex.pinnedLabel)
+        assertEquals("work", codex.selectedLabel)
+        assertEquals(setOf("primary", "work"), codex.accounts.map { it.label }.toSet())
+    }
 }

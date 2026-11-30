@@ -866,4 +866,29 @@ class ClientCacheWriteTest {
         assertEquals(153_600, p.contextTotal(), "300k x 256k/500k, the factor the row carries")
         assertEquals(60, p.long("used_percentage"), "real 300k of the row's own 500k")
     }
+
+    @Test
+    fun `absent provider usage file seeds non-destructively from legacy head usage file`(@TempDir dir: Path) {
+        val now = 1_700_000_000_000L
+        val legacyFile = dir.resolve("claude-kimi-usage.json")
+        val legacyRate = dir.resolve("claude-kimi-ratelimit.json")
+        val legacy = UsageStore(legacyFile, legacyRate, clock = { now })
+        legacy.appendOutputTokens(420L)
+        legacy.flushNow()
+        val legacyBefore = Files.readString(legacyFile)
+
+        val providerFile = dir.resolve("kimi-usage.json")
+        val providerRate = dir.resolve("kimi-ratelimit.json")
+        val provider = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        val retained = provider.readState()
+        assertEquals(420L, retained.outputTokens5h)
+        assertEquals(1, retained.entries)
+        assertEquals(legacyBefore, Files.readString(legacyFile), "legacy file stays untouched")
+
+        provider.appendOutputTokens(80L)
+        provider.flushNow()
+        val reopened = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        assertEquals(500L, reopened.readState().outputTokens5h)
+        assertEquals(legacyBefore, Files.readString(legacyFile), "legacy file still untouched after provider write")
+    }
 }

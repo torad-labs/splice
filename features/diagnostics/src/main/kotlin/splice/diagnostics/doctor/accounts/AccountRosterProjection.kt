@@ -43,12 +43,11 @@ internal class AccountRosterProjection {
         val root = Json.parseToJsonElement(body).jsonObject
         val rows = requireNotNull(root["accounts"] as? JsonArray).filterIsInstance<JsonObject>()
         val byHead = rows.flatMap { row ->
-            (row["heads"] as? JsonArray).orEmpty().mapNotNull { value ->
-                (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(headKey::matches)
-                    ?.let { it to row }
-            }
+            keysOf(row).map { it to row }
         }.groupBy({ it.first }, { it.second })
-        val metadata = (root["head_pools"] as? JsonObject)?.let { pools.parse(it.toString()) }.orEmpty()
+        val headMeta = (root["head_pools"] as? JsonObject)?.let { pools.parse(it.toString()) }.orEmpty()
+        val providerMeta = (root["provider_pools"] as? JsonObject)?.let { pools.parse(it.toString()) }.orEmpty()
+        val metadata = headMeta + providerMeta
         val views = byHead.mapValues { (head, roster) -> view(head, roster, metadata[head]) }
         val native = byHead.flatMap { (head, roster) -> roster.mapNotNull { native(head, it) } }
         return AccountPoolsRead.Read(views, native, refusals.unkeyed(byHead)).also {
@@ -56,6 +55,14 @@ internal class AccountRosterProjection {
             it.accountNames = byHead.mapValues { (head, roster) -> names(head, roster) }
             it.accountRefs = byHead.mapValues { (head, roster) -> refs(head, roster) }
         }
+    }
+
+    private fun keysOf(row: JsonObject): List<String> {
+        val heads = (row["heads"] as? JsonArray).orEmpty().mapNotNull { value ->
+            (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(headKey::matches)
+        }
+        val providers = (row["gateway_labels"] as? JsonObject)?.keys.orEmpty().filter(headKey::matches)
+        return (providers + heads).distinct()
     }
 
     private fun view(head: String, rows: List<JsonObject>, metadata: HeadAccountPoolView?): HeadAccountPoolView {
@@ -143,11 +150,12 @@ internal class AccountRosterProjection {
     }
 
     private fun selector(head: String, row: JsonObject): String? {
+        val gatewayLabels = row["gateway_labels"] as? JsonObject
         val labels = row["account_labels"] as? JsonObject
-        val label = if (labels?.containsKey(head) == true) {
-            JsonScalars.str(labels, head)
-        } else {
-            JsonScalars.str(row, "selector_key") ?: JsonScalars.str(row, ACCOUNT_LABEL_FIELD)
+        val label = when {
+            gatewayLabels?.containsKey(head) == true -> JsonScalars.str(gatewayLabels, head)
+            labels?.containsKey(head) == true -> JsonScalars.str(labels, head)
+            else -> JsonScalars.str(row, "selector_key") ?: JsonScalars.str(row, ACCOUNT_LABEL_FIELD)
         }
         return (label ?: "primary").takeIf(AccountLabelPolicy::isSelector)
     }

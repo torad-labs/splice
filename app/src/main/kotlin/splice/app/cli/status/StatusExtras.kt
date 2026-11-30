@@ -27,11 +27,16 @@ internal class StatusExtras(private val accountPools: AccountPoolRead) {
                 "  accounts  ${YELLOW}not readable$RESET: ${read.reason}" + read.fix?.let { " (fix: $it)" }.orEmpty(),
             )
             is AccountPoolsRead.Read -> {
-                if (read.pools.isNotEmpty()) println()
-                read.pools.forEach { (key, view) ->
-                    val provider = lineup.owning(key) ?: return@forEach
+                val lines = lineup.providers.mapNotNull { provider ->
+                    val key = listOfNotNull(provider.key, provider.booksKey).firstOrNull(read.pools::containsKey)
+                        ?: return@mapNotNull null
+                    val view = read.pools.getValue(key)
                     val text = accountText.summary(view, read.accountNames[key].orEmpty())
-                    println("  accounts  $BOLD${provider.key}$RESET $text")
+                    "  accounts  $BOLD${provider.key}$RESET $text"
+                }
+                if (lines.isNotEmpty()) {
+                    println()
+                    lines.forEach(::println)
                 }
             }
         }

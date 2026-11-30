@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.testing.TestPorts
 import splice.core.topology.Topology
 import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriter
@@ -81,7 +82,7 @@ class ProviderModeSwitchTest {
     fun `an upgraded file whose mode the console switched on for a head still boots, with the mode on there`(
         @TempDir tmp: Path,
     ) {
-        val head = "\n[heads.claude-local]\nprovider = \"local\"\nport = 39101\n" +
+        val head = "\n[heads.claude-local]\nprovider = \"local\"\nport = ${TestPorts.reserve()}\n" +
             "discovery_prefix = \"claude-local--\"\npinned_model = \"m\"\n"
         val text = PROVIDERS_ONLY + head + "\n[modes.template]\nheads = { claude-local = true }\n"
 

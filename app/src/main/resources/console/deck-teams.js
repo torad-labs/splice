@@ -827,10 +827,14 @@
     const name = row('Name'); const i = h('input', 'lr-in'); i.placeholder = 'Team name'; i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('input', () => { draft.name = i.value.trim(); }); name.ctl.append(i); name.sv.remove(); body.append(name.r);
     const repo = row('Repo'); repo.sv.remove();
     repo.ctl.append(T.repos.length ? Deck.choice(T.repos.map(v => ({ v, label: v })), draft.repo, v => { draft.repo = v; }, { max: 0 }) : h('span', 'faint', 'No repo read yet')); body.append(repo.r);
-    const model = row('Model', 'For the lead and the builders'); model.sv.remove(); model.ctl.append(modelPicker(draft.head, draft.model, (head, id) => { draft.head = head; draft.model = id; })); body.append(model.r);
+    // a member starts Claude Code through a provider's launcher, and a provider the gateway serves alone has none yet:
+    // with no provider that can, the form says so here, and Create and start answers it without sending
+    const NONE = 'No provider here can start a team member yet';
+    const model = row('Model', 'For the lead and the builders'); model.sv.remove(); model.ctl.append(p0 ? modelPicker(draft.head, draft.model, (head, id) => { draft.head = head; draft.model = id; }) : h('span', 'faint', NONE)); body.append(model.r);
     const cnt = row('Builders'); cnt.sv.remove(); cnt.ctl.append(Deck.choice([1, 2, 3, 4].map(v => ({ v, label: String(v) })), draft.builders, v => { draft.builders = v; })); body.append(cnt.r);
     const go = row(''); go.r.querySelector('.lr-nm').remove();
     go.ctl.append(btn('btn primary', 'Create and start', () => commit(go.sv, async () => {
+      if (!draft.head) return { ok: false, status: 400, body: { error: NONE } };
       const nm = draft.name || `team-${T.teams.length + 1}`;
       const slots = [{ id: 'lead', role: 'Lead', head: draft.head, model: draft.model, lead: true },
         ...Array.from({ length: draft.builders }, (_, k) => ({ id: 'builder-' + (k + 1), role: 'Builder', head: draft.head, model: draft.model, lead: false }))];

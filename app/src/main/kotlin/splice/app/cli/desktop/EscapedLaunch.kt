@@ -7,6 +7,7 @@
 package splice.app.cli.desktop
 
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import sun.misc.Signal
 import sun.misc.SignalHandler
@@ -46,8 +47,9 @@ internal class EscapedLaunch(
      *  it had, or null when the runtime keeps the signal. */
     private fun relay(name: String): SignalHandler? = try {
         Signal.handle(Signal(name)) { send(name) }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // The runtime keeps this signal for itself (QUIT without -Xrs), so it is not relayed.
+        HandledFailures.record("cli.escaped_launch.relay_signal", failure)
         null
     }
 

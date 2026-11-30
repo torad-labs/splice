@@ -12,6 +12,7 @@ import splice.app.mods.install.ModBun
 import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -55,7 +56,8 @@ internal class ModCommand(
         val target = target(args, "--link") ?: return null
         val source = try {
             Path.of(target).toAbsolutePath()
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("cli.mod.parse_install_path", failure)
             err.line("splice mod: give a valid path to a mod folder or tarball")
             return PeerExit.BAD_USAGE
         }

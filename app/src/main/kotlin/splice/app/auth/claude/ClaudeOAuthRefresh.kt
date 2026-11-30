@@ -27,6 +27,7 @@ import kotlinx.serialization.json.put
 import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.RefreshAttempt
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -106,9 +107,11 @@ internal class ClaudeOAuthRefresh(
         val why = try {
             rotated(json.parseToJsonElement(text).jsonObject)?.let { return RefreshAttempt.Granted(it) }
             "token refresh answered without a usable credential"
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("auth.claude_oauth_refresh.parse_tokens", failure, log)
             "token refresh answered with something that is not JSON"
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("auth.claude_oauth_refresh.parse_tokens", failure, log)
             "token refresh answered with an unreadable credential"
         }
         log("[claude-account] $why\n")

@@ -25,6 +25,7 @@ import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.upstream.codemode.ProcessDispatchers
@@ -52,7 +53,7 @@ internal class McpHarnessRoutes(
     paths: StatePaths,
     home: Path? = null,
     env: EnvReader = paths.envReader,
-    log: LogSink = LogSink {},
+    private val log: LogSink = LogSink {},
     seams: McpHarnessSyncSeams = McpHarnessSyncSeams(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -100,7 +101,8 @@ internal class McpHarnessRoutes(
             HttpStatusCode.InternalServerError,
             "Could not update Splice MCP registry: ${SafeFailureText.render(failure)}",
         )
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("control.mcp_harness.import_permissions", failure, log)
         errorReply(HttpStatusCode.InternalServerError, HARNESS_PERMS_ERROR)
     }
 
@@ -117,16 +119,19 @@ internal class McpHarnessRoutes(
             HttpStatusCode.InternalServerError,
             "Could not sync Splice MCP harnesses: ${SafeFailureText.render(failure)}",
         )
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("control.mcp_harness.sync_permissions", failure, log)
         errorReply(HttpStatusCode.InternalServerError, HARNESS_PERMS_ERROR)
     }
 
     private suspend inline fun <reified T> decodeBody(call: ApplicationCall): T? = try {
         json.decodeFromString<T>(call.receiveText().ifBlank { "{}" })
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("control.mcp_harness.decode_body", failure, log)
         replyError(call, HttpStatusCode.BadRequest, "expected a JSON object")
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("control.mcp_harness.decode_body", failure, log)
         replyError(call, HttpStatusCode.BadRequest, "expected a JSON object")
         null
     }

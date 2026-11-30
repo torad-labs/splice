@@ -11,6 +11,7 @@ import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.OAuthAccountRefused
 import splice.oauth.OAuthPrimaryAccount
@@ -69,9 +70,9 @@ internal class ConsoleAccountsImpl(
      *  own start's to report: the file is gone either way. */
     private suspend fun rediscover(label: String, answered: AccountMutation, restart: HeadRestart) {
         if (answered != AccountMutation.Ok || label == PRIMARY_LABEL) return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort { restart.restart() },
-            "the login is removed or renamed on disk whether or not the head comes back",
+            "auth.console_accounts.rediscover_restart",
         )
     }
 

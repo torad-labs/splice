@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
@@ -42,7 +43,8 @@ internal class DaemonSessionAccounts : SessionAccounts {
     private fun rows(body: String): List<JsonObject> {
         val sessions = try {
             (Json.parseToJsonElement(body) as? JsonObject)?.get("sessions")
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("cli.daemon_sessions.parse_body", failure)
             null
         }
         return (sessions as? JsonArray).orEmpty().filterIsInstance<JsonObject>()

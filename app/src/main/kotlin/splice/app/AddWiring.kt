@@ -27,6 +27,7 @@ import splice.core.config.InstallPaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.launch.install.InstallCommand
@@ -153,14 +154,15 @@ internal class CommandLiveTurn(private val timeoutMs: Long = 120_000L) : AddLive
                 else -> null
             }
             AddLiveResult(problem == null, problem ?: "the head answered the check turn")
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("app.add_wiring.live_turn", failure)
             AddLiveResult(false, "the command or its answer could not be read; check its installation")
         } finally {
             // Only this check's foreground client, never the daemon it may have cold-started.
             if (process?.isAlive == true) process.destroyForcibly()
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(output) },
-                "private check output is removed after every attempt; cleanup must not hide its diagnosis",
+                "app.add_wiring.delete_live_output",
             )
         }
     }
@@ -187,7 +189,8 @@ internal class ConsolePrompter : AddPrompter {
         // line states exactly that.
         val line = try {
             readlnOrNull()?.trim()
-        } catch (_: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("app.add_wiring.console_prompt", failure)
             null
         }
         return line?.ifEmpty { default } ?: default

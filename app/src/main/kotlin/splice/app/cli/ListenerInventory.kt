@@ -22,7 +22,6 @@ import splice.topology.ConfigRead
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 
 /** Every address splice listens on is loopback; a socket manager binds exactly this and nothing wider. */
 private const val LISTEN_BIND = "127.0.0.1"
@@ -40,13 +39,15 @@ internal class ListenerInventory(
     /** 0 with the JSON on stdout; [CONFIG_REFUSED_EXIT] with the findings on stderr when boot would refuse. */
     fun print(): Int {
         val path = TopologyLoader.configPath(env)
-        val text = try {
-            Files.readString(path)
-        } catch (_: NoSuchFileException) {
+        val text = if (!Files.exists(path)) {
             null
-        } catch (failure: java.io.IOException) {
-            errors.line("splice: splice.toml cannot be read: ${SafeFailureText.render(failure)}")
-            return CONFIG_REFUSED_EXIT
+        } else {
+            try {
+                Files.readString(path)
+            } catch (failure: java.io.IOException) {
+                errors.line("splice: splice.toml cannot be read: ${SafeFailureText.render(failure)}")
+                return CONFIG_REFUSED_EXIT
+            }
         }
         val topology = if (text == null) {
             null

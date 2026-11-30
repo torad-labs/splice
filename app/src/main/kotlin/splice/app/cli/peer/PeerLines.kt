@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.URI
 import java.net.URISyntaxException
@@ -126,7 +127,8 @@ internal class PeerLines(private val out: TerminalOutput) {
     /** Only the host of a webhook URL is printed; its path and query may carry a token. */
     private fun host(url: String?): String = try {
         url?.let { URI(it).host } ?: "set"
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("cli.peer_lines.parse_webhook_url", failure)
         "set"
     }
 }

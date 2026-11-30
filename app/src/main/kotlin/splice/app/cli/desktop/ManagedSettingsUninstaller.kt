@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.PARENT_SETTINGS_KEY
 import splice.client.PARENT_SETTINGS_MERGE
 import splice.client.PROCESS_WRAPPER_KEY
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -181,8 +182,8 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         } finally {
             try {
                 Files.deleteIfExists(staged)
-            } catch (_: IOException) {
-                // Best-effort cleanup of staged non-secret JSON file.
+            } catch (failure: IOException) {
+                HandledFailures.record("cli.managed_settings_uninstaller.delete_staged", failure)
             }
         }
     }
@@ -212,7 +213,8 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         if (raw == launch.toString()) return true
         return try {
             Path.of(raw).toAbsolutePath().normalize() == launch.toAbsolutePath().normalize()
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("cli.managed_settings_uninstaller.parse_launch_path", failure)
             false
         }
     }

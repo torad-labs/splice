@@ -12,6 +12,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.GatewayMove
 import splice.core.topology.TopologyFileLock
 import splice.core.topology.TopologyFinding
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,9 +60,14 @@ internal class ConfigFixSession(
 
     /** The link's TARGET, never the link: a splice.toml linked into a dotfiles checkout is edited where it lives,
      *  so an atomic write cannot replace the link with a regular file and leave the target unfixed. */
-    private val file: Path = try {
-        requested.toRealPath()
-    } catch (_: java.io.IOException) {
+    private val file: Path = if (Files.exists(requested)) {
+        try {
+            requested.toRealPath()
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("cli.config_fix_session.real_path", failure)
+            requested
+        }
+    } else {
         requested
     }
 

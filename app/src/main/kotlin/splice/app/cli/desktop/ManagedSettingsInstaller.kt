@@ -16,6 +16,7 @@ import splice.client.PARENT_SETTINGS_KEY
 import splice.client.PARENT_SETTINGS_MERGE
 import splice.client.PROCESS_WRAPPER_KEY
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -152,8 +153,8 @@ internal class ManagedSettingsInstaller(
         } finally {
             try {
                 Files.deleteIfExists(staged)
-            } catch (_: IOException) {
-                // Best-effort cleanup of staged non-secret JSON file.
+            } catch (failure: IOException) {
+                HandledFailures.record("cli.managed_settings_installer.delete_staged", failure)
             }
         }
     }
@@ -170,7 +171,8 @@ internal class ManagedSettingsInstaller(
 
     internal fun readJsonObject(file: Path): JsonObject? = try {
         JsonScalars.strictObjectOrNull(Json, Files.readString(file), lastKeyWins = true)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.managed_settings_installer.read_json", failure)
         null
     }
 

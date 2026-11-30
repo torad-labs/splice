@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
@@ -80,7 +81,8 @@ internal class FallbackCommand(private val output: TerminalOutput, private val e
 
     private fun parsed(body: String): JsonObject? = try {
         Json.parseToJsonElement(body) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("cli.fallback.parse_reply", failure)
         null
     }
 

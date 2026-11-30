@@ -36,6 +36,7 @@ import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.models.discovery.Discovery
@@ -204,7 +205,10 @@ internal class ModelRosters(
         withTimeoutOrNull(deadline) {
             runInterruptible(ProcessDispatchers().io()) {
                 boundary.runCatchingDaemonBoundary { source.presenting(key, provider) ?: NO_CREDENTIAL }
-                    .getOrElse { CREDENTIAL_UNREADABLE }
+                    .getOrElse { failure ->
+                        HandledFailures.record("provider.model_rosters.read_credential", failure, log)
+                        CREDENTIAL_UNREADABLE
+                    }
             }
         } ?: CREDENTIAL_UNREADABLE
 

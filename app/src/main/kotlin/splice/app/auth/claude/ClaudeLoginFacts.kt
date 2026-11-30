@@ -11,6 +11,7 @@ import kotlinx.serialization.json.decodeFromStream
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.core.auth.CredentialKey
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -92,12 +93,17 @@ internal class ClaudeLoginFactsReader(
         decoded<ClaudeAccountRecord>(record)?.addedAtEpochMillis
 
     /** [file] decoded as [T]; null when it cannot be read or does not hold a [T]. */
-    private inline fun <reified T> decoded(file: Path): T? = try {
-        Files.newInputStream(file).use { json.decodeFromStream<T>(it) }
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private inline fun <reified T> decoded(file: Path): T? {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.newInputStream(file).use { json.decodeFromStream<T>(it) }
+        } catch (failure: IOException) {
+            HandledFailures.record("auth.claude_login_facts.read_file", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("auth.claude_login_facts.parse_file", failure)
+            null
+        }
     }
 }
 

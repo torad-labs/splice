@@ -166,14 +166,14 @@ internal object TomlStructurePreflight {
         }.toList()
 }
 
-/** V4-83: `public`, not `private` — `splice add-model` (in :app) edits the head roster by offset and must
- *  find its structure on the same mask this preflight uses (a comment or a string must not be able
- *  to fake or hide an array bracket in EITHER reader). Offsets are preserved byte-for-byte: every
- *  masked character is replaced in place, never removed. */
-public class TomlStructureMasker(private val text: String) {
+/** The file with its comments and strings masked, so the preflight and the loader read its structure without a comment
+ *  or a string faking or hiding a bracket. Internal since Nov 30, 2026 (0.7.0): `splice add-model` no longer edits a
+ *  head's roster by offset, so no other module reads it. Offsets are preserved byte-for-byte: every masked character
+ *  is replaced in place, never removed. */
+internal class TomlStructureMasker(private val text: String) {
     private val masked = StringBuilder(text)
 
-    public fun mask(): String {
+    fun mask(): String {
         var index = 0
         while (index < text.length) {
             val key = quotedAssignmentKey(index)

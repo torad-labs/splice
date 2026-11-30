@@ -52,7 +52,7 @@ internal class AddChecks(
      *  V4-220: one list for the CLI and the console, so neither can save past a check the other runs. */
     fun all(c: AddCandidate, live: Boolean, env: EnvReader): List<AddCheck> {
         val local = c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey
-        val keyEnv = c.provider.auth.effectiveApiKeyEnv(c.providerKey)
+        val keyEnv = c.provider.auth.effectiveApiKeyEnv(c.key)
         // Local runtimes need no operator key. Checks present only the non-secret placeholder,
         // never a real key the operator may have stored under the same env name.
         val checkEnv = if (local) {
@@ -60,7 +60,7 @@ internal class AddChecks(
         } else {
             env
         }
-        val listed = listedModels(c.provider, c.providerKey, checkEnv)
+        val listed = listedModels(c.provider, c.key, checkEnv)
         val runtime = if (local) {
             localRows(c.provider.baseUrl, c.provider.models.associate { row -> row.id to row.contextWindow })
         } else {
@@ -74,7 +74,7 @@ internal class AddChecks(
         ) + listOfNotNull(
             refused.ifEmpty { null }?.let { AddCheck("local runtime", false, "the runtime refuses $it") },
             runtime.unchecked?.let { AddCheck("local runtime", true, "rows not checked: $it") },
-            if (live) liveTurn(c.provider, c.providerKey, c.models.first(), checkEnv) else null,
+            if (live) liveTurn(c.provider, c.key, c.models.first(), checkEnv) else null,
         )
     }
 
@@ -91,7 +91,7 @@ internal class AddChecks(
         if (c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey) {
             AddCheck("credential", true, "local runtime needs no operator key")
         } else {
-            credential(c.providerKey, c.provider, env)
+            credential(c.key, c.provider, env)
         }
 
     /** Present AND usable: an OAuth file must carry token material the daemon could serve or refresh. A head that
@@ -217,5 +217,5 @@ internal class AddChecks(
         credentials.apiKey(provider, key, env)
 }
 
-/** What the credential check says of a head that forwards the person's own Claude login. */
-private const val FORWARDED_LOGIN = "none of its own: your Claude Code login is forwarded"
+/** What the credential check says of a provider whose models run on the Claude accounts added to splice. */
+private const val FORWARDED_LOGIN = "none in splice.toml: the gateway serves the Claude accounts added to splice"

@@ -13,12 +13,10 @@ class AddRefusalTextTest {
 
     private val refusals: List<AddRefusal> = listOf(
         AddRefusal.KeyTaken("fw"),
-        AddRefusal.KeyUnanswered("fw", "openai"),
-        AddRefusal.CommandTaken("claudex"),
         AddRefusal.Unparseable("bad table"),
         AddRefusal.NameRequired("api-key"),
         AddRefusal.BaseUrlRequired("api-key"),
-        AddRefusal.PortUnavailable(3100, 65535),
+        AddRefusal.SecondLogin("work", "codex"),
         AddRefusal.QuotedValue,
         AddRefusal.Models(AddModelProblem.None),
         AddRefusal.Models(AddModelProblem.Quoted),

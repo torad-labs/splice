@@ -93,9 +93,8 @@ internal sealed class AddRows {
 internal class AddModelVerb(
     private val select: SelectPrompt,
     private val multi: MultiSelectPrompt,
-    roster: RosterEditor = RosterEditor(HeadModelArray()::withAdded),
 ) {
-    private val compose = AddModelCompose(roster)
+    private val compose = AddModelCompose()
 
     /** The file is read before the prompts and written through AddWrite's re-read, so an edit made while
      *  a picker was open refuses the add instead of being renamed over (V4-220). */
@@ -104,26 +103,31 @@ internal class AddModelVerb(
         val planned = plan(TopologyLoader.loadOrMaterialize(path)) ?: return AddModelsResult.NothingWritten
         if (planned.models.isEmpty()) return AddModelsResult.NothingWritten
         return when (val composed = compose(existing, planned)) {
-            is RosterEdit.Refused -> AddModelsResult.Refused(composed.sentence)
-            is RosterEdit.Edited -> when (val written = AddWrite().replace(path, existing, composed.text)) {
+            is AddModelComposed.Refused -> AddModelsResult.Refused(composed.sentence)
+            is AddModelComposed.Edited -> when (val written = AddWrite().replace(path, existing, composed.text)) {
                 AddWritten.Written -> AddModelsResult.Written
                 is AddWritten.Refused -> AddModelsResult.Refused(AddRefusalText().modelStale(path.toString(), written))
             }
         }
     }
 
+    /** One OpenRouter provider is picked without asking; with several, the person picks one. */
     private fun plan(topology: Topology): AddModelPlan? {
         val offers = AddModelOffers().of(topology)
-        if (offers.isEmpty()) return null
-        val headPick = select.ask("Which head?", offers.map { SelectOption(it.headKey, it.headKey) }, 0)
-        val headKey = (headPick as? SelectOutcome.Chosen)?.value ?: return null
-        return pick(offers.first { it.headKey == headKey })
+        val offer = offers.singleOrNull() ?: offers.takeIf { it.isNotEmpty() }?.let(::which) ?: return null
+        return pick(offer)
+    }
+
+    private fun which(offers: List<AddModelOffer>): AddModelOffer? {
+        val options = offers.map { SelectOption(it.providerKey, it.providerKey) }
+        val picked = select.ask("Which provider?", options, 0) as? SelectOutcome.Chosen ?: return null
+        return offers.firstOrNull { it.providerKey == picked.value }
     }
 
     private fun pick(offer: AddModelOffer): AddModelPlan? {
         if (offer.remaining.isEmpty()) return AddModelPlan(offer, emptyList())
         val picked = multi.ask(
-            "Add OpenRouter models",
+            "Add OpenRouter models to ${offer.providerKey}",
             offer.remaining.map { SelectOption(it.id, it.label, it.id) },
             initiallySelected = emptySet(),
             minimum = 0,
@@ -132,16 +136,3 @@ internal class AddModelVerb(
         return AddModelPlan(offer, offer.remaining.filter { it.id in ids })
     }
 }
-
-/** V4-34 redo (2026-09-17): the `models = [...]` array on `[heads.KEY]` is the head's ROSTER, not a
- *  hint — Topology.modelsFor (Topology.kt:206) returns it verbatim and ignores every other provider
- *  row. The shipped starter declares one, so `splice add-model` writing only a
- *  `[[providers.KEY.models]]` table left the added id invisible on /v1/models. This edits the array
- *  in place: every byte OUTSIDE the brackets is preserved, and an id the array already names is a
- *  no-op, so a repeated add is idempotent.
- *
- *  Review 2026-09-17 (2): structure is found on the MASK — TomlStructureMasker blanks comments and
- *  string bodies at the SAME offsets — and every edit is applied to the original text at those
- *  offsets. Raw-text scanning read a commented-out `# { id = "..." }` as present (the add became a
- *  silent no-op) and let a `]` inside a comment close the array early, splicing the file mid-array
- *  and moving the corruption over splice.toml. */

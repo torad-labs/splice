@@ -1,5 +1,5 @@
 // NEW: LAYOUT-01 — the two verbs app composes, `splice add` over AddCommand and `splice add-model`
-// over AddModelVerb. Each keeps its test seams (the checks' network, the roster editor) internal; app
+// over AddModelVerb. Each keeps its test seams (the checks' network) internal; app
 // supplies only the terminal and the ports in AddSeams.
 package splice.configuration.add
 

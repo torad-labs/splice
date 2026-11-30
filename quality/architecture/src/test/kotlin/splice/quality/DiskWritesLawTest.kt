@@ -297,8 +297,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/accounts/src/main/kotlin/splice/accounts/pool/AccountNameStore.kt" to mapOf("writeAtomic0600(" to 1),
     "features/accounts/src/main/kotlin/splice/accounts/keys/KeyLedger.kt" to
         mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
-    // The live add check redirects into an owner-only temporary file, removed after each attempt.
-    "app/src/main/kotlin/splice/app/AddWiring.kt" to mapOf("Files.createTempFile(" to 1),
     // Oct 13: the second move rolls a daemon.log an older release wrote aside before the escaping writer's first line.
     "app/src/main/kotlin/splice/app/DaemonBoundary.kt" to mapOf(
         "Files.move(" to 2,

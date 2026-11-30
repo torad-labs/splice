@@ -191,21 +191,20 @@ refresh interval. Other hosted rosters keep their hourly cadence.
 Set it to `true` on a non-local endpoint whose chat template accepts earlier assistant
 `reasoning_content`, or `false` to disable it on a local one. Omit it to preserve the local or dialect default.
 
-### A second head on the same provider
+### A second provider of the same profile
 
-`splice add <profile> --name <key>` adds a second head for a profile you already use, for example a second ChatGPT or
-OpenRouter head with its own models.
+`splice add <profile> --name <key>` adds a second provider beside one you already use, at the same address, for
+example a second OpenRouter or DeepSeek key with its own models. It writes `[providers.<key>]` with
+`[providers.<key>.discovery] family` set to the first provider's family, and it reads its own key variable,
+`<KEY>_API_KEY` with dashes written as underscores. `--model <id>` sets its models in place of the profile's starter
+ones; a model the first provider does not declare is dropped, unless it declares none.
 
-| Flag | Effect |
-| --- | --- |
-| `--key provider` | Sends with the provider's key; adds only a head. |
-| `--key new` | Sends with a new key; adds a provider and a head. A new API-key provider reads `<KEY>_API_KEY`, dashes written as underscores. Under `--yes`, one of the two is required. |
-| `--command` | Needed for a second head on a profile that ships a command (such as `claude-openrouter`); only the local and api-key profiles name it `claude-<key>`. |
-| `--model <id>` | Sets the head's models in place of the profile's starter ones; on a provider the file already holds, a model it does not declare is dropped, unless none is declared. |
+A second ChatGPT, Grok, Kimi, Muse or Claude account is not a second provider: such a provider would read the same
+login. `splice add` refuses it and points to splice's accounts page (`splice console`), where a second account is
+added to the provider you have.
 
-The key takes lowercase letters, digits and dashes and must be new; splice picks a free port. A key, a command or a
-table that already exists is refused with a sentence naming it, and a duplicated TOML table is reported by name and
-line, never by value.
+The key takes lowercase letters, digits and dashes and must be new. A key or a table that already exists is refused
+with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
 
 ## Signing in
 

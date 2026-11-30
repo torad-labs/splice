@@ -1,5 +1,5 @@
-// NEW: V4-156 — `splice setup`'s post-install tail: which heads still need an OAuth sign-in, the
-// per-head sign-in prompts, and the closing next-steps block. Moved verbatim out of
+// NEW: V4-156 — `splice setup`'s post-install tail: which providers still need an OAuth sign-in, the
+// per-provider sign-in prompts, and the closing next-steps block. Moved verbatim out of
 // SetupCommand.kt, which reached concentration band HIGH.
 //
 // DECOMPOSED FOR THE RATIO, NOT FOR A DEFECT: SetupCommand.kt did not change at all in the range
@@ -15,12 +15,12 @@ package splice.app.cli.setup
 
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.CliSignIn
+import splice.configuration.add.LAUNCH_CLAUDE
 import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
-import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
@@ -40,33 +40,29 @@ internal class SetupSignIn(
     private val signIn = CliSignIn()
     private val confirm = ConsoleConfirm()
 
-    private fun pendingOAuthHeads(topology: Topology): List<PendingOAuthHead> =
-        topology.heads.entries.mapNotNull { (key, head) ->
-            val provider = topology.providers[head.provider] ?: return@mapNotNull null
-            if (AuthKindRegistry.isOAuth(provider.auth.kind) &&
-                !authPresent(provider.auth.file, provider.auth.kind)
-            ) {
-                PendingOAuthHead(key, head.claude.command ?: key)
-            } else {
-                null
+    /** The providers splice.toml holds whose login splice has not got yet, in its order, by key: a plan is a provider
+     *  (Nov 30, 2026, 0.7.0), so a file with no head offers every sign-in it needs. */
+    private fun pendingSignIns(topology: Topology): List<PendingSignIn> =
+        topology.providers.mapNotNull { (key, provider) ->
+            PendingSignIn(key).takeIf {
+                AuthKindRegistry.isOAuth(provider.auth.kind) && !authPresent(provider.auth.file, provider.auth.kind)
             }
         }
 
-    internal suspend fun signInPendingHeads(topology: Topology): Boolean {
-        val pending = pendingOAuthHeads(topology)
-        // No head waits for a sign-in: nothing to say. Until Nov 11, 2026 this printed "wrapper installed." under the
-        // spinner's own "Installed wrappers". The close below names every head still missing a credential and the
-        // command that fixes it.
+    internal suspend fun signInPending(topology: Topology): Boolean {
+        val pending = pendingSignIns(topology)
+        // No provider waits for a sign-in: nothing to say. Until Nov 11, 2026 this printed "wrapper installed." under
+        // the spinner's own "Installed wrappers". The close below names every provider still missing a credential and
+        // the command that fixes it.
         if (pending.isEmpty()) return true
         println(
             palette.paint(
                 palette.quiet,
-                "  Each subscription head signs in separately for splice (its own credential file, any account).",
+                "  Each subscription signs in separately for splice (its own credential file, any account).",
             ),
         )
         var ok = true
-        // By the head's key: setup retires the command of each plan it connects, so the command names nothing to run.
-        for ((key, _) in pending) {
+        for ((key) in pending) {
             if (confirm("Sign in to ${palette.paint(palette.signal, key)} now?", default = true)) {
                 if (!loginHead(key)) ok = false
             } else {
@@ -101,13 +97,10 @@ internal class SetupSignIn(
         // READINESS IS THE PREDICATE `splice status` USES. The first cut asked only whether an
         // OAuth head had its token file, so an api-key head with no key counted as ready — and on a
         // topology that listed it first, the wizard's largest word was a command that fails on
-        // launch. A head whose provider is missing is skipped, exactly as status skips it.
-        val heads = topology.heads.entries.mapNotNull { (key, head) ->
-            val provider = topology.providers[head.provider] ?: return@mapNotNull null
-            Triple(key, head, credentialed(key, provider))
-        }
-        val ready = heads.filter { it.third }.map { (key, head, _) -> selector(key, head) }
-        val pending = heads.filterNot { it.third }.map { "splice login ${it.first}" }
+        // launch. Each provider is a plan (Nov 30, 2026, 0.7.0): a file with no head lists every one.
+        val plans = topology.providers.map { (key, provider) -> Triple(key, provider, credentialed(key, provider)) }
+        val ready = plans.filter { it.third }.map { (key, provider, _) -> selector(key, provider) }
+        val pending = plans.filterNot { it.third }.map { "splice login ${it.first}" }
         println()
         println()
         println("      " + palette.strong + palette.signal + launch + palette.off)
@@ -142,11 +135,15 @@ internal class SetupSignIn(
         println()
     }
 
-    /** What to type in `claude` for [head]'s models: `/model <its pinned selector>`, or its key with none pinned. */
-    private fun selector(key: String, head: HeadConfig): String =
-        ConfiguredHeadSelector.of(head)?.let { "/model $it" } ?: key
+    /** What to type in `claude` for [provider]'s models: `/model <its selector>`, or its key where Claude Code picks
+     *  among Claude's own models or none is declared. */
+    private fun selector(key: String, provider: ProviderConfig): String =
+        ConfiguredHeadSelector.forProvider(key, provider)
+            ?.takeUnless { provider.auth.kind == AuthKind.Client.wire }
+            ?.let { "/model $it" }
+            ?: key
 
-    /** A head that can launch as-is: the client's own login, or a credential splice can find. */
+    /** A provider that is ready as it is: one on the Claude accounts added to splice, or a credential splice can find. */
     private fun credentialed(key: String, provider: ProviderConfig): Boolean =
         AuthKindRegistry.from(provider.auth.kind) == AuthKind.Client ||
             signIn.credentialConfigured(key, provider, env)
@@ -169,6 +166,3 @@ internal class SetupSignIn(
 
 /** The spaces between the longest command in the closing block and its description. */
 private const val VERB_GAP = 3
-
-/** The command that starts Claude Code on splice's door, beside the person's own `claude`. */
-internal const val LAUNCH_CLAUDE = "splice launch claude"

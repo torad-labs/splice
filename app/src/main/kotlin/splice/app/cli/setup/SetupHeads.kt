@@ -20,13 +20,13 @@ import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The catalogue row for Claude on the person's own plan (AddProfileCatalog's `claude`), which the tick list never
- *  offers: `claude` runs on splice's door, and `splice add claude` adds that head by command. */
+/** The catalogue row for Claude (AddProfileCatalog's `claude`), which the tick list never offers: its models run on the
+ *  Claude accounts added on splice's accounts page, and `splice add claude` adds the provider by command. */
 internal const val CLAUDE_PROFILE: String = "claude"
 
-/** One head the wizard can still sign in. Shared with SetupCommand.kt across the 2026-09-16
+/** One provider the wizard can still sign in, by its key. Shared with SetupSignIn.kt across the 2026-09-16
  *  split, hence internal rather than file-private. */
-internal data class PendingOAuthHead(val key: String, val command: String)
+internal data class PendingSignIn(val key: String)
 
 /** Multi-select over AddProfiles names. */
 internal fun interface HeadPicker {
@@ -36,7 +36,7 @@ internal fun interface HeadPicker {
     ): MultiSelectOutcome<String>
 }
 
-/** The models to write for one head, from its profile's own (SetupHeadChoices). */
+/** The models to write for one plan, from its profile's own (SetupHeadChoices). */
 internal fun interface ModelPicker {
     operator fun invoke(
         question: String,
@@ -51,11 +51,6 @@ internal fun interface ProfileAdd {
 
     /** The checkup at the end of setup. An add that is not the real one has none to run. */
     fun checkup(env: EnvReader) = Unit
-
-    /** The commands of the heads keyed [keys] retired (`splice claude retire`): custom head commands are deprecated,
-     *  so a plan setup connects serves its models in `claude` and keeps no command of its own. An add that is not the
-     *  real one retires nothing. */
-    fun retire(keys: List<String>, env: EnvReader) = Unit
 }
 
 /** Tick-list + install loop so SetupCommand stays under the function ceiling. */
@@ -79,8 +74,9 @@ internal class SetupHeads(
     }
 
     /** Returns what LANDED, which is a different list from what was ticked: `splice add` refuses a
-     *  command collision or a topology that stops parsing. The daemon restarts once, after the last head, so it boots
-     *  on every head that landed; with none landed nothing restarts. */
+     *  taken key or a topology that stops parsing. The daemon restarts once, after the last plan, so it boots
+     *  serving every provider that landed; with none landed nothing restarts. There is nothing to retire after: an add
+     *  writes a provider and links no command (Nov 30, 2026, 0.7.0). */
     suspend fun addAll(names: List<String>): List<String> {
         if (names.isEmpty()) return emptyList()
         val landed = mutableListOf<String>()
@@ -93,9 +89,6 @@ internal class SetupHeads(
         if (landed.isNotEmpty()) parts += "added ${landed.joinToString(", ")}"
         if (failed.isNotEmpty()) parts += "failed ${failed.joinToString(", ")}"
         println(parts.joinToString("; "))
-        // Each plan serves `claude` through the gateway; the command `splice add` linked for it is a deprecated custom
-        // head, which `splice doctor` would warn about right after setup made it (Nov 23, 2026).
-        if (landed.isNotEmpty()) add.retire(landed.map { profiles.find(it)?.head?.key ?: it }, env)
         return landed
     }
 
@@ -105,7 +98,7 @@ internal class SetupHeads(
     private fun announceByCommand(catalog: List<AddProfile>) {
         val named = catalog.map { it.name }.toSet()
         // door-default (docs/specs/door-default.md, decision 8): `claude` runs on the door, so the Claude plan left the
-        // list; the head that runs Claude's models on the person's own plan is still one command away.
+        // list; the provider its models run on is still one command away.
         if (CLAUDE_PROFILE in named) frame.step(CLAUDE_BY_COMMAND)
         val rows = BY_COMMAND.filterKeys { it in named }.values
         if (rows.isEmpty()) return
@@ -113,8 +106,9 @@ internal class SetupHeads(
         rows.forEach { frame.step("  $it") }
     }
 
+    /** The providers splice.toml holds: a plan is installed when its provider is there, with or without a head. */
     private fun installedKeys(path: Path): Set<String> = if (Files.exists(path)) {
-        TopologyLoader.parse(Files.readString(path)).heads.keys
+        TopologyLoader.parse(Files.readString(path)).providers.keys
     } else {
         emptySet()
     }
@@ -178,11 +172,11 @@ internal class SetupHeads(
 // choice off the wizard entirely, which is the half of V4-175 the operator asked for. `api-key`
 // and `local` stay excluded: both need a name, base URL and model before they can be added, and
 // the tick list cannot collect those values. Each is said as what it is and the command that adds it.
-// What the wizard says of the Claude plan, which is no row of the list: claude runs on splice's door, and a head keyed
-// claude puts it back on its own Claude login with the signed-in accounts' models beside Claude's (door-default,
-// decision 9), so the wizard no longer calls that head deprecated.
+// What the wizard says of the Claude plan, which is no row of the list: `splice add claude` writes the provider, whose
+// models run on the Claude accounts added on splice's accounts page, since the gateway never sends a person's own
+// Claude login (door-default, decision 9).
 private const val CLAUDE_BY_COMMAND =
-    "Claude's models on your own Claude plan, beside your signed-in accounts' in claude: splice add claude"
+    "Claude's models, on a Claude account you add on splice's accounts page: splice add claude"
 
 private val BY_COMMAND = mapOf(
     "api-key" to "another service that takes an API key: splice add api-key --name NAME --base-url URL",

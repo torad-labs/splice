@@ -145,7 +145,7 @@ Install splice (https://github.com/torad-labs/splice) on this machine and verify
    `splice add openrouter --yes`. The key store also works with a systemd-managed daemon.
 5. Run `splice doctor` and fix anything it flags. Every failing check prints its own
    fix command. Repeat until it reports no blockers.
-6. Tell me it's ready and that `claude-openrouter` launches Claude Code through OpenRouter.
+6. Tell me it's ready: `splice launch claude`, then `/model`, picks an OpenRouter model.
 ```
 
 The agent can drive that loop for the same reason you can: `splice doctor` prints the fix for every failing check.
@@ -252,8 +252,8 @@ This is the zero-config provider path. It uses a paid API key, not a subscriptio
 
 ```bash
 export OPENROUTER_API_KEY="…"     # vendor-issued pay-per-token API key
-splice add openrouter             # sign in, add the head and install its command
-claude-openrouter                 # launch it; splice status shows its loopback port
+splice add openrouter             # sign in and add [providers.openrouter]
+splice launch claude              # Claude Code on splice; pick an OpenRouter model with /model
 ```
 
 The daemon offers every text-producing, tool-capable model OpenRouter serves, read at start and every hour after. `splice add openrouter` writes `model_slots` to keep the opus, sonnet, haiku and fable tier mappings without restricting the picker, and ten `[[providers.openrouter.models]]` rows. Each model keeps its own window and price. Add or edit a row when you want your own label, window or rates.
@@ -275,8 +275,8 @@ Each of the ten rows carries the rate card read on September 29, 2026, and keeps
 
 No export handy? There are two other ways to get the key in. Both land in `~/.config/splice/keys.toml` (0600), which the daemon reads on every request, so a saved key needs no restart:
 
-- `claude-openrouter login`: a masked terminal prompt (the key never hits shell history, `ps`, or a session transcript).
-- Inside a `claude-openrouter` session, while the key is missing, Splice offers to capture it: paste the key as a **bare message** (nothing else in the text) and it is stored and blocked before it reaches the model. It never travels upstream. The session transcript still records the paste, so the masked `claude-openrouter login` stays the zero-trace path.
+- `splice add openrouter` without the key: it asks for it with a masked terminal prompt (the key never hits shell history, `ps`, or a session transcript).
+- `splice key set OPENROUTER_API_KEY`: the same masked prompt, at any time.
 
 An explicit `OPENROUTER_API_KEY` in the daemon's environment always wins over the store. `splice key set|list|unset` manages the store directly (`--stdin` for scripts):
 
@@ -287,11 +287,11 @@ splice key list
 
 ### Subscription setup: ChatGPT, Grok, Kimi or Muse
 
-Run `splice add codex`, `splice add grok`, `splice add kimi` or `splice add muse`. It adds the provider and head, chooses a free port, signs you in, links the command and offers to restart the daemon. Then launch `claudex`, `claude-grok`, `claude-kimi` or `claude-muse`.
+Run `splice add codex`, `splice add grok`, `splice add kimi` or `splice add muse`. It adds the provider, signs you in and offers to restart the daemon. Then run `splice launch claude` and pick the provider's model with `/model`.
 
 ```bash
-splice add codex      # ChatGPT sign-in; launches as claudex
-claudex
+splice add codex      # ChatGPT sign-in; adds [providers.codex]
+splice launch claude  # then /model claude-codex--<model>
 ```
 
 If the daemon is already running, finish pending work before a full `splice restart` to load topology changes; a `context_window` edit needs none (see [Long-session reliability](architecture-and-troubleshooting.md#long-session-reliability)). A head restart alone does not reload TOML. Splice keeps its own credentials; you don't need to share the vendor CLI's credential file. See [Credential locations](providers-and-accounts.md#credential-locations).

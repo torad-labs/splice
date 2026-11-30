@@ -908,8 +908,8 @@ context_window = 1000000
 # retired: upstreamRetries — since 0.4.0 splice decides how often a failed request is sent again from what failed;
 #     boot refuses the key, CLAUDEX_UPSTREAM_RETRIES and a saved value
 # wireTap = "0"                                             # bodies; how many of this provider's most recent upstream
-#                                                           #     REQUEST BODIES to keep, in memory only, for
-#                                                           #     `splice wire <provider>`. 0 (the default) keeps none.
+#                                                           #     REQUEST BODIES to keep, in memory only.
+#                                                           #     0 (the default) keeps none.
 #                                                           #     OPT-IN ON PURPOSE: a body carries the whole
 #                                                           #     conversation it was sent for. Set it on ONE provider
 #                                                           #     while you audit what splice sends (a system-prompt

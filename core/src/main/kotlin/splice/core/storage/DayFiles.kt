@@ -7,6 +7,7 @@ package splice.core.storage
 
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.io.InputStreamReader
@@ -244,7 +245,8 @@ public class DayFiles @JvmOverloads constructor(
             .onUnmappableCharacter(CodingErrorAction.REPLACE)
         return try {
             InputStreamReader(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), decoder).useLines { it.toList() }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("day_files.read_lines_vanished", failure)
             emptyList()
         }
     }

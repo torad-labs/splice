@@ -1,6 +1,7 @@
 // NEW: V4-457 source-derived inventory of JSONL days and binary body companions.
 package splice.core.storage
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.CodingErrorAction
@@ -50,7 +51,8 @@ internal class DayFileInventory(prefix: String) {
             Files.isSymbolicLink(file) -> null
             else -> throw IOException("not a regular day file: $file")
         }
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("day_file_inventory.regular_size_absent", failure)
         null
     }
 
@@ -59,13 +61,15 @@ internal class DayFileInventory(prefix: String) {
         val name = namePattern.matchEntire(file.fileName.toString())?.groupValues?.get(1) ?: return null
         val date = try {
             LocalDate.parse(name)
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("day_file_inventory.parse_day_date", failure)
             null
         }
         if (date != null) {
             val attrs = try {
                 Files.readAttributes(file, "basic:isRegularFile,isSymbolicLink", LinkOption.NOFOLLOW_LINKS)
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("day_file_inventory.stat_vanished", failure)
                 return null
             }
             if (attrs["isRegularFile"] != true && attrs["isSymbolicLink"] != true) {

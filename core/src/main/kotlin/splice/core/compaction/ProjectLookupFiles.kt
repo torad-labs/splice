@@ -7,6 +7,7 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import java.io.IOException
@@ -50,9 +51,11 @@ internal class ProjectLookupFiles(private val clock: ElapsedClock, private val h
 
     private fun list(dir: Path): List<Path>? = try {
         Files.list(dir).use { it.toList() }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("project_lookup.list_dir", failure)
         null
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("project_lookup.list_dir_iter", failure)
         null
     }
 
@@ -106,9 +109,11 @@ internal class ProjectLookupFiles(private val clock: ElapsedClock, private val h
             }
         }
         TranscriptProject(sessionId, cwd)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("project_lookup.read_transcript", failure)
         null
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("project_lookup.read_transcript_iter", failure)
         null
     }
 

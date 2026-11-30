@@ -33,7 +33,8 @@ public object LoopbackOverride {
     public fun isLoopback(url: String): Boolean {
         val host = try {
             URI(url).host
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("loopback_override.parse_url", failure)
             null
         }
         return host?.lowercase() in loopbackHosts
@@ -49,7 +50,8 @@ public object LoopbackOverride {
     private fun place(url: String): String {
         val parsed = try {
             URI(url)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("loopback_override.parse_default_url", failure)
             return "its default endpoint"
         }
         val host = parsed.host ?: return "its default endpoint"

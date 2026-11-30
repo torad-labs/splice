@@ -205,11 +205,12 @@ public object AsyncFileIo {
                 executor.execute(guarded)
             }
             true
-        } catch (_: RejectedExecutionException) {
+        } catch (failure: RejectedExecutionException) {
             accepted.decrementAndGet()
             releaseOwner()
             pending.decrementAndGet()
             recordDrop()
+            HandledFailures.record("async_file_io.submit_rejected", failure, LogSink {})
             false
         }
     }
@@ -281,10 +282,11 @@ public object AsyncFileIo {
     private fun awaitSettled(write: CompletableFuture<Boolean>?, timeoutMs: Long): Boolean = try {
         write?.get(timeoutMs, TimeUnit.MILLISECONDS)
         true
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("async_file_io.await_timeout", failure, LogSink {})
         false
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("async_file_io.await_interrupted", failure, LogSink {})
         false
     }
 

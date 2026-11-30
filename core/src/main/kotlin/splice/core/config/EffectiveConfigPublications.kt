@@ -1,6 +1,7 @@
 package splice.core.config
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.PerfWorkBudget
 
 /** Serializes bounded immutable notifications; persistence, hashing and gate reads belong to the app worker. */
@@ -41,7 +42,10 @@ internal class EffectiveConfigPublications(private val snapshots: ConfigSnapshot
                         false,
                     ),
                 )
-            }.onFailure { mutations = 2 }
+            }.onFailure { failure ->
+                HandledFailures.record("config.publish_overflow_observer", failure)
+                mutations = 2
+            }
             return
         }
         lease.use { publishHeld(listener, generation) }
@@ -62,7 +66,8 @@ internal class EffectiveConfigPublications(private val snapshots: ConfigSnapshot
         published = generation
         mutationAt = null
         mutations = 0
-        Cancellables.runCatchingBestEffort { listener.changed(observation) }.onFailure {
+        Cancellables.runCatchingBestEffort { listener.changed(observation) }.onFailure { failure ->
+            HandledFailures.record("config.publish_observer", failure)
             mutationAt = observation.unknownFromMs ?: observation.atMs
             mutations = 2
         }

@@ -7,6 +7,7 @@ import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 import splice.core.topology.validPortRange
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -154,7 +155,8 @@ public class ModsToml(private val text: String) {
 private class ModUrl(raw: String) {
     private val parsed = try {
         URI(raw).parseServerAuthority()
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("mods_toml.parse_mod_url", failure)
         null
     }
 

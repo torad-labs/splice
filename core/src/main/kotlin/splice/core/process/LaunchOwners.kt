@@ -3,6 +3,7 @@ package splice.core.process
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -85,12 +86,17 @@ public class LaunchOwners(
         )
     }
 
-    private fun record(file: Path): LaunchOwner? = try {
-        if (Files.size(file) > RECORD_LIMIT) null else json.decodeFromString<LaunchOwner>(Files.readString(file))
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun record(file: Path): LaunchOwner? {
+        if (!Files.exists(file)) return null
+        return try {
+            if (Files.size(file) > RECORD_LIMIT) null else json.decodeFromString<LaunchOwner>(Files.readString(file))
+        } catch (failure: IOException) {
+            HandledFailures.record("launch_owners.read", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("launch_owners.parse", failure)
+            null
+        }
     }
 
     /** Unknown, malformed and reused identities never name a head. A gone record is reaped. */

@@ -34,6 +34,7 @@
 package splice.core.config
 
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -439,7 +440,8 @@ public class StatePaths(
         val found = Files.readAttributes(path, "basic:$kind")[kind] == true
         val wrongKind = if (kind == FILE) "is not a file" else "is not a directory"
         if (found) RootProbe.Found else RootProbe.Unusable(wrongKind, unresolved = false)
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("state_paths.probe_absent", failure)
         RootProbe.Absent
     } catch (failure: IOException) {
         RootProbe.Unusable("could not be read (${SafeFailureText.render(failure)})", unresolved = true)

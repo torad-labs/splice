@@ -3,6 +3,7 @@ package splice.core.install
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 
@@ -23,9 +24,11 @@ private object SeatdPinResource {
         javaClass.getResourceAsStream("/seatd.json")?.bufferedReader()?.use {
             Json.parseToJsonElement(it.readText()) as? JsonObject
         }
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("seatd_pin_resource.parse", failure)
         null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_pin_resource.read", failure)
         null
     }
 }

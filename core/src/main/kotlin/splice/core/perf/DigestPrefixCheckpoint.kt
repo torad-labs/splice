@@ -1,6 +1,7 @@
 package splice.core.perf
 
 import kotlinx.serialization.json.JsonElement
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -104,7 +105,8 @@ internal class DigestPrefixCheckpoint(private val budget: InputDigestCheckpointB
     /** Clone support is provider-dependent; absence is an optimization miss, never a different digest. */
     private fun copy(value: MessageDigest): MessageDigest? = try {
         value.clone() as? MessageDigest
-    } catch (_: CloneNotSupportedException) {
+    } catch (failure: CloneNotSupportedException) {
+        HandledFailures.record("digest_prefix_checkpoint.clone", failure)
         null
     }
 

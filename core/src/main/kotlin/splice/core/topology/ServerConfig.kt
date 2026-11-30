@@ -11,6 +11,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.topology.telemetry.OtlpLaneAttribute
 import splice.core.topology.toml.TomlKeys
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Files
@@ -237,7 +238,8 @@ internal object WebUrls {
     fun read(text: String): URI? {
         val uri = try {
             URI(text)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("server_config.parse_web_url", failure)
             null
         }
         return uri?.takeIf { it.host != null && it.scheme in setOf("http", "https") }

@@ -49,20 +49,19 @@ public class AgedFiles(
         for (file in older(momentMs)) {
             val size = try {
                 Files.size(file)
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("aged_files.size_vanished", failure)
                 continue
             }
-            try {
-                Files.delete(file)
+            if (Files.deleteIfExists(file)) {
                 freed += size
-            } catch (_: NoSuchFileException) {
-                // Removed by its own store between the walk and now.
             }
         }
         return freed
     }
 
     private fun older(momentMs: Long): List<Path> {
+        if (!Files.exists(root, NOFOLLOW_LINKS)) return emptyList()
         try {
             Files.walk(root).use { walk ->
                 return walk
@@ -71,7 +70,8 @@ public class AgedFiles(
                     .filter { stamp(it) < momentMs }
                     .toList()
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("aged_files.walk_vanished", failure)
             return emptyList()
         } catch (failure: IOException) {
             throw IOException("cannot read $root: ${SafeFailureText.render(failure)}", failure)

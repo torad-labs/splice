@@ -9,6 +9,7 @@
 // unopened, any generation archived a full second before T.
 package splice.core.perf
 
+import splice.core.util.HandledFailures
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -35,7 +36,8 @@ public class PerfArchiveName(private val liveFile: String) {
         val stamp = name.removePrefix("$liveFile-").takeIf { it != name } ?: return null
         return try {
             LocalDateTime.parse(stamp, STAMP).toInstant(ZoneOffset.UTC).toEpochMilli()
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("perf_archive_name.parse_stamp", failure)
             null
         }
     }

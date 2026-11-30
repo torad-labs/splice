@@ -14,7 +14,9 @@
   the machine has. A `[remote.<command>]` left from the per-command days still loads, and its launch prints the door's
   add.
 - **Heads are no longer supported: everything runs through `claude` on the gateway.** Type `claude` and
-  `/model <selector>` for any provider's model, and every model name of today keeps working. `splice claude head` and `POST /api/claude/head` are gone, and the `head`,
+  `/model <selector>` for any provider's model, and every model name of today keeps working. **Removed:** `splice claude head`, `POST /api/claude/head` and
+  `POST /api/manager/head`; nothing switches `claude` onto a head any more. A `claude` already on a head keeps that
+  lane after the upgrade, and `splice claude door` moves it to the gateway. The `head`,
   `heads` and `command` aliases of `splice desktop --json`, `splice claude --json` and `splice sessions --json` are
   gone (read `provider` and `providers`; `splice desktop --json`'s `last_turn` names its `provider`). `splice claude
   retire --all` (or `retire <command>`) clears the old commands an earlier release linked, such as `claudex`, with a

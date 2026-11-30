@@ -20,6 +20,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.URLDecodeException
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.server.application.ApplicationCall
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.share.OutwardHeaders
 
@@ -72,8 +73,9 @@ internal class ProviderBound(keys: ServerKeys, private val log: LogSink) {
 
     private fun decoded(parameter: String): String = try {
         parameter.decodeURLQueryComponent()
-    } catch (_: URLDecodeException) {
+    } catch (failure: URLDecodeException) {
         // A `%` that starts no escape: the text is read as it was written, which heldIn was asked too.
+        HandledFailures.record("provider_bound.decode_query", failure, log)
         parameter
     }
 }

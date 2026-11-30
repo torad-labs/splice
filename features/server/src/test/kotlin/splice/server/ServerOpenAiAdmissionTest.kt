@@ -15,6 +15,7 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerState
 import splice.core.topology.UpstreamConfig
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.server.pool.PoolMemberObservation
@@ -176,7 +177,8 @@ internal class ServerOpenAiAdmissionTest {
         socket.soTimeout = IMMEDIATE_REFUSAL_MS
         return try {
             socket.getInputStream().bufferedReader().readLine()
-        } catch (_: SocketTimeoutException) {
+        } catch (failure: SocketTimeoutException) {
+            HandledFailures.record("server_openai_admission_test.stalled_upload_timeout", failure)
             null
         }
     }

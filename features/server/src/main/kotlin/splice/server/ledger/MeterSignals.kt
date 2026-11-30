@@ -3,6 +3,7 @@ package splice.server.ledger
 import kotlinx.coroutines.runInterruptible
 import splice.core.process.ProcessTree
 import splice.core.topology.ServerCostMeter
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_MULT_CHOICE
 import java.net.HttpURLConnection.HTTP_OK
@@ -32,7 +33,8 @@ internal class MeterSignals(private val configDir: Path) {
             meter.url != null -> runInterruptible { activeUrl(checkNotNull(meter.url)) }
             else -> runInterruptible { activeCommand(checkNotNull(meter.argv)) }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("meter_signals.probe", failure)
         false
     }
 

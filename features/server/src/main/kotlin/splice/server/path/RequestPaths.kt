@@ -15,13 +15,15 @@ import io.ktor.http.encodeURLPathPart
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.path
 import io.ktor.server.request.queryString
+import splice.core.util.HandledFailures
 
 internal class RequestPaths {
     /** [call]'s path as its segments: split at `/`, the empty ones dropped, each percent-decoded once. Null when a `%`
      *  in it starts no escape, which spells no path. */
     fun read(call: ApplicationCall): List<String>? = try {
         call.request.path().split('/').filter(String::isNotEmpty).map { it.decodeURLPart() }
-    } catch (_: URLDecodeException) {
+    } catch (failure: URLDecodeException) {
+        HandledFailures.record("request_paths.decode_url", failure)
         null
     }
 

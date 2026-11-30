@@ -12,6 +12,7 @@ import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -74,7 +75,8 @@ internal class DoctorProbes(
 
     private fun binaryCheck(spec: BinarySpec, envReader: EnvReader): DoctorCheck {
         val found = Cancellables.runCatchingCancellable { path.binaryOnPath(spec.name, envReader) }
-            .getOrElse {
+            .getOrElse { failure ->
+                HandledFailures.record("doctor_probes.binary_on_path", failure)
                 return DoctorCheck(spec.name, CheckStatus.WARN, "user shell PATH could not be read; not checked")
             } ?: return DoctorCheck(
             spec.name,
@@ -125,7 +127,8 @@ internal class DoctorProbes(
     // PATH the same way and must skip the same entries — one parser, two readers.
     internal fun safePath(raw: String): Path? = try {
         Paths.get(raw)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("doctor_probes.safe_path", failure)
         null
     }
 }

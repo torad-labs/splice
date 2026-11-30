@@ -8,6 +8,8 @@ package splice.lifecycle.start
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** The daemon a supervisor unit runs, as far as ownership goes: the HOME it lives under and the control port
@@ -57,6 +59,11 @@ internal class UnitOwner(
      *  homes. A path that does not resolve is compared as written. */
     private fun sameDirectory(a: Path, b: Path): Boolean = resolved(a) == resolved(b)
 
-    private fun resolved(path: Path): Path =
-        Cancellables.runCatchingCancellable { path.toRealPath() }.getOrElse { path.toAbsolutePath().normalize() }
+    private fun resolved(path: Path): Path {
+        if (!Files.exists(path)) return path.toAbsolutePath().normalize()
+        return Cancellables.runCatchingCancellable { path.toRealPath() }.getOrElse { failure ->
+            HandledFailures.record("unit_ownership.resolve_path", failure)
+            path.toAbsolutePath().normalize()
+        }
+    }
 }

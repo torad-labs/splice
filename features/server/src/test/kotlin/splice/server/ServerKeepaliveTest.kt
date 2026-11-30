@@ -20,6 +20,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
 import splice.core.topology.ServerLimits
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -322,7 +323,8 @@ internal class ServerKeepaliveTest {
                 box.accept().use { turn ->
                     try {
                         turn.getInputStream().readAllBytes().size
-                    } catch (_: IOException) {
+                    } catch (failure: IOException) {
+                        HandledFailures.record("server_keepalive_test.read_hangup", failure)
                         HUNG_UP_HARD
                     }
                 }

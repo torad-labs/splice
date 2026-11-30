@@ -1,6 +1,7 @@
 package splice.launch.recipe
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -31,16 +32,14 @@ internal class DoorSettingsFiles(private val dir: Path) {
     private fun sweep() {
         if (!Files.isDirectory(dir)) return
         val cutoff = Instant.now().minus(STALE_SETTINGS_HOURS, ChronoUnit.HOURS)
-        Cancellables.discard(
-            Cancellables.runCatchingBestEffort {
-                Files.newDirectoryStream(dir, "$SETTINGS_FILE_PREFIX*$SETTINGS_FILE_SUFFIX").use { stream ->
-                    stream.forEach { file ->
-                        if (isStale(file, cutoff)) Files.deleteIfExists(file)
-                    }
+        val swept = Cancellables.runCatchingBestEffort {
+            Files.newDirectoryStream(dir, "$SETTINGS_FILE_PREFIX*$SETTINGS_FILE_SUFFIX").use { stream ->
+                stream.forEach { file ->
+                    if (isStale(file, cutoff)) Files.deleteIfExists(file)
                 }
-            },
-            "stale door settings files are swept best-effort on the next launch",
-        )
+            }
+        }
+        HandledFailures.recordResult(swept, "door_settings_files.sweep")
     }
 
     private fun isStale(file: Path, cutoff: Instant): Boolean {

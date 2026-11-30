@@ -19,6 +19,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.DialectWires
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -99,7 +100,13 @@ internal class RuntimeHeadAdd(
      *  placeholder is harmless, a saved head with its key taken away is not. */
     private fun landed(key: String, env: EnvReader): Boolean = Cancellables.runCatchingCancellable {
         key in TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env))).providers
-    }.fold(onSuccess = { it }, onFailure = { true })
+    }.fold(
+        onSuccess = { it },
+        onFailure = { failure ->
+            HandledFailures.record("runtime_head_add.landed_check", failure)
+            true
+        },
+    )
 
     private fun profile(head: RuntimeHead, envVar: String): AddProfile = AddProfile(
         name = head.key,

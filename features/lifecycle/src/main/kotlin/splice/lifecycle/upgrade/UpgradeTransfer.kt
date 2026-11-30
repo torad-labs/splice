@@ -19,6 +19,7 @@
 package splice.lifecycle.upgrade
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import java.io.IOException
 import java.io.InputStream
@@ -92,7 +93,7 @@ internal class StallWatch(private val pacing: DownloadPacing) : AutoCloseable {
         if (now.stalled || pacing.clock() - last <= pacing.stallMs) return
         if (held.compareAndSet(now, now.copy(stalled = true))) {
             val closed = Cancellables.runCatchingCancellable { now.what.close() }
-            Cancellables.discard(closed, "a stalled leg is over whether or not its close went cleanly")
+            HandledFailures.recordResult(closed, "upgrade_transfer.close_stalled_leg")
         }
     }
 
@@ -246,7 +247,8 @@ internal class HttpTransfer(
      *  connection and a stall both end a leg, so it is never a reason to stop the download. */
     private fun next(body: InputStream, buffer: ByteArray): Int = try {
         body.read(buffer)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("upgrade_transfer.read_body", failure)
         DROPPED
     }
 

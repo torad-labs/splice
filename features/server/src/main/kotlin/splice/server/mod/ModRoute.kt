@@ -20,6 +20,7 @@ import splice.core.server.ModResponse
 import splice.core.server.ServerModRoutes
 import splice.core.server.modHeaders
 import splice.core.topology.ServerTeams
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.server.ServerCredentials
 import splice.server.ServerPeople
@@ -97,7 +98,8 @@ internal class ModRoute(
     /** [text] as a content type; a mode that wrote one Ktor cannot read answers as bytes. */
     private fun typeOf(text: String): ContentType = try {
         ContentType.parse(text)
-    } catch (_: BadContentTypeFormatException) {
+    } catch (failure: BadContentTypeFormatException) {
+        HandledFailures.record("mod_route.parse_content_type", failure)
         ContentType.Application.OctetStream
     }
 

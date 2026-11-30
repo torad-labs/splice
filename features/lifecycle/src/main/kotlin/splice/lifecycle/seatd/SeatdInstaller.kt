@@ -2,6 +2,7 @@ package splice.lifecycle.seatd
 
 import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
 import splice.lifecycle.upgrade.UpgradeFetch
@@ -112,7 +113,8 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
                 }
             } ?: messages.inProgress()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_installer.lock", failure)
         messages.notWritable(versions.root)
     }
 }

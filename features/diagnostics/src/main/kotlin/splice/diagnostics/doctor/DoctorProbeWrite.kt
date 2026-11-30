@@ -11,6 +11,7 @@ import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfKeys
 import splice.core.terminal.AgeText
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.diagnostics.doctor.report.DoctorRedaction
@@ -61,7 +62,8 @@ internal class DoctorProbeWrite(
             val detail = okDetail ?: dir.toString()
             val absent = " (not created yet: the daemon creates it on its first start, and $into is writable)"
             DoctorCheck(name, CheckStatus.INFO, if (into == dir) detail else detail + absent)
-        } catch (_: java.nio.file.AccessDeniedException) {
+        } catch (failure: java.nio.file.AccessDeniedException) {
+            HandledFailures.record("doctor_probe_write.access_denied", failure)
             // The label is read off the BRANCH, not off the caught throwable's runtime class: this
             // clause only ever stands in for AccessDeniedException, so naming it is a compile-time
             // fact and the reflective lookup that used to produce the same six syllables is gone.
@@ -76,7 +78,10 @@ internal class DoctorProbeWrite(
             val why = "${subject(dir, into)} is not writable (${SafeFailureText.render(e)})"
             DoctorCheck(name, CheckStatus.FAIL, why, "check free space: df -h $into")
         } finally {
-            probe?.let { p -> Cancellables.runCatchingCancellable { Files.deleteIfExists(p) } }
+            probe?.let { p ->
+                val cleaned = Cancellables.runCatchingCancellable { Files.deleteIfExists(p) }
+                HandledFailures.recordResult(cleaned, "doctor_probe_write.cleanup")
+            }
         }
     }
 
@@ -85,7 +90,8 @@ internal class DoctorProbeWrite(
     private fun provenAbsent(path: Path): Boolean = try {
         val _ = Files.readAttributes(path, "basic:isDirectory")
         false
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("doctor_probe_write.proven_absent", failure)
         true
     }
 
@@ -159,7 +165,8 @@ internal class DoctorProbeWrite(
             val port = JsonScalars.long(obj, PerfKeys.REFUSED_RUNTIME_PORT)?.takeIf { it in 1..MAX_RUNTIME_PORT }
             Triple(outcome, JsonScalars.long(obj, "ts") ?: 0L, port)
         }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("doctor_probe_write.parse_perf_row", failure)
         null
     }
 

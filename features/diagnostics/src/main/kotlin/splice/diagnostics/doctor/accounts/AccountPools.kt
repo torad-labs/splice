@@ -23,6 +23,7 @@ import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaJson
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
@@ -110,7 +111,10 @@ internal class AccountPoolProjection {
     /** Reads legacy pool fixtures; production roster readers use [parse] only for accompanying metadata. */
     fun read(body: String): AccountPoolsRead =
         Cancellables.runCatchingCancellable { AccountPoolsRead.Read(parse(body)) }
-            .getOrElse { AccountPoolsRead.Unread(OTHER_SHAPE, FIX_RESTART) }
+            .getOrElse { failure ->
+                HandledFailures.record("account_pools.parse", failure)
+                AccountPoolsRead.Unread(OTHER_SHAPE, FIX_RESTART)
+            }
 
     fun parse(body: String): Map<String, HeadAccountPoolView> =
         json.parseToJsonElement(body).jsonObject.mapNotNull { (head, value) ->

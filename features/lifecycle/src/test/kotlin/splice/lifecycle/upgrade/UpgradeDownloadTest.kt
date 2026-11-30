@@ -15,6 +15,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -64,8 +65,9 @@ internal class UpgradeDownloadTest {
     private fun cutsAllowed(answer: () -> Unit) {
         try {
             answer()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // The connection was cut on purpose ([cut]) or by the client closing a stalled body.
+            HandledFailures.record("upgrade_download_test.cut_connection", failure)
         }
     }
 

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import splice.server.ServerAnswer
 import splice.server.caller.TurnPrincipal
@@ -90,7 +91,8 @@ public class ServerAudit(
 
     private fun runCatchingParse(raw: String): JsonObject? = try {
         Json.parseToJsonElement(raw).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("server_audit.parse_entry", failure)
         null
     }
 }

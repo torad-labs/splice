@@ -2,6 +2,7 @@ package splice.launch.recipe
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.launch.LaunchModSettings
 import splice.launch.ModsOff
 import java.nio.charset.CharacterCodingException
@@ -47,7 +48,8 @@ internal object LaunchLabels {
     private fun validValue(value: String): Boolean = try {
         value.length <= MAX_LABEL_BYTES && !value.any(Char::isISOControl) &&
             value.encodeToByteArray(throwOnInvalidSequence = true).size <= MAX_LABEL_BYTES
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("launch_labels.encode_utf8", failure)
         false
     }
 

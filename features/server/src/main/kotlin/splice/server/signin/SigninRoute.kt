@@ -31,6 +31,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerSignin
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -137,9 +138,11 @@ internal class SigninRoute(
     private fun trade(body: JsonObject?): Trade? {
         val read = try {
             body?.let { json.decodeFromJsonElement(Trade.serializer(), it) }
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("signin_route.decode_trade", failure, log)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("signin_route.decode_trade_arg", failure, log)
             null
         } ?: return null
         val device = read.device.trim()

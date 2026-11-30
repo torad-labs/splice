@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import java.io.IOException
@@ -96,7 +97,8 @@ internal class McpHttpWire(
         version?.let { builder.header(PROTOCOL_HEADER, it) }
         val response = try {
             sends.response(client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofInputStream()))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_http_wire.open_session_stream", failure)
             return null
         }
         if (response.statusCode() in HTTP_OK_RANGE && streams(response)) return response.body()
@@ -118,8 +120,8 @@ internal class McpHttpWire(
         val request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(JsonWire.bytes(message))).build()
         val response = try {
             sends.response(client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()))
-        } catch (_: IOException) {
-            throw McpWireFailure("it could not be reached")
+        } catch (failure: IOException) {
+            throw McpWireFailure("it could not be reached", failure)
         }
         response.headers().firstValue(MCP_SESSION_HEADER).ifPresent { session = it }
         if (response.statusCode() !in HTTP_OK_RANGE) {

@@ -6,6 +6,7 @@ import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
@@ -47,7 +48,10 @@ internal class PromptPreview {
         }
         return when {
             observed is PreviewResult.Refused -> checkNotNull(observed)
-            resolved.isFailure -> PreviewResult.Refused("instruction file or matching patterns cannot be read")
+            resolved.isFailure -> {
+                HandledFailures.recordResult(resolved, "prompt_preview.resolve")
+                PreviewResult.Refused("instruction file or matching patterns cannot be read")
+            }
             else -> observed ?: PreviewResult.Refused("instruction file was not read")
         }
     }
@@ -72,7 +76,10 @@ internal class PromptPreview {
             }
         }.fold(
             onSuccess = { it },
-            onFailure = { PreviewResult.Refused("instruction file cannot be read") },
+            onFailure = { failure ->
+                HandledFailures.record("prompt_preview.read_file", failure)
+                PreviewResult.Refused("instruction file cannot be read")
+            },
         )
     }
 
@@ -89,6 +96,9 @@ internal class PromptPreview {
                 PreviewResult.Text(text)
             }
         },
-        onFailure = { PreviewResult.Refused("instruction file is not UTF-8 text") },
+        onFailure = { failure ->
+            HandledFailures.record("prompt_preview.decode_utf8", failure)
+            PreviewResult.Refused("instruction file is not UTF-8 text")
+        },
     )
 }

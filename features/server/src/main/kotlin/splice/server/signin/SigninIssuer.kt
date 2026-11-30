@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.topology.ServerSignin
 import splice.core.util.Cancellables
 import splice.core.util.FormEncoding
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
@@ -154,9 +155,11 @@ internal class SigninIssuer(
         val decoder = Base64.getUrlDecoder()
         return try {
             rsa.generatePublic(RSAPublicKeySpec(BigInteger(1, decoder.decode(n)), BigInteger(1, decoder.decode(e))))
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("signin_issuer.decode_jwk", failure)
             null
-        } catch (_: InvalidKeySpecException) {
+        } catch (failure: InvalidKeySpecException) {
+            HandledFailures.record("signin_issuer.jwk_key_spec", failure)
             null
         }
     }
@@ -176,7 +179,8 @@ internal class SigninIssuer(
     /** A request to [uri] with the answer timeout, or null when [uri] is no address. */
     private fun request(uri: String): HttpRequest.Builder? = try {
         HttpRequest.newBuilder(URI.create(uri)).timeout(Duration.ofMillis(ISSUER_ANSWER_MS))
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("signin_issuer.build_request", failure)
         null
     }
 

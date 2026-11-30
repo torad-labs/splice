@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.auth.COMMAND_STATE_FAILED
 import splice.core.auth.COMMAND_STATE_HELD
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import java.time.Instant
@@ -44,8 +45,13 @@ internal class HeadLines {
     private fun reason(head: JsonObject): String = JsonScalars.str(head, "reason").orEmpty()
 
     /** An RFC 3339 instant in this machine's own time, as `splice status` writes one; the text itself when unreadable. */
-    private fun local(at: String): String = Cancellables.runCatchingCancellable { Instant.parse(at) }
-        .fold(onSuccess = { LocalTimeText().at(it.epochSecond) }, onFailure = { at })
+    private fun local(at: String): String = Cancellables.runCatchingCancellable { Instant.parse(at) }.fold(
+        onSuccess = { LocalTimeText().at(it.epochSecond) },
+        onFailure = { failure ->
+            HandledFailures.record("head_lines.parse_instant", failure)
+            at
+        },
+    )
 }
 
 private const val UNSIGNED = "not signed in"

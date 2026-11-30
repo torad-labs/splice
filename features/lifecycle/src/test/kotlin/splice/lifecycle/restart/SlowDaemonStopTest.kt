@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -48,7 +49,8 @@ class SlowDaemonStopTest {
     private fun listening(port: Int): Boolean = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("slow_daemon_stop_test.probe_port", failure)
         false
     }
 

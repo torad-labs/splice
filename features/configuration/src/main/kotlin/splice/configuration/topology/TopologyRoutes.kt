@@ -38,6 +38,7 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 
@@ -69,7 +70,8 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
      *  gets the same answer, one 400 naming the shape expected, so the parse failure has nothing more to say. */
     private fun topologyObject(body: String): JsonObject? = try {
         json.parseToJsonElement(body).jsonObject[TOPOLOGY] as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("topology_routes.parse_body", failure)
         null
     }
 
@@ -109,7 +111,10 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
         // written, both holding their real secrets. A file that no longer decodes says restart.
         val restart = before.fold(
             onSuccess = { it.withoutLiveKeys() != topology.withoutLiveKeys() },
-            onFailure = { true },
+            onFailure = { failure ->
+                HandledFailures.record("topology_routes.decode_stored", failure)
+                true
+            },
         )
         return if (unreadable.isEmpty()) {
             // [stored] unmasked the secrets and decided the restart, so it is the base the write must still find.

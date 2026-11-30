@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.parse.lenientJson
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -42,7 +43,8 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
         builder.command(GathererDeadline.around(command.argv, limitS, env[PATH]))
         val process = try {
             builder.start()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("gatherer_run.start", failure)
             return WorkerEnd.Failed("it could not be started")
         }
         return coroutineScope {
@@ -60,8 +62,9 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
     private fun read(process: Process, input: String, progress: WorkerProgress): WorkerEnd {
         try {
             process.outputStream.use { it.write(input.toByteArray(StandardCharsets.UTF_8)) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // it stopped reading its input: what it does next is read from its stream and its exit as any other run
+            HandledFailures.record("gatherer_run.write_stdin", failure)
         }
         var result: WorkerEnd? = null
         process.inputStream.bufferedReader(StandardCharsets.UTF_8).useLines { stream ->

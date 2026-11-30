@@ -31,6 +31,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import kotlin.time.Duration
@@ -138,8 +139,9 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
 internal class StreamedBodies {
     fun asks(body: ByteArray): Boolean = try {
         (Json.parseToJsonElement(String(body)) as? JsonObject)?.get(STREAM_FIELD) == JsonPrimitive(true)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // Not JSON: whatever the head answers it with, it is not a stream to keep alive.
+        HandledFailures.record("quiet_wire.parse_stream_flag", failure)
         false
     }
 }

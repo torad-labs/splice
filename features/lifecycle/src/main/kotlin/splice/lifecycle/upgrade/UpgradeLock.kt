@@ -5,6 +5,7 @@
 // (concentration, 2026-09-14).
 package splice.lifecycle.upgrade
 
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
@@ -33,7 +34,8 @@ internal class ReleaseLock(val path: Path) {
             // null: another process holds it; Overlapping: this process does (a test, or a nested run).
             val lock = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("upgrade_lock.overlapping_lock", failure)
                 null
             }
             lock?.use { run() }

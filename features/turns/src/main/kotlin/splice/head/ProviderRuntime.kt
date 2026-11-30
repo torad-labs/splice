@@ -100,8 +100,6 @@ public class ProviderRuntime(
         }
     }
 
-    public fun modelsJson(): String = turns.diagnostics.modelsJson()
-
     /** The plan window the provider reads fully used now, if one is: a reading, never a refusal (V4-452). */
     public fun quotaFull(): QuotaFull? = deps.turnQuota.full(deps.traffic.held)
 

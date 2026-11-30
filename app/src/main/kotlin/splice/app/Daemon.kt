@@ -122,7 +122,11 @@ public class Daemon(
     /** The console's sign-in and account edits, in place of the daemon's own (ConsoleAccountsImpl over the config file
      *  and each provider's own sign-in flow), assigned before [start]. Null, every start Main makes, keeps the daemon's
      *  own; a test that cannot run a provider's real sign-in hands one whose flow it scripts. */
-    internal var accounts: ConsoleAccounts? = null
+    internal var accounts: ConsoleAccounts?
+        get() = controlPlane.accounts
+        set(value) {
+            controlPlane.accounts = value
+        }
 
     /** The modes this jar carries, as boot read them (modes/README.md), assigned by Main before [start]: the daemon
      *  then holds them with splice.toml's switches, for the control plane's routes and every head's door. */
@@ -380,7 +384,6 @@ public class Daemon(
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
         controlPlane.adopted = adopted
         controlPlane.handOver = handOver
-        controlPlane.accounts = accounts
         controlPlane.gatewayRoutes = providers
         headServerFactory.adopted = adopted
         controlPlane.prepareModObservations(topology.providers)

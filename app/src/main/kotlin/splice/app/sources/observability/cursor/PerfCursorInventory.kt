@@ -1,6 +1,7 @@
 package splice.app.sources.observability.cursor
 
 import splice.core.perf.PerfArchiveName
+import splice.core.util.HandledFailures
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -30,12 +31,14 @@ internal class PerfCursorInventory(private val live: Path, private val archive: 
         candidates.sortBy { names.rotatedAt(it.fileName.toString()) }
         val rolled = rolled()
         for (path in listOf(rolled, live)) {
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue
             try {
                 val attributes = attributes(path)
                 val past = path == rolled && names.endsBefore(attributes.modified, sinceMs)
                 if (attributes.isRegularFile && !past) candidates.add(path)
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
                 // An absent live generation carries no records.
+                HandledFailures.record("perf_cursor_inventory.live_missing", failure)
             }
         }
         return candidates
@@ -48,13 +51,15 @@ internal class PerfCursorInventory(private val live: Path, private val archive: 
 
     private fun archived(sinceMs: Long): ArrayList<Path> {
         val root = archive ?: return ArrayList()
+        if (!Files.exists(root)) return ArrayList()
         return try {
             val paths = Files.newDirectoryStream(root).use { paths ->
                 paths.asSequence().filter { opens(it, sinceMs) }.take(PERF_CURSOR_MAX_SEGMENTS + 1).toList()
             }
             if (paths.size > PERF_CURSOR_MAX_SEGMENTS) throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_LIMIT)
             ArrayList(paths)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_cursor_inventory.archive_missing", failure)
             ArrayList()
         }
     }

@@ -3,6 +3,7 @@ package splice.app.mcp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import splice.upstream.codemode.ProcessDispatchers
@@ -33,10 +34,12 @@ internal class NativeCodexMcpRpc(private val log: LogSink) {
         } catch (cancelled: CancellationException) {
             session.close()
             throw cancelled
-        } catch (_: NativeCodexMcpRpcFailure) {
+        } catch (failure: NativeCodexMcpRpcFailure) {
+            HandledFailures.record("native_codex_mcp_rpc.initialize_rpc", failure)
             session.close()
             null
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_rpc.initialize_io", failure)
             session.close()
             null
         }
@@ -57,9 +60,11 @@ internal class NativeCodexMcpRpc(private val log: LogSink) {
                     }
                     .start()
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_rpc.start_io", failure)
             null
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_rpc.start_security", failure)
             null
         }
 }
@@ -68,7 +73,7 @@ internal fun interface NativeCodexMcpBlockingOperation<T> {
     operator fun invoke(): T
 }
 
-internal class NativeCodexMcpRpcFailure(val reason: String) : Exception(reason)
+internal class NativeCodexMcpRpcFailure(val reason: String, cause: Throwable? = null) : Exception(reason, cause)
 
 internal fun interface NativeCodexMcpDialog<T> {
     suspend operator fun invoke(): T

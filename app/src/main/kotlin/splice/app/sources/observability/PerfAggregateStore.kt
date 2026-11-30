@@ -9,6 +9,7 @@ import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfSinkStatus
 import splice.core.util.AsyncFileIo
 import splice.core.util.FileIoSink
+import splice.core.util.HandledFailures
 import splice.core.util.PerfWorkBudget
 import splice.core.util.PerfWorkPhase
 import splice.core.util.WallClock
@@ -44,9 +45,11 @@ public class PerfAggregateStore(directory: Path, private val identity: PerfIdent
                     )
                 }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_aggregate_store.read_checkpoint_io", failure)
             issue(PerfIssue("checkpoint_read_error", HISTORY_SINK))
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_aggregate_store.read_checkpoint_malformed", failure)
             issue(PerfIssue("checkpoint_malformed", HISTORY_SINK))
         }
     }
@@ -65,10 +68,12 @@ public class PerfAggregateStore(directory: Path, private val identity: PerfIdent
                 if (saved.configRevision != identity.configRevision) issue(PerfIssue("config_changed", HISTORY_SINK))
             }
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_aggregate_store.open_writer_io", failure)
             issue(PerfIssue("writer_open_failed", HISTORY_SINK))
             false
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_aggregate_store.open_writer_identity", failure)
             issue(PerfIssue("writer_identity_limit", HISTORY_SINK))
             false
         }
@@ -184,7 +189,8 @@ public class PerfAggregateStore(directory: Path, private val identity: PerfIdent
                 files.checkpoint(PerfHistoryCheckpoint(identity, durableUntil, clean, evidence()))
                 if (clean) writer.clean()
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_aggregate_store.close_checkpoint", failure)
             issue(PerfIssue("close_checkpoint_failed", HISTORY_SINK))
         } finally {
             writer.close()
@@ -207,10 +213,12 @@ public class PerfAggregateStore(directory: Path, private val identity: PerfIdent
             costs.disk(files.inventory().sumOf { it.bytes })
         }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_aggregate_store.persist_io", failure)
         issue(PerfIssue("checkpoint_write_error", HISTORY_SINK))
         false
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("perf_aggregate_store.persist_malformed", failure)
         issue(PerfIssue("checkpoint_malformed", HISTORY_SINK))
         false
     }

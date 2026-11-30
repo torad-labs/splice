@@ -49,6 +49,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.head.usage.AccountOnPlan
@@ -78,8 +79,9 @@ internal class EconomicsBackfill(
         // refusal still standing to whoever looks at the head's state.
         try {
             Files.deleteIfExists(perf.files.stateFile("backfill-refusal"))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Nothing reads it; a later start removes it.
+            HandledFailures.record("economics_backfill.delete_legacy_refusal", failure)
         }
     }
 
@@ -182,22 +184,29 @@ internal data class BackfillEdge(val from: Long, val reach: Long, val tearRule: 
 internal class BackfillEdgeFile(private val path: Path) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun load(): BackfillEdge? = try {
-        json.decodeFromString(BackfillEdge.serializer(), Files.readString(path)).takeIf { it.tearRule == TEAR_RULE }
-    } catch (_: IOException) {
-        null
-    } catch (_: SerializationException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    fun load(): BackfillEdge? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.decodeFromString(BackfillEdge.serializer(), Files.readString(path)).takeIf { it.tearRule == TEAR_RULE }
+        } catch (failure: IOException) {
+            HandledFailures.record("backfill_edge_file.load_io", failure)
+            null
+        } catch (failure: SerializationException) {
+            HandledFailures.record("backfill_edge_file.load_serialization", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("backfill_edge_file.load_invalid", failure)
+            null
+        }
     }
 
     /** Best effort: an edge that cannot be kept is scanned for again after the next restart, as before. */
     fun save(edge: BackfillEdge) {
         try {
             SecureFile.writeAtomic0600(path, json.encodeToString(BackfillEdge.serializer(), edge))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // The edge still stands in memory for this run.
+            HandledFailures.record("backfill_edge_file.save", failure)
         }
     }
 
@@ -205,8 +214,9 @@ internal class BackfillEdgeFile(private val path: Path) {
     fun clear() {
         try {
             Files.deleteIfExists(path)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // stillReaches() still refuses it unless the rollup holds the hours it vouches for.
+            HandledFailures.record("backfill_edge_file.clear", failure)
         }
     }
 }

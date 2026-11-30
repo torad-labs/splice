@@ -72,7 +72,8 @@ internal fun interface PerfLineDecode {
 }
 
 /** An aggregate snapshot cannot authorize reading different bytes for its displayed row. */
-internal class PerfProjectionChanged : IOException("perf generation changed while reading display rows")
+internal class PerfProjectionChanged(cause: Throwable? = null) :
+    IOException("perf generation changed while reading display rows", cause)
 
 /** Transform retained facts, not the parser or its timestamp/probe/error authority. */
 internal fun interface PerfLineKeep {

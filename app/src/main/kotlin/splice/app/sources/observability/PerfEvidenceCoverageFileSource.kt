@@ -2,6 +2,7 @@ package splice.app.sources.observability
 
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.head.perf.RequestEvidenceProof
 import splice.head.perf.RequestEvidenceProofFormat
@@ -35,11 +36,14 @@ public class PerfEvidenceCoverageFileSource(private val directory: Path) : PerfE
     }
 
     private fun load(): RequestEvidenceProof? {
+        val file = directory.resolve(RequestEvidenceProofFormat.COVERAGE_FILE)
+        if (!Files.exists(file)) return null
         val bytes = try {
-            Files.newInputStream(directory.resolve(RequestEvidenceProofFormat.COVERAGE_FILE)).use {
+            Files.newInputStream(file).use {
                 it.readNBytes(RequestEvidenceProofFormat.MAX_BYTES + 1)
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_evidence_coverage.load_missing", failure)
             return null
         }
         if (bytes.size > RequestEvidenceProofFormat.MAX_BYTES) throw IOException("evidence_proof_limit")

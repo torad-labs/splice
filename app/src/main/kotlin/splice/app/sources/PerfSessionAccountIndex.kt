@@ -3,6 +3,7 @@ package splice.app.sources
 
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.sources.PerfAccountRows.Generation
+import splice.core.util.HandledFailures
 import splice.usage.perf.PerfRow
 import java.io.IOException
 import java.nio.file.Path
@@ -63,8 +64,9 @@ internal class PerfSessionAccountIndex(
             try {
                 refresh(archives, current, indexed)
                 return snapshot()
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // Unreadable or racing history cannot authorize either an identity or an absence claim.
+                HandledFailures.record("perf_session_account_index.refresh", failure)
                 clear()
             }
         }

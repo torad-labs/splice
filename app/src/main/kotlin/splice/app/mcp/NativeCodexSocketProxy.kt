@@ -6,6 +6,7 @@ import splice.client.mcp.TEMPLE_MCP_REGISTERED_SERVICE
 import splice.client.mcp.TempleMcpEntry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -36,9 +37,11 @@ internal class NativeCodexSocketProxy(private val paths: StatePaths) {
         endpoint: NativeCodexSocketEndpoint,
     ): NativeCodexMcpRpc.LaunchContext? = try {
         bridgeCommand.create(server, installBridge(), endpoint)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_socket_proxy.install_io", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_socket_proxy.install_security", failure)
         null
     }
 

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import java.io.BufferedReader
 
@@ -56,7 +57,8 @@ internal class McpStdioReplies {
 
     private fun parsed(text: String): JsonElement? = try {
         Json.parseToJsonElement(text)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp_stdio_replies.parse_json", failure)
         null
     }
 }

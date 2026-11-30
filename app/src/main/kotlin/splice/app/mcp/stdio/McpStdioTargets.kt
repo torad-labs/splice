@@ -14,6 +14,7 @@ import splice.app.mcp.McpHarnessSyncSeams
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -85,7 +86,8 @@ internal class McpStdioTargets(
     /** [url] as an http or https address with a host, or null. */
     private fun web(url: String): URI? = try {
         URI(url).takeIf { it.scheme?.lowercase() in WEB_SCHEMES && !it.host.isNullOrBlank() }
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("mcp_stdio_targets.parse_uri", failure)
         null
     }
 

@@ -7,6 +7,7 @@ import splice.app.sources.observability.cursor.PerfReadRefusal
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
 import splice.core.util.AsyncFileIo
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -62,9 +63,11 @@ internal class PerfEvidenceStreamSource(
     private fun proof(query: PerfEvidenceQuery): StreamProofRead = try {
         val proof = coverage.proof(query)
         StreamProofRead(proof, if (proof == null) "evidence_coverage_unknown" else null)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_evidence_stream.read_proof_io", failure)
         StreamProofRead(null, "evidence_proof_read_error")
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("perf_evidence_stream.read_proof_malformed", failure)
         StreamProofRead(null, "evidence_proof_malformed")
     }
 
@@ -79,7 +82,8 @@ internal class PerfEvidenceStreamSource(
             }
         } catch (failure: PerfReadRefusal) {
             scan.issue(failure.issue.code)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_evidence_stream.scan_io", failure)
             scan.issue("evidence_read_error")
         }
     }
@@ -87,7 +91,8 @@ internal class PerfEvidenceStreamSource(
     private fun diskScan(scan: PerfEvidenceStreamScan): Boolean {
         val lock = try {
             files.lock()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_evidence_stream.lock_cursor_dir", failure)
             return false
         }
         return lock.use {
@@ -98,7 +103,8 @@ internal class PerfEvidenceStreamSource(
                     throw PerfReadRefusal(PerfReadIssue.CURSOR_DISK_LIMIT)
                 }
                 files.evidenceIds(UUID.randomUUID().toString())
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("perf_evidence_stream.prepare_dedup", failure)
                 return false
             }
             // Record, work-limit and cleanup failures propagate; retrying would duplicate consumer callbacks.

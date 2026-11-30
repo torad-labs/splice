@@ -2,6 +2,7 @@ package splice.app.sources.observability
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -23,10 +24,14 @@ internal class PerfHistoryFiles(private val directory: Path) {
         fromMs: Long = Long.MIN_VALUE,
         untilMs: Long = Long.MAX_VALUE,
         byteLimit: Long = Long.MAX_VALUE,
-    ): List<PerfHistoryEntry> = try {
-        Files.newDirectoryStream(directory).use { collect(it, fromMs, untilMs, byteLimit) }
-    } catch (_: NoSuchFileException) {
-        emptyList()
+    ): List<PerfHistoryEntry> {
+        if (!Files.exists(directory)) return emptyList()
+        return try {
+            Files.newDirectoryStream(directory).use { collect(it, fromMs, untilMs, byteLimit) }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_history_files.inventory_missing", failure)
+            emptyList()
+        }
     }
 
     private fun collect(
@@ -71,9 +76,11 @@ internal class PerfHistoryFiles(private val directory: Path) {
 
     fun existing(time: Long, resolution: Long): PerfHistoryFile? {
         val path = path(time, resolution)
+        if (!Files.exists(path)) return null
         return try {
             read(PerfHistoryEntry(path, time, resolution, Files.size(path)))
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_history_files.existing_missing", failure)
             null
         }
     }
@@ -91,11 +98,17 @@ internal class PerfHistoryFiles(private val directory: Path) {
         FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
     }
 
-    fun readCheckpoint(): PerfHistoryCheckpoint? = try {
-        if (Files.size(checkpoint) > MAX_CHECKPOINT_BYTES) throw IOException("aggregate checkpoint metadata size limit")
-        json.decodeFromString<PerfHistoryCheckpoint>(boundedText(checkpoint, MAX_CHECKPOINT_BYTES))
-    } catch (_: NoSuchFileException) {
-        null
+    fun readCheckpoint(): PerfHistoryCheckpoint? {
+        if (!Files.exists(checkpoint)) return null
+        return try {
+            if (Files.size(checkpoint) > MAX_CHECKPOINT_BYTES) {
+                throw IOException("aggregate checkpoint metadata size limit")
+            }
+            json.decodeFromString<PerfHistoryCheckpoint>(boundedText(checkpoint, MAX_CHECKPOINT_BYTES))
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_history_files.checkpoint_missing", failure)
+            null
+        }
     }
 
     fun checkpoint(value: PerfHistoryCheckpoint) {
@@ -122,7 +135,8 @@ internal class PerfHistoryFiles(private val directory: Path) {
         )
         val held = try {
             channel.tryLock() != null
-        } catch (_: OverlappingFileLockException) {
+        } catch (failure: OverlappingFileLockException) {
+            HandledFailures.record("perf_history_files.lock_overlap", failure)
             false
         }
         if (!held) {

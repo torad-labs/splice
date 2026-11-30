@@ -3,6 +3,7 @@
 // and `Authorization: Bearer`), avoiding secret leakage in synced `serverUrl`/`url` fields.
 package splice.app.mcp
 
+import splice.core.util.HandledFailures
 import splice.core.wire.HTTPS_SCHEME
 import java.io.ByteArrayOutputStream
 import java.net.URI
@@ -45,7 +46,8 @@ internal class McpUrlAuthNormalizer {
 
     private fun parseHttpsUri(raw: String): URI? = try {
         URI(raw).takeIf { it.scheme.equals(HTTPS_SCHEME, ignoreCase = true) && !it.host.isNullOrBlank() }
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("mcp_url_auth_normalizer.parse_uri", failure)
         null
     }
 

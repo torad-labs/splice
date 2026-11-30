@@ -389,7 +389,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     }), { mode: 0o600 });
     const client = await interactiveClient({
       command: [CLIENT, "--bare", "--verbose", "--permission-mode", "default", "--model", `probe--${MODEL}`, "--tools", "Bash,Read", "--allowedTools", "Bash", "Read", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--session-id", sessionId, "--system-prompt", "You are running a deterministic local fixture. Execute the requested tools and report their results.", "Run the fixture tools once, then finish."],
-      cwd: task, env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}`, ANTHROPIC_API_KEY: "synthetic-probe-client-only", API_TIMEOUT_MS: "90000" },
+      cwd: task, env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}`, ANTHROPIC_API_KEY: "SYNTHETIC_PROBE_CLIENT_ONLY", API_TIMEOUT_MS: "90000" },
       sessionId, finalText: FINAL, expectedThinking: SUMMARY, timeoutMs: 90000,
     });
     cliExit = client.exitCode; cliThinking = client.thinking;

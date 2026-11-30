@@ -686,7 +686,7 @@
     for (const p of others) {
       const s = h('section', 'sec prov'); s.style.setProperty('--pc', p.color);
       // what the gateway serves of it
-      const served = p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
+      const served = p.unbuilt ? 'Could not start' : p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
       const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', SPLICE.label(p)), h('span', 'cmd', served));
       s.append(hd);
       const mine = rows.filter(r => providerOfRow(r) === p);
@@ -695,7 +695,8 @@
         s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
       }
       // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
-      if (!mine.length && !p.heads.length) s.append(h('div', 'small faint', p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported'));
+      if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
+      else if (!mine.length && !p.heads.length) s.append(h('div', 'small faint', p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported'));
       const sel = mine.length > 1 ? mine.find(r => r.selected === true) : null;
       for (const r of mine) {
         const a = accountOf(r, rowHead(r), sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');

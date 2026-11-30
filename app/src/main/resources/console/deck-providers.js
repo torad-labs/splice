@@ -165,7 +165,7 @@
     Deck.put($('#cloud'), cloud.map(card));
     Deck.put($('#local'), loc.map(localCard));
     if ($('#localSec').hidden !== !loc.length) $('#localSec').hidden = !loc.length;
-    tool($('[data-part="add"]'), 'Add provider', `${P.add.filter(a => !a.installed).length}`, 'not added yet', 'ChatGPT, Grok, DeepSeek, OpenRouter, local servers');
+    tool($('[data-part="add"]'), 'Add provider', `${P.add.filter(a => !a.installed).length}`, 'not added yet', P.add.filter(a => !a.installed).map(a => a.name).join(', ') || 'Every provider splice knows is added');
     const models = P.providers.reduce((a, p) => a + p.models.length, 0);
     tool($('[data-part="compare"]'), 'Compare models', String(models), models === 1 ? 'model' : 'models', 'Price, context window, response time');
     if (openKey) { const a = pv.querySelector(`[data-key="${CSS.escape(openKey)}"], [data-part="${CSS.escape(openKey)}"]`); if (a && a.getAttribute('aria-expanded') !== 'true') a.setAttribute('aria-expanded', 'true'); }
@@ -318,12 +318,15 @@
       r.append(nm, go);
       const k = h('div', 'kvs'), kv = (a, b) => { const d = h('div'); d.append(h('span', '', a), h('b', '', b)); k.append(d); };
       kv('Models', g.total ? `${g.served} of ${g.total} served` : 'None listed');
-      kv('Account', g.status === 'needs_signin' ? 'Needs sign-in' : g.status === 'quota_full' ? 'Plan window full' : 'Ready');
+      // a provider the gateway could not start has no account state to read
+      if (!g.unbuilt) kv('Account', g.status === 'needs_signin' ? 'Needs sign-in' : g.status === 'quota_full' ? 'Plan window full' : 'Ready');
       const names = g.models.map(m => m[0]);
       if (names.length) kv(names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', '), '');
       r.append(k);
       // why it is not ready, in the gateway's own words
-      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.detail));
+      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.unbuilt ? 'Why: ' + g.detail : g.detail));
+      // the gateway builds its providers as splice starts, so a fix takes effect on the next start
+      if (g.unbuilt) r.append(h('div', 'faint small', 'Splice tries it again when it restarts (splice restart).'));
       el.append(r);
     }
     // accounts

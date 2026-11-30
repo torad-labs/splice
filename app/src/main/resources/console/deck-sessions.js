@@ -974,7 +974,9 @@
     sec3.append(inst('Fleet state', null, fleet.stripSlot, fleet.shareCap));
     const sec4 = h('section', 'sec');
     fleet.provBox = h('div', 'rl-prov-list');
-    sec4.append(h('h2', 'eyebrow', 'Providers'), fleet.provBox);
+    // which providers the live sessions run on; with none live the heading says so rather than standing over nothing
+    fleet.provNone = h('p', 'faint small', 'No live session.');
+    sec4.append(h('h2', 'eyebrow', 'Providers'), fleet.provBox, fleet.provNone);
     const sec5 = h('section', 'sec');
     fleet.accBox = h('div', 'rl-prov-list');
     fleet.accNone = h('p', 'faint small', 'No Claude account reports its week.');
@@ -1015,6 +1017,7 @@
     const provs = new Map();
     for (const s of liveList()) { const p = providerOf(s), k = p ? p.id : 'direct'; provs.set(k, { n: ((provs.get(k) || {}).n || 0) + 1, p }); }
     const total = liveList().length || 1;
+    setHidden(fleet.provNone, provs.size > 0);
     for (const [k, row] of fleet.provRows) if (!provs.has(k)) { row.row.remove(); fleet.provRows.delete(k); }
     [...provs].sort((a, b) => b[1].n - a[1].n).forEach(([k, { n, p }]) => {
       let row = fleet.provRows.get(k);

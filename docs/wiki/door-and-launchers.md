@@ -236,7 +236,7 @@ A model's declared window comes from, in order: its `context_window` on `[[provi
 
 Plain `claude` on the door uses your usual `~/.claude` settings, MCP servers and history; splice does not set `CLAUDE_CONFIG_DIR`. It adds only its own `~/.claude/commands/login.md` if the file is absent and disables Claude Code's native `/login` and `/logout` for the door launch. Splice's `/login` opens the console's **Accounts** page in your browser, signed in, and its hook stops the turn before the model sees it. The hook also recognizes `/splice:login` when exposed. If you wrote your own `/login`, splice leaves it alone and `splice claude` reports the conflict; run `splice console` to reach Accounts.
 
-Because the file lives in the usual Claude folder, an editor extension or another Claude Code not started by splice may offer the file alongside its native `/login` and resolve either entry to the file. Without the hook, the file gives you two commands: `splice console` for splice's accounts, and `claude auth login` for Claude Code's own Anthropic sign-in. `splice claude head` and `splice uninstall` remove splice's file, not yours.
+Because the file lives in the usual Claude folder, an editor extension or another Claude Code not started by splice may offer the file alongside its native `/login` and resolve either entry to the file. Without the hook, the file gives you two commands: `splice console` for splice's accounts, and `claude auth login` for Claude Code's own Anthropic sign-in. `splice uninstall` removes splice's file, not yours.
 
 | Hook or command | What to expect |
 | --- | --- |

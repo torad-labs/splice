@@ -32,11 +32,40 @@ internal class SkillScanner(private val log: LogSink) {
     private val frontmatter = SkillFrontmatter()
     private val reportedLargeRoots = mutableSetOf<Path>()
 
-    fun skills(roots: List<SkillRoot>): Sequence<LocalSkillItem> =
-        roots.asSequence()
-            .mapNotNull { root -> SkillPaths.directory(root.path)?.let { root to it } }
+    fun skills(roots: List<SkillRoot>, ownRoots: List<SkillRoot> = emptyList()): Sequence<LocalSkillItem> {
+        val resolved = resolve(roots)
+        if (resolved.isEmpty()) return emptySequence()
+        val own = ownPaths(ownRoots)
+        resolved.filter { (root, _) -> root.project == null }.forEach { (_, dir) -> own.addDir(dir) }
+        return sequence {
+            for ((root, dir) in resolved) {
+                for (child in children(dir)) {
+                    val item = skill(child, root, own) ?: continue
+                    if (root.project == null) {
+                        own.record(item)
+                    }
+                    yield(item)
+                }
+            }
+        }
+    }
+
+    private fun resolve(roots: List<SkillRoot>): List<Pair<SkillRoot, Path>> =
+        roots.mapNotNull { root -> SkillPaths.directory(root.path)?.let { root to it } }
             .distinctBy { (_, dir) -> dir }
-            .flatMap { (root, dir) -> children(dir).asSequence().mapNotNull { skill(it, root) } }
+
+    private fun ownPaths(ownRoots: List<SkillRoot>): OwnSkillPaths {
+        val own = OwnSkillPaths()
+        for ((root, dir) in resolve(ownRoots)) {
+            if (root.project != null) continue
+            own.addDir(dir)
+            for (child in children(dir)) {
+                val item = skill(child, root, own) ?: continue
+                own.record(item)
+            }
+        }
+        return own
+    }
 
     fun commands(roots: List<Path>): Sequence<LocalSkillItem> =
         roots.asSequence()
@@ -44,14 +73,24 @@ internal class SkillScanner(private val log: LogSink) {
             .distinctBy { (_, dir) -> dir }
             .flatMap { (root, dir) -> children(dir).asSequence().mapNotNull { command(it, root) } }
 
-    private fun skill(child: Path, root: SkillRoot): LocalSkillItem? {
+    private fun skill(child: Path, root: SkillRoot, own: OwnSkillPaths): LocalSkillItem? {
         val disabled = root.disabled
         val name = SkillName.valid(child.fileName.toString())?.takeUnless(disabled::contains) ?: return null
         val folder = SkillPaths.directory(child) ?: return null
-        return SkillPaths.file(folder.resolve(SKILL_DOC))
-            ?.let { file -> SkillPlace(file, folder, root.path, root.indexPath(child, folder, file)) }
-            ?.let { frontmatter.readItem(it, name) }
-            ?.takeUnless { it.name in disabled }
+        return SkillPaths.file(folder.resolve(SKILL_DOC))?.let { file ->
+            if (isExternalProjectFile(root, file, own)) {
+                val place = SkillPlace(file, folder, root.path, indexPath = null, external = true)
+                LocalSkillItem(name, "", "", "", place, SkillUse(byUser = true, byModel = false))
+            } else {
+                val place = SkillPlace(file, folder, root.path, root.indexPath(child, folder, file))
+                frontmatter.readItem(place, name)?.takeUnless { it.name in disabled }
+            }
+        }
+    }
+
+    private fun isExternalProjectFile(root: SkillRoot, file: Path, own: OwnSkillPaths): Boolean {
+        val boundary = root.project ?: return false
+        return !file.startsWith(boundary) && !own.allows(file)
     }
 
     private fun command(child: Path, root: Path): LocalSkillItem? {
@@ -79,6 +118,28 @@ internal class SkillScanner(private val log: LogSink) {
         log("[antigravity] could not list ${dir.fileName}\n")
         return emptyList()
     }
+}
+
+/** The person's own declared skill roots and the real folder (and real file) of each skill found in one, never
+ *  widened to the parent of a link's target. */
+private class OwnSkillPaths {
+    private val dirs = LinkedHashSet<Path>()
+    private val files = LinkedHashSet<Path>()
+
+    fun addDir(dir: Path) {
+        dirs.add(dir)
+    }
+
+    fun addFile(file: Path) {
+        files.add(file)
+    }
+
+    fun record(item: LocalSkillItem) {
+        item.folder?.let(::addDir)
+        addFile(item.file)
+    }
+
+    fun allows(file: Path): Boolean = file in files || dirs.any(file::startsWith)
 }
 
 internal object SkillName {

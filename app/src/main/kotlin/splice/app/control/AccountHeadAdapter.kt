@@ -11,8 +11,10 @@ import splice.accounts.AccountHead
 import splice.accounts.AccountHeadResolver
 import splice.accounts.HeadAccountAnswerSource
 import splice.accounts.HeadQuotaSource
+import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginRestart
+import splice.app.auth.PRIMARY_LABEL
 import splice.app.control.api.HeadResolver
 import splice.configuration.add.AddDaemonRestart
 import splice.configuration.add.AddRestartTaken
@@ -22,12 +24,13 @@ internal class AccountHeadAdapter(private val daemon: AddDaemonRestart? = null) 
     fun adapt(heads: Map<String, ManagedHead>): Map<String, AccountHead> =
         heads.mapValues { (_, head) -> adapt(head) }
 
-    fun adapt(head: ManagedHead): AccountHead = AccountHead(
+    /** [served]: [head] is a provider the gateway serves, whose runtime carries every session's turns to it. */
+    fun adapt(head: ManagedHead, served: Boolean = false): AccountHead = AccountHead(
         key = head.head.key,
         auth = head.auth,
         pool = head.authSurface.accountPool,
         accountAuth = head.authSurface.accountAuth,
-        restart = HeadLoginRestart(head, daemon),
+        restart = if (served) ProviderLoginRestart(head, daemon) else HeadLoginRestart(head, daemon),
         // Same fallback UsagePayloads.usageJson() reads for /api/usage's quota: the pool's selected
         // account when this head has a pool, else the head's own tracked snapshot.
         quota = HeadQuotaSource {
@@ -41,7 +44,7 @@ internal class AccountHeadAdapter(private val daemon: AddDaemonRestart? = null) 
     /** The shared by-name lookup (key first, then wrapper command; 404/409 answered by the resolver). */
     fun resolver(resolver: HeadResolver): AccountHeadResolver = object : AccountHeadResolver {
         override suspend fun resolveOrRespond(call: ApplicationCall, name: String): AccountHead? =
-            resolver.resolveHeadOrRespond(call, name)?.let(::adapt)
+            resolver.resolveHeadOrRespond(call, name)?.let { adapt(it, served = resolver.isServed(it)) }
     }
 }
 
@@ -71,4 +74,33 @@ private class HeadLoginRestart(
     override fun beginDaemonRestart() {
         daemon?.drain()
     }
+}
+
+/** What a login's change does to a provider the gateway serves (control-acts-by-provider). Its runtime carries every
+ *  session's turns to the provider, so nothing here closes or restarts it: a re-sign-in lets go of that one login's
+ *  hold, and every running turn, every other login's hold and every session's account stay as they are. A login it
+ *  does not hold takes the daemon's restart, as a head's does. Its logins are read once, when splice starts, so a
+ *  login may not be removed or renamed while it runs ([followsLogins]). */
+private class ProviderLoginRestart(
+    private val head: ManagedHead,
+    daemon: AddDaemonRestart?,
+) : HeadRestart {
+    private val heads = HeadLoginRestart(head, daemon)
+
+    override val followsLogins: Boolean get() = false
+
+    /** Reached only by a Claude login whose membership did not publish: the runtime has no restart of its own to
+     *  read it, so that login is live after the daemon next starts, as the sign-in's row says. */
+    override suspend fun restart() = Unit
+
+    override suspend fun signedInAgain(label: String?): Boolean {
+        (head.authSurface.accountPool as? HeadAccountAskSource)?.askAgain(label ?: PRIMARY_LABEL)
+        return false
+    }
+
+    override fun holds(label: String): Boolean = heads.holds(label)
+
+    override fun daemonRestart(): LoginRestart = heads.daemonRestart()
+
+    override fun beginDaemonRestart() = heads.beginDaemonRestart()
 }

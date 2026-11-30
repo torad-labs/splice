@@ -2,11 +2,17 @@
 // on the door, and a `claude` that is not linked to splice never asks splice how to launch, so the move links it the
 // way `splice setup` does: the daemon's one wrap (LaunchService.wrap, the one /api/claude-head/wrap acts on), which
 // swaps the `claude` on PATH for splice's launcher and writes nothing in ~/.claude. A `claude` already linked is left
-// as it is, and a link the machine refuses is said in its own words, beside the move, which still holds.
+// as it is. The command sends its shell's PATH, so a Claude Code installed outside the install's bin folder is linked
+// there too, and the move is refused, with nothing changed, when there is no Claude Code to link or the shell would
+// never reach the link: until Nov 29, 2026 both were said in a clause after "claude is on the door now", with exit 0.
 package splice.app.control
 
+import splice.app.desktop.setup.DesktopAct
+import splice.client.wrap.CallerPath
 import splice.client.wrap.WrapResult
 import splice.client.wrap.WrappedHead
+import splice.core.wire.HttpStatus
+import java.nio.file.Path
 
 /** The daemon's wrap of `claude`, read at each use; null on a control plane that launches nothing. */
 internal fun interface DaemonWrap {
@@ -15,16 +21,35 @@ internal fun interface DaemonWrap {
 
 internal class ClaudeLink(private val wrap: DaemonWrap) {
 
-    /** [said], with what linking `claude` did; unchanged where it was already linked or nothing here links it. */
-    fun linked(said: String): String {
-        val head = wrap() ?: return said
-        if (head.status().mode == WRAPPED) return said
-        return when (val result = head.wrap()) {
-            is WrapResult.Ok -> "$said; `claude` is linked to splice now"
-            is WrapResult.Refused -> "$said; `claude` is not linked to splice, so it runs as before (${result.reason})"
+    /** `claude` linked to splice for a shell whose PATH is [path] (null when no shell sent one): done, with where it
+     *  is and the Claude Code it starts ([DesktopAct.Done.said] empty where nothing here links it), or refused with
+     *  nothing changed and what to do. */
+    fun link(path: String?): DesktopAct {
+        val head = wrap() ?: return DesktopAct.Done("")
+        val caller = path?.let(::CallerPath)
+        head.command()?.let { cmd -> return already(head, cmd, caller) }
+        return when (val result = head.wrap(caller)) {
+            is WrapResult.Ok -> DesktopAct.Done(
+                "`claude` at ${head.command()} is linked to splice now, and starts Claude Code at " +
+                    result.status.realBinaryPath,
+            )
+            is WrapResult.Refused ->
+                DesktopAct.Refused(HttpStatus.CONFLICT, "`claude` is not linked to splice: ${result.reason}")
+        }
+    }
+
+    /** [said], with what linking `claude` did, for a move that has no shell's PATH to go by. */
+    fun linked(said: String): String = when (val linked = link(null)) {
+        is DesktopAct.Done -> listOf(said, linked.said).filter(String::isNotEmpty).joinToString("; ")
+        is DesktopAct.Refused -> "$said; ${linked.reason}, so it runs as before"
+    }
+
+    private fun already(head: WrappedHead, cmd: Path, caller: CallerPath?): DesktopAct {
+        val unreached = caller?.passesOver(cmd)
+        return if (unreached == null) {
+            DesktopAct.Done("`claude` at $cmd is splice's, and starts Claude Code at ${head.status().realBinaryPath}")
+        } else {
+            DesktopAct.Refused(HttpStatus.CONFLICT, "`claude` at $cmd is splice's, but $unreached")
         }
     }
 }
-
-// What WrappedHead's status says while `claude` on PATH is splice's launcher.
-private const val WRAPPED = "wrapped"

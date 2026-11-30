@@ -11,6 +11,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.PlaygroundHeadAdapter
 import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
+import splice.app.control.gateway.GatewaySnapshot
 import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.daemonclient.DaemonProbe
@@ -21,16 +22,19 @@ import splice.diagnostics.playground.PlaygroundRoute
 import splice.diagnostics.playground.PlaygroundSource
 
 /** The daemon's own answers for its doctor, read in process (V4-230): the health payload, the heads roster,
- *  the auth body, each head's trace setting and tier gaps, and the account roster. The reads belong to the
- *  mounts that serve them, so this assembles them from those mounts and never asks over loopback from inside
- *  the request the daemon is serving. */
+ *  the auth body, each head's trace setting and tier gaps, the account roster, and the gateway's lineup. The reads
+ *  belong to the mounts that serve them, so this assembles them from those mounts and never asks over loopback from
+ *  inside the request the daemon is serving. */
 internal class DaemonSelfAnswers(
     private val heads: Map<String, ManagedHead>,
     private val config: ConfigService,
     private val health: ControlHealthReport,
     private val fleet: FleetMount,
     private val accounts: AccountsMount,
+    private val ports: ConsolePorts,
 ) : DaemonAnswersSource {
+    private val gateway = GatewaySnapshot()
+
     override suspend fun invoke(): DaemonAnswers = DaemonAnswers(
         health.json(),
         fleet.headsJson(),
@@ -38,7 +42,15 @@ internal class DaemonSelfAnswers(
         heads.mapValues { (key, head) -> DaemonProbe.HeadTrace(head.sources.trace?.on ?: config.getConfig(key).trace) },
         unmappedTiers = heads.mapValues { (_, head) -> head.statusline.catalog?.unmappedTiers.orEmpty() },
         accounts = accounts.accountsJson(),
+        gateway = lineup(),
     )
+
+    /** The /api/gateway answer, in process; null until the daemon's providers are up and the gateway is open. */
+    private suspend fun lineup(): String? {
+        val daemon = ports.desktop ?: return null
+        val opened = daemon.opened ?: return null
+        return gateway.build(daemon, opened, config).toString()
+    }
 }
 
 /** [ports] is read at CALL time: ControlPlane assigns [ConsolePorts.doctor] and

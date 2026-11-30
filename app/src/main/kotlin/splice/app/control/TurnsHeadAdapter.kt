@@ -8,17 +8,31 @@ import splice.head.TurnsHeadLookup
 import splice.head.TurnsHeads
 
 internal object TurnsHeadAdapter {
-    fun heads(heads: Map<String, ManagedHead>): TurnsHeads = TurnsHeads { heads.values.map(::adapt) }
+    fun heads(heads: Map<String, ManagedHead>): TurnsHeads = TurnsHeads { heads.values.map { adapt(it, it.head.key) } }
 
     /** The shared by-name lookup (key first, then every wrapper-command match). */
     fun lookup(resolver: HeadResolver): TurnsHeadLookup =
-        TurnsHeadLookup { name -> resolver.headByName(name).map(::adapt) }
+        TurnsHeadLookup { name -> resolver.headByName(name).map { adapt(it, resolver.configLayer(it)) } }
 
-    private fun adapt(head: ManagedHead): TurnsHead =
+    /** The live turns' lookup: a provider by the key its books are kept under, since every turn runs through the gateway
+     *  on its provider's runtime, which holds that key's live turns (GatewayBooks, usage-gateway-turns). */
+    fun providerLookup(books: GatewayBooksSource): TurnsHeadLookup =
+        TurnsHeadLookup { name -> books().filter { it.key == name }.map(::adapt) }
+
+    private fun adapt(head: ManagedHead, configKey: String): TurnsHead =
         TurnsHead(
             key = head.head.key,
             compact = head.sources.compact,
             catalog = head.statusline.catalog,
             trace = head.sources.trace,
+            configKey = configKey,
+        )
+
+    private fun adapt(books: GatewayBooks): TurnsHead =
+        TurnsHead(
+            key = books.key,
+            compact = books.sources.compact,
+            catalog = books.billing.catalog,
+            trace = books.sources.trace,
         )
 }

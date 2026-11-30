@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
@@ -21,23 +20,16 @@ import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
-import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
-import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
-import java.nio.file.Files
-import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
 
@@ -56,48 +48,29 @@ private class RefusingHead(var remainingMs: Long) : Head {
 }
 
 class ProviderResetStatusTest {
-    private val topology = Topology(
-        providers = mapOf(
-            "muse" to ProviderConfig(
-                dialect = Dialect.OPENAI_RESPONSES,
-                baseUrl = "https://example.invalid",
-                auth = AuthConfig(kind = "api-key", env = "TEST_MUSE_KEY"),
-            ),
-        ),
-        heads = mapOf(
-            "claude-muse" to HeadConfig(
-                provider = "muse",
-                port = 3103,
-                discoveryPrefix = "muse--",
-                pinnedModel = "m",
-                claude = ClaudeWrapperConfig(command = "claude-muse"),
-            ),
-        ),
+    // Nov 30, 2026: the row is the provider's, and the reset kept under its books key is read on it.
+    private val lineup = GatewayLineup(
+        listOf(GatewayProvider("muse", "Muse", servedModels = 1, booksKey = "claude-muse")),
     )
 
     @Test
-    fun `a six-day provider reset replaces ready with its deadline in the machine's zone`(@TempDir bin: Path) {
-        Files.createSymbolicLink(bin.resolve("claude-muse"), bin.resolve("target"))
-        val vars = mapOf("SPLICE_BIN_DIR" to bin.toString(), "TEST_MUSE_KEY" to "synthetic-key")
-        val env = EnvReader(vars::get)
+    fun `a six-day provider reset replaces ready with its deadline in the machine's zone`() {
         // The zone is the machine's, so this pins Chicago explicitly instead of hoping the runner is there.
         val chicago = LocalTimeText(ZoneId.of("America/Chicago"))
         val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock { NOW_MS }, chicago)
         val limited = table.lines(
-            topology,
-            env,
+            lineup,
             StatusReadings(quotaResetAtEpochSeconds = mapOf("claude-muse" to RESET_SECONDS)),
         )[1]
         assertTrue(limited.contains("out of quota until Oct 4, 7:00 PM CDT"), limited)
         assertFalse(limited.contains("ready"), limited)
-        val ready = table.lines(topology, env)[1]
-        assertTrue(ready.trimEnd().endsWith("ready"), ready)
+        val ready = table.lines(lineup)[1]
+        assertTrue(ready.trimEnd().endsWith("ready") && "out of quota" !in ready, ready)
         val expired = table.lines(
-            topology,
-            env,
+            lineup,
             StatusReadings(quotaResetAtEpochSeconds = mapOf("claude-muse" to NOW_MS / 1_000)),
         )[1]
-        assertTrue(expired.trimEnd().endsWith("ready"), expired)
+        assertTrue(expired.contains("ready") && "out of quota" !in expired, expired)
     }
 
     @Test

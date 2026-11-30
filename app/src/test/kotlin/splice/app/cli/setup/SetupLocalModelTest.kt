@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.configuration.add.AddLinked
 import splice.configuration.add.AddLogin
 import splice.configuration.add.AddPorts
 import splice.configuration.add.AddPrompter
@@ -19,7 +18,6 @@ import splice.configuration.add.AddVerb
 import splice.configuration.add.DaemonRestart
 import splice.configuration.add.DaemonUpProbe
 import splice.configuration.add.RuntimeHead
-import splice.configuration.add.WrapperInstall
 import splice.core.config.KeyStore
 import splice.core.config.KeyStorePath
 import splice.core.config.UserHome
@@ -393,7 +391,7 @@ class SetupLocalModelTest {
     // ── the row, through the real `splice add` machinery ─────────────────────────────────────────
 
     @Test
-    fun `a successful run writes exactly the bonsai row and restarts once`(@TempDir home: Path) {
+    fun `a successful run writes exactly the bonsai provider and restarts once`(@TempDir home: Path) {
         val restarts = intArrayOf(0)
         val topology = served(home, restarts) { env ->
             val text = Files.readString(TopologyLoader.configPath(env))
@@ -410,14 +408,10 @@ class SetupLocalModelTest {
         assertEquals("bonsai-2-27b", model.id)
         assertEquals("Bonsai 2 27B", model.label)
         assertEquals(WINDOW, model.contextWindow)
-        val head = topology.heads.getValue("bonsai")
-        assertEquals("bonsai", head.provider)
-        assertEquals("bonsai-2-27b", head.pinnedModel)
-        assertEquals(null, head.contextWindow)
-        assertEquals(WINDOW, provider.catalogFor(head).contextWindowFor(model.id))
-        assertEquals("claude-bonsai", head.claude.command)
-        assertEquals(1, restarts[0], "the add restarts the running daemon once so the head comes up")
-        assertTrue(out.any { "Launch" in it && "claude-bonsai" in it }, log())
+        assertEquals("bonsai-2-27b", provider.pinnedModel)
+        assertTrue(topology.heads.isEmpty(), "the runtime lands as a provider alone")
+        assertEquals(1, restarts[0], "the add restarts the running daemon once so the gateway serves it")
+        assertTrue(out.any { "/model" in it && "claude-bonsai--bonsai-2-27b" in it }, log())
     }
 
     @Test
@@ -435,7 +429,7 @@ class SetupLocalModelTest {
     }
 
     /** One whole run: a fake llama-server on a port it bound itself, a fake rig that describes it, and
-     *  the REAL AddVerb with fake ports (no wrapper link, no real daemon) under a hermetic SPLICE_CONFIG
+     *  the REAL AddVerb with fake ports (no real daemon) under a hermetic SPLICE_CONFIG
      *  and a temporary home (the control-port resolution reads the state root under it). */
     private fun <T> served(
         home: Path,
@@ -459,7 +453,6 @@ class SetupLocalModelTest {
                 sink,
                 AddPorts(
                     login = AddLogin { _, _, _ -> error("a runtime head never signs in") },
-                    install = WrapperInstall { _, _ -> AddLinked.Linked },
                     restart = DaemonRestart {
                         restarts[0] += 1
                         true
@@ -550,12 +543,8 @@ control_port = 3096
 dialect = "openai-chat"
 base_url = "http://127.0.0.1:8099/v1"
 auth = { kind = "api-key", env = "BONSAI_API_KEY" }
+pinned_model = "bonsai-2-27b"
 [[providers.bonsai.models]]
 id = "bonsai-2-27b"
 context_window = 245760
-[heads.bonsai]
-provider = "bonsai"
-port = 3100
-discovery_prefix = "claude-bonsai--"
-pinned_model = "bonsai-2-27b"
 """.trimIndent() + "\n"

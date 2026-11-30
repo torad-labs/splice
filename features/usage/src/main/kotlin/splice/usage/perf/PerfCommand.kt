@@ -16,6 +16,7 @@ import splice.core.terminal.RED
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -77,20 +78,21 @@ public class PerfCommand(
             errors.line("splice perf: unknown or malformed arguments ${args.joinToString(" ")}\n$USAGE")
             return false
         }
-        val heads = readHeads(envReader) ?: return false
-        output.line("${BOLD}splice perf$RESET$DIM: last ${window.label} per head, from the perf files$RESET")
-        heads.forEach { key ->
+        val providers = readProviders(envReader) ?: return false
+        output.line("${BOLD}splice perf$RESET$DIM: last ${window.label} per provider, from the perf files$RESET")
+        providers.forEach { key ->
             val s = summary.summarize(rows.rows(key, envReader), window)
             printHead(key, s)
         }
         return true
     }
 
-    /** The configured head keys, read-only; null (with the reason on stderr) when there is no topology. */
-    private fun readHeads(envReader: EnvReader): Set<String>? {
+    /** The key each provider's turns are booked under (BooksKeys), read-only; null (with the reason on stderr) when
+     *  there is no topology. */
+    private fun readProviders(envReader: EnvReader): Set<String>? {
         val path = TopologyLoader.configPath(envReader)
         return try {
-            TopologyLoader.parse(Files.readString(path)).heads.keys
+            BooksKeys(TopologyLoader.parse(Files.readString(path))).all()
         } catch (unreadable: IOException) {
             noTopology("no topology at $path (${SafeFailureText.render(unreadable)}); run splice init or splice add")
         } catch (failure: IllegalArgumentException) {

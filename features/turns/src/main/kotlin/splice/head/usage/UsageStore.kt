@@ -48,12 +48,13 @@ public class UsageStore(
     ratelimitFile: Path,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     log: LogSink = LogSink(DaemonLog::write),
+    seedUsageFile: Path? = null,
 ) {
     // Shared by flushRateLimit and persistSnapshot (review 2026-07-22): one UsageWriteLock serializes both
     // lanes' disk writes across UsageRingFile and RateLimitStore. Splitting it into two locks
     // would be a logic change (out of scope here).
     private val writeLock = UsageWriteLock()
-    private val ringFile = UsageRingFile(usageFile, writeLock, log)
+    private val ringFile = UsageRingFile(usageFile, writeLock, log, seedUsageFile)
     private val ring = UsageRing(ringFile, clock() - FIVE_HOURS_MS)
     private val rateLimitStore = RateLimitStore(RateLimitFile(ratelimitFile), RateLimitHeaders(clock), writeLock)
     private val writeScheduled = AtomicBoolean(false)

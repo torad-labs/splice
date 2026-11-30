@@ -1,11 +1,12 @@
 // NEW: V4-220 (2026-09-25) — `splice add-model` over HTTP:
 //
-//   GET  /api/add-model   each OpenRouter head with the catalogue models its roster does not reach yet
-//   POST /api/add-model   {head, models: [id, ...]}: the roster edited as splice.toml stands, then the restart
+//   GET  /api/add-model   each OpenRouter provider with the catalogue models it does not declare yet
+//   POST /api/add-model   {provider, models: [id, ...]}: the models added as splice.toml stands, then the restart
 //
 // Refusals are {error} with the status that says which: 400 for a body that cannot mean an add, 404 for no
-// such OpenRouter head, 409 for one the file causes (an id not on offer any more, a file that does not load
-// or changed under the write, a roster splice cannot edit), 503 when the console's add is not wired.
+// such OpenRouter provider, 409 for one the file causes (an id not on offer any more, a file that does not load
+// or changed under the write), 503 when the console's add is not wired. By provider since Nov 30, 2026 (0.7.0):
+// heads are not supported.
 //
 // THE ANSWER IS WRITTEN BEFORE THE DRAIN, as the add's save does and for the same reason: a daemon tearing
 // itself down would otherwise race its reply out of the socket it is closing.
@@ -52,21 +53,24 @@ public class AddModelRoutes(
             is AddModelRequest.Invalid -> return refuse(call, read.reason, HttpStatusCode.BadRequest)
             is AddModelRequest.Models -> read
         }
-        when (val outcome = adds.models.add(request.head, request.ids, restart)) {
+        when (val outcome = adds.models.add(request.provider, request.ids, restart)) {
             is AddModelOutcome.Added -> {
                 log(
-                    "[control] add-model ${LogSafe.str(outcome.headKey)}: " +
+                    "[control] add-model ${LogSafe.str(outcome.providerKey)}: " +
                         "${LogSafe.str(outcome.ids.joinToString(", "))} to ${LogSafe.str(outcome.path.toString())}; " +
                         "restart ${LogSafe.str(views.restartStatus(outcome.restart))}\n",
                 )
                 JsonReply(HttpStatusCode.OK, views.added(outcome).toString()).send(call)
                 if (outcome.restart == AddRestartTaken.Draining) restart.drain()
             }
-            is AddModelOutcome.NoSuchHead ->
-                refuse(call, "splice.toml has no OpenRouter head named '${outcome.headKey}'.", HttpStatusCode.NotFound)
+            is AddModelOutcome.NoSuchProvider -> refuse(
+                call,
+                "splice.toml has no OpenRouter provider named '${outcome.providerKey}'.",
+                HttpStatusCode.NotFound,
+            )
             is AddModelOutcome.NotOffered -> refuse(
                 call,
-                "'${outcome.id}' is not on offer for '${outcome.headKey}': it is on its roster already, " +
+                "'${outcome.id}' is not on offer for '${outcome.providerKey}': it is one of its models already, " +
                     "or not in the catalogue.",
                 HttpStatusCode.Conflict,
             )
@@ -81,21 +85,21 @@ public class AddModelRoutes(
 
 /** POST /api/add-model's body, or why it cannot be an add. */
 internal sealed class AddModelRequest {
-    data class Models(val head: String, val ids: List<String>) : AddModelRequest()
+    data class Models(val provider: String, val ids: List<String>) : AddModelRequest()
 
     data class Invalid(val reason: String) : AddModelRequest()
 }
 
 internal class AddModelRequestReader {
     fun parse(body: JsonObject?): AddModelRequest {
-        val head = JsonScalars.str(body, "head")
+        val provider = JsonScalars.str(body, "provider")
         val rows = body?.get("models") as? JsonArray
         val ids = rows?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank) }
         return when {
-            head.isNullOrBlank() -> AddModelRequest.Invalid("Name the head to add models to.")
+            provider.isNullOrBlank() -> AddModelRequest.Invalid("Name the provider to add models to.")
             ids == null || ids.any { it == null } -> AddModelRequest.Invalid("List the models to add by id.")
             ids.isEmpty() -> AddModelRequest.Invalid("Pick at least one model to add.")
-            else -> AddModelRequest.Models(head, ids.filterNotNull())
+            else -> AddModelRequest.Models(provider, ids.filterNotNull())
         }
     }
 }

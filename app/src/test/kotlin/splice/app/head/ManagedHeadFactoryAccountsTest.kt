@@ -6,16 +6,33 @@ package splice.app.head
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.availability.AccountCounts
+import splice.accounts.availability.AvailabilityStatus
 import splice.app.TokenUrlRefreshCall
+import splice.app.auth.EndpointModels
 import splice.app.auth.SignInPlanner
+import splice.app.desktop.DaemonDesktop
+import splice.app.desktop.DoorAsk
+import splice.app.desktop.DoorRouting
+import splice.app.desktop.catalog.GatewayModelPolicy
+import splice.app.desktop.catalog.ModelServeMode
+import splice.app.desktop.catalog.ProviderModelPolicy
+import splice.app.desktop.setup.DesktopAppLibrary
+import splice.app.models.PoolCatalogRosters
 import splice.app.provider.HeadBuildInputs
+import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
+import splice.app.provider.ProviderLogins
+import splice.app.provider.ServedTarget
+import splice.app.provider.ServingProviders
 import splice.app.provider.UpstreamFaultPlan
+import splice.client.desktop.DesktopAppConfig
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
@@ -29,11 +46,17 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
+import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
+import splice.core.usage.SEVEN_DAY_CLAIM
+import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.usage.QuotaTracker
 import splice.oauth.OAuthAccountFiles
+import splice.upstream.credentials.Selection
+import splice.upstream.retry.RateLimitCooldown
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
@@ -80,6 +103,116 @@ class ManagedHeadFactoryAccountsTest {
         assertEquals(USED_PCT.toDouble(), primary.quota.fiveHour.usedPercent, "the pool's primary reads the same file")
     }
 
+    @Test
+    fun `Astra availability follows the gateway credential from open through refusal and acceptance`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val env = EnvReader { if (it == "HOME") tmp.toString() else null }
+        val paths = StatePaths(baseOverride = tmp.resolve("gateway"), homeDir = tmp, envReader = env)
+        val ctx = build(paths, key = "codex", modelId = "gpt-6.2-astra")
+        val authFile = primaryFile(ctx)
+        seed(authFile)
+        val factory = factory(paths, backgroundScope)
+        val route = factory.assembleRoute(ctx, "providers.codex")
+        val managed = factory.managed(ctx, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val target = ServedTarget(managed, "providers.codex")
+        val served = ServedProviderRoute("codex", ctx, route, ProviderLogins(), target)
+        val pool = requireNotNull(route.books.stores.accounts.pool)
+        val at = System.currentTimeMillis()
+        val reset = at / 1000 + 3600
+        route.books.quota.accounts.values.forEach {
+            it.record(QuotaSnapshot(sevenDay = QuotaWindow(100.0, reset, 604800), updatedAt = at))
+        }
+        val (primary, backup) = pool.members
+        val refusal = PlanLimit(SEVEN_DAY_CLAIM, reset)
+        primary.cooldown.planHold.hold(refusal) {}
+        val desktop = gateway(paths, env, served)
+        val selector = "claude-codex--gpt-6.2-astra"
+        val ask = DoorAsk(buildJsonObject { put("model", selector) }, selector, "session")
+        val routed = requireNotNull(DoorRouting().of(requireNotNull(desktop.opened).lineup(), ask, null, true))
+        assertEquals("codex", routed.provider.key)
+        assertEquals("gpt-6.2-astra", routed.upstream)
+        val selection = pool.select("session", emptySet(), callerCredentialKey = null, model = routed.upstream)
+            as Selection.Chosen
+        assertEquals(backup.label, selection.account.account.label)
+
+        // An old config that still declares a head must not duplicate or distort the provider's row.
+        val oldConfig = mapOf(HEAD to factory.assembleHead(build(paths), controlPort = 3098))
+        for (heads in listOf(oldConfig, emptyMap())) {
+            GatewayAccountsHttp(paths, heads, desktop).use { http ->
+                http.start()
+                http.assertRoster()
+                assertRefusalCycle(http, backup.cooldown, refusal, selector)
+                if (heads.isNotEmpty()) return@use
+                desktop.modelPolicies.update {
+                    val hidden = ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())
+                    GatewayModelPolicy(providers = mapOf("codex" to hidden))
+                }
+                assertEquals(emptyList<String>(), http.report().availableModels)
+                Files.writeString(authFile, "{}")
+                val signedOut = http.report()
+                assertEquals(AvailabilityStatus.UNAUTHENTICATED, signedOut.providers.single().status)
+                assertEquals(emptyList<String>(), signedOut.availableModels)
+            }
+        }
+    }
+
+    private fun seed(authFile: Path) {
+        Files.createDirectories(authFile.parent)
+        fun login(label: String) = buildJsonObject {
+            put(
+                "tokens",
+                buildJsonObject {
+                    put("access_token", "test-$label")
+                    put("account_id", label)
+                },
+            )
+        }
+        Files.writeString(authFile, login("primary").toString())
+        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, authFile, "backup", login("backup"))
+    }
+
+    private suspend fun gateway(paths: StatePaths, env: EnvReader, served: ServedProviderRoute): DaemonDesktop {
+        val desktop = DaemonDesktop(
+            Topology(),
+            paths,
+            log = {},
+            library = DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux"), managedPaths = emptyList()),
+        )
+        desktop.open(
+            ServingProviders { listOf(served) },
+            ServingProviders { emptyList() },
+            3096,
+            ModelRosters(paths, LogSink {}, EndpointModels(env)),
+            PoolCatalogRosters(emptyMap()) { null },
+        )
+        return desktop
+    }
+
+    private fun assertRefusalCycle(
+        http: GatewayAccountsHttp,
+        cooldown: RateLimitCooldown,
+        refusal: PlanLimit,
+        selector: String,
+    ) {
+        val before = http.report()
+        assertEquals(listOf("codex"), before.providers.map { it.provider })
+        assertEquals(AccountCounts(1, 2), before.providers.single().counts)
+        val openLogin = before.providers.single().accounts.single { it.available }
+        assertEquals(100.0, openLogin.details.usage.sevenDayUsedPercent)
+        assertEquals(listOf(selector), before.availableModels)
+
+        cooldown.planHold.hold(refusal) {}
+        val held = http.report()
+        assertEquals(AccountCounts(0, 2), held.providers.single().counts)
+        assertEquals(AvailabilityStatus.EXHAUSTED, held.unavailableProviders.single().status)
+        assertEquals(refusal.resetEpochSeconds, held.unavailableProviders.single().earliestResetEpochSeconds)
+        assertEquals(emptyList<String>(), held.availableModels)
+
+        cooldown.acceptance(selector.substringAfter("--")).invoke()
+        assertEquals(before, http.report())
+    }
+
     private fun primaryFile(ctx: ProviderBuild): Path = Path.of(checkNotNull(ctx.providerCfg.auth.file))
 
     private fun factory(statePaths: StatePaths, scope: CoroutineScope): ManagedHeadFactory {
@@ -111,10 +244,10 @@ class ManagedHeadFactoryAccountsTest {
         )
     }
 
-    private fun build(statePaths: StatePaths): ProviderBuild {
-        val model = ModelEntry(id = "gpt-5.6-sol", contextWindow = 400_000)
+    private fun build(statePaths: StatePaths, key: String = HEAD, modelId: String = "gpt-5.6-sol"): ProviderBuild {
+        val model = ModelEntry(id = modelId, contextWindow = 400_000)
         return ProviderBuild(
-            key = HEAD,
+            key = key,
             head = HeadConfig(
                 provider = "codex",
                 port = 3099,
@@ -138,5 +271,22 @@ class ManagedHeadFactoryAccountsTest {
             ),
             cfg = ConfigService(statePaths, headOverrides = mapOf("quotaPoll" to "off")).getConfig(),
         )
+    }
+
+    @Test
+    fun `gateway accounts roster exposes pinned label from shared pool`(@TempDir tmp: Path) = runTest {
+        val env = EnvReader { if (it == "HOME") tmp.toString() else null }
+        val paths = StatePaths(baseOverride = tmp.resolve("pin"), homeDir = tmp, envReader = env)
+        val ctx = build(paths, key = "codex")
+        seed(primaryFile(ctx))
+        val factory = factory(paths, backgroundScope)
+        val route = factory.assembleRoute(ctx, "providers.codex")
+        val pool = requireNotNull(route.books.stores.accounts.pool)
+        assertEquals(true, pool.pin("backup"))
+        val pinned = GatewayAccounts.of("codex", route, nowSeconds = 1_700_000_000L)
+        assertEquals("backup", pinned.pool.pinnedLabel)
+        pool.unpin()
+        val unpinned = GatewayAccounts.of("codex", route, nowSeconds = 1_700_000_000L)
+        assertEquals(null, unpinned.pool.pinnedLabel)
     }
 }

@@ -65,7 +65,7 @@ class SessionsJsonTest {
         assertEquals("alpha", alpha.text("name"))
         assertEquals("live", alpha.text("availability"))
         assertEquals("busy", alpha.text("status"))
-        assertEquals("claudex", alpha.text("head"))
+        assertEquals("head", alpha.text("route"))
         assertEquals("4242", alpha.text("procStart"))
         assertEquals("uds:/run/user/1000/cc-socks/11.sock", alpha.text("address"))
         assertEquals("/run/user/1000/cc-socks/11.sock", alpha.text("socket"))

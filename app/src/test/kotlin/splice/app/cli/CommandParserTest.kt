@@ -3,6 +3,7 @@
 package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class CommandParserTest {
@@ -81,8 +82,8 @@ class CommandParserTest {
         assertEquals(Command.Logs(emptyList()), parser.parse(arrayOf("logs")))
         assertEquals(Command.Logs(listOf("--tail", "50")), parser.parse(arrayOf("logs", "--tail", "50")))
         assertEquals(
-            Command.Logs(listOf("--head", "codex", "--follow")),
-            parser.parse(arrayOf("logs", "--head", "codex", "--follow")),
+            Command.Logs(listOf("--provider", "codex", "--follow")),
+            parser.parse(arrayOf("logs", "--provider", "codex", "--follow")),
             "the verb passes its arguments through untouched — the command owns their meaning",
         )
     }
@@ -121,12 +122,12 @@ class CommandParserTest {
     fun `the words a verb names still parse`() {
         assertEquals(Command.Restart(now = false), parser.parse(arrayOf("restart")))
         assertEquals(Command.Restart(now = true), parser.parse(arrayOf("restart", "--now")))
-        assertEquals(Command.Install(null), parser.parse(arrayOf("install")))
-        assertEquals(Command.Install("codex"), parser.parse(arrayOf("install", "codex")))
-        assertEquals(Command.Uninstall(null), parser.parse(arrayOf("uninstall")))
-        assertEquals(Command.Uninstall("codex"), parser.parse(arrayOf("uninstall", "codex")))
-        assertEquals(Command.Install("--all"), parser.parse(arrayOf("install", "--all")), "--all is a word it names")
-        assertEquals(Command.Uninstall("--all"), parser.parse(arrayOf("uninstall", "--all")))
+        assertEquals(Command.Install, parser.parse(arrayOf("install")))
+        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall")))
+        assertNull(parser.parse(arrayOf("install", "codex")), "install takes no command")
+        assertEquals(Command.Install, parser.parse(arrayOf("install", "--all")), "--all is the old spelling of bare")
+        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall", "--all")))
+        assertNull(parser.parse(arrayOf("uninstall", "claudex")), "uninstall takes no command")
         assertEquals(Command.Status, parser.parse(arrayOf("status")))
         assertEquals(Command.AddModel, parser.parse(arrayOf("add-model")))
         assertEquals(Command.Plugin(listOf("status")), parser.parse(arrayOf("plugin", "status")))

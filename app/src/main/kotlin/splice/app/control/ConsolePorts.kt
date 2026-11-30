@@ -139,6 +139,11 @@ public class ConsolePorts {
      *  answers its routes with a named 503. */
     internal var desktop: splice.app.desktop.DaemonDesktop? = null
 
+    /** usage-gateway-turns: the books of every provider the gateway serves, which the usage, perf, economics and
+     *  live-turn routes read (GatewayBooks); assigned by ControlPlane and asked at each request. Null reads as no
+     *  provider yet, as before the door opens. */
+    internal var gatewayBooks: GatewayBooksSource? = null
+
     /** The modes the daemon carries and their switches (modes/README.md), assigned by ControlPlane and asked at each
      *  request; null answers the modes routes with a named 503. */
     internal var modes: splice.app.modes.DaemonModes? = null

@@ -24,7 +24,7 @@ splice puts Claude Code in front of the backend you choose.
   Your tools, permissions and shared Claude Code configuration stay yours.
   You see usage and what priced turns would cost at API rates.
   Doctor gives a remedy for failing checks.
-  Sessions on different heads can discover and message each other.
+  Sessions on different models can discover and message each other.
 ```
 
 ## Why Splice
@@ -50,11 +50,11 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 | **Extensions** | Modes, door hooks, pre-turn capabilities and code mode for ChatGPT | [Modes and extensions](docs/wiki/modes-and-extensions.md) |
 | **A fix, not just an error** | `splice doctor` checks install, configuration and sign-ins and prints the remedy for each failing check | [Troubleshooting](docs/wiki/architecture-and-troubleshooting.md#troubleshooting) |
 
-**Custom heads are deprecated and will be removed in a coming release.** `claudex`, `claude-grok`, `claude-kimi`, `claude-muse` and the other commands `splice add` links each start Claude Code on one backend in a Claude folder of its own. One `claude` through the Splice gateway replaces them: its `/model` is the gateway's one list, and every model name of today, such as `claude-codex--gpt-6.2-sol`, keeps working. `splice claude retire --all` (or `splice claude retire <command>`) retires them with a dated backup, `splice claude restore` brings one back exactly as it was, and `splice claude check` says whether `claude` on the gateway is the one way Claude Code starts on the machine.
+**One `claude`, every model.** Type `claude` and pick a model with `/model`: the gateway's one list holds every provider you connected, and every model name of today, such as `claude-codex--gpt-6.2-sol`, keeps working. A command an earlier release linked, such as `claudex` or `claude-grok`, is an old command: `splice claude retire --all` (or `splice claude retire <command>`) clears it with a dated backup, `splice claude restore` brings one back exactly as it was, and `splice claude check` says whether `claude` on the gateway is the one way Claude Code starts on the machine.
 
 ## What's new in v0.7.0
 
-> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, with no head needed, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `custom`).
+> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `custom`).
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >
@@ -76,7 +76,7 @@ Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `b
 curl -fsSL https://splice.torad.ai/download/install.sh | bash
 ```
 
-The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`, a head's command) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. The piped installer skips the optional `seatd` runtime bundle. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
+The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. The piped installer skips the optional `seatd` runtime bundle. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
 
 ## Quick start
 
@@ -93,10 +93,10 @@ splice doctor           # check everything and print the fix for anything failin
 With an `OPENROUTER_API_KEY` exported (or saved with `splice key set`), OpenRouter is a zero-config path on pay-per-token billing. To keep a discovered roster while choosing which models fill Claude Code's tiers, use `model_slots`:
 
 ```toml
-[heads.example]
-provider = "example"
-port = 3105
-discovery_prefix = "claude-example--"
+[providers.openrouter]
+dialect = "openai-chat"
+base_url = "https://openrouter.ai/api/v1"
+auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
 pinned_model = "vendor/model-a"
 model_slots = { opus = "vendor/model-a", sonnet = "vendor/model-b" }
 ```
@@ -135,7 +135,7 @@ The full documentation lives in the [wiki](docs/wiki/README.md).
 | [Getting started](docs/wiki/getting-started.md) | Requirements, install, guided setup, first launch |
 | [Upgrading to v0.7.0](docs/wiki/upgrading-to-0.7.0.md) | What changed, the upgrade steps, rollback, compatibility |
 | [Providers and accounts](docs/wiki/providers-and-accounts.md) | Provider support, sign-in, credential locations, account pools |
-| [Door and launchers](docs/wiki/door-and-launchers.md) | `claude` on the door, side-by-side launchers, retiring heads, remote doors |
+| [Door and launchers](docs/wiki/door-and-launchers.md) | `claude` on the door, side-by-side launchers, clearing old commands, remote doors |
 | [Claude Desktop](docs/wiki/claude-desktop.md) | Desktop on splice, the model catalog, managed launcher, Antigravity |
 | [Console and sessions](docs/wiki/console-and-sessions.md) | The web console, plan usage, budgets, prices, the splice manager |
 | [MCP hub and sync](docs/wiki/mcp-hub-and-sync.md) | Shared MCP hosting, import, sync and pruning |

@@ -36,7 +36,11 @@
 
   /* ---------- words and figures ---------- */
   const provOf = head => SP.providerOf(head);
-  const provName = head => (provOf(head) || {}).name || head || 'Direct';
+  // a member is started on Claude Code through a provider's launch head (SPLICE), so a team takes the providers that have one
+  const startable = () => SP.providers.filter(p => p.launch && p.models.length);
+  const startOn = head => { const p = provOf(head); return p && startable().includes(p) ? p : startable()[0] || null; };
+  /** the provider a member or session runs on, by its head key or its model; empty where neither names one */
+  const provName = (head, model) => (provOf(head) || SP.providerOfModel(model) || {}).name || '';
   const pc = head => (provOf(head) || {}).color || 'var(--ink-faint)';
   const modelName = id => (id ? SP.modelName(id) : 'No model picked');
   const kfmt = n => n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
@@ -209,7 +213,7 @@
     const b = h('button', 'pt mb press' + (lead ? ' lead' : '') + (m.state === 'needs' ? ' is-needs' : '')); b.type = 'button';
     b.dataset.open = 'member'; b.dataset.team = t.id; b.dataset.member = m.id;
     const top = h('span', 'mb-top'); top.append(Deck.lamp(LAMP[m.state] || 'idle'), h('span', 'mb-name', m.name));
-    const meta = h('span', 'mb-meta'), mod = h('span'); mod.append(!m.model ? provName(m.head) : modelName(m.model));
+    const meta = h('span', 'mb-meta'), mod = h('span'); mod.append(!m.model ? provName(m.head) || modelName(null) : modelName(m.model));
     meta.append(mod, h('b', '', `${kfmt(m.week.requests)} req`));
     const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? 'Stopped' : m.last || STATE[m.state];
     b.append(goMark(), h('span', 'mb-role', m.role), top, meta, h('span', 'mb-last', last));
@@ -288,8 +292,8 @@
       const [head, model] = top[0].split('|');
       return { head, model: model || null };
     }
-    const p0 = provOf('claude') || SP.providers[0];
-    return { head: p0 ? p0.key : 'claude', model: p0 && p0.models[0] ? p0.models[0][1] : null };
+    const p0 = startOn('claude');
+    return { head: p0 ? p0.launch : 'claude', model: p0 && p0.models[0] ? p0.models[0][1] : null };
   }
   function computeSuggestions(bound) {
     const now = Date.now(), weekAgo = now - WEEK_MS;
@@ -723,11 +727,11 @@
   /** a provider (menu), then one of its models (at most five, side by side) */
   function modelPicker(head, id, onPick) {
     const box = h('div', 'lr-ctl'); box.classList.add('auto-col');
-    const prov = provOf(head) || SP.providers[0];
-    if (!prov) { box.append(h('span', 'faint', modelName(id))); return box; }
+    const prov = startOn(head);
+    if (!prov || !prov.launch) { box.append(h('span', 'faint', modelName(id))); return box; }
     const models = h('div');
-    const paintModels = (p, cur) => { models.replaceChildren(Deck.choice(p.models.slice(0, 5).map(([label, v]) => ({ v, label })), cur, v => onPick(p.key, v))); };
-    box.append(Deck.choice(SP.providers.map(p => ({ v: p.key, label: p.name })), prov.key, v => { const p = provOf(v); const first = p.models[0] ? p.models[0][1] : null; paintModels(p, first); onPick(p.key, first); }, { max: 0 }), models);
+    const paintModels = (p, cur) => { models.replaceChildren(Deck.choice(p.models.slice(0, 5).map(([label, v]) => ({ v, label })), cur, v => onPick(p.launch, v))); };
+    box.append(Deck.choice(startable().map(p => ({ v: p.launch, label: SP.label(p) })), prov.launch, v => { const p = provOf(v); const first = p.models[0] ? p.models[0][1] : null; paintModels(p, first); onPick(p.launch, first); }, { max: 0 }), models);
     paintModels(prov, id);
     return box;
   }
@@ -745,7 +749,7 @@
       const opts = [...new Set([t.repo, ...T.repos].filter(Boolean))].map(v => ({ v, label: v }));
       ctl.append(Deck.choice(opts, t.repo, v => commit(sv, () => putTeam(t, { repo: v })), { max: 0 })); body.append(r); }
     { const lead = leadOf(t), { r, sv, ctl } = row('Members', `${t.members.length}${lead ? ' · lead ' + lead.name : ''}`);
-      const lp = provOf((lead && lead.head) || 'claude') || SP.providers[0];
+      const lp = startOn((lead && lead.head) || 'claude');
       const add = btn('btn quiet', 'Add member', () => Deck.openMenu(add, [
         ...T.loose.slice(0, 12).map(s => ({ label: s.name, sub: s.project || '', run: () => commit(sv, async () => {
           const id = freeSlot(t, 'member');
@@ -754,7 +758,7 @@
         }, 'Added') })),
         ...(lp && lp.models[0] ? [{ label: `New session on ${lp.models[0][0]}`, run: () => commit(sv, async () => {
           const id = freeSlot(t, 'member');
-          const res = await putTeam(t, { add: { id, role: 'Builder', head: lp.key, model: lp.models[0][1], lead: false } });
+          const res = await putTeam(t, { add: { id, role: 'Builder', head: lp.launch, model: lp.models[0][1], lead: false } });
           return res.ok ? API.post('/api/teams/' + enc(t.id) + '/slots/' + enc(id) + '/start', {}) : res;
         }, 'Starting') }] : []),
       ], 'down'));
@@ -800,7 +804,7 @@
     const list = h('div', 'pick-list');
     T.loose.forEach(s => {
       const p = btn('pick', ''); p.setAttribute('aria-pressed', 'false');
-      p.append(h('i'), h('span', '', s.name), h('b', '', [s.project, provName(s.head)].filter(Boolean).join(' · ')));
+      p.append(h('i'), h('span', '', s.name), h('b', '', [s.project, provName(s.head, s.model)].filter(Boolean).join(' · ')));
       p.addEventListener('click', () => { picked.has(s) ? picked.delete(s) : picked.add(s); p.setAttribute('aria-pressed', String(picked.has(s))); make.disabled = !picked.size; make.textContent = picked.size ? `Make a team of ${picked.size}` : 'Make a team'; });
       list.append(p);
     });
@@ -818,15 +822,19 @@
   }
 
   function newLens(body) {
-    const p0 = provOf('claude') || SP.providers[0];
-    const draft = { name: '', repo: T.repos[0] || '', head: p0 ? p0.key : null, model: p0 && p0.models[0] ? p0.models[0][1] : null, builders: 2 };
+    const p0 = startOn('claude');
+    const draft = { name: '', repo: T.repos[0] || '', head: p0 ? p0.launch : null, model: p0 && p0.models[0] ? p0.models[0][1] : null, builders: 2 };
     const name = row('Name'); const i = h('input', 'lr-in'); i.placeholder = 'Team name'; i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('input', () => { draft.name = i.value.trim(); }); name.ctl.append(i); name.sv.remove(); body.append(name.r);
     const repo = row('Repo'); repo.sv.remove();
     repo.ctl.append(T.repos.length ? Deck.choice(T.repos.map(v => ({ v, label: v })), draft.repo, v => { draft.repo = v; }, { max: 0 }) : h('span', 'faint', 'No repo read yet')); body.append(repo.r);
-    const model = row('Model', 'For the lead and the builders'); model.sv.remove(); model.ctl.append(modelPicker(draft.head, draft.model, (head, id) => { draft.head = head; draft.model = id; })); body.append(model.r);
+    // a member starts Claude Code through a provider's launcher, and a provider the gateway serves alone has none yet:
+    // with no provider that can, the form says so here, and Create and start answers it without sending
+    const NONE = 'No provider here can start a team member yet';
+    const model = row('Model', 'For the lead and the builders'); model.sv.remove(); model.ctl.append(p0 ? modelPicker(draft.head, draft.model, (head, id) => { draft.head = head; draft.model = id; }) : h('span', 'faint', NONE)); body.append(model.r);
     const cnt = row('Builders'); cnt.sv.remove(); cnt.ctl.append(Deck.choice([1, 2, 3, 4].map(v => ({ v, label: String(v) })), draft.builders, v => { draft.builders = v; })); body.append(cnt.r);
     const go = row(''); go.r.querySelector('.lr-nm').remove();
     go.ctl.append(btn('btn primary', 'Create and start', () => commit(go.sv, async () => {
+      if (!draft.head) return { ok: false, status: 400, body: { error: NONE } };
       const nm = draft.name || `team-${T.teams.length + 1}`;
       const slots = [{ id: 'lead', role: 'Lead', head: draft.head, model: draft.model, lead: true },
         ...Array.from({ length: draft.builders }, (_, k) => ({ id: 'builder-' + (k + 1), role: 'Builder', head: draft.head, model: draft.model, lead: false }))];

@@ -63,6 +63,8 @@ public sealed class StoredWrap {
  *  header) — written to and read from a file by [WrapStateStore], never held in memory. */
 public data class WrapState(
     val realBinaryPath: String,
+    /** What the command path's link pointed at before the wrap; blank when nothing was there (a Claude Code installed
+     *  elsewhere on PATH), which unwrap restores by removing the link. */
     val shadowedSymlinkTarget: String,
     val shimPath: String,
     /** Only a wrap made before V4-445 records these: it copied the operator's settings.json and .claude.json

@@ -132,13 +132,13 @@ public sealed class Command {
     public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().run(showOnly)
     }
-    public data class Install(val target: String?) : Command() {
+    public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
-            val result = InstallWiring.command().install(target, env)
+            val result = InstallWiring.command().install(null, env)
             if (result == InstallResult.Linked) {
-                InstallWiring.layUnits(target, env)
-                splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(target, env)
+                InstallWiring.layUnits(env)
+                splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)
             }
             return when (result) {
                 InstallResult.Linked -> 0
@@ -147,14 +147,14 @@ public sealed class Command {
             }
         }
     }
-    public data class Uninstall(val target: String?) : Command() {
+    public data object Uninstall : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
-            val removed = InstallWiring.command().uninstall(target, env)
-            if (removed) InstallWiring.retireUnits(target, env)
-            if (removed) InstallWiring.retireLogin(target, env)
-            if (removed) splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(target, env)
-            if (removed) InstallWiring.retireDesktop(target, env)
+            val removed = InstallWiring.command().uninstall(null, env)
+            if (removed) InstallWiring.retireUnits(env)
+            if (removed) InstallWiring.retireLogin(env)
+            if (removed) splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(env)
+            if (removed) InstallWiring.retireDesktop(env)
             return outcomeExitCode(removed)
         }
     }

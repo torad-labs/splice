@@ -469,7 +469,7 @@ Source: `install.sh` lines 7-16, 93-147, 273-352, 397-417, 488-521, 569-592.
 | verb | does |
 |---|---|
 | `splice init` | writes the starter `splice.toml` only if absent, on Linux writes `mcp-front.env`, and places the manager's folder (`CLAUDE.md`, `.claude/settings.json`, the skill) in `manager/` beside `splice.toml`. A file the person edited is kept as they left it. The daemon does the same at every start, because auto-update swaps the jar and never reruns init |
-| `splice install [<head>\|--all]` | links the wrapper symlinks in `~/.local/bin`, and with `--all` or no word on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
+| `splice install` | links `splice` and every command `splice.toml` names (door, remote, and old commands not retired) into `~/.local/bin`, and on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
 | `splice setup` | guided, needs a terminal: which plans to connect (ticking Claude wraps plain `claude`), MCP sharing. Writes nothing until confirmed |
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | seven sections: prerequisites, installation, configuration, daemon, auth, accounts, runtime. Every failing check prints its fix. `--live` sends one tiny tool call per local-runtime row and nothing else. `--json` is a redacted, shareable report |
 | `splice check-config` | the boot findings pass, no daemon. Exit 0 clean, exit 3 on any finding, all listed |
@@ -523,8 +523,8 @@ Source: `install.sh` 422-470, 529-569; `docs/wiki/upgrading-to-0.7.0.md#roll-bac
 
 ### 5.5 Uninstall
 
-`splice uninstall [<head>|--all]` removes the wrapper symlinks. `--all` includes `splice` itself. It refuses
-a name that is not a bare link under `~/.local/bin`. On Linux, `--all` (or no argument) also stops, disables and
+`splice uninstall` removes `splice` and the old command symlinks an earlier release linked. It refuses
+a name that is not a bare link under `~/.local/bin`. On Linux it also stops, disables and
 removes every systemd user unit splice laid in `~/.local/share/systemd/user`, each one known by its
 `# splice-owned unit` first line: the daemon's, the MCP hub's and the listener sockets, sockets first so no request
 starts the daemon again. That stops the daemon. A unit of the same name in `~/.config/systemd/user` is the person's
@@ -539,7 +539,7 @@ Source: `features/launch/.../install/UninstallCommand.kt`, `features/lifecycle/.
 
 | source | how |
 |---|---|
-| daemon log | `splice logs [--head <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
+| daemon log | `splice logs [--provider <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
 | boot crashes | `<logs>/daemon-boot.log`: JVM output when splice started the daemon. Under a `splice.service` unit it is in the systemd journal instead |
 | status | `splice status`: one row per head, daemon line first |
 | sessions | `splice sessions`: each session, its head, live / stale / gone |
@@ -574,7 +574,7 @@ their own terminal; you type nothing secret.
 | 401 from a provider | Requests word: Signed out (splice holds nothing) or Credentials refused (provider rejected it). `splice doctor` auth section | OAuth head: person types `splice login <head>` (add `--label <name>` for another account). API-key head: person types `splice key set <ENV_NAME>` or `<command> login`; a saved key applies on the next request, no restart. `splice key list` shows names only. If the line is `This session's splice key is not valid.`, relaunch that Claude Code session (1.5) |
 | Quota exhausted on an account | Status row `out of quota until <time>`; Requests shows the window's lock and reset; Sessions card says At limit; `splice doctor` accounts section | It clears at the reset by itself. A head with an account pool moves to a free login. Options for the person: add an account (`splice login <head> --label <name>`), use Continue on to move the session to another head on the Sessions page, or wait |
 | Over budget | Requests word Over budget (`error:budget-blocked`) | Budgets are set in the console. The person raises or clears it |
-| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --head <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
+| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --provider <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
 | Console says Locked or unauthorized | the page shows `Locked` and `splice console` with a Copy button: the browser holds no key splice accepts | Person types `splice console`. It starts the daemon if needed and opens the console with the key in the address fragment. Do it again after the management key is rotated or deleted |
 | `splice console` cannot start the daemon | message `the daemon isn't running and couldn't be started`, or `the daemon has no management key yet; run splice restart` | read `<logs>/daemon-boot.log`, run `splice check-config`, then 6.3 first row |
 | Usage chart slow or half drawn | first open after idle reads each head's totals: chips read Not counted yet or Not read while a head is still being read | wait and reopen. A long `historyRetentionDays` (default 35 on a fresh install) makes the week read bigger; shorten it only on the person's yes, in Settings > Your data, because it asks before deleting. A head that errors keeps its chip: check that head |
@@ -595,7 +595,7 @@ header at lines 5-6 and `TopologyWindows.kt` say it does not. The code wins: no 
 ### 6.4 When the table does not answer
 
 1. Run `splice doctor` and read the failing row's fix.
-2. Run `splice logs --tail 200` and `splice logs --head <key> --tail 200`.
+2. Run `splice logs --tail 200` and `splice logs --provider <key> --tail 200`.
 3. Search this skill: `grep -rn "<words>" .claude/skills/splice/`.
 4. Say "I don't know", name what you checked, and offer `splice doctor --json --with-logs --out <file>` for the
    person to share. It is redacted, and nothing is uploaded.

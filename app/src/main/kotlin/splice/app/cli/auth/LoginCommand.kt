@@ -1,17 +1,15 @@
-// NEW: `splice login <head>` — resolves the head's provider from the topology and runs the right
-// OAuth browser flow (codex = ChatGPT, grok = xAI SuperGrok). Both write their CLI-compatible
-// auth.json (~/.codex/auth.json, ~/.grok/auth.json), so a subsequent `claudex` / `claude-grok`
-// launch is authenticated. Vendor spec builders live in LoginCodex/LoginGrok/LoginKimi/LoginMuse
-// (concentration HIGH, 2026-08-19). :app is wall-exempt for println.
+// NEW: `splice login <provider>` — resolves the provider by its key and runs the right sign-in (codex = ChatGPT, grok =
+// xAI SuperGrok). Nov 30, 2026 (0.7.0): the word is a provider's key; a head's name is not one, so it is an unknown
+// provider. The OAuth flows write the file the provider reads (~/.codex/auth.json, ~/.grok/auth.json), so the gateway
+// serves it once signed in. Vendor spec builders
+// live in LoginCodex/LoginGrok/LoginKimi/LoginMuse (concentration HIGH, 2026-08-19). :app is wall-exempt for println.
 package splice.app.cli.auth
 
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.ProviderConfig
-import splice.core.topology.RemoteAddressRead
-import splice.core.topology.RemoteAddresses
 import splice.core.topology.Topology
-import splice.core.topology.TopologyMessages
 import splice.core.util.SafeFailureText
 import splice.oauth.DeviceLoginFlow
 import splice.oauth.LoginObserver
@@ -25,7 +23,6 @@ import splice.oauth.kimi.LoginKimi
 import splice.oauth.muse.LoginMuse
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
-import java.net.URI
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -36,6 +33,7 @@ internal class LoginCommand(
     // The flows' lines, which this verb prints to the terminal (LAYOUT-01: the flows no longer do).
     private val output: TerminalOutput = TerminalOutput { println(it) },
     private val openConsole: ConsoleAccountsOpen = DefaultConsoleAccountsOpen(output),
+    private val claudeCli: ClaudeCliSignIn = ClaudeCliSignIn(output),
 ) {
 
     private val codex = LoginCodex()
@@ -43,36 +41,31 @@ internal class LoginCommand(
     private val kimi = LoginKimi()
     private val muse = LoginMuse(output)
     private val cliSignIn = CliSignIn()
-    private val claudeLabel = ClaudeLoginLabel(output)
-    private val claudeCli = ClaudeCliSignIn(output)
 
     internal suspend fun login(
-        headArg: String?,
+        arg: String?,
         label: String? = null,
         discard: Boolean = false,
         openBrowser: Boolean = true,
     ): Boolean {
         // Bare `splice login` opens Splice Console's Accounts page, the single place logins are managed.
-        val bare = headArg == null && !hasLabelOptions(label, discard)
-        return if (bare) openConsole(openBrowser) else loginHead(headArg, label, discard)
+        val bare = arg == null && label == null && !discard
+        return if (bare) openConsole(openBrowser) else loginTarget(arg, label, discard)
     }
 
-    private fun hasLabelOptions(label: String?, discard: Boolean): Boolean = label != null || discard
-
-    private suspend fun loginHead(headArg: String?, label: String?, discard: Boolean): Boolean {
+    private suspend fun loginTarget(arg: String?, label: String?, discard: Boolean): Boolean {
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
-        val headKey = resolveHeadKey(headArg, topology) ?: return false
-        val provider = topology.heads[headKey]?.provider?.let { topology.providers[it] }
-        if (provider == null) {
-            println("splice: unknown head '$headKey' (heads: ${topology.heads.keys})")
-            return false
-        }
-        // V4-276 + signin-e2e: bare `splice login <claude-head>` signs an account in through Claude Code's own flow;
-        // `--label` saves or switches a custom head's login.
+        val (key, provider) = resolveTarget(arg, topology) ?: return false
+        // V4-276 + signin-e2e: a Claude provider adds an account through Claude Code's own sign-in, named [label] when
+        // one is given. --discard dropped the unsaved login of a head's own Claude Code config dir, which a provider
+        // does not have: an added account is removed on the console's Accounts page.
         return when {
-            provider.auth.kind != CLIENT_AUTH_KIND -> signIn(headKey, provider, topology, label)
-            hasLabelOptions(label, discard) -> claudeLabel.login(headKey, topology, label, discard)
-            else -> claudeCli.login(headKey, topology)
+            provider.auth.kind != CLIENT_AUTH_KIND -> signIn(key, provider, topology, label)
+            discard -> false.also {
+                val remove = "remove an account on the console's Accounts page"
+                println("splice: --discard has nothing to drop on '$key'; $remove")
+            }
+            else -> claudeCli.login(key, topology, label)
         }
     }
 
@@ -124,7 +117,7 @@ internal class LoginCommand(
             "api-key" -> if (label == null) {
                 LoginResult(cliSignIn.apiKeyLogin(headKey, provider))
             } else {
-                println("splice: --label is only supported for OAuth heads")
+                println("splice: --label is only supported for OAuth providers")
                 LoginResult(false)
             }
             else -> otherLogin(headKey, provider, topology, label, observer)
@@ -147,7 +140,7 @@ internal class LoginCommand(
         label: String?,
         observer: LoginObserver?,
     ): LoginResult {
-        if (!provider.auth.isCommand) return browserLogin(headKey, topology, label, observer)
+        if (!provider.auth.isCommand) return browserLogin(headKey, provider, label, observer)
         val providerKey = topology.heads[headKey]?.provider ?: headKey
         val sign = CommandSignIn(headKey, providerKey, provider, ProcessDispatchers().io(), output)
         return if (observer == null) sign.inTerminal() else sign.inDaemon(observer)
@@ -155,11 +148,11 @@ internal class LoginCommand(
 
     private suspend fun browserLogin(
         headKey: String,
-        topology: Topology,
+        provider: ProviderConfig,
         label: String?,
         observer: LoginObserver?,
     ): LoginResult {
-        val spec = specFor(headKey, topology, label) ?: return LoginResult(false)
+        val spec = specFor(headKey, provider, label) ?: return LoginResult(false)
         val ok = OAuthLoginFlow(output).run(spec, observer)
         return LoginResult(ok, spec.account, spec.account?.refusal())
     }
@@ -174,67 +167,57 @@ internal class LoginCommand(
         val unfinished: Boolean = false,
     )
 
-    /** What `<command> login` says on a node, where [command] runs on the machine its address [url] names: how to sign
-     *  in there, by the head the address names there, since the command may go by another name here (`--as`). */
-    private fun remoteLogin(command: String, url: String): String {
-        val address = when (val read = RemoteAddresses.read(url)) {
-            is RemoteAddressRead.Read -> read.address
-            is RemoteAddressRead.Refused ->
-                return "splice: $command runs on another machine ($url); its logins live there"
-        }
-        val host = URI.create(address.server).host
-        return "splice: $command runs on $host ($url); its logins live there. " +
-            "Run `splice login ${address.head}` on $host, or use the Accounts page of its console."
+    /** The provider [arg] names, by its key, with that key. Null, with the line that says why, when it names none. */
+    private fun resolveTarget(arg: String?, topology: Topology): Pair<String, ProviderConfig>? {
+        if (arg == null) return soleSignIn(topology)
+        val key = arg.takeIf { it in topology.providers }
+            ?: claudeProvider(arg, topology)
+            ?: headProvider(arg, topology)
+        key?.let { return it to topology.providers.getValue(it) }
+        println("splice: no provider '$arg' (providers: ${topology.providers.keys.sorted()})")
+        return null
     }
 
-    private fun resolveHeadKey(headArg: String?, topology: Topology): String? {
-        if (headArg != null) {
-            // Accept the topology key or the wrapper command (`<command> login` passes argv[0]).
-            val keys = topology.resolveHeadKeys(headArg)
-            keys.singleOrNull()?.let { return it }
-            // A command another machine serves (LAN share) signs in there; `claudex login` typed on a node lands here.
-            val remote = topology.remote[headArg]
-            println(
-                when {
-                    remote != null -> remoteLogin(headArg, remote.url)
-                    keys.isEmpty() -> "splice: unknown head '$headArg' (heads: ${topology.heads.keys})"
-                    else -> "splice: " + TopologyMessages.ambiguousHeadMessage(headArg, keys)
-                },
-            )
-            return null
-        }
-        // No arg: pick the sole sign-in-capable head, else make the user choose — never silently
-        // sign into whichever head happens to be declared first.
-        val signIn = signInHeads(topology)
-        return signIn.singleOrNull() ?: run {
-            if (signIn.isEmpty()) {
-                println("splice: no sign-in-capable heads in the topology.")
-            } else {
-                println("splice: which head? " + signIn.joinToString(", ") { "$it login" })
-            }
-            null
-        }
+    /** `claude`, the command a person types for Claude, names the one Claude provider when no provider has that key:
+     *  `splice login claude` adds an account to it, the account the gateway runs Claude models on. */
+    private fun claudeProvider(arg: String, topology: Topology): String? =
+        topology.providers.filterValues { it.auth.kind == CLIENT_AUTH_KIND }.keys.singleOrNull()
+            ?.takeIf { arg == CLAUDE_COMMAND }
+
+    /** A custom head's name or command, which no provider has: the provider the head sits on, which is what the person
+     *  means, said in the words a head's launch uses (HeadsDeprecated), since a head that still launches must still
+     *  sign in. It goes when custom heads do. */
+    private fun headProvider(arg: String, topology: Topology): String? {
+        val provider = topology.resolveHeadKeys(arg).mapNotNull { topology.heads[it]?.provider }.distinct()
+            .singleOrNull()?.takeIf { it in topology.providers } ?: return null
+        println(
+            "splice: `$arg` is a custom head, and custom heads are deprecated and will be removed in a coming " +
+                "release: sign in with `splice login $provider`",
+        )
+        return provider
     }
 
-    private fun specFor(headKey: String, topology: Topology, label: String?): LoginSpec? {
-        val head = topology.heads[headKey]
-        val provider = head?.let { topology.providers[it.provider] }
-        if (head == null || provider == null) {
-            println("splice: unknown head '$headKey' (heads: ${topology.heads.keys})")
-            return null
+    /** No arg: the sole provider with a sign-in, else the choice — never whichever happens to be declared first. */
+    private fun soleSignIn(topology: Topology): Pair<String, ProviderConfig>? {
+        val signIn = signInProviders(topology)
+        signIn.singleOrNull()?.let { key -> return key to topology.providers.getValue(key) }
+        if (signIn.isEmpty()) {
+            println("splice: no provider in splice.toml has a sign-in.")
+        } else {
+            println("splice: which provider? " + signIn.joinToString(", ") { "splice login $it" })
         }
-        return when (provider.auth.kind) {
+        return null
+    }
+
+    private fun specFor(headKey: String, provider: ProviderConfig, label: String?): LoginSpec? =
+        when (provider.auth.kind) {
             "chatgpt-oauth" -> codex.spec(headKey, oauthAuthPath(provider), label)
             "grok-oauth" -> grok.spec(headKey, oauthAuthPath(provider), label)
             else -> {
-                println(
-                    "splice: head '$headKey' uses ${provider.auth.kind} auth, " +
-                        "so there is no browser login for that kind.",
-                )
+                println("splice: '$headKey' uses ${provider.auth.kind} auth, which has no browser login.")
                 null
             }
         }
-    }
 
     /** The file a login writes: [splice.core.topology.AuthConfig.loginFile], the one resolver the daemon, status and
      *  login share (audit, Nov 9, 2026), so all three name the same file: the provider's explicit auth.file, else the
@@ -248,13 +231,9 @@ internal class LoginCommand(
         return Paths.get(TopologyLoader.expandHome(file))
     }
 
-    /** Which heads support ANY sign-in flow (browser OAuth or api-key prompt) — keyed off auth.kind,
-     *  matching login()'s own dispatch. HD-20 banned extension declarations; `Topology` lives in
-     *  :core, outside this slice's fence, so it cannot host the function as a member either. The
-     *  former receiver is therefore the first PARAMETER — same name, same body, one call site. */
-    internal fun signInHeads(topology: Topology): List<String> =
-        topology.heads.entries.filter { (_, h) ->
-            val kind = topology.providers[h.provider]?.auth?.kind
-            kind?.endsWith("oauth") == true || kind == "api-key"
-        }.map { it.key }
+    /** Which providers support ANY sign-in flow (browser OAuth or api-key prompt) — keyed off auth.kind, matching
+     *  login()'s own dispatch. The providers, not the heads (Nov 30, 2026): the gateway serves a provider with no
+     *  head. */
+    private fun signInProviders(topology: Topology): List<String> =
+        topology.providers.filterValues { it.auth.kind.endsWith("oauth") || it.auth.kind == "api-key" }.keys.toList()
 }

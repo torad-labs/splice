@@ -74,7 +74,7 @@ internal class DoctorDaemonChecks(private val heads: DoctorHeadChecks) {
             ),
             DoctorCheck("daemon.lock", CheckStatus.INFO, statePaths.daemonLockFile.toString()),
         )
-        return listOf(daemon) + heads.headChecks(snapshot, topology) +
+        return listOf(daemon) + heads.gatewayChecks(snapshot) + heads.turnPath(snapshot) +
             listOfNotNull(
                 clientVersion.check(snapshot.health),
                 clientVersion.mcpHub(snapshot.health, statePaths),

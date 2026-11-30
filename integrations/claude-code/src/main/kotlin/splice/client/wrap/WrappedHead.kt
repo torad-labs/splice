@@ -170,11 +170,13 @@ public class WrappedHead(
     }
 
     /** Wrap writes the state file and swaps the `claude` symlink for the shim, and nothing else: the vanilla
-     *  ~/.claude.json and ~/.claude are neither copied nor rewritten (V4-445). */
-    public fun wrap(): WrapResult = synchronized(WRAP_LOCK) {
+     *  ~/.claude.json and ~/.claude are neither copied nor rewritten (V4-445). With the [caller]'s PATH, a bin folder
+     *  with no `claude` gets a link to the shim that starts the `claude` that PATH runs, and a wrap that shell would
+     *  never reach is refused, with what to change; with no PATH known, a missing `claude` is refused as before. */
+    public fun wrap(caller: CallerPath? = null): WrapResult = synchronized(WRAP_LOCK) {
         val cmd = commandPath
         val shim = shimPath
-        when (val preflight = links.preflight(cmd, shim, CLAUDE_COMMAND)) {
+        when (val preflight = links.preflight(cmd, shim, CLAUDE_COMMAND, caller)) {
             is WrapPreflight.Refused -> WrapResult.Refused(preflight.reason)
             is WrapPreflight.Ready -> performWrap(cmd, shim, preflight)
         }
@@ -242,17 +244,23 @@ public class WrappedHead(
         )
         stateStore.recordLauncherOwner(home, shim, installPaths.launcherProfile)
         links.atomicSymlink(stateStore.unwrapped, Paths.get(ready.realBinaryPath))
+        // A Claude Code installed elsewhere leaves a home with no bin folder of its own.
+        Files.createDirectories(cmd.parent)
         links.atomicSymlink(cmd, shim)
         return WrapResult.Ok(status())
     }
 
     private fun performUnwrap(cmd: Path, state: WrapState): UnwrapResult {
-        val target = WrapBinaryVersions.liveTarget(cmd, state)
-            ?: return UnwrapResult.Refused(
+        // A blank target is a wrap of a `claude` found elsewhere on PATH: nothing was at the command path, and nothing is.
+        val target = if (state.shadowedSymlinkTarget.isBlank()) {
+            null
+        } else {
+            WrapBinaryVersions.liveTarget(cmd, state) ?: return UnwrapResult.Refused(
                 "the claude that was wrapped (${state.shadowedSymlinkTarget}) is gone and no other version sits " +
                     "beside it; point $cmd at your real claude install by hand",
             )
-        links.atomicSymlink(cmd, target)
+        }
+        if (target == null) Files.deleteIfExists(cmd) else links.atomicSymlink(cmd, target)
         // A wrap made before V4-445 copied the operator's settings.json and .claude.json aside and rewrote
         // both; its backups go back. A wrap now records none.
         if (state.settingsBackupPath.isNotBlank()) {
@@ -305,18 +313,45 @@ public class WrappedHead(
 }
 
 internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallClock) {
-    fun preflight(cmd: Path, shim: Path, commandName: String): WrapPreflight = when {
-        !Files.exists(shim, NOFOLLOW_LINKS) ->
-            WrapPreflight.Refused("launch shim not found at $shim (run: splice install)")
-        isWrapShim(cmd, shim) ->
-            WrapPreflight.Refused("claude is already wrapped ($cmd -> $shim)")
-        !Files.exists(cmd, NOFOLLOW_LINKS) ->
-            WrapPreflight.Refused(
+    /** What wrapping [cmd] would preserve, or why it is refused. With the [caller]'s PATH, a wrap that shell would not
+     *  reach is refused too, since it would put nothing in front of the `claude` the person types. */
+    fun preflight(cmd: Path, shim: Path, commandName: String, caller: CallerPath?): WrapPreflight {
+        val found = when {
+            !Files.exists(shim, NOFOLLOW_LINKS) ->
+                WrapPreflight.Refused("launch shim not found at $shim (run: splice install)")
+            isWrapShim(cmd, shim) ->
+                WrapPreflight.Refused("claude is already wrapped ($cmd -> $shim)")
+            !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
+            !cmd.isSymbolicLink() ->
+                WrapPreflight.Refused(
+                    "$cmd exists and is not a symlink; refusing to overwrite a real file (move it aside, or make " +
+                        "it a link to Claude Code, and try again)",
+                )
+            else -> SymlinkPreflight.ready(cmd)
+        }
+        val unreached = caller?.passesOver(cmd)
+        return if (found is WrapPreflight.Ready && unreached != null) WrapPreflight.Refused(unreached) else found
+    }
+
+    /** Nothing at [cmd]: the `claude` the [caller]'s PATH runs is the one to start, recorded as PATH spells it so a
+     *  package manager that re-points it is followed; the blank shadowed target says nothing was at [cmd]. */
+    private fun elsewhere(cmd: Path, shim: Path, commandName: String, caller: CallerPath?): WrapPreflight {
+        val found = caller?.claude()
+        return when {
+            caller == null -> WrapPreflight.Refused(
                 "no existing '$commandName' command found at $cmd; nothing to preserve, refusing to wrap blind",
             )
-        !cmd.isSymbolicLink() ->
-            WrapPreflight.Refused("$cmd exists and is not a symlink; refusing to overwrite a real file")
-        else -> SymlinkPreflight.ready(cmd)
+            found == null -> WrapPreflight.Refused(
+                "no `$commandName` is on your PATH and there is none at $cmd, so there is no Claude Code for splice " +
+                    "to start; install Claude Code (https://code.claude.com/docs/en/setup), open a new shell, and " +
+                    "run `splice claude door` again",
+            )
+            isWrapShim(found, shim) -> WrapPreflight.Refused(
+                "the `$commandName` on your PATH, $found, is splice's own launcher, not Claude Code; install Claude " +
+                    "Code (https://code.claude.com/docs/en/setup) and run `splice claude door` again",
+            )
+            else -> WrapPreflight.Ready(shadowedTarget = "", realBinaryPath = found.toAbsolutePath().toString())
+        }
     }
 
     /** Is [cmd] currently a link to [shim]? Compared by real path so a relative or differently

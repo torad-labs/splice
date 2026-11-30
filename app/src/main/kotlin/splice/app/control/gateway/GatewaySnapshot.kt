@@ -50,6 +50,15 @@ internal class GatewaySnapshot {
             put("desktop", desktopJson(daemon, opened, lineup, catalog))
             put("defaults", defaultsJson(config))
             put("providers", JsonArray(providers.map { it.json }))
+            // Nov 30, 2026: a provider splice.toml declares that the gateway could not build, with why.
+            putJsonArray("unbuilt_providers") {
+                daemon.servedProviders?.unbuilt().orEmpty().forEach { (key, why) ->
+                    addJsonObject {
+                        put("key", key)
+                        put("reason", why)
+                    }
+                }
+            }
             put("door_models_preview", previewJson(lineup))
         }
     }

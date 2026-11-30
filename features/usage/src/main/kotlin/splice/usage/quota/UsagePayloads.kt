@@ -23,6 +23,7 @@ import splice.core.util.WallClock
 import splice.core.wire.ControlFields.HEADS
 import splice.core.wire.ControlFields.KEY
 import splice.core.wire.ControlFields.LABEL
+import splice.core.wire.ControlFields.PROVIDER
 import splice.usage.UsageHead
 import splice.usage.UsageHeads
 import java.time.Instant
@@ -68,6 +69,7 @@ public class UsagePayloads(
                     addJsonObject {
                         put(KEY, m.key)
                         put(LABEL, m.label)
+                        put(PROVIDER, m.label)
                         pool?.let { accountJson.write(this, it) }
                         putJsonObject("usage") {
                             put("output_tokens_5h", usage.outputTokens5h)

@@ -48,7 +48,8 @@ internal fun interface LocalSignInDriver {
 }
 
 internal fun interface LocalClaudeSignIn {
-    suspend fun run(headKey: String, topology: Topology, driver: LocalSignInDriver): LocalSignInResult
+    /** Adds an account under [label], or a name minted for it when [label] is null. */
+    suspend fun run(headKey: String, topology: Topology, driver: LocalSignInDriver, label: String?): LocalSignInResult
 }
 
 /** Runs native Claude sign-in locally when the daemon is unavailable and persists credentials into the real store. */
@@ -59,7 +60,12 @@ internal class DefaultLocalClaudeSignIn(
     private val start: NativeAuthStart = NativeAuthStart(ProcessBuilder::start),
     private val profileCall: ClaudeProfileCall? = null,
 ) : LocalClaudeSignIn {
-    override suspend fun run(headKey: String, topology: Topology, driver: LocalSignInDriver): LocalSignInResult =
+    override suspend fun run(
+        headKey: String,
+        topology: Topology,
+        driver: LocalSignInDriver,
+        label: String?,
+    ): LocalSignInResult =
         coroutineScope {
             val home = homeOverride ?: UserHome.dir()
             val paths = StatePaths(baseOverride = stateOverride, homeDir = home)
@@ -76,7 +82,7 @@ internal class DefaultLocalClaudeSignIn(
                 dispatcher,
                 start,
             )
-            execute(headKey, folders, auth, driver)
+            execute(headKey, folders, auth, driver, label)
         }
 
     private suspend fun execute(
@@ -84,8 +90,9 @@ internal class DefaultLocalClaudeSignIn(
         folders: ClaudeAccountFolders,
         auth: NativeClaudeAuth,
         driver: LocalSignInDriver,
+        asked: String?,
     ): LocalSignInResult {
-        val label = mintLabel(folders, headKey)
+        val label = asked ?: mintLabel(folders, headKey)
         val pending = Cancellables.runCatchingCancellable { folders.pending(headKey, label) }.getOrElse { why ->
             return LocalSignInResult.Failed(why.message ?: "that account label cannot be used")
         }

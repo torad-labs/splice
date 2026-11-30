@@ -12,9 +12,9 @@ import splice.core.capability.CapabilityToml
 import splice.core.server.serverRoots
 import splice.core.topology.TopologyFinding
 
-/** One mode's switches in splice.toml: [on] for every head (null when unset), and [heads], head key -> on. On a team
- *  server, [serverRoutes] lets key holders reach the mode under `/server/mod/<name>/...` and [serverAdminOnly] keeps
- *  those routes to the server's admins; each is null when unset, which is false. */
+/** One mode's switches in splice.toml: [on] for every provider (null when unset), and [heads], provider key -> on.
+ *  On a team server, [serverRoutes] lets key holders reach the mode under `/server/mod/<name>/...` and
+ *  [serverAdminOnly] keeps those routes to the server's admins; each is null when unset, which is false. */
 public data class ModeSetting(
     val on: Boolean? = null,
     val heads: Map<String, Boolean> = emptyMap(),
@@ -28,9 +28,10 @@ public data class FoundModes(val names: Set<String>, val findings: List<Topology
 /** The well-formed tables by mode name, and a finding for each fault. */
 public data class ModeSettingsRead(val settings: Map<String, ModeSetting>, val findings: List<TopologyFinding>)
 
-/** Reads `[modes.<name>]` tables against the heads splice.toml declares ([heads] null leaves that check out), the
- *  modes splice found ([modes] null leaves that check out), and the commands `[server] commands` serves ([served] null
- *  leaves out the check that a mode serving the listener takes none of their names, nor one of [serverRoots]). */
+/** Reads `[modes.<name>]` tables against the providers splice.toml declares, which `heads.<key>` names since 0.7.0
+ *  ([heads] null leaves that check out), the modes splice found ([modes] null leaves that check out), and the
+ *  commands `[server] commands` serves ([served] null leaves out the check that a mode serving the listener takes
+ *  none of their names, nor one of [serverRoots]). */
 public class ModeSettingsReader(
     private val heads: Set<String>?,
     private val modes: Set<String>?,
@@ -91,16 +92,16 @@ private class ModeTableCheck(
     private fun heads(): Map<String, Boolean> {
         val value = table.keys[MODE_HEADS] ?: return emptyMap()
         val entries = value as? JsonObject
-        if (entries == null) fault(MODE_HEADS, "is not a table of head = true or false")
+        if (entries == null) fault(MODE_HEADS, "is not a table of provider = true or false")
         return entries.orEmpty().mapNotNull { (head, on) -> head(head, on)?.let { head to it } }.toMap()
     }
 
-    /** One `heads` entry: its value when it is a boolean for a declared head, else null with its findings. */
+    /** One `heads` entry: its value when it is a boolean for a declared provider, else null with its findings. */
     private fun head(head: String, value: JsonElement): Boolean? {
         val at = table.lines[MODE_HEADS] ?: table.line
         val known = heads == null || head in heads
         val key = "$path.$MODE_HEADS.$head"
-        if (!known) findings += TopologyFinding(key, "names a head splice.toml does not declare", at)
+        if (!known) findings += TopologyFinding(key, "names no provider splice.toml declares", at)
         val flag = flag(value)
         if (flag == null) findings += TopologyFinding(key, "is not true or false", at)
         return flag?.takeIf { known }

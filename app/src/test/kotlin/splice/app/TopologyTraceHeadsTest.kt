@@ -42,6 +42,35 @@ class TopologyTraceHeadsTest {
     }
 
     @Test
+    fun `a provider with no head is named by the key its door turns are traced under`(@TempDir tmp: Path) {
+        val config = tmp.resolve("splice.toml")
+        Files.writeString(
+            config,
+            """
+            [providers.openrouter]
+            dialect = "openai-chat"
+            base_url = "https://example.invalid/v1"
+            auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
+            [providers.grok]
+            dialect = "openai-chat"
+            base_url = "https://example.invalid/grok/v1"
+            auth = { kind = "api-key", env = "XAI_API_KEY" }
+            [heads.grok]
+            provider = "openrouter"
+            port = 3101
+            discovery_prefix = "claude-grok--"
+            pinned_model = "m"
+            """.trimIndent() + "\n",
+        )
+
+        val heads = TopologyTraceHeads().load(env(config)) as TraceHeads.Configured
+
+        assertEquals(setOf("grok"), heads.names)
+        // A head named grok serves another provider, so grok's own turns are kept apart from it (BooksKeys).
+        assertEquals(mapOf("openrouter" to "openrouter", "providers.grok" to "grok"), heads.providers)
+    }
+
+    @Test
     fun `a topology that cannot be read is reported with its path, not as a topology with no heads`(
         @TempDir tmp: Path,
     ) {

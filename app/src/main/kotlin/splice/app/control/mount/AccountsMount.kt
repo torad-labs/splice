@@ -8,6 +8,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
+import splice.accounts.claude.ClaudeLoginKeys
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.claude.ClaudeLoginRoutes
 import splice.accounts.edit.AccountEditRoutes
@@ -42,6 +43,7 @@ import splice.oauth.OAuthPrimaryAccount
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import java.nio.file.Path
+import java.time.Instant
 
 internal class AccountsMount(
     heads: Map<String, ManagedHead>,
@@ -76,12 +78,17 @@ internal class AccountsMount(
     private val readFailures = QuotaReadFailureSource { head, label -> ports.quotaReadFailures?.failure(head, label) }
     private val accountsRoute = AccountsRoute(accountHeads, OAuthFirstAccounts(), names, readFailures)
     private val nameRoute = names?.let(::AccountNameRoute)
-    private val claudeRoutes = ClaudeLoginRoutes(logins)
+
+    // a sign-in is matched by the key its route's name reaches, as every other route resolves it
+    private val claudeRoutes = ClaudeLoginRoutes(
+        logins,
+        ClaudeLoginKeys { name -> resolver.headByName(name).firstOrNull()?.head?.key ?: name },
+    )
     private val accountOrderRoute = AccountOrderRoute(accountResolver)
 
     // Read at CALL time, like [loginRoutes]' port: ConsoleWiring assigns [ConsolePorts.keys] after construction.
     private val keyRoutes = KeyRoutes(accountHeads, KeyStoreSource { ports.keys }, log)
-    private val availabilityBuilder = AccountsAvailabilityBuilder(heads, ports)
+    private val availabilityBuilder = AccountsAvailabilityBuilder(ports)
 
     /** The /api/auth body, for the daemon's own doctor (V4-230). */
     suspend fun authJson(): String = authStatusRoutes.authJson()
@@ -102,7 +109,10 @@ internal class AccountsMount(
         val logins = ports.claudeLogins
         val native = logins?.places().orEmpty()
         val carrying = native.map { it.head }.distinct().associateWith { logins?.carrying(it) }
-        return accountsRoute.accountsJson(providers, native, carrying)
+        val now = Instant.now().epochSecond
+        val lineup = ports.desktop?.opened?.lineup()
+        val gateway = lineup?.providers.orEmpty().mapNotNull { it.accounts(now) }
+        return accountsRoute.accountsJson(providers, native, carrying, now, gateway)
     }
 
     /** V4-132: EXPLICIT constant segments (login, switch, accounts/{label}) ahead of the `{action}`
@@ -118,7 +128,8 @@ internal class AccountsMount(
         }
         route.get("/api/accounts/availability") {
             guard.guarded(call) {
-                ControlReplies.respond(call, availabilityBuilder.buildJson(accountsJson()))
+                availabilityBuilder.buildJson()?.let { ControlReplies.respond(call, it) }
+                    ?: ControlReplies.unavailable(call, GATEWAY_NOT_OPEN)
             }
         }
         route.post("/api/auth/{head}/login") { guard.guarded(call) { loginRoutes.startLogin(call) } }
@@ -161,3 +172,6 @@ internal class AccountsMount(
         private fun oauth(kind: String): AuthKind.OAuth? = AuthKindRegistry.from(kind) as? AuthKind.OAuth
     }
 }
+
+// why: availability is the gateway's lineup; before the door opens there is no lineup to report, not an empty one.
+private const val GATEWAY_NOT_OPEN = "splice accounts: the gateway opens once the daemon's providers are up"

@@ -41,14 +41,16 @@ internal class ClaudeCliSignIn(
     private val client: ClaudeCliSignInClient = ClaudeCliSignInHttp(),
     private val localSignIn: LocalClaudeSignIn = DefaultLocalClaudeSignIn(),
 ) {
-    internal suspend fun login(headKey: String, topology: Topology): Boolean {
+    /** Adds an account to the provider keyed [headKey], under [label] when one is given, else a name minted for it. */
+    internal suspend fun login(headKey: String, topology: Topology, label: String? = null): Boolean {
         val port = AdminSupport.controlPort(topology)
         val key = client.mgmtKey()
         if (key != null) {
-            val started = client.postJson("http://127.0.0.1:$port/api/auth/$headKey/login", key, "{}")
+            val body = buildJsonObject { label?.let { put("label", it) } }.toString()
+            val started = client.postJson("http://127.0.0.1:$port/api/auth/$headKey/login", key, body)
             if (started != null) return followDaemon(port, key, headKey, started)
         }
-        return runLocally(headKey, topology)
+        return runLocally(headKey, topology, label)
     }
 
     private suspend fun followDaemon(port: Int, key: String, headKey: String, initial: JsonObject): Boolean {
@@ -129,8 +131,8 @@ internal class ClaudeCliSignIn(
         }
     }
 
-    private suspend fun runLocally(headKey: String, topology: Topology): Boolean =
-        when (val result = localSignIn.run(headKey, topology, LocalSignInDriver(::driveLocal))) {
+    private suspend fun runLocally(headKey: String, topology: Topology, label: String?): Boolean =
+        when (val result = localSignIn.run(headKey, topology, LocalSignInDriver(::driveLocal), label)) {
             is LocalSignInResult.SignedIn -> {
                 output.line("splice: signed in as ${result.label}")
                 true

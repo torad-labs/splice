@@ -10,7 +10,7 @@
 // windows now live on Accounts.)
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const NOW = Date.now(), DAY = 86_400_000;
 const effective: Record<string, unknown> = {
@@ -25,7 +25,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: { inflight: 1 } }, { key: "beta", label: "claude-beta", gate: { inflight: 0 } }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "openai" }, { key: "beta", label: "claude-beta", family: "openai" }] },
+    ...servedFamilies([{key: "acme", family: "openai", provider: "acme"}, {key: "beta", family: "openai", provider: "beta"}]),
     "/api/config": (_u: URL, body: unknown, req: Request) => {
       if (req.method === "PATCH") {
         const b = body as Record<string, unknown>, rejected = Object.fromEntries(Object.keys(b).filter((k) => k in refuse).map((k) => [k, refuse[k]]));
@@ -77,12 +77,12 @@ test("the week's counts are the daemon's own, and today's peak is the daemon's, 
   }
 }, 30_000);
 
-test("a command gets its own value, saved for it alone, and Back to default takes it back", async () => {
+test("a provider gets its own value, saved for it alone, and Back to default takes it back", async () => {
   const page = await at();
   try {
     await page.locator('[data-part="cc"]').click();
     await glass(page).getByRole("button", { name: "Add provider" }).click();
-    await page.getByRole("menuitem", { name: /claude-beta/ }).click();
+    await page.getByRole("menuitem", { name: /ChatGPT · beta/ }).click();
     await expect.poll(() => sent("PATCH", "/api/config").map((c) => `${c.query.get("head")} ${JSON.stringify(c.body)}`)).toContain('beta {"effort":"high"}');
     await glass(page).getByRole("button", { name: "Back to default" }).click();
     await expect.poll(() => sent("PATCH", "/api/config").map((c) => `${c.query.get("head")} ${JSON.stringify(c.body)}`)).toContain('beta {"effort":null}');

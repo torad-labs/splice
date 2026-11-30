@@ -111,7 +111,9 @@ class ClaudeNativePoolIdentityTest {
                 ),
             )
             val source = NativeUsageSource(
-                announcing,
+                announcing.head.key,
+                announcing.sources.usage,
+                announcing.authSurface.accountPool,
                 ClaudeLoginPlacesSource { rig.server.ports.claudeLogins },
             )
             assertNull(source.snapshot().quota, "the new target has no observation in the captured account generation")

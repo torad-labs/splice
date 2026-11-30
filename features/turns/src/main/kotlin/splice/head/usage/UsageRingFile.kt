@@ -27,6 +27,7 @@ internal class UsageRingFile(
     private val usageFile: Path,
     private val writeLock: UsageWriteLock,
     private val log: LogSink,
+    private val seedUsageFile: Path? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -46,33 +47,34 @@ internal class UsageRingFile(
     // AccessDenied, and is logged like any other unreadable file; a DANGLING symlink (NoSuch, but
     // the entry exists) logs too. (This read is cold-start only — guarded by UsageRing.ringLoaded —
     // so the line cannot firehose; the per-event WRITE side keeps its streak latch below.)
-    internal fun readEntriesFromDisk(): List<JsonObject> = Cancellables.runCatchingCancellable {
-        val size = Files.size(usageFile)
+    // When [usageFile] is genuinely absent on an upgraded provider whose legacy head owns the shared
+    // pool, [seedUsageFile] carries the pre-upgrade 5h ring read-only without mutating the legacy file.
+    internal fun readEntriesFromDisk(): List<JsonObject> =
+        readEntries(usageFile) ?: seedUsageFile?.let(::readEntries) ?: emptyList()
+
+    private fun readEntries(file: Path): List<JsonObject>? = Cancellables.runCatchingCancellable {
+        val size = Files.size(file)
         if (size > MAX_USAGE_FILE_BYTES) {
             log(
-                "[usage] $usageFile is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; " +
+                "[usage] $file is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; " +
                     "treating as empty, 5h window reset\n",
             )
             emptyList()
         } else {
-            json.parseToJsonElement(Files.readString(usageFile)).jsonArray.mapNotNull { it as? JsonObject }
+            json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { it as? JsonObject }
         }
     }.getOrElse {
-        // Only PROVEN absence is the quiet first-run empty: NoSuchFileException AND no path entry
-        // under NOFOLLOW. A present-but-inaccessible file throws AccessDenied (not NoSuch) and a
-        // DANGLING symlink throws NoSuch while its entry still exists — both MUST log: the
-        // read-gate twin of USG-005's silent-write scar (DR-58). exists(NOFOLLOW) only
-        // disambiguates the caught NoSuch; it is never a pre-gate (it reads false through an
-        // untraversable parent, which is exactly how the old gate lied "absent").
         val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
-            !Files.exists(usageFile, LinkOption.NOFOLLOW_LINKS)
-        if (!genuinelyAbsent) {
+            !Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+        if (genuinelyAbsent) {
+            null
+        } else {
             log(
-                "[usage] $usageFile unreadable/corrupt (${SafeFailureText.render(it)}); " +
+                "[usage] $file unreadable/corrupt (${SafeFailureText.render(it)}); " +
                     "treating as empty, 5h window reset\n",
             )
+            emptyList()
         }
-        emptyList()
     }
 
     // The read side logs both its degradations above; the write side was the silent half (DR-41c):

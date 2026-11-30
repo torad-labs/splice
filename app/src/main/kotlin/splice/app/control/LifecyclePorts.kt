@@ -33,6 +33,7 @@ import splice.core.config.DASHBOARD_PAGE
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
+import splice.core.head.TurnRouteLifetime
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -79,6 +80,10 @@ internal class LifecyclePorts {
      *  leaves a restart this daemon takes on as the drain it always was. */
     var handOver: HandOver? = null
 
+    /** The routes the gateway serves for each provider: a restart waits for their turns and compactions as for a
+     *  head's, and the heads route lists them beside the heads, so `splice upgrade` sees them. Null serves none. */
+    var gatewayRoutes: GatewayRoutes? = null
+
     /** True when this daemon runs under systemd AND its launcher supervises side-by-side hand-overs. */
     fun handsOver(): Boolean = supervised?.invoke() == true && handOver != null
 
@@ -97,6 +102,11 @@ internal class LifecyclePorts {
  *  this one: stop taking requests, release the daemon lock and finish the answers in progress. [next] asks the
  *  launcher to start that next daemon. */
 internal data class HandOver(val retire: ShutdownDaemon, val next: NextDaemon)
+
+/** The turn routes the gateway is serving now, one per provider, read when asked and never copied. */
+internal fun interface GatewayRoutes {
+    fun running(): List<TurnRouteLifetime>
+}
 
 /** Asks for the next daemon, and says whether it was asked. */
 internal fun interface NextDaemon {

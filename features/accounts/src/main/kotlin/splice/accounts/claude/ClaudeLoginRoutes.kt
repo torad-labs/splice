@@ -14,7 +14,17 @@ private const val CODE_SHAPE = "native login code body must be {\"code\": \"...\
 
 private data class NativeLoginRequest(val label: String?)
 
-public class ClaudeLoginRoutes(private val source: ClaudeLoginPlacesSource) {
+/** The key a name in a route reaches, the control plane's own resolution: a sign-in is kept under the key of what it
+ *  signs in to, and a page may name that by another name (`claude` for the provider that forwards Claude Code's login,
+ *  control-acts-by-provider), so a sign-in is matched to the key its name reaches, never to the name as typed. */
+public fun interface ClaudeLoginKeys {
+    public fun keyOf(name: String): String
+}
+
+public class ClaudeLoginRoutes(
+    private val source: ClaudeLoginPlacesSource,
+    private val keys: ClaudeLoginKeys = ClaudeLoginKeys { it },
+) {
     private val body = JsonBody()
 
     public suspend fun login(call: ApplicationCall) {
@@ -43,7 +53,7 @@ public class ClaudeLoginRoutes(private val source: ClaudeLoginPlacesSource) {
     /** False leaves an OAuth id to the existing route; a native id is answered only on its own head. */
     public suspend fun poll(call: ApplicationCall): Boolean {
         val status = source()?.poll(call.parameters["id"].orEmpty()) ?: return false
-        if (call.parameters["head"] != status.head) return false
+        if (keys.keyOf(call.parameters["head"].orEmpty()) != status.head) return false
         AccountReplies.respond(call, LoginStatusJson.json(status))
         return true
     }
@@ -56,7 +66,7 @@ public class ClaudeLoginRoutes(private val source: ClaudeLoginPlacesSource) {
         val status = owner.poll(id)
         val code = JsonScalars.str(body.parse(call), "code")
         when {
-            status == null || status.head != call.parameters["head"] ->
+            status == null || status.head != keys.keyOf(call.parameters["head"].orEmpty()) ->
                 AccountReplies.respondError(call, "unknown native login id", HttpStatusCode.NotFound)
             code == null ->
                 AccountReplies.respondError(call, CODE_SHAPE, HttpStatusCode.BadRequest)

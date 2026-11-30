@@ -3,10 +3,10 @@
    failures under each hour), where it went (providers, accounts, models, projects, sessions), and the latest requests,
    each opening its glass with its timing on one bar. Read, not driven: no rails, no composer.
 
-   Reads, once a minute while the page is shown, as today's Usage and Requests read them: per command, GET
+   Reads, once a minute while the page is shown, as today's Usage and Requests read them: per provider, by its key, GET
    /api/perf/turns?head=<key>&since=<7 days>&n=1 (the daemon's folded totals per account, model, session and day, so the
    week's figures are never a count of the newest rows) and ?n=60&usage=0 (the newest requests), both through the
-   console's performance queue; /api/economics (requests, failed, rate limited and value per command per hour);
+   console's performance queue, and /api/heads/<key>/turns/live (what runs now); /api/economics (requests, failed, rate limited and value per command per hour);
    /api/sessions (a session's name and project; Projects fold the per-session totals). Commands and model names come
    from deck-common's SPLICE. A figure nobody reported is a dash.
 
@@ -47,13 +47,14 @@
   const when = ts => ymd(ts) === ymd(A.readAt) ? clockS(ts) : `${dayOf(ts)} ${clock(ts)}`;
   const hourWord = ts => (WINS[win].byDay ? `${dayOf(ts)} ${new Date(ts).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}` : `${dayOf(ts)} ${new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric' })}`);
 
+  // every figure, row and filter is keyed by provider (its key, in a row's cmd); the key a request was read by rides on
+  // the row as its head, for the routes that take it (its trace)
   const provOf = cmd => SP.providerOf(cmd);
   const pc = cmd => (provOf(cmd) || {}).color || 'var(--ink-faint)';
-  // a provider is named alone, as the approved pages name it; its command is added only where two commands share the provider
-  const pname = cmd => { const p = provOf(cmd); return p ? (p.name === p.command || SP.providers.filter(x => x.name === p.name).length < 2 ? p.name : `${p.name} · ${p.command}`) : retired.has(cmd) ? `${cmd} · removed` : cmd; };
+  const pname = cmd => (provOf(cmd) ? SP.label(provOf(cmd)) : 'Another provider');
   const mainCmd = o => Object.entries(o.by || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || o.cmd;
   const RANK_A = ['var(--seg-a)', 'var(--seg-b)', 'var(--seg-c)', 'var(--seg-d)', 'var(--seg-e)'];
-  const modelName = key => (key ? SP.modelName(key) : 'Model not recorded');
+  const modelName = (key, cmd) => (key ? SP.modelName(key, cmd) : 'Model not recorded');
 
   const OUT = {
     ok: ['OK', 'ok'], empty_message: ['Empty response', 'bad'], client_abort: ['Cancelled', 'quiet'], 'error:stopped': ['Cancelled', 'quiet'],
@@ -71,7 +72,7 @@
 
   /* ---------- the live read, in the page's shape ---------- */
   let A = { readAt: Date.now(), edges: edgesFor(Date.now()), since: 0, totals: {}, providers: [], accounts: [], models: [], sessions: [], projects: [], rows: [], sessionCount: null, projectCount: null, modelCount: null, accountCount: null };
-  let readOk = null, gates = new Map(), retired = new Map();
+  let readOk = null, gates = new Map(), running = 0, commands = [];
   /* the doors other pages open the list with (?why=), each asked of the daemon the way Requests asked it (TurnsFilter.kt),
      so it narrows the whole window and not only the newest rows; ?order=price lists each command's highest priced first */
   const WHY = {
@@ -105,26 +106,32 @@
     await SP.ready;
     const now = Date.now(), edges = edgesFor(now), since = sinceOf(now, edges), COLS = edges.length - 1, asked = win;
     const colOf = ts => { if (ts < edges[0] || ts >= edges[COLS]) return -1; let k = 0; while (edges[k + 1] <= ts) k++; return k; };
-    // commands removed from Providers keep their history: their requests are read and listed under their own name
-    const [hd, rt] = await Promise.all([API.get('/api/heads'), API.get('/api/heads/retired')]);
+    // the daemon keeps the gateway's requests under each provider's key; a legacy head's gate still says its silence floor
+    commands = SP.providers.filter(p => p.route).map(p => ({ key: p.route, command: p.key }));
+    const hd = await API.get('/api/heads');
     if (hd.ok) gates = new Map(((hd.body && hd.body.heads) || []).map(x => [x.key, x.gate || {}]));
-    retired = new Map(((rt.ok && rt.body && rt.body.retired) || []).filter(x => !SP.providers.some(p => p.key === x.key)).map(x => [x.command || x.key, x.key]));
     // a filter the daemon can apply narrows every figure, the week and Where it went with the list, as Usage's did: a
     // command reads that command alone, a model, a login or a session is asked of the daemon (TurnsFilter.kt)
-    const all = [...SP.providers, ...[...retired].map(([command, key]) => ({ key, command }))];
-    const heads = ui.filter && ui.filter.kind === 'provider' ? all.filter(p => p.command === ui.filter.key) : all;
+    const heads = ui.filter && ui.filter.kind === 'provider' ? commands.filter(p => p.command === ui.filter.key) : commands;
     const narrow = filterAsk();
     const q = (key, extra) => '/api/perf/turns?' + new URLSearchParams({ head: key, since: String(since), time_zone: ZONE, local: '0', ...extra });
     const rowAsk = key => { const a = { n: String(ROWS_N), usage: '0', ...filterAsk() }; if (ui.order === 'price') a.order = 'price'; return Object.assign(a, whyAsk(key)); };
-    const [ec, ss, ...perf] = await Promise.all([
+    const [ec, ss, lv, ...perf] = await Promise.all([
       API.getReady('/api/economics'), API.get('/api/sessions'),
+      Promise.all(commands.map(p => API.get('/api/heads/' + encodeURIComponent(p.key) + '/turns/live'))),
       ...heads.flatMap(p => [
         API.perfRequest('perf:activity:totals:' + p.key, 'GET', q(p.key, { n: '1', ...narrow }), undefined, () => true, { ready: true }).then(r => r || { ok: false }),
         API.perfRequest('perf:activity:rows:' + p.key, 'GET', q(p.key, rowAsk(p.key))).then(r => r || { ok: false }),
       ]),
     ]);
     readOk = perf.some(r => r.ok) || ec.ok;
+    if (lv.some(r => r.ok)) running = lv.reduce((n, r) => n + ((r.ok && r.body && r.body.turns) || []).filter(t => !t.stopped).length, 0);
     const econ = Object.fromEntries(((ec.ok && ec.body && ec.body.heads) || []).map(x => [x.key, x]));
+    // /api/economics keeps hours only under a legacy head's key; a provider it has none for draws its hours from its
+    // newest requests (up to 2000 in the window), and the strip says so when they do not reach back to its start
+    const byRows = await Promise.all(heads.map(p => (econ[p.key] ? null
+      : API.perfRequest('perf:activity:hours:' + p.key, 'GET', q(p.key, { n: '2000', usage: '0', ...narrow })).then(r => (r && r.ok && r.body && (r.body.heads || [])[0]) || null))));
+    let partHours = false;
     const sess = new Map(((ss.ok && ss.body && ss.body.sessions) || []).map(s => [s.session_id, s]));
     const byShort = new Map([...sess.values()].map(s => [shortOf(s.session_id), s]));
     const sessionRow = id => sess.get(id) || byShort.get(shortOf(id)) || null;
@@ -146,6 +153,14 @@
       const e = econ[p.key];
       const hours = Array(COLS).fill(0), hfail = Array(COLS).fill(0), hval = Array(COLS).fill(0);
       let eReq = null, eFail = null, eLim = null, eVal = null, ePaid = null;
+      const hr = byRows[i];
+      if (hr) {
+        if (hr.truncated) partHours = true;
+        for (const r of hr.rows || []) {
+          const k = Number.isFinite(r.ts) ? colOf(r.ts) : -1; if (k < 0) continue;
+          hours[k]++; if (isFailed(r.outcome)) hfail[k]++; hval[k] += num(r.plan_value_usd) + num(r.cost_usd);
+        }
+      }
       if (e) {
         eReq = eFail = eLim = eVal = ePaid = 0;
         for (const b of e.buckets || []) {
@@ -173,14 +188,22 @@
       const has = t && num(t.requests) > 0;
       const requests = has ? t.requests : eReq;
       if (!requests) return;
-      providers.push({
-        cmd, key: p.key, name: pname(cmd), requests, out: has ? num(t.output_tokens) : null, in: has ? num(t.input_tokens) : null, cached: has ? num(t.cached_tokens) : null,
+      const one = {
+        cmd, key: cmd, name: pname(cmd), requests, out: has ? num(t.output_tokens) : null, in: has ? num(t.input_tokens) : null, cached: has ? num(t.cached_tokens) : null,
         value: has ? num(t.plan_value_usd) + num(t.cost_usd) : eVal, paid: has ? num(t.cost_usd) : ePaid, failed: has ? num(t.failed_requests) : eFail,
         limited: has ? num(t.rate_limited_requests) : eLim, hours, hfail, hval,
-      });
+      };
+      // two heads of one provider read as that provider once
+      const same = providers.find(x => x.cmd === cmd);
+      if (!same) providers.push(one);
+      else {
+        const plus = (a, b) => (a == null || b == null ? null : a + b);
+        for (const k of ['requests', 'out', 'in', 'cached', 'value', 'paid', 'failed', 'limited']) same[k] = plus(same[k], one[k]);
+        for (const k of ['hours', 'hfail', 'hval']) same[k] = same[k].map((v, j) => v + one[k][j]);
+      }
       if (u) {
         for (const a of u.accounts || []) add(accounts, a.label || 'No login', { label: a.label || 'No login', cmd }, a, cmd);
-        for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key) }, m, cmd);
+        for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key, cmd) }, m, cmd);
         for (const s of u.sessions || []) {
           const row = sessionRow(s.key), id = row ? row.session_id : s.key;
           add(sessions, id, { id, name: sessName(row, s.key), project: projOf(row) }, s, cmd);
@@ -198,7 +221,7 @@
     const sum = f => (providers.length ? providers.reduce((s, p) => (s == null || f(p) == null ? null : s + f(p)), 0) : null);
     const folded = perf.some((r, i) => i % 2 === 0 && r.ok);
     A = {
-      readAt: now, edges, since,
+      readAt: now, edges, since, partHours,
       totals: { requests: sum(p => p.requests), out: sum(p => p.out), in: sum(p => p.in), cached: sum(p => p.cached), value: sum(p => p.value), paid: sum(p => p.paid), failed: sum(p => p.failed), limited: sum(p => p.limited) },
       providers, accounts: top(accounts, 14), models: top(models, 16), sessions: top(sessions, 40), projects: top(projects, 16), rows,
       sessionCount: folded ? sessions.size : null, projectCount: folded ? projects.size : null, modelCount: folded ? models.size : null, accountCount: folded ? accounts.size : null,
@@ -263,7 +286,7 @@
     if (i == null) {
       if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : `No requests in the last ${WINS[win].label}`); return; }
       const busiest = Array.from({ length: COLS() }, (_, k) => k).sort((a, b) => hourTotal(b) - hourTotal(a))[0];
-      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`);
+      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`, A.partHours ? ' · drawn from the newest 2,000 requests' : '');
       return;
     }
     r.append(h('b', '', hourWord(tsOf(i))), ` · ${Deck.count(hourTotal(i), 'request')} · ${n0(hourFail(i))} failed · ${usd(hourVal(i))} API value`);
@@ -309,18 +332,18 @@
     text: r => found.has(r.id),
   };
   /* ---------- the search over what was sent and what came back (GET /api/heads/{head}/trace/search, as Requests read it):
-     every command, a removed one through its retired record; a hit the newest rows do not hold is listed as its own row ---------- */
+     every key requests are kept under; a hit the newest rows do not hold is listed as its own row ---------- */
   let found = new Map(), foundFor = '';
   async function searchText(q) {
     foundFor = q;
-    const heads = [...SP.providers.map(p => [p.key, p.command]), ...[...retired].map(([command, key]) => [key, command])];
+    const heads = commands.map(c => [c.key, c.command]);
     const since = A.since || A.edges[0];
     const got = await Promise.all(heads.map(([key]) => API.get('/api/heads/' + encodeURIComponent(key) + '/trace/search?' + new URLSearchParams({ q, since: String(since), limit: '100' }))));
     if (foundFor !== q) return;
     found = new Map();
     heads.forEach(([key, cmd], i) => {
       const res = got[i];
-      if (!res.ok) { console.warn('search ' + cmd + ': ' + ((res.body && res.body.error) || res.status)); return; }
+      if (!res.ok) { console.warn('search ' + pname(cmd) + ': ' + ((res.body && res.body.error) || res.status)); return; }
       for (const hit of (res.body && res.body.hits) || []) {
         const id = hit.turn_id || hit.turn;
         found.set(id, hit.text ? String(hit.text).replace(/\s+/g, ' ').slice(0, 160) : '');
@@ -359,7 +382,7 @@
     if (!rows.length) { box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : 'None')); return; }
     rows.forEach(r => {
       const b = h('button', 'rw press' + (isFailed(r.outcome) ? ' is-bad' : '')); b.type = 'button'; b.dataset.row = A.rows.indexOf(r); b.dataset.request = r.id || ''; b.setAttribute('role', 'listitem');
-      const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model));
+      const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model, r.cmd));
       const s = h('span', 'rw-s'); s.append(h('span', '', r.sessionName), h('small', '', ui.filter && ui.filter.kind === 'text' && found.get(r.id) ? found.get(r.id) : [r.project, r.account].filter(Boolean).join(' · ')));
       const bar = h('span', 'rw-bar'), wait = h('i', 'wait'), stream = h('i', 'stream');
       const tot = Math.min(1, (r.total || 0) / md), w = r.total ? Math.min(tot, ((r.firstByte || 0) / md)) : 0;
@@ -429,7 +452,7 @@
     const fg = h('div', 'lx-figs'); [[n0(hourTotal(i)), 'Requests'], [n0(hourFail(i)), 'Failed'], [usd(hourVal(i)), 'API value']].forEach(([v, w]) => { const d = h('div', 'lx-fig'); d.append(h('b', '', v), h('span', '', w)); fg.append(d); }); body.append(fg);
     listLens(body, provs().filter(p => p.hours[i]).map(p => ({ key: p.cmd, label: p.name, c: pc(p.cmd), requests: p.hours[i], failed: p.hfail[i], value: p.hval[i] })), { head: ['Provider', 'Requests'], sub: x => `${x.failed ? `${n0(x.failed)} failed · ` : ''}${usd(x.value)}` });
   } });
-  const requestLens = r => ({ title: modelName(r.model), dotC: pc(r.cmd), wide: true, fill: body => {
+  const requestLens = r => ({ title: modelName(r.model, r.cmd), dotC: pc(r.cmd), wide: true, fill: body => {
     const [word] = outcome(r.outcome);
     const o = h('div', 'lx-out' + (isFailed(r.outcome) ? ' is-bad' : '')); o.append(outLamp(r.outcome), word, h('span', 'faint', ` · ${when(r.ts)}`)); body.append(o);
     // why a failed request failed: the provider's message where it sent one, else how splice recorded the ending
@@ -464,7 +487,7 @@
     const acts = h('div', 'lx-acts');
     // the document splice kept of what it sent and what came back, in an extra-wide glass, read only once opened
     const full = h('button', 'btn press', 'Full request'); full.type = 'button';
-    full.addEventListener('click', () => { const a = ins.open; open(a, { title: modelName(r.model), dotC: pc(r.cmd), xwide: true, fill: b => DeckRequest.fill(b, r) }); });
+    full.addEventListener('click', () => { const a = ins.open; open(a, { title: modelName(r.model, r.cmd), dotC: pc(r.cmd), xwide: true, fill: b => DeckRequest.fill(b, r) }); });
     acts.append(full);
     if (r.session) {
       const btn = h('button', 'btn quiet press', 'Show this session'); btn.type = 'button';
@@ -558,7 +581,6 @@
   /* ---------- header and the reads on their clock ---------- */
   function paint() {
     $('#acRange').textContent = `Last ${WINS[win].label} · ${new Date(A.since || A.edges[0]).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })} to ${new Date(A.readAt).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}`;
-    const running = [...gates.values()].reduce((n, g) => n + (g.inflight || 0), 0);
     // the clock beside it says the time now; the read's own time shows only once it is no longer now, when splice stops answering
     $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : `${Deck.count(running, 'request')} running`;
     if (!ins.open) { drawFigs(); drawStrip(); drawWhere(); }

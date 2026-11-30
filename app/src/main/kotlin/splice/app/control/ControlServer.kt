@@ -59,6 +59,7 @@ import splice.app.control.peer.PeersMount
 import splice.app.control.usage.UsageMount
 import splice.app.head.HeadRemovalAssembly
 import splice.app.peer.PeersWiring
+import splice.app.provider.ServedTargets
 import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
 import splice.core.config.ConfigService
@@ -72,8 +73,13 @@ import splice.sessions.registry.SessionSource
 
 /** What a control server reports about its heads: the /health body and the per-head signals (a silent runtime, a
  *  quota reset, a full window) the heads route and the doctor read. */
-internal class ControlReadings(val health: ControlHealthReport, private val signals: HeadSignals) {
-    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals)
+internal class ControlReadings(
+    val health: ControlHealthReport,
+    private val signals: HeadSignals,
+    /** The providers the gateway serves, which every by-key act reaches too (ServedTargets). */
+    private val served: ServedTargets = ServedTargets { emptyList() },
+) {
+    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals, served)
 }
 
 internal class ControlServer(
@@ -165,7 +171,7 @@ internal class ControlServer(
         ports,
         guard,
         log,
-        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts),
+        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts, ports),
     )
 
     private val models = ModelsMount(heads, ports, guard)
@@ -178,7 +184,11 @@ internal class ControlServer(
 
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 3), over the store the guard admits peer keys from.
     private val peers: PeersMount? = sessions?.let { source ->
-        guard.peers?.let { store -> PeersWiring().mount(store, source, guard, log) { peerServices } }
+        guard.peers?.let { store ->
+            // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
+            // the store the guard admits from was read with (ControlServerParts).
+            PeersWiring(config.statePaths.envReader).mount(store, source, guard, log) { peerServices }
+        }
     }
 
     /** The helper supervisor and the journal behind the peer routes, which ControlPlane sets once it has started them;

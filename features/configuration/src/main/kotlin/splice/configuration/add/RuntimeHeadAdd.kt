@@ -1,6 +1,6 @@
-// NEW: the head a local model RUNTIME describes — `splice setup` hands over what rig reported about the
+// NEW: the provider a local model RUNTIME describes — `splice setup` hands over what rig reported about the
 // model it serves, and this module renders the row and adds it through AddCommand: the same refusals
-// (taken key, taken command), the same checks (parses, credential, base URL answers, models), the same
+// (taken key), the same checks (parses, credential, base URL answers, models), the same
 // atomic save and the same restart path as `splice add`. The wizard never writes topology tables
 // itself (SetupCommand's header), so the row's shape lives here beside the catalogue's.
 //
@@ -40,7 +40,7 @@ private const val RUNTIME_CLIENT_MODEL = "claude-sonnet-4-6"
  * caller refuses any other dialect before building one).
  */
 public data class RuntimeHead(
-    /** Provider AND head key; the wrapper command is `claude-<key>`. */
+    /** The provider key. */
     public val key: String,
     /** The runtime call the facts came from, named in the row's comment (`rig describe bonsai-2-27b`). */
     public val describedBy: String,
@@ -121,7 +121,7 @@ internal class RuntimeHeadAdd(
                 "quirks = { reasoning_effort = ${head.emitReasoningEffort}, slot_affinity = ${head.slotAffinity} }",
             ),
         ),
-        head = AddHeadSpec(key = head.key, command = "claude-${head.key}"),
+        head = AddHeadSpec(key = head.key),
         labels = AddLabels(summary = head.describedBy, origin = "splice setup"),
         policy = AddModelPolicy(listAuthoritative = !head.anyModelId),
         models = listOf(

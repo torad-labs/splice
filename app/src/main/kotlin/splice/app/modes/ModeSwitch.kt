@@ -1,7 +1,7 @@
-// NEW: PUT /api/modes/<name> (modes/README.md, "Turning a mode on and off"): `{on?, heads?: {<head>: ...}}`, where true
-// or false sets a key, null clears it and a key left out stays as it is. It writes `[modes.<name>]` through the
-// daemon's one splice.toml writer, and the next request of every session follows it. Nothing is written for a body it
-// refuses, and no refusal quotes a value.
+// NEW: PUT /api/modes/<name> (modes/README.md, "Turning a mode on and off"): `{on?, heads?: {<provider>: ...}}`,
+// where true or false sets a key, null clears it and a key left out stays as it is. It writes `[modes.<name>]` through
+// the daemon's one splice.toml writer, and the next request of every session follows it. Nothing is written for a
+// body it refuses, and no refusal quotes a value. 0.7.0: `heads` names providers, and a head's name is no provider.
 package splice.app.modes
 
 import kotlinx.serialization.json.JsonArray
@@ -57,7 +57,7 @@ internal class ModeSwitch(private val modes: DaemonModes) {
      *  edit since boot included; a table boot would refuse is followed as none, so it opens no route. */
     private fun follow(name: String, writer: TopologyWriter) {
         val tables = CapabilityToml.split(Files.readString(writer.path), MODE_TABLES).tables.filter { it.name == name }
-        val now = ModeSettingsReader(modes.heads.toSet(), null).read(tables).settings[name]
+        val now = ModeSettingsReader(modes.providers.toSet(), null).read(tables).settings[name]
         modes.follow(if (now == null) modes.settings - name else modes.settings + (name to now))
     }
 
@@ -73,7 +73,7 @@ internal class ModeSwitch(private val modes: DaemonModes) {
         }
     }
 
-    /** The `heads` of a body: each a declared head the mode can be offered on, with true, false or null. */
+    /** The `heads` of a body: each a declared provider the mode can be offered on, with true, false or null. */
     private fun heads(mode: FoundMode, value: JsonElement?): Change {
         val each = when (value) {
             null, is JsonNull -> JsonObject(emptyMap())
@@ -90,7 +90,7 @@ internal class ModeSwitch(private val modes: DaemonModes) {
 
     /** Why [head] cannot be switched to [tri] for [mode], or null when it can. */
     private fun headFault(mode: FoundMode, head: String, tri: Tri?): String? = when {
-        head !in modes.heads -> "$head is not a head splice.toml declares"
+        head !in modes.providers -> "$head is not a provider splice.toml declares"
         tri == null -> "$MODE_HEADS.$head is not true, false or null"
         modes.state(mode, head).from == ModeFrom.NEVER ->
             "mode ${mode.name} is never offered on $head: its manifest leaves the head out"

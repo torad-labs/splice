@@ -1,6 +1,8 @@
 // `splice add` (v0.4.0, FEATURES.md §1) against a fake HOME, no network, no terminal: a second
 // provider lands after the empty starter without editing TOML; every refusal and every failed check
-// leaves the previous file byte-identical.
+// leaves the previous file byte-identical. Nov 30, 2026 (0.7.0): heads are not supported, so these tests read what the
+// add writes and says as a person sees it: one `[providers.<key>]` block, no head, port or launcher, and a live turn
+// through the gateway on the model `/model` names. The head, port and command-link assertions were rewritten here.
 package splice.configuration.add
 
 import kotlinx.coroutines.runBlocking
@@ -16,25 +18,29 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val HOUR_MS = 3_600_000L
 private const val TOKENS = """{"tokens":{"access_token":"a","refresh_token":"r"}}"""
 private const val EDIT = "\n# edited meanwhile\n"
+private val ANSI = Regex("\u001B\\[[0-9;]*m")
 
 class AddCommandTest {
-    private val env = EnvReader { name -> if (name == "FW_API_KEY") "k" else null }
-    private val installed = mutableListOf<String>()
+    private val env = EnvReader { name -> if (name in KEYED) "k" else null }
+
+    /** The providers a sign-in ran for. */
+    private val logins = mutableListOf<String>()
+
+    /** Every line the add printed, colours removed. */
+    private val said = mutableListOf<String>()
+
+    /** What each live turn was sent on: the provider key and the model. */
+    private val liveSent = mutableListOf<Pair<String, String>>()
     private var restarted = 0
 
     /** How many times the checkup ran. */
     private var doctored = 0
-
-    /** How many times the live check turn was sent. */
-    private var liveTurns = 0
 
     /** Whether the asked-for restart succeeds; one test turns it off. */
     private var restartOk = true
@@ -59,14 +65,14 @@ class AddCommandTest {
         during: DuringLogin = DuringLogin.NOTHING,
         answers: Map<String, ArrayDeque<String>> = emptyMap(),
     ) = AddCommand(
-        output = TerminalOutput(::println),
+        output = TerminalOutput { line -> said += line.replace(ANSI, "") },
         errors = TerminalOutput(System.err::println),
         checks = AddChecks(TerminalOutput(::println), http),
         ports = AddPorts(
             login = { key, provider, _ ->
                 if (login) {
                     Files.writeString(authFile(provider.auth.kind), TOKENS)
-                    installed += "login:$key"
+                    logins += key
                 }
                 when (during) {
                     DuringLogin.NOTHING -> Unit
@@ -75,26 +81,21 @@ class AddCommandTest {
                 }
                 login
             },
-            install = { key, _ ->
-                installed += key
-                AddLinked.Linked
-            },
             restart = {
                 restarted += 1
                 restartOk
             },
             daemonUp = { daemonUp },
             prompt = { question, default -> answers[question]?.removeFirstOrNull()?.ifEmpty { default } ?: default },
-            liveTurn = { _, _, _ ->
-                liveTurns += 1
-                AddLiveResult(true, "the head answered the check turn")
+            liveTurn = { provider, model, _ ->
+                liveSent += provider to model
+                AddLiveResult(true, "the gateway answered a turn on $model")
             },
             doctor = {
                 doctored += 1
                 true
             },
         ),
-        bindable = HeadPortBindable { true }, // the verb's other steps, not host listener admission
     )
 
     private fun authFile(kind: String): Path {
@@ -113,7 +114,7 @@ class AddCommandTest {
     private fun configuredOpenRouter(): String {
         val before = starter()
         val profile = requireNotNull(AddProfiles().find("openrouter"))
-        val configured = before + AddProfiles().toml(profile, "openrouter", 3101)
+        val configured = before + AddProfiles().toml(profile, "openrouter")
         Files.writeString(config(), configured)
         return configured
     }
@@ -125,22 +126,38 @@ class AddCommandTest {
     )
 
     @Test
-    fun `an api-key endpoint is the first head after an empty starter`(@TempDir home: Path) = withHome(home) {
+    fun `an add on an empty file writes only its provider and checks it through the gateway`(@TempDir home: Path) =
+        withHome(home) {
+            Files.createDirectories(config().parent)
+            Files.writeString(config(), "")
+            val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
+            val ok = runBlocking { command(http(fwRoutes)).add(args + listOf("--live", "--yes"), env) }
+            assertTrue(ok, said.joinToString("\n"))
+            val text = Files.readString(config())
+            val topology = TopologyLoader.parse(text)
+            assertEquals(setOf("fw"), topology.providers.keys)
+            assertTrue(topology.heads.isEmpty(), text)
+            assertFalse("[heads." in text || "port =" in text || "command =" in text, text)
+            assertEquals("FW_API_KEY", topology.providers.getValue("fw").auth.env)
+            assertEquals(1000L, topology.providers.getValue("fw").models.single().contextWindow)
+            assertEquals(listOf("fw" to "claude-fw--m"), liveSent, "one turn, on the model /model names")
+            val shown = said.joinToString("\n")
+            assertTrue("(+[providers.fw])" in shown, shown)
+            assertTrue("splice launch claude, then /model claude-fw--m" in shown, shown)
+            assertFalse(Regex("(?i)\\bhead\\b|\\bport\\b").containsMatchIn(shown), shown)
+            assertFalse(Regex("claude-fw(?!--)").containsMatchIn(shown), "a launcher is named: $shown")
+            assertEquals(0, restarted, "no daemon was up, nothing to restart")
+            assertEquals(1, doctored, "a saved provider ends with the checkup run, not a hint to run it")
+        }
+
+    @Test
+    fun `an add after the starter appends to it`(@TempDir home: Path) = withHome(home) {
         val before = starter()
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
-        val ok = runBlocking { command(http(fwRoutes)).add(args + listOf("--live", "--yes"), env) }
-        assertTrue(ok)
+        assertTrue(runBlocking { command(http(fwRoutes)).add(args + "--yes", env) })
         val text = Files.readString(config())
         assertTrue(text.startsWith(before.trimEnd('\n')), "the previous file is a prefix of the new one")
-        val topology = TopologyLoader.parse(text)
-        assertEquals(setOf("fw"), topology.heads.keys)
-        assertEquals("claude-fw", topology.heads.getValue("fw").claude.command)
-        assertEquals("FW_API_KEY", topology.providers.getValue("fw").auth.env)
-        assertEquals(1000L, topology.providers.getValue("fw").models.single().contextWindow)
-        assertEquals(3099, topology.heads.getValue("fw").port, "the first configured head gets the first free port")
-        assertEquals(listOf("fw"), installed)
-        assertEquals(0, restarted, "no daemon was up, nothing to restart")
-        assertEquals(1, doctored, "a saved head ends with the checkup run, not a hint to run it")
+        assertEquals(setOf("fw"), TopologyLoader.parse(text).providers.keys)
     }
 
     @Test
@@ -156,7 +173,7 @@ class AddCommandTest {
 
         assertFalse(ok)
         assertEquals("not = [toml", Files.readString(config()))
-        assertTrue(installed.isEmpty())
+        assertTrue(logins.isEmpty())
         assertEquals(0, restarted)
     }
 
@@ -169,7 +186,7 @@ class AddCommandTest {
         val ok = runBlocking { command(http(fwRoutes)).add(args, env) }
 
         assertTrue(ok)
-        assertEquals(0, liveTurns, "yes to the questions is not yes to the live turn")
+        assertTrue(liveSent.isEmpty(), "yes to the questions is not yes to the live turn")
     }
 
     @Test
@@ -182,7 +199,6 @@ class AddCommandTest {
         assertFalse(unlisted)
         assertEquals(before, Files.readString(config()))
         assertEquals(0, doctored, "an add that wrote nothing runs no checkup")
-        assertTrue(installed.isEmpty())
     }
 
     @Test
@@ -218,7 +234,7 @@ class AddCommandTest {
     }
 
     @Test
-    fun `an oauth profile signs in and lands its provider and head, and a refused sign-in writes nothing`(
+    fun `an oauth profile signs in and lands its provider, and a refused sign-in writes nothing`(
         @TempDir home: Path,
     ) = withHome(home) {
         val before = starter()
@@ -228,7 +244,7 @@ class AddCommandTest {
         assertTrue(runBlocking { command(http(routes), daemonUp = true).add(listOf("codex", "--yes"), env) })
         val topology = TopologyLoader.parse(Files.readString(config()))
         assertEquals("chatgpt-oauth", topology.providers.getValue("codex").auth.kind)
-        assertEquals(listOf("login:codex", "codex"), installed)
+        assertEquals(listOf("codex"), logins)
         assertEquals(1, restarted, "the daemon was up and --yes accepted the restart")
     }
 
@@ -245,7 +261,9 @@ class AddCommandTest {
         restartOk = false
         val failing = command(http(routes), daemonUp = true)
         assertFalse(runBlocking { failing.add(listOf("codex", "--yes"), env) }, "asked-for restart failed")
-        assertTrue(Files.readString(config()).contains("[heads.codex]"), "but the head is saved for splice restart")
+        assertTrue(Files.readString(config()).contains("[providers.codex]"), "but it is saved for splice restart")
+        val then = "'codex' is saved; run splice restart, then splice launch claude"
+        assertTrue(said.any { then in it }, said.toString())
     }
 
     @Test
@@ -315,7 +333,7 @@ class AddCommandTest {
     }
 
     @Test
-    fun `a config without a trailing newline, or without any head, is still added to`(@TempDir home: Path) =
+    fun `a config without a trailing newline, or empty, is still added to`(@TempDir home: Path) =
         withHome(home) {
             val trimmed = starter().trimEnd('\n')
             Files.writeString(config(), trimmed)
@@ -323,8 +341,8 @@ class AddCommandTest {
             assertTrue(runBlocking { command(http(fwRoutes)).add(base, env) }, "one newline is not a change")
             assertTrue(Files.readString(config()).startsWith(trimmed + "\n"), "the file is appended, not rewritten")
             Files.writeString(config(), "")
-            assertTrue(runBlocking { command(http(fwRoutes)).add(base, env) }, "no head to take a port from")
-            assertTrue(Files.readString(config()).contains("[heads.fw]"))
+            assertTrue(runBlocking { command(http(fwRoutes)).add(base, env) }, "an empty file")
+            assertTrue(Files.readString(config()).contains("[providers.fw]"))
         }
 
     @Test
@@ -347,7 +365,7 @@ class AddCommandTest {
         assertFalse(runBlocking { command(http(routes), login = false).add(listOf("codex", "--yes"), env) })
         assertEquals(before, Files.readString(config()))
         assertTrue(runBlocking { command(http(routes)).add(listOf("codex", "--yes"), env) })
-        assertEquals(listOf("login:codex", "codex"), installed, "the gutted file did not stand in for a sign-in")
+        assertEquals(listOf("codex"), logins, "the gutted file did not stand in for a sign-in")
     }
 
     @Test
@@ -362,11 +380,8 @@ class AddCommandTest {
         Files.writeString(authFile("kimi-oauth"), """{"access_token":"a","refresh_token":"r","expires_at":1}""")
         assertTrue(runBlocking { command(http(routes), login = false).add(listOf("kimi", "--yes"), env) })
         val topology = TopologyLoader.parse(Files.readString(config()))
-        val kimi = topology.providers.getValue("kimi")
-        val kimiHead = topology.heads.getValue("kimi")
-        kimi.catalogFor(kimiHead)
-        assertEquals("kimi-oauth", kimi.auth.kind)
-        assertEquals(listOf("kimi"), installed, "no sign-in ran: the flat kimi file is refreshable")
+        assertEquals("kimi-oauth", topology.providers.getValue("kimi").auth.kind)
+        assertTrue(logins.isEmpty(), "no sign-in ran: the flat kimi file is refreshable")
     }
 
     @Test
@@ -381,10 +396,8 @@ class AddCommandTest {
         Files.writeString(authFile("muse-oauth"), """{"access_token":"acct-token-fake"}""")
         assertTrue(runBlocking { command(http(routes), login = false).add(listOf("muse", "--yes"), env) })
         val topology = TopologyLoader.parse(Files.readString(config()))
-        val museHead = topology.heads.getValue("muse")
-        topology.providers.getValue("muse").catalogFor(museHead)
         assertEquals("muse-oauth", topology.providers.getValue("muse").auth.kind)
-        assertEquals(listOf("muse"), installed, "no sign-in ran: the account token is enough")
+        assertTrue(logins.isEmpty(), "no sign-in ran: the account token is enough")
     }
 
     @Test
@@ -410,7 +423,7 @@ class AddCommandTest {
         val ahead = System.currentTimeMillis() + HOUR_MS
         Files.writeString(authFile("grok-oauth"), """{"tokens":{"access_token":"a"},"expires":$ahead}""")
         assertTrue(runBlocking { command(http(routes), login = false).add(listOf("grok", "--yes"), env) })
-        assertEquals(listOf("grok"), installed)
+        assertTrue(logins.isEmpty())
     }
 
     @Test
@@ -420,19 +433,16 @@ class AddCommandTest {
         assertTrue(runBlocking { command(http(routes), login = false).add(listOf("claude", "--yes"), env) })
         val topology = TopologyLoader.parse(Files.readString(config()))
         assertEquals("client", topology.providers.getValue("claude").auth.kind)
-        assertEquals(listOf("claude"), installed, "no sign-in, the wrapper linked")
+        assertTrue(logins.isEmpty(), "no sign-in of its own")
+        assertTrue(said.any { "add a Claude account on splice's accounts page" in it }, said.toString())
+        assertTrue(said.any { "Claude's models are in /model" in it }, said.toString())
     }
 
+    /** What the add printed while [block] ran. */
     private fun capture(block: () -> Unit): String {
-        val buf = ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(PrintStream(buf, true))
-        try {
-            block()
-        } finally {
-            System.setOut(original)
-        }
-        return buf.toString()
+        val from = said.size
+        block()
+        return said.drop(from).joinToString("\n")
     }
 }
 
@@ -440,12 +450,12 @@ class AddCommandTest {
 class AddLiveCommandTest {
     @ParameterizedTest
     @ValueSource(strings = ["codex", "grok", "kimi", "muse", "claude"])
-    fun `yes to the live check preserves every subscription and client-auth head`(name: String, @TempDir home: Path) {
+    fun `yes to the live check keeps every subscription and client-auth provider`(name: String, @TempDir home: Path) {
         checkSaved(name, home, explicit = false, throws = false)
     }
 
     @Test
-    fun `--live also keeps the head when the check throws`(@TempDir home: Path) {
+    fun `--live also keeps the provider when the check throws`(@TempDir home: Path) {
         checkSaved("codex", home, explicit = true, throws = true)
     }
 
@@ -463,31 +473,34 @@ class AddLiveCommandTest {
         }
         val ports = AddPorts(
             login = { _, _, _ -> error("the synthetic credential is already present") },
-            install = { _, _ ->
-                events.add("linked")
-                AddLinked.Linked
-            },
             restart = { events.add("restarted") },
             daemonUp = { true },
             prompt = { question, default -> if (question.startsWith("Run one short live")) "yes" else default },
-            liveTurn = { command, model, _ ->
-                assertTrue(profile.head.key in TopologyLoader.parse(Files.readString(config)).heads)
-                assertEquals(listOf("linked", "restarted"), events)
-                assertEquals(profile.head.command, command)
-                assertEquals(profile.models.first().id, model, "the live turn names the first model the person chose")
+            liveTurn = { provider, model, _ ->
+                assertTrue(provider in TopologyLoader.parse(Files.readString(config)).providers)
+                assertEquals(listOf("restarted"), events)
+                assertEquals(profile.head.key, provider)
+                val ids = profile.models.map { it.id }
+                if (name == "claude") {
+                    assertTrue(model in ids, "a Claude model is named by its own id: $model")
+                } else {
+                    assertTrue(model.startsWith("claude-$provider--"), "the gateway's selector: $model")
+                    assertTrue(model.removePrefix("claude-$provider--") in ids, model)
+                }
                 events += "checked"
                 if (throws) throw java.io.IOException("synthetic failure")
-                AddLiveResult(false, "the head did not answer before the check's time limit")
+                AddLiveResult(false, "the gateway answered HTTP 503 for $model")
             },
         )
         val args = listOf(name) + if (explicit) listOf("--live", "--yes") else emptyList()
         val terminal = TerminalOutput(output::add)
-        val command = AddCommand(terminal, terminal, AddChecks(terminal, http), ports, HeadPortBindable { true })
+        val command = AddCommand(terminal, terminal, AddChecks(terminal, http), ports)
         val ok = runBlocking { command.add(args, env) }
         assertTrue(ok, output.toString())
-        assertTrue(profile.head.key in TopologyLoader.parse(Files.readString(config)).heads, name)
-        assertEquals(listOf("linked", "restarted", "checked"), events)
-        assertTrue(output.any { it.contains("The head is saved") }, output.toString())
+        val saved = TopologyLoader.parse(Files.readString(config))
+        assertTrue(profile.head.key in saved.providers && saved.heads.isEmpty(), name)
+        assertEquals(listOf("restarted", "checked"), events)
+        assertTrue(output.any { it.contains("'${profile.head.key}' is saved") }, output.toString())
         assertFalse(output.any { it.contains("nothing written") }, output.toString())
     }
 
@@ -503,3 +516,6 @@ class AddLiveCommandTest {
         Files.writeString(path, text)
     }
 }
+
+/** The API-key variables the fake environment holds. */
+private val KEYED = setOf("FW_API_KEY", "OPENROUTER_API_KEY")

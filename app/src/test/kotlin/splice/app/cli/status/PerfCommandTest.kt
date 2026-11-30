@@ -1,7 +1,8 @@
 // `splice perf [--window]` (v0.4.0, FEATURES.md §3) against a temp state dir: the CLI reads each
-// head's perf file (the PerfRowsFileSource the daemon's /api/perf reads), --window selects the window,
+// provider's perf file (the PerfRowsFileSource the daemon's /api/perf reads), --window selects the window,
 // and an unknown window is refused. That the printed numbers ARE the API summary's is held where
 // PerfSummary is visible, features/usage's PerfCommandSummaryTest (LAYOUT-01).
+// Nov 30, 2026 (usage-gateway-turns): rewritten to say per provider, as every turn runs through the gateway now.
 package splice.app.cli.status
 
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -82,7 +83,7 @@ class PerfCommandTest {
         val (ok, text) = capture { PerfWiring.command().perf(listOf("--window", "7d"), env) }
 
         assertTrue(ok)
-        assertTrue(text.contains("last 7d per head"), text)
+        assertTrue(text.contains("last 7d per provider"), text)
         assertTrue(text.contains("4 turn(s)"), text)
         assertTrue(text.contains("p50 "), "the per-head percentiles are printed: $text")
         assertTrue(text.contains("max ") && text.contains("(n=4)"), "max and the denominator: $text")
@@ -193,7 +194,7 @@ class PerfCommandTest {
         assertFalse(capture { PerfWiring.command().perf(listOf("7d"), env) }.first, "the label needs its flag")
         val (ok, text) = capture { PerfWiring.command().perf(emptyList(), env) }
         assertTrue(ok)
-        assertTrue(text.contains("last 24h per head"), text)
+        assertTrue(text.contains("last 24h per provider"), text)
         assertTrue(text.contains("no turns in this window"), text)
         assertTrue(text.contains("no perf rows recorded yet"), "nothing recorded is not a clamp: $text")
     }

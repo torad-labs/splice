@@ -27,18 +27,16 @@ public class AccountEditRoutes(
         data class Native(val place: ClaudeLoginPlaceId, val owner: ClaudeLoginPlaces) : Target()
     }
 
-    /** Legacy labels are safe only when they cannot name a native place as well as a pooled login. */
+    /** Legacy labels are safe only when they cannot name a native place as well as a pooled login. Only a native place
+     *  of this key that holds [label] makes one ambiguous: until Nov 30, 2026 any Claude login asked for a target, so
+     *  Sign out on a provider with no native place at all answered 409 that its label named one. */
     private suspend fun target(call: ApplicationCall, head: AccountHead, label: String): Target? {
         val owner = native()
         val places = owner?.places().orEmpty().filter { it.head == head.key }
         val kind = call.request.queryParameters["target_kind"]
         val id = call.request.queryParameters["target_id"]
         return when {
-            kind == null && id == null -> legacyTarget(
-                call,
-                label,
-                head.auth.describe().kind == "client" || places.any { it.id.wire == label },
-            )
+            kind == null && id == null -> legacyTarget(call, label, places.any { it.id.wire == label })
             id != label || kind !in listOf("native", "pool") -> {
                 AccountReplies.respondError(
                     call,

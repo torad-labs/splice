@@ -19,10 +19,12 @@ import java.time.Duration
 
 class ExampleConfigTest {
 
+    /** The shipped example, which names providers only, with the `[heads.claude-grok]` block an older file still
+     *  carries after it: the parse path of an old file must keep booting, so these tests hold it to the head's rules. */
     private fun exampleToml(): String =
         checkNotNull(javaClass.getResourceAsStream("/splice.example.toml")) {
             "splice.example.toml is not on the classpath"
-        }.bufferedReader().use { it.readText() }
+        }.bufferedReader().use { it.readText() } + "\n" + OLD_GROK_HEAD
 
     /**
      * SPLICE OWNS ITS CREDENTIAL, in the file operators COPY FROM. AuthKind's header records why
@@ -156,17 +158,7 @@ class ExampleConfigTest {
 
     @Test
     fun `an inline-table head with a bare roster also fails promptly before ktoml`() {
-        val tableHead = """
-            [heads.claude-grok]
-            provider = "xai"
-            port = 3100
-            discovery_prefix = "claude-grok--"
-            pinned_model = "grok-4.7"
-            models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]
-            [heads.claude-grok.claude]
-            command = "claude-grok"
-            isolate = ["commands"]         # this head gets its own commands/, everything else shared
-        """.trimIndent()
+        val tableHead = OLD_GROK_HEAD
         val inlineRoster =
             """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
         val inlineHead = """
@@ -261,3 +253,16 @@ class ExampleConfigTest {
         }
     }
 }
+
+/** What an older splice.toml carried for the Grok provider: a head with its own port, prefix, roster and command. */
+private val OLD_GROK_HEAD = """
+[heads.claude-grok]
+provider = "xai"
+port = 3100
+discovery_prefix = "claude-grok--"
+pinned_model = "grok-4.7"
+models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]
+[heads.claude-grok.claude]
+command = "claude-grok"
+isolate = ["commands"]         # this head gets its own commands/, everything else shared
+""".trimIndent()

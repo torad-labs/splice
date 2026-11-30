@@ -14,6 +14,7 @@ import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { servedFamilies } from "./deck-stub.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 const HEAD = "claudex";
@@ -52,13 +53,16 @@ const server = Bun.serve({
   async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path.startsWith("/api/") && daemon.away) return new Response("", { status: 503 });
-    if (req.method === "POST" && path === `/api/auth/${HEAD}/login`) {
+    // a sign-in runs on the provider's own key (openai here), whichever legacy head holds its logins
+    if (req.method === "POST" && path === "/api/auth/openai/login") {
       Object.assign(daemon, { id: crypto.randomUUID(), born: daemon.up, read: 0 });
       return Response.json(status("waiting", { browser_url: "https://auth.example.invalid/authorize" }));
     }
-    if (daemon.id && path === `/api/auth/${HEAD}/login/${daemon.id}`) return signIn();
+    if (daemon.id && path === `/api/auth/openai/login/${daemon.id}`) return signIn();
     if (path === "/api/heads") return Response.json({ heads: [{ key: HEAD, label: HEAD }] });
     if (path === "/api/status") return Response.json({ registry: [{ key: HEAD, label: HEAD, family: "openai", authKind: "chatgpt-oauth" }] });
+    const gw: Record<string, unknown> = servedFamilies([{ key: HEAD, family: "openai", authKind: "chatgpt-oauth" }]);
+    if (path === "/api/gateway" || path === "/api/topology") return Response.json(gw[path]);
     if (path === "/api/accounts") {
       const first = login("work", { label: "primary", primary: true, selector_key: "primary", account_labels: { [HEAD]: "primary" } });
       // the command holds the added login only once a splice that started after the sign-in is the one answering
@@ -97,7 +101,7 @@ async function addLogin(restarts: boolean, check: (page: Page, glass: ReturnType
   try {
     await page.goto(`http://127.0.0.1:${server.port}/accounts.html`);
     await expect(row(page, "work")).toBeVisible({ timeout: 15_000 });
-    await page.locator(`.rail-r [data-add="${HEAD}"]`).click();
+    await page.locator(`.rail-r [data-add="openai"]`).click();
     const glass = page.locator(".lens:not([hidden])");
     await glass.locator('[data-act="signin"]').click();
     await check(page, glass);

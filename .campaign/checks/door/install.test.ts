@@ -44,13 +44,6 @@ describe("door-install-default", () => {
     expect(t.reply).toBe(astra.reply());
   });
 
-  test("splice claude head refuses when there is no head to go back to, and changes nothing", () => {
-    const r = s.cli(["claude", "head"]);
-    expect(r.code).not.toBe(0);
-    expect(r.out + r.err).toMatch(/head/i);
-    expect(lane(s).lane).toBe("door");
-  });
-
   test("on a machine that has a head for claude and has made no choice, claude stays on its head", async () => {
     s.writeConfig(astraHead + claudeHead);
     await s.restart();
@@ -68,22 +61,5 @@ describe("door-install-default", () => {
     expect(lane(s).lane).toBe("door");
     expect((await session(s)).key).toBe(x.key);
     expect((await ask(x, { model: ASTRA_BIG })).status).toBe(200);
-  }, 120_000);
-
-  test("splice claude head goes back, says heads are going away, and retires the terminal's key", async () => {
-    const x = await session(s);
-    const r = s.cli(["claude", "head"]);
-    expect(r.code).toBe(0);
-    expect(r.out + r.err).toMatch(/deprecated/i);
-    expect(lane(s).lane).toBe("head");
-
-    const before = astra.completions().length;
-    const t = await ask(x, { model: ASTRA_BIG });
-    expect([401, 403]).toContain(t.status);
-    expect(t.error).not.toBeNull();
-    expect(astra.completions().length).toBe(before);
-
-    await s.restart();
-    expect(lane(s).lane).toBe("head");
   }, 120_000);
 });

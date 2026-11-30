@@ -11,7 +11,7 @@
 // rewritten for the reader, which replaced the page's own drawing of messages and folded tool runs.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const DAEMON_WORDS = "java.nio.file.AccessDeniedException: /made/up/projects/x.jsonl";
@@ -86,7 +86,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }, { key: "globex", label: "claude-globex", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }, { key: "globex", label: "claude-globex", family: "openai" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}, {key: "globex", family: "openai", provider: "globex", models: [["globex-2", "Globex 2"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }, { head: "globex", models: [{ id: "globex-2", label: "Globex 2" }] }] },
     "/api/sessions": async () => { if (slow) await Bun.sleep(slow); return { reading: true, sessions: SESSIONS }; },
     "/api/teams": { teams: [] },
@@ -264,7 +264,7 @@ test("screen-backed permission answers include label from board and open dock, a
   let screenFail = false;
   const localStub = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": () => ({
       reading: true,
@@ -321,7 +321,9 @@ test("Stop, Continue on and Back each do their one move", async () => {
     await page.locator("#stStop").click();
     await expect.poll(() => posts("/api/sessions/s-talk/stop").length).toBe(1);
     await page.locator("#stModel").click();
-    await page.locator(".pk-row", { hasText: "claude-globex" }).click();
+    // Continue on lists providers by name; the head the move runs on is never shown
+    await expect(page.locator(".pk-row", { hasText: "claude-globex" })).toHaveCount(0);
+    await page.locator(".pk-row", { hasText: "ChatGPT" }).click();
     await page.locator(".pk-row", { hasText: "Globex 2" }).click();
     await expect.poll(() => posts("/api/sessions/s-talk/continue")).toEqual([{ head: "globex", model: "globex-2" }]);
     await page.locator("#back").click();
@@ -409,7 +411,7 @@ test("when a session is open the composer aligns with the chat history container
 test("starting the manager from the overview composer on a fresh install selects the first ready head when m.head is null", async () => {
   const localStub = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
-    "/api/status": { registry: [{ key: "acme", label: "claude-acme", family: "anthropic" }] },
+    ...servedFamilies([{key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]]}]),
     "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
     "/api/sessions": { reading: true, sessions: [] },
     "/api/teams": { teams: [] },

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect as bunExpect, setDefaultTimeout, test } fro
 import { chromium, expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { provider, served } from "./deck-stub.ts";
 
 setDefaultTimeout(60_000);
 
@@ -39,12 +40,14 @@ const server = Bun.serve({
         headers: { "content-type": "text/html" },
       });
     }
-    if (req.method === "POST" && path === `/api/auth/${HEAD}/login`) return Response.json(waiting);
-    if (path === `/api/auth/${HEAD}/login/login-1`) return Response.json(status);
-    if (path === "/api/heads") {
-      return Response.json({
-        heads: [{ key: HEAD, label: `claude-${HEAD}`, running: true, healthy: true, dialect: "openai-responses", authKind: "chatgpt-oauth" }],
-      });
+    if (req.method === "POST" && path === "/api/auth/alpha-co/login") return Response.json(waiting);
+    if (path === "/api/auth/alpha-co/login/login-1") return Response.json(status);
+    // the provider the gateway knows, signed out until the sign-in lands; its sign-in runs on its own key, not its head
+    if (path === "/api/gateway") {
+      const gw = served(provider("alpha-co", "ChatGPT", "openai", [["alpha-one", "Alpha One"]], {
+        auth_kind: "chatgpt-oauth", account_status: landed ? "ready" : "needs_signin", served_count: landed ? 1 : 0,
+      }, [HEAD]));
+      return Response.json(gw["/api/gateway"]);
     }
     if (path === "/api/topology") {
       return Response.json({

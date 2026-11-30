@@ -204,13 +204,13 @@ flowchart TD
 | Another lab's model id no longer repeats the lab: `claude-xai--4.7`, not `claude-xai--xai-4.7` | Pinned model ids | Nothing; old spellings still run |
 | A turn-serving setting changed for one command in the console (concurrency, retry, reasoning) is written to the **provider's** table | Console users | Nothing; display and trace settings stay on the command |
 
-### The gateway is one model list; custom heads are deprecated
+### The gateway is one model list; heads are no longer supported
 
 **What changed.** splice builds one catalog from what every provider in `splice.toml` serves and keeps it in `model-catalog.json` in the state directory. The catalog is rewritten at daemon start and on sign-in, sign-out or a provider-list change. Terminal `/model`, Desktop's picker, door discovery (`GET /door/v1/models`) and `splice claude` all read it. A `splice.toml` with no `[heads.*]` at all serves every provider. Claude models are listed under their own ids (`claude-opus-5-5`), and another lab's models under an id Claude's clients keep (`claude-codex--gpt-6.2-sol` is listed as `claude-oai--6.2-sol`). Old selectors keep working, and the built-in legacy prefixes (`claude-codex--`, `claude-grok--`, `claude-kimi--`, `claude-muse--`, `claude-openrouter--`, `claude-fireworks--`, `claude-deepseek--`) need no alias.
 
-A head's command (`claudex`, `claude-grok`, …) still works in this release, but it now starts Claude Code **through the gateway**, in the head's own Claude folder, on the head's own model, with the gateway's list as its `/model`. It no longer writes a picker, allowlist, tier variables or model cache. Each launch prints that custom heads are deprecated and will be removed in a coming release, with the `/model <selector>` that replaces the head. A head that forwards your own Claude login keeps its own way to Anthropic.
+Heads are no longer supported. Type `claude` and `/model <selector>` for a head's model; every selector of today keeps working. A command an earlier release linked (`claudex`, `claude-grok`, …) is an old command, and no command writes a picker, allowlist, tier variables or model cache of its own any more. The commands below clear the old ones.
 
-**Who is affected.** Everyone with `[heads.*]`. Nothing is retired for you: an upgrade changes no lane and retires no head by itself.
+**Who is affected.** Everyone with `[heads.*]`. Nothing is cleared for you: an upgrade changes no lane and clears no old command by itself.
 
 **What to do.** Put tier maps and windows on the provider, where the gateway reads them once the heads are gone. `splice check-config --fix` offers these moves; written by hand, a tier map looks like this:
 
@@ -221,12 +221,12 @@ context_window = 272000
 model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-luna", fable = "gpt-6-astra" }
 ```
 
-Then try `claude` with `/model <selector>`, and retire the heads when you are ready:
+Then try `claude` with `/model <selector>`, and clear the old commands when you are ready:
 
 ```bash
 splice claude check                 # what still starts past the gateway, and every model list found
-splice claude retire claudex        # one head, by command or key (end its sessions first)
-splice claude retire --all          # every head not yet retired
+splice claude retire claudex        # one old command, by command or key (end its sessions first)
+splice claude retire --all          # every old command not yet retired
 splice claude restore claudex       # undo one
 splice claude restore --all         # undo every recorded retirement
 ```

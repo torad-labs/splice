@@ -14,6 +14,8 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -102,6 +104,23 @@ class ProviderRuntimeTest {
             assertTrue("answered with no head" in answer.text, answer.text)
         }
     }
+
+    @Test
+    fun `a gateway turn in flight is in the gate a restart reads, and leaves it once answered`(@TempDir tmp: Path) =
+        runTest {
+            withScriptedHeads(tmp) {
+                provider.script(reply { hold(); chatAnswer("answered after the hold") })
+                val runtime = headless.chat().runtime
+
+                val answer = async(Dispatchers.IO) { post(runtime, chatTurn("claude")) }
+                provider.awaitRequests(1)
+                assertEquals(1, runtime.gate().inflight, "a restart would see no turn to wait for")
+
+                provider.release()
+                assertEquals(200, answer.await().status)
+                assertEquals(0, runtime.gate().inflight)
+            }
+        }
 
     /** The `input_tokens` [answer] reports to the client. */
     private fun reportedInput(answer: Answer): Long =

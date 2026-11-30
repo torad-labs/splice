@@ -33,6 +33,7 @@ import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.Knob
 import splice.core.config.StatePaths
+import splice.core.head.Head
 import splice.core.model.ClientWindows
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
@@ -56,6 +57,8 @@ import splice.head.usage.QuotaAccountFiles
 import splice.head.usage.QuotaHistory
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
+import splice.launch.KeyPresenceProbe
+import splice.launch.LaunchSpec
 import splice.oauth.AuthHttpClientFactory
 import splice.provider.codex.CodexQuotaHeaderFamily
 import splice.provider.openai.ApiKeyAuthProvider
@@ -161,9 +164,9 @@ internal class HeadServing(
     ) = headServerFactory.headServerFor(ctx, wired.provider, stores, forwardClientAuth, recordings)
         .also { playgroundProviders.bind(ctx.key, wired, stores.accounts.pool, it.providerReplies, it.compareSends) }
 
-    /** gateway-no-heads: [ctx]'s provider as the gateway serves it, over [books]' stores. It reads the global config layer
-     *  (it holds no head block) and registers with the console's per-key registries only where [registers] says no head
-     *  already has. It is not bound into the Playground, which is a head's. */
+    /** gateway-no-heads: [ctx]'s provider as the gateway serves it, over [books]' stores. It reads the provider's config layer
+     *  (it holds no head block) and takes the console's per-key registries. It is not bound into the Playground, which is a
+     *  head's. */
     fun runtimeFor(ctx: ProviderBuild, wired: Wired, books: ProviderBooks, scope: RouteScope): ProviderRuntime =
         headServerFactory.runtimeFor(ctx, wired.provider, books.stores, books.recordings, scope)
 }
@@ -197,6 +200,10 @@ internal class ManagedHeadFactory(
     /** The books each persisted key accounts into, built for the first route that asks and the same books for every
      *  other: a legacy head and the gateway's runtime for the same provider are two routes over one set (ProviderBooks). */
     private val books = java.util.concurrent.ConcurrentHashMap<String, ProviderBooks>()
+
+    /** What the control plane reads each key's books by, built once per key like the books: a head and the gateway's
+     *  route over one key read one set, and an economics read that backfills the store has one owner. */
+    private val readers = java.util.concurrent.ConcurrentHashMap<String, HeadSources>()
 
     /** Shared live account pools, quota trackers, holds, cooldowns and pollers keyed by provider + credential owners,
      *  so a legacy head and the gateway's provider runtime over the same accounts share one live pool while keeping
@@ -265,9 +272,9 @@ internal class ManagedHeadFactory(
 
     /** gateway-no-heads: [ctx]'s provider assembled for the gateway, with no head to serve it: the provider and its
      *  credential, the books it accounts into (the same books a head of the same identity has), and the runtime a gateway
-     *  turn runs through. [layer] is the config layer it reads (the provider's own overrides), and [registers] is whether the runtime takes the console's per-key registries, which a head of
-     *  the same key already holds. */
-    internal fun assembleRoute(ctx: ProviderBuild, layer: String, registers: Boolean): AssembledRoute {
+     *  turn runs through, with what the control plane reads the books by. [layer] is the config layer it reads (the
+     *  provider's own overrides). */
+    internal fun assembleRoute(ctx: ProviderBuild, layer: String): AssembledRoute {
         val key = ctx.key
         if (swept.add(key)) {
             keptFiles.atStart(
@@ -280,8 +287,10 @@ internal class ManagedHeadFactory(
         val wired = providerAssembly.buildProvider(ctx)
         val shared = booksOf(ctx, wired)
         sharedPools.bindRoute(shared)
-        val scope = RouteScope(layer, registers, forwardClientAuth = wired.auth is ClientAuthProvider)
-        return AssembledRoute(wired, shared, serving.runtimeFor(ctx, wired, shared, scope))
+        val scope = RouteScope(layer, forwardClientAuth = wired.auth is ClientAuthProvider)
+        val sources = sourcesFor(key, shared.stores, shared.quota.pollers, TurnPrice(ctx.catalog), perfSources.kept)
+        val runtime = serving.runtimeFor(ctx, wired, shared, scope)
+        return AssembledRoute(wired, shared, runtime, sources, accountPools.source(shared.stores.accounts.pool))
     }
 
     // Common assembly shared by every provider: stores, the generic HeadServer, launch spec.
@@ -299,8 +308,6 @@ internal class ManagedHeadFactory(
         val wired = providerAssembly.buildProvider(ctx)
         val shared = booksOf(ctx, wired)
         sharedPools.bindRoute(shared)
-        val stores = shared.stores
-        val quotaPollers = shared.quota.pollers
         // Derived from the CREDENTIAL, never from the declared string. The bypass is safe only
         // because splice holds nothing for this head, so it reads the artifact that IS that fact:
         // `wired.auth`. ProviderAssembly rejects registered client auth on non-passthrough dialects
@@ -308,31 +315,42 @@ internal class ManagedHeadFactory(
         // no bypass. Caller auth rides upstream only on heads that do get it; every other head keeps
         // enforcing the management key.
         val forwardClientAuth = wired.auth is ClientAuthProvider
-        val server = serving.observedHead(ctx, wired, stores, forwardClientAuth, shared.recordings)
-        // DR-81: key presence is NOT baked into the spec — it is a per-launch read of the SAME
-        // wired credential, so `splice key set`/unset changes the very next launch. Non-api-key
-        // auth reads true: capture/advertiser stay disarmed, which is the safe side.
-        val keyPresence = keyPresence(wired)
+        val server = serving.observedHead(ctx, wired, shared.stores, forwardClientAuth, shared.recordings)
+        return managed(ctx, wired, shared, server, launchSpecFactory.launchSpecFor(ctx, controlPort, forwardClientAuth))
+    }
+
+    /** The control plane's record of one route over [shared]: [head] is what its acts reach, and [launchSpec] the
+     *  command that starts Claude Code on it, where it has one. control-acts-by-provider: a provider the gateway serves
+     *  with no head is recorded over its runtime and the same credential, pool and books a head of it would have, with
+     *  no launcher: a person reaches a provider through plain `claude`, never a command of its own. */
+    internal fun managed(
+        ctx: ProviderBuild,
+        wired: Wired,
+        shared: ProviderBooks,
+        head: Head,
+        launchSpec: LaunchSpec?,
+    ): ManagedHead {
+        val key = ctx.key
+        val stores = shared.stores
         return ManagedHead(
-            head = server,
+            head = head,
             auth = wired.auth,
-            sources = sourcesFor(key, stores, quotaPollers, TurnPrice(ctx.catalog), perfSources.kept),
+            sources = sourcesFor(key, stores, shared.quota.pollers, TurnPrice(ctx.catalog), perfSources.kept),
             usageWarning = UsageWarningSource {
                 ctx.cfg.current().let { UsageWarning(warnPct = it.usageWarnPct, warnTokens5h = it.usageWarnTokens5h) }
             },
             authSurface = HeadAuthSurface(
                 authKind = ctx.providerCfg.auth.kind,
                 dialect = DialectWires.name(ctx.providerCfg.dialect),
-                keyPresence = keyPresence,
+                // DR-81: key presence is NOT baked into the spec — it is a per-launch read of the SAME
+                // wired credential, so `splice key set`/unset changes the very next launch. Non-api-key
+                // auth reads true: capture/advertiser stay disarmed, which is the safe side.
+                keyPresence = KeyPresenceProbe { (wired.auth as? ApiKeyAuthProvider)?.hasKeyNow() != false },
                 accountPool = accountPoolSource(key, wired, shared),
                 accountAuth = accountPools.authSource(wired),
                 plans = stores.telemetry.economics.plans,
             ),
-            launchSpec = launchSpecFactory.launchSpecFor(
-                ctx,
-                controlPort,
-                forwardClientAuth = forwardClientAuth,
-            ),
+            launchSpec = launchSpec,
             statusline = StatuslineContext(catalog = ctx.catalog, clientWindows = stores.clientWindows),
         )
     }
@@ -356,9 +374,9 @@ internal class ManagedHeadFactory(
         /** The same window the store trims by, so the hours it backfills reach as far as the ones
          *  it keeps. Left at its default, an install that keeps 90 days or forever rebuilt only 35. */
         kept: KeptHistory,
-    ): HeadSources {
+    ): HeadSources = readers.computeIfAbsent(key) {
         val perfRows = perfSources.rowsFor(key)
-        return HeadSources(
+        HeadSources(
             usage = UsageStoreSource(stores.usageStore, stores.quota, quotaPollers),
             compact = CompactStatsSource(stores.telemetry.compactStats),
             logs = LogFileSource(statePaths.logsDir.resolve("daemon.log"), "[$key]"),
@@ -367,10 +385,6 @@ internal class ManagedHeadFactory(
             economics = EconomicsStoreSource(stores.telemetry.economics, perfRows, price, kept),
             trace = stores.trace?.recording,
         )
-    }
-
-    private fun keyPresence(wired: Wired): splice.launch.KeyPresenceProbe = splice.launch.KeyPresenceProbe {
-        (wired.auth as? ApiKeyAuthProvider)?.hasKeyNow() != false
     }
 
     /** Who covers a request on this command's accounts: its credential says subscription or key, and its pool and quota
@@ -382,7 +396,13 @@ internal class ManagedHeadFactory(
     }
 
     private fun headStoresOf(ctx: ProviderBuild, shared: SharedPool): HeadStores = HeadStores(
-        usageStore = UsageStore(statePaths.usageFile(ctx.key), statePaths.ratelimitFile(ctx.key)),
+        usageStore = statePaths.usageFile(ctx.key).let { usageFile ->
+            UsageStore(
+                usageFile,
+                statePaths.ratelimitFile(ctx.key),
+                seedUsageFile = statePaths.usageFile(shared.ownerKey).takeIf { it != usageFile },
+            )
+        },
         telemetry = HeadTelemetryStores(
             compactStats = CompactStats(statePaths.compactStatsFile(ctx.key)),
             // V4-133's archive, wired: a generation the 64 MB rotate retires is kept for the

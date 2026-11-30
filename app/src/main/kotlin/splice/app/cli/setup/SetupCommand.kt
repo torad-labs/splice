@@ -12,6 +12,7 @@ import splice.app.cli.desktop.APP_COSTS
 import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonUpProbe
+import splice.configuration.add.LAUNCH_CLAUDE
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
@@ -159,7 +160,7 @@ internal class SetupCommand(
         autoUpdate.save(plan.path, plan.extras.autoUpdate)
         if (plan.extras.modes.isNotEmpty()) effects.restart()
         applyDesktopAndAgy(plan)
-        val ok = signIn.signInPendingHeads(topology)
+        val ok = signIn.signInPending(topology)
         headChoices.checkLive(landed, topology, env)
         effects.checkup(env)
         signIn.printNextSteps(topology, if (plan.launcherChoice.cliShortcut) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)

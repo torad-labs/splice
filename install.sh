@@ -197,7 +197,7 @@ check_runtime() {
 }
 check_runtime curl "this installer's release downloads need it" \
   "$(runtime_fix curl https://curl.se)"
-check_runtime claude "splice wraps Claude Code — install it before launching a head" \
+check_runtime claude "splice runs Claude Code — install it before running claude" \
   "curl -fsSL https://claude.ai/install.sh | bash"
 if [ "$RUNTIME_GAPS" -gt 0 ]; then
   echo "splice: $RUNTIME_GAPS runtime dependency gap(s) noted — the install continues; fix them"
@@ -895,11 +895,9 @@ if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
   fi
 fi
 
-# A command left linked to the shim after its head was renamed or removed (`install --all` links
-# the topology's commands and never prunes one) is doctor's row above, with the rm that clears it:
-# only the topology knows whether a head still claims a name. The hardcoded claudeor notice that
-# stood here told an operator whose topology names `command = "claudeor"` to delete a working
-# head (2026-09-23).
+# A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
+# only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
+# told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).
 
 if [ "$HAD_CONFIG" = 1 ]; then
   NEXT_CMD="splice setup --update"

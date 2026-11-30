@@ -191,21 +191,20 @@ refresh interval. Other hosted rosters keep their hourly cadence.
 Set it to `true` on a non-local endpoint whose chat template accepts earlier assistant
 `reasoning_content`, or `false` to disable it on a local one. Omit it to preserve the local or dialect default.
 
-### A second head on the same provider
+### A second provider of the same profile
 
-`splice add <profile> --name <key>` adds a second head for a profile you already use, for example a second ChatGPT or
-OpenRouter head with its own models.
+`splice add <profile> --name <key>` adds a second provider beside one you already use, at the same address, for
+example a second OpenRouter or DeepSeek key with its own models. It writes `[providers.<key>]` with
+`[providers.<key>.discovery] family` set to the first provider's family, and it reads its own key variable,
+`<KEY>_API_KEY` with dashes written as underscores. `--model <id>` sets its models in place of the profile's starter
+ones; a model the first provider does not declare is dropped, unless it declares none.
 
-| Flag | Effect |
-| --- | --- |
-| `--key provider` | Sends with the provider's key; adds only a head. |
-| `--key new` | Sends with a new key; adds a provider and a head. A new API-key provider reads `<KEY>_API_KEY`, dashes written as underscores. Under `--yes`, one of the two is required. |
-| `--command` | Needed for a second head on a profile that ships a command (such as `claude-openrouter`); only the local and api-key profiles name it `claude-<key>`. |
-| `--model <id>` | Sets the head's models in place of the profile's starter ones; on a provider the file already holds, a model it does not declare is dropped, unless none is declared. |
+A second ChatGPT, Grok, Kimi, Muse or Claude account is not a second provider: such a provider would read the same
+login. `splice add` refuses it and points to splice's accounts page (`splice console`), where a second account is
+added to the provider you have.
 
-The key takes lowercase letters, digits and dashes and must be new; splice picks a free port. A key, a command or a
-table that already exists is refused with a sentence naming it, and a duplicated TOML table is reported by name and
-line, never by value.
+The key takes lowercase letters, digits and dashes and must be new. A key or a table that already exists is refused
+with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
 
 ## Signing in
 
@@ -492,19 +491,23 @@ recorded accounts. Re-save it from a live login: sign in to that account with `/
 
 ## Live account availability
 
-New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The daemon computes it from
-the same login rows the Accounts page reads (`GET /api/accounts`: usage readings, holds and credential state) and the
-models the door serves, so every place below agrees.
+New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The gateway reports the credentials it can select for the models in its picker.
+A login can read 100% and still serve: the selector prefers another login with room, but only an actual hold
+or credential exclusion takes a login out.
 
 | Status | A provider is this when | A login is this when |
 | --- | --- | --- |
-| `available` | At least one login is open and none of its models is held. A provider served on the door with no login rows (an API key, a local runtime) reads `available`, `1/1`, "ready on door". | Nothing holds it. |
+| `available` | At least one login is open and none of its models is held. | Nothing holds it. |
 | `partial` | Some of its models are held, and at least one model is ready on an open login. | Some models are held on it and others are not. |
-| `exhausted` | No login is open, or every model it serves is held. | Its current 5-hour or 7-day window reads 100%, the pool holds it, or every model it serves is held. |
-| `offline` | Its head's listener is not running (a provider the door serves is never offline). | - |
+| `exhausted` | No login is open, or every model it serves is held. | The pool holds it, or every model it serves is held. |
+| `unknown` | The gateway lists the provider but cannot observe its accounts. Counts and quota are unknown, not zero. | - |
 | `unauthenticated` | It has no signed-in login, or the door left it out (the reason is the door's, as `splice claude` prints it). | It has no credential, or its credential is expired, refused or blocked. |
 
 `available` and `partial` count as usable. A window whose reset time has passed no longer counts against a login.
+
+Availability comes only from the gateway: before its lineup is up, the route answers 503 and `splice accounts` says the
+daemon gave no availability. In `GET /api/accounts`, read a login by `provider` and `gateway_labels` (the label each
+provider's pool knows it by), and each pool from `provider_pools`. A credential the gateway selects has one row.
 
 ### `splice accounts`
 
@@ -515,15 +518,14 @@ splice accounts --json           # the same report as one line of JSON
 splice accounts --available --json
 ```
 
-The table has one row per provider (`provider (head)` when a head of another name runs it), with how many logins are
+The table has one row per gateway provider, in the gateway's order, with how many logins are
 open, up to three ready models, and a note:
 
 ```text
 PROVIDER            STATUS     ACCOUNTS  READY MODELS                NOTE
-codex (claudex)     AVAILABLE  1/1       claude-codex--gpt-6.2-sol   1 of 1 login open (Work, 5h 12%, 7d 35%)
-anthropic (claude)  EXHAUSTED  0/2       -                           0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST
-ollama              AVAILABLE  1/1       claude-ollama--qwen3-coder  ready on door
-kimi (claude-kimi)  OFFLINE    0/1       -                           head offline
+codex               AVAILABLE  1/2       claude-codex--gpt-6.2-astra 1 of 2 logins open (backup, 7d 100%)
+anthropic           EXHAUSTED  0/2       -                           0 of 2 logins open · provider limit, resets Dec 1, 9:00 AM CST
+ollama              AVAILABLE  1/1       claude-ollama--qwen3-coder  1 of 1 login open (primary)
 ```
 
 A partial provider's note names up to two held models and when each comes back (`held: fable until Dec 2, 6:00 PM CST`).
@@ -535,8 +537,7 @@ available (earliest reset: <time>)`.
 `unavailable_providers` is empty. The command asks the running daemon over the control port with the management key and
 waits at most 1.5 seconds. It exits 0 whenever the daemon answered, whatever the statuses. It exits 1 when there is no answer, saying that the
 daemon gave no account availability and that `splice status` says whether it is running, and 2 on an
-unknown or repeated option. Against an older daemon without the route, it computes the same report from
-`GET /api/accounts` and `GET /api/models`.
+unknown or repeated option. A daemon without the route, or one whose gateway has not opened yet, gives no availability.
 
 ### `GET /api/accounts/availability`
 
@@ -550,18 +551,17 @@ prints exactly this document:
   "providers": [
     {
       "provider": "codex",
-      "head": "claudex",
       "status": "available",
       "open_accounts": 1,
       "total_accounts": 1,
       "ready_models": ["claude-codex--gpt-6.2-sol"],
       "held_models": [],
       "earliest_reset_epoch_seconds": null,
-      "reason": "1 of 1 login open (Work, 5h 12%, 7d 35%)",
+      "reason": "1 of 1 login open (primary, 5h 12%, 7d 35%)",
       "accounts": [
         {
           "label": "primary",
-          "name": "Work",
+          "name": null,
           "kind": "chatgpt-oauth",
           "plan": "pro",
           "available": true,
@@ -581,10 +581,9 @@ prints exactly this document:
   "unavailable_providers": [
     {
       "provider": "anthropic",
-      "head": "claude",
       "status": "exhausted",
       "earliest_reset_epoch_seconds": 1796137200,
-      "reason": "0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST"
+      "reason": "0 of 2 logins open · provider limit, resets Dec 1, 9:00 AM CST"
     }
   ]
 }
@@ -594,13 +593,13 @@ prints exactly this document:
 | --- | --- |
 | `version` | Schema version, `1`. |
 | `default_model` | The model a new terminal session on the door starts on; absent when `claude` is not on the door. |
-| `providers[].status`, `accounts[].status` | One of the five statuses above. `accounts[].available` is true for `available` and `partial`. |
+| `providers[].status`, `accounts[].status` | One of the statuses above. `accounts[].available` is true for `available` and `partial`. |
 | `ready_models`, `available_models` | Selectors that can run now: per provider, per login, and across every usable provider (top level). |
 | `held_models` | `{ "model", "resets_at_epoch_seconds" }` for each model that cannot run yet, with its reset when one is known. |
 | `earliest_reset_epoch_seconds` | The soonest reset still ahead (Unix seconds), or `null`. |
 | `five_hour_used_percent`, `seven_day_used_percent` | The current window's usage, or `null` when there is no current reading. |
 | `reason`, `unavailable_reason` | A short sentence for a person or an agent. It can name a login by its shown name. |
-| `unavailable_providers` | Every provider that is not usable, in short form. |
+| `unavailable_providers` | Providers known not to be usable, in short form. An unknown provider is not an exhausted one. |
 
 ### Where else availability shows
 
@@ -608,7 +607,7 @@ prints exactly this document:
 | --- | --- |
 | `splice sessions`, `splice session list` | A last line such as `Providers: available: codex (claude-codex--gpt-6.2-sol), ollama (claude-ollama--qwen3-coder) \| exhausted: anthropic (resets Dec 1, 9:00 AM CST) \| unavailable: kimi`; a partial provider is tagged `[partial]`. Nothing is added when the daemon doesn't answer. |
 | `splice sessions --json`, `splice session list --json` | The whole report as a top-level `availability` object beside `sessions` (each session's own `availability` field stays its `live`, `stale` or `gone` state). |
-| `splice usage --json` | Each command gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, computed by the same rules. |
+| `splice usage --json` | Each provider gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, computed by the same rules. |
 | `splice launch claude` | A warning before a launch onto an exhausted model; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options). |
 | Console **Accounts** | Each login's lane reads **serving now**, **next up**, **ready**, **at a limit** (or **back** with its time) or **needs sign-in**, from the same `GET /api/accounts` rows. See [Accounts](console-and-sessions.md#accounts). |
 

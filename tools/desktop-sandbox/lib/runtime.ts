@@ -392,3 +392,15 @@ export function stopSandbox(root: string, removeRoot = false): void {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+/** Put the sandbox's Desktop on splice through its own daemon's route, the way the CLI's "Continue without seatd" does.
+ *  The CLI cannot do it here: it asks about seatd on a terminal, and a sandbox HOME has no seatd. */
+export async function desktopOn(state: SandboxState, model: string): Promise<void> {
+  const key = readFileSync(join(state.root, "splice-state", "mgmt-key"), "utf8").trim();
+  const res = await fetch(`http://127.0.0.1:${state.controlPort}/api/desktop/on`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, allow_without_seatd: true }),
+  });
+  if (!res.ok) throw new Error(`desktop on failed (${res.status}): ${await res.text()}`);
+}

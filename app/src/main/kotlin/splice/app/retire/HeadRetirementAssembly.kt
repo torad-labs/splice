@@ -59,14 +59,10 @@ private class GatewayLane(private val ports: ConsolePorts, private val link: Cla
 
     override suspend fun toGateway(): String = when (val act = claude?.toDoor(null)) {
         is DesktopAct.Done -> link.linked("`claude` is on the Splice gateway now, as `splice claude door` puts it")
-        is DesktopAct.Refused -> "`claude` stays on its head: ${act.why}"
-        null -> "`claude` stays on its head: the Splice gateway is not open yet; `splice claude door` moves it"
-    }
-
-    override suspend fun toHead(): String = when (val act = claude?.toHead()) {
-        is DesktopAct.Done -> "`claude` is back on its head, as it was when its head was retired"
-        is DesktopAct.Refused -> "`claude` stays on the Splice gateway: ${act.why}"
-        null -> "`claude` stays where it is: the Splice gateway is not open yet; `splice claude head` moves it"
+        is DesktopAct.Refused -> "`claude` stays on your own Claude login: ${act.why}"
+        null ->
+            "`claude` stays on your own Claude login: the Splice gateway is not open yet; " +
+                "`splice claude door` moves it"
     }
 
     override suspend fun selectors(key: String): List<String> =

@@ -31,7 +31,6 @@ import splice.core.usage.QuotaFull
 import splice.core.util.HeadScopedLogs
 import splice.head.admission.AdmissionErrorBody
 import splice.head.lifecycle.HeadLifecycle
-import splice.head.turn.TurnState
 import splice.http.ingress.HeapIngress
 import splice.http.listen.AdoptedBootstrap
 import splice.upstream.Provider
@@ -117,17 +116,7 @@ public class HeadServer(
 
     override fun providerAnswer(): splice.core.head.ProviderAnswer? = deps.stores.usageStore.providerAnswer()
 
-    override fun providerAnswer(account: String?): splice.core.head.ProviderAnswer? {
-        val auth = if (account == null) {
-            provider.auth
-        } else {
-            deps.quotaBundle.activePool?.members?.singleOrNull { it.label == account }?.auth
-        }
-        val scoped = auth?.let(deps.stores.usageStore::providerAnswer)
-        return scoped ?: deps.stores.usageStore.unscopedProviderAnswer().takeIf {
-            account == null && deps.quotaBundle.activePool == null
-        }
-    }
+    override fun providerAnswer(account: String?): splice.core.head.ProviderAnswer? = turns.providerAnswer(account)
 
     /** Independent sends report through this head's same retained answer and credential-specific hold. */
     public val providerReplies: splice.head.usage.ProviderReplyObserver =
@@ -140,19 +129,14 @@ public class HeadServer(
      *  with a login of its own holds that login's refusal alone: the file of a token it renewed since (claudex, Nov 5)
      *  is restored at every boot and no send can answer it, so counting it read out of quota for days of served turns.
      *  A head that forwards its callers' logins has no login of its own, and reads every caller's. */
-    override fun providerResetForMs(): Long = deps.quotaBundle.activePool?.providerResetForMs
-        ?: provider.auth.observedCredentialKey()?.let { deps.traffic.upstream.providerResetForMs(it) }
-        ?: deps.traffic.upstream.providerResetForMs
+    override fun providerResetForMs(): Long = deps.providerResetForMs(provider)
 
     /** The provider's own current reading (V4-418, renamed V4-452). Reporting only: nothing here reaches
      *  admission, which still lets the first turn probe the upstream (V4-47). */
     override fun quotaFull(): QuotaFull? = deps.turnQuota.full()
 
     /** The turns this head holds until their cause lifts (failure-handling slice 5), oldest first. */
-    override fun heldTurns(): List<HeldTurnReading> = deps.traffic.liveTurns.list()
-        .mapNotNull { it.state as? TurnState.Held }
-        .sortedBy { it.since }
-        .map { HeldTurnReading(it.until?.epochSecond, it.login, it.cause, it.heapBytes) }
+    override fun heldTurns(): List<HeldTurnReading> = turns.heldTurns()
 
     /** What each turn this head holds says now, a capability's or a usage limit's (docs/specs/harness.md, 7 and 8). */
     override val heldSayings: HeldSayings = HeldSayings { deps.traffic.liveTurns.sayings() }

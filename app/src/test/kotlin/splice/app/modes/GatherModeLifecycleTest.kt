@@ -85,7 +85,7 @@ class GatherModeLifecycleTest {
     private fun onlyGatherModes(state: Path): DaemonModes = DaemonModes(
         catalog = catalog.copy(modes = listOf(checkNotNull(catalog.mode("gather")))),
         settings = mapOf("gather" to ModeSetting(on = true)),
-        heads = listOf("acme"),
+        providers = listOf("acme"),
         stateDir = state,
     )
 
@@ -96,7 +96,7 @@ class GatherModeLifecycleTest {
         val modes = DaemonModes(
             catalog = catalog,
             settings = mapOf("gather" to ModeSetting(on = true)),
-            heads = listOf("acme"),
+            providers = listOf("acme"),
             stateDir = state,
         )
 

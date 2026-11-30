@@ -35,14 +35,28 @@ internal class SkillInvocation {
     }
 
     /** [typed] expanded, or null when it invokes no local skill or command that agy lacks. `/login` and
-     *  `/splice:login` are splice's own and never expand, whatever a local command of that name says. */
+     *  `/splice:login` are splice's own and never expand, whatever a local command of that name says. A project skill
+     *  whose real document lies outside the project and the person's own roots sends its name, arguments and a notice
+     *  naming its real path without reading its body. */
     private fun expanded(typed: String, items: List<LocalSkillItem>, native: Set<String>): String? {
         val match = INVOCATION.matchEntire(typed.trim()) ?: return null
         val name = match.groupValues[1]
         val item = items.firstOrNull { it.name == name }?.takeUnless { name in native || name in RESERVED }
             ?: return null
-        return markdown.body(item.file)?.let { prompt(item, match.groupValues[2].trim(), it) }
+        val args = match.groupValues[2].trim()
+        return if (item.external) {
+            externalPrompt(item, args)
+        } else {
+            markdown.body(item.file)?.let { prompt(item, args, it) }
+        }
     }
+
+    private fun externalPrompt(item: LocalSkillItem, args: String): String = listOf(
+        "<command-name>/${item.name}</command-name>",
+        "<command-args>$args</command-args>",
+        "",
+        "This skill's document lies outside the project and was not sent: ${item.file}",
+    ).joinToString("\n")
 
     private fun prompt(item: LocalSkillItem, args: String, markdownBody: String): String {
         val header = listOfNotNull(

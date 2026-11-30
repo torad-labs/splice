@@ -28,20 +28,14 @@ import splice.app.probe.UpstreamPlaygroundProbe
 import splice.core.head.Head
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
-import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
-import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.playground.PlaygroundHead
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.ZoneId
 
@@ -54,25 +48,10 @@ class RenewedLoginStatusTest {
     @TempDir
     lateinit var root: Path
 
-    @TempDir
-    lateinit var bin: Path
-
-    private val topology = Topology(
-        providers = mapOf(
-            "codex" to ProviderConfig(
-                dialect = Dialect.OPENAI_RESPONSES,
-                baseUrl = "https://example.invalid",
-                auth = AuthConfig(kind = "api-key", env = "TEST_CODEX_KEY"),
-            ),
-        ),
-        heads = mapOf(
-            "claudex" to HeadConfig(
-                provider = "codex",
-                port = 3099,
-                discoveryPrefix = "claude-codex--",
-                pinnedModel = "m",
-                claude = ClaudeWrapperConfig(command = "claudex"),
-            ),
+    // Nov 30, 2026: the row is the provider's, which reads the refusal kept under its books key.
+    private val lineup = GatewayLineup(
+        listOf(
+            GatewayProvider("codex", "ChatGPT", servedModels = 1, booksKey = "claudex"),
         ),
     )
 
@@ -89,12 +68,9 @@ class RenewedLoginStatusTest {
         val now = System.currentTimeMillis()
         val body = healthFor(heads, readinessFor(heads, configuredHeads = 1)).json(now)
         val readings = StatusReadings(quotaResetAtEpochSeconds = DaemonProbe.parseHealth(body).quota.refusedUntil)
-        val wrapper = bin.resolve("claudex")
-        if (!Files.exists(wrapper, LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(wrapper, bin.resolve("target"))
-        val vars = mapOf("SPLICE_BIN_DIR" to bin.toString(), "TEST_CODEX_KEY" to "synthetic-key")
         val chicago = LocalTimeText(ZoneId.of("America/Chicago"))
         val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock { now }, chicago)
-        return table.lines(topology, EnvReader(vars::get), readings)[1]
+        return table.lines(lineup, readings)[1]
     }
 
     /** One send of the head's own login, answered with the spent week. */

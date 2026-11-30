@@ -28,7 +28,13 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
      *  The POST is fire-and-observe: a graceful teardown can drop the connection mid-response
      *  (read-timeout) before it 2xx's, so the POST outcome is NOT the signal — the stop poll is.
      *  Failure is reported only when the port is still bound after the whole poll budget. */
-    fun stopDaemon(port: Int, key: String, headPorts: List<Int> = emptyList(), drainSeconds: Int = 0): Boolean {
+    fun stopDaemon(
+        port: Int,
+        key: String,
+        headPorts: List<Int> = emptyList(),
+        drainSeconds: Int = 0,
+        turnsInFlight: Int? = null,
+    ): Boolean {
         // F1: SEE the shutdown status — a 401/403 names the root cause (mgmt-key mismatch), which
         // the old fire-and-forget silently swallowed, then escalated as if the daemon were merely
         // slow (observed twice on 2026-08-11). statusOf does not gate on 2xx the way request() does.
@@ -58,10 +64,14 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         }
         val gracefulPolls = GRACEFUL_POLLS + extraPolls
         val sigtermPolls = SIGTERM_POLLS + extraPolls
-        output.line(
-            "splice: waiting up to ${TimeUnit.MILLISECONDS.toSeconds(gracefulPolls * POLL_INTERVAL_MS)}s " +
-                "for in-flight turns to finish before the daemon stops (a held turn is the feature, not a hang).",
-        )
+        // The wait is said only when a turn may be holding the daemon: [turnsInFlight] is zero when the daemon said it
+        // carries none, and until Nov 30, 2026 that stop was announced as a 60-second wait it never had.
+        if (turnsInFlight != 0) {
+            output.line(
+                "splice: waiting up to ${TimeUnit.MILLISECONDS.toSeconds(gracefulPolls * POLL_INTERVAL_MS)}s " +
+                    "for in-flight turns to finish before the daemon stops (a held turn is the feature, not a hang).",
+            )
+        }
         if (pollStopped(port, headPorts, gracefulPolls)) return true
         escalate(port, "SIGTERM", "ignored the shutdown request") { it.destroy() }
         if (pollStopped(port, headPorts, sigtermPolls)) return true
@@ -119,15 +129,17 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
  *  The union is deliberate: the running daemon's own list is authoritative, and the toml's ports are
  *  kept alongside it so a head the daemon failed to start — and therefore never lists — is still
  *  checked. Extra ports only ever make the stop check stricter. A refused /api/heads leaves the toml's ports to
- *  stand alone. [unseen] names why the list cannot be trusted: neither source named a port, where an empty list
- *  makes `headPorts.none {}` vacuously true, or the daemon answered with a list this CLI could not read, which is a
- *  running daemon whose heads cannot be listed, so the scope stays degraded whatever the toml names. The caller
- *  announces the weakened check rather than let it pass as a clean stop. */
+ *  stand alone. [unseen] names why the list cannot be trusted: /api/heads could not be read and splice.toml names no
+ *  port, so a head the running daemon holds would go unseen, or the daemon answered with a list this CLI could not
+ *  read, which is a running daemon whose heads cannot be listed, so the scope stays degraded whatever the toml names.
+ *  The caller announces the weakened check rather than let it pass as a clean stop. A daemon that answered an empty
+ *  list runs no head, a providers-only file's daemon (0.7.0), so there is no head port to see and nothing to warn of:
+ *  until Nov 30, 2026 that case warned on every restart of such an install. */
 internal class StopScope(live: Reading<List<Int>>, tomlPorts: List<Int>) {
     val ports: List<Int> = ((live as? Reading.Answered)?.value.orEmpty() + tomlPorts).distinct()
     val unseen: String? = when {
         live is Reading.Malformed -> "/api/heads answered with a list this CLI cannot read"
-        ports.isEmpty() -> "splice.toml names no head and /api/heads named none or was unreachable"
+        live is Reading.Refused && ports.isEmpty() -> "/api/heads did not answer and splice.toml names no head port"
         else -> null
     }
     val degraded: Boolean get() = unseen != null

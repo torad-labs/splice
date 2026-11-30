@@ -21,7 +21,13 @@ public fun interface TraceDirSource {
 public sealed class TraceHeads {
     public abstract val path: String
 
-    public data class Configured(override val path: String, public val names: Set<String>) : TraceHeads()
+    /** The head [names], and the [providers] the gateway serves with no head of their own: each by the name its trace
+     *  is kept under (a door turn's), to the provider's name in splice.toml, so a door-only install reads its turns. */
+    public data class Configured(
+        override val path: String,
+        public val names: Set<String>,
+        public val providers: Map<String, String> = emptyMap(),
+    ) : TraceHeads()
 
     public data class Unreadable(override val path: String, public val failure: IOException) : TraceHeads()
 }

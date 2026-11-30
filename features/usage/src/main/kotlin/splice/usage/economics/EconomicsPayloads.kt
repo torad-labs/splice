@@ -18,6 +18,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.wire.ControlFields.HEADS
 import splice.core.wire.ControlFields.KEY
+import splice.core.wire.ControlFields.PROVIDER
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeads
 import splice.usage.UsageReadPreparation
@@ -36,6 +37,7 @@ public class EconomicsPayloads(
             heads.all().forEach { m ->
                 addJsonObject {
                     put(KEY, m.key)
+                    put(PROVIDER, m.label)
                     HeadPriceGap.wire(lookup, m.key)?.let { put(UNPRICED_REASON, it) }
                     put("all_accounts_on_plan", HeadPriceGap.coversEveryAccount(lookup, m))
                     if (preparation?.economicsReady(m) == false) {

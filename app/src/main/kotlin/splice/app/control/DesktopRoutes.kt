@@ -20,9 +20,9 @@
 //   GET | PATCH /api/desktop/harnesses                 which program each Desktop session runs on, by model family,
 //                                                       and choosing it (DesktopHarnessRoutes)
 //   GET  /api/claude                                   what `splice claude` says (docs/specs/door-default.md)
-//   POST /api/claude/door                               {"model"?}: `splice claude door [--model]`, linking
-//                                                       `claude` to splice where it is not yet (ClaudeLink)
-//   POST /api/claude/head                               `splice claude head`
+//   POST /api/claude/door                               {"model"?, "path"?}: `splice claude door [--model]`,
+//                                                       linking `claude` to splice where it is not yet, for the
+//                                                       shell whose PATH `path` is (ClaudeLink)
 //
 // The door is on the control port, whose number splice.toml fixes, so its address is the same at every start. The
 // desktop key and the terminal's key each open only the door's routes, and the management and turn keys do not open
@@ -96,7 +96,6 @@ internal class DesktopRoutes(
         route.patch("/api/desktop/harnesses") { guard.guarded(call) { harnesses.patch(call) } }
         route.get("/api/claude") { guard.guarded(call) { claudeState(call) } }
         route.post("/api/claude/door") { guard.guarded(call) { toDoor(call) } }
-        route.post("/api/claude/head") { guard.guarded(call) { act(call, CLAUDE) { it.claude.toHead() } } }
     }
 
     private suspend fun state(call: ApplicationCall) {
@@ -109,12 +108,21 @@ internal class DesktopRoutes(
         JsonReply(HttpStatusCode.OK, desktop.claudeState().toString()).send(call)
     }
 
+    /** The model is checked, then `claude` linked for the caller's shell (`path`, its PATH), then the lane moved, so a
+     *  refusal at either step changes nothing. */
     private suspend fun toDoor(call: ApplicationCall) {
-        val model = JsonScalars.str(jsonBody.parse(call), "model")?.ifEmpty { null }
+        val body = jsonBody.parse(call)
+        val model = JsonScalars.str(body, "model")?.ifEmpty { null }
+        val path = JsonScalars.str(body, "path")
         act(call, CLAUDE) { desktop ->
-            when (val done = desktop.claude.toDoor(model)) {
-                is DesktopAct.Done -> done.copy(said = link.linked(done.said))
-                is DesktopAct.Refused -> done
+            desktop.claude.refusal(model) ?: when (val linked = link.link(path)) {
+                is DesktopAct.Refused -> linked
+                is DesktopAct.Done -> when (val done = desktop.claude.toDoor(model)) {
+                    is DesktopAct.Done -> done.copy(
+                        said = listOf(done.said, linked.said).filter(String::isNotEmpty).joinToString("; "),
+                    )
+                    is DesktopAct.Refused -> done
+                }
             }
         }
     }
@@ -190,8 +198,8 @@ internal fun interface DesktopDoing {
     suspend operator fun invoke(desktop: DesktopService): DesktopAct
 }
 
-// What the routes answer before the daemon has opened the door: its heads are still starting.
-private const val NOT_OPEN = "splice desktop: the door opens once the daemon's heads are up"
+// What the routes answer before the daemon has opened the door: it is still starting.
+private const val NOT_OPEN = "splice desktop: the door opens once the daemon has finished starting"
 
 // What a caller at a door that is not there is told, after the door's own prefix.
 private const val NO_DOOR = "no door is open here; `splice desktop` says whether Desktop is on"

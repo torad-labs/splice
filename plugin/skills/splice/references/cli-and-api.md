@@ -11,8 +11,8 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice version` / `splice shim-version` | Print installed JAR version or expected launch shim version. |
 | `splice init` | Write starter `splice.toml` if absent, refresh `manager/`, and lay Linux MCP front env file. |
 | `splice setup [--update]` | Interactive setup (`--update` offers only features added since your last setup). |
-| `splice install [<head>\|--all]` | Link `splice`, `claude-splice`, and configured commands; `--all` also lays Linux systemd user units and the bundled Splice plugin. |
-| `splice uninstall [<head>\|--all]` | Unlink commands (`--all` also retires systemd units, Splice's `/login`, managed plugin files, and Desktop 3P config; leaves jar, `splice.toml`, and state). |
+| `splice install` | Link `splice` and every command `splice.toml` names (door, remote, old commands not retired), and lay the bundled Splice plugin and, on Linux, the systemd user units. A provider gets no command of its own. |
+| `splice uninstall` | Unlink `splice` and every old command an earlier release linked (also retires systemd units, Splice's `/login`, managed plugin files, and Desktop 3P config; leaves jar, `splice.toml`, and state). |
 | `splice check-config [--fix]` | Run boot validation against `splice.toml` without starting the daemon (`--fix` opens an interactive fix session). |
 | `splice restart [--wait\|--now]` | Restart daemon (under systemd, hands over active streams with zero-cut drain; `--wait` waits for compactions; `--now` skips compaction waits). |
 | `splice upgrade [--check\|--to vX.Y.Z\|--rollback] [--wait\|--now]` | Check for, install, or roll back a release and run post-upgrade aftercare. |
@@ -43,7 +43,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | --- | --- |
 | `splice status` | Live daemon status, heads, ports, accounts, modes, capabilities, and price table status. |
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | Check prerequisites, config, daemon, auth, Desktop, and print exact fixes. |
-| `splice logs [--head <key>] [--tail N] [--follow\|-f]` | Read `~/.splice/logs/daemon.log` (default tail 50). |
+| `splice logs [--provider <key>] [--tail N] [--follow\|-f]` | Read `~/.splice/logs/daemon.log` (default tail 50). |
 | `splice sessions [--json \| relaunch]` | List live/stale/gone sessions or relaunch sessions holding a pre-rotation turn key. |
 | `splice session list\|read\|screen\|stop\|resume ...` | Inspect or control `seatd`-backed sessions (see `splice-peer`). |
 | `splice usage --json` | Print commands, logins, and plan quota windows as JSON. |
@@ -51,7 +51,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice limit-reset <command> [<login> [fable\|weekly\|full\|5-hour]]` | List or spend a Claude quota reset. |
 | `splice perf [--window 1h\|24h\|7d]` / `perf summary\|series\|diagnose\|export` | Latency, errors, cache hit ratio, concurrency, and runtime profiling (`perf profile ...`). |
 | `splice wire <head> [--last N] [--json]` | Inspect in-memory upstream request ring (when `wireTap` is enabled on that head). |
-| `splice trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]` | Inspect or purge on-disk request/response trace days. |
+| `splice trace <head\|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]` | Inspect or purge on-disk request/response trace days; a provider with no head is read by its own name. |
 | `splice console [--no-browser \| <action>]` | Open the browser console, or drive an open tab (`snapshot`, `read`, `tap`, `fill`, `select`, `press`, `scroll`, `highlight`, `goto`). |
 | `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon (see `splice-mods`). |
 | `splice peer register\|list\|send\|inbox\|status\|prune\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads (see `splice-peer`). |

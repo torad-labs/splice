@@ -5,16 +5,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.accounts.availability.AccountAvailability
 import splice.accounts.availability.AccountAvailabilityJson
 import splice.accounts.availability.AccountCounts
 import splice.accounts.availability.AvailabilityReport
 import splice.accounts.availability.AvailabilityStatus
 import splice.accounts.availability.ProviderAvailability
 import splice.accounts.availability.ProviderModelAvailability
-import splice.accounts.availability.ProviderTarget
 import splice.accounts.availability.UnavailableProvider
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -64,40 +63,22 @@ class AccountsCommandTest {
     }
 
     @Test
-    fun `DaemonAvailabilitySource falls back to accounts and models endpoints on 404 from an older daemon`() {
-        val accountsReply = """{"accounts":[""" +
-            """{"label":"primary","display_name":"Work","kind":"chatgpt-oauth","provider":"codex",""" +
-            """"heads":["claudex"],"available":true,"credential_present":true,""" +
-            """"seven_day_used_percent":35.0,"seven_day_reset_epoch_seconds":1900000000,"seven_day_current":true},""" +
-            """{"label":null,"display_name":"Grok","kind":"grok-oauth","provider":"grok",""" +
-            """"heads":["claude-grok"],"single_login":true,"available":null,"credential_present":true,""" +
-            """"seven_day_used_percent":100.0,"seven_day_reset_epoch_seconds":1900000000,"seven_day_current":true}]}"""
-        val modelsReply = """{"heads":[""" +
-            """{"head":"claudex","provider":"codex","models":[{"id":"claude-codex--gpt-6.2-sol"}]},""" +
-            """{"head":"claude-grok","provider":"grok","models":[{"id":"claude-grok--grok-4"}]}]}"""
-        val seen = mutableListOf<String>()
-        val source = DaemonAvailabilitySource(
-            env = EnvReader { null },
-            transport = object : AvailabilityTransport {
-                override fun get(path: String): ControlReply? {
-                    seen += path
-                    return when (path) {
-                        AVAILABILITY_PATH -> ControlReply(404, """{"error":"not found"}""")
-                        ACCOUNTS_PATH -> ControlReply(200, accountsReply)
-                        MODELS_PATH -> ControlReply(200, modelsReply)
-                        else -> null
+    fun `a daemon without the route or before its gateway opens gives no availability, not a head roster`() {
+        for (status in listOf(404, 503)) {
+            val seen = mutableListOf<String>()
+            val source = DaemonAvailabilitySource(
+                env = EnvReader { null },
+                transport = object : AvailabilityTransport {
+                    override fun get(path: String): ControlReply {
+                        seen += path
+                        return ControlReply(status, """{"error":"not ready"}""")
                     }
-                }
-            },
-            calculator = AccountAvailability(utc),
-        )
+                },
+            )
 
-        val report = checkNotNull(source.read())
-        assertEquals(listOf(AVAILABILITY_PATH, ACCOUNTS_PATH, MODELS_PATH), seen)
-        val byProvider = report.providers.associateBy { it.provider }
-        assertEquals(AvailabilityStatus.AVAILABLE, byProvider.getValue("codex").status)
-        assertEquals(listOf("claude-codex--gpt-6.2-sol"), byProvider.getValue("codex").models.readyModels)
-        assertEquals(AvailabilityStatus.EXHAUSTED, byProvider.getValue("grok").status)
+            assertNull(source.read())
+            assertEquals(listOf(AVAILABILITY_PATH), seen)
+        }
     }
 
     @Test
@@ -137,7 +118,7 @@ class AccountsCommandTest {
     private fun sampleReport(): AvailabilityReport = AvailabilityReport(
         providers = listOf(
             ProviderAvailability(
-                target = ProviderTarget("codex", "claudex"),
+                provider = "codex",
                 status = AvailabilityStatus.AVAILABLE,
                 counts = AccountCounts(open = 1, total = 2),
                 models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
@@ -145,7 +126,7 @@ class AccountsCommandTest {
                 reason = "1 of 2 logins open (Work, 7d 41%)",
             ),
             ProviderAvailability(
-                target = ProviderTarget("claude", "claude-splice"),
+                provider = "claude",
                 status = AvailabilityStatus.EXHAUSTED,
                 counts = AccountCounts(open = 0, total = 2),
                 models = ProviderModelAvailability(),
@@ -157,7 +138,6 @@ class AccountsCommandTest {
         unavailableProviders = listOf(
             UnavailableProvider(
                 provider = "claude",
-                head = "claude-splice",
                 status = AvailabilityStatus.EXHAUSTED,
                 earliestResetEpochSeconds = 1_800_086_400L,
                 reason = "0 of 2 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",

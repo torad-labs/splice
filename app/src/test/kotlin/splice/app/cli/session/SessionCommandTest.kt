@@ -14,7 +14,6 @@ import splice.accounts.availability.AvailabilityReport
 import splice.accounts.availability.AvailabilityStatus
 import splice.accounts.availability.ProviderAvailability
 import splice.accounts.availability.ProviderModelAvailability
-import splice.accounts.availability.ProviderTarget
 import splice.accounts.availability.UnavailableProvider
 import splice.app.cli.Command
 import splice.app.cli.CommandParser
@@ -168,7 +167,7 @@ class SessionCommandTest {
         val report = AvailabilityReport(
             providers = listOf(
                 ProviderAvailability(
-                    target = ProviderTarget("codex", "claudex"),
+                    provider = "codex",
                     status = AvailabilityStatus.AVAILABLE,
                     counts = AccountCounts(1, 1),
                     models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
@@ -176,7 +175,7 @@ class SessionCommandTest {
                     reason = "1 of 1 login open",
                 ),
                 ProviderAvailability(
-                    target = ProviderTarget("claude", "claude-splice"),
+                    provider = "claude",
                     status = AvailabilityStatus.EXHAUSTED,
                     counts = AccountCounts(0, 2),
                     models = ProviderModelAvailability(),
@@ -186,7 +185,7 @@ class SessionCommandTest {
             ),
             availableModels = listOf("claude-codex--gpt-6.2-sol"),
             unavailableProviders = listOf(
-                UnavailableProvider("claude", "claude-splice", AvailabilityStatus.EXHAUSTED, 1_800_086_400L, "0 of 2"),
+                UnavailableProvider("claude", AvailabilityStatus.EXHAUSTED, 1_800_086_400L, "0 of 2"),
             ),
         )
         val rig = rig(

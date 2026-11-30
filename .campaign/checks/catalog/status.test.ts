@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { lane, toDoor } from "../door/lib/claude.ts";
+import { toDoor } from "../door/lib/claude.ts";
 import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
@@ -76,14 +76,6 @@ describe("gw-status", () => {
     }
   });
 
-  test("with claude on its head, they say splice claude door comes first", () => {
-    expect(s.cli(["claude", "head"]).code).toBe(0);
-    expect(lane(s).lane).toBe("head");
-    for (const verb of ["status", "doctor"]) {
-      const line = lineOf(verb, "claude-astra");
-      expect([verb, line.includes("splice claude door")]).toEqual([verb, true]);
-    }
-  });
 
   test("a head whose command link is gone and whose folder holds no settings of splice's is not listed", () => {
     toDoor(s);

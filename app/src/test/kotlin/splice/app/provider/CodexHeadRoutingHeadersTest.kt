@@ -9,7 +9,7 @@
 //   handshake (client.rs:1519-1520).
 // The prompt cache key stays as splice keys it today: the conversation's first message.
 //
-// These build a codex head from splice.toml the way the daemon builds it, from the provider and head tables setup
+// These build the codex provider from splice.toml the way the gateway builds it, from the provider table setup
 // writes for the codex profile (AddProfileCatalog's codex row: no quirks, no extra headers), pointed at a scripted
 // backend, and send it requests the way Claude Code does.
 package splice.app.provider
@@ -38,20 +38,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
-import splice.configuration.add.AddLinked
 import splice.configuration.add.AddLogin
 import splice.configuration.add.AddPorts
 import splice.configuration.add.AddPrompter
 import splice.configuration.add.AddVerb
 import splice.configuration.add.DaemonRestart
 import splice.configuration.add.DaemonUpProbe
-import splice.configuration.add.WrapperInstall
 import splice.core.auth.RefreshAttempt
 import splice.core.config.ConfigService
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
+import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
 import splice.head.HeadDeps
@@ -260,7 +259,7 @@ private class CodexRig(
         }
 
         /** What `splice add codex --base-url <backend> --yes` writes, with its sign-in already on disk where the
-         *  profile keeps it, its wrapper link and its restart answered, and no daemon running. */
+         *  profile keeps it, its restart answered, and no daemon running. */
         private suspend fun addCodex(root: Path, backend: ScriptedProvider): String {
             val home = Files.createDirectories(root.resolve("home"))
             val config = root.resolve("splice.toml")
@@ -269,7 +268,6 @@ private class CodexRig(
             val sink = TerminalOutput { lines += it }
             val ports = AddPorts(
                 login = AddLogin { _, _, _ -> error("the sign-in is already on disk, so no login runs") },
-                install = WrapperInstall { _, _ -> AddLinked.Linked },
                 restart = DaemonRestart { true },
                 daemonUp = DaemonUpProbe { false },
                 prompt = AddPrompter { _, default -> default },
@@ -288,11 +286,11 @@ private class CodexRig(
 
         private fun slashes(path: Path): String = path.toString().replace("\\", "/")
 
-        /** The codex head's provider, built by the daemon's own assembly. */
+        /** The codex provider as the gateway serves it (GatewayProviderRoute), built by the daemon's own assembly. */
         private fun provider(root: Path, topology: Topology, scope: CoroutineScope): Provider {
             val paths = StatePaths(baseOverride = root.resolve("state"))
-            val headCfg = topology.heads.getValue("codex")
             val providerCfg = topology.providers.getValue("codex")
+            val headCfg = GatewayProviderRoute("codex", providerCfg).assembly
             return ProviderAssembly(
                 paths,
                 scope,

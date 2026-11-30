@@ -152,7 +152,7 @@ that answers `/login`, no model list, and in its `env` every non-secret value of
 goes in it), and sets no `CLAUDE_CONFIG_DIR`. The one file it lays in `~/.claude` is its bare `/login`,
 `commands/login.md` (`DoorLogin`), which opens the accounts page
 through `splice console`: laid where it is missing, never over a `/login` the person wrote, and taken out by
-`splice claude head` and `splice uninstall`.
+`splice uninstall`.
 
 - **Custom heads are deprecated and will be removed in a coming release** (head-catalog, Nov 19, 2026). A custom head
   is a head's own command (`claudex`, `claude-grok`, `claude` on its head, every command `splice add` links) and its
@@ -170,11 +170,11 @@ through `splice console`: laid where it is missing, never over a `/login` the pe
   tier variables, in the `--settings` overlay, the environment, or any Claude folder splice writes. A door launch's
   overlay names the tier variables empty, which clears a list a settings file lays and lays none.
 - **The lane** is in `claude-lane.json` in the state folder (`ClaudeLaneRecords`): the one chosen with `splice claude
-  door` or `head`, or with none chosen, the head while `splice.toml` has a head whose command is `claude` (or a
-  `[remote.claude]`), and the door otherwise. `splice setup` links `claude` on the door and adds no head keyed
+  door`, or with none chosen, the door, except that an old `splice.toml` with a head whose command is `claude` (or a
+  `[remote.claude]`) keeps `claude` on it until `door` is chosen. `splice setup` links `claude` on the door and adds no head keyed
   `claude`.
 - **Isolation holds.** The terminal key and Desktop's key are separate files; `splice desktop off` and
-  `rotate-key` never touch the terminal's, and `splice claude head` replaces it.
+  `rotate-key` never touch the terminal's.
 
 ## Control plane (spliced)
 

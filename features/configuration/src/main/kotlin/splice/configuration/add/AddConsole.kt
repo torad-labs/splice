@@ -2,16 +2,16 @@
 // console was read only, and adding a backend is the first thing the CLI does that it could not.
 //
 // NOTHING HERE DECIDES DIFFERENTLY FROM THE CLI. The candidate is AddPrepare's, the checks are
-// AddChecks.all, the write is AddWrite (the file re-read, then one rename), and the wrapper link is
-// AddWrapperLink: the console only spreads the one terminal session over several requests, so the
-// operator can sign in between them. An open add holds its candidate in memory and writes nothing until
+// AddChecks.all and the write is AddWrite (the file re-read, then one rename): the console only spreads the one
+// terminal session over several requests, so the operator can sign in between them. An open add holds its
+// candidate in memory and writes nothing until
 // its save; the save runs the checks again first, because a credential or an endpoint can change in the
 // minutes a sign-in takes.
 //
 // THE SIGN-IN IS THE CONSOLE'S EXISTING SEAM (V4-132's LoginSessions, through AddSignIn), started with
-// the candidate's provider and topology because the head is in no file yet. An api-key profile signs
-// in through the key store (PUT /api/keys/{ENV}, V4-220 item 1), and a client profile forwards the
-// operator's own Claude login, so neither starts a flow here.
+// the candidate's provider and topology because the provider is in no file yet. An api-key profile signs
+// in through the key store (PUT /api/keys/{ENV}, V4-220 item 1), and a client profile runs on the Claude
+// accounts added on Accounts, so neither starts a flow here.
 package splice.configuration.add
 
 import splice.accounts.signin.LoginState
@@ -49,8 +49,8 @@ internal class AddSession(val id: String, val profile: String, val candidate: Ad
     fun isSaved(): Boolean = saved != null
 }
 
-/** A save that happened: the wrapper link's result and the restart the daemon took on. */
-internal data class AddSaved(val link: AddLinked, val restart: AddRestartTaken)
+/** A save that happened: the restart the daemon took on. */
+internal data class AddSaved(val restart: AddRestartTaken)
 
 internal sealed class AddOpened {
     data class Opened(val session: AddSession) : AddOpened()
@@ -60,14 +60,14 @@ internal sealed class AddOpened {
     data object UnknownProfile : AddOpened()
 }
 
-/** How the candidate's head signs in. */
+/** How the candidate's provider signs in. */
 internal sealed class AddSignInOutcome {
     data class Started(val status: LoginStatus) : AddSignInOutcome()
 
-    /** An api-key head: its key goes into the key store under [env]. */
+    /** An api-key provider: its key goes into the key store under [env]. */
     data class ByKey(val env: String) : AddSignInOutcome()
 
-    /** A client head: the operator's own Claude login is forwarded at launch. */
+    /** A client provider: it runs on the Claude accounts added on Accounts. */
     data object NoSignIn : AddSignInOutcome()
 
     /** A local runtime has no operator credential or sign-in flow. */
@@ -93,7 +93,6 @@ internal class AddConsoleLock
 /** [output] takes the lines the add's pieces print (an unreadable credential file, CredentialPresence). */
 public class AddConsole(
     private val signIn: AddSignIn,
-    install: WrapperInstall,
     private val env: EnvReader,
     private val output: TerminalOutput,
     localRows: LocalRuntimeRows = LocalRuntimeRows { _, _ -> LocalRowsAnswer() },
@@ -103,7 +102,6 @@ public class AddConsole(
     // No terminal: every question takes its default, so a profile that ships no models refuses
     // ("no models: ...") instead of waiting on a prompt nobody sees.
     private val prepare = AddPrepare(output, checks, AddPrompter { _, default -> default })
-    private val link = AddWrapperLink(install)
     private val lock = Any()
 
     // Two forms open at once share one splice.toml and one temp name (AddWrite's is per process), so one
@@ -164,13 +162,13 @@ public class AddConsole(
         }
     }
 
-    /** The env var an api-key candidate reads its key from, as its heads will. */
-    internal fun keyEnv(s: AddSession): String = s.candidate.provider.auth.effectiveApiKeyEnv(s.candidate.providerKey)
+    /** The env var an api-key candidate reads its key from, as the gateway will. */
+    internal fun keyEnv(s: AddSession): String = s.candidate.provider.auth.effectiveApiKeyEnv(s.candidate.key)
 
     internal fun verify(s: AddSession, live: Boolean): List<AddCheck> =
         checks.all(s.candidate, live, env).also { s.checks = it }
 
-    /** The checks again, then the write, the wrapper and the restart — in the CLI's order. */
+    /** The checks again, then the write and the restart, in the CLI's order. */
     internal fun save(s: AddSession, restart: AddDaemonRestart): AddSaveOutcome = synchronized(s) {
         if (s.isSaved()) return AddSaveOutcome.AlreadySaved
         val results = verify(s, live = false)
@@ -186,7 +184,7 @@ public class AddConsole(
             when (val written = synchronized(writes) { AddWrite().write(s.candidate) }) {
                 is AddWritten.Refused -> AddSaveOutcome.Stale(written)
                 AddWritten.Written -> {
-                    val saved = AddSaved(link.link(s.candidate.key, env), restart.take())
+                    val saved = AddSaved(restart.take())
                     s.saved = saved
                     AddSaveOutcome.Saved(saved)
                 }
@@ -225,7 +223,7 @@ public class AddConsole(
             }
         }
 
-        /** An unreadable file may already hold the new head, so keep its placeholder. */
+        /** An unreadable file may already hold the new provider, so keep its placeholder. */
         private fun landed(s: AddSession): Boolean = Cancellables.runCatchingCancellable {
             s.candidate.key in TopologyLoader.parse(Files.readString(s.candidate.file.path)).providers
         }.fold(

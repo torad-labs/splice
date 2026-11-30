@@ -154,7 +154,6 @@ describe("gw-retire", () => {
   });
 
   test("--all retires every head, claude's own head putting claude on the gateway, and --all restores them", () => {
-    expect(s.cli(["claude", "head"]).code).toBe(0);
     const astra = snapshot(folder("astra"));
     const boreal = snapshot(folder("borealis"));
     const r = s.cli(["claude", "retire", "--all"]);
@@ -169,6 +168,5 @@ describe("gw-retire", () => {
     expect(link("claude-borealis")).not.toBeNull();
     expect(snapshot(folder("astra"))).toEqual(astra);
     expect(snapshot(folder("borealis"))).toEqual(boreal);
-    expect(lane(s).lane).toBe("head");
   });
 });

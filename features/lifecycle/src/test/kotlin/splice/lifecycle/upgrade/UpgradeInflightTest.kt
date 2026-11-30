@@ -71,4 +71,15 @@ class UpgradeInflightTest {
             assertTrue(read is InflightRead.Unknown && read.reason.contains("b"), read.toString())
         }
     }
+
+    @Test
+    fun `with no head, a turn the gateway is serving is counted and its compaction waited for`(@TempDir tmp: Path) {
+        MgmtKey(StatePaths(baseOverride = tmp.resolve("state"))).get()
+        val providersOnly = """{"heads":[],"providers":[{"key":"grok","hands_over":false,""" +
+            """"gate":{"inflight":1,"live":[{"compact":true,"age_ms":4000}]}}]}"""
+        serving(providersOnly) { port ->
+            val read = JdkUpgradeInflight(env(tmp), port)()
+            assertEquals(InflightRead.Count(1, listOf(CompactionSlot("grok", 4_000)), setOf("grok")), read)
+        }
+    }
 }

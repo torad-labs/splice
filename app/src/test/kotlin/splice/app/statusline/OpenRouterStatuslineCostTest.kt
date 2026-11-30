@@ -3,6 +3,9 @@
 //
 // The config is what the real `splice add openrouter` writes under a hermetic home, pointed at a fake OpenRouter;
 // a real daemon boots from it, one turn goes through the head, and the status line is asked the way Claude Code asks.
+// Nov 30, 2026 (0.7.0): `splice add` writes the provider alone, and a session on the door has no status line of its
+// own yet (/statusline/claude answers "no longer configured" on a file with no head), so this test adds the head block
+// the add used to write, which older files still carry, to keep pricing the status line it shows.
 package splice.app.statusline
 
 import com.sun.net.httpserver.HttpExchange
@@ -20,14 +23,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.configuration.add.AddLinked
 import splice.configuration.add.AddLogin
 import splice.configuration.add.AddPorts
 import splice.configuration.add.AddPrompter
 import splice.configuration.add.AddVerb
 import splice.configuration.add.DaemonRestart
 import splice.configuration.add.DaemonUpProbe
-import splice.configuration.add.WrapperInstall
 import splice.core.auth.RefreshAttempt
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
@@ -158,7 +159,6 @@ class OpenRouterStatuslineCostTest {
         val sink = TerminalOutput { transcript += it }
         val ports = AddPorts(
             login = AddLogin { _, _, _ -> error("the key is in the environment, so no sign-in runs") },
-            install = WrapperInstall { _, _ -> AddLinked.Linked },
             restart = DaemonRestart { true },
             daemonUp = DaemonUpProbe { false },
             prompt = AddPrompter { _, default -> default },
@@ -169,7 +169,7 @@ class OpenRouterStatuslineCostTest {
             val saved = runBlocking { AddVerb(sink, sink, ports).add(args, env) }
             assertTrue(saved, transcript.joinToString("\n"))
         }
-        return Files.readString(path)
+        return Files.readString(path) + OLDER_HEAD
     }
 
     /** The shipped config with what a test box cannot take as written: the ports (the everyday
@@ -226,6 +226,17 @@ class OpenRouterStatuslineCostTest {
 }
 
 private const val SESSION = "v4434e2e-0000-4000-8000-000000000001"
+
+/** The head block `splice add openrouter` wrote before 0.7.0, which an older file still carries. */
+private const val OLDER_HEAD = """
+[heads.openrouter]
+provider = "openrouter"
+port = 3101
+discovery_prefix = "claude-openrouter--"
+pinned_model = "anthropic/claude-sonnet-5"
+[heads.openrouter.claude]
+command = "claude-openrouter"
+"""
 private const val MODEL = "anthropic/claude-sonnet-5"
 
 /** The model a turn runs on, and whether its status line settles on a figure ([awaitFigure]) or on none. */

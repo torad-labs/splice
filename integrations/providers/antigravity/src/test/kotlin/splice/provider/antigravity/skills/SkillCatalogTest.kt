@@ -93,7 +93,7 @@ internal class SkillCatalogTest {
         val work = work()
         val roots = Files.createDirectories(work.resolve(".claude/skills"))
         val body = "Run the shared playbook.\n"
-        val target = write(tmp.resolve("separate/playbook.md"), "---\n---\n$body")
+        val target = write(work.parent.resolve("separate/playbook.md"), "---\n---\n$body")
         val folder = Files.createDirectory(roots.resolve("a-skill"))
         Files.createSymbolicLink(folder.resolve("SKILL.md"), target)
         Files.createSymbolicLink(roots.resolve("b-dir-alias"), folder)

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import splice.core.auth.AccountRef
 import splice.core.util.JsonScalars
+import splice.core.wire.ControlFields
 
 // why: allow long provider email addresses while bounding the text rendered as an account name.
 private const val MAX_ACCOUNT_EMAIL_CHARS = 254
@@ -16,7 +17,6 @@ private const val NAME_SEPARATOR = '\u0000'
 private const val DISPLAY_NAME = "display_name"
 private const val LABEL_DEFAULT = "label_default"
 private const val ROW_REF = "ref"
-private const val PROVIDER = "provider"
 
 /** What a row is called, its [ref] when its credential proved one, and whether the name is splice's default rather
  *  than one a person gave (a default is what the console offers to name once). */
@@ -131,7 +131,7 @@ internal class AccountNaming(private val store: AccountNameStore? = null) {
     private fun emailKey(row: JsonObject): Pair<String, String>? {
         val ref = defaultRef(row)?.takeIf { it in emailWords } ?: return null
         val shown = JsonScalars.str(row, DISPLAY_NAME) ?: return null
-        return (JsonScalars.str(row, PROVIDER).orEmpty() + NAME_SEPARATOR + shown) to ref
+        return (JsonScalars.str(row, ControlFields.PROVIDER).orEmpty() + NAME_SEPARATOR + shown) to ref
     }
 
     /** An unnamed login's ref and the provider and plan word it is counted among, or null for any other row. */
@@ -139,7 +139,7 @@ internal class AccountNaming(private val store: AccountNameStore? = null) {
         val ref = defaultRef(row) ?: return null
         val word = words[ref] ?: return null
         return if (JsonScalars.str(row, DISPLAY_NAME) == word) {
-            ref to AccountKind(JsonScalars.str(row, PROVIDER), word)
+            ref to AccountKind(JsonScalars.str(row, ControlFields.PROVIDER), word)
         } else {
             null
         }

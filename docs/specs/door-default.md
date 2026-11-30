@@ -35,8 +35,8 @@ Code's Mantle dialect, where the model a request names decides which provider ru
   lane `default_model`.
 - `splice claude door [--model <selector>]` puts `claude` on the door. `--model` names the model a session starts
   on; it is kept until another is named. It refuses a selector the picker does not list, changing nothing.
-- `splice claude head` puts `claude` back on its head, and says heads are going away. It refuses, changing nothing,
-  when splice.toml has no head whose command is `claude`.
+- Nothing switches `claude` onto a head: `splice claude head` was removed in 0.7.0. A `claude` that an upgraded
+  splice.toml already runs on its head keeps that lane until `splice claude door`.
 - With no choice made, the lane is the door when splice.toml has no head whose command is `claude`, and the head
   when it has one. A choice made with either verb is kept in splice's state, across restarts and upgrades.
 
@@ -92,8 +92,8 @@ session on it over a `model` in the person's settings.
 
 The door admits two callers, Claude Desktop's Code tab and the terminal's `claude`, each with its own key.
 `splice desktop off` closes the door to Desktop and leaves `claude` running. `splice desktop rotate-key` changes
-Desktop's key only. `splice claude head` retires the terminal's key, so a session started on the door before it is
-refused afterwards, in Anthropic's error shape, with nothing sent upstream. Every head's command starts its session on
+Desktop's key only. The terminal's key is replaced only by deleting its file and restarting splice; a session started on
+the door before that is refused afterwards, in Anthropic's error shape, with nothing sent upstream. Every head's command starts its session on
 the Splice gateway with the terminal's key too (decision 7), so the gateway admits it on either lane. A turn through the terminal's key is
 recorded as a door turn of the head that ran it.
 
@@ -136,8 +136,7 @@ no tier variables. The rows decision 9 added after Claude Code's own models on `
 The model a session starts on is `--model`, or the one chosen the last time, or the pinned model of the first
 signed-in head in the gateway, or, for someone with keys and no sign-in, the pinned model of the first head in the
 gateway. The head whose command is `claude` goes first while its accounts are signed in (Nov 18, 2026), so a `claude`
-session leaves Claude's accounts for another provider only when none is in the gateway; and `splice claude head`
-takes the chosen model back, so a model named with `--model` does not return with the next `splice claude door`.
+session leaves Claude's accounts for another provider only when none is in the gateway.
 
 An organization that wants every Claude Code on its machines pinned to the gateway can set `allowedProviders` in its
 own managed settings. It is a managed-only Claude Code setting; splice documents it and never writes managed
@@ -159,7 +158,7 @@ folder. So on the door lane splice lays one file in the person's folder, `comman
   does not.
 - A `/login` the person wrote themselves, as a command or a skill, is never replaced. splice leaves it as it is,
   and `splice claude` says that their own `/login` is in the way and where it is.
-- `splice claude head` and uninstalling splice take splice's file out, and only splice's.
+- Uninstalling splice takes splice's file out, and only splice's.
 - The file reads sensibly in a session that has no hook to catch it: its text says what it is for and how to open
   the accounts page (`splice console`).
 - The file is in the person's own folder, so a Claude Code that splice did not start and that shares the folder (an

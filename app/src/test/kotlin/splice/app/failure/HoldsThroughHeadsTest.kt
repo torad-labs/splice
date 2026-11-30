@@ -26,17 +26,12 @@ import splice.app.cli.status.StatusTable
 import splice.app.provider.HeadReplies
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
-import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
@@ -75,24 +70,9 @@ private const val PREFIX = "[splice] "
 /** The header a launched session names its own client timeout in, which a hold fits inside. */
 private const val WALL_HEADER = "x-splice-client-wall-ms"
 
-/** A topology naming the head status prints a held turn for. */
-private val STATUS_TOPOLOGY = Topology(
-    providers = mapOf(
-        "chat" to ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig(kind = "api-key", env = "TEST_CHAT_KEY"),
-        ),
-    ),
-    heads = mapOf(
-        "claude-chat" to HeadConfig(
-            provider = "chat",
-            port = 3199,
-            discoveryPrefix = "chat--",
-            pinnedModel = "m",
-            claude = ClaudeWrapperConfig(command = "claude-chat"),
-        ),
-    ),
+/** The provider `splice status` reads the held turn on, whose books key is the one the turn is held under. */
+private val STATUS_LINEUP = GatewayLineup(
+    listOf(GatewayProvider("chat", servedModels = 1, booksKey = "claude-chat")),
 )
 
 /** Where the scripted virtual wall clock starts (VirtualTime's default). */
@@ -732,8 +712,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
             )
             val times = LocalTimeText(ZoneId.of("America/Chicago"))
             val row = StatusTable(CliPalette(ColorDepth.NONE), times = times).lines(
-                STATUS_TOPOLOGY,
-                EnvReader { null },
+                STATUS_LINEUP,
                 StatusReadings(held = health.held),
             )[1]
             assertTrue("1 turn held until ${times.at(reset.epochSecond)}" in row, row)

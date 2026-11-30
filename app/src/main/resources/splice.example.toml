@@ -1,9 +1,9 @@
 # splice — example multi-provider topology.
 #
 # Copy to ~/.config/splice/splice.toml for the comprehensive example. `splice init` writes the
-# starter with no provider or head instead. Adding a provider/head requires a daemon restart.
+# starter with no provider instead. Adding a provider requires a daemon restart.
 # Context windows are the exception: the running daemon re-reads a context_window edit (model rows,
-# extra_windows, window_rules, default_context_window, a head's context_window) with no restart.
+# extra_windows, window_rules, default_context_window, a provider's context_window) with no restart.
 # So are [daemon] mcp_share, update_channel and auto_update, and the [compaction] tables.
 #
 # The OAuth sections below are what splice was built for — Claude Code on your ChatGPT, Grok,
@@ -23,7 +23,7 @@
 
 [daemon]
 control_port = 3096          # loopback-only control plane + dashboard
-# state_dir = "/mnt/fast/splice-state"   # where the daemon keeps its lock, per-head state and traces (default
+# state_dir = "/mnt/fast/splice-state"   # where the daemon keeps its lock, per-provider state and traces (default
 #                                        # ~/.splice/state; an install older than 0.4 keeps ~/.claude-codex/state,
 #                                        # adopted in place); read at boot, so restart. A leading ~/ is your home
 
@@ -34,12 +34,12 @@ summary        = "detailed"  # "detailed" | "concise" | "auto" | "none" (HOT, pe
 # effort       = "high"      # optional; omit → high. A session starts at it (Claude Code's --effort); /effort changes it (Grok floors invalid values to low)
 replay_reasoning = true      # (HOT, per turn) send the model's earlier reasoning back, as Codex does until compaction
 mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtime PATCH cannot enable transcript mirrors
-# Plan-usage bars: a subscription head (ChatGPT, Kimi, SuperGrok) polls its provider's usage
-# endpoint every five minutes with that head's own bearer. Env CLAUDEX_QUOTA_POLL=off stops every
+# Plan-usage bars: a subscription provider (ChatGPT, Kimi, SuperGrok) polls its usage
+# endpoint every five minutes with its own bearer. Env CLAUDEX_QUOTA_POLL=off stops every
 # poller (restart the daemon); the bars then draw only from the headers each round already carries.
 # Shared MCP hosting (default on): stdio MCP servers that depend on neither a project directory nor
 # client roots start once in the daemon and serve every session over loopback Streamable HTTP;
-# each head's .claude.json points at the hosted URL, your own config file is never edited.
+# each session's .claude.json points at the hosted URL, your own config file is never edited.
 # mcp_hosting = false            # every session launches its own servers, as before
 # mcp_hosting_exclude = ["name"] # keep these servers per session even when eligible; hosted servers
 #                                # run in your home directory, so list any that reads its cwd unnamed
@@ -108,7 +108,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 
 # ── team server: this machine as a team's front door (docs/specs/server-mode.md) ──
 # A [server] and an enabled [share] never run together; boot refuses the pair. The commands it serves must be
-# heads or providers here, on API-key or self-hosted providers only. The full table is in the spec; the two
+# providers here, on API-key or self-hosted providers only. The full table is in the spec; the two
 # upstream-availability tables below are the ones a rented GPU box usually wants.
 # [server]
 # listen = "0.0.0.0:3443"
@@ -156,7 +156,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # checkin = true                        # POST /server/client/checkin {"version": "0.10.2"}, kept per person in memory
 # [server.aliases]
 # "/v1" = "claude-team"                 # or "door" for the team door's Messages API
-# # For native Chat and /v1/models without a head, list an openai-chat provider such as "box" in
+# # For native Chat and /v1/models, list an openai-chat provider such as "box" in
 # # [server] commands and target it here: "/v1" = "box". This alias does not add /v1/messages.
 
 # ── compaction instructions: your text after Claude Code's own summarizer prompt ──
@@ -197,10 +197,10 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # drop_blocks = ["team-notes"]  # CLAUDE.md blocks: <!-- name --> … <!-- /name -->, # BEGIN name … # END name, or <name …> … </name>
 # drop_names = ["team-", "old"]  # skills, agents and commands whose names start with these are left out
 
-# ── modes: turn a mode on or off, per head, and on a team server (modes/README.md) ──
+# ── modes: turn a mode on or off, and on a team server (modes/README.md) ──
 # `splice setup`, the console's Settings > Modes and `PUT /api/modes/<name>` write this table; its keys are optional.
 # [modes.template]
-# on = true                   # every head; heads = { kimi = false } overrides one
+# on = true                   # on for every provider
 # server_routes = true        # with [server]: key holders reach the mode at /server/mod/template/... (default false)
 # server_admin_only = true    # and only the people [server] admins names (default false)
 
@@ -212,23 +212,34 @@ base_url = "https://chatgpt.com/backend-api/codex"
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # For an OpenAI API key, add a separate provider with base_url = "https://api.openai.com/v1" and
 # auth = { kind = "api-key", env = "OPENAI_API_KEY" }; the quirks below are for this ChatGPT backend.
-# The credential is splice's OWN: ~/.config/splice/auth/codex.json, written by `splice login claudex`,
+# The credential is splice's OWN: ~/.config/splice/auth/codex.json, written by `splice login codex`,
 # on whichever ChatGPT account you choose there. Set file = "~/.codex/auth.json" ONLY to share the
 # Codex app's session — the two then rotate each other's refresh token and sign each other out.
 auth = { kind = "chatgpt-oauth" }
 pinned_model = "gpt-6-sol"
 context_window = 272000
-# Tier bindings live on the provider, so the gateway and its legacy command can use the same choices.
+# Tier bindings live on the provider, so every client reads the same choices.
 model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-luna", fable = "gpt-6-astra" }
-# More accounts of the same kind: `splice login claudex --label work` stores a second credential at
-# ~/.config/splice/auth/chatgpt-oauth/codex.json/work.json; the head switches to it between turns when the
+# More accounts of the same kind: `splice login codex --label work` stores a second credential at
+# ~/.config/splice/auth/chatgpt-oauth/codex.json/work.json; the provider switches to it between turns when the
 # primary's window is exhausted or a 429 outlasts the turn, and comes back after the reset (README,
-# "More than one account on the ChatGPT, Grok, Kimi and Muse heads"). No key here: the pool is
+# "More than one account on the ChatGPT, Grok, Kimi and Muse providers"). No key here: the pool is
 # whatever files exist.
 # Table form, not inline: tool_surface below is a sub-table, and TOML forbids adding a sub-table
-# to an inline table. Every knob here is what the daily-driven claudex runs.
+# to an inline table. Every knob here is what the daily-driven codex provider runs.
 [providers.codex.overrides]
 maxInflight = "100"            # the concurrency this account has tolerated in daily use (fan-outs included)
+# Code Mode controls go here and require a restart. Omitted keys retain Codex's defaults.
+# codeModeDefaultExecYieldTimeMs = "30000" # ordinary exec observation; a first-line pragma overrides it
+# codeModeToolDescriptionFirst = "false" # tool instructions precede namespace guidance when true
+# codeModeShowCellOverhead = "false" # show handler, host and overhead timing in native tool output
+# codeModeToolInputSchemaMaxBytes = "16000" # optional larger declaration budget; the bundled minimum still applies
+# codeModeUnifiedImageBudget = "false" # hide legacy detail guidance for a selected lite/original-capable model
+# progressLine (bool, default true, HOT) is the other knob worth knowing on THIS provider. A wire
+# that has gone quiet for 30s carries a short line from splice saying how long the turn has been
+# running and whether the model has produced anything yet — the codex rows reason for minutes with
+# nothing on the wire, and a blank spinner cannot be told from a hung session. Set it to "false" to
+# get silence back; the keepalive pings that hold the turn open are separate and always sent.
 
 [providers.codex.quirks]
 store = false
@@ -269,7 +280,7 @@ zstd_request_body = true
 # it on tool round-trips (codex-CLI parity — without it the model re-derives its plan at every
 # tool result: repeated tool calls, duplicated reasoning). Envelopes include encrypted reasoning
 # and readable summaries when supplied. They persist on disk across restarts, without an idle TTL,
-# until compaction, stale rejection or the head's 8192-round / 64 MB cap evicts a conversation.
+# until compaction, stale rejection or the provider's 8192-round / 64 MB cap evicts a conversation.
 # A conversation that opens with no text (only an image or a tool result) is never written to disk:
 # its reasoning stays in memory, and each round expires 30 minutes after it is stored.
 # Set reasoning_cache = false and run `splice restart`; the stored files are deleted at that start.
@@ -295,9 +306,9 @@ zstd_request_body = true
 # tool turns retain the ordinary path; a single tool result over 64 KiB is truncated at admission
 # behind a "[truncated N chars]" marker. Bounded host JVMs run session-owned GraalJS engines
 # and deny guest host/I/O access.
-# This setting is shared by every head using providers.codex and read only at boot: finish ongoing
-# work before editing, then run `splice restart` for a FULL daemon restart. A head restart alone does
-# not reload TOML. Finish code-mode work first: restart discards pending execution and splice never
+# This setting is read only at boot: finish ongoing
+# work before editing, then run `splice restart` for a FULL daemon restart. Nothing short of it
+# reloads TOML. Finish code-mode work first: restart discards pending execution and splice never
 # reruns the lost JavaScript source automatically.
 # code_mode = false
 # The JAR-bundled runner fills existing host JVMs to four session engines before starting another.
@@ -305,7 +316,7 @@ zstd_request_body = true
 #   code_mode_workers = 6      admission budgets, with four concurrent native cells per budget
 # retired: code_mode_timeout_ms — remove this key; native exec/wait yield_time_ms observes cells without cancelling them.
 #   code_mode_heap = 512       MiB reserved per cell for admission accounting; the bundled host owns its actual heap
-#   code_mode_memory_mb = 24576 head-wide reservation including collector/native headroom; idle engines evict first
+#   code_mode_memory_mb = 24576 provider-wide reservation including collector/native headroom; idle engines evict first
 # The default admits 21 concurrent sessions: 6 host reservations x 1152 MiB + 21 engines x 832 MiB = 24384 MiB.
 # A 22nd would reserve 25216 MiB and is refused without evicting a live or fresh-unknown parked cell.
 #   code_mode_models = ["codex-auto-review"]  models offered the runner in ADDITION to those the backend marks
@@ -315,7 +326,7 @@ zstd_request_body = true
 [providers.codex.quirks.tool_surface]
 enabled = true
 # LSP availability brake: gpt-5.6 over-calls Claude Code's LSP tool when its schema rides every
-# request (Anthropic-native sessions keep it deferred, so the asymmetry only shows on this head).
+# request (Anthropic-native sessions keep it deferred, so the asymmetry only shows on this provider).
 # Forcing it into the deferred set drops the schema from the eager surface; the model reaches it
 # only via tool_search, which it rarely does for navigation it can already do with grep/read.
 # Prior LSP use replays its declaration in history; it never promotes LSP into the stable
@@ -367,9 +378,9 @@ base_url = "https://api.x.ai/v1"
 # The browser login uses the Grok CLI's public OAuth client identity.
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # API-key access instead uses kind = "api-key", env = "XAI_API_KEY", with a key from xAI.
-# The credential is splice's OWN: ~/.config/splice/auth/grok.json, written by `claude-grok login`.
+# The credential is splice's OWN: ~/.config/splice/auth/grok.json, written by `splice login grok`.
 # Set file = "~/.grok/auth.json" ONLY to share the Grok CLI's session (see the codex note above).
-auth = { kind = "grok-oauth" }  # browser login: `claude-grok login`
+auth = { kind = "grok-oauth" }  # browser login: `splice login grok`
 pinned_model = "grok-4.7"
 model_slots = { opus = "grok-4.7", sonnet = "grok-4.6", haiku = "grok-build-0.1" }
 # summary_field=true enables the reasoning.summary field (value comes from [daemon].summary).
@@ -379,10 +390,9 @@ model_slots = { opus = "grok-4.7", sonnet = "grok-4.6", haiku = "grok-build-0.1"
 quirks = { cache_key = "session-id", summary_field = true, tool_choice = true, reasoning_cache = false }
 # The rows below are the models splice.toml DECIDES about: their order, labels, windows and slots.
 # At start and hourly, the daemon asks the endpoint what it serves (here <base_url>/models).
-# Discovered models reach heads without a models allowlist within an hour, with published windows.
-# This example's Grok head has an allowlist: add an id there to serve it. A provider can have no rows. A
-# discovered model is never placed behind a tier slot; name it in a head's `models` for that, and
-# that head then needs the endpoint to have answered once — the daemon keeps the last answer, so a
+# Discovered models reach the gateway within an hour, with published windows. A provider can have no rows. A
+# discovered model is never placed behind a tier slot; name it in `model_slots` for that, and
+# the provider then needs the endpoint to have answered once — the daemon keeps the last answer, so a
 # start while the vendor is down still offers it. `splice models`
 # shows both halves. A model the endpoint says cannot run a turn (no text output, no tools, hidden)
 # stays out by itself; xAI lists its image and video models with nothing to tell them apart, so they
@@ -417,29 +427,28 @@ context_window = 256000
 # vLLM: max_model_len. `splice doctor --live` proves streaming + one tool call per configured model
 # the runtime lists.
 # The key env is unused by these runtimes but the api-key kind needs a name; any value works.
-# A local head also ASKS FOR TOKEN COUNTS: usage frames are opt-in on this dialect
-# (stream_options.include_usage), and a head that never asks reports zero tokens per turn, so Claude
+# A local provider also ASKS FOR TOKEN COUNTS: usage frames are opt-in on this dialect
+# (stream_options.include_usage), and a provider that never asks reports zero tokens per turn, so Claude
 # Code never auto-compacts and the session hits the context wall. llama.cpp, Ollama, vLLM and LM
 # Studio all answer the field; a runtime that refuses it takes quirks = { stream_usage = false },
 # and a hosted vendor known to accept it takes stream_usage = true (off there by default, because
 # strict vendors 400 on unrecognized stream_options members).
-# A llama-server head can also KEEP EACH CONVERSATION ON ONE SLOT: quirks = { slot_affinity = true }.
+# A llama-server provider can also KEEP EACH CONVERSATION ON ONE SLOT: quirks = { slot_affinity = true }.
 # llama-server picks slots by prompt similarity and skips empty ones, so a new session sharing Claude
 # Code's ~30K preamble takes an idle conversation's slot, and that conversation re-prefills from
 # zero. With the quirk, splice sends id_slot per conversation (session + opening messages), reads the
 # slot count from the server's /props, and sends a turn unpinned whenever no slot is free.
-# A local head also GETS ITS EARLIER REASONING BACK: each earlier assistant turn carries the thinking
+# A local provider also GETS ITS EARLIER REASONING BACK: each earlier assistant turn carries the thinking
 # the model wrote as reasoning_content, which the model's chat template renders in that turn's think
 # block, so the model reads the history it produced rather than an empty think block on every turn.
 # Splice's own wait notice never rides. A hosted vendor's requests are unchanged unless it opts in with
 # quirks = { replay_reasoning = true }; false disables replay even on a local provider.
 # Local model lists are opt-in: discovery = { local = true }. An explicit picker = true also opts in
 # unless discovery sets local = false; exclude = ["*"] stops discovery. Within pinned_model and model_slots
-# only, "@first" selects the first current published model after discovery filters and any head model
-# allowlist. Use it on the provider or head; no live row means no dynamic default, not a literal model.
+# only, "@first" selects the first current published model after discovery filters.
+# Use it on the provider; no live row means no dynamic default, not a literal model.
 # To follow the live list, set discovery = { local = true } and pinned_model = "@first" on the provider.
 # To point tiers at it too, set model_slots = { opus = "@first", sonnet = "@first" } on the provider.
-# A legacy head's own pin is separate: change its pinned_model below to "@first" if wanted.
 # [providers.ollama]
 # dialect = "openai-chat"
 # base_url = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1, vLLM: :8000/v1
@@ -450,13 +459,7 @@ context_window = 256000
 # context_window = 32768                   # at or under what the runtime serves for this model
 # client_model = "claude-sonnet-4-6"      # the Claude model name Claude Code sees for this row (must start with
 #                                          # claude-, one row per name); the wire still sends id
-# [heads.ollama]
-# provider = "ollama"
-# port = 3105
-# discovery_prefix = "claude-ollama--"
 # pinned_model = "qwen3:4b"
-# [heads.ollama.claude]
-# command = "claude-ollama"
 
 # A chat_effort_vocabulary opts a provider into explicit client effort instead of budget tiers.
 # Inline shorthand: chat_effort_vocabulary = { default = "max", levels = { none = "low", low = "low", high = "high", max = "max" } }
@@ -488,7 +491,7 @@ context_window = 256000
 # ── openrouter: the "new vendor = pure TOML, zero code" proof (Chat Completions) ─
 # Swap base_url + env for DeepSeek, Fireworks, etc.; a loopback runtime is the local example above.
 # api-key resolution: $OPENROUTER_API_KEY from the daemon's env wins; else the shared
-# ~/.config/splice/keys.toml store (written by `claude-openrouter login` / `splice key set` /
+# ~/.config/splice/keys.toml store (written by `splice login openrouter` / `splice key set` /
 # the in-session token-capture hook) — env always overrides the store.
 [providers.openrouter]
 dialect = "openai-chat"
@@ -563,7 +566,7 @@ context_window = 131072
 
 # ── Kimi device-flow OAuth (x-api-key) ───────────────────────────────────────
 # api.kimi.com/coding speaks the Anthropic Messages wire natively. Browser device login:
-# `claude-kimi login` (RFC 8628 — enter a code, no loopback redirect). The wire id sent upstream
+# `splice login kimi` (RFC 8628 — enter a code, no loopback redirect). The wire id sent upstream
 # is the BARE model (the `[1m]` suffix is stripped); the 1M context tier is a plan entitlement,
 # not a distinct model. Moonshot's pay-per-token anthropic base (api.moonshot.ai/anthropic) works
 # too — set auth = { kind = "api-key", env = "MOONSHOT_API_KEY" } and it authenticates via Bearer.
@@ -574,7 +577,7 @@ base_url = "https://api.kimi.com/coding"
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # API-key access instead uses kind = "api-key", env = "MOONSHOT_API_KEY".
 # The credential is splice's OWN: ~/.config/splice/auth/kimi.json plus a device_id beside it, written
-# by `claude-kimi login`. Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi
+# by `splice login kimi`. Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi
 # CLI's session and device identity (see the codex note above).
 auth = { kind = "kimi-oauth" }
 pinned_model = "k3[1m]"
@@ -641,7 +644,7 @@ context_window = 262144
 
 # ── Muse device-flow OAuth (minted subscription key) ────────────────────────
 # api.meta.ai serves Muse reasoning summaries and encrypted replay on the Responses wire.
-# Browser device login: `claude-muse login` (RFC 8628 — enter a code, no loopback
+# Browser device login: `splice login muse` (RFC 8628 — enter a code, no loopback
 # redirect). The account token is not an inference credential; login mints the
 # subscription key into splice's auth file. The arm sends splice's User-Agent;
 # prompt_cache_key remains stable per session and requests 24h cache retention.
@@ -650,7 +653,7 @@ dialect = "openai-responses"
 base_url = "https://api.meta.ai/v1"
 # The device login uses the Muse Code CLI's public OAuth client identity.
 # The credential is splice's own:
-# ~/.config/splice/auth/muse.json, written by `claude-muse login`. Set
+# ~/.config/splice/auth/muse.json, written by `splice login muse`. Set
 # file = "~/.config/muse/auth.json" ONLY to share the Muse Code CLI's session.
 auth = { kind = "muse-oauth" }
 pinned_model = "muse-spark-1.3[1m]"
@@ -658,7 +661,7 @@ context_window = 1000000
 # /v1/models also lists Meta's segmentation, voice and image models, which cannot run a turn and
 # publish no capability that says so, so the daemon's discovery is told (measured 2026-09-23).
 discovery = { exclude = ["sam-*", "muse-voice-*", "muse-image-*"] }
-# Muse is the ONE head that must cap tool names: api.meta.ai rejects a tool name over 64
+# Muse is the ONE provider that must cap tool names: api.meta.ai rejects a tool name over 64
 # characters where Anthropic accepts it, and Claude Code's MCP names run past 80.
 # The cap is muse's built-in default; declaring it here keeps it visible and editable.
 [providers.muse.quirks]
@@ -676,36 +679,8 @@ label = "Muse Spark 1.2"
 # Measured like 1.3 (2026-09-25): a 1,010,789-token prompt served cold, first attempt, 46.4 s.
 context_window = 1000000
 
-# ── heads: each is a Claude Code wrapper on its own loopback port ───────────────
-# `command` names the installed wrapper (`splice install` links ~/.local/bin/<command>).
-# `models` is this process's ordered provider-model allowlist. `model_slots` maps tiers to ids
-# without restricting discovery: model_slots = { opus = "vendor/model-a", sonnet = "vendor/model-b" }.
-# Keep either slots within `models` or `model_slots`, never both. One id may fill several tiers
-# in `model_slots` (opus = "m", sonnet = "m"); a `models` list names each id once. An
-# unslotted allowlist can use `model_slots` for ids it allows. A mapped model the endpoint does not list stays unmapped,
-# with a boot-log explanation, never a substitute. An explicit `context_window` forces
-# one window onto every selected row; omit it when their real backend ceilings differ. A launch
-# plants the pinned row's window as CLAUDE_CODE_MAX_CONTEXT_TOKENS, and usage scaling makes every
-# other row compact at its own declared window — live through /model. A window edited here needs no
-# restart: the daemon re-reads the windows from this file while it runs, and running sessions compact
-# at the new window from their next request, through the usage splice reports to each.
-[claude]                       # global config-sharing policy for every wrapper
-# `sessions` shares the cross-session-messaging peer registry, so sessions on ANY head (and plain
-# `claude`) can see and message each other; drop it (or isolate it per head) to wall a head off.
-# `projects` shares the transcript tree, so a session started on ANY head (or in plain `claude`) shows
-# in every head's `-r` picker and resumes there — switch head when an account runs dry and carry on.
-# A head's existing private transcripts are merged into ~/.claude/projects (same files, never copies)
-# the first time it launches with this on. A transcript carries the model id of the head that wrote
-# it, so on resume splice moves its assistant rows onto the resuming head's model where they lie —
-# at launch for `-r SESSION_ID`, and through a SessionStart hook (matcher `resume`, installed in each
-# head's settings.json) for the picker and `-c`. Isolate `projects` on a head to keep
-# its transcripts private; that head then reaches a foreign session only by name — `<wrapper> -r
-# SESSION_ID` finds the id in the other heads' trees, COPIES it in with every assistant row's model
-# rewritten to this head's, and launches; an id that exists nowhere is reported and nothing is copied.
-share = ["settings", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE.md", "mcps", "sessions", "projects"]
-
-# ── per-head system prompt: standing instructions every turn of a head carries ──
-# Set under [heads.<key>]. Either inline text or a file, NEVER both — both present is a config
+# ── standing system prompt: instructions every turn of a provider carries ──
+# Set under [providers.<key>]. Either inline text or a file, NEVER both — both present is a config
 # error at load, as is a system_prompt_file that cannot be read. Absent, or the empty string, is
 # exactly today's bytes on the wire.
 #   system_prompt = "Answer in British English. Never edit files under vendor/."
@@ -717,7 +692,7 @@ share = ["settings", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE
 #             existing cache_control breakpoint survives, and the prompt cache still hits from
 #             turn two.
 #   "replace" SUBSTITUTES the client's system field and all earlier prompt layers.
-#             `splice doctor` shows an information row on each head that sets it.
+#             `splice doctor` shows an information row on each provider that sets it.
 #   "strip"   KEEPS the client's field and DELETES paragraphs from it. The prompt text is then a
 #             PATTERN LIST — one regex per line, blank lines and `#` comments ignored — and every
 #             blank-line-separated paragraph of the client's own system text that a pattern
@@ -733,100 +708,29 @@ share = ["settings", "agents", "commands", "skills", "hooks", "plugins", "CLAUDE
 #               system_prompt = "some or all of the current context is summarized"
 #   system_prompt_mode = "append"
 
-# ── per-project system prompt, and per head of that project ──
-# Two more layers keyed by the repo a session works in (its cwd, from Claude Code's session
+# ── per-project system prompt ──
+# One more layer keyed by the repo a session works in (its cwd, from Claude Code's session
 # registry or transcript). The key is the project ROOT as a quoted absolute path (~/ is home); a
 # relative key is a config error at load, and a root missing on disk is a `splice doctor` WARN. The
 # DEEPEST configured root that is the cwd or one of its ancestors wins, so nested repos work. The
-# same three keys as a head, but a relative system_prompt_file resolves against the PROJECT ROOT,
+# same three keys as a provider, but a relative system_prompt_file resolves against the PROJECT ROOT,
 # so the prompt can live in the repo:
 #   [projects."~/work/api"]
 #   system_prompt_file = ".splice/prompt.md"
-#   [projects."~/work/api".heads.claudex]              # only when head claudex serves this repo
-#   system_prompt = "Run the api test suite before you say done."
 #
-# Composition, in order head -> project -> project-head: append layers stack as separate blocks
+# Composition, in order provider -> project: append layers stack as separate blocks
 # after the client's system field, in that order. A replace at ANY layer substitutes the client's
 # field AND every earlier layer; later append layers still land after it. A strip layer edits
 # whatever system text is there at its point in the order (the client's field and every earlier
-# append alike). A session whose cwd cannot be resolved gets the head layer only. No [projects]
+# append alike). A session whose cwd cannot be resolved gets the provider layer only. No [projects]
 # table at all is exactly today's bytes.
 #
 # CACHE TRADE: every layer is a trailing block, so a breakpoint Claude Code sets inside `system`
 # never invalidates, and editing a layer misses the message-level breakpoints for ONE turn before
-# they re-cache. But each project gets different bytes, so a head serving four repos holds four
+# they re-cache. But each project gets different bytes, so a provider serving four repos holds four
 # cache prefixes instead of one. That is cheap for a short prompt; know it before attaching a long
 # one to many repos.
 
-[heads.claudex]
-provider = "codex"
-port = 3099
-discovery_prefix = "claude-codex--"
-pinned_model = "gpt-6-sol"
-# An optional allowlist for this legacy command only. Its tier bindings come from the provider.
-models = [{ id = "gpt-6-sol" }, { id = "gpt-5.6-terra" }, { id = "gpt-6-luna" }, { id = "gpt-6-astra" }]
-[heads.claudex.claude]
-command = "claudex"
-# config_dir = "~/claude-accounts/claudex"   # this head's Claude Code config folder; default ~/.claude-<head key>
-# [heads.claudex.overrides]
-# Legacy head-only Code Mode controls go here and require a restart. Omitted keys retain Codex's defaults.
-# codeModeDefaultExecYieldTimeMs = "30000" # ordinary exec observation; a first-line pragma overrides it
-# codeModeToolDescriptionFirst = "false" # tool instructions precede namespace guidance when true
-# codeModeShowCellOverhead = "false" # show handler, host and overhead timing in native tool output
-# codeModeToolInputSchemaMaxBytes = "16000" # optional larger declaration budget; the bundled minimum still applies
-# codeModeUnifiedImageBudget = "false" # hide legacy detail guidance for a selected lite/original-capable model
-# progressLine (bool, default true, HOT) is the other knob worth knowing on THIS head. A wire
-# that has gone quiet for 30s carries a short line from splice saying how long the turn has been
-# running and whether the model has produced anything yet — the codex rows reason for minutes with
-# nothing on the wire, and a blank spinner cannot be told from a hung session. Set it to "false" to
-# get silence back; the keepalive pings that hold the turn open are separate and always sent.
-
-[heads.claude-grok]
-provider = "xai"
-port = 3100
-discovery_prefix = "claude-grok--"
-pinned_model = "grok-4.7"
-models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]
-[heads.claude-grok.claude]
-command = "claude-grok"
-isolate = ["commands"]         # this head gets its own commands/, everything else shared
-
-[heads.openrouter]
-provider = "openrouter"
-port = 3101
-discovery_prefix = "claude-openrouter--"
-pinned_model = "meta-llama/llama-4-maverick"
-[heads.openrouter.claude]
-command = "claude-openrouter"
-
-[heads.fireworks]
-provider = "fireworks"
-port = 3103
-discovery_prefix = "claude-fireworks--"
-pinned_model = "accounts/fireworks/models/llama-v3p1-70b-instruct"
-models = [{ id = "accounts/fireworks/models/llama-v3p1-70b-instruct" }]
-[heads.fireworks.claude]
-command = "claudefw"
-
-[heads.claude-kimi]
-provider = "kimi"
-port = 3102
-discovery_prefix = "claude-kimi--"
-pinned_model = "k3[1m]"
-models = [{ id = "k3[1m]" }, { id = "k3-256k" }, { id = "kimi-for-coding" }]
-[heads.claude-kimi.claude]
-command = "claude-kimi"
-
-
-[heads.claude-muse]
-provider = "muse"
-port = 3106                    # 3103 is fireworks; 3104 is claude; 3105 is commented ollama
-discovery_prefix = "claude-muse--"
-pinned_model = "muse-spark-1.3[1m]"
-# No models line: Spark 1.3 is the only catalog model worth pinning, and a models list names each
-# id once (model_slots can put it behind several tiers). The head keeps the provider-wide surface.
-[heads.claude-muse.claude]
-command = "claude-muse"
 
 # ── DeepSeek over its Anthropic-format endpoint ─────────────────────────────
 # This route uses the Anthropic Messages dialect with a DeepSeek API key.
@@ -876,32 +780,17 @@ id = "deepseek-v4-pro"
 label = "DeepSeek V4 Pro"
 context_window = 1000000
 
-[heads.claude-deepseek]
-provider = "deepseek"
-port = 3107                    # 3106 is claude-muse above
-discovery_prefix = "claude-deepseek--"
-pinned_model = "deepseek-flash"
-models = [{ id = "deepseek-flash" }, { id = "deepseek-v4-pro" }]
-[heads.claude-deepseek.claude]
-command = "claude-deepseek"
-# [heads.claude-deepseek.rates]   # this head's own card, by exact row id; wins over the provider's row
-# deepseek-flash = { input = 0.20, cache_read = 0.004, output = 0.80 }
-
-# ── Claude on the CLIENT's OWN login (the "no shortcuts" head) ───────────────────
-# The only head whose upstream is Anthropic itself, and the only one where splice holds NO
+# ── Anthropic's own models, on the CLIENT's OWN login ────────────────────────────
+# The only provider whose upstream is Anthropic itself, and the only one where splice holds NO
 # credential: `kind = "client"` forwards the caller's own Authorization / x-api-key /
 # anthropic-version / anthropic-beta upstream and keeps Claude Code's native auth lifecycle —
 # credentials, keychain, refresh and /login all stay the client's. Nothing to sign into here,
 # nothing for splice to rotate, and no vendor OAuth reimplemented.
 #
-# It exists so a Claude session gets the same gateway machinery every other head has — unified
-# usage/telemetry, per-head knobs, the model picker, the dashboard — without changing how it
-# authenticates. Two consequences worth knowing:
-#   · this head's port does NOT enforce the local gateway credential (there is none to protect:
-#     a caller that forwards no valid Anthropic auth simply gets Anthropic's own 401). It is
-#     loopback-only, like every head.
-#   · being a faithful passthrough, it declares no quirks at all — cache_control markers, full
-#     JSON Schema tool definitions and native thinking blocks all reach Anthropic untouched.
+# It exists so a Claude session gets the same gateway machinery every other provider has — unified
+# usage/telemetry, per-provider knobs, the model picker, the dashboard — without changing how it
+# authenticates. Being a faithful passthrough, it declares no quirks at all — cache_control markers,
+# full JSON Schema tool definitions and native thinking blocks all reach Anthropic untouched.
 [providers.anthropic]
 dialect = "anthropic-passthrough"
 base_url = "https://api.anthropic.com"
@@ -929,21 +818,6 @@ context_window = 1000000
 id = "claude-haiku-5-5"
 label = "Claude Haiku 5.5"
 context_window = 1000000
-
-[heads.claude]
-# The Claude head. Its key is `claude`, the command every session of it runs as once `claude` is wrapped.
-provider = "anthropic"
-port = 3104                    # 3103 is fireworks above
-discovery_prefix = "claude--"
-# No pinned_model and no models list: Claude Code shows its own models and starts on its own default, so a
-# model Anthropic releases tomorrow is there without an edit here. A pinned_model, if you add one, only
-# chooses the model a new session starts on.
-# Plain `claude` runs this head once it is wrapped, and no second command is laid beside it. Wrapping is an
-# ACTION, not a config value: `splice setup` does it when the Claude plan is ticked, and the console posts it to
-# /api/claude-head/wrap. The daemon then points `claude` at its launch shim, recording the real binary so an
-# unwrap can put it back, and the launch execs that recorded binary. Every session runs over Claude Code's own home,
-# ~/.claude: one login, and splice writes nothing there; it hands Claude Code this head's settings on the
-# command line.
 
 # ── SERVER MODE: one splice as a team's gateway (docs/specs/server-mode.md) ──────
 # Commented out: a [server] table makes this daemon answer key holders on the address it names. The keys below are
@@ -982,11 +856,11 @@ discovery_prefix = "claude--"
 # ── KNOB REFERENCE: every key the config layers accept ──────────────────────────
 # Set a serving knob in `[defaults]` (all routes), or in `[providers.<key>.overrides]` for its provider.
 # Precedence, lowest to highest: built-in defaults, `[defaults]`, state config.json, env, a runtime PATCH,
-# provider overrides, then any legacy head overrides. The daemon snapshots nearly every knob at start,
+# provider overrides. The daemon snapshots nearly every knob at start,
 # so a changed knob needs a restart except where marked HOT. HOT means the RUNNING daemon re-reads it: a
 # PATCH to /api/config or an edit of the state config.json reaches it at the next use, and the marker says at
 # what cadence it is re-read. THIS file is not re-read — its layers are parsed once at start — so a knob changed HERE
-# needs a restart whatever its marking, which is also why a `[heads.<key>.overrides]` example below
+# needs a restart whatever its marking, which is also why a `[providers.<key>.overrides]` example below
 # carries no marker even for a HOT knob. The marker is not a habit: KnobLivenessDocumentedLawTest
 # pairs every knob here against its restart flag in Knob.kt and fails on either mismatch, so
 # what you read below is what /api/config will answer.
@@ -1005,22 +879,22 @@ discovery_prefix = "claude--"
 #     their [daemon] fold_* spellings, their CLAUDEX_FOLD_* variables and a saved value of any of them
 # toolSurface = "auto"                                      # "auto" lets splice arm tool_search per backend
 # verbosity = "medium"                                      # "low" | "medium" | "high"; unset by default. How long a
-#                                                           #     Responses head's answers run, sent as text.verbosity
+#                                                           #     Responses provider's answers run, sent as text.verbosity
 #                                                           #     on each of its turns, as Codex's model_verbosity.
-#                                                           #     Unset, a head sends what it always has: low on a
+#                                                           #     Unset, a provider sends what it always has: low on a
 #                                                           #     ChatGPT model that speaks responses-lite, as its
 #                                                           #     backend's list marks it or, with no list, as its name
-#                                                           #     reads, and nothing elsewhere. Set it per head in
-#                                                           #     [heads.<key>.overrides]: a backend or model that does
+#                                                           #     reads, and nothing elsewhere. Set it per provider in
+#                                                           #     [providers.<key>.overrides]: a backend or model that does
 #                                                           #     not take it may refuse the request.
 # quotaPoll = "auto"                                        # "off" stops every plan-usage poller
-# quotaPollIntervalMs = "300000"                            # ms; how often a subscription head re-polls usage (HOT, per wait)
-# maxInflight = "12"                                        # requests; concurrent turns per head, 0 = unlimited (HOT, per admission)
+# quotaPollIntervalMs = "300000"                            # ms; how often a subscription provider re-polls usage (HOT, per wait)
+# maxInflight = "12"                                        # requests; concurrent turns per provider, 0 = unlimited (HOT, per admission)
 # maxQueued = "512"                                         # requests; admission queue cap, 0 = unlimited (HOT, per admission)
 # transcriptView = "true"                                  # HOT, global: read Claude Code's already-written
 #                                                           #     redacted conversation. The console switch sets
 #                                                           #     this false live; full request/response tracing
-#                                                           #     stays per-head and on by default (trace below).
+#                                                           #     stays per-provider and on by default (trace below).
 # keepTranscriptCopies = "true"                            # HOT, global: copy a conversation's original before a move to another
 #                                                           #     model rewrites it; false stops new copies, and "Continue on"
 #                                                           #     becomes one-way. Delete now clears the held ones.
@@ -1033,26 +907,26 @@ discovery_prefix = "claude--"
 #                                                           #     No env alias can override the console's off switch.
 # retired: upstreamRetries — since 0.4.0 splice decides how often a failed request is sent again from what failed;
 #     boot refuses the key, CLAUDEX_UPSTREAM_RETRIES and a saved value
-# wireTap = "0"                                             # bodies; how many of this head's most recent upstream
-#                                                           #     REQUEST BODIES to keep, in memory only, for
-#                                                           #     `splice wire <head>`. 0 (the default) keeps none.
+# wireTap = "0"                                             # bodies; how many of this provider's most recent upstream
+#                                                           #     REQUEST BODIES to keep, in memory only.
+#                                                           #     0 (the default) keeps none.
 #                                                           #     OPT-IN ON PURPOSE: a body carries the whole
-#                                                           #     conversation it was sent for. Set it on ONE head
+#                                                           #     conversation it was sent for. Set it on ONE provider
 #                                                           #     while you audit what splice sends (a system-prompt
 #                                                           #     layer, a compaction tail, a dialect's shape), read
 #                                                           #     it, then remove it. Nothing is written to disk, a
 #                                                           #     restart forgets it, and `splice doctor` names the
-#                                                           #     head on every run while it is on. PER HEAD ONLY:
+#                                                           #     provider on every run while it is on. PER PROVIDER ONLY:
 #                                                           #     in [defaults], env or a PATCH it is refused.
-# trace = "false"                                           # opt this head OUT of its FULL request/response trace:
+# trace = "false"                                           # opt this provider OUT of its FULL request/response trace:
 #                                                           #     by default, every request it receives, every upstream
 #                                                           #     attempt with the exact body it sent (credentials
 #                                                           #     redacted) and the raw response, and every frame
 #                                                           #     streamed back are written to one owner-only JSONL
 #                                                           #     per UTC day under <state>/trace/. A record carries
 #                                                           #     whole conversations; false disables new writes.
-#                                                           #     Read with `splice trace <head>`; `--purge` deletes.
-#                                                           #     PER HEAD ONLY, like wireTap.
+#                                                           #     Read with `splice trace <provider>`; `--purge` deletes.
+#                                                           #     PER PROVIDER ONLY, like wireTap.
 # traceRetentionDays = "7"                                  # days; whole day files older than this are deleted
 # traceMaxBodyChars = "16777216"                            # chars; a longer body is cut and the record says so
 # retired: retryBackoffBaseMs, retryBackoffCapMs and retryBackoffJitterPct — since 0.4.0 splice decides how soon a
@@ -1084,16 +958,16 @@ discovery_prefix = "claude--"
 # stallReanchorMs = "20000"                                 # ms; (HOT, daemon-wide) mid-output silence (content already delivered)
 #                                                           #     before splice CANCELS the round and re-anchors it
 #                                                           #     itself (re-POST from the salvage). Only arm it for a
-#                                                           #     head whose upstream is MEASURED to continue from an
-#                                                           #     assistant prefill (reanchor_prefill); a head that
+#                                                           #     provider whose upstream is MEASURED to continue from an
+#                                                           #     assistant prefill (reanchor_prefill); a provider that
 #                                                           #     cannot be prefilled has nothing to resume into, so
 #                                                           #     streamIdleMs stays its floor. Not consulted before the
 #                                                           #     first content frame. 0 disables the tier.
 # authCacheMs = "60000"                                     # ms; how long an OAuth snapshot is reused
 # debug = "false"                                           # bool; verbose logging
 # contextWindowOverride = "200000"                          # tokens; unset by default, pins the client window
-# grokPort = "3100"                                         # TCP port; the grok head's listener
-# grokModel = "grok-4.6"                                    # the grok model id the head pins
+# grokPort = "3100"                                         # TCP port; the grok provider's listener
+# grokModel = "grok-4.6"                                    # the grok model id the provider pins
 # xaiApiBase = "https://api.x.ai/v1"                        # base URL of the xAI backend
 # usageWarnPct = "80"                                       # percent; plan-window usage that triggers the warning (HOT, per ask)
 # usageWarnTokens5h = "0"                                   # tokens; absolute 5h threshold, 0 disables the warning (HOT, per ask)
@@ -1119,7 +993,7 @@ discovery_prefix = "claude--"
 # materializationHeapBytes = "0"                           # heap bytes; 0 = JVM max heap minus 384 MiB resident; shared decode/translate budget (6.5 x body bytes) (HOT)
 # activityRetentionDays = "90"                              # days; (HOT) message edges kept, whole days, at least 2 (activity labels: today and yesterday)
 # messageEdges = "true"                                    # bool; (HOT) keep SendMessage edges; false stops new writes at once, retained days stay until delete/retention
-# activityStoreHeads = "*"                                  # which heads store activity labels: "*", "" or "a,b"
+# activityStoreHeads = "*"                                  # which providers store activity labels: "*", "" or "a,b"
 # budgetDefaultAction = "warn"                               # "warn" or "block" (HOT, per ask); PUT /api/budgets fills a bare row
 # perfArchiveRetentionDays = "90"                            # days; SUPERSEDED by historyRetentionDays, read only as its carry-over
 # perfCollectionEnabled = "true"                              # bool; save local performance measurements (RESTART)
@@ -1150,8 +1024,8 @@ discovery_prefix = "claude--"
 #   CLAUDEX_UPSTREAM_TIMEOUT_MS upstreamTimeoutMs
 #   SPLICE_TRACE_RETENTION_DAYS traceRetentionDays
 #   SPLICE_TRACE_MAX_BODY_CHARS traceMaxBodyChars
-# retired: SPLICE_WIRE_TAP — wireTap keeps conversations, so it is set per head in [heads.KEY.overrides] only
-# retired: SPLICE_TRACE — trace writes whole conversations to disk, so it is set per head in [heads.KEY.overrides] only
+# retired: SPLICE_WIRE_TAP — wireTap keeps conversations, so it is set per provider in [providers.KEY.overrides] only
+# retired: SPLICE_TRACE — trace writes whole conversations to disk, so it is set per provider in [providers.KEY.overrides] only
 # retired: CLAUDEX_UPSTREAM_RETRIES, SPLICE_RETRY_BACKOFF_BASE_MS, SPLICE_RETRY_BACKOFF_CAP_MS,
 #     SPLICE_RETRY_BACKOFF_JITTER_PCT and the four CLAUDEX_FOLD_* variables — their knobs retired in 0.4.0, and
 #     splice refuses to start while any of them is set
@@ -1286,7 +1160,7 @@ discovery_prefix = "claude--"
 #                           user.home and browser-guard properties to the existing value so both
 #                           the detached CLI and the daemon it starts keep the original home and
 #                           test browser guard. JVMs print these options to the private boot log.
-#   OPENROUTER_API_KEY      the openrouter head's api-key; when set it always beats the key store
+#   OPENROUTER_API_KEY      the openrouter provider's api-key; when set it always beats the key store
 #   SHELL                   the user's login shell for console doctor PATH probes; the CLI keeps
 #                           its caller's PATH. This is ambient context, not a config knob.
 #   PATH and no_proxy / NO_PROXY are read from the ambient environment (the two proxy spellings are

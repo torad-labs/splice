@@ -28,6 +28,8 @@ internal class CredentialCooldowns(
         return forKey(key)
     }
 
+    internal fun observed(key: String): RateLimitCooldown? = cooldowns[key]
+
     internal fun forKey(key: String): RateLimitCooldown =
         cooldowns.computeIfAbsent(key) { RateLimitCooldown(clock, wall, store?.forCredential(key)) }
 

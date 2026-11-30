@@ -21,7 +21,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 ### Upgrading from 0.6.x
 
 1. [Upgrading to v0.7.0](upgrading-to-0.7.0.md#whats-new-in-070): what is new, what changed, the upgrade steps, the configuration warnings, rollback.
-2. [Door and launchers](door-and-launchers.md#retire-custom-heads): retire the per-provider head commands in favour of one `claude` on the door.
+2. [Door and launchers](door-and-launchers.md#clear-old-commands): clear the old per-provider commands in favour of one `claude` on the door.
 3. [Claude Desktop](claude-desktop.md): the managed wrapper and the Desktop policy that 0.7.0 sets up.
 4. [Configuration reference](configuration-reference.md): where a key moved and what its default is now.
 
@@ -64,7 +64,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Use more than one account on a provider | [Providers and accounts](providers-and-accounts.md#account-pools) |
 | Run a local model (Ollama, LM Studio, vLLM) | [Providers and accounts](providers-and-accounts.md#local-models) |
 | Run splice beside my usual `claude` | [Door and launchers](door-and-launchers.md#run-claude-code-beside-your-usual-launch) |
-| Retire the old head commands | [Door and launchers](door-and-launchers.md#retire-custom-heads) |
+| Clear the old commands | [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | Put Claude Desktop on splice | [Claude Desktop](claude-desktop.md) |
 | See usage, set a daily budget, compare models | [Console and sessions](console-and-sessions.md) |
 | Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
@@ -187,7 +187,7 @@ Terms the pages use, each with the page that explains it.
 | **Effort** | The reasoning level a turn asks for. It is part of the prompt-cache key, so splice never varies it by turn type. [Providers and accounts](providers-and-accounts.md#reasoning-effort) |
 | **`gather`** | A built-in mode with hooks and no tools. Before a session's first turn it scans the working folder, with no model call, and adds a short summary to the first message. Off by default. [Modes and extensions](modes-and-extensions.md#gather) |
 | **Harness** | An agent client other than Claude Code, such as Codex or Antigravity, that splice can sync MCP servers to and exchange peer messages with. [Peers and harnesses](peers-and-harnesses.md#the-harness-catalog) |
-| **Head** | The older design: one command, one loopback port and one Claude Code folder per provider (`claudex`, `claude-grok`). Deprecated in favour of the door. [Door and launchers](door-and-launchers.md#retire-custom-heads) |
+| **Old command** | What an earlier release linked for one provider (`claudex`, `claude-grok`): one command, one loopback port and one Claude Code folder. No longer supported; `claude` on the door replaces it. [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | **Hold** | A mark that a login, or one model on it, cannot serve until a stated time. Holds are what move a session to another login. [Providers and accounts](providers-and-accounts.md#rate-limit-holds) |
 | **Hook** | A handler a mode declares for one of six moments in a request's life: `session_start`, `request`, `before_tool_call`, `after_tool_call`, `response`, `on_stop`. [Modes and extensions](modes-and-extensions.md#door-hooks) |
 | **LAN door** | The door served to your own network by `splice share on`, for your other machines. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |

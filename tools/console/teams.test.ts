@@ -7,7 +7,7 @@
 // tags, which the approved page does not have.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000, NOW = Date.now();
 const proj = { id: "/work/harbor", name: "harbor", label: "harbor" };
@@ -43,7 +43,7 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }, { key: "codex", label: "codex", gate: {} }] },
-    "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }, { key: "codex", label: "codex", family: "openai" }] },
+    ...servedFamilies([{key: "claude", family: "anthropic", provider: "claude", models: [["made-up-opus", "Made Opus"], ["made-up-sonnet", "Made Sonnet"]]}, {key: "codex", family: "openai", provider: "codex", models: [["made-up-gpt", "Made GPT"]]}]),
     "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }, { id: "made-up-sonnet", label: "Made Sonnet" }] }, { head: "codex", models: [{ id: "made-up-gpt", label: "Made GPT" }] }] },
     "/api/sessions": { reading: true, sessions: SESSIONS },
     "/api/teams": { teams: [TEAM, ENDED] },
@@ -213,7 +213,7 @@ test("team cards carry deterministic project accents and Suggested teams propose
   let teamsList: Record<string, unknown>[] = [TEAM];
   const sugStub = stub({
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }, { key: "codex", label: "codex", gate: {} }] },
-    "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }, { key: "codex", label: "codex", family: "openai" }] },
+    ...servedFamilies([{key: "claude", family: "anthropic", provider: "claude", models: [["made-up-opus", "Made Opus"]]}, {key: "codex", family: "openai", provider: "codex", models: [["made-up-gpt", "Made GPT"]]}]),
     "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }] }, { head: "codex", models: [{ id: "made-up-gpt", label: "Made GPT" }] }] },
     "/api/projects": {
       projects: [

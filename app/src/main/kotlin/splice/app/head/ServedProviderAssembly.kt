@@ -4,21 +4,26 @@
 // every provider. A provider that cannot be built is left out with a line saying why; it never stops the daemon.
 package splice.app.head
 
-import splice.app.head.books.BooksKeys
+import splice.accounts.claude.CLAUDE_LOGIN_HEAD
+import splice.app.control.GatewayRoutes
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServedTarget
 import splice.app.provider.ServingProviders
+import splice.core.auth.ClientAuthProvider
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.ProviderRuntime
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal class ServedProviderAssembly(
@@ -26,11 +31,12 @@ internal class ServedProviderAssembly(
     private val buildInputs: HeadBuildInputs,
     private val managedHeadFactory: ManagedHeadFactory,
     private val log: LogSink,
-) : ServingProviders {
+) : ServingProviders, GatewayRoutes {
     private val keys = BooksKeys(topology)
     private val logins = ProviderLogins()
     private val served = CopyOnWriteArrayList<ServedProvider>()
     private val runtimes = CopyOnWriteArrayList<ProviderRuntime>()
+    private val unbuilt = ConcurrentHashMap<String, String>()
 
     /** Each provider as the gateway serves it: a 0.6.4 file's head still says what its provider does not (HeadFallbacks). */
     private val providers = HeadFallbacks(topology).providers()
@@ -51,15 +57,19 @@ internal class ServedProviderAssembly(
     fun open() {
         providers.forEach { (provider, config) ->
             Cancellables.runCatchingCancellable { serve(provider, config) }.onFailure { failure ->
-                log("[$provider] not served by the gateway: ${SafeFailureText.render(failure)}\n")
+                val why = SafeFailureText.render(failure)
+                unbuilt[provider] = why
+                log("[$provider] not served by the gateway: $why\n")
             }
         }
     }
 
     override fun invoke(): List<ServedProvider> = served.toList()
 
+    override fun unbuilt(): Map<String, String> = unbuilt.toSortedMap()
+
     /** The direct routes join the heads in the daemon's drain and handover phases. */
-    fun running(): List<ProviderRuntime> = runtimes.toList()
+    override fun running(): List<ProviderRuntime> = runtimes.toList()
 
     private fun selectionOf(key: String, config: ProviderConfig) =
         GatewayProviderRoute(key, config, publishedOnly = key in topology.server.upstreams).assembly
@@ -76,9 +86,12 @@ internal class ServedProviderAssembly(
             configKey = layer,
         )
         val live = LiveRosterCatalog(ctx).attached()
-        val route = managedHeadFactory.assembleRoute(live, layer, registers = key !in topology.heads)
-        route.runtime.start()
+        val route = managedHeadFactory.assembleRoute(live, layer)
+        route.runtime.open()
         runtimes += route.runtime
-        served += ServedProviderRoute(provider, live, route, logins)
+        val managed = managedHeadFactory.managed(live, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val forwardsLogin = route.wired.auth is ClientAuthProvider
+        val target = ServedTarget(managed, layer, command = CLAUDE_LOGIN_HEAD.takeIf { forwardsLogin })
+        served += ServedProviderRoute(provider, live, route, logins, target)
     }
 }

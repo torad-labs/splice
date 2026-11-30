@@ -106,7 +106,7 @@ class DoctorSelfProbeTest {
         )
         assertEquals(
             CheckStatus.OK,
-            sections.getValue("runtime").single { it.name == "head codex errors" }.status,
+            sections.getValue("runtime").single { it.name == "provider codex errors" }.status,
             sections.getValue("runtime").toString(),
         )
         assertEquals(setOf("codex"), run.accountPools.keys)

@@ -48,8 +48,8 @@ internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClie
         return parsed(reply.body())?.map(::line) ?: unreadable("the daemon's /api/modes answered something else")
     }
 
-    /** `  mode  <name>  <on heads, for callers>  <kind>  <tools>[  not for <callers>][  not served: ...]`. A caller is
-     *  named when the mode is on for it while it is off for every head, as `on_for` makes it. */
+    /** `  mode  <name>  <on, or on for callers>  <kind>  <tools>[  not for <callers>][  not served: ...]`. A caller is
+     *  named when the mode is on for it while it is off for everyone else, as `on_for` makes it. */
     private fun line(mode: JsonObject): String {
         val on = onText(mode)
         val tools = list(mode["tools"]).mapNotNull { JsonScalars.str(it as? JsonObject, "offered_as") }
@@ -73,16 +73,15 @@ internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClie
 
     private fun list(value: JsonElement?): List<JsonElement> = (value as? JsonArray).orEmpty()
 
-    /** `off`, `on <heads>`, `on for <callers>` or `on <heads>, for <callers>`. */
+    /** `on`, `on for <callers>` or `off`: what a session through the gateway gets (Nov 30, 2026). Its turns run on
+     *  the provider's own key, which no mode's per-head table names, so the mode's every-head value decides it. */
     private fun onText(mode: JsonObject): String {
-        val heads = onIn(mode["heads"]).joinToString(", ")
-        val everyHead = ((mode["on"] as? JsonObject)?.get("value") as? JsonPrimitive)?.booleanOrNull == true
-        val alone = if (everyHead) "" else onIn(mode["callers"]).joinToString(", ")
+        val on = ((mode["on"] as? JsonObject)?.get("value") as? JsonPrimitive)?.booleanOrNull == true
+        val callers = onIn(mode["callers"]).joinToString(", ")
         return when {
-            heads.isEmpty() && alone.isEmpty() -> "off"
-            heads.isEmpty() -> "on for $alone"
-            alone.isEmpty() -> "on $heads"
-            else -> "on $heads, for $alone"
+            on -> "on"
+            callers.isEmpty() -> "off"
+            else -> "on for $callers"
         }
     }
 

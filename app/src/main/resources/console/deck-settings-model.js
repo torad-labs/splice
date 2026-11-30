@@ -351,7 +351,7 @@ window.SETTINGS_LIVE = (() => {
         { id: 'debug', kind: 'toggle', key: 'debug', label: 'Debug logs' },
         { id: 'files', kind: 'info', label: 'Files', rows: Object.entries(S.paths).map(([k, v]) => ({ label: k[0].toUpperCase() + k.slice(1), value: v })) },
         { id: 'fixed', kind: 'info', label: 'Service', rows: [['controlPort', 'Console port'], ['supervisorUnit', 'Unit'], ['mcpSlice', 'MCP slice'], ['activityStoreHeads', 'Activity kept for']]
-          .filter(([k]) => K[k]).map(([k, label]) => ({ label, value: k === 'activityStoreHeads' && S.valueOf(k) === '*' ? 'All commands' : String(S.valueOf(k)) })) },
+          .filter(([k]) => K[k]).map(([k, label]) => ({ label, value: k === 'activityStoreHeads' && S.valueOf(k) === '*' ? 'All providers' : String(S.valueOf(k)) })) },
       ] },
       { id: 'metrics', title: 'Monitoring', items: [
         { id: 'telemetryPrometheusEnabled', kind: 'toggle', key: 'telemetryPrometheusEnabled', label: 'Prometheus metrics', adv: true },

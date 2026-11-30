@@ -115,7 +115,8 @@
     const ey = $('#gwEyebrow'), st = $('#gwStatus'), d = state.data;
     if (d) {
       const nProv = (d.providers || []).length;
-      say(ey, `${d.total_served_models} of ${d.total_discovered_models} models served · ${Deck.count(nProv, 'provider')}`);
+      const nOut = (d.unbuilt_providers || []).length;
+      say(ey, `${d.total_served_models} of ${d.total_discovered_models} models served · ${Deck.count(nProv, 'provider')}${nOut ? ' · ' + nOut + ' could not start' : ''}`);
     } else {
       say(ey, state.readOk === false ? (state.error || 'splice is not answering') : 'Gateway configuration');
     }
@@ -292,9 +293,32 @@
       const card = providerCard(p, q);
       if (card) { list.append(card); rendered++; }
     });
+    // a provider splice.toml declares that the gateway could not start serves nothing, so it has a card that says why
+    const unbuilt = (d.unbuilt_providers || []).filter(u => u && u.key && !providers.some(p => p.key === u.key));
+    unbuilt.forEach(u => {
+      if (q && !u.key.toLowerCase().includes(q)) return;
+      if (filterMode !== 'all') return;
+      list.append(unbuiltCard(u));
+      rendered++;
+    });
     if (!rendered) {
-      list.append(h('p', 'faint', providers.length ? 'No models match this filter.' : 'No providers configured yet.'));
+      list.append(h('p', 'faint', providers.length || unbuilt.length ? 'No models match this filter.' : 'No providers configured yet.'));
     }
+  }
+
+  function unbuiltCard(u) {
+    const card = h('article', 'gw-provider');
+    card.dataset.provider = u.key;
+    const head = h('div', 'gw-provider-head'), id = h('div', 'gw-provider-id');
+    id.append(h('span', 'gw-dot'), h('span', 'gw-provider-name', u.key), h('span', 'gw-pill is-warn', 'Could not start'));
+    const ctrls = h('div', 'gw-provider-ctrls');
+    ctrls.append(h('span', 'gw-provider-count', 'Nothing served'));
+    head.append(id, ctrls);
+    const empty = h('div', 'gw-provider-empty');
+    // the gateway builds its providers as splice starts, so a fix takes effect on the next start
+    const said = h('span'); said.append(SPLICE.sentence('Why: ' + (u.reason || 'not given') + '. Splice tries it again when it restarts (`splice restart`).')); empty.append(said);
+    card.append(head, empty);
+    return card;
   }
 
   function previewBox(d) {
@@ -381,7 +405,7 @@
 
     if (!allModels.length) {
       const empty = h('div', 'gw-provider-empty');
-      empty.append(h('span', '', p.account_detail || 'No discovered models.'));
+      const said = h('span'); said.append(SPLICE.sentence(p.account_detail || 'No discovered models.')); empty.append(said);
       if (p.account_status === 'needs_signin') {
         const link = h('a', 'btn quiet press', 'Open Accounts');
         link.href = 'accounts.html';

@@ -32,7 +32,8 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
             val asked = JsonScalars.str(last, "model_asked")
             val ran = JsonScalars.str(last, "model")
             val session = JsonScalars.str(last, "session_id")?.let { " in session $it" }.orEmpty()
-            out.line("Last turn sent: ${text(last, "at")} on ${text(last, "head")}$session, asked $asked, sent as $ran")
+            val on = text(last, "provider")
+            out.line("Last turn sent: ${text(last, "at")} on $on$session, asked $asked, sent as $ran")
         }
     }
 

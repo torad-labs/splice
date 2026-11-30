@@ -1,5 +1,5 @@
-// NEW: door-default (docs/specs/door-default.md, decision 5). What `splice claude door`, `splice claude head` and
-// `splice claude` do about splice's /login, the one file splice lays in the person's Claude folder (DoorLogin), said
+// NEW: door-default (docs/specs/door-default.md, decision 5). What `splice claude door` and `splice claude`
+// do about splice's /login, the one file splice lays in the person's Claude folder (DoorLogin), said
 // in words beside the lane's own sentence. A disk that refuses changes no lane: it is said, and the move still holds.
 package splice.app.desktop.lane
 
@@ -14,12 +14,6 @@ internal class ClaudeLogin(private val login: DoorLogin, private val log: LogSin
     fun laid(): String? = Cancellables.runCatchingCancellable { login.lay() }.fold(
         onSuccess = { theirs -> theirs?.let(::inTheWay) },
         onFailure = { refused("laid", it) },
-    )
-
-    /** splice's /login taken out, for `splice claude head`, and only splice's: what to say beside the move, or null. */
-    fun removed(): String? = Cancellables.runCatchingCancellable { login.remove() }.fold(
-        onSuccess = { null },
-        onFailure = { refused("taken out", it) },
     )
 
     /** The person's own /login, where it keeps splice's out of the sessions on the door; null when there is none. */

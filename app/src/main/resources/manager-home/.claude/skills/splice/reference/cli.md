@@ -121,7 +121,7 @@ Source: `app/.../cli/status/StatusCommand.kt:46-84`.
 
 ```
 splice logs --tail 100
-splice logs --head claudex --tail 200
+splice logs --provider claudex --tail 200
 ```
 
 Reads `daemon.log` from the state's logs directory. It needs no daemon and no key, so it is the first thing to
@@ -418,26 +418,25 @@ Source: `features/configuration/.../add/AddArgs.kt`, `AddProfileCatalog.kt` (pro
 ### install and uninstall
 
 ```
-splice install --all
-splice install claudex
-splice uninstall claudex
+splice install
+splice uninstall
 ```
 
-`install` links one wrapper symlink per head (named by the head's `command`) into `~/.local/bin`, pointing at
-the shared launch shim, plus the `splice` command itself. It refuses a name that a foreign file already holds
-and says which. With `--all`, or no word, on Linux it also lays splice's own systemd user units in
+`install` links the `splice` command and every command your `splice.toml` names (a door command, a remote command, and an old command an earlier release linked that is not retired) into `~/.local/bin`, pointing at the shared launch
+shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
+holds and says which. On Linux it also lays splice's own systemd user units in
 `$XDG_DATA_HOME/systemd/user` (`~/.local/share/systemd/user` by default): `splice.service`, the daemon's unit, which
 runs the `splice` link this install made on the JDK it ran on (when the JDK or link path holds a character a unit
 cannot carry, no unit is laid and the verb says why), and the MCP hub's units when the hub front is installed beside
 the jar. It enables, starts and restarts nothing. A file of the same name in `~/.config/systemd/user` overrides
 splice's and wins until its owner removes it; splice never writes there.
-`uninstall` removes those symlinks and never removes the jar, the shim, `splice.toml` or credentials. With `--all`, or
-no word, on Linux it also stops, disables and removes the systemd user units splice laid (sockets first), so neither
-the daemon nor the MCP hub starts again from the jar left on disk, and it names any override of the user's own that it
-leaves running. Uninstalling one head's command leaves the units, since `splice.toml` still names that head.
-Both accept a head key or its command, or `--all` (the default with no word). Neither restarts anything, but
-`uninstall --all` stops the daemon when systemd is running it from `splice.service`, which cuts every turn in flight
-in every session, yours included.
+`uninstall` removes `splice` and every command an earlier release linked, and never removes the jar, the shim,
+`splice.toml` or credentials. On Linux it also stops, disables and removes the systemd user units splice laid
+(sockets first), so neither the daemon nor the MCP hub starts again from the jar left on disk, and it names any
+override of the user's own that it leaves running. Neither takes a word (`--all`, the old spelling, reads the same).
+Neither restarts anything, but `uninstall` stops the daemon when systemd is running it from `splice.service`, which
+cuts every turn in flight in every session, yours included.
+
 
 Source: `features/launch/.../install/InstallLinker.kt:44-70`, `UninstallCommand.kt:19-45`, `Command.kt:56-75`,
 `app/src/main/kotlin/splice/app/InstallWiring.kt` (`layUnits`, `retireUnits`), `features/lifecycle/.../units/SpliceUnits.kt`,

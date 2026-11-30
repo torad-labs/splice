@@ -1,6 +1,8 @@
 // splice setup on the prompt toolkit. Headless topology is the
-// captured first-run no-plan oracle; declining confirm writes nothing. Extra heads tick
-// from AddProfiles and install through AddCommand.
+// captured first-run no-plan oracle; declining confirm writes nothing. Plans tick
+// from AddProfiles and install through AddCommand. Nov 30, 2026 (0.7.0): heads are not supported, so a plan is a
+// provider: these tests seed providers-only files, the close names each provider, and the test that setup retired each
+// plan's command was deleted with the retire step.
 package splice.app.cli.setup
 
 import kotlinx.coroutines.runBlocking
@@ -135,31 +137,28 @@ class SetupCommandTest {
         assertEquals(1, columns.toSet().size, "the descriptions start in one column: $log")
     }
 
-    // Nov 23, 2026: setup retires each plan's command (custom head commands are deprecated), so the hero is the launch
-    // command and each ready plan is named by what to type in `claude`; this test asserted a head's command as the
-    // hero and `<command> login` as the fix, and was rewritten with the change.
+    // Nov 23, 2026: the hero is the launch command and each ready plan is named by what to type in `claude`. Nov 30,
+    // 2026: a plan is a provider, so this test's topology holds providers alone and the selector is the gateway's.
     @Test
-    fun `the close never calls a head ready that has no credential`(@TempDir tmp: Path) {
-        // Readiness is the predicate `splice status` uses: an api-key head with no key is not ready, and the fix for
-        // any head missing a credential is `splice login <key>`, which runs LoginCommand for every kind.
+    fun `the close never calls a plan ready that has no credential`(@TempDir tmp: Path) {
+        // Readiness is the predicate `splice status` uses: an api-key provider with no key is not ready, and the fix
+        // for any provider missing a credential is `splice login <key>`.
         val tokens = Files.writeString(tmp.resolve("kimi-auth.json"), "{}")
+        // The keyless provider FIRST, so a readiness check that misses it is named ready.
         val topology = Topology(
-            providers = mapOf(
-                "or" to ProviderConfig(
+            providers = linkedMapOf(
+                "openrouter" to ProviderConfig(
                     Dialect.OPENAI_CHAT,
                     "https://example.invalid",
                     AuthConfig("api-key", env = CLOSE_KEY),
+                    pinnedModel = "test-model",
                 ),
                 "kimi" to ProviderConfig(
                     Dialect.ANTHROPIC_PASSTHROUGH,
                     "https://example.invalid",
                     AuthConfig("kimi-oauth", file = tokens.toString()),
+                    pinnedModel = "test-model",
                 ),
-            ),
-            // The keyless head FIRST, so a readiness check that misses it makes it the hero.
-            heads = linkedMapOf(
-                "openrouter" to closeHead("or", "claude-or"),
-                "kimi" to closeHead("kimi", "claude-kimi"),
             ),
         )
         val log = captureStdout {
@@ -168,9 +167,9 @@ class SetupCommandTest {
         val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
         assertEquals("splice launch claude", hero, "the hero is the command that runs claude on splice: $log")
         val inClaude = log.lines().single { "in claude" in it }
-        assertTrue("/model test--test-model" in inClaude, "a ready plan is named by its selector: $log")
-        assertTrue("splice login openrouter" in log, "the keyless head must name the command that fixes it: $log")
-        assertEquals(1, Regex("/model ").findAll(inClaude).count(), "a keyless head is not ready: $log")
+        assertTrue("/model claude-kimi--test-model" in inClaude, "a ready plan is named by its selector: $log")
+        assertTrue("splice login openrouter" in log, "the keyless provider must name the command that fixes it: $log")
+        assertEquals(1, Regex("/model ").findAll(inClaude).count(), "a keyless provider is not ready: $log")
     }
 
     @Test
@@ -198,12 +197,19 @@ class SetupCommandTest {
                 else -> null
             }
         }
+        val box = topology.providers.getValue("box")
+        val plans = Topology(
+            providers = linkedMapOf(
+                "dynamic" to box.copy(pinnedModel = "@first"),
+                "fixed" to box.copy(pinnedModel = "m"),
+            ),
+        )
         val setup = captureStdout {
-            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(topology)
+            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(plans)
         }
         val notices = DeprecatedHeads(topology, env).all(onGateway = true).associateBy { it.command }
-        assertFalse("test--@first" in setup, setup)
-        assertTrue("/model test--test-model" in setup, setup)
+        assertFalse("@first" in setup, setup)
+        assertTrue("/model claude-fixed--m" in setup, setup)
         assertTrue("type `/model`" in notices.getValue("claude-dynamic").text)
         assertTrue("/model test--test-model" in notices.getValue("claude-fixed").text)
     }
@@ -237,6 +243,28 @@ class SetupCommandTest {
         assertFalse(log.contains("unofficial", ignoreCase = true), log)
         assertFalse(log.contains("own risk", ignoreCase = true), log)
         assertTrue("own credential file" in log, log)
+    }
+
+    @Test
+    fun `setup on a providers-only file offers each provider's sign-in, by its key`(@TempDir home: Path) {
+        val signedIn = mutableListOf<String>()
+        val log = captureStdout {
+            withHome(home) {
+                seedShim(home)
+                seedOauthTopology(home, extra = GROK_PROVIDER)
+                runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(spinner = Spinner(tty = false)),
+                        loginHead = { key ->
+                            signedIn += key
+                            true
+                        },
+                        effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
+                    ).setup()
+                }
+            }
+        }
+        assertEquals(listOf("codex", "grok"), signedIn, log)
     }
 
     @Test
@@ -460,36 +488,6 @@ class SetupCommandTest {
             assertEquals(listOf("codex", "grok", "kimi"), added)
         }
 
-        // A plan's own command is a deprecated custom head, which doctor warned about right after setup made it.
-        @Test
-        fun `setup retires the command of each plan it connected, and only those`(@TempDir home: Path) {
-            val retired = mutableListOf<String>()
-            withHome(home) {
-                seedShim(home)
-                runBlocking {
-                    SetupCommand(
-                        prompts = SetupPrompts(
-                            pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(listOf("codex", "kimi")) },
-                        ),
-                        loginHead = NO_REAL_LOGIN,
-                        detect = { emptyFacts() },
-                        effects = SetupEffects(
-                            EnvReader(System::getenv),
-                            add = object : ProfileAdd {
-                                override suspend fun invoke(name: String): Boolean = name == "codex"
-
-                                override fun retire(keys: List<String>, env: EnvReader) {
-                                    retired += keys
-                                }
-                            },
-                            restart = DaemonRestart { true },
-                        ),
-                    ).setup()
-                }
-            }
-            assertEquals(listOf(AddProfiles().find("codex")?.head?.key), retired, "only the plan that landed")
-        }
-
         @Test
         fun `daemon restarts at most once after adding heads`(@TempDir home: Path) {
             var restarts = 0
@@ -538,12 +536,43 @@ class SetupCommandTest {
         }
 
         @Test
-        fun `already-installed head is shown and not tickable`(@TempDir home: Path) {
+        fun `a plan whose provider is in the file is shown installed and not tickable`(@TempDir home: Path) {
             val offered = mutableListOf<String>()
             val chrome = StringBuilder()
             withHome(home) {
                 seedShim(home)
                 seedGrok(home)
+                runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(
+                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                            pickHeads = HeadPicker { options, _ ->
+                                offered += options.map { it.value }
+                                MultiSelectOutcome.Chosen(emptyList())
+                            },
+                        ),
+                        loginHead = NO_REAL_LOGIN,
+                        detect = { emptyFacts() },
+                        effects = SetupEffects(
+                            EnvReader(System::getenv),
+                            add = ProfileAdd { error("empty tick must not add") },
+                        ),
+                    ).setup()
+                }
+            }
+            assertFalse("grok" in offered, offered.toString())
+            assertTrue("already installed: grok" in chrome.toString(), chrome.toString())
+        }
+
+        @Test
+        fun `an upgraded file whose grok head runs on another provider shows grok installed, not offered`(
+            @TempDir home: Path,
+        ) {
+            val offered = mutableListOf<String>()
+            val chrome = StringBuilder()
+            withHome(home) {
+                seedShim(home)
+                seedGrokHeadOnXai(home)
                 runBlocking {
                     SetupCommand(
                         prompts = SetupPrompts(
@@ -684,18 +713,34 @@ class SetupCommandTest {
             dialect = "openai-responses"
             base_url = "https://x"
             auth = { kind = "grok-oauth" }
-            [heads.grok]
-            provider = "grok"
-            port = 3098
-            discovery_prefix = "claude-grok--"
-            pinned_model = "grok-4.6"
-            [heads.grok.claude]
-            command = "claude-grok"
             """.trimIndent() + "\n",
         )
     }
 
-    private fun seedOauthTopology(home: Path) {
+    /** A file an older splice wrote: the grok plan's head keyed `grok`, on a provider keyed `xai`. */
+    private fun seedGrokHeadOnXai(home: Path) {
+        val cfg = home.resolve(".config").resolve("splice")
+        Files.createDirectories(cfg)
+        Files.writeString(
+            cfg.resolve("splice.toml"),
+            """
+            [daemon]
+            control_port = 3096
+            [providers.xai]
+            dialect = "openai-responses"
+            base_url = "https://x"
+            auth = { kind = "grok-oauth" }
+            [heads.grok]
+            provider = "xai"
+            port = 3101
+            discovery_prefix = "claude-grok--"
+            pinned_model = "grok-4.7"
+            """.trimIndent() + "\n",
+        )
+    }
+
+    /** A providers-only file with the codex plan, and [extra] after it. */
+    private fun seedOauthTopology(home: Path, extra: String = "") {
         val cfg = home.resolve(".config").resolve("splice")
         Files.createDirectories(cfg)
         Files.writeString(
@@ -707,14 +752,7 @@ class SetupCommandTest {
             dialect = "openai-responses"
             base_url = "https://x"
             auth = { kind = "chatgpt-oauth" }
-            [heads.claudex]
-            provider = "codex"
-            port = 3099
-            discovery_prefix = "claude-codex--"
-            pinned_model = "gpt-5.6-sol"
-            [heads.claudex.claude]
-            command = "claudex"
-            """.trimIndent() + "\n",
+            """.trimIndent() + "\n" + extra,
         )
     }
 
@@ -747,6 +785,14 @@ private val NO_REAL_LOGIN = HeadSignIn { true }
 /** An add that refuses to run: for a setup where nothing is ticked, so nothing real is added, retired or checked. */
 private val NOTHING_TICKED = ProfileAdd { error("nothing is ticked") }
 
+/** A second plan that signs in, as a providers-only file holds it. */
+private val GROK_PROVIDER = """
+[providers.grok]
+dialect = "openai-responses"
+base_url = "https://x"
+auth = { kind = "grok-oauth" }
+""".trimIndent() + "\n"
+
 /** An env var no machine sets, so the close's readiness check cannot find a key for it. */
 private const val CLOSE_KEY = "TEST_SETUP_CLOSE_KEY"
 
@@ -766,7 +812,7 @@ mcp_share = true
 # say yes. An install made before this line existed keeps the 90 days it already had.
 historyRetentionDays = "35"
 
-# No provider or head is selected on first run. Connect a plan with `splice setup`, or add a
+# No provider is connected on first run. Connect a plan with `splice setup`, or add a
 # specific profile with `splice add <profile>`. The ChatGPT, Grok, Kimi and Muse sign-in examples
 # are in splice.example.toml.
 """.trimIndent() + "\n"

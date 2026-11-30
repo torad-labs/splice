@@ -25,7 +25,9 @@ internal class ControlServerParts(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
     private val daemon: DaemonEnvironment,
     private val topology: BootedTopology,
-    private val env: EnvReader = EnvReader(System::getenv),
+    /** This daemon's own environment, the one its state and settings were selected with, so a peer store is never
+     *  read from the process defaults while the state it belongs to is read from an override. */
+    private val env: EnvReader = daemon.statePaths.envReader,
 ) {
     private val config get() = daemon.config
     private val log get() = daemon.log
@@ -57,7 +59,9 @@ internal class ControlServerParts(
     fun wirePeers(srv: ControlServer, guard: ControlGuard, scope: LifecycleScope) {
         // A blank knob would hand systemd `--slice=`, which it rejects, so it falls back to the declared default.
         val slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE }
-        srv.peerServices = PeersWiring().services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
+        // The helpers and the journal read the same settings folder the store the guard admits from reads, so both
+        // take this daemon's environment: a daemon selected by HOME or SPLICE_CONFIG keeps its peers to itself.
+        srv.peerServices = PeersWiring(env).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
             .copy(harnesses = topology.launches.harnesses)
     }
 

@@ -17,6 +17,7 @@ import splice.app.provider.ServedProvider
 import splice.core.model.ModelTierSuffix
 import splice.core.topology.ProviderFamilyRule
 import splice.core.usage.QuotaFullWindow
+import splice.head.ProviderHealth
 
 internal data class ProviderSummary(
     val totalCount: Int,
@@ -58,7 +59,6 @@ internal class GatewayProviderSnapshots {
         val rule = lineup.catalog.modelPolicy.forProvider(provider.key)
         val family = familyOf(daemon, provider.key)
         val full = provider.quotaFull()
-        val accountStatus = if (full != null) STATUS_QUOTA_FULL else STATUS_READY
         val accountDetail = full?.let {
             val window = if (it.window == QuotaFullWindow.FIVE_HOUR) "5h" else "7d"
             "Plan window full ($window)"
@@ -69,9 +69,11 @@ internal class GatewayProviderSnapshots {
             put("label", providerLabel(provider.key, family))
             put("family", family)
             put("auth_kind", provider.authKind)
-            put("account_status", accountStatus)
+            put("account_status", if (full != null) STATUS_QUOTA_FULL else STATUS_READY)
             put("account_detail", accountDetail)
             put("desktop_only", desktopOnly)
+            put("books_key", provider.booksKey)
+            provider.health()?.let { put("health", healthJson(it)) }
             put("mode", rule.mode.wire)
             put("total_count", models.size)
             put("served_count", servedCount)
@@ -119,6 +121,14 @@ internal class GatewayProviderSnapshots {
             putJsonArray("models") { }
         }
         return ProviderSummary(0, 0, json)
+    }
+
+    /** The provider's error counters, under the names a head's /api/heads `health` uses, so one reader reads both. */
+    private fun healthJson(health: ProviderHealth): JsonObject = buildJsonObject {
+        put("localOriginErrors", health.localOriginErrors)
+        put("providerErrors", health.providerErrors)
+        put("provider_rate_limit_turns", health.rateLimit.providerTurns)
+        put("cooldown_held_turns", health.rateLimit.heldTurns)
     }
 
     private fun familyOf(daemon: DaemonDesktop, providerKey: String): String? =

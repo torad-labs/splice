@@ -146,7 +146,7 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
 
     private fun pooled(wired: Wired): Boolean = wired.accounts.size > 1 || wired.accounts.any { it.nativePlace != null }
 
-    private fun controlView(view: AccountPoolView): HeadAccountPoolView = HeadAccountPoolView(
+    fun controlView(view: AccountPoolView): HeadAccountPoolView = HeadAccountPoolView(
         selectedLabel = view.selectedLabel,
         blockedUntilEpochSecondsByLabel = view.blockedUntilEpochSecondsByLabel,
         accounts = view.accounts.map { account ->

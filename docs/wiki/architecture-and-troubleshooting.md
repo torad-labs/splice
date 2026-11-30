@@ -226,7 +226,7 @@ Keys in `~/.config/splice/keys.toml` sidestep the whole environment-variable cla
 
 | What | Where or how |
 | --- | --- |
-| Daemon log | `~/.splice/logs/daemon.log` (and `.1`); `splice logs [--head <key>] [--tail N] [--follow]` |
+| Daemon log | `~/.splice/logs/daemon.log` (and `.1`); `splice logs [--provider <key>] [--tail N] [--follow]` |
 | JVM boot output and boot crashes | `~/.splice/logs/daemon-boot.log` |
 | A head's full request/response trace | `splice trace <head> [--last N] [--session S] [--turn ID] [--json]` |
 | What Splice sent upstream, in memory | `splice wire <head>` with `wireTap` set on that head |

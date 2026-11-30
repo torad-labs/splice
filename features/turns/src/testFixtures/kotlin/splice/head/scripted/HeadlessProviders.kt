@@ -114,7 +114,7 @@ public class HeadlessProviders internal constructor(private val heads: ScriptedH
             quotaBundle = if (wiring.pool == null) base.quotaBundle else quotaFor(null, wiring.pool),
         )
         val runtime = ProviderRuntime(provider, deps, forwarded = wiring.forwarded)
-        runtime.start()
+        runtime.open()
         return HeadlessProvider(runtime, tmp.resolve("perf$suffix.jsonl"), deps.stores.clientWindows)
     }
 }

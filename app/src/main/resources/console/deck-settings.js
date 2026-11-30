@@ -14,9 +14,8 @@
   const { $, $$, h } = Deck, S = window.SETTINGS_LIVE, F = S.fmt, SP = window.SPLICE, DP = window.DESKTOP_POLICY, DH = window.DESKTOP_HARNESSES;
   const mc = $('#mc'), ins = Deck.inspector(mc);
   const pc = cmd => (SP.providerOf(cmd) || {}).color || 'var(--ink-faint)';
-  // a provider is named alone, as the approved page names its gates; its command is added only where two commands share it
-  const provName = cmd => { const p = SP.providerOf(cmd); return p ? (p.name === p.command || SP.providers.filter(x => x.name === p.name).length < 2 ? p.name : `${p.name} · ${p.command}`) : cmd; };
-  const cmdName = cmd => (SP.providerOf(cmd) || {}).command || cmd;
+  // some settings are still kept per legacy head (a key, never shown): each row reads as the provider that head serves
+  const provName = cmd => { const p = SP.providerOf(cmd); return p ? SP.label(p) : 'Another provider'; };
   const days = d => (d === 'forever' ? 'Forever' : d === 0 ? 'Today' : d === 365 ? '1 year' : d === 1 ? '1 day' : `${d} d`);
   const optLabel = (opts, v) => (opts.find(o => o.v === v) || {}).label || (v == null ? 'Default' : String(v));
   const n0 = n => (n == null ? '—' : Math.round(n).toLocaleString('en-US'));
@@ -149,14 +148,21 @@
   function drawGates() {
     const box = $('#gates');
     const head = box.querySelector('[data-part="gates"]') || (() => { const b = h('button', 'pt press'); b.type = 'button'; b.dataset.part = 'gates'; box.append(b); return b; })();
-    const rows = S.item('maxInflight').rows, read = Object.keys(S.week).length > 0;
+    // the limit is kept per legacy head; a provider with two of them reads as one row, their peaks and limits added
+    const byProv = new Map();
+    for (const r of S.item('maxInflight').rows) {
+      const k = (SP.providerOf(r.cmd) || { key: r.cmd }).key, lim = S.valueOf('maxInflight', r.cmd), was = byProv.get(k);
+      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: !lim });
+      else { was.peak += r.peak; was.lim += lim || 0; was.open = was.open || !lim; }
+    }
+    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.open ? null : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
     const busy = rows.filter(r => r.peak > 0), shown = busy.length ? busy : rows.slice(0, 3), idle = rows.length - shown.length;
     const top = busy[0];
     fill(head, { part: 'gates', name: NAME.gates, fig: read ? String(top ? top.peak : 0) : '—', unit: 'peak today', cap: 'Peak today / limit, per provider' });
     box.querySelectorAll('.gl').forEach(n => n.remove());
     shown.forEach(r => {
-      const lim = S.valueOf('maxInflight', r.cmd), b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
-      const nm = h('span', 'gl-nm'); nm.append(h('i'), provName(r.cmd)); nm.title = cmdName(r.cmd);
+      const lim = r.lim, b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
+      const nm = h('span', 'gl-nm'); nm.append(h('i'), provName(r.cmd));
       const bar = h('span', 'gl-bar'), fillI = h('i'); fillI.style.setProperty('--u', lim ? Math.max(0.015, r.peak / lim) : 0.015); bar.append(fillI);
       const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), ` of ${lim || 'no limit'}`);
       const go = h('span', 'pt-go'); go.innerHTML = GO;
@@ -267,8 +273,8 @@
      separated from starter templates, one master switch to turn all eligible real mods on/off at once, plus per-mod
      session switches and per-provider overrides. */
   const MODE_KIND = { door: 'Answered inside Splice', mcp: 'MCP server' };
-  const MODE_LEFT_OUT = { desktop: "Not offered to Claude Desktop's own sessions", door: 'Not offered to claude on the door', head: "Not offered to a command's own sessions" };
-  const MODE_ONLY_FOR = { desktop: 'Claude Desktop', door: 'claude on the door', head: "a command's own sessions" };
+  const MODE_LEFT_OUT = { desktop: "Not offered to Claude Desktop's own sessions", door: 'Not offered to claude on the door', head: "Not offered to the terminal's own sessions" };
+  const MODE_ONLY_FOR = { desktop: 'Claude Desktop', door: 'claude on the door', head: "the terminal's own sessions" };
   const onOff = st => (st && st.on ? 'on' : 'off');
   const modMatches = (m, q) => {
     if (!q) return true;
@@ -413,12 +419,12 @@
     const headEntries = Object.entries(m.heads || {});
     if (headEntries.length) {
       const cmdBox = h('div', 'mod-cmds'); cmdBox.dataset.item = 'mode:' + m.name + ':cmds';
-      cmdBox.append(h('div', 'eyebrow mod-cmds-hd', partly ? 'In the terminal, by command' : 'By provider'));
+      cmdBox.append(h('div', 'eyebrow mod-cmds-hd', partly ? 'In the terminal, by provider' : 'By provider'));
       for (const [cmd, st] of headEntries) {
-        const line = h('div', 'lr-cmd'), nm = h('span'), dot = h('i'); dot.style.setProperty('--pc', pc(cmd)); nm.append(dot, provName(cmd)); nm.title = cmdName(cmd);
+        const line = h('div', 'lr-cmd'), nm = h('span'), dot = h('i'); dot.style.setProperty('--pc', pc(cmd)); nm.append(dot, provName(cmd));
         line.dataset.mode = m.name; line.dataset.cmd = cmd; line.dataset.item = 'mode:' + m.name + ':' + cmd;
         if (st.from === 'never') {
-          line.append(nm, h('span', 'faint small', 'Never offered on this command'), h('span'));
+          line.append(nm, h('span', 'faint small', 'Never offered on this provider'), h('span'));
         } else if (blocked) {
           line.append(nm, h('span', 'faint small', 'Unavailable'), h('span'));
         } else {
@@ -731,7 +737,7 @@
       line.append(nm, ctl, right); sub.append(line);
     });
     const add = h('button', 'btn quiet press', 'Add provider'); add.type = 'button';
-    add.addEventListener('click', () => Deck.openMenu(add, S.commands.filter(c => !cmds.includes(c.key)).map(c => ({ label: provName(c.key), sub: c.label, run: async () => {
+    add.addEventListener('click', () => Deck.openMenu(add, S.commands.filter(c => !cmds.includes(c.key)).map(c => ({ label: provName(c.key), run: async () => {
       for (const k of keys) await S.save(k, S.valueOf(k), c.key);
       draw(); reopen();
     } })), 'down'));

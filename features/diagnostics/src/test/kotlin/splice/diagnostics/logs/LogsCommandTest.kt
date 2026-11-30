@@ -1,4 +1,4 @@
-// NEW (JW-08): the `splice logs` verb — daemon-independent (pure LogFileSource read), head
+// NEW (JW-08): the `splice logs` verb — daemon-independent (pure LogFileSource read), provider
 // filtering, tail bounding, missing-file tolerance. Every remediation path ends at daemon.log;
 // before this there was no CLI verb to reach it.
 package splice.diagnostics.logs
@@ -51,12 +51,19 @@ class LogsCommandTest {
     }
 
     @Test
-    fun `head filter restricts to one head's lines`(@TempDir tmp: Path) {
+    fun `the provider filter restricts to one provider's lines`(@TempDir tmp: Path) {
         val env = stateEnv(tmp)
-        writeLog(tmp, "[claudex] mine", "[claude-grok] theirs", "[claudex] mine too")
-        val (ok, out) = capture(env, listOf("--head", "claudex"))
+        writeLog(tmp, "[codex] mine", "[grok] theirs", "[codex] mine too")
+        val (ok, out) = capture(env, listOf("--provider", "codex"))
         assertTrue(ok)
-        assertEquals(listOf("[claudex] mine", "[claudex] mine too"), out.trim().lines())
+        assertEquals(listOf("[codex] mine", "[codex] mine too"), out.trim().lines())
+    }
+
+    // 0.7.0: there are no heads to name; `--head` is an option the verb no longer has.
+    @Test
+    fun `the head filter is gone`(@TempDir tmp: Path) {
+        writeLog(tmp, "[codex] one")
+        assertTrue(!capture(stateEnv(tmp), listOf("--head", "codex")).first)
     }
 
     @Test
@@ -73,11 +80,11 @@ class LogsCommandTest {
         assertTrue(!ok)
     }
 
-    // V4-309: a flag is never a value. `--head --help` read the log for a head named "--help".
+    // V4-309: a flag is never a value. `--head --help` once read the log for a head named "--help".
     @Test
     fun `a flag in a value slot fails with usage`(@TempDir tmp: Path) {
         writeLog(tmp, "[codex] one")
-        val ran = listOf(listOf("--head", "--help"), listOf("--head", "-h"), listOf("--tail", "--follow"))
+        val ran = listOf(listOf("--provider", "--help"), listOf("--provider", "-h"), listOf("--tail", "--follow"))
             .filter { capture(stateEnv(tmp), it).first }
         assertEquals(emptyList<List<String>>(), ran, "argv logs ran with a flag taken as a value")
     }

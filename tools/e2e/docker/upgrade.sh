@@ -608,7 +608,7 @@ step "wrapper turn after the upgrade: claude-mockchat -p through its head" in_di
 # the one the 0.3.2 turns left on disk, so the candidate serving it is retention and nothing else.
 # `entries` is the usage file's own turn count, which only a turn writes.
 quota_survives() {
-  curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" | bun "$LIB_TS" usage-head claude-kimi 1 42 "record:$PRIVATE/kimi-tokens.pre"
+  curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-tokens.pre"
 }
 step "quota: the candidate serves the reading $FROM_TAG's turns left, before a turn of its own" quota_survives
 
@@ -643,7 +643,7 @@ kimi_reads() {
   # candidate wrote its OWN turn is the output tokens over the window, recorded before the turn and required
   # to be higher after it, which no bucketing can hide.
   curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" |
-    bun "$LIB_TS" usage-head claude-kimi 1 77 "above:$PRIVATE/kimi-tokens.pre"
+    bun "$LIB_TS" usage-head kimi 1 77 "above:$PRIVATE/kimi-tokens.pre"
 }
 step "the 0.3.2 Kimi credential still signs in: x-api-key from its file, with the five X-Msh-* headers" \
   in_dir "$WORK" kimi_reads
@@ -668,7 +668,7 @@ perf_survives() {
   bun "$LIB_TS" perf-rows "$state/claudex-perf.jsonl" "$floor" || return 1
   out="$(splice perf </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out" | head -30
-  grep -q 'claudex' <<<"$out" || { echo "splice perf names no claudex rows"; return 1; }
+  grep -qE '^\s*codex\s+[0-9]+ turn\(s\)' <<<"$out" || { echo "splice perf names no codex rows"; return 1; }
   echo "the candidate reports the $floor or more rows $FROM_TAG's turns wrote"
 }
 step "perf: the candidate reports the per-turn rows $FROM_TAG's turns wrote" perf_survives

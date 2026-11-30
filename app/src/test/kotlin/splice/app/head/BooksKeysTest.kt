@@ -7,13 +7,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.head.books.BooksKeys
 import splice.core.config.StatePaths
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.Path

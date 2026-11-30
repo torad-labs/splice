@@ -5,7 +5,7 @@
 // Codex opt-in and Antigravity's switch are one press there, and the daemon's words are drawn as text, never as markup.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served as daemonServing, stub, type Stub } from "./deck-stub.ts";
 
 const HARNESSES = [
   { id: "claude-code", name: "Claude Code (Splice)", description: "Claude Code through Splice" },
@@ -51,12 +51,12 @@ let s: Stub;
 let browser: Browser;
 beforeAll(async () => {
   s = stub({
-    "/api/heads": { heads: [{ key: "claude", label: "claude-splice" }, { key: "acme", label: "claude-acme" }, { key: "globex", label: "claude-globex" }] },
-    "/api/status": { registry: [
-      { key: "claude", label: "claude-splice", family: "anthropic", authKind: "client" },
-      { key: "acme", label: "claude-acme", family: "openai", authKind: "chatgpt-oauth" },
-      { key: "globex", label: "claude-globex", family: "xai", authKind: "grok-oauth" },
-    ] },
+    // the providers are keyed as Desktop's harnesses name them
+    ...daemonServing(
+      provider("anthropic", "Claude", "anthropic", [], { auth_kind: "client" }, ["claude"]),
+      provider("acme", "ChatGPT", "openai", [], { auth_kind: "chatgpt-oauth" }, ["acme"]),
+      provider("globex", "Grok", "xai", [], { auth_kind: "grok-oauth" }, ["globex"]),
+    ),
     "/api/models": { heads: [] },
     "/api/config": { effective: { effort: "high" }, layers: { perHead: {} }, knobs: {} },
     "/api/upgrade": { installed: "1.2.3", latest: "1.2.3", rollback_target: null },

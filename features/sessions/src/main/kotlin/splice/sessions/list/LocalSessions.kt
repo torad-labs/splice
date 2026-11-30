@@ -61,12 +61,13 @@ public class LocalSessions(private val errors: TerminalOutput, private val verb:
     }
 
     /** How a person resumes a session on [route] by hand, by its [id], after "exit it and": a door session with the
-     *  command its launch recorded (`claude -r <id>`), which goes to the same door again; any other on its head. */
+     *  command its launch recorded (`claude -r <id>`), which goes to the same door again; any other on the gateway,
+     *  with plain `claude`. */
     public fun resumed(route: SessionRoute, id: String): String =
         (route as? SessionRoute.Door)?.let { "resume it with `${shown(it.door.command)} -r $id`" }
-            ?: "resume it on ${placed(route).orEmpty()} with -r $id"
+            ?: "resume it on the gateway with `claude -r $id`"
 
-    /** [registry] with the head the daemon saw each unplaced session's requests arrive on, as `splice sessions` and
+    /** [registry] with the route the daemon saw each unplaced session's requests arrive on, as `splice sessions` and
      *  the console show them. */
     public fun joined(envReader: EnvReader): SessionSource = SeenArrivalSessions(registry(envReader), envReader)
 
@@ -97,7 +98,7 @@ public class LocalSessions(private val errors: TerminalOutput, private val verb:
     }
 
     private fun unattributed(why: String): Topology? {
-        errors.line("$verb: topology not readable ($why); heads shown as unknown")
+        errors.line("$verb: topology not readable ($why); routes shown as unknown")
         return null
     }
 }

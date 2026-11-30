@@ -20,7 +20,8 @@ internal interface DoorSaid {
 }
 
 /** `splice <area>`'s verbs on [client]: [opens] the one that takes `--model`, [plain] the ones that take nothing,
- *  [usage] what they are, said on a wrong ask. */
+ *  [usage] what they are, said on a wrong ask. [sent] goes in the opening's body beside the model: what the daemon
+ *  cannot know of the caller's shell. */
 internal class DoorVerbs(
     private val client: DoorClient,
     private val out: TerminalOutput,
@@ -28,6 +29,7 @@ internal class DoorVerbs(
     private val opens: String,
     private val plain: Set<String>,
     private val usage: String,
+    private val sent: Map<String, String> = emptyMap(),
 ) {
     fun run(args: List<String>): Int = when {
         args.isEmpty() || args == listOf("--json") -> asked(json = args.isNotEmpty())
@@ -41,10 +43,16 @@ internal class DoorVerbs(
 
     private fun opened(rest: List<String>): Int = openingBody(rest)?.let { acted(opens, it) } ?: refused()
 
-    private fun openingBody(rest: List<String>): String? = when {
-        rest.isEmpty() -> NO_BODY
-        rest.size == 2 && rest.first() == "--model" -> buildJsonObject { put("model", rest.last()) }.toString()
-        else -> null
+    private fun openingBody(rest: List<String>): String? {
+        val model = when {
+            rest.isEmpty() -> null
+            rest.size == 2 && rest.first() == "--model" -> rest.last()
+            else -> return null
+        }
+        return buildJsonObject {
+            model?.let { put("model", it) }
+            sent.forEach { (name, value) -> put(name, value) }
+        }.toString()
     }
 
     /** What the daemon says of the door, as data or in words. */

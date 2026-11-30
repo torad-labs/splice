@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import splice.accounts.signin.ConsoleAccounts
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
@@ -48,7 +49,6 @@ import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
 import splice.app.head.QuotaPollSeams
 import splice.app.head.ServedProviderAssembly
-import splice.app.head.books.BooksKeys
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
@@ -68,6 +68,7 @@ import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.SessionProject
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.config.UserHome
@@ -77,6 +78,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.compaction.CompactionTail
@@ -117,6 +119,15 @@ public class Daemon(
      *  route with a named 503. */
     internal var handOver: HandOver? = null
 
+    /** The console's sign-in and account edits, in place of the daemon's own (ConsoleAccountsImpl over the config file
+     *  and each provider's own sign-in flow), assigned before [start]. Null, every start Main makes, keeps the daemon's
+     *  own; a test that cannot run a provider's real sign-in hands one whose flow it scripts. */
+    internal var accounts: ConsoleAccounts?
+        get() = controlPlane.accounts
+        set(value) {
+            controlPlane.accounts = value
+        }
+
     /** The modes this jar carries, as boot read them (modes/README.md), assigned by Main before [start]: the daemon
      *  then holds them with splice.toml's switches, for the control plane's routes and every head's door. */
     internal var modeBoot: ModeBoot? = null
@@ -129,7 +140,7 @@ public class Daemon(
                 DaemonModes(
                     it.catalog,
                     topology.modes,
-                    topology.heads.keys.toList(),
+                    topology.providers.keys.toList(),
                     statePaths.stateDir,
                     theirs,
                     it.externalNames,
@@ -230,7 +241,8 @@ public class Daemon(
     )
     private val performance = splice.app.observability.PerfTelemetry(
         config,
-        topology.heads.keys,
+        // the key each provider's turns are booked under: every turn runs through the gateway, none on a head
+        BooksKeys(topology).all(),
         controlPlane.perfRows,
         controlPlane.alerts,
         log,
@@ -280,14 +292,16 @@ public class Daemon(
                 statePaths.headsDir,
                 controlPlane.gatherers,
                 HeadMcpServers(launchSpecFactory.headConfigDirs(), statePaths),
+                // A gateway route is keyed `providers.<p>` where a head of an older splice.toml took the name p; its
+                // modes are p's, switched under `[modes.<name>] heads.<p>`.
                 HeadAgentTools { key ->
                     controlPlane.modes?.takeIf { m ->
                         m.catalog.modes.any { it.manifest.kind == ModeKind.DOOR && it.tools.isNotEmpty() }
-                    }?.let { ModeTools(it, key) }
+                    }?.let { ModeTools(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
                 hooks = HeadModeHooks { key ->
                     controlPlane.modes?.takeIf { m -> m.catalog.modes.any { it.hooks.isNotEmpty() } }
-                        ?.let { ModeHooks(it, key) }
+                        ?.let { ModeHooks(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
             )
         }
@@ -370,6 +384,7 @@ public class Daemon(
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
         controlPlane.adopted = adopted
         controlPlane.handOver = handOver
+        controlPlane.gatewayRoutes = providers
         headServerFactory.adopted = adopted
         controlPlane.prepareModObservations(topology.providers)
         // door-default, decision 9: the head keyed `claude` hands the door's models to their heads once the door opens.

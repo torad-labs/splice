@@ -7,8 +7,8 @@ description: >-
   (`splice status`, `splice doctor`), checking provider/account quota availability
   (`splice accounts --available`, `splice usage`), inspecting logs, wire traffic,
   or traces (`splice logs`, `splice wire`, `splice trace`), adding providers or
-  API keys, running `splice setup [--update]`, switching `claude` door vs legacy
-  head lanes, editing `splice.toml` or runtime knobs, restarting the daemon, or
+  API keys, running `splice setup [--update]`, putting `claude` on the
+  door, editing `splice.toml` or runtime knobs, restarting the daemon, or
   operating Team Server Mode — even if the user only asks why a turn failed, which
   models have quota, or how to configure Splice. For multi-agent peer messaging
   and session lifecycle use `splice-peer`; for authoring Splice Mods and Modes use
@@ -38,7 +38,7 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 ## 1. Mental Model & Key Paths
 
 - **One JVM daemon (`spliced`):** Binds loopback `127.0.0.1:3096` (`[daemon] control_port`) for the control API (`/api/*`), web console (`/`), and unified gateway door (`/door/v1/*`, `/desktop/v1/*`). Legacy per-head listeners bind their configured loopback ports (starting at `3099`).
-- **One launcher (`splice-launch`):** Installed commands (`splice`, `claude-splice`, and configured head commands in `~/.local/bin/`) symlink to `~/.local/share/splice/splice-launch`, which cold-starts `spliced` if needed and requests an exec recipe from `/launch/<head>`.
+- **One launcher (`splice-launch`):** Installed commands (`splice`, `claude-splice`, and any old command an earlier release linked, in `~/.local/bin/`) symlink to `~/.local/share/splice/splice-launch`, which cold-starts `spliced` if needed and requests an exec recipe from `/launch/<head>`.
 - **No per-head `/mgmt` routes:** Heads serve only `/health`, `/v1/models`, `/wire`, `/v1/messages`, and `/v1/messages/count_tokens`. All inspection and management lives on `127.0.0.1:3096/api/*`.
 
 | Location | Purpose |
@@ -53,12 +53,12 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 
 ## 2. Launching Sessions, Providers & Availability
 
-### Gateway lanes (door vs legacy heads)
+### Where `claude` runs
 
-- **Plain `claude` on the door (recommended):** Run `splice claude door [--model <selector>]` so plain `claude` starts in gateway mode through `/door` and `/model` lists every served model. Inspect with `splice claude` or `splice claude check [--json]`; return to a head lane with `splice claude head`.
+- **Plain `claude` on the door (recommended):** Run `splice claude door [--model <selector>]` so plain `claude` starts in gateway mode through `/door` and `/model` lists every served model. Inspect with `splice claude` or `splice claude check [--json]`.
 - **Side-by-side terminal launch:** `splice launch claude [--profile <name>] [args...]` (also linked as `claude-splice`) leaves your normal `claude` untouched.
 - **Claude Desktop:** `splice desktop on [--model <id>] [--yes]` enables 3P gateway mode, or `splice launch claude-desktop` opens an isolated **Claude (Splice)** profile. See `splice-desktop-policy` for policy, `processWrapper`, and reload rules.
-- **Legacy custom head commands** (`claudex`, `claude-grok`, `claude-openrouter`, etc.) still launch through the gateway with a deprecation notice; use `splice claude retire` / `splice claude restore` to migrate on your own schedule.
+- **Old commands** an earlier release linked (`claudex`, `claude-grok`, `claude-openrouter`, etc.) are no longer how a provider is reached: type `claude` and pick the model with `/model`. `splice claude retire` clears them with a dated backup and `splice claude restore` brings one back.
 
 ### Providers, keys, sign-ins, and live quota availability
 
@@ -90,7 +90,7 @@ splice accounts [--available] [--json]          # live provider/account availabi
 splice usage --json                             # per-command logins and 5h/7d plan quota windows
 splice sessions [--json | relaunch]             # list live/stale/gone sessions, or relaunch stranded ones
 splice perf [--window 1h|24h|7d]                # latency, failure rates, cache hit ratio, concurrency
-splice logs [--head <key>] [--tail 50] [-f]     # inspect daemon.log
+splice logs [--provider <key>] [--tail 50] [-f]     # inspect daemon.log
 splice wire <head> [--last 5] [--json]          # inspect in-memory upstream request ring (requires wireTap)
 splice trace <head> [--last 20] [--json]        # inspect on-disk request/response traces
 splice console [--no-browser]                   # open web console (or drive an open tab via subcommands)

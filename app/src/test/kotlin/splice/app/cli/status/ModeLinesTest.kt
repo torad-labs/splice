@@ -1,6 +1,8 @@
 // `splice status`'s mode lines (modes/README.md), as it reads them from a daemon's GET /api/modes: a mode on for one
 // caller alone, as `on_for` leaves it while splice.toml says nothing, is said to be on for that caller, never just off;
-// a mode on or off everywhere reads as it always has.
+// a mode on or off everywhere reads as it always has. Nov 30, 2026: a line says what a session through the gateway
+// gets, and no head: a session runs on its provider's key, which no mode's per-head table names. The tests that
+// expected `on <heads>` were rewritten to that.
 package splice.app.cli.status
 
 import com.sun.net.httpserver.HttpServer
@@ -45,7 +47,7 @@ class ModeLinesTest {
     }
 
     @Test
-    fun `a mode on for Desktop alone says so, and one on for a head and Desktop names both`(@TempDir tmp: Path) {
+    fun `a mode on for Desktop alone says so, whatever a head's own switch says`(@TempDir tmp: Path) {
         val callers = mapOf("door" to false, "head" to false, "desktop" to true)
         val printed = lines(
             tmp,
@@ -53,7 +55,7 @@ class ModeLinesTest {
             row("chart", every = false, heads = mapOf("acme" to true), callers = callers),
         )
         assertEquals("  mode  visual  on for desktop  mcp  mcp__visual__go", printed[0])
-        assertEquals("  mode  chart  on acme, for desktop  mcp  mcp__chart__go", printed[1])
+        assertEquals("  mode  chart  on for desktop  mcp  mcp__chart__go", printed[1])
     }
 
     @Test
@@ -67,12 +69,14 @@ class ModeLinesTest {
             row("on", every = true, heads = mapOf("acme" to true), callers = all),
             row("off", every = false, heads = mapOf("acme" to false), callers = none),
             row("older", every = false, heads = mapOf("acme" to false), callers = null),
+            row("headonly", every = false, heads = mapOf("acme" to true), callers = none),
         )
         assertEquals(
             listOf(
-                "  mode  on  on acme  mcp  mcp__on__go",
+                "  mode  on  on  mcp  mcp__on__go",
                 "  mode  off  off  mcp  mcp__off__go",
                 "  mode  older  off  mcp  mcp__older__go",
+                "  mode  headonly  off  mcp  mcp__headonly__go",
             ),
             printed,
         )

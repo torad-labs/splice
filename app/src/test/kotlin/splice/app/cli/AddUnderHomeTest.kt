@@ -5,7 +5,7 @@
 // environment, which no in-process test can give a different value.
 //
 // The same child-JVM entry also proves the section 1 acceptance of the v0.4.0 spec: a second provider is added with
-// no TOML editing and the first head is untouched, and an add that fails leaves the file byte for byte as it was.
+// no TOML editing and the first provider is untouched, and an add that fails leaves the file byte for byte as it was.
 package splice.app.cli
 
 import com.sun.net.httpserver.HttpServer
@@ -41,12 +41,13 @@ class AddUnderHomeTest {
         assertEquals(emptyList<Path>(), strays, "written under user.home instead of HOME:\n$output")
         val config = home.resolve(".config/splice/splice.toml")
         assertTrue(config.exists(), "no splice.toml under HOME:\n$output")
-        assertTrue("fw" in TopologyLoader.parse(Files.readString(config)).heads, "no fw head in $config:\n$output")
+        val providers = TopologyLoader.parse(Files.readString(config)).providers
+        assertTrue("fw" in providers, "no fw provider in $config:\n$output")
         assertEquals(0, exit, output)
     }
 
     @Test
-    fun `a second provider is added without editing TOML and the first head is untouched`(@TempDir tmp: Path) {
+    fun `a second provider is added without editing TOML and the first provider is untouched`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val passwdHome = Files.createDirectories(tmp.resolve("passwd-home"))
         val server = servingModels()
@@ -61,10 +62,10 @@ class AddUnderHomeTest {
 
             assertEquals(0, secondExit, secondOut)
             val afterSecond = Files.readString(config)
-            assertTrue(afterSecond.startsWith(afterFirst), "the first head's text changed:\n$afterSecond")
-            val heads = TopologyLoader.parse(afterSecond).heads
-            assertEquals(setOf("fw", "second"), heads.keys, "both heads are in the saved topology")
-            assertEquals(TopologyLoader.parse(afterFirst).heads.getValue("fw"), heads.getValue("fw"))
+            assertTrue(afterSecond.startsWith(afterFirst), "the first provider's text changed:\n$afterSecond")
+            val providers = TopologyLoader.parse(afterSecond).providers
+            assertEquals(setOf("fw", "second"), providers.keys, "both providers are in the saved topology")
+            assertEquals(TopologyLoader.parse(afterFirst).providers.getValue("fw"), providers.getValue("fw"))
         } finally {
             server.stop(0)
         }
@@ -87,7 +88,7 @@ class AddUnderHomeTest {
 
             assertTrue(exit != 0, "a failed add exits non-zero:\n$output")
             assertEquals(before, Files.readString(config), "the failed add changed the saved topology:\n$output")
-            assertEquals(setOf("fw"), TopologyLoader.parse(before).heads.keys)
+            assertEquals(setOf("fw"), TopologyLoader.parse(before).providers.keys)
         } finally {
             server.stop(0)
         }

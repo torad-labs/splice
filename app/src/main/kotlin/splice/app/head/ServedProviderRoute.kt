@@ -3,18 +3,25 @@
 package splice.app.head
 
 import io.ktor.server.application.ApplicationCall
+import splice.app.control.GatewayBilling
+import splice.app.control.GatewayBooks
+import splice.app.control.UsageWarning
+import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
 import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServedTarget
 import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
+import splice.core.topology.ProviderFamilyRule
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
 
 internal class ServedProviderRoute(
@@ -22,6 +29,7 @@ internal class ServedProviderRoute(
     private val ctx: ProviderBuild,
     private val route: AssembledRoute,
     private val logins: ProviderLogins,
+    override val target: ServedTarget,
 ) : ServedProvider {
     override val catalog: ModelCatalog get() = ctx.catalog
 
@@ -50,6 +58,18 @@ internal class ServedProviderRoute(
     override val usage: HeadUsageSource =
         UsageStoreSource(route.books.stores.usageStore, route.books.stores.quota, route.books.quota.pollers)
 
+    override val books: GatewayBooks = GatewayBooks(
+        provider = key,
+        key = ctx.key,
+        sources = route.sources,
+        usageWarning = UsageWarningSource {
+            ctx.cfg.current().let { UsageWarning(warnPct = it.usageWarnPct, warnTokens5h = it.usageWarnTokens5h) }
+        },
+        billing = GatewayBilling(ctx.providerCfg.auth.kind, ProviderFamilyRule().of(key, ctx.providerCfg), ctx.catalog),
+        runtime = route.runtime,
+        accounts = route.accounts,
+    )
+
     override val forwardsClientAuth: Boolean get() = route.wired.auth is ClientAuthProvider
 
     override val usesLogin: Boolean
@@ -61,7 +81,11 @@ internal class ServedProviderRoute(
 
     override val clientWallMs: Long get() = ctx.faultPlan.clientWallMs
 
+    override suspend fun accounts(nowSeconds: Long) = GatewayAccounts.of(key, route, nowSeconds)
+
     override fun quotaFull(): QuotaFull? = route.runtime.quotaFull()
+
+    override fun health(): ProviderHealth = route.runtime.health()
 
     override suspend fun login(): ProviderLogin = logins.of(
         route.wired.auth,

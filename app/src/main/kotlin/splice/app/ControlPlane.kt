@@ -10,6 +10,7 @@
 package splice.app
 
 import kotlinx.coroutines.cancel
+import splice.accounts.signin.ConsoleAccounts
 import splice.app.auth.EndpointModels
 import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.AddedLoginHeaders
@@ -21,6 +22,7 @@ import splice.app.control.ControlReadings
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.FailedHeads
+import splice.app.control.GatewayRoutes
 import splice.app.control.HandOver
 import splice.app.control.KeyRotation
 import splice.app.control.ManagedHead
@@ -39,6 +41,7 @@ import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
+import splice.app.provider.ServedTargets
 import splice.core.compaction.CompactionInstructions
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
@@ -236,6 +239,13 @@ internal class ControlPlane(
     /** #523: the hand-over's two requests, assigned by Daemon before [start] and published to the lifecycle routes. */
     internal var handOver: HandOver? = null
 
+    /** The console's sign-in and account edits in place of the daemon's own, assigned by Daemon before [start]; null
+     *  keeps the daemon's own. */
+    internal var accounts: ConsoleAccounts? = null
+
+    /** The gateway's provider routes, assigned by Daemon before [start] and published to the lifecycle routes. */
+    internal var gatewayRoutes: GatewayRoutes? = null
+
     /** Constructs and binds the control plane. Returns null (having already called
      *  [shutdownDaemon] and logged) when the bind fails — defense in depth for the
      *  restart-into-a-still-bound-port race (BS-4 DEFECT B): unlike a per-head start, an uncaught
@@ -279,7 +289,12 @@ internal class ControlPlane(
             config,
             guard,
             log,
-            readings = ControlReadings(health.report(heads, failedHeads, headCount, probes, signals), signals),
+            readings = ControlReadings(
+                health.report(heads, failedHeads, headCount, probes, signals),
+                signals,
+                // a provider served with no head is acted on by its key as a head is (control-acts-by-provider)
+                ServedTargets { desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
+            ),
             runtime = ControlRuntime(
                 launchService = launch.service(home, sharing, controlPort, mcp.hubLive, modLaunches)
                     .also {
@@ -330,6 +345,7 @@ internal class ControlPlane(
         srv.ports.claudeLogins = claudeLogin.owner
         srv.ports.serverMode = serverMode
         srv.ports.desktop = desktop
+        srv.ports.gatewayBooks = splice.app.control.GatewayBooksSource { desktop?.books().orEmpty() }
         srv.ports.modes = modes
         srv.ports.mods = stores.mods
         srv.ports.modRunner = modRunner
@@ -337,6 +353,7 @@ internal class ControlPlane(
         srv.ports.sessionFallbacks = sessionFallbacks
         srv.ports.lifecycle.keyRotation = KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log)
         srv.ports.lifecycle.handOver = handOver
+        srv.ports.lifecycle.gatewayRoutes = gatewayRoutes
         providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
         providerAssembly.claudePoolChanges.watch(probeScope, log)
         srv.ports.budgetSpending = console.budgets
@@ -344,6 +361,7 @@ internal class ControlPlane(
         srv.ports.mcpSharing = mcp.sharing
         srv.ports.mcpAttached = mcp.attached
         ConsoleWiring.wire(srv, topology, modelRosters, statePaths.configBackupsDir, log)
+        accounts?.let { srv.ports.accounts = it }
         srv.ports.activity = console.stores
         srv.ports.teams = teams
         srv.ports.sessionDriver = sessionWiring.driver()

@@ -15,7 +15,6 @@ import splice.accounts.availability.AvailabilityReport
 import splice.accounts.availability.AvailabilityStatus
 import splice.accounts.availability.ProviderAvailability
 import splice.accounts.availability.ProviderModelAvailability
-import splice.accounts.availability.ProviderTarget
 import splice.accounts.availability.UnavailableProvider
 import splice.app.cli.accounts.AvailabilitySource
 import splice.app.cli.accounts.NoAvailability
@@ -334,7 +333,7 @@ class LaunchCommandTest {
     private fun exhaustedClaudeReport(): AvailabilityReport = AvailabilityReport(
         providers = listOf(
             ProviderAvailability(
-                target = ProviderTarget("claude", "claude-splice"),
+                provider = "claude",
                 status = AvailabilityStatus.EXHAUSTED,
                 counts = AccountCounts(0, 6),
                 models = ProviderModelAvailability(),
@@ -342,7 +341,7 @@ class LaunchCommandTest {
                 reason = "0 of 6 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",
             ),
             ProviderAvailability(
-                target = ProviderTarget("codex", "claudex"),
+                provider = "codex",
                 status = AvailabilityStatus.AVAILABLE,
                 counts = AccountCounts(1, 2),
                 models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
@@ -354,7 +353,6 @@ class LaunchCommandTest {
         unavailableProviders = listOf(
             UnavailableProvider(
                 provider = "claude",
-                head = "claude-splice",
                 status = AvailabilityStatus.EXHAUSTED,
                 earliestResetEpochSeconds = 1_800_086_400L,
                 reason = "0 of 6 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",

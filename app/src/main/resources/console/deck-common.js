@@ -1,53 +1,78 @@
-/* What every Night Deck page knows of this splice: its providers, the command each runs through, and the models splice's
-   catalog lists for each. The prototype kit's common.js held a snapshot of them; here they are read live, once as the
-   page loads, from GET /api/heads (the commands), /api/status (each command's family) and /api/models (each command's
-   models), through api.js. SPLICE.ready settles once those reads have landed; until then SPLICE.providers is empty.
-   Provider colour lives only in dots and meters: each command carries its family's (deck.css --p-<id>). */
+/* What every Night Deck page knows of this splice: the providers its gateway knows, and the models each serves. The
+   prototype kit's common.js held a snapshot of them; here they are read live, once as the page loads, from GET
+   /api/gateway (the gateway's own list: every provider it knows, served, Desktop-only or left out), through api.js.
+   SPLICE.ready settles once that read has landed; until then SPLICE.providers is empty. Every page names, counts and
+   offers its acts on these providers and nothing else. A provider's route is the key its acts go to on the daemon's
+   {head} routes (/api/auth/{head}/..., /api/heads/{head}/..., /api/perf/turns?head=, the playground): the key its books
+   are kept under (books_key: its own key, or providers.<key> where a legacy head holds that name), which those routes
+   answer for every provider the gateway serves itself, and null for a Desktop-only one, which the gateway does not
+   carry, or one it could not start (unbuilt_providers, whose reason the provider carries). launch is the key for the two acts that still start Claude Code on a legacy
+   head's command (a session's Continue on, a team's slot): the first head splice.toml links to it, read from
+   /api/topology, and null where it has none, so those acts are left out for that provider. Neither is ever shown. Provider colour lives only in dots
+   and meters: each provider carries its family's (deck.css --p-<id>). */
 window.SPLICE = (() => {
   'use strict';
-  // A command's provider, by the family splice gives its head (/api/status registry, ProviderFamilyRule.kt), in the
-  // names the console has always used. The id is the colour's (deck.css --p-<id>).
-  const FAMILY = {
-    anthropic: { id: 'claude', name: 'Claude' }, openai: { id: 'chatgpt', name: 'ChatGPT' }, codex: { id: 'chatgpt', name: 'ChatGPT' },
-    xai: { id: 'grok', name: 'Grok' }, grok: { id: 'grok', name: 'Grok' }, moonshot: { id: 'kimi', name: 'Kimi' }, kimi: { id: 'kimi', name: 'Kimi' },
-    meta: { id: 'muse', name: 'Muse' }, muse: { id: 'muse', name: 'Muse' }, openrouter: { id: 'openrouter', name: 'OpenRouter' },
-    router: { id: 'openrouter', name: 'OpenRouter' }, deepseek: { id: 'deepseek', name: 'DeepSeek' },
-    // a model server of his own is named for where it runs, as Providers names it; it draws in no provider's colour
-    local: { id: 'local', name: 'Local' }, vast: { id: 'local', name: 'Rented GPU' },
+  // A provider's colour, by the family the gateway gives it (ProviderFamilyRule.kt). The id is the colour's
+  // (deck.css --p-<id>); a family the kit has no colour for draws in none. Its name is the gateway's label.
+  const COLOUR = {
+    anthropic: 'claude', openai: 'chatgpt', codex: 'chatgpt', xai: 'grok', grok: 'grok', moonshot: 'kimi', kimi: 'kimi',
+    meta: 'muse', muse: 'muse', openrouter: 'openrouter', router: 'openrouter', deepseek: 'deepseek',
   };
-  /** [{ id, key, name, command, family, auth, color, models: [[name, model id], ...] }], one per command, in splice's order.
-   *  auth is how the command signs in as /api/status names it (an OAuth kind, api-key, client), or null. */
+  /** [{ id, key, name, family, auth, color, status, detail, served, total, desktopOnly, mode, models, heads, route, launch, unbuilt }],
+   *  one per provider the gateway knows, in its order: the served ones, then the Desktop-only ones, then the ones it
+   *  leaves out. models are the ones it serves, [[name, model id, selector, gateway id, context window], ...]. status is how its account
+   *  reads (ready, quota_full, needs_signin) and detail says it in words. heads are the legacy heads linked to it, which the daemon still files some rows under, route is the key its acts go to (null where none can), unbuilt why the gateway could not start it, and launch the
+   *  legacy head a Claude Code start takes, or null: routing only, never shown. */
   const providers = [];
-  const rows = (res, field) => (res && res.ok && Array.isArray(res.body && res.body[field]) ? res.body[field] : []);
-  function fill(heads, registry, catalog) {
-    const familyOf = new Map(registry.map(r => [r.key, r]));
-    const modelsOf = new Map(catalog.map(c => [c.head, Array.isArray(c.models) ? c.models : []]));
+  const rows = res => (res && res.ok && Array.isArray(res.body && res.body.providers) ? res.body.providers : []);
+  function fill(list, topology, unbuilt) {
+    const linked = Object.entries((topology && topology.heads) || {});
     const taken = new Set();
+    // a provider the gateway could not start is listed with its reason, whether or not the gateway lists it too
+    const why = new Map((unbuilt || []).filter(u => u && u.key).map(u => [u.key, u.reason || 'It could not be started']));
+    const all = list.concat([...why.keys()].filter(k => !list.some(g => g && g.key === k)).map(key => ({ key })));
     providers.length = 0;
-    for (const hd of heads) {
-      const reg = familyOf.get(hd.key) || {};
-      const command = hd.label || reg.label || hd.key;
-      const fam = FAMILY[String(reg.family || '').toLowerCase()];
-      // a family the console has no name for is called by its own label and draws in no colour
-      const base = fam ? fam.id : 'local';
+    for (const g of all) {
+      if (!g || !g.key) continue;
+      const base = COLOUR[String(g.family || '').toLowerCase()] || 'local';
       let id = base;
       for (let n = 2; taken.has(id); n++) id = base + '-' + n;
       taken.add(id);
+      const heads = linked.filter(([, h]) => h && h.provider === g.key).map(([k]) => k);
       providers.push({
-        id, key: hd.key, name: fam ? fam.name : command, command, family: reg.family || null, auth: reg.authKind || hd.authKind || null, color: 'var(--p-' + base + ')',
-        models: (modelsOf.get(hd.key) || []).filter(m => m && m.id).map(m => [m.label || m.id, m.id]),
+        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, color: 'var(--p-' + base + ')',
+        status: g.account_status || null, detail: g.account_detail || why.get(g.key) || null, unbuilt: why.get(g.key) || null, served: g.served_count || 0, total: g.total_count || 0,
+        desktopOnly: g.desktop_only === true, mode: g.mode || null,
+        heads, route: g.desktop_only === true || why.has(g.key) ? null : g.books_key || g.key, launch: heads[0] || null,
+        models: (Array.isArray(g.models) ? g.models : []).filter(m => m && m.id && m.served !== false)
+          .map(m => [m.label || m.id, m.id, m.selector || null, m.gateway_id || null, m.context_window || null]),
       });
     }
   }
-  const read = () => Promise.all([API.get('/api/heads'), API.get('/api/status'), API.get('/api/models')])
-    .then(([heads, status, models]) => { fill(rows(heads, 'heads'), rows(status, 'registry'), rows(models, 'heads')); return providers; });
+  /** reads /api/gateway (and the head keys) again and refills SPLICE.providers in place; answers whether it was read */
+  const read = () => Promise.all([API.get('/api/gateway'), API.get('/api/topology')]).then(([res, tp]) => {
+    if (res.ok) fill(rows(res), tp.ok && tp.body ? tp.body.topology : null, res.body.unbuilt_providers);
+    return res.ok;
+  });
   const ready = read();
   // a page that was locked reads them again the moment this browser is signed in (api.js)
   addEventListener('splice:signed-in', () => { read(); });
-  /** a model's name as splice's catalog spells it, or its id where no command lists it */
-  const modelName = id => { for (const p of providers) for (const m of p.models) if (m[1] === id) return m[0]; return id; };
-  /** the provider a command (its name, or its head key) runs through, or null */
-  const providerOf = command => providers.find(p => p.command === command || p.key === command) || null;
+  const names = m => m.slice(1, 4).filter(Boolean);
+  /** a model's name as the gateway spells it, by its id, selector or gateway id; the id itself where none serves it. Two
+   *  providers can serve the same id under different names, so a row that knows its provider's key names it there first. */
+  const modelName = (id, key) => {
+    const own = key ? providerOf(key) : null;
+    if (own) for (const m of own.models) if (names(m).includes(id)) return m[0];
+    for (const p of providers) for (const m of p.models) if (names(m).includes(id)) return m[0];
+    return id;
+  };
+  /** the provider a key names: the one it is the key (or books key) of, else the one whose head it is (the daemon still labels sessions,
+   *  logins and requests by head), or null */
+  const providerOf = key => (key ? providers.find(p => p.key === key || p.route === key) || providers.find(p => p.heads.includes(key)) || null : null);
+  /** the provider that serves a model, by its id, selector or gateway id, or null */
+  const providerOfModel = id => (id ? providers.find(p => p.models.some(m => names(m).includes(id))) || null : null);
+  /** a provider's name, with its key beside it where another provider shares the name */
+  const label = p => (providers.filter(x => x.name === p.name).length < 2 ? p.name : p.name + ' · ' + p.key);
   /** deterministic project/repo accent token (--proj-0 .. --proj-7), normalized by trailing path segment so
    *  `/work/harbor` and `harbor` always resolve to the same colour across Sessions and Teams */
   const PROJ_SLOTS = 8;
@@ -80,7 +105,7 @@ window.SPLICE = (() => {
       if (!m) return { state: 'stalled', said: 'Not sent: the manager did not answer' };
       if (m.state !== 'live' || !m.session_id) {
         const offered = Array.isArray(m.heads) ? (m.heads.find(x => x && x.ready && x.key) || m.heads.find(x => x && x.key)) : null;
-        const head = m.head || (offered && offered.key) || (providers[0] && providers[0].key) || null;
+        const head = m.head || (offered && offered.key) || null;
         const s = await API.post('/api/manager/start', head ? { head } : {});
         if (!s.ok) return { state: 'stalled', said: 'The manager did not start: ' + why(s) };
         m = s.body && s.body.session_id ? s.body : await manager.read();
@@ -90,5 +115,15 @@ window.SPLICE = (() => {
       return r.ok ? { state: 'idle', said: 'Sent to the manager' } : { state: 'stalled', said: 'Not sent: ' + why(r) };
     },
   };
-  return { providers, modelName, providerOf, projectKey, projectAccent, MODES, ready, manager };
+  /** a sentence the daemon wrote, its `quoted` commands set in the data face, so a flag such as --stdin reads as typed
+   *  and not as a dash in the text face */
+  const sentence = text => {
+    const f = document.createDocumentFragment();
+    String(text || '').split('`').forEach((part, i) => {
+      if (!part) return;
+      if (i % 2) { const c = document.createElement('span'); c.className = 'mono'; c.textContent = part; f.append(c); } else f.append(part);
+    });
+    return f;
+  };
+  return { providers, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, MODES, ready, manager };
 })();

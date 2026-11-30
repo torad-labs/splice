@@ -12,7 +12,6 @@ import splice.client.desktop.DoorPickerRow
 import splice.client.login.DoorLogin
 import splice.client.resume.AuthHeaderFile
 import splice.client.resume.ResumeHookTarget
-import splice.core.config.FileHeldKey
 import splice.core.config.HeadConfigDirs
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
@@ -32,13 +31,7 @@ internal class TerminalDoor(
     private val log: LogSink,
     private val turnKey: TurnKey? = null,
 ) : ClaudeDoor {
-    private val key = FileHeldKey(
-        file = statePaths.terminalKeyFile,
-        prefix = TERMINAL_KEY_PREFIX,
-        tag = "claude",
-        consequence = "a `claude` session started before is refused at the door; a new one carries the new key",
-        log = log,
-    )
+    private val key = TerminalKey(statePaths, log).held
     private val records = ClaudeLaneRecords(statePaths.claudeLaneFile, log)
     private val claudeHead = TopologyClaudeHead(topology)
     private val login = DoorLogin(UserHome.claudeDir(), statePaths.doorLoginDir)
@@ -104,6 +97,3 @@ internal class TerminalDoor(
     /** The picker's rows of [lineup] as a launch of `claude` on the door lists them; none before [open]. */
     fun rows(lineup: DesktopLineup): List<DoorPickerRow> = launched?.rowsOf(lineup).orEmpty()
 }
-
-// What the terminal's key starts with, so it is told from Desktop's at a glance.
-private const val TERMINAL_KEY_PREFIX = "splice-terminal-"

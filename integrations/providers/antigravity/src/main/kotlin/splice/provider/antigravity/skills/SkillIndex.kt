@@ -18,7 +18,8 @@ internal class SkillIndex {
      *  agy serves a skill found in one of its [nativeRoots], one whose real folder is that of one of its [native]
      *  skills (an alias that links there), and one with the name of one of them. */
     fun of(catalog: LocalSkillCatalog, nativeRoots: List<Path>, native: List<LocalSkillItem> = emptyList()): String? {
-        val skills = catalog.commands.filter { skill -> skill.use.byModel && !agyServes(skill, nativeRoots, native) }
+        val skills = catalog.commands
+            .filter { skill -> eligible(skill, nativeRoots, native) }
             .mapNotNull { skill -> skill.place.indexPath?.let { skill to it } }
         if (skills.isEmpty()) return null
         val lines = mutableListOf(INDEX_HEADER)
@@ -32,6 +33,11 @@ internal class SkillIndex {
         val omitted = skills.size - (lines.size - 1)
         if (omitted > 0) lines += "($omitted more skills omitted)"
         return lines.joinToString("\n")
+    }
+
+    private fun eligible(skill: LocalSkillItem, nativeRoots: List<Path>, native: List<LocalSkillItem>): Boolean {
+        if (skill.external || !skill.use.byModel) return false
+        return !agyServes(skill, nativeRoots, native)
     }
 
     /** Whether agy already serves [skill]: found in one of its folders whatever the entry links to, the same real

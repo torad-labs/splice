@@ -67,10 +67,11 @@ class DoctorOrphanWrapperTest {
         assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter")))
     }
 
-    // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects): its
-    // head serves `claude` through the gateway. Doctor failed it as "not linked" and sent the person to relink it.
+    // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects).
+    // Doctor failed it as "not linked"; then said it as retired. Nov 30, 2026: a head's launcher is not shown at all,
+    // so this test, which pinned the retired row, was rewritten: no row names the command.
     @Test
-    fun `a retired command is said as retired, never failed as unlinked`(@TempDir tmp: Path) {
+    fun `a retired command is neither failed as unlinked nor shown`(@TempDir tmp: Path) {
         install(tmp, "splice")
         val state = Files.createDirectories(tmp.resolve("state"))
         CommandRetirements(state).retire(
@@ -85,10 +86,8 @@ class DoctorOrphanWrapperTest {
         }
         val rows = DoctorInstallProbes(DoctorTestPorts.probes(), DoctorTestPorts.noJar)
             .installationChecks(parsed(command = "claude-openrouter"), env)
-            .filter { it.notes.command == "claude-openrouter" }
-        val row = rows.single()
-        assertEquals(CheckStatus.INFO, row.status, row.detail)
-        assertTrue("retired" in row.detail && "/model claude-openrouter--m1" in row.detail, row.detail)
+        assertTrue(rows.none { "claude-openrouter" in it.detail || it.notes.command == "claude-openrouter" }, "$rows")
+        assertTrue(rows.none { it.name == "wrapper" && it.status == CheckStatus.FAIL }, "$rows")
     }
 
     @Test

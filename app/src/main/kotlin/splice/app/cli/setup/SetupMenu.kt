@@ -58,11 +58,10 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
         val adding = if (heads.isEmpty()) {
             emptyList()
         } else {
-            // Said before the confirm: setup retires each plan's command once it is added (SetupHeads.addAll).
+            // Said before the confirm: each plan is a provider of the gateway, reached from `claude` on splice.
             listOf(
                 "Plans to connect: ${heads.joinToString(", ")}",
-                "Their models run in `claude` (`/model`); custom head commands are deprecated, so none is kept " +
-                    "(`splice claude restore <name>` brings one back)",
+                "Their models run in Claude Code on splice: splice launch claude, then /model",
             )
         }
         val keys = if (heads.any { name -> profiles.find(name)?.provider?.authKind == API_KEY_KIND }) {

@@ -8,8 +8,6 @@ package splice.configuration.add
 internal sealed class AddRefusal {
     data class KeyTaken(val key: String) : AddRefusal()
 
-    data class CommandTaken(val command: String) : AddRefusal()
-
     /** The operator's file with the new tables appended does not parse; [detail] is SafeFailureText's. */
     data class Unparseable(val detail: String) : AddRefusal()
 
@@ -17,16 +15,14 @@ internal sealed class AddRefusal {
 
     data class BaseUrlRequired(val profile: String) : AddRefusal()
 
-    /** No available loopback listener port in the searched inclusive range. */
-    data class PortUnavailable(val from: Int, val to: Int) : AddRefusal()
-
-    /** A base URL or a command carrying a quote, a backslash or a control character. */
+    /** A base URL carrying a quote, a backslash or a control character. */
     data object QuotedValue : AddRefusal()
 
     data class Models(val problem: AddModelProblem) : AddRefusal()
 
-    /** A second command on [provider] with no answer to whose key it sends with, off a terminal or under --yes. */
-    data class KeyUnanswered(val key: String, val provider: String) : AddRefusal()
+    /** A second provider [key] at the address of [provider], which signs in with a login rather than a key: a provider
+     *  of its own would read the same login, so a second account is added to [provider] instead. */
+    data class SecondLogin(val key: String, val provider: String) : AddRefusal()
 }
 
 /** What makes a row set refusable (AddModelRows.problem), or a prompted window that never became valid. */
@@ -47,56 +43,35 @@ internal class AddRefusalText {
 
     /** The CLI's sentence, printed after `splice add: `. */
     fun cli(r: AddRefusal): String = when (r) {
-        is AddRefusal.PortUnavailable -> "no free loopback head port in ${r.from}..${r.to}; free a port and retry"
-        is AddRefusal.Models -> cliModels(r.problem)
-        is AddRefusal.KeyTaken, is AddRefusal.CommandTaken, is AddRefusal.Unparseable, is AddRefusal.NameRequired,
-        is AddRefusal.BaseUrlRequired, is AddRefusal.KeyUnanswered,
-        AddRefusal.QuotedValue,
-        -> cliStandard(r)
-    }
-
-    private fun cliStandard(r: AddRefusal): String = when (r) {
-        is AddRefusal.KeyTaken -> "'${r.key}' is already configured; pick another --name"
-        is AddRefusal.CommandTaken -> "command '${r.command}' already belongs to a head"
+        is AddRefusal.KeyTaken -> "'${r.key}' is already in splice.toml; pick another --name"
         is AddRefusal.Unparseable -> "the candidate topology does not parse: ${r.detail}"
         is AddRefusal.NameRequired -> "--name is required for '${r.profile}' (lowercase letters, digits, dashes)"
         is AddRefusal.BaseUrlRequired -> "--base-url is required for '${r.profile}'"
         AddRefusal.QuotedValue -> "values must not contain quotes"
-        is AddRefusal.KeyUnanswered ->
-            "'${r.key}' can send with ${r.provider}'s key or a new key of its own; pass --key provider or --key new"
-        is AddRefusal.PortUnavailable, is AddRefusal.Models -> error("handled by cli: ${r::class.simpleName}")
+        is AddRefusal.Models -> cliModels(r.problem)
+        is AddRefusal.SecondLogin ->
+            "'${r.provider}' is already in splice.toml and signs in with a login, so '${r.key}' would share it; " +
+                "add a second account on splice's accounts page: splice console"
     }
 
     /** The console form's sentence: no flag, no em-dash. */
     fun console(r: AddRefusal): String = when (r) {
-        is AddRefusal.PortUnavailable ->
-            "No free loopback head port in ${r.from}..${r.to}; free a port and try again."
+        is AddRefusal.KeyTaken -> "'${r.key}' is already configured; pick another name."
+        is AddRefusal.Unparseable -> "The new provider does not parse together with your splice.toml: ${r.detail}"
+        is AddRefusal.NameRequired -> "'${r.profile}' needs a name: lowercase letters, digits and dashes."
+        is AddRefusal.BaseUrlRequired -> "'${r.profile}' needs a base URL."
+        AddRefusal.QuotedValue -> "The base URL must not contain quotes."
         is AddRefusal.Models -> consoleModels(r.problem)
-        is AddRefusal.KeyTaken, is AddRefusal.CommandTaken, is AddRefusal.Unparseable, is AddRefusal.NameRequired,
-        is AddRefusal.BaseUrlRequired, is AddRefusal.KeyUnanswered,
-        AddRefusal.QuotedValue,
-        -> consoleStandard(r)
+        is AddRefusal.SecondLogin ->
+            "'${r.provider}' is already added and signs in with a login; add a second account to it on Accounts."
     }
 
     /** The editable input an opening refusal names, independent of either surface's sentence. */
     fun field(r: AddRefusal): String? = when (r) {
         is AddRefusal.KeyTaken, is AddRefusal.NameRequired -> "name"
-        is AddRefusal.CommandTaken -> "command"
         is AddRefusal.BaseUrlRequired -> "base_url"
         is AddRefusal.Models -> "models"
-        is AddRefusal.KeyUnanswered -> "key"
-        is AddRefusal.Unparseable, is AddRefusal.PortUnavailable, AddRefusal.QuotedValue -> null
-    }
-
-    private fun consoleStandard(r: AddRefusal): String = when (r) {
-        is AddRefusal.KeyTaken -> "'${r.key}' is already configured; pick another name."
-        is AddRefusal.CommandTaken -> "The command '${r.command}' already belongs to a head; pick another command."
-        is AddRefusal.Unparseable -> "The new head does not parse together with your splice.toml: ${r.detail}"
-        is AddRefusal.NameRequired -> "'${r.profile}' needs a name: lowercase letters, digits and dashes."
-        is AddRefusal.BaseUrlRequired -> "'${r.profile}' needs a base URL."
-        AddRefusal.QuotedValue -> "The base URL and the command must not contain quotes."
-        is AddRefusal.KeyUnanswered -> "Pick whose key '${r.key}' sends with: ${r.provider}'s or a new one."
-        is AddRefusal.PortUnavailable, is AddRefusal.Models -> error("handled by console: ${r::class.simpleName}")
+        is AddRefusal.Unparseable, AddRefusal.QuotedValue, is AddRefusal.SecondLogin -> null
     }
 
     /** The CLI's line after the file's path: nothing was written. */

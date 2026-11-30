@@ -19,6 +19,7 @@ import splice.app.cli.ConfigPreflight
 import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.daemon.RETIRE_PREDECESSOR_PARAM
+import splice.core.head.TurnRouteLifetime
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.HeadDeps
@@ -46,20 +47,19 @@ internal class LifecycleMount(
     private val heads: Map<String, ManagedHead>,
     log: LogSink,
 ) {
+    /** Every route this daemon would stop: the heads and the gateway's provider routes, read per call. */
+    private fun routes(): List<TurnRouteLifetime> =
+        heads.values.map { it.head } + ports.lifecycle.gatewayRoutes?.running().orEmpty()
+
     private val compactions = object : CompactionsInFlight {
-        override fun invoke(): List<CompactionSlot> = heads.flatMap { (key, managed) ->
-            managed.head.healthSnapshot().gate.live.filter { it.compact }.map { CompactionSlot(key, it.ageMs) }
+        override fun invoke(): List<CompactionSlot> = routes().flatMap { route ->
+            route.gate().live.filter { it.compact }.map { CompactionSlot(route.key, it.ageMs) }
         }
 
-        override fun stopWholeHeads(): Set<String> = heads.filterValues { !it.head.handsOver }.keys
+        override fun stopWholeHeads(): Set<String> = routes().filterNot { it.handsOver }.map { it.key }.toSet()
 
         override fun hold(forMs: Long, heads: Collection<String>?): String? {
-            val targets = if (heads == null) {
-                this@LifecycleMount.heads.values
-            } else {
-                heads.mapNotNull { this@LifecycleMount.heads[it] }
-            }
-            targets.forEach { it.head.compactionHold?.hold(forMs) }
+            routes().filter { heads == null || it.key in heads }.forEach { it.compactionHold?.hold(forMs) }
             return null
         }
     }
@@ -152,7 +152,8 @@ internal class LifecycleMount(
             return
         }
         val rawHeads = call.request.queryParameters["heads"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-        val unknown = rawHeads.orEmpty().filterNot { it in heads }
+        val known = routes().map { it.key }.toSet()
+        val unknown = rawHeads.orEmpty().filterNot { it in known }
         if (unknown.isNotEmpty()) {
             call.respondText(
                 buildJsonObject { put("error", "unknown head(s): ${unknown.joinToString(", ")}") }.toString(),
@@ -163,7 +164,7 @@ internal class LifecycleMount(
         }
         val targets = rawHeads?.takeIf { it.isNotEmpty() }
         val _ = compactions.hold(ms, targets)
-        val held = targets ?: heads.keys.toList()
+        val held = targets ?: known.toList()
         val reply = buildJsonObject {
             put("held_ms", ms)
             putJsonArray("heads") { held.forEach { add(it) } }

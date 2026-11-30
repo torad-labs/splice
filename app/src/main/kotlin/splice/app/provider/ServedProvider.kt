@@ -5,10 +5,14 @@
 package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall
+import splice.accounts.pool.GatewayRoster
+import splice.app.control.GatewayBooks
+import splice.app.control.ManagedHead
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
 
 internal interface ServedProvider {
@@ -45,6 +49,15 @@ internal interface ServedProvider {
     /** Where the provider's plan windows are read, which the usage meter reads. */
     val usage: HeadUsageSource
 
+    /** The books its turns are written into, as the control plane's usage, perf, economics and live-turn readers read
+     *  them (GatewayBooks); null for a provider whose turns run elsewhere and keep none of splice's. */
+    val books: GatewayBooks? get() = null
+
+    /** What the control plane's acts reach when they name this provider (sign-in, its accounts, its live turns and their
+     *  stop, its trace, wire, capture and logs): the runtime that carries its turns, keyed by [booksKey], and the config
+     *  layer it reads. Null for a provider whose turns run elsewhere, which splice holds nothing of to act on. */
+    val target: ServedTarget? get() = null
+
     /** Whether the provider is called with a login splice holds (a ChatGPT, Grok, Kimi or Muse sign-in, or accounts added
      *  to a Claude one), as against an API key or a local server: a login provider lists all its models in a picker, a
      *  key provider only the ones declared. */
@@ -69,6 +82,13 @@ internal interface ServedProvider {
     /** The plan window the provider reads fully used now, if one is: a reading a picker says beside the model. */
     fun quotaFull(): QuotaFull?
 
+    /** Live selection evidence after login succeeds; null when the runtime exposes no account standing. */
+    suspend fun accounts(nowSeconds: Long): GatewayRoster? = null
+
+    /** Its error counters since the daemon started it, which `splice doctor` reports per provider; null where no
+     *  runtime of splice's runs its turns. */
+    fun health(): ProviderHealth? = null
+
     /** Whether a turn can run on it now, and why not when it cannot ([ProviderLogins]). */
     suspend fun login(): ProviderLogin
 
@@ -80,4 +100,21 @@ internal interface ServedProvider {
 /** The providers the gateway serves now, read when asked and never copied. */
 internal fun interface ServingProviders {
     operator fun invoke(): List<ServedProvider>
+
+    /** The providers splice.toml declares that could not be built, each with why: `splice status` and `splice doctor`
+     *  say them on the provider's row (Nov 30, 2026), where the daemon's log alone used to. */
+    fun unbuilt(): Map<String, String> = emptyMap()
+}
+
+/** What an act reaches for one provider the gateway serves: [managed], the record of the runtime that carries its
+ *  turns, keyed by the key its books are kept under (BooksKeys), which is the provider's own key in splice.toml unless
+ *  a head of that name serves another provider; [configLayer], the config layer that runtime reads
+ *  (`providers.<name>`), where a head reads its own key's; and [command], the name a person types for it where that is
+ *  not its key: `claude` for the provider that forwards Claude Code's login, the name `splice login` and the console
+ *  reach it by. A name reaches a head's command before it reaches this one. */
+internal data class ServedTarget(val managed: ManagedHead, val configLayer: String, val command: String? = null)
+
+/** The providers the gateway serves, read at call time: they serve once the door opens, after the heads. */
+internal fun interface ServedTargets {
+    operator fun invoke(): List<ServedTarget>
 }

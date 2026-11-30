@@ -30,13 +30,11 @@ internal fun interface CommandFactory {
         override fun invoke(args: Array<String>): Command? = command.takeIf { args.size == 1 }
     }
 
-    /** `install|uninstall [<head>|--all]` name one word, a head or --all. A flag is never a head. */
-    class OneHead(private val command: CommandFactory) : CommandFactory {
-        override fun invoke(args: Array<String>): Command? {
-            val head = args.getOrNull(1)
-            val named = args.size <= 2 && (head == null || head == EVERY_HEAD_FLAG || !head.startsWith("-"))
-            return if (named) command(args) else null
-        }
+    /** `install` and `uninstall` take no word. `--all`, the word earlier releases gave their whole run, still reads
+     *  as the bare verb, so an installer, a script or a printed fix that spells it keeps working. */
+    class AloneOrAll(private val command: Command) : CommandFactory {
+        override fun invoke(args: Array<String>): Command? =
+            command.takeIf { args.size == 1 || (args.size == 2 && args[1] == "--all") }
     }
 }
 
@@ -58,9 +56,6 @@ private const val OWNER_ORIGIN_INDEX = 5
 
 // A launch inside tmux adds its pane and the tmux server's socket after the origin (console TMUX.md).
 private const val OWNER_TERMINAL_ARG_COUNT = 8
-
-/** `install|uninstall --all`: every head (InstallLinker, UninstallCommand), not models' --all. */
-private const val EVERY_HEAD_FLAG = "--all"
 
 private val helpFlags = setOf("--help", "-h")
 
@@ -116,11 +111,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
-    "install" to CommandRegistration("[<head>|--all]", CommandFactory.OneHead { a -> Command.Install(a.getOrNull(1)) }),
-    "uninstall" to CommandRegistration(
-        "[<head>|--all]",
-        CommandFactory.OneHead { a -> Command.Uninstall(a.getOrNull(1)) },
-    ),
+    "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
+    "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
     // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`
     // opens Splice Console's Accounts page (`--no-browser` prints the launch URL instead). `--label` / `--discard`
     // (V4-276) and `--key-stdin` (server mode, F7) apply to explicit head/server logins.
@@ -213,7 +205,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: replaces the management key while the daemon runs, stranding no session (RotateKeyCommand).
     "rotate-key" to CommandRegistration("", CommandFactory.Alone(Command.RotateKey)),
     "logs" to CommandRegistration(
-        "[--head <key>] [--tail N] [--follow]",
+        "[--provider <key>] [--tail N] [--follow]",
         CommandFactory { a -> Command.Logs(a.drop(1)) },
     ),
     // Nov 13, 2026: a session's fallback model while every login is held on the one it asks for (FallbackCommand).
@@ -260,7 +252,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Wire(a.drop(1)) },
     ),
     "trace" to CommandRegistration(
-        "<head> [--last N] [--session S] [--turn ID] [--json] [--purge]",
+        "<head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]",
         CommandFactory { a -> Command.Trace(a.drop(1)) },
     ),
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 5); the verb's own words are PeerCommand's to parse.

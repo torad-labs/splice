@@ -1,8 +1,9 @@
 // NEW: the modes as the running daemon holds them (modes/README.md): the one catalog boot read, splice.toml's
 // `[modes.<name>]` switches as they stand now (the switch updates them with its write, and the door reads them per
-// request), the heads splice.toml declares, in its order, and each mode's store. An mcp mode whose server name is one
-// of the person's own MCP servers yields the name to theirs (taken): it is not served at that address, not listed for
-// a launch or for Claude Desktop, and its row says so, so their server is never replaced.
+// request), the providers splice.toml declares, in its order (0.7.0: a mode is switched per provider, and a head's
+// name is no provider), and each mode's store. An mcp mode whose server name is one of the person's own MCP servers
+// yields the name to theirs (taken): it is not served at that address, not listed for a launch or for Claude Desktop,
+// and its row says so, so their server is never replaced.
 package splice.app.modes
 
 import splice.core.mode.ModeSetting
@@ -20,8 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal class DaemonModes(
     val catalog: ModeCatalog,
     settings: Map<String, ModeSetting>,
-    /** Every head splice.toml declares, in its order. */
-    val heads: List<String>,
+    /** Every provider splice.toml declares, in its order: the names `[modes.<name>] heads.<key>` may switch. */
+    val providers: List<String>,
     private val stateDir: Path,
     /** The names of the person's own MCP servers; none where null. */
     private val theirs: PersonMcpNames? = null,

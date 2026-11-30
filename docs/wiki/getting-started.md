@@ -51,7 +51,7 @@ curl -fsSL https://splice.torad.ai/download/v0.7.0/install.sh \
 3. **Download and verify.** It downloads the release's `sha256sums.txt`, then this platform's jar, checks its SHA-256 and attestation, then `splice-launch` with the same two checks ([Verification](#verification)). On Linux x86-64 it also downloads the MCP hub pair, `splice-mcp-holder` and `splice-mcp-front`, when the release lists both, and verifies them the same way. The hub needs `systemd --user`; with no pair, the daemon runs MCP servers in its own process.
 4. **Validate before anything goes live.** The candidate jar must answer `version` with `splice <version>`, and the jar and `splice-launch` must agree on both the shim generation and the release. A pair that does not match is refused with the launcher it needs.
 5. **Replace atomically.** The previous jar, shim and hub pair are copied aside, then the new files move into place. If any later step fails, the installer puts the previous files back and says `previous installation restored`. When even that fails it keeps the copies and prints the exact `mv` commands that finish the restore by hand.
-6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install --all` (links `splice` and every command your topology names into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
+6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install` (links `splice` and every command your `splice.toml` names into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
 7. **Record the release.** It writes `~/.local/share/splice/managed-install` (the marker that lets auto-update replace this install) and keeps a pristine copy of this release under `~/.local/share/splice/releases/<version>/`, with `releases/current` pointing at it and the release that was current becoming `releases/previous`. That is what [`splice upgrade --rollback`](upgrading-to-0.7.0.md#roll-back-to-064) goes back to.
 8. **Check and offer.** It runs `splice doctor` (its findings are next steps with their fixes, never an installer failure), offers `seatd`, and offers the daemon restart.
 
@@ -145,7 +145,7 @@ Install splice (https://github.com/torad-labs/splice) on this machine and verify
    `splice add openrouter --yes`. The key store also works with a systemd-managed daemon.
 5. Run `splice doctor` and fix anything it flags. Every failing check prints its own
    fix command. Repeat until it reports no blockers.
-6. Tell me it's ready and that `claude-openrouter` launches Claude Code through OpenRouter.
+6. Tell me it's ready: `splice launch claude`, then `/model`, picks an OpenRouter model.
 ```
 
 The agent can drive that loop for the same reason you can: `splice doctor` prints the fix for every failing check.
@@ -252,8 +252,8 @@ This is the zero-config provider path. It uses a paid API key, not a subscriptio
 
 ```bash
 export OPENROUTER_API_KEY="…"     # vendor-issued pay-per-token API key
-splice add openrouter             # sign in, add the head and install its command
-claude-openrouter                 # launch it; splice status shows its loopback port
+splice add openrouter             # sign in and add [providers.openrouter]
+splice launch claude              # Claude Code on splice; pick an OpenRouter model with /model
 ```
 
 The daemon offers every text-producing, tool-capable model OpenRouter serves, read at start and every hour after. `splice add openrouter` writes `model_slots` to keep the opus, sonnet, haiku and fable tier mappings without restricting the picker, and ten `[[providers.openrouter.models]]` rows. Each model keeps its own window and price. Add or edit a row when you want your own label, window or rates.
@@ -275,8 +275,8 @@ Each of the ten rows carries the rate card read on September 29, 2026, and keeps
 
 No export handy? There are two other ways to get the key in. Both land in `~/.config/splice/keys.toml` (0600), which the daemon reads on every request, so a saved key needs no restart:
 
-- `claude-openrouter login`: a masked terminal prompt (the key never hits shell history, `ps`, or a session transcript).
-- Inside a `claude-openrouter` session, while the key is missing, Splice offers to capture it: paste the key as a **bare message** (nothing else in the text) and it is stored and blocked before it reaches the model. It never travels upstream. The session transcript still records the paste, so the masked `claude-openrouter login` stays the zero-trace path.
+- `splice add openrouter` without the key: it asks for it with a masked terminal prompt (the key never hits shell history, `ps`, or a session transcript).
+- `splice key set OPENROUTER_API_KEY`: the same masked prompt, at any time.
 
 An explicit `OPENROUTER_API_KEY` in the daemon's environment always wins over the store. `splice key set|list|unset` manages the store directly (`--stdin` for scripts):
 
@@ -287,11 +287,11 @@ splice key list
 
 ### Subscription setup: ChatGPT, Grok, Kimi or Muse
 
-Run `splice add codex`, `splice add grok`, `splice add kimi` or `splice add muse`. It adds the provider and head, chooses a free port, signs you in, links the command and offers to restart the daemon. Then launch `claudex`, `claude-grok`, `claude-kimi` or `claude-muse`.
+Run `splice add codex`, `splice add grok`, `splice add kimi` or `splice add muse`. It adds the provider, signs you in and offers to restart the daemon. Then run `splice launch claude` and pick the provider's model with `/model`.
 
 ```bash
-splice add codex      # ChatGPT sign-in; launches as claudex
-claudex
+splice add codex      # ChatGPT sign-in; adds [providers.codex]
+splice launch claude  # then /model claude-codex--<model>
 ```
 
 If the daemon is already running, finish pending work before a full `splice restart` to load topology changes; a `context_window` edit needs none (see [Long-session reliability](architecture-and-troubleshooting.md#long-session-reliability)). A head restart alone does not reload TOML. Splice keeps its own credentials; you don't need to share the vendor CLI's credential file. See [Credential locations](providers-and-accounts.md#credential-locations).
@@ -343,21 +343,20 @@ After any of these, `splice doctor` shows what is still open, with the fix under
 
 `splice upgrade` fetches, verifies and activates the latest release, then restarts the daemon. Its options, waits and rollback are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md).
 
-## Retire custom heads
+## Clear old commands
 
-Custom head commands such as `claudex` are deprecated: each still works, and each now starts Claude Code through the Splice gateway. Three commands move you off them, with a backup and a way back. The details, including what is backed up, are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md#the-gateway-is-one-model-list-custom-heads-are-deprecated) and [Door and launchers](door-and-launchers.md#retire-custom-heads).
+Heads are no longer supported: type `claude` and choose a model with `/model`. A command an earlier release linked, such as `claudex`, is an old command. Three commands clear it, with a backup and a way back. The details, including what is backed up, are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md#the-gateway-is-one-model-list-heads-are-no-longer-supported) and [Door and launchers](door-and-launchers.md#clear-old-commands).
 
 ```bash
 splice claude check               # how Claude Code starts here, and which model lists it finds
-splice claude retire claudex      # one head's command, or: splice claude retire --all
+splice claude retire claudex      # one old command, or: splice claude retire --all
 splice claude restore claudex     # put it back exactly as it was, or: splice claude restore --all
 ```
 
 ## Uninstall and reinstall
 
 ```bash
-splice uninstall          # same as splice uninstall --all
-splice uninstall claudex  # one head's command only
+splice uninstall          # splice, claude-splice and every old command an earlier release linked
 ```
 
 `splice uninstall` removes every command link Splice made in `~/.local/bin` (your own `claude` stays), and on Linux stops, disables and removes Splice's systemd user units. It also takes Splice's `/login` out of `~/.claude`, removes the bundled plugin and skill files it laid, puts Claude Desktop back as it was before `splice desktop on`, and removes the `Claude (Splice)` app launcher. It leaves the jar, your topology, keys, sign-ins and state on disk, so you can run the install one-liner again. To re-link a default install still on disk without downloading it again, run:

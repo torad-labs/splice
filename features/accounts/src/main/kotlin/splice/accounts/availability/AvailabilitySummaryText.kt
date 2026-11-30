@@ -30,12 +30,14 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
         if (report.providers.isEmpty()) return null
         val available = report.providers.filter { it.status.usable }.map(::availableChip)
         val exhausted = report.providers.filter { it.status == AvailabilityStatus.EXHAUSTED }.map(::unavailableChip)
-        val otherDown = report.providers.filter {
-            it.status == AvailabilityStatus.OFFLINE || it.status == AvailabilityStatus.UNAUTHENTICATED
-        }.map(::unavailableChip)
+        val otherDown = report.providers
+            .filter { it.status == AvailabilityStatus.UNAUTHENTICATED }
+            .map(::unavailableChip)
+        val unknown = report.providers.filter { it.status == AvailabilityStatus.UNKNOWN }.map { it.provider }
         val sections = buildList {
             if (available.isNotEmpty()) add("available: ${available.joinToString(", ")}")
             if (exhausted.isNotEmpty()) add("exhausted: ${exhausted.joinToString(", ")}")
+            if (unknown.isNotEmpty()) add("unknown: ${unknown.joinToString(", ")}")
             if (otherDown.isNotEmpty()) add("unavailable: ${otherDown.joinToString(", ")}")
         }
         return sections.takeIf { it.isNotEmpty() }?.joinToString(" | ")?.let { "Providers: $it" }
@@ -49,14 +51,10 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
     }
 
     private fun rowCells(provider: ProviderAvailability): List<String> {
-        val name = if (provider.head != provider.provider && provider.provider.isNotBlank()) {
-            "${provider.provider} (${provider.head})"
-        } else {
-            provider.provider
-        }
-        val accounts = "${provider.counts.open}/${provider.counts.total}"
+        val counts = provider.counts
+        val accounts = if (counts.total == null) "unknown" else "${counts.open}/${counts.total}"
         val models = formatModels(provider.models.readyModels)
-        return listOf(name, provider.status.label, accounts, models, provider.reason)
+        return listOf(provider.provider, provider.status.label, accounts, models, provider.reason)
     }
 
     private fun formatModels(models: List<String>): String {

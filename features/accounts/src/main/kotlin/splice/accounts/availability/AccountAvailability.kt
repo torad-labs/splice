@@ -1,9 +1,7 @@
-// Computes live per-account and per-provider/head availability from /api/accounts and live model catalogs.
+// Aggregates the gateway's per-login availability into one row per provider.
 package splice.accounts.availability
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import java.util.concurrent.TimeUnit
 
@@ -12,151 +10,42 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
     private val evaluator = AccountEvaluator(times)
     private val reasons = AvailabilityReasonText(times)
 
-    /** Computes an [AvailabilityReport] from a `GET /api/accounts` JSON body, or null if [accountsJson] is invalid. */
-    public fun fromAccountsJson(
-        accountsJson: String,
-        context: AvailabilityContext = AvailabilityContext(),
-        nowSeconds: Long = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()),
-    ): AvailabilityReport? {
-        val root = JsonScalars.objectOrNull(Json, accountsJson) ?: return null
-        if (root["accounts"] == null) return null
-        val rows = AvailabilityJsonRead.arrayObjects(root, "accounts")
-        val pools = root["head_pools"] as? JsonObject
-        return fromParsed(rows, pools, context, nowSeconds)
-    }
-
-    /** Evaluates a single head's account rows (also used by `splice usage --json` for consistent counts/statuses). */
+    /** Evaluates the logins a `splice usage --json` command row lists, from its `/api/accounts` rows. */
     public fun evaluateHead(
-        target: ProviderTarget,
+        head: String,
         logins: List<JsonObject>,
         pools: JsonObject?,
-        context: AvailabilityContext = AvailabilityContext(),
         nowSeconds: Long = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()),
     ): ProviderAvailability {
-        val models = resolveModels(target, context)
-        val poolEntries = AvailabilityJsonRead.poolAccountsByLabel(pools, target.head)
+        val poolEntries = AvailabilityJsonRead.poolAccountsByLabel(pools, head)
         val evaluated = logins.map { row ->
-            val label = AvailabilityJsonRead.labelForHead(row, target.head)
-            evaluator.evaluate(row, target.head, label?.let(poolEntries::get), models, nowSeconds)
+            val label = AvailabilityJsonRead.labelForHead(row, head)
+            evaluator.evaluate(row, head, label?.let(poolEntries::get), emptyList(), nowSeconds)
         }
-        val offline = target.head in context.offlineHeads && target.provider !in context.doorProviders
-        return aggregateProvider(target, evaluated, models, offline, nowSeconds)
+        return aggregateProvider(head, evaluated, emptyList(), nowSeconds)
     }
 
-    private fun fromParsed(
-        rows: List<JsonObject>,
-        pools: JsonObject?,
-        context: AvailabilityContext,
-        nowSeconds: Long,
-    ): AvailabilityReport {
-        val orderedHeads = collectHeads(rows, context)
-        val providers = mutableListOf<ProviderAvailability>()
-        val coveredKeys = LinkedHashSet<String>()
-        orderedHeads.forEach { head ->
-            val logins = rows.filter { head in AvailabilityJsonRead.stringList(it, "heads") }
-            val provider = resolveProviderName(head, logins, context)
-            if (logins.isNotEmpty() || head in context.offlineHeads) {
-                providers += evaluateHead(ProviderTarget(provider, head), logins, pools, context, nowSeconds)
-                coveredKeys += head
-                coveredKeys += provider
-            }
-        }
-        appendDoorOnlyProviders(providers, coveredKeys, context)
-        appendUnauthenticatedProviders(providers, coveredKeys, context)
+    /** The report of [providers], the gateway's providers in lineup order. */
+    public fun report(providers: List<ProviderAvailability>, defaultModel: String?): AvailabilityReport {
         val availableModels = providers.filter { it.status.usable }.flatMap { it.models.readyModels }.distinct()
-        val unavailable = providers.filterNot { it.status.usable }.map {
-            UnavailableProvider(it.provider, it.head, it.status, it.earliestResetEpochSeconds, it.reason)
+        val unavailable = providers.filter { it.status.knownUnavailable }.map {
+            UnavailableProvider(it.provider, it.status, it.earliestResetEpochSeconds, it.reason)
         }
         return AvailabilityReport(
             version = AVAILABILITY_SCHEMA_VERSION,
             providers = providers,
             availableModels = availableModels,
             unavailableProviders = unavailable,
-            defaultModel = context.defaultModel,
+            defaultModel = defaultModel,
         )
     }
 
-    private fun collectHeads(rows: List<JsonObject>, context: AvailabilityContext): List<String> {
-        val ordered = LinkedHashSet<String>()
-        ordered += context.providersByHead.keys
-        ordered += context.modelsByHead.keys
-        rows.forEach { row -> ordered += AvailabilityJsonRead.stringList(row, "heads") }
-        ordered += context.offlineHeads
-        return ordered.toList()
-    }
-
-    private fun resolveProviderName(head: String, logins: List<JsonObject>, context: AvailabilityContext): String =
-        context.providersByHead[head]
-            ?: logins.firstNotNullOfOrNull { AvailabilityJsonRead.nonBlank(it, "provider") }
-            ?: head
-
-    private fun resolveModels(target: ProviderTarget, context: AvailabilityContext): List<String> =
-        context.doorProviders[target.provider]?.takeIf { it.isNotEmpty() }
-            ?: context.modelsByHead[target.head]?.takeIf { it.isNotEmpty() }
-            ?: context.modelsByHead[target.provider].orEmpty()
-
-    private fun appendDoorOnlyProviders(
-        providers: MutableList<ProviderAvailability>,
-        coveredKeys: MutableSet<String>,
-        context: AvailabilityContext,
-    ) {
-        context.doorProviders.forEach { (providerKey, models) ->
-            if (providerKey !in coveredKeys) {
-                providers += ProviderAvailability(
-                    target = ProviderTarget(providerKey, providerKey),
-                    status = AvailabilityStatus.AVAILABLE,
-                    counts = AccountCounts(open = 1, total = 1),
-                    models = ProviderModelAvailability(readyModels = models, heldModels = emptyList()),
-                    earliestResetEpochSeconds = null,
-                    reason = "ready on door",
-                    accounts = emptyList(),
-                )
-                coveredKeys += providerKey
-            }
-        }
-    }
-
-    private fun appendUnauthenticatedProviders(
-        providers: MutableList<ProviderAvailability>,
-        coveredKeys: MutableSet<String>,
-        context: AvailabilityContext,
-    ) {
-        context.unauthenticatedProviders.forEach { (providerKey, why) ->
-            if (providerKey !in coveredKeys) {
-                providers += ProviderAvailability(
-                    target = ProviderTarget(providerKey, providerKey),
-                    status = AvailabilityStatus.UNAUTHENTICATED,
-                    counts = AccountCounts(open = 0, total = 0),
-                    models = ProviderModelAvailability(),
-                    earliestResetEpochSeconds = null,
-                    reason = why.ifBlank { "not signed in" },
-                    accounts = emptyList(),
-                )
-                coveredKeys += providerKey
-            }
-        }
-    }
-
-    private fun aggregateProvider(
-        target: ProviderTarget,
+    internal fun aggregateProvider(
+        provider: String,
         accounts: List<AccountStatusView>,
         candidateModels: List<String>,
-        offline: Boolean,
         nowSeconds: Long,
     ): ProviderAvailability {
-        if (offline) {
-            val counts = AccountCounts(open = 0, total = accounts.size)
-            val reason = reasons.providerReason(AvailabilityStatus.OFFLINE, counts, accounts, emptyList(), null)
-            return ProviderAvailability(
-                target = target,
-                status = AvailabilityStatus.OFFLINE,
-                counts = counts,
-                models = ProviderModelAvailability(),
-                earliestResetEpochSeconds = null,
-                reason = reason,
-                accounts = accounts,
-            )
-        }
         val openAccounts = accounts.filter(AccountStatusView::available)
         val counts = AccountCounts(open = openAccounts.size, total = accounts.size)
         val allUnauth = accounts.isEmpty() || accounts.all { it.status == AvailabilityStatus.UNAUTHENTICATED }
@@ -164,7 +53,7 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
         val status = resolveProviderStatus(allUnauth, openAccounts, candidateModels, modelAvailability)
         val earliestReset = computeEarliestReset(status, accounts, modelAvailability.heldModels, nowSeconds)
         val reason = reasons.providerReason(status, counts, accounts, modelAvailability.heldModels, earliestReset)
-        return ProviderAvailability(target, status, counts, modelAvailability, earliestReset, reason, accounts)
+        return ProviderAvailability(provider, status, counts, modelAvailability, earliestReset, reason, accounts)
     }
 
     private fun aggregateModels(
@@ -251,7 +140,7 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
         return when (status) {
             AvailabilityStatus.EXHAUSTED, AvailabilityStatus.PARTIAL -> (accountResets + heldResets).minOrNull()
             AvailabilityStatus.AVAILABLE,
-            AvailabilityStatus.OFFLINE,
+            AvailabilityStatus.UNKNOWN,
             AvailabilityStatus.UNAUTHENTICATED,
             -> accountResets.minOrNull()
         }

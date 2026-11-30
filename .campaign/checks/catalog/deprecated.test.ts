@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { lane, toDoor } from "../door/lib/claude.ts";
+import { toDoor } from "../door/lib/claude.ts";
 import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
@@ -65,14 +65,6 @@ describe("gw-deprecated", () => {
     }
   });
 
-  test("with claude on its head, the line says splice claude door comes first", async () => {
-    expect(s.cli(["claude", "head"]).code).toBe(0);
-    expect(lane(s).lane).toBe("head");
-    const line = oneLine((await launchOf(s, "claude-astra")).warning);
-    expect(line).toContain(MOVE);
-    expect(line).toContain(`/model ${ASTRA}`);
-    toDoor(s);
-  });
 
   test("claude started in a head's own Claude folder says the same line, naming that head's model", async () => {
     await launchOf(s, "claude-astra");

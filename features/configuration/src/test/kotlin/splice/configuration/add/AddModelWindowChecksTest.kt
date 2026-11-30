@@ -1,4 +1,4 @@
-// What the add checks conclude about a provider's model list and the context windows a head declares.
+// What the add checks conclude about a provider's model list and the context windows its rows declare.
 package splice.configuration.add
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,7 +30,7 @@ class AddModelWindowChecksTest {
             AddHttpReply(200, body)
         }
         val checks = AddChecks(output, http)
-        val prepare = AddPrepare(output, checks, AddPrompter { _, default -> default }, HeadPortBindable { true })
+        val prepare = AddPrepare(output, checks, AddPrompter { _, default -> default })
         val args = AddArgs(
             profile = "api-key",
             name = "fw",

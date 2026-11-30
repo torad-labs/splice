@@ -52,6 +52,18 @@ public fun interface HeadRestart {
     /** The head's own restart: it reads each login it holds again and lets go of the limits it kept. */
     public suspend fun restart()
 
+    /** A login it holds, [label] (null for its first login), was signed in again; true when the command restarted for
+     *  it. A head restarts. A provider the gateway serves lets go of only that login's hold, and keeps every running
+     *  turn, every other login's hold and every session's account. */
+    public suspend fun signedInAgain(label: String?): Boolean {
+        restart()
+        return true
+    }
+
+    /** Whether a login may be removed or renamed while the command runs. A head restarts for it. A provider the gateway
+     *  serves reads its logins only when splice starts, so it would go on using the old login until then. */
+    public val followsLogins: Boolean get() = true
+
     /** Whether the running head holds the login labelled [label]. */
     public fun holds(label: String): Boolean = true
 

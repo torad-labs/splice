@@ -811,7 +811,7 @@ the interval (every 1, 2, 5, 10 or 15 minutes):
 
 Heads using an API key do not poll, and a login forwarded from Claude Code gets no usage reading. Set
 `CLAUDEX_QUOTA_POLL=off` in the daemon's environment to disable polling, then restart the daemon after pending work
-finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints commands, logins and
+finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints providers, logins and
 plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Account headroom** rail on
 Sessions. More on the figures is in
 [interpretability-and-observability.md](interpretability-and-observability.md#plan-usage-and-soft-warnings).
@@ -883,16 +883,15 @@ messages other sessions. There is one manager: the console resumes it when it ex
 message.
 
 The routes are `GET /api/manager` (its state, read only: `off`, `resumable` or `live`, its head, its session id, the
-heads it could run on and their readiness), `POST /api/manager/start` (`{"head": "<command>"}`; finds, adopts, resumes
-or starts it, never a second one) and `POST /api/manager/head` (`{"head": "<command>"}`; moves the running manager to
-another head, keeping the conversation, or keeps the head for its next start). Its session, head and your yes are kept in
+heads it could run on and their readiness), and `POST /api/manager/start` (`{"head": "<command>"}`; finds, adopts, resumes
+or starts it, never a second one). Its session, head and your yes are kept in
 `manager.json` in the state directory.
 
 Where the composer sends a message to the manager: on Sessions with nothing open and no `@`, and on Accounts always.
 If the manager is not running, the composer starts it first; the console does not ask which head. It starts it on the
 head splice has on record for it, else on the first head `GET /api/manager` offers that is ready, else on the first
 head it offers, else on the first command splice lists. To choose the head yourself, post `{"head": "<command>"}` to
-`/api/manager/start` (or, while it runs, to `/api/manager/head`) with the management key. A start that fails says
+`/api/manager/start` with the management key. A start that fails says
 **The manager did not start: <reason>**, and one that is still coming up says **The manager is starting. Send again in
 a moment**. A start that has to ask Claude Code something first (folder trust, a permission) answers 202.
 

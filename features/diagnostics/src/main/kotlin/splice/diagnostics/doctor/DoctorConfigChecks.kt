@@ -83,12 +83,7 @@ internal class DoctorConfigChecks(
         )
         is DoctorTopology.Parsed -> {
             val topology = topo.topology
-            val heads = topology.heads.entries.joinToString(", ") { (k, h) -> "$k → ${h.claude.command ?: k}" }
-            val summary = if (topology.heads.isEmpty()) {
-                unfinishedSetup("$configPath, not set up yet: no plan connected", "splice setup")
-            } else {
-                DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, ${topology.heads.size} head(s): $heads")
-            }
+            val summary = declared(topology, configPath)
             val brokenRefs = topology.heads.filterValues { it.provider !in topology.providers }.map { (key, head) ->
                 DoctorCheck(
                     CHECK_TOPOLOGY,
@@ -116,6 +111,18 @@ internal class DoctorConfigChecks(
                 traces.traceChecks(topology, runningTrace) + localRuntime.localChecks(topology, live) +
                 localRuntime.servedWindowChecks(topology)
         }
+    }
+
+    /** What the file declares (Nov 30, 2026): its providers, which the gateway serves. Whether it serves any of them is
+     *  the daemon section's to say (DoctorHeadChecks.gatewayChecks); a file with no provider has nothing to serve and
+     *  is not set up. */
+    private fun declared(topology: Topology, configPath: Path): DoctorCheck {
+        if (topology.providers.isEmpty()) {
+            return unfinishedSetup("$configPath, not set up yet: no provider connected", "splice setup")
+        }
+        val providers = topology.providers.keys.joinToString(", ")
+        val count = topology.providers.size
+        return DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, $count provider(s): $providers")
     }
 
     /** upgrade-compat (Nov 23, 2026): each value a head holds that its provider should hold for the gateway, which boot

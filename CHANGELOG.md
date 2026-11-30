@@ -13,14 +13,15 @@
   runs on it with. An address naming one command, or picking a login or models, is refused: the door serves every model
   the machine has. A `[remote.<command>]` left from the per-command days still loads, and its launch prints the door's
   add.
-- **Custom heads are deprecated and will be removed in a coming release.** One Claude Code replaces them: `claude`
-  through the Splice gateway, in Claude Code's gateway mode, whose `/model` is the gateway's one list (its
-  `/v1/models`, which Claude Code discovers), the same in every session. Type `claude` and `/model <selector>` for a
-  head's model: every model name of today keeps working. Until they go, every head's command starts Claude Code
-  through the Splice gateway with no model list of its own, and says when it starts that it is going and what to type.
-  `splice claude retire --all` (or `retire <command>`) retires heads now, with a dated backup; `splice claude
-  restore` brings one back exactly as it was; `splice claude check` says whether `claude` on the Splice gateway is the
-  one way Claude Code starts here, with the one list.
+- **Heads are no longer supported: everything runs through `claude` on the gateway.** Type `claude` and
+  `/model <selector>` for any provider's model, and every model name of today keeps working. **Removed:** `splice claude head`, `POST /api/claude/head` and
+  `POST /api/manager/head`; nothing switches `claude` onto a head any more. A `claude` already on a head keeps that
+  lane after the upgrade, and `splice claude door` moves it to the gateway. The `head`,
+  `heads` and `command` aliases of `splice desktop --json`, `splice claude --json` and `splice sessions --json` are
+  gone (read `provider` and `providers`; `splice desktop --json`'s `last_turn` names its `provider`). `splice claude
+  retire --all` (or `retire <command>`) clears the old commands an earlier release linked, such as `claudex`, with a
+  dated backup; `splice claude restore` brings one back exactly as it was; `splice claude check` says whether
+  `claude` on the Splice gateway is the one way Claude Code starts here, with the one list. A `[heads.*]` block in an old `splice.toml` still loads.
 - **A provider is served with no head.** Every provider in `splice.toml` is assembled for the gateway from its own
   table, so the door, the door on your network, a team's door, `splice status` and `splice doctor` all read
   providers, and a `splice.toml` with no `[heads.*]` block serves all three provider formats. A provider carries
@@ -84,6 +85,15 @@
   when it comes alive and then rests, and what a page shows is redrawn only when it changed.
 
 ### Upgrading
+- **`splice status`, `doctor`, `login` and `usage --json` read the gateway, and show no heads.** `splice status` prints one
+  row per provider the gateway serves, left out (with the gateway's reason) or could not start (with why), with its model
+  count, and says to start with `claude` and /model; a local provider whose runtime is silent says so on its row. With
+  the daemon stopped it says what the gateway serves is unknown. Mode and capability lines say what a gateway session
+  gets. `splice doctor` counts an install as set up when the gateway serves a provider, and drops the per-head port
+  and head-count rows. `splice login <provider>` takes a provider's key; `claude` names the one Claude provider. A head's name or
+  command still signs in to the provider it sits on and says, as its launch does, that custom heads are deprecated; it
+  goes when they do. `--label` on a Claude provider names the account its sign-in adds. `splice usage --json` is now version 2, with
+  `providers` in place of `commands`. `GET /api/gateway` gains `providers[].books_key` and `unbuilt_providers`.
 - **A missing `seatd` runtime bundle or managed wrapper policy is an interactive aftercare item, not an automatic
   install (#888, #886).** `splice doctor` warns if Desktop is enabled and `seatd` or the managed wrapper settings are
   missing. Run `splice setup --update`, `splice desktop on`, or `splice desktop wrapper --install` to opt in.
@@ -273,6 +283,11 @@
   model takes.
 
 ### Fixed
+- **`splice claude door` links a Claude Code installed anywhere on PATH, and never says it worked when it didn't.**
+  With no `claude` in `~/.local/bin` (Claude Code from npm, Homebrew or a version manager), the command said
+  "claude is on the door now" with exit 0 and linked nothing. It now links the `claude` your shell's PATH runs in
+  `~/.local/bin` and says where. With no Claude Code on PATH, or a shell that would not reach `~/.local/bin/claude`,
+  it refuses with exit 1, changes nothing, and says what to install or which PATH line to change.
 - **Auto mode works on a session whose model is not Claude's (#920, #922).** Claude Code asks a Claude model to review
   each action in auto mode. On a door with no Anthropic provider (or one at its limit) that request was refused, so
   every reviewed action failed; it now runs on the session's own provider, and a review never moves the session to
@@ -318,6 +333,10 @@
   authenticated**, never from the caller's headers.
 - **A cold start waits out a bound port that is merely slow to answer.**
 - **Each route over one account pool keeps its own wake-up**, so one no longer replaced another's.
+- **`splice trace` reads a provider that has no head.** On a door-only install, `splice trace openrouter` was refused
+  as "no head named 'openrouter'" while its door turns were on disk. A provider the gateway serves with no head is now
+  read by its own name, with `--last`, `--session`, `--turn`, `--json` and `--purge` as for a head, and a name that is
+  neither is refused with the heads and the providers listed.
 
 ## splice v0.6.4: `claude` runs on splice's door, and the door answers on your network - 2026-11-19
 

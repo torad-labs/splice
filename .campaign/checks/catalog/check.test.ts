@@ -17,7 +17,7 @@ setDefaultTimeout(240_000);
 
 interface Start {
   command: string;
-  kind: "claude" | "head" | "launcher";
+  kind: "claude" | "old_command" | "launcher";
   path: string | null;
   gateway: boolean;
   gateway_list: boolean;
@@ -77,7 +77,7 @@ describe("gw-check", () => {
     const claude = said.starts.find((x) => x.kind === "claude");
     expect(claude).toMatchObject({ command: "claude", gateway: true, gateway_list: true });
     for (const command of ["claude-astra", "claude-borealis"]) {
-      expect(said.starts.some((x) => x.kind === "head" && x.command === command)).toBe(true);
+      expect(said.starts.some((x) => x.kind === "old_command" && x.command === command)).toBe(true);
     }
     expect(said.one_way).toBe(false);
   });

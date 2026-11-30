@@ -62,15 +62,52 @@ export function freePort(): Promise<number> {
   });
 }
 
+/** The jar :app:shadowJar writes (`archiveFileName` in app/build.gradle.kts). */
+const BUILD_JAR = "app-all.jar";
+
+/** Where Claude Code and Claude Desktop read an administrator's managed settings on Linux. Both programs hard-code
+ *  these folders: no environment variable or flag moves them or turns them off. */
+const HOST_POLICY_DIRS = ["/etc/claude-code", "/etc/claude-desktop"];
+
 /** Locate the splice gateway jar from SPLICE_JAR or app/build/libs. */
 export function resolveJar(): string {
   const fromEnv = process.env.SPLICE_JAR?.trim();
   if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  const candidate = join(REPO_ROOT, "app", "build", "libs", "splice-gateway-all.jar");
+  const candidate = join(REPO_ROOT, "app", "build", "libs", BUILD_JAR);
   if (existsSync(candidate)) return candidate;
   throw new Error(
-    "splice jar not found; set SPLICE_JAR=/path/to/splice-gateway-all.jar or build :app:shadowJar",
+    `splice jar not found; set SPLICE_JAR=/path/to/splice.jar or build :app:shadowJar (it writes app/build/libs/${BUILD_JAR})`,
   );
+}
+
+/** The managed-settings folders of this machine that the sandboxed Claude would read. */
+export function hostPolicyDirs(): string[] {
+  return HOST_POLICY_DIRS.filter((dir) => existsSync(dir));
+}
+
+/** The two JVM properties that point splice's own reads of managed settings at files inside the sandbox root, where
+ *  nothing exists. They move splice's reads only: Claude Code and Desktop need the mount below. */
+export function policyJavaArgs(root: string): string[] {
+  return [
+    `-Dsplice.managedSettingsDir=${join(root, "policy", "claude-code")}`,
+    `-Dsplice.desktopManagedFile=${join(root, "policy", "claude-desktop", "managed-settings.json")}`,
+  ];
+}
+
+/** What launches Desktop, hiding the machine's managed-settings folders behind empty ones when it can. A private mount
+ *  namespace (bubblewrap) is the only way: the folders are fixed paths inside the programs. Without bubblewrap the
+ *  sandbox cannot hide them, so it says which ones Desktop will read. */
+export function desktopLaunchPrefix(dirs: string[] = hostPolicyDirs()): string[] {
+  if (dirs.length === 0) return [];
+  const bwrap = Bun.which("bwrap");
+  if (!bwrap) {
+    console.error(
+      `sandbox warning: ${dirs.join(" and ")} exist${dirs.length === 1 ? "s" : ""} on this machine and Desktop will ` +
+        "read them, so this sandbox is not isolated from that policy. Install bubblewrap (bwrap) and the sandbox hides them.",
+    );
+    return [];
+  }
+  return [bwrap, "--bind", "/", "/", "--dev-bind", "/dev", "/dev", ...dirs.flatMap((dir) => ["--tmpfs", dir])];
 }
 
 /** Build the completely isolated environment for splice and Desktop inside `root`. */
@@ -179,7 +216,7 @@ export function runSpliceCli(
   args: string[],
   display?: string,
 ): { code: number; stdout: string; stderr: string } {
-  const r = spawnSync("java", ["-jar", jar, ...args], {
+  const r = spawnSync("java", [...policyJavaArgs(root), "-jar", jar, ...args], {
     env: sandboxEnv(root, display),
     encoding: "utf8",
     timeout: 60_000,
@@ -200,19 +237,27 @@ async function startDaemon(
     "[daemon]",
     `control_port = ${controlPort}`,
     "",
-    "[heads.sandbox]",
-    'command = "claude-sandbox"',
-    `port = ${headPort}`,
-    'provider = "openai-compat"',
+    "[providers.sandbox]",
+    'dialect = "openai-chat"',
     `base_url = "${baseUrl}"`,
-    'api_key = "sandbox-key"',
-    'model = "sandbox-model"',
+    'auth = { kind = "api-key", env = "SPLICE_SANDBOX_KEY" }',
+    "[[providers.sandbox.models]]",
+    'id = "sandbox-model"',
+    "context_window = 200000",
+    "",
+    "[heads.sandbox]",
+    'provider = "sandbox"',
+    `port = ${headPort}`,
+    'discovery_prefix = "claude-sandbox--"',
+    'pinned_model = "sandbox-model"',
+    "[heads.sandbox.claude]",
+    'command = "claude-sandbox"',
     "",
   ].join("\n");
   writeFileSync(join(cfgDir, "splice.toml"), toml, "utf8");
   const logFd = openSync(join(root, "logs", "daemon.log"), "a");
-  const child = spawn("java", ["-jar", jar, "daemon", "--foreground"], {
-    env: sandboxEnv(root),
+  const child = spawn("java", [...policyJavaArgs(root), "-jar", jar, "daemon", "--foreground"], {
+    env: { ...sandboxEnv(root), SPLICE_SANDBOX_KEY: "sandbox-key" },
     detached: true,
     stdio: ["ignore", logFd, logFd],
   });
@@ -243,9 +288,11 @@ export function launchDesktop(root: string, display: string): number {
   }
   const env = sandboxEnv(root, display);
   const logFd = openSync(join(root, "logs", "desktop.log"), "a");
+  const [launcher, ...launcherArgs] = [...desktopLaunchPrefix(), "dbus-run-session"];
   const child = spawn(
-    "dbus-run-session",
+    launcher!,
     [
+      ...launcherArgs,
       "--",
       DESKTOP_BIN,
       "--password-store=basic",

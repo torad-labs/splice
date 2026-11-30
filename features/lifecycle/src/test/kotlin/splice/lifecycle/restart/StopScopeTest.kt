@@ -28,11 +28,19 @@ class StopScopeTest {
     }
 
     @Test
-    fun `no ports from either source is degraded and says both failed`() {
+    fun `a daemon that lists no head, a providers-only install's, has no head port to warn about`() {
         val scope = StopScope(Reading.Answered(emptyList()), emptyList())
 
+        assertEquals(emptyList<Int>(), scope.ports)
+        assertNull(scope.unseen, "a daemon with no heads holds no head port")
+    }
+
+    @Test
+    fun `a head list that did not answer, with no port in the toml, is degraded and says so`() {
+        val scope = StopScope(Reading.Refused, emptyList())
+
         assertTrue(scope.degraded)
-        assertTrue(scope.unseen.orEmpty().contains("unreachable"), scope.unseen)
+        assertTrue(scope.unseen.orEmpty().contains("did not answer"), scope.unseen)
     }
 
     @Test

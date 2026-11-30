@@ -19,6 +19,7 @@ import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.CompactionWaitMode
+import splice.lifecycle.upgrade.InflightRead
 import splice.lifecycle.upgrade.JdkUpgradeInflight
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
@@ -171,7 +172,9 @@ public class RestartCommand(
             )
         }
         output.line("splice: stopping daemon $running on :$port…")
-        return daemonStop.stopDaemon(port, key, scope.ports, drainSeconds).also { stopped ->
+        // The daemon's own count, heads and gateway routes alike; a read that could not count is no zero.
+        val inFlight = (JdkUpgradeInflight(env, port)() as? InflightRead.Count)?.turns
+        return daemonStop.stopDaemon(port, key, scope.ports, drainSeconds, inFlight).also { stopped ->
             if (!stopped) output.line("splice: the daemon did not stop; terminate it manually and retry")
         }
     }

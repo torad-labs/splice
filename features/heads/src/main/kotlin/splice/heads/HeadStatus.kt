@@ -13,6 +13,7 @@ import splice.core.GATEWAY_VERSION
 import splice.core.head.GateHealth
 import splice.core.head.GatePhase
 import splice.core.head.Head
+import splice.core.head.TurnRouteLifetime
 
 /** Projects the current state of one runtime head using the established control API shape. */
 public object HeadStatus {
@@ -46,6 +47,14 @@ public object HeadStatus {
         put("maxInflight", if (gate.limit <= 0) null else gate.limit)
         put("health", healthJson(head, h))
         putJsonArray("pids") { pids.forEach { add(JsonPrimitive(it)) } }
+    }
+
+    /** A route the gateway serves for a provider, as a restart reads it: its key, whether its answering turns outlive a
+     *  hand-over, and its gate in the shape a head row carries. */
+    public fun routeJson(route: TurnRouteLifetime): JsonObject = buildJsonObject {
+        put("key", route.key)
+        put("hands_over", route.handsOver)
+        put("gate", gateJson(route.gate()))
     }
 
     /** The gate's own reading: what it holds, what it has held, and the limits that reading is judged

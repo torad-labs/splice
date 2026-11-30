@@ -4,6 +4,7 @@
 // every provider. A provider that cannot be built is left out with a line saying why; it never stops the daemon.
 package splice.app.head
 
+import splice.app.control.GatewayRoutes
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
@@ -27,7 +28,7 @@ internal class ServedProviderAssembly(
     private val buildInputs: HeadBuildInputs,
     private val managedHeadFactory: ManagedHeadFactory,
     private val log: LogSink,
-) : ServingProviders {
+) : ServingProviders, GatewayRoutes {
     private val keys = BooksKeys(topology)
     private val logins = ProviderLogins()
     private val served = CopyOnWriteArrayList<ServedProvider>()
@@ -65,7 +66,7 @@ internal class ServedProviderAssembly(
     override fun unbuilt(): Map<String, String> = unbuilt.toSortedMap()
 
     /** The direct routes join the heads in the daemon's drain and handover phases. */
-    fun running(): List<ProviderRuntime> = runtimes.toList()
+    override fun running(): List<ProviderRuntime> = runtimes.toList()
 
     private fun selectionOf(key: String, config: ProviderConfig) =
         GatewayProviderRoute(key, config, publishedOnly = key in topology.server.upstreams).assembly

@@ -26,6 +26,7 @@ import splice.core.wire.ControlFields.KEY
 import splice.core.wire.ControlFields.LABEL
 import splice.diagnostics.logs.HeadLogSource
 import splice.diagnostics.logs.LOG_MAX_LINES
+import splice.heads.HeadStatus
 import splice.heads.HeadStatusListing
 import splice.heads.ListHeads
 import splice.sessions.http.StartCommand
@@ -59,6 +60,7 @@ internal class FleetMount(
                 if (refused == null) status else JsonObject(status + cannotStart(refused))
             }
         },
+        HeadStatusListing { ports.lifecycle.gatewayRoutes?.running().orEmpty().map(HeadStatus::routeJson) },
     )
 
     private fun cannotStart(refused: StartCommand.Refused): Map<String, JsonPrimitive> = buildMap {

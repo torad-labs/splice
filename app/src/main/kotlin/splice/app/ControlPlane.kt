@@ -21,6 +21,7 @@ import splice.app.control.ControlReadings
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.FailedHeads
+import splice.app.control.GatewayRoutes
 import splice.app.control.HandOver
 import splice.app.control.KeyRotation
 import splice.app.control.ManagedHead
@@ -236,6 +237,9 @@ internal class ControlPlane(
     /** #523: the hand-over's two requests, assigned by Daemon before [start] and published to the lifecycle routes. */
     internal var handOver: HandOver? = null
 
+    /** The gateway's provider routes, assigned by Daemon before [start] and published to the lifecycle routes. */
+    internal var gatewayRoutes: GatewayRoutes? = null
+
     /** Constructs and binds the control plane. Returns null (having already called
      *  [shutdownDaemon] and logged) when the bind fails — defense in depth for the
      *  restart-into-a-still-bound-port race (BS-4 DEFECT B): unlike a per-head start, an uncaught
@@ -338,6 +342,7 @@ internal class ControlPlane(
         srv.ports.sessionFallbacks = sessionFallbacks
         srv.ports.lifecycle.keyRotation = KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log)
         srv.ports.lifecycle.handOver = handOver
+        srv.ports.lifecycle.gatewayRoutes = gatewayRoutes
         providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
         providerAssembly.claudePoolChanges.watch(probeScope, log)
         srv.ports.budgetSpending = console.budgets

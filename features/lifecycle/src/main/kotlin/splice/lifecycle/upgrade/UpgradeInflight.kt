@@ -1,6 +1,6 @@
 // NEW: v0.4.0 FEATURES.md §5 — the daemon's in-flight count as `splice upgrade` reads it — the sum
-// of every head's gate.inflight on /api/heads, with the mgmt key. Split from UpgradeDaemon.kt
-// (concentration, 2026-09-13). V4-216: `splice restart` reads it too, for the compact slots alone.
+// of every head's and every gateway provider route's gate.inflight on /api/heads, with the mgmt key. Split from
+// UpgradeDaemon.kt (concentration, 2026-09-13). V4-216: `splice restart` reads it too, for the compact slots alone.
 package splice.lifecycle.upgrade
 
 import kotlinx.serialization.json.Json
@@ -119,9 +119,12 @@ internal class JdkUpgradeInflight(
         InflightRead.Unknown("the control port did not answer (${SafeFailureText.render(e)})")
     }
 
-    /** Every head must report gate.inflight; one that does not makes the whole read Unknown. */
+    /** Every head, and every route the gateway serves for a provider (`providers`, which a daemon from before the
+     *  gateway does not list), must report gate.inflight; one that does not makes the whole read Unknown. */
     private fun counted(body: String): InflightRead {
-        val heads = json.parseToJsonElement(body).jsonObject.getValue("heads").jsonArray.map { it.jsonObject }
+        val listing = json.parseToJsonElement(body).jsonObject
+        val heads = (listing.getValue("heads").jsonArray + (listing["providers"] as? JsonArray).orEmpty())
+            .map { it.jsonObject }
         val counts = heads.map { head ->
             JsonScalars.str(head["gate"] as? JsonObject, "inflight")?.toIntOrNull()
         }

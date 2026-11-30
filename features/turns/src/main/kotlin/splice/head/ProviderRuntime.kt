@@ -9,6 +9,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.failure.VoiceFacts
+import splice.core.head.CompactionHold
 import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
 import splice.core.head.TurnRouteLifetime
@@ -42,7 +43,14 @@ public class ProviderRuntime(
     private var phase = Phase.SERVING
     private var drained = false
 
-    public val key: String get() = turns.provider.key
+    override val key: String get() = turns.provider.key
+
+    override val handsOver: Boolean get() = turns.provider.finishesTurnsWhenRetired
+
+    override val compactionHold: CompactionHold = CompactionHold(turns.window::holdCompactions)
+
+    /** The gateway's turns on this provider, read as a head's gate is: what a restart waits for and would cut. */
+    override fun gate(): GateHealth = turns.diagnostics.healthSnapshot(running = phase == Phase.SERVING, port = 0).gate
 
     /** The gateway's own [turn], with no door of this provider's own: [call] is served straight into admission, the
      *  body, door and window being [turn]'s and every header the call's. */

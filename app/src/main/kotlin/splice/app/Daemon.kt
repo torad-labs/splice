@@ -371,6 +371,7 @@ public class Daemon(
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
         controlPlane.adopted = adopted
         controlPlane.handOver = handOver
+        controlPlane.gatewayRoutes = providers
         headServerFactory.adopted = adopted
         controlPlane.prepareModObservations(topology.providers)
         // door-default, decision 9: the head keyed `claude` hands the door's models to their heads once the door opens.

@@ -12,20 +12,12 @@ public fun interface CompactionHold {
 }
 
 public interface Head : TurnRouteLifetime {
-    public val key: String
     public val label: String
     public val port: Int
 
-    /** Whether a turn already answering on this head finishes on the running daemon at a hand-over; false on a
-     *  provider that stops whole at a restart (Muse, or a local runtime with slot_affinity). */
-    public val handsOver: Boolean get() = true
-
     public suspend fun start()
 
-    /** A restart is about to read the compactions in flight and then stop: [CompactionHold.hold] makes a NEW
-     *  compaction wait at admission instead of starting one the stop's drain would cut, and the drain answers it with
-     *  the stopping refusal its client retries against the next daemon. Null on a head that runs no turns. */
-    public val compactionHold: CompactionHold? get() = null
+    override fun gate(): GateHealth = healthSnapshot().gate
 
     public suspend fun restart() {
         stop()

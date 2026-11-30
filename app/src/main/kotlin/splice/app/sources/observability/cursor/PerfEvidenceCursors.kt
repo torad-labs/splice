@@ -7,6 +7,7 @@ import splice.app.sources.observability.PerfSourceCosts
 import splice.app.sources.observability.evidenceHeadPattern
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -60,9 +61,11 @@ internal class PerfEvidenceCursors(
             page
         } catch (failure: PerfReadRefusal) {
             failed(request, failure.issue)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_evidence_cursors.execute_io", failure)
             failure(request, "expired", "cursor_read_error")
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_evidence_cursors.execute_invalid", failure)
             failure(request, "invalid", "cursor_invalid_or_changed")
         } finally {
             if (!retained) lease.close()

@@ -9,6 +9,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import java.io.BufferedReader
 import java.io.InputStream
@@ -84,7 +85,8 @@ internal class McpLegacySse(
         val named = event?.let {
             try {
                 target.url.resolve(it.data.trim())
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("mcp_legacy_sse.resolve_endpoint", failure)
                 null
             }
         }

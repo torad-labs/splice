@@ -1,12 +1,15 @@
 // NEW: account-only generation reads reuse the perf framer and exact product append proofs.
 package splice.app.sources
 
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlAppendProof
 import splice.core.util.JsonlAppendReceipt
 import splice.core.util.JsonlFileVersion
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.READ
@@ -158,10 +161,14 @@ internal class PerfAccountRows(private val scanBytes: Long) {
         return digest.digest()
     }
 
-    fun version(path: Path): JsonlFileVersion? = try {
-        JsonlAppendProof.version(path).also { if (!it.regular) throw IOException("not a regular perf generation") }
-    } catch (_: NoSuchFileException) {
-        null
+    fun version(path: Path): JsonlFileVersion? {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            JsonlAppendProof.version(path).also { if (!it.regular) throw IOException("not a regular perf generation") }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_account_rows.version_missing", failure)
+            null
+        }
     }
 }
 

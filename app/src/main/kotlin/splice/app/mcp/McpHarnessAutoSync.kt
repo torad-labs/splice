@@ -18,6 +18,7 @@ import splice.core.mcp.McpHarness
 import splice.core.mcp.McpUserRegistry
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.upstream.Ticker
@@ -189,17 +190,16 @@ internal class McpHarnessAutoSync(
         } else {
             FileStamp(Files.getLastModifiedTime(path), Files.size(path))
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_harness_auto_sync.stat", failure)
         null
     }
 
     private suspend inline fun runSafe(phase: String, block: () -> Unit) {
-        Cancellables.discard(
-            Cancellables.runCatchingCancellable { block() }.onFailure { failure ->
-                log("[mcp-sync] $phase error (${SafeFailureText.render(failure)})\n")
-            },
-            "auto-sync failures are logged and the watcher stays alive",
-        )
+        val result = Cancellables.runCatchingCancellable { block() }.onFailure { failure ->
+            log("[mcp-sync] $phase error (${SafeFailureText.render(failure)})\n")
+        }
+        HandledFailures.recordResult(result, "mcp_harness_auto_sync.$phase")
     }
 
     private data class FileStamp(val modified: FileTime, val size: Long)

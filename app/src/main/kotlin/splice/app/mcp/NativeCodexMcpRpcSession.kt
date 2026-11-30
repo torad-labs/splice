@@ -116,8 +116,8 @@ internal class NativeCodexMcpRpcSession(
         val line = blockingIo { reader.readLine() } ?: fail(CODEX_RPC_PROTOCOL_REASON)
         return try {
             json.parseToJsonElement(line) as? JsonObject ?: fail(CODEX_RPC_PROTOCOL_REASON)
-        } catch (_: SerializationException) {
-            fail(CODEX_RPC_PROTOCOL_REASON)
+        } catch (failure: SerializationException) {
+            fail(CODEX_RPC_PROTOCOL_REASON, failure)
         }
     }
 
@@ -136,14 +136,16 @@ internal class NativeCodexMcpRpcSession(
                     continuation.resumeWith(Result.success(operation()))
                 } catch (failure: IOException) {
                     continuation.resumeWith(Result.failure(failure))
-                } catch (_: SecurityException) {
-                    continuation.resumeWith(Result.failure(NativeCodexMcpRpcFailure(CODEX_RPC_PROTOCOL_REASON)))
+                } catch (failure: SecurityException) {
+                    val wrapped = NativeCodexMcpRpcFailure(CODEX_RPC_PROTOCOL_REASON, failure)
+                    continuation.resumeWith(Result.failure(wrapped))
                 }
             }
             try {
                 ioDispatcher.dispatch(continuation.context, worker)
-            } catch (_: RejectedExecutionException) {
-                continuation.resumeWith(Result.failure(NativeCodexMcpRpcFailure(CODEX_RPC_PROTOCOL_REASON)))
+            } catch (failure: RejectedExecutionException) {
+                val wrapped = NativeCodexMcpRpcFailure(CODEX_RPC_PROTOCOL_REASON, failure)
+                continuation.resumeWith(Result.failure(wrapped))
             }
         }
 
@@ -153,7 +155,7 @@ internal class NativeCodexMcpRpcSession(
         } catch (timeout: TimeoutCancellationException) {
             close()
             currentCoroutineContext().ensureActive()
-            throw NativeCodexMcpRpcFailure(CODEX_RPC_TIMEOUT_REASON).also { it.initCause(timeout) }
+            throw NativeCodexMcpRpcFailure(CODEX_RPC_TIMEOUT_REASON, timeout)
         } catch (cancelled: CancellationException) {
             close()
             rethrow(cancelled)
@@ -168,5 +170,6 @@ internal class NativeCodexMcpRpcSession(
 
     private fun rethrow(cancelled: CancellationException): Nothing = throw cancelled
 
-    private fun fail(reason: String): Nothing = throw NativeCodexMcpRpcFailure(reason)
+    private fun fail(reason: String, cause: Throwable? = null): Nothing =
+        throw NativeCodexMcpRpcFailure(reason, cause)
 }

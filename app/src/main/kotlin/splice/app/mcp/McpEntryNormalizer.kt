@@ -13,6 +13,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.app.MCP_HUB_FRONT_PORT
 import splice.client.mcp.MCP_HEAD_HEADER
 import splice.core.config.Knob
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.URI
 import java.net.URISyntaxException
@@ -70,7 +71,8 @@ internal class McpEntryNormalizer(
         val loopback = host in setOf(LOOPBACK_IP, LOOPBACK_HOST, LOOPBACK_V6, LOOPBACK_V6_BRACKETED)
         val onSplicePort = uri.port in splicePorts
         loopback && onSplicePort && uri.path.orEmpty().startsWith(SPLICE_MCP_PATH_PREFIX)
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("mcp_entry_normalizer.parse_url", failure)
         val lower = rawUrl.lowercase()
         splicePorts.any { port ->
             lower.startsWith("http://$LOOPBACK_IP:$port$SPLICE_MCP_PATH_PREFIX") ||

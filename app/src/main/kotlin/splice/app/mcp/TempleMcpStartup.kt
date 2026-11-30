@@ -10,6 +10,7 @@ import splice.client.mcp.TempleMcpEntry
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.upstream.codemode.ProcessDispatchers
@@ -52,7 +53,8 @@ internal class TempleMcpStartup(private val paths: StatePaths, private val log: 
     private fun frontAnswers(port: Int): Boolean = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), HUB_FRONT_CONNECT_MS) }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("temple_mcp_startup.probe_front", failure)
         false
     }
 

@@ -3,6 +3,7 @@ package splice.app.sources.observability
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.core.perf.observation.PerfObservation
+import splice.core.util.HandledFailures
 import splice.usage.perf.history.PerfEvidenceQuery
 import java.security.MessageDigest
 
@@ -11,7 +12,8 @@ internal object PerfEvidenceCodec {
 
     fun decode(raw: String): PerfObservation? = try {
         json.decodeFromString<PerfObservation>(raw)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("perf_evidence_codec.decode", failure)
         null
     }
 

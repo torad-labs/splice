@@ -4,6 +4,7 @@ package splice.app.sources
 import splice.app.sources.dense.PerfCachedEntry
 import splice.app.sources.dense.PerfEntryFactory
 import splice.app.sources.dense.PerfGenerationRef
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlAppendProof
 import splice.core.util.JsonlAppendReceipt
 import splice.core.util.JsonlFileVersion
@@ -33,7 +34,8 @@ internal data class PerfReadVersion(
                 }
                 else -> false
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_read_version.coherent", failure)
             false
         }
     }
@@ -106,7 +108,8 @@ internal class PerfCachedGeneration(path: Path, var priority: Int, entries: Perf
         if (complete <= 0L || complete > size) return false
         return try {
             PerfFileStamp(path).identity(path) != held
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_cached_generation.copied_to", failure)
             true
         }
     }

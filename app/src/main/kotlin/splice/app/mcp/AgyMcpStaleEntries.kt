@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.client.mcp.TEMPLE_MCP_NAME
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import java.io.IOException
@@ -77,7 +78,8 @@ internal class AgyMcpStaleEntries(
         try {
             Socket().use { it.connect(InetSocketAddress(host, port), AGY_PORT_PROBE_TIMEOUT_MS) }
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("agy_mcp_stale_entries.probe_port", failure)
             false
         }
     },
@@ -165,7 +167,8 @@ internal class AgyMcpStaleEntries(
         } else {
             false
         }
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("agy_mcp_stale_entries.parse_url", failure)
         false
     }
 

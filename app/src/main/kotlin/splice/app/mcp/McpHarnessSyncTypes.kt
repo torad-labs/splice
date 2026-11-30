@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.McpBearer
 import splice.core.mcp.McpHarness
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -60,7 +61,8 @@ internal data class McpHarnessSyncSeams(
             try {
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), HUB_FRONT_CONNECT_MS) }
                 true
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("mcp_harness_sync.probe_front", failure)
                 false
             }
         }

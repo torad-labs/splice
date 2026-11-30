@@ -1,5 +1,7 @@
 package splice.app.mcp
 
+import splice.core.util.HandledFailures
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -50,9 +52,11 @@ internal class NativeCodexDaemonListeners {
     private fun descriptorInode(descriptor: Path): String? = try {
         val target = Files.readSymbolicLink(descriptor).toString()
         socketDescriptor.matchEntire(target)?.groupValues?.getOrNull(1)
-    } catch (_: java.io.IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_daemon_listeners.read_fd_io", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_daemon_listeners.read_fd_security", failure)
         null
     }
 

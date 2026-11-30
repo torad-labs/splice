@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.InvalidPathException
@@ -21,10 +22,10 @@ internal class NativeCodexMcpLayers {
             session.request("config/read", buildJsonObject { put("includeLayers", true) })
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: NativeCodexMcpRpcFailure) {
-            fail(CODEX_CONFIG_READ_REASON)
-        } catch (_: IOException) {
-            fail(CODEX_CONFIG_READ_REASON)
+        } catch (failure: NativeCodexMcpRpcFailure) {
+            fail(CODEX_CONFIG_READ_REASON, failure)
+        } catch (failure: IOException) {
+            fail(CODEX_CONFIG_READ_REASON, failure)
         }
         val root = response as? JsonObject ?: fail(CODEX_CONFIG_READ_REASON)
         val layers = root["layers"] as? JsonArray
@@ -51,12 +52,14 @@ internal class NativeCodexMcpLayers {
         }
     }
 
-    private fun fail(reason: String): Nothing = throw NativeCodexMcpConfigFailure(reason)
+    private fun fail(reason: String, cause: Throwable? = null): Nothing =
+        throw NativeCodexMcpConfigFailure(reason, cause)
 
     private fun pathOrNull(file: String?): Path? =
         try {
             file?.let { Path.of(it).toAbsolutePath().normalize() }
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("native_codex_mcp_layers.parse_path", failure)
             null
         }
 }

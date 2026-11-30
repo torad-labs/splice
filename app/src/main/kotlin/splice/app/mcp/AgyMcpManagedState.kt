@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -53,7 +54,8 @@ internal class AgyMcpManagedState(paths: StatePaths) {
 
     private fun readTextOrNull(): String? = try {
         if (Files.isRegularFile(file)) Files.readString(file) else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("agy_mcp_managed_state.read", failure)
         null
     }
 

@@ -6,6 +6,7 @@ import splice.app.sources.ParseTally
 import splice.app.sources.PerfLineDecoder
 import splice.app.sources.PerfLineReader
 import splice.app.sources.PerfRowsCache
+import splice.core.util.HandledFailures
 import splice.usage.perf.history.PerfCursorRequest
 import java.io.IOException
 import java.io.OutputStream
@@ -46,7 +47,8 @@ internal class PerfCursorScan(
                 null
             } catch (failure: PerfCursorScanRefusal) {
                 failure.issue
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("perf_cursor_scan.segment_io", failure)
                 "cursor_read_error"
             }
             if (issue != null) {

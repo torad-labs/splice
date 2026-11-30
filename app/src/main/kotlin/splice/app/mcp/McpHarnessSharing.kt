@@ -17,6 +17,7 @@ import splice.core.config.StatePaths
 import splice.core.mcp.McpUserRegistry
 import splice.core.topology.DaemonConfig
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.topology.TopologyLoader
 import java.io.IOException
@@ -74,9 +75,11 @@ internal class McpHarnessSharing(
     private fun readDaemonConfig(): DaemonConfig? = try {
         val path = TopologyLoader.configPath(env)
         if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)).daemon else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_harness_sharing.read_topology", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp_harness_sharing.parse_topology", failure)
         null
     }
 }

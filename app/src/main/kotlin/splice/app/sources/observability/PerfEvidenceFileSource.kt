@@ -5,6 +5,7 @@ import splice.app.sources.observability.cursor.PerfReadRefusal
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
 import splice.core.util.AsyncFileIo
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -60,9 +61,11 @@ public class PerfEvidenceFileSource(
         return lease.use {
             try {
                 coverage.horizon(head)
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("perf_evidence_source.settled_until_io", failure)
                 null
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("perf_evidence_source.settled_until_invalid", failure)
                 null
             }
         }
@@ -146,9 +149,11 @@ public class PerfEvidenceFileSource(
     private fun proof(query: PerfEvidenceQuery): EvidenceProofRead = try {
         val proof = coverage.proof(query)
         EvidenceProofRead(proof, if (proof == null) PerfIssue("evidence_coverage_unknown", EVIDENCE_SOURCE) else null)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_evidence_source.read_proof_io", failure)
         EvidenceProofRead(null, PerfIssue("evidence_proof_read_error", EVIDENCE_SOURCE))
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("perf_evidence_source.read_proof_malformed", failure)
         EvidenceProofRead(null, PerfIssue("evidence_proof_malformed", EVIDENCE_SOURCE))
     }
 
@@ -157,7 +162,8 @@ public class PerfEvidenceFileSource(
             scan.scan()
         } catch (failure: PerfReadRefusal) {
             scan.issues += PerfIssue(failure.issue.code, EVIDENCE_SOURCE)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_evidence_source.scan_io", failure)
             scan.issues += PerfIssue("evidence_read_error", EVIDENCE_SOURCE)
         }
     }

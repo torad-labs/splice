@@ -54,7 +54,7 @@
   const pname = cmd => (provOf(cmd) ? SP.label(provOf(cmd)) : 'Another provider');
   const mainCmd = o => Object.entries(o.by || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || o.cmd;
   const RANK_A = ['var(--seg-a)', 'var(--seg-b)', 'var(--seg-c)', 'var(--seg-d)', 'var(--seg-e)'];
-  const modelName = key => (key ? SP.modelName(key) : 'Model not recorded');
+  const modelName = (key, cmd) => (key ? SP.modelName(key, cmd) : 'Model not recorded');
 
   const OUT = {
     ok: ['OK', 'ok'], empty_message: ['Empty response', 'bad'], client_abort: ['Cancelled', 'quiet'], 'error:stopped': ['Cancelled', 'quiet'],
@@ -203,7 +203,7 @@
       }
       if (u) {
         for (const a of u.accounts || []) add(accounts, a.label || 'No login', { label: a.label || 'No login', cmd }, a, cmd);
-        for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key) }, m, cmd);
+        for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key, cmd) }, m, cmd);
         for (const s of u.sessions || []) {
           const row = sessionRow(s.key), id = row ? row.session_id : s.key;
           add(sessions, id, { id, name: sessName(row, s.key), project: projOf(row) }, s, cmd);
@@ -382,7 +382,7 @@
     if (!rows.length) { box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : 'None')); return; }
     rows.forEach(r => {
       const b = h('button', 'rw press' + (isFailed(r.outcome) ? ' is-bad' : '')); b.type = 'button'; b.dataset.row = A.rows.indexOf(r); b.dataset.request = r.id || ''; b.setAttribute('role', 'listitem');
-      const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model));
+      const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model, r.cmd));
       const s = h('span', 'rw-s'); s.append(h('span', '', r.sessionName), h('small', '', ui.filter && ui.filter.kind === 'text' && found.get(r.id) ? found.get(r.id) : [r.project, r.account].filter(Boolean).join(' · ')));
       const bar = h('span', 'rw-bar'), wait = h('i', 'wait'), stream = h('i', 'stream');
       const tot = Math.min(1, (r.total || 0) / md), w = r.total ? Math.min(tot, ((r.firstByte || 0) / md)) : 0;
@@ -452,7 +452,7 @@
     const fg = h('div', 'lx-figs'); [[n0(hourTotal(i)), 'Requests'], [n0(hourFail(i)), 'Failed'], [usd(hourVal(i)), 'API value']].forEach(([v, w]) => { const d = h('div', 'lx-fig'); d.append(h('b', '', v), h('span', '', w)); fg.append(d); }); body.append(fg);
     listLens(body, provs().filter(p => p.hours[i]).map(p => ({ key: p.cmd, label: p.name, c: pc(p.cmd), requests: p.hours[i], failed: p.hfail[i], value: p.hval[i] })), { head: ['Provider', 'Requests'], sub: x => `${x.failed ? `${n0(x.failed)} failed · ` : ''}${usd(x.value)}` });
   } });
-  const requestLens = r => ({ title: modelName(r.model), dotC: pc(r.cmd), wide: true, fill: body => {
+  const requestLens = r => ({ title: modelName(r.model, r.cmd), dotC: pc(r.cmd), wide: true, fill: body => {
     const [word] = outcome(r.outcome);
     const o = h('div', 'lx-out' + (isFailed(r.outcome) ? ' is-bad' : '')); o.append(outLamp(r.outcome), word, h('span', 'faint', ` · ${when(r.ts)}`)); body.append(o);
     // why a failed request failed: the provider's message where it sent one, else how splice recorded the ending
@@ -487,7 +487,7 @@
     const acts = h('div', 'lx-acts');
     // the document splice kept of what it sent and what came back, in an extra-wide glass, read only once opened
     const full = h('button', 'btn press', 'Full request'); full.type = 'button';
-    full.addEventListener('click', () => { const a = ins.open; open(a, { title: modelName(r.model), dotC: pc(r.cmd), xwide: true, fill: b => DeckRequest.fill(b, r) }); });
+    full.addEventListener('click', () => { const a = ins.open; open(a, { title: modelName(r.model, r.cmd), dotC: pc(r.cmd), xwide: true, fill: b => DeckRequest.fill(b, r) }); });
     acts.append(full);
     if (r.session) {
       const btn = h('button', 'btn quiet press', 'Show this session'); btn.type = 'button';

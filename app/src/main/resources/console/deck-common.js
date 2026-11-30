@@ -58,8 +58,14 @@ window.SPLICE = (() => {
   // a page that was locked reads them again the moment this browser is signed in (api.js)
   addEventListener('splice:signed-in', () => { read(); });
   const names = m => m.slice(1, 4).filter(Boolean);
-  /** a model's name as the gateway spells it, by its id, selector or gateway id; the id itself where none serves it */
-  const modelName = id => { for (const p of providers) for (const m of p.models) if (names(m).includes(id)) return m[0]; return id; };
+  /** a model's name as the gateway spells it, by its id, selector or gateway id; the id itself where none serves it. Two
+   *  providers can serve the same id under different names, so a row that knows its provider's key names it there first. */
+  const modelName = (id, key) => {
+    const own = key ? providerOf(key) : null;
+    if (own) for (const m of own.models) if (names(m).includes(id)) return m[0];
+    for (const p of providers) for (const m of p.models) if (names(m).includes(id)) return m[0];
+    return id;
+  };
   /** the provider a key names: the one it is the key (or books key) of, else the one whose head it is (the daemon still labels sessions,
    *  logins and requests by head), or null */
   const providerOf = key => (key ? providers.find(p => p.key === key || p.route === key) || providers.find(p => p.heads.includes(key)) || null : null);

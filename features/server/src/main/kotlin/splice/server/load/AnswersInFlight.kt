@@ -19,11 +19,13 @@
 package splice.server.load
 
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.netty.http1.NettyHttp1ApplicationCall
+import io.ktor.server.netty.NettyApplicationCall
+import io.ktor.util.AttributeKey
 import io.netty.channel.Channel
 import io.netty.channel.ChannelDuplexHandler
 import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelPipeline
 import io.netty.channel.ChannelPromise
 import io.netty.channel.group.DefaultChannelGroup
@@ -51,8 +53,10 @@ internal class AnswersInFlight {
 
     /** Counts the answers on the connection [pipeline] carries; the listener installs it on every connection. */
     fun watch(pipeline: ChannelPipeline) {
-        // Before Ktor's own handler, which writes every answer from its place in the pipeline.
-        pipeline.addBefore(KTOR_HTTP1_HANDLER, WATCH_HANDLER, Connection())
+        val connection = Connection()
+        // Ktor writes from http1; observe its raw input and output before it, and bind its public call after it.
+        pipeline.addBefore(KTOR_HTTP1_HANDLER, WATCH_HANDLER, connection)
+        pipeline.addAfter(KTOR_HTTP1_HANDLER, CALL_HANDLER, BindCall(connection))
         val _ = connections.add(pipeline.channel())
     }
 
@@ -72,9 +76,7 @@ internal class AnswersInFlight {
 
     /** The write of [call]'s own answer. Its [slot] is returned as that write begins, before the client can ask again. */
     fun delivery(call: ApplicationCall, slot: TurnSlot?): Answer? {
-        val netty = call as? NettyHttp1ApplicationCall ?: return null
-        val connection = netty.context.pipeline().get(WATCH_HANDLER) as? Connection ?: return null
-        val answer = connection.awaiting(netty.httpRequest)
+        val answer = call.attributes.getOrNull(answerKey)
         if (slot != null) answer?.frees(slot)
         return answer
     }
@@ -86,7 +88,8 @@ internal class AnswersInFlight {
     fun unwritten(): Int = open.value
 
     /** The final write's result is set before any of its listeners can close the connection. */
-    internal class Answer(val request: HttpRequest) {
+    internal class Answer {
+        var bound = false
         private val held = AtomicReference<TurnSlot?>()
 
         @Volatile
@@ -116,14 +119,18 @@ internal class AnswersInFlight {
         private var writing = 0
         private var answered = false
 
-        /** Match the native request, not the newest one: a pipelined request has a different delivery outcome. */
-        fun awaiting(request: HttpRequest): Answer? = unanswered.firstOrNull { it.request === request }
+        /** Ktor emits calls in request order, even when application work on them runs concurrently. */
+        fun bind(call: NettyApplicationCall) {
+            val answer = unanswered.firstOrNull { !it.bound } ?: return
+            answer.bound = true
+            call.attributes.put(answerKey, answer)
+        }
 
         fun isAnsweredIdle(): Boolean = answered && unanswered.isEmpty() && writing == 0
 
         override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
             if (msg is HttpRequest) {
-                unanswered.addLast(Answer(msg))
+                unanswered.addLast(Answer())
                 open.update { it + 1 }
             }
             ctx.fireChannelRead(msg)
@@ -157,9 +164,19 @@ internal class AnswersInFlight {
             ctx.fireChannelInactive()
         }
     }
+
+    private class BindCall(private val connection: Connection) : ChannelInboundHandlerAdapter() {
+        override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
+            if (msg is NettyApplicationCall) connection.bind(msg)
+            ctx.fireChannelRead(msg)
+        }
+    }
 }
 
 // The name Ktor's Netty engine gives its HTTP/1.1 handler (NettyChannelInitializer); the listener speaks HTTP/1.1 only.
 private const val KTOR_HTTP1_HANDLER = "http1"
 
 private const val WATCH_HANDLER = "splice-answers-in-flight"
+private const val CALL_HANDLER = "splice-answer-call"
+
+private val answerKey = AttributeKey<AnswersInFlight.Answer>("splice-answer-delivery")

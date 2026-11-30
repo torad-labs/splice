@@ -273,8 +273,8 @@ class ConsoleV4133RoutesTest {
         assertTrue(response.bodyAsText().contains("topology writer"), response.bodyAsText())
     }
 
-    // The trace knob is already ON in both the starting text and topology the fake parser maps it
-    // to, so the requested edit is a no-op at the canonical-tree level: TomlPatch composes back to
+    // The trace knob is already ON, in the PROVIDER's overrides (the table the turn path reads), in both the starting
+    // text and the topology the fake parser maps it to, so the requested edit is a no-op at the canonical-tree level: TomlPatch composes back to
     // the SAME bytes, taking write()'s "nothing moved" fast path (TopologyWriteResult.Written(null))
     // instead of needing this test to predict TomlPatch's own ADDED-key text — that algorithm is
     // TopologyWriterTest's and TopologyWriterRoundTripTest's job, not CaptureRoutes'. This still
@@ -286,7 +286,9 @@ class ConsoleV4133RoutesTest {
     ) =
         runBlocking {
             awaitPort()
-            val captureFile = "[heads.$HEAD_KEY]\nport = 9001\noverrides = { trace = \"true\" }\n"
+            val captureFile = "[providers.p]\ndialect = \"anthropic-passthrough\"\n" +
+                "base_url = \"https://api.example.com\"\nauth = { kind = \"api-key\", env = \"P_KEY\" }\n" +
+                "overrides = { trace = \"true\" }\n\n[heads.$HEAD_KEY]\nprovider = \"p\"\nport = 9001\n"
             val captureTopology = Topology(
                 providers = mapOf(
                     "p" to ProviderConfig(
@@ -294,17 +296,10 @@ class ConsoleV4133RoutesTest {
                         "https://api.example.com",
                         AuthConfig("api-key", env = "P_KEY"),
                         models = listOf(ModelEntry("m1", contextWindow = 128_000L)),
-                    ),
-                ),
-                heads = mapOf(
-                    HEAD_KEY to HeadConfig(
-                        "p",
-                        9001,
-                        "$HEAD_KEY/",
-                        "m1",
                         overrides = mapOf("trace" to "true"),
                     ),
                 ),
+                heads = mapOf(HEAD_KEY to HeadConfig("p", 9001, "$HEAD_KEY/", "m1")),
             )
             val file = tmp.resolve("splice.toml").also { Files.writeString(it, captureFile) }
             control.ports.topology = TopologyWriter(

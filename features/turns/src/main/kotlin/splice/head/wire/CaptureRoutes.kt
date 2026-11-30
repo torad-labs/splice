@@ -34,6 +34,7 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.topology.TopologyWriterSource
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
@@ -109,23 +110,36 @@ public class CaptureRoutes(
                 val why = SafeFailureText.render(failure)
                 return refuse(HttpStatusCode.InternalServerError, "splice.toml does not parse: $why")
             }
-        val head = current.heads[key] ?: return unknownHead(key)
-        val overrides = head.overrides.toMutableMap()
+        // Every turn is recorded by its PROVIDER's store, under the provider's books key, so the switch is the provider's
+        // and its opt-out lives in [providers.<p>.overrides]: a head's own table is never read by the turn path.
+        val provider = providerOf(current, key) ?: return unknownHead(key)
+        val table = current.providers.getValue(provider)
+        val overrides = table.overrides.toMutableMap()
         // Absence now inherits the on-by-default policy; Off must persist an explicit false.
         overrides[Knob.TRACE.key] = parsed.enabled.toString()
         parsed.retentionDays?.let { overrides[Knob.TRACE_RETENTION_DAYS.key] = it.toString() }
         parsed.maxBodyChars?.let { overrides[Knob.TRACE_MAX_BODY_CHARS.key] = it.toString() }
-        val requested = current.copy(heads = current.heads + (key to head.copy(overrides = overrides)))
+        val requested = current.copy(providers = current.providers + (provider to table.copy(overrides = overrides)))
         return when (val result = writer.write(requested, base)) {
             is TopologyWriteResult.Written -> {
                 // Persist first; refused writes change neither held config nor capture state.
-                config.headLayer.set(key, overrides)
+                val serving = current.heads.filterValues { it.provider == provider }.keys
+                config.headLayer.setProvider(provider, serving, overrides)
+                // The switch the turn path reads is the provider's books', not the head's own.
+                val route = heads.byName(BooksKeys(current).forProvider(provider)).firstOrNull() ?: found
+                route.trace?.set(parsed.enabled)
+                // GET by a head's own name reads the head's switch: keep it telling the same truth.
                 found.trace?.set(parsed.enabled)
                 JsonReply(HttpStatusCode.OK, writtenJson(key, parsed))
             }
             is TopologyWriteResult.Refused -> refuse(HttpStatusCode.BadRequest, refusalMessage(result))
         }
     }
+
+    /** The provider [key] names: a head's provider, else the provider's own key, else a provider whose books moved off the
+     *  name of a head that serves another (`providers.<name>`, BooksKeys). Null when it names none in the file. */
+    private fun providerOf(topology: Topology, key: String): String? =
+        (topology.heads[key]?.provider ?: key.removePrefix("providers.")).takeIf { it in topology.providers }
 
     private fun writtenJson(key: String, parsed: CaptureWrite): String {
         val effective = config.getConfig(key)

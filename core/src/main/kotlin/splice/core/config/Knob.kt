@@ -515,8 +515,11 @@ public enum class Knob(
 
     // V4-174/V4-387: every head's FULL TRACE records each request, upstream attempt, response
     // and client frame in owner-only UTC day files. On by default (operator 2026-09-28) so a
-    // failed session is replayable second by second. Only [heads.KEY.overrides] trace = false opts
-    // this head out; doctor names every head that is off. No global or env switch may silence it.
+    // failed session is replayable second by second. Every turn is recorded by its PROVIDER's store, so
+    // `[providers.KEY.overrides] trace = "false"` is what opts a provider out, read at start; the capture
+    // switch writes it and moves the running store's switch too, so it applies to the next request with no
+    // restart. A `trace` under [heads.KEY.overrides] is never read by the turn path. No global or env switch
+    // may silence it. `restartRequired` is true for any other way of writing it, which is read once at start.
     TRACE(
         "trace",
         listOf(), // head-only: no env alias

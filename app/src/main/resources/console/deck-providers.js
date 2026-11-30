@@ -119,7 +119,7 @@
     P.add = ((pf && pf.profiles) || []).filter(p => p.name !== 'nvidia').map(p => ({
       id: p.name, profile: p, name: ADD_NAME[p.name] || p.name,
       method: (p.asks || []).length ? 'server' : p.requires_key ? 'key' : 'signin',
-      installed: SP.providers.some(g => g.key === p.head_key || g.heads.includes(p.head_key)),
+      installed: SP.providers.some(g => g.key === p.head_key || g.heads.includes(p.head_key) || (ADD_NAME[p.name] && g.name === ADD_NAME[p.name])),
     }));
     readAt = Date.now();
     draw();
@@ -324,9 +324,8 @@
       if (names.length) kv(names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', '), '');
       r.append(k);
       // why it is not ready, in the gateway's own words
-      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.unbuilt ? 'Why: ' + g.detail : g.detail));
-      // the gateway builds its providers as splice starts, so a fix takes effect on the next start
-      if (g.unbuilt) r.append(h('div', 'faint small', 'Splice tries it again when it restarts (splice restart).'));
+      // the gateway builds its providers as splice starts, so for one it could not start a fix takes effect on the next start
+      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.unbuilt ? `Why: ${g.detail}. Splice tries it again when it restarts (splice restart).` : g.detail));
       el.append(r);
     }
     // accounts

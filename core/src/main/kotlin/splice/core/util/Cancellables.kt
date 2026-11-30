@@ -1,28 +1,34 @@
-// NEW: the codebase's best-effort-operation combinator. Config reads, symlink writes, frame parsing
-// and auth-file loads are all "try, fall back if it fails" operations, and their real failure modes
-// are I/O errors and malformed data — NOT arbitrary Throwables. Catching those concrete types (never
-// a broad `Exception`/`Throwable`) is what keeps the code honest under detekt's TooGenericExceptionCaught
-// AND structured concurrency: CancellationException is an IllegalStateException, which is deliberately
-// NOT caught here, so a cancelled coroutine propagates instead of turning into a zombie stream.
-// Both members were top-level until the 2026-08-16 style migration (HD-M8); `discard` was an
-// extension on kotlin's own `Result`, a foreign receiver that cannot host a member, so the pair
-// moved onto this named object (the migration's pattern 5) and the receiver became the first
-// argument — `result.discard(why)` reads `Cancellables.discard(result, why)`. Same bodies, same
-// names, same caught types; `return@runCatchingCancellable` labels are unaffected because a lambda's
-// implicit label is the function's name, not its qualifier.
+// NEW: the codebase's best-effort-operation combinators and structured handled-failure recorder.
+// Config reads, symlink writes, frame parsing and auth-file loads are all "try, fall back if it
+// fails" operations, and their real failure modes are I/O errors and malformed data — NOT arbitrary
+// Throwables. Catching those concrete types (never a broad `Exception`/`Throwable`) is what keeps
+// the code honest under detekt's TooGenericExceptionCaught AND structured concurrency:
+// CancellationException is an IllegalStateException, which is deliberately NOT caught here, so a
+// cancelled coroutine propagates instead of turning into a zombie stream.
+//
+// `HandledFailureRecord` and `HandledFailures` live beside `Cancellables` here so every caught
+// fallback, cleanup, or best-effort Result failure is recorded and logged safely through
+// SafeFailureText rather than silently dropped.
 package splice.core.util
 
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
+
+// why: cap the in-memory handled-failure ring buffer to 256 recent records so diagnostics stay
+// bounded regardless of process uptime while totalCount() tracks the full lifetime total.
+private const val MAX_RECENT_RECORDS = 256
 
 public object Cancellables {
 
     /**
      * Run [block] as a best-effort local operation, capturing its expected failure modes — I/O and
      * (de)serialization — as [Result]. Anything else (including coroutine cancellation) propagates.
-     * Compose at the call site with `.getOrNull()` / `.getOrDefault(x)` / `.getOrElse { e -> … }`.
+     * Compose at the call site with [HandledFailures.recordResult] or `.onFailure { ... }` before
+     * `.getOrNull()` / `.getOrDefault(x)` / `.getOrElse { e -> … }`.
      * V4-284: I/O includes [UncheckedIOException], what a lazy `Files.list` throws when an entry cannot
      * be read partway through; it escaped here, and a listing that failed mid-read answered a landed
      * console write with a 500 and stopped the daemon's start.
@@ -93,15 +99,92 @@ public object Cancellables {
      */
     public inline fun <R> withCleanup(crossinline cleanup: () -> Unit, block: () -> R): R =
         AutoCloseable { cleanup() }.use { block() }
+}
+
+/**
+ * One safely rendered handled failure recorded by [HandledFailures].
+ *
+ * [detail] comes exclusively from [SafeFailureText.render] and [site] from [SafeFailureText.site],
+ * so no raw credential or file bytes can enter diagnostics or the in-memory ring buffer.
+ */
+public data class HandledFailureRecord(
+    public val operation: String,
+    public val detail: String,
+    public val site: String,
+    public val timestampMs: Long,
+)
+
+/**
+ * Process-wide structured reporting for legitimately handled, best-effort, cleanup, or fallback
+ * failures. Every call records a bounded, safely rendered [HandledFailureRecord], increments the
+ * total counter, and emits one diagnostic line to [LogSink].
+ *
+ * Cooperative cancellation ([CancellationException]) and fatal JVM [Error]s are never swallowed:
+ * they are rethrown immediately. An [InterruptedException] restores the thread's interrupt flag
+ * before recording.
+ */
+public object HandledFailures {
+    private val lock = Any()
+    private val recentBuffer = ArrayDeque<HandledFailureRecord>(MAX_RECENT_RECORDS)
+    private val counter = AtomicLong(0L)
 
     /**
-     * Temporary bridge while Phase 2 replaces all remaining callers across modules with
-     * [HandledFailures.recordResult]; Phase 3 deletes this method completely.
-     *
-     * Delegates immediately to [HandledFailures.recordResult] so no failure is dropped silently.
+     * Record a handled [failure] for [operation] and emit a safely rendered diagnostic line to [log].
+     * Rethrows [CancellationException] and [Error]; restores the thread interrupt flag on
+     * [InterruptedException].
      */
-    public fun discard(result: Result<*>, why: String) {
-        require(why.isNotBlank()) { "discard() requires a stated reason" }
-        HandledFailures.recordResult(result, why)
+    public fun record(
+        operation: String,
+        failure: Throwable,
+        log: LogSink = LogSink(DaemonLog::write),
+    ): HandledFailureRecord {
+        if (failure is CancellationException) throw failure
+        if (failure is Error) throw failure
+        if (failure is InterruptedException) Thread.currentThread().interrupt()
+        require(operation.isNotBlank()) { "HandledFailures.record requires a non-blank operation" }
+        val record = HandledFailureRecord(
+            operation = operation,
+            detail = SafeFailureText.render(failure),
+            site = SafeFailureText.site(failure),
+            timestampMs = System.currentTimeMillis(),
+        )
+        synchronized(lock) {
+            if (recentBuffer.size >= MAX_RECENT_RECORDS) {
+                recentBuffer.removeFirst()
+            }
+            recentBuffer.addLast(record)
+        }
+        counter.incrementAndGet()
+        log("[handled-failure] ${record.operation}: ${record.detail}${record.site}")
+        return record
+    }
+
+    /**
+     * Record the failure carried by [result], if any, for [operation] and log it through [log].
+     * Does nothing when [result] succeeded.
+     */
+    public fun recordResult(
+        result: Result<*>,
+        operation: String,
+        log: LogSink = LogSink(DaemonLog::write),
+    ) {
+        val failure = result.exceptionOrNull() ?: return
+        record(operation, failure, log)
+    }
+
+    /** Total number of handled failures recorded since process start or the last [clearForTests]. */
+    public fun totalCount(): Long = counter.get()
+
+    /** Snapshot of up to the most recent 256 handled failures, oldest first. */
+    public fun recent(): List<HandledFailureRecord> = synchronized(lock) {
+        recentBuffer.toList()
+    }
+
+    /** Clear recorded history and reset the total counter for deterministic unit tests. */
+    public fun clearForTests() {
+        synchronized(lock) {
+            recentBuffer.clear()
+        }
+        counter.set(0L)
     }
 }

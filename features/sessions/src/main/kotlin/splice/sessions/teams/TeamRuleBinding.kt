@@ -19,10 +19,12 @@ package splice.sessions.teams
 
 import splice.core.client.DOOR_HOOK_KEY
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -70,12 +72,18 @@ public class TeamRuleBinding(private val store: TeamStore, private val sessions:
      *  as written when it cannot be resolved, and null when it is not a path at all. */
     private fun canonical(path: String): Path? = try {
         val given = Paths.get(path).toAbsolutePath().normalize()
-        try {
-            given.toRealPath()
-        } catch (_: IOException) {
+        if (!Files.exists(given)) {
             given
+        } else {
+            try {
+                given.toRealPath()
+            } catch (failure: IOException) {
+                HandledFailures.record("team_rule_binding.real_path", failure)
+                given
+            }
         }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("team_rule_binding.path", failure)
         null
     }
 }

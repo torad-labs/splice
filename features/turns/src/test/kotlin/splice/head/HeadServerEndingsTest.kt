@@ -17,7 +17,6 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,6 +40,7 @@ import splice.core.model.ModelEntry
 import splice.core.model.WindowRule
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
+import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -117,7 +117,7 @@ class HeadServerEndingsTest {
     /** The error a client read in [body]: the stream's error event, or the JSON body of a status not yet committed. */
     private fun errorOf(body: String): JsonObject? {
         val event = body.lineSequence().dropWhile { it != "event: error" }.drop(1).firstOrNull()?.removePrefix("data: ")
-        return runCatching { Json.parseToJsonElement(event ?: body).jsonObject["error"]?.jsonObject }.getOrNull()
+        return JsonScalars.objectOrNull(Json, event ?: body)?.get("error") as? JsonObject
     }
 
     /** The words of the error in [body], or null when it has none. */

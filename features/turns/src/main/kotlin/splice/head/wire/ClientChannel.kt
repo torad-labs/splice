@@ -38,6 +38,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.head.live.LiveReply
 import splice.head.observe.TurnObserverFrames
@@ -312,7 +313,7 @@ internal class ClientChannel(
         if (pacing == null) return
         pacer.finish()
         if (writeMutex.withLock { pacer.stillHeld() }) pacing.join() else pacing.cancel()
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup {
                 writeMutex.withLock {
                     pacer.takeAll(
@@ -320,7 +321,7 @@ internal class ClientChannel(
                     ).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput) }
                 }
             },
-            "a paced tail on a client that left: clientGone is already set and the turn has ended",
+            "client_channel.finish_pacing",
         )
         if (pacingJob === pacing) pacingJob = null
     }
@@ -351,9 +352,9 @@ internal class ClientChannel(
      *  a stated reason; cancellation still propagates (runCatchingCleanup rethrows it by
      *  contract). The kt-turn-finally-flush-quietly wall keeps head/ off the raw flush. */
     fun flushQuietly() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { coalesced.flush() },
-            "turn-finally flush on a possibly-dead socket: the primary outcome must stand",
+            "client_channel.flush_quietly",
         )
     }
 

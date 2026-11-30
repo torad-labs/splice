@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.OutcomeTag
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfRequestRecorder
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.wire.MESSAGE_STOP
 import splice.head.wire.Utf8Length
@@ -92,9 +93,11 @@ internal object DeliveryObservation {
 
     private fun objectOf(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("delivery_observation.parse_json", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("delivery_observation.parse_json", failure)
         null
     }
 }

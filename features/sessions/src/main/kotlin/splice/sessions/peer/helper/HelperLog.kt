@@ -6,6 +6,7 @@ package splice.sessions.peer.helper
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.JsonlSink
 import splice.core.util.LogSafe
@@ -58,12 +59,12 @@ public class HelperLog(private val file: Path, private val clock: WallClock) {
     }
 
     private fun append(line: String) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 fresh()
                 JsonlSink.appendLine(file, line, HELPER_LOG_MAX_BYTES)
             },
-            "helper.log is diagnostics; a line it could not take must not stop the inbox",
+            "helper_log.append",
         )
     }
 
@@ -73,8 +74,8 @@ public class HelperLog(private val file: Path, private val clock: WallClock) {
         if (Files.exists(file)) return
         try {
             SecureFile.createNew0600(file, ByteArray(0))
-        } catch (_: FileAlreadyExistsException) {
-            // Made by another append between the check and the create: it is the file wanted.
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("helper_log.create_file", failure)
         }
     }
 }

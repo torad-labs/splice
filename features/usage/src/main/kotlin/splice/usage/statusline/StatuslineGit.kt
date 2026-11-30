@@ -4,6 +4,8 @@
 // trusted root — lives in one place with its own tests.
 package splice.usage.statusline
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import java.io.IOException
 import java.nio.file.Files
@@ -107,7 +109,8 @@ internal class StatuslineGit(
             process.destroyForcibly()
             ""
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("statusline_git.branch", failure, LogSink {})
         ""
     }
 
@@ -118,17 +121,22 @@ internal class StatuslineGit(
 
     private fun pathOf(text: String): Path? = try {
         Paths.get(text)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("statusline_git.path", failure, LogSink {})
         null
     }
 
     // toRealPath resolves symlinks AND requires existence: null is the answer for a path that does not
     // exist, which is how an absent optional root (/workspace, /srv) and an untrusted cwd both read, and
     // both mean the same thing here: not a place git may run.
-    private fun realPath(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    private fun realPath(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("statusline_git.real_path", failure, LogSink {})
+            null
+        }
     }
 }
 

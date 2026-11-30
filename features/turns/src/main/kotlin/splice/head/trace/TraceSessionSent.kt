@@ -8,6 +8,7 @@ import splice.core.memory.HeapReadView
 import splice.core.memory.HeapReservations
 import splice.core.storage.DayFiles
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.memory.JvmHeap
 import java.io.Reader
@@ -64,7 +65,7 @@ public class TraceSessionSent(private val dir: TraceDirPort) {
         val traceDir = dir() ?: return null
         val turn = Cancellables.runCatchingBestEffort {
             rows.turns(traceDir, head, TraceAsk(1, session = session)).lastOrNull()
-        }.getOrNull() ?: return null
+        }.onFailure { HandledFailures.record("trace_session_sent.newest", it) }.getOrNull() ?: return null
         val body = turn.attempts.firstNotNullOfOrNull { JsonScalars.str(it["client"] as? JsonObject, "body") }
         return body?.let { CapturedSent(turn.id, it) }
     }

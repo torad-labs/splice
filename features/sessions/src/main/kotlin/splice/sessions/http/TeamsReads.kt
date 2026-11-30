@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.http.JsonReply
 import splice.sessions.activity.ActivityStores
@@ -184,7 +185,8 @@ public class TeamReads internal constructor(
     private fun parseDay(day: String): LocalDate? =
         try {
             LocalDate.parse(day)
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("team_reads.parse_day", failure)
             null
         }
 }

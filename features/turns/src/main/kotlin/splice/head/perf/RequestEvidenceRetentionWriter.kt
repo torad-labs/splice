@@ -3,6 +3,7 @@ package splice.head.perf
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.core.util.FileTightening
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -26,7 +27,8 @@ internal class RequestEvidenceRetentionWriter(private val file: Path, private va
             Files.size(file) <= maxBytes &&
             Files.readString(file) == encoded &&
             SecureFile.ownerOnlyFile(file) !is FileTightening.Open
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("request_evidence_retention.verify", failure)
         false
     }
 }

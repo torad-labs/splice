@@ -7,6 +7,7 @@ import splice.core.perf.TurnPerf
 import splice.core.turn.ObservedTurn
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnObserverOffer
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.GatewayTurns
@@ -52,7 +53,8 @@ internal class TurnObserverAdmission(
         val raw = call.request.headers[LAUNCH_OWNER_HEADER]?.takeIf { it.length == OWNER_LENGTH } ?: return null
         return try {
             UUID.fromString(raw).toString().takeIf { it.equals(raw, ignoreCase = true) }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("turn_observer_admission.parse_owner_uuid", failure)
             null
         }
     }

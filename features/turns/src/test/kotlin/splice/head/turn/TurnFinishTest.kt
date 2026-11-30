@@ -59,6 +59,7 @@ import splice.core.turn.UsageOrigin
 import splice.core.turn.WatchdogBudget
 import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.head.HeadHealthCounters
 import splice.head.admission.admittedSlot
@@ -354,7 +355,8 @@ class TurnPerfRowTest {
                     }
                 }
                 TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage())
-            } catch (_: SocketException) {
+            } catch (reset: SocketException) {
+                HandledFailures.record("turn_finish_test.synthetic_reset", reset, LogSink {})
                 TurnOutcome.Failure(
                     cause = FailureCause.Provider.Overloaded(Lift.Unstated, loading = false),
                     at = Position(Moment.MID_CONTENT, streamBegan = true),
@@ -598,24 +600,23 @@ class TurnFinishTest {
             }
         }
         val drive = rig.drive(failing)
-        var torn = false
-        try {
-            rig.finish.finishTurn(
-                drive,
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(origin = UsageOrigin(codeModeDiverged = true)),
-                    text = RoundText(bodyText = "served upstream"),
-                    shape = ResponseShape(messageClosed = true),
-                ),
-            )
-        } catch (_: IOException) {
-            torn = true
+        val failure = try {
+            runCatching {
+                rig.finish.finishTurn(
+                    drive,
+                    TurnOutcome.Success(
+                        hasToolUse = false,
+                        incomplete = false,
+                        usage = Usage(origin = UsageOrigin(codeModeDiverged = true)),
+                        text = RoundText(bodyText = "served upstream"),
+                        shape = ResponseShape(messageClosed = true),
+                    ),
+                )
+            }.exceptionOrNull()
         } finally {
             drive.slot.release()
         }
-        assertTrue(torn, "the terminal actually failed before the ordinary finish path")
+        assertTrue(failure is IOException, "the terminal actually failed before the ordinary finish path: $failure")
         rig.telemetry.recordPerf(drive, splice.core.turn.CONN_RESET_OUTCOME)
         assertEquals(1L, drive.perf.snapshot().counters[PerfKeys.CODE_MODE_DIVERGENCE])
         assertTrue(AsyncFileIo.drain())

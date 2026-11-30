@@ -357,13 +357,13 @@ class SseEmitterTest {
             streaming = StreamWiring(messageId = "synthetic-message"),
             voice = testVoice,
         )
-        try {
+        // PendingSseWriter waits before writing; its synchronous flush cannot reopen a delivered frame.
+        val cancelled = runCatching {
             withContext(writing) {
                 emitter.emitError(FailureCause.Path.Stalled(Stall.IDLE))
             }
-        } catch (_: CancellationException) {
-            // PendingSseWriter waits before writing; its synchronous flush cannot reopen a delivered frame.
-        }
+        }.exceptionOrNull()
+        assertTrue(cancelled is CancellationException, "expected CancellationException, got $cancelled")
         emitter.emitError(FailureCause.Splice.Internal())
         val errors = writer.toString().split("\n\n").filter { it.startsWith("event: error") }
         val watchdog = lineAt(FailureCause.Path.Stalled(Stall.IDLE), reached = true)

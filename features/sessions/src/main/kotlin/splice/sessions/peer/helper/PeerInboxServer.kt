@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.sessions.note.PEER_MAX_LINE_BYTES
 import splice.sessions.note.PeerAuthLine
 import splice.sessions.note.PeerTargets
@@ -73,7 +74,10 @@ public class PeerInboxServer(
                 try {
                     Connection(channel).serve()
                 } finally {
-                    Cancellables.discard(Cancellables.runCatchingCleanup { channel.close() }, "the connection is done")
+                    HandledFailures.recordResult(
+                        Cancellables.runCatchingCleanup { channel.close() },
+                        "peer_inbox_server.close_connection",
+                    )
                     slots.release()
                 }
             }
@@ -102,17 +106,23 @@ public class PeerInboxServer(
         }
 
         /** Whether the connected process runs as this user, read from SO_PEERCRED before any byte is read. */
-        private fun sameUser(): Boolean {
-            val peer = Cancellables.runCatchingCancellable { channel.getOption(ExtendedSocketOptions.SO_PEERCRED) }
-            peer.exceptionOrNull()?.let { log.error("peer credentials", it) }
-            return peer.fold(onSuccess = { it.user().name == user }, onFailure = { false })
-        }
+        private fun sameUser(): Boolean =
+            Cancellables.runCatchingCancellable { channel.getOption(ExtendedSocketOptions.SO_PEERCRED) }.fold(
+                onSuccess = { it.user().name == user },
+                onFailure = { failure ->
+                    log.error("peer credentials", failure)
+                    false
+                },
+            )
 
         /** Reads into [chunk]; false once the sender closed, failed, or was silent for [IDLE_CLOSE_MS]. */
         private suspend fun read(chunk: ByteBuffer): Boolean {
             val read = withTimeoutOrNull(IDLE_CLOSE_MS) {
                 val attempt = Cancellables.runCatchingCancellable { runInterruptible(io) { channel.read(chunk) } }
-                attempt.getOrElse { -1 }
+                attempt.getOrElse { failure ->
+                    HandledFailures.record("peer_inbox_server.read", failure)
+                    -1
+                }
             }
             if (read == null) log.count("closed idle")
             return read != null && read >= 0

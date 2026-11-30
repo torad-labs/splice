@@ -101,7 +101,7 @@ class PassthroughNativeCollectTest {
             put("opaque", JsonArray(List(256) { shared }))
         }
         var admitted = 0
-        try {
+        val failure = runCatching {
             repeat(100) {
                 val frame = buildJsonObject {
                     put("type", "content_block_start")
@@ -110,10 +110,11 @@ class PassthroughNativeCollectTest {
                 sink.withSourceFrame(frame) { it.openRawBlock(payload) }
                 admitted++
             }
-        } catch (expected: HeapCapacityException) {
-            assertTrue(admitted in 1..99, "the aggregate, not only one frame, must be bounded")
-            return@runTest
-        }
-        throw AssertionError("all raw blocks were retained without a capacity refusal")
+        }.exceptionOrNull()
+        assertTrue(
+            failure is HeapCapacityException,
+            "all raw blocks were retained without a capacity refusal: $failure",
+        )
+        assertTrue(admitted in 1..99, "the aggregate, not only one frame, must be bounded")
     }
 }

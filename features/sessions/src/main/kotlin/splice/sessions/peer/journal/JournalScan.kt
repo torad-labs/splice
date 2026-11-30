@@ -4,6 +4,7 @@
 package splice.sessions.peer.journal
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -125,9 +126,11 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
     fun stamp(): String = "${JournalLines.stat(live)}|${JournalLines.stat(rolled)}"
 
     private fun each(file: Path, visit: Visit) {
+        if (!Files.exists(file)) return
         val input = try {
             Files.newInputStream(file)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("journal_scan.open", failure)
             return
         }
         input.bufferedReader(Charsets.UTF_8).use { reader ->

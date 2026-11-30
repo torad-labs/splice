@@ -5,6 +5,7 @@ package splice.sessions.peer.journal
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -55,9 +56,11 @@ public class PeerOutboxLog(dir: Path) {
     }
 
     private fun scan(path: Path, msgId: String): Record? {
+        if (!Files.exists(path)) return null
         val input = try {
             Files.newInputStream(path)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("peer_outbox.open", failure)
             return null
         }
         return input.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -67,7 +70,8 @@ public class PeerOutboxLog(dir: Path) {
 
     private fun decode(line: String): Record? = try {
         JournalRecords.codec.decodeFromString(Record.serializer(), line)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("peer_outbox.decode", failure)
         null
     }
 }

@@ -27,6 +27,7 @@ import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.session.SessionTerminal
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
@@ -202,7 +203,10 @@ public class SessionDrive(
         val pane = at.pane ?: return requireNotNull(at.refusal)
         return Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }.fold(
             onSuccess = { offered(choices.on(it)) },
-            onFailure = { offered(ScreenOffer("", emptyList())) },
+            onFailure = { failure ->
+                HandledFailures.record("session_drive.read_screen", failure)
+                offered(ScreenOffer("", emptyList()))
+            },
         )
     }
 

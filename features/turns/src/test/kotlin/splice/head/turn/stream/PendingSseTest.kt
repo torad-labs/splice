@@ -218,17 +218,12 @@ class PendingSseTest {
         val pending = gate(120_000L)
         pending.model("event: message_start\ndata: {}\n\n")
         val writing = async {
-            try {
-                pending.model("event: content_block_start\ndata: {}\n\n")
-                false
-            } catch (_: IOException) {
-                true
-            }
+            runCatching { pending.model("event: content_block_start\ndata: {}\n\n") }.exceptionOrNull()
         }
         assertEquals(PendingSse.Decision.Stream, pending.decide())
         pending.abortClient()
         assertTrue(pending.channel.clientGone.get())
-        assertTrue(withTimeout(1_000) { writing.await() })
+        assertTrue(withTimeout(1_000) { writing.await() } is IOException)
         assertEquals(0L, pending.channel.socketFrames.get())
     }
 
@@ -251,11 +246,8 @@ class PendingSseTest {
             override fun flush() = Unit
             override fun close() = Unit
         }
-        try {
-            pending.attach(broken)
-        } catch (_: CancellationException) {
-            // Cancellation is the reproduction; the detached drive must still receive all frames.
-        }
+        pending.attach(broken)
+        assertTrue(pending.channel.clientGone.get())
         assertTrue(pending.detachForRecording())
         writing.await()
         assertEquals(listOf(opener, ping, progress, first), recording.frames())
@@ -271,19 +263,11 @@ class PendingSseTest {
             override fun flush() = Unit
             override fun close() = Unit
         }
-        val attachFailed = try {
-            pending.attach(broken)
-            false
-        } catch (_: IOException) {
-            true
-        }
-        assertTrue(attachFailed)
-        val modelUnblocked = try {
+        val attachFailure = runCatching { pending.attach(broken) }.exceptionOrNull()
+        assertTrue(attachFailure is IOException, "expected IOException, got $attachFailure")
+        val modelFailure = runCatching {
             withTimeout(1_000) { pending.model("event: content_block_start\ndata: {}\n\n") }
-            false
-        } catch (_: IOException) {
-            true
-        }
-        assertTrue(modelUnblocked, "a failed opener cannot strand the upstream drive")
+        }.exceptionOrNull()
+        assertTrue(modelFailure is IOException, "a failed opener cannot strand the upstream drive: $modelFailure")
     }
 }

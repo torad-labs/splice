@@ -11,6 +11,7 @@ import splice.core.turn.CONN_RESET_KIND
 import splice.core.turn.CONN_RESET_OUTCOME
 import splice.core.turn.CodeModeDivergenceMarker
 import splice.core.turn.TurnOutcome
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.LoopbackOverride
 import splice.head.HeadHealthCounters
@@ -107,7 +108,8 @@ internal class TurnConnEnd(
     private fun runtimePort(): Int? {
         val endpoint = try {
             URI(provider.upstreamUrl)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("turn_conn_end.parse_upstream_url", failure, log)
             return null
         }
         return endpoint.port.takeIf { it > 0 && endpoint.host in setOf("localhost", "127.0.0.1", "[::1]", "::1") }

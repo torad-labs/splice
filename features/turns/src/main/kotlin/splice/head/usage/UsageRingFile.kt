@@ -46,36 +46,33 @@ internal class UsageRingFile(
     // AccessDenied, and is logged like any other unreadable file; a DANGLING symlink (NoSuch, but
     // the entry exists) logs too. (This read is cold-start only — guarded by UsageRing.ringLoaded —
     // so the line cannot firehose; the per-event WRITE side keeps its streak latch below.)
-    internal fun readEntriesFromDisk(): List<JsonObject> {
-        // A failed size reads 0, and the read below throws the same error and logs it.
-        val size = try {
-            Files.size(usageFile)
-        } catch (_: java.io.IOException) {
-            0L
-        }
+    internal fun readEntriesFromDisk(): List<JsonObject> = Cancellables.runCatchingCancellable {
+        val size = Files.size(usageFile)
         if (size > MAX_USAGE_FILE_BYTES) {
-            log("[usage] $usageFile is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; treating as empty, 5h window reset\n")
-            return emptyList()
-        }
-        return Cancellables.runCatchingCancellable {
-            json.parseToJsonElement(Files.readString(usageFile)).jsonArray.mapNotNull { it as? JsonObject }
-        }.getOrElse {
-            // Only PROVEN absence is the quiet first-run empty: NoSuchFileException AND no path entry
-            // under NOFOLLOW. A present-but-inaccessible file throws AccessDenied (not NoSuch) and a
-            // DANGLING symlink throws NoSuch while its entry still exists — both MUST log: the
-            // read-gate twin of USG-005's silent-write scar (DR-58). exists(NOFOLLOW) only
-            // disambiguates the caught NoSuch; it is never a pre-gate (it reads false through an
-            // untraversable parent, which is exactly how the old gate lied "absent").
-            val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
-                !Files.exists(usageFile, LinkOption.NOFOLLOW_LINKS)
-            if (!genuinelyAbsent) {
-                log(
-                    "[usage] $usageFile unreadable/corrupt (${SafeFailureText.render(it)}); " +
-                        "treating as empty, 5h window reset\n",
-                )
-            }
+            log(
+                "[usage] $usageFile is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; " +
+                    "treating as empty, 5h window reset\n",
+            )
             emptyList()
+        } else {
+            json.parseToJsonElement(Files.readString(usageFile)).jsonArray.mapNotNull { it as? JsonObject }
         }
+    }.getOrElse {
+        // Only PROVEN absence is the quiet first-run empty: NoSuchFileException AND no path entry
+        // under NOFOLLOW. A present-but-inaccessible file throws AccessDenied (not NoSuch) and a
+        // DANGLING symlink throws NoSuch while its entry still exists — both MUST log: the
+        // read-gate twin of USG-005's silent-write scar (DR-58). exists(NOFOLLOW) only
+        // disambiguates the caught NoSuch; it is never a pre-gate (it reads false through an
+        // untraversable parent, which is exactly how the old gate lied "absent").
+        val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
+            !Files.exists(usageFile, LinkOption.NOFOLLOW_LINKS)
+        if (!genuinelyAbsent) {
+            log(
+                "[usage] $usageFile unreadable/corrupt (${SafeFailureText.render(it)}); " +
+                    "treating as empty, 5h window reset\n",
+            )
+        }
+        emptyList()
     }
 
     // The read side logs both its degradations above; the write side was the silent half (DR-41c):

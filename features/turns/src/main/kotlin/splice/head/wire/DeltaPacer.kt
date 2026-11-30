@@ -35,6 +35,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 /** One release step per frame tick, about sixty a second. */
@@ -254,7 +255,8 @@ private object DeltaFields {
     // over what it cannot read.
     private fun parsed(data: String): DeltaRead? = try {
         DELTA_JSON.decodeFromString(DeltaFrame.serializer(), data).delta
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("delta_pacer.parse_delta", failure)
         null
     }
 }
@@ -287,7 +289,8 @@ private object EndingFields {
     // Data that is not JSON, or fields of another shape, release nothing: the frame queues as every frame did.
     private fun read(frame: String): EndingFrame? = try {
         DELTA_JSON.decodeFromString(EndingFrame.serializer(), frame.substringAfter("data:", ""))
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("delta_pacer.parse_ending", failure)
         null
     }
 }

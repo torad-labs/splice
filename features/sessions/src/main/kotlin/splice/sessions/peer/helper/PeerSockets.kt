@@ -7,6 +7,7 @@
 package splice.sessions.peer.helper
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.net.StandardProtocolFamily
@@ -78,7 +79,10 @@ public class PeerSockets(runtimeDir: Path?, private val uid: Long?, private val 
         val refusal = bound.exceptionOrNull()?.let { "the socket cannot be bound: ${SafeFailureText.render(it)}" }
             ?: SecureFile.set0600(socket)?.let { "the socket's mode cannot be set to 0600: $it" }
         if (refusal == null) return SocketBind.Bound(server, socket)
-        Cancellables.discard(Cancellables.runCatchingCancellable { server.close() }, "the refusal is the answer")
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable { server.close() },
+            "peer_sockets.close_refused",
+        )
         return SocketBind.Refused(refusal)
     }
 

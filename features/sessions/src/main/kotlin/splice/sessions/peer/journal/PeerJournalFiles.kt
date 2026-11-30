@@ -3,6 +3,7 @@
 // (0600) in an owner-only (0700) folder, and nothing else in the package writes a file.
 package splice.sessions.peer.journal
 
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -71,7 +72,8 @@ internal class PeerJournalFiles(private val dir: Path) {
         }
         try {
             SecureFile.createNew0600(file, ByteArray(0))
-        } catch (_: FileAlreadyExistsException) {
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("peer_journal_files.create_new", failure)
             rejectSymlinkFile(file)
             enforce0600(file)
         }

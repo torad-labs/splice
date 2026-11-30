@@ -8,6 +8,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
 import splice.core.perf.observation.PerfObjectiveSet
+import splice.core.util.HandledFailures
 import splice.core.util.PerfWorkBudget
 import splice.core.util.SecureFile
 import splice.usage.perf.query.PerfObjectiveSelection
@@ -48,9 +49,11 @@ public class PerfObjectiveStore(private val path: Path) : AutoCloseable {
             val candidate = ObjectiveJson.codec.decodeFromJsonElement(ObjectiveSettings.serializer(), settings)
             val problem = ObjectiveValidation.problem(candidate)
             if (problem == null) publish(ObjectiveValidation.canonical(candidate)) else ObjectiveJson.failure(problem)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("perf_objective_store.decode_update", failure)
             ObjectiveJson.failure("invalid_settings_shape")
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_objective_store.write", failure)
             ObjectiveJson.failure("settings_write_failed")
         }
     }
@@ -115,9 +118,11 @@ public class PerfObjectiveStore(private val path: Path) : AutoCloseable {
             val candidate = ObjectiveJson.codec.decodeFromString(ObjectiveSettings.serializer(), encoded)
             issue = ObjectiveValidation.problem(candidate)
             if (issue == null) value = ObjectiveValidation.canonical(candidate)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("perf_objective_store.decode_load", failure)
             issue = "invalid_settings_file"
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_objective_store.read", failure)
             issue = "settings_read_failed"
         }
     }

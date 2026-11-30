@@ -45,12 +45,14 @@ import splice.core.perf.OutcomeTags
 import splice.core.util.Cancellables
 import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -365,11 +367,13 @@ public class EconomicsStore(
         fun keepAside() {
             if (!found) return
             val aside = file.resolveSibling("${file.fileName}.unreadable-${clock()}")
-            try {
-                Files.move(file, aside)
-                log("[economics] the unreadable $file is kept as $aside; a new file takes its place\n")
-            } catch (_: java.nio.file.NoSuchFileException) {
-                // Absent now: nothing to keep, and the write that follows creates the file.
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Files.move(file, aside)
+                    log("[economics] the unreadable $file is kept as $aside; a new file takes its place\n")
+                } catch (failure: java.nio.file.NoSuchFileException) {
+                    HandledFailures.record("economics_store.keep_aside", failure, LogSink {})
+                }
             }
             found = false
         }

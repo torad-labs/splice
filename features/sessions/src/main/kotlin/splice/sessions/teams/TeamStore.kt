@@ -43,6 +43,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
@@ -124,7 +125,11 @@ internal fun interface TeamEdit {
 
 /** A write the store refused, with the reason the route reports. [code] names the refusals a page words on its own
  *  (the reply's `code`); null for the rest. */
-internal class TeamRefusal(message: String, val code: TeamRefusalCode? = null) : IllegalArgumentException(message)
+internal class TeamRefusal(
+    message: String,
+    val code: TeamRefusalCode? = null,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
 
 /** The refusals of a team's repo, which the Teams page says beside the Repo field. */
 internal enum class TeamRefusalCode(val wire: String) {
@@ -169,7 +174,10 @@ public class TeamStore(
     /** Every team, archived included, in the order they were created. A file that does not parse reads as no teams
      *  here, and says so in the log; [unreadable] is what a route asks to tell that from a store with none. */
     @Synchronized
-    public fun teams(): List<Team> = load().getOrElse { emptyList() }
+    public fun teams(): List<Team> = load().getOrElse { failure ->
+        HandledFailures.record("team_store.teams", failure, LogSink {})
+        emptyList()
+    }
 
     /** Why the teams cannot be read, in the sentence a write refuses with, or null when the file parses or is absent */
     @Synchronized
@@ -289,7 +297,7 @@ public class TeamStore(
     }
 
     /** The current teams, or a refusal when the file exists and does not parse (see the header). */
-    private fun writable(): List<Team> = load().getOrElse { throw TeamRefusal(unparseable) }
+    private fun writable(): List<Team> = load().getOrElse { failure -> throw TeamRefusal(unparseable, cause = failure) }
 
     /** The sentence every refusal and every reader says for a file that does not parse. */
     private val unparseable: String get() = "$file does not parse; fix or move it first"

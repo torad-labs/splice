@@ -3,6 +3,7 @@ package splice.sessions.http
 import io.ktor.http.HttpStatusCode
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 import splice.sessions.registry.SessionRecord
 
@@ -53,10 +54,9 @@ internal class SessionInPlaceRelaunch(
         try {
             return then.run()
         } finally {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { driving.terminal.release(pane) },
-                "the relaunch has already answered, and a pane that could not be given back is still his own: " +
-                    "it keeps the end it was held with until it is closed",
+                "session_relaunch.release_pane",
             )
         }
     }
@@ -65,7 +65,10 @@ internal class SessionInPlaceRelaunch(
     suspend fun restartIn(driving: SessionDriver, pane: SessionPane, move: Move): JsonReply? {
         val restarted = Cancellables.runCatchingCleanup {
             driving.terminal.restart(pane, move.argv, move.folder)
-        }.getOrElse { return openNew.open(move, pane) } ?: return null
+        }.getOrElse { failure ->
+            HandledFailures.record("session_relaunch.restart_in_pane", failure)
+            return openNew.open(move, pane)
+        } ?: return null
         driving.panes.remember(move.session, restarted)
         return arrival.await(driving, Attempt(restarted, Ran.RESTARTED), move)
     }

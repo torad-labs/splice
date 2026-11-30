@@ -47,34 +47,48 @@ internal class UsageRingFile(
     // AccessDenied, and is logged like any other unreadable file; a DANGLING symlink (NoSuch, but
     // the entry exists) logs too. (This read is cold-start only — guarded by UsageRing.ringLoaded —
     // so the line cannot firehose; the per-event WRITE side keeps its streak latch below.)
-    // When [usageFile] is genuinely absent on an upgraded provider whose legacy head owns the shared
-    // pool, [seedUsageFile] carries the pre-upgrade 5h ring read-only without mutating the legacy file.
-    internal fun readEntriesFromDisk(): List<JsonObject> =
-        readEntries(usageFile) ?: seedUsageFile?.let(::readEntries) ?: emptyList()
+    // When [usageFile] is genuinely absent or holds an empty 0.6.4 shutdown array on an upgraded provider
+    // whose legacy head owns the shared pool, [seedUsageFile] carries the pre-upgrade 5h ring read-only
+    // without mutating the legacy file. Unreadable/corrupt/oversize files stay logged and empty.
+    internal fun readEntriesFromDisk(): List<JsonObject> = when (val primary = readEntries(usageFile)) {
+        is DiskRead.Loaded -> primary.entries.ifEmpty { seedEntries() }
+        DiskRead.Absent -> seedEntries()
+        DiskRead.Failed -> emptyList()
+    }
 
-    private fun readEntries(file: Path): List<JsonObject>? = Cancellables.runCatchingCancellable {
+    private fun seedEntries(): List<JsonObject> =
+        (seedUsageFile?.let(::readEntries) as? DiskRead.Loaded)?.entries.orEmpty()
+
+    private fun readEntries(file: Path): DiskRead = Cancellables.runCatchingCancellable {
         val size = Files.size(file)
         if (size > MAX_USAGE_FILE_BYTES) {
             log(
                 "[usage] $file is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; " +
                     "treating as empty, 5h window reset\n",
             )
-            emptyList()
+            DiskRead.Failed
         } else {
-            json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { it as? JsonObject }
+            val entries = json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { it as? JsonObject }
+            DiskRead.Loaded(entries)
         }
     }.getOrElse {
         val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
             !Files.exists(file, LinkOption.NOFOLLOW_LINKS)
         if (genuinelyAbsent) {
-            null
+            DiskRead.Absent
         } else {
             log(
                 "[usage] $file unreadable/corrupt (${SafeFailureText.render(it)}); " +
                     "treating as empty, 5h window reset\n",
             )
-            emptyList()
+            DiskRead.Failed
         }
+    }
+
+    private sealed class DiskRead {
+        data class Loaded(val entries: List<JsonObject>) : DiskRead()
+        data object Absent : DiskRead()
+        data object Failed : DiskRead()
     }
 
     // The read side logs both its degradations above; the write side was the silent half (DR-41c):

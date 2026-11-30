@@ -90,8 +90,10 @@ public object ConfigFindings {
         val declared = CapabilityDeclarations(topology?.heads?.keys, messages = messages)
             .read(parts.capabilities.tables)
         val found = beside.modes?.of(mods.config, configDir ?: stateBase, topology)
-        // `[modes.<name>] heads.<key>` names a provider (0.7.0).
-        val modes = ModeSettingsReader(topology?.providers?.keys, found?.names, served(topology))
+        // `[modes.<name>] heads.<key>` names a provider (0.7.0), or a head an upgraded file still holds: a switch the
+        // console wrote for a head before 0.7.0 keeps working, and never stops the daemon booting after an upgrade.
+        val known = topology?.let { it.providers.keys + it.heads.keys }
+        val modes = ModeSettingsReader(known, found?.names, served(topology))
             .read(parts.modes.tables)
         val elsewhere = declared.findings + modes.findings + mods.findings + desktop.findings +
             found?.findings.orEmpty()

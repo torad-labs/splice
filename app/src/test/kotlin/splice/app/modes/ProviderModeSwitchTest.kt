@@ -78,6 +78,21 @@ class ProviderModeSwitchTest {
     }
 
     @Test
+    fun `an upgraded file whose mode the console switched on for a head still boots, with the mode on there`(
+        @TempDir tmp: Path,
+    ) {
+        val head = "\n[heads.claude-local]\nprovider = \"local\"\nport = 39101\n" +
+            "discovery_prefix = \"claude-local--\"\npinned_model = \"m\"\n"
+        val text = PROVIDERS_ONLY + head + "\n[modes.template]\nheads = { claude-local = true }\n"
+
+        val read = ConfigFindings.read(text, tmp.resolve("state"))
+
+        assertInstanceOf(ConfigRead.Ready::class.java, read, read.toString())
+        val topology = (read as ConfigRead.Ready).topology
+        assertEquals(mapOf("claude-local" to true), topology.modes.getValue("template").heads)
+    }
+
+    @Test
     fun `the switch turns a mode on for one provider, and refuses a head's name as no provider`(@TempDir tmp: Path) {
         val file = tmp.resolve("splice.toml").also { Files.writeString(it, PROVIDERS_ONLY) }
         val writer = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))

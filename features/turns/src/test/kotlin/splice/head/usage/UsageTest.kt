@@ -879,6 +879,13 @@ class ClientCacheWriteTest {
 
         val providerFile = dir.resolve("kimi-usage.json")
         val providerRate = dir.resolve("kimi-ratelimit.json")
+        // Simulate 0.6.4 flushing an empty [] array to the provider file on shutdown before 0.7.0 starts.
+        Files.writeString(providerFile, "[]\n")
+        val emptySeeded = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        assertEquals(420L, emptySeeded.readState().outputTokens5h)
+        assertEquals(1, emptySeeded.readState().entries)
+        Files.delete(providerFile)
+
         val provider = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
         val retained = provider.readState()
         assertEquals(420L, retained.outputTokens5h)

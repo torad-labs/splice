@@ -213,7 +213,7 @@ class TraceCommandTest {
 
         val (okEmpty, empty, _) = run(env(tmp.resolve("other")), "openrouter", source = doorOnly)
         assertTrue(okEmpty)
-        assertTrue(empty.contains("[providers.openrouter.overrides] trace = true"), empty)
+        assertTrue(empty.contains("""[providers.openrouter.overrides] sets trace = "false""""), empty)
 
         val (okNope, _, nope) = run(env, "nope", source = doorOnly)
         assertFalse(okNope)
@@ -240,7 +240,7 @@ class TraceCommandTest {
 
         assertTrue(ok)
         assertTrue(out.contains("0 of 0 turn(s)"), out)
-        assertTrue(out.contains("[heads.openrouter.overrides] trace = true"), out)
+        assertTrue(out.contains("""[heads.openrouter.overrides] sets trace = "false""""), out)
     }
 
     @Test

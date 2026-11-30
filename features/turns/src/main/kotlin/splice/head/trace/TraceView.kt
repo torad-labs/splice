@@ -33,7 +33,8 @@ internal class TraceView(private val output: TerminalOutput) {
         )
         if (read.onDisk == 0) {
             output.line(
-                "  ${DIM}no turns traced yet. Is $knob trace = true (restart required)?$RESET",
+                "  ${DIM}no turns traced yet. Trace is on unless $knob sets trace = \"false\" " +
+                    "(a change needs a restart).$RESET",
             )
         }
         read.turns.forEach { turn -> output.line("  " + line(turn)) }

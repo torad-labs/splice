@@ -90,7 +90,7 @@ splice accounts [--available] [--json]          # live provider/account availabi
 splice usage --json                             # per-command logins and 5h/7d plan quota windows
 splice sessions [--json | relaunch]             # list live/stale/gone sessions, or relaunch stranded ones
 splice perf [--window 1h|24h|7d]                # latency, failure rates, cache hit ratio, concurrency
-splice logs [--head <key>] [--tail 50] [-f]     # inspect daemon.log
+splice logs [--provider <key>] [--tail 50] [-f]     # inspect daemon.log
 splice wire <head> [--last 5] [--json]          # inspect in-memory upstream request ring (requires wireTap)
 splice trace <head> [--last 20] [--json]        # inspect on-disk request/response traces
 splice console [--no-browser]                   # open web console (or drive an open tab via subcommands)

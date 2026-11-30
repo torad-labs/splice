@@ -84,7 +84,7 @@ private const val VERBS_USAGE =
         "  claude [door|head]|restart [--now]|console [<action>]|\n" +
         "  trace <head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
         "  login [--no-browser | <head> [--label <name> [--discard]]]|\n" +
-        "  key <set|list|unset>|rotate-key|logs [--head <key>] [--tail N] [--follow]|\n" +
+        "  key <set|list|unset>|rotate-key|logs [--provider <key>] [--tail N] [--follow]|\n" +
         "  install|uninstall|init|plugin <install|uninstall|status|show>|\n" +
         "  doctor [--json [--with-logs] [--out FILE]]|daemon|version]"
 

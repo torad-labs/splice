@@ -250,7 +250,7 @@ DaemonSpawn.kt (lines 46-51); docs/wiki/architecture-and-troubleshooting.md, "Ho
 | need | command |
 |---|---|
 | the last lines of the daemon log | `splice logs` (50 lines), or `splice logs --tail 200` |
-| one head's lines | `splice logs --head claudex --tail 200` (keeps every line containing `[claudex]`) |
+| one head's lines | `splice logs --provider claudex --tail 200` (keeps every line containing `[claudex]`) |
 | the whole install checked, each failure with its fix | `splice doctor` |
 | a redacted report to share | `splice doctor --json --with-logs --out <file>` (ask first: it writes a file) |
 | latency, failures, retries and cache per head | `splice perf --window 24h` (read-only; prompts the person) |
@@ -366,7 +366,7 @@ TranscriptModelRewrite.kt (lines 14-20, 104); docs/specs/v0.4.0.md section 15; f
 Diagnose freely, act through the console with the person's yes.
 
 1. Look. `splice sessions` shows whether it is live, stale or gone, its head, its model and its state.
-   `splice logs --head <key> --tail 200` shows what its head did. `splice status` shows whether the daemon and
+   `splice logs --provider <key> --tail 200` shows what its head did. `splice status` shows whether the daemon and
    heads are up.
 2. Tell silence from a hang. A model can reason for minutes with nothing on the wire. While a wire is quiet
    for 30 seconds, splice sends a short line saying how long the turn has run and whether the model has produced

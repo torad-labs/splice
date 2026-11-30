@@ -81,8 +81,8 @@ class CommandParserTest {
         assertEquals(Command.Logs(emptyList()), parser.parse(arrayOf("logs")))
         assertEquals(Command.Logs(listOf("--tail", "50")), parser.parse(arrayOf("logs", "--tail", "50")))
         assertEquals(
-            Command.Logs(listOf("--head", "codex", "--follow")),
-            parser.parse(arrayOf("logs", "--head", "codex", "--follow")),
+            Command.Logs(listOf("--provider", "codex", "--follow")),
+            parser.parse(arrayOf("logs", "--provider", "codex", "--follow")),
             "the verb passes its arguments through untouched — the command owns their meaning",
         )
     }

@@ -43,7 +43,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | --- | --- |
 | `splice status` | Live daemon status, heads, ports, accounts, modes, capabilities, and price table status. |
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | Check prerequisites, config, daemon, auth, Desktop, and print exact fixes. |
-| `splice logs [--head <key>] [--tail N] [--follow\|-f]` | Read `~/.splice/logs/daemon.log` (default tail 50). |
+| `splice logs [--provider <key>] [--tail N] [--follow\|-f]` | Read `~/.splice/logs/daemon.log` (default tail 50). |
 | `splice sessions [--json \| relaunch]` | List live/stale/gone sessions or relaunch sessions holding a pre-rotation turn key. |
 | `splice session list\|read\|screen\|stop\|resume ...` | Inspect or control `seatd`-backed sessions (see `splice-peer`). |
 | `splice usage --json` | Print commands, logins, and plan quota windows as JSON. |

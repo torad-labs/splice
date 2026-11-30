@@ -213,7 +213,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: replaces the management key while the daemon runs, stranding no session (RotateKeyCommand).
     "rotate-key" to CommandRegistration("", CommandFactory.Alone(Command.RotateKey)),
     "logs" to CommandRegistration(
-        "[--head <key>] [--tail N] [--follow]",
+        "[--provider <key>] [--tail N] [--follow]",
         CommandFactory { a -> Command.Logs(a.drop(1)) },
     ),
     // Nov 13, 2026: a session's fallback model while every login is held on the one it asks for (FallbackCommand).

@@ -539,7 +539,7 @@ Source: `features/launch/.../install/UninstallCommand.kt`, `features/lifecycle/.
 
 | source | how |
 |---|---|
-| daemon log | `splice logs [--head <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
+| daemon log | `splice logs [--provider <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
 | boot crashes | `<logs>/daemon-boot.log`: JVM output when splice started the daemon. Under a `splice.service` unit it is in the systemd journal instead |
 | status | `splice status`: one row per head, daemon line first |
 | sessions | `splice sessions`: each session, its head, live / stale / gone |
@@ -574,7 +574,7 @@ their own terminal; you type nothing secret.
 | 401 from a provider | Requests word: Signed out (splice holds nothing) or Credentials refused (provider rejected it). `splice doctor` auth section | OAuth head: person types `splice login <head>` (add `--label <name>` for another account). API-key head: person types `splice key set <ENV_NAME>` or `<command> login`; a saved key applies on the next request, no restart. `splice key list` shows names only. If the line is `This session's splice key is not valid.`, relaunch that Claude Code session (1.5) |
 | Quota exhausted on an account | Status row `out of quota until <time>`; Requests shows the window's lock and reset; Sessions card says At limit; `splice doctor` accounts section | It clears at the reset by itself. A head with an account pool moves to a free login. Options for the person: add an account (`splice login <head> --label <name>`), use Continue on to move the session to another head on the Sessions page, or wait |
 | Over budget | Requests word Over budget (`error:budget-blocked`) | Budgets are set in the console. The person raises or clears it |
-| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --head <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
+| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --provider <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
 | Console says Locked or unauthorized | the page shows `Locked` and `splice console` with a Copy button: the browser holds no key splice accepts | Person types `splice console`. It starts the daemon if needed and opens the console with the key in the address fragment. Do it again after the management key is rotated or deleted |
 | `splice console` cannot start the daemon | message `the daemon isn't running and couldn't be started`, or `the daemon has no management key yet; run splice restart` | read `<logs>/daemon-boot.log`, run `splice check-config`, then 6.3 first row |
 | Usage chart slow or half drawn | first open after idle reads each head's totals: chips read Not counted yet or Not read while a head is still being read | wait and reopen. A long `historyRetentionDays` (default 35 on a fresh install) makes the week read bigger; shorten it only on the person's yes, in Settings > Your data, because it asks before deleting. A head that errors keeps its chip: check that head |
@@ -595,7 +595,7 @@ header at lines 5-6 and `TopologyWindows.kt` say it does not. The code wins: no 
 ### 6.4 When the table does not answer
 
 1. Run `splice doctor` and read the failing row's fix.
-2. Run `splice logs --tail 200` and `splice logs --head <key> --tail 200`.
+2. Run `splice logs --tail 200` and `splice logs --provider <key> --tail 200`.
 3. Search this skill: `grep -rn "<words>" .claude/skills/splice/`.
 4. Say "I don't know", name what you checked, and offer `splice doctor --json --with-logs --out <file>` for the
    person to share. It is redacted, and nothing is uploaded.

@@ -121,7 +121,7 @@ Source: `app/.../cli/status/StatusCommand.kt:46-84`.
 
 ```
 splice logs --tail 100
-splice logs --head claudex --tail 200
+splice logs --provider claudex --tail 200
 ```
 
 Reads `daemon.log` from the state's logs directory. It needs no daemon and no key, so it is the first thing to

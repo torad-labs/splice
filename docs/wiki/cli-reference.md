@@ -448,7 +448,7 @@ splice desktop wrapper --check
 **The seatd gate on `on`.** `splice desktop on` needs the optional seatd runtime.
 - If seatd isn't installed, the command explains what seatd does and asks `Install seatd? [Y/n]`, then records your answer in `<state>/seatd.json`.
 - If you decline, or the install fails, a menu offers *Retry*, *Continue without seatd* (sends `allow_without_seatd`) or *Cancel*. Cancel prints `left Desktop unchanged` and **exits 0**.
-- With no terminal it changes nothing, prints the same line and **exits 0, even with `--yes`**. A script cannot tell this apart from success by the exit code.
+- With no terminal to ask on, it changes nothing and **exits 1, even with `--yes`**, printing `splice desktop: there is no terminal to ask about seatd on, so nothing was changed; run `splice desktop on` in a terminal, or `splice setup --update` first`. A script can tell this apart from success by the exit code.
 
 **Refusals from the daemon.**
 - When the daemon refuses because a managed configuration controls Desktop, a terminal gets a menu: *Launch isolated side-by-side Claude (Splice)*, *Use terminal splice launch claude*, *Show blocking path*.

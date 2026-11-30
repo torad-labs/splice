@@ -96,7 +96,7 @@ internal class DesktopCommand(
     }
 
     private fun recoverCompanion(failedMessage: String?): CompanionGate {
-        if (!stdin.isTerminal()) return stopCompanion(failedMessage)
+        if (!stdin.isTerminal()) return CompanionGate.Stop(client.refused(failedMessage ?: NO_TERMINAL_FOR_SEATD))
         return when (hooks.chooseCompanionRecovery(failedMessage)) {
             0 -> {
                 SeatdConsent(env).save(SeatdChoice.OPTED_IN)?.let(err::line)
@@ -173,3 +173,6 @@ private const val DESKTOP_QUESTION = "Put Claude Desktop on splice? [y/N] "
 
 private const val NO_TERMINAL_TO_ASK = "there is no terminal to ask on, so nothing was changed; run " +
     "`splice desktop on --yes` to go on"
+
+private const val NO_TERMINAL_FOR_SEATD = "there is no terminal to ask about seatd on, so nothing was changed; run " +
+    "`splice desktop on` in a terminal, or `splice setup --update` first"

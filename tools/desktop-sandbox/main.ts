@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { assertSafeSandboxRoot } from "./lib/paths.ts";
 import {
   captureShot,
+  desktopOn,
   launchDesktop,
   readState,
   runSpliceCli,
@@ -69,10 +70,7 @@ async function runCheck(explicitRoot?: string): Promise<void> {
   let state: Awaited<ReturnType<typeof startSandbox>> | undefined;
   try {
     state = await startSandbox({ root, launchApp: false });
-    const on = runSpliceCli(state.root, state.jar, ["desktop", "on", "--model", "claude-sandbox--sandbox-model"], state.display);
-    if (on.code !== 0) {
-      throw new Error(`splice desktop on failed (${on.code}): ${on.stdout}${on.stderr}`);
-    }
+    await desktopOn(state, "claude-sandbox--sandbox-model");
     const meta = join(state.root, "config", "Claude-3p", "configLibrary", "_meta.json");
     if (!existsSync(meta)) {
       throw new Error(`expected Desktop 3P configLibrary at ${meta}`);

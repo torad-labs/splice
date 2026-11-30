@@ -103,9 +103,19 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertOffer()
         assertTrue("run `splice desktop on`" in said, said.toString())
         said.clear()
-        assertEquals(0, desktop(installer, answer = null, flags = listOf("--yes")))
-        assertTrue("run `splice desktop on`" in said, said.toString())
+        assertEquals(1, desktop(installer, answer = null, flags = listOf("--yes")))
+        assertNoTerminalRefusal()
+        said.clear()
+        assertEquals(1, desktop(installer, answer = null))
+        assertNoTerminalRefusal()
         assertFalse(Files.exists(target))
+    }
+
+    // A script cannot answer the seatd question, so it must be able to tell from the exit code that Desktop is unchanged.
+    private fun assertNoTerminalRefusal() {
+        val text = said.toString()
+        assertTrue("nothing was changed" in text, text)
+        assertTrue("run `splice desktop on` in a terminal, or `splice setup --update` first" in text, text)
     }
 
     @Test

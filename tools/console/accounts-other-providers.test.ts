@@ -36,8 +36,8 @@ beforeAll(async () => {
     "/api/economics": { heads: [] },
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [{ name: "KEYED_API_KEY", head: "keyed", source: "keyring" }] },
-    "POST /api/auth/acme/login": { id: "s-1", state: "waiting", browser_url: "https://signin.example.invalid/start" },
-    "/api/auth/acme/login/s-1": { id: "s-1", state: "waiting", browser_url: "https://signin.example.invalid/start" },
+    "POST /api/auth/openai/login": { id: "s-1", state: "waiting", browser_url: "https://signin.example.invalid/start" },
+    "/api/auth/openai/login/s-1": { id: "s-1", state: "waiting", browser_url: "https://signin.example.invalid/start" },
   });
   browser = await launch();
 }, 30_000);
@@ -98,16 +98,16 @@ test("Sign out removes the login from its own command on one press, and Rename n
   }
 }, 30_000);
 
-test("Add login starts a sign-in for that provider's command; a provider that takes a key has none", async () => {
+test("Add login starts a sign-in on that provider's own key; a provider that takes a key has none", async () => {
   const page = await at();
   try {
     await expect(page.locator('.rail-r [data-add="deepseek"]')).toHaveCount(0);
     await page.locator('.rail-r [data-add="openai"]').click();
     await expect(glass(page)).toContainText("A ChatGPT login");
-    // the head the sign-in runs on is never named
+    // the legacy head that holds its logins is never named
     await expect(page.locator("body")).not.toContainText("acme");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();
   } finally {
     await page.close();

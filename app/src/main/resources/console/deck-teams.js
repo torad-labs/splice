@@ -36,8 +36,8 @@
 
   /* ---------- words and figures ---------- */
   const provOf = head => SP.providerOf(head);
-  // a member is started on a provider's route (SPLICE), so a team takes the providers that have one
-  const startable = () => SP.providers.filter(p => p.route && p.models.length);
+  // a member is started on Claude Code through a provider's launch head (SPLICE), so a team takes the providers that have one
+  const startable = () => SP.providers.filter(p => p.launch && p.models.length);
   const startOn = head => { const p = provOf(head); return p && startable().includes(p) ? p : startable()[0] || null; };
   /** the provider a member or session runs on, by its head key or its model; empty where neither names one */
   const provName = (head, model) => (provOf(head) || SP.providerOfModel(model) || {}).name || '';
@@ -293,7 +293,7 @@
       return { head, model: model || null };
     }
     const p0 = startOn('claude');
-    return { head: p0 ? p0.route : 'claude', model: p0 && p0.models[0] ? p0.models[0][1] : null };
+    return { head: p0 ? p0.launch : 'claude', model: p0 && p0.models[0] ? p0.models[0][1] : null };
   }
   function computeSuggestions(bound) {
     const now = Date.now(), weekAgo = now - WEEK_MS;
@@ -728,10 +728,10 @@
   function modelPicker(head, id, onPick) {
     const box = h('div', 'lr-ctl'); box.classList.add('auto-col');
     const prov = startOn(head);
-    if (!prov || !prov.route) { box.append(h('span', 'faint', modelName(id))); return box; }
+    if (!prov || !prov.launch) { box.append(h('span', 'faint', modelName(id))); return box; }
     const models = h('div');
-    const paintModels = (p, cur) => { models.replaceChildren(Deck.choice(p.models.slice(0, 5).map(([label, v]) => ({ v, label })), cur, v => onPick(p.route, v))); };
-    box.append(Deck.choice(startable().map(p => ({ v: p.route, label: SP.label(p) })), prov.route, v => { const p = provOf(v); const first = p.models[0] ? p.models[0][1] : null; paintModels(p, first); onPick(p.route, first); }, { max: 0 }), models);
+    const paintModels = (p, cur) => { models.replaceChildren(Deck.choice(p.models.slice(0, 5).map(([label, v]) => ({ v, label })), cur, v => onPick(p.launch, v))); };
+    box.append(Deck.choice(startable().map(p => ({ v: p.launch, label: SP.label(p) })), prov.launch, v => { const p = provOf(v); const first = p.models[0] ? p.models[0][1] : null; paintModels(p, first); onPick(p.launch, first); }, { max: 0 }), models);
     paintModels(prov, id);
     return box;
   }
@@ -758,7 +758,7 @@
         }, 'Added') })),
         ...(lp && lp.models[0] ? [{ label: `New session on ${lp.models[0][0]}`, run: () => commit(sv, async () => {
           const id = freeSlot(t, 'member');
-          const res = await putTeam(t, { add: { id, role: 'Builder', head: lp.route, model: lp.models[0][1], lead: false } });
+          const res = await putTeam(t, { add: { id, role: 'Builder', head: lp.launch, model: lp.models[0][1], lead: false } });
           return res.ok ? API.post('/api/teams/' + enc(t.id) + '/slots/' + enc(id) + '/start', {}) : res;
         }, 'Starting') }] : []),
       ], 'down'));
@@ -823,7 +823,7 @@
 
   function newLens(body) {
     const p0 = startOn('claude');
-    const draft = { name: '', repo: T.repos[0] || '', head: p0 ? p0.route : null, model: p0 && p0.models[0] ? p0.models[0][1] : null, builders: 2 };
+    const draft = { name: '', repo: T.repos[0] || '', head: p0 ? p0.launch : null, model: p0 && p0.models[0] ? p0.models[0][1] : null, builders: 2 };
     const name = row('Name'); const i = h('input', 'lr-in'); i.placeholder = 'Team name'; i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('input', () => { draft.name = i.value.trim(); }); name.ctl.append(i); name.sv.remove(); body.append(name.r);
     const repo = row('Repo'); repo.sv.remove();
     repo.ctl.append(T.repos.length ? Deck.choice(T.repos.map(v => ({ v, label: v })), draft.repo, v => { draft.repo = v; }, { max: 0 }) : h('span', 'faint', 'No repo read yet')); body.append(repo.r);

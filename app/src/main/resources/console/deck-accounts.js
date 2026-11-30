@@ -6,7 +6,7 @@
    providers and their Desktop harness controls. The composer asks the manager.
 
    Reads, every minute and again after each act: /api/accounts, /api/auth/{head}/order (per multi-login head),
-   /api/sessions (who is on which account, and the moves onto it), /api/keys, /api/economics (today by hour), and
+   /api/sessions (who is on which account, and the moves onto it), /api/keys, each provider's /api/perf/turns since midnight by its key (today by hour), and
    proactive /api/auth/{head}/resets for signed-in Claude logins. Writes go to: order (PUT …/order), Use now
    (POST …/switch), rename (PUT /api/accounts/names/{ref}, or PATCH …/accounts/{label}), Sign out
    (DELETE …/accounts/{label}), limit resets (POST …/reset), and sign-in through api.js's SIGNIN steps (POST …/login). */
@@ -145,13 +145,13 @@
   }
 
   async function read() {
-    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), API.getReady('/api/economics'), DH.read()]);
+    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), todayRows(), DH.read()]);
     readOk = ac.ok;
     if (!ac.ok) { paintHead(); return; }
     rows = (ac.body && ac.body.accounts) || [];
     if (ss.ok) sessions = ((ss.body && ss.body.sessions) || []).filter(x => x.availability === 'live' && x.account && x.head);
     if (ks.ok) keys = (ks.body && ks.body.keys) || [];
-    if (ec.ok) { econ = (ec.body && ec.body.heads) || []; econRead = true; }
+    econ = ec; econRead = true;
 
     const byHead = new Map();
     for (const r of rows) {
@@ -194,15 +194,31 @@
     if (!drag) rebuild();
     prefetchResets();
   }
-  /** /api/economics rows kept under a provider's own key. Rows kept under a legacy head's key count only that head's own
-   *  port, not the gateway's requests, so they are not read: until splice keeps usage by provider, today reads a dash */
-  const econByProvider = () => econ.filter(x => SPLICE.providers.some(p => p.key === x.key));
+  /** today's requests per provider, by its key (/api/perf/turns since this browser's midnight), folded by hour as
+   *  [{ key, buckets: [{ hour, turns, cost_usd, plan_value_usd }], not_read_hours }]: a provider whose newest requests
+   *  do not reach back to midnight marks its hours not read. Only the providers that answered are listed. */
+  async function todayRows() {
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const mine = SPLICE.providers.filter(p => p.route);
+    const got = await Promise.all(mine.map(p => API.perfRequest('perf:accounts:today:' + p.route, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: p.route, since: String(+from), n: '2000', usage: '0', local: '0' }))));
+    return mine.flatMap((p, i) => {
+      const hd = got[i] && got[i].ok && got[i].body && (got[i].body.heads || [])[0];
+      if (!hd) return [];
+      const byHour = new Map();
+      for (const r of hd.rows || []) {
+        if (!Number.isFinite(r.ts)) continue;
+        const hour = Math.floor(r.ts / HOUR) * HOUR, b = byHour.get(hour) || { hour, turns: 0, cost_usd: 0, plan_value_usd: 0 };
+        b.turns++; b.cost_usd += r.cost_usd || 0; b.plan_value_usd += r.plan_value_usd || 0; byHour.set(hour, b);
+      }
+      return [{ key: p.key, buckets: [...byHour.values()], not_read_hours: hd.truncated ? [+from] : [] }];
+    });
+  }
   /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
     const hours = new Array(24).fill(0);
     let requests = 0, dollars = 0, value = 0, notRead = false;
-    for (const hd of econByProvider()) {
+    for (const hd of econ) {
       if (!pick(hd.key)) continue;
       if ((hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
       for (const b of hd.buckets || []) {
@@ -622,9 +638,9 @@
     const sc = scopeLabel();
     s.textContent = '';
     s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
-    const shown = econByProvider().length && !t.notRead;
+    const shown = econ.length && !t.notRead;
     left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
-    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econByProvider().length ? 'Usage by provider is not reported yet' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
     const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
     left.bars = [];
     for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
@@ -674,7 +690,7 @@
       const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', SPLICE.label(p)), h('span', 'cmd', served));
       s.append(hd);
       const mine = rows.filter(r => providerOfRow(r) === p);
-      if (econByProvider().length) {
+      if (econ.some(x => x.key === p.key)) {
         const t = todayOf(k => k === p.key);
         s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
       }

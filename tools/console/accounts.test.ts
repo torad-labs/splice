@@ -35,8 +35,9 @@ beforeAll(async () => {
     "/api/accounts": { accounts: ROWS },
     "/api/auth/claude/order": () => ({ order: ["harbor", "dock", "pier", "quay"], effective_order: ["harbor", "dock", "pier", "quay"], next_target: "dock", following_target: "pier" }),
     "PUT /api/auth/claude/order": () => (refuseOrder ? Response.json({ error: "order is locked" }, { status: 409 }) : { ok: true }),
-    "/api/economics": () => ({
-      heads: [{ key: "anthropic", buckets: [{ hour: thisHour, turns: 7, cost_usd: 1.25, plan_value_usd: 3 }], not_read_hours: torn ? [thisHour] : [] }],
+    // today's requests on the provider's own key; a read that did not reach back to midnight comes back truncated
+    "/api/perf/turns": (u: URL) => ({
+      heads: u.searchParams.get("head") === "anthropic" ? [{ key: "anthropic", truncated: torn, rows: Array.from({ length: 7 }, (_, i) => ({ ts: thisHour + i * 1000, cost_usd: i ? 0.2 : 0.05, plan_value_usd: i ? 0.5 : 0 })) }] : [],
     }),
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [] },
@@ -134,7 +135,8 @@ test("Sign out signs the login out on its one press", async () => {
 }, 30_000);
 
 // Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
-// this test still looked for "Not read", which the page stopped saying before the lane was merged.
+// this test still looked for "Not read", which the page stopped saying before the lane was merged. Nov 30, 2026: today
+// is read from the provider's requests (/api/perf/turns by its key), which /api/economics never kept.
 test("today on Claude counts the day's requests, and says part of the day could not be read when splice could not read an hour", async () => {
   let page = await at();
   try {

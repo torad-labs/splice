@@ -3,10 +3,10 @@
    failures under each hour), where it went (providers, accounts, models, projects, sessions), and the latest requests,
    each opening its glass with its timing on one bar. Read, not driven: no rails, no composer.
 
-   Reads, once a minute while the page is shown, as today's Usage and Requests read them: per command, GET
+   Reads, once a minute while the page is shown, as today's Usage and Requests read them: per provider, by its key, GET
    /api/perf/turns?head=<key>&since=<7 days>&n=1 (the daemon's folded totals per account, model, session and day, so the
    week's figures are never a count of the newest rows) and ?n=60&usage=0 (the newest requests), both through the
-   console's performance queue; /api/economics (requests, failed, rate limited and value per command per hour);
+   console's performance queue, and /api/heads/<key>/turns/live (what runs now); /api/economics (requests, failed, rate limited and value per command per hour);
    /api/sessions (a session's name and project; Projects fold the per-session totals). Commands and model names come
    from deck-common's SPLICE. A figure nobody reported is a dash.
 
@@ -47,8 +47,8 @@
   const when = ts => ymd(ts) === ymd(A.readAt) ? clockS(ts) : `${dayOf(ts)} ${clock(ts)}`;
   const hourWord = ts => (WINS[win].byDay ? `${dayOf(ts)} ${new Date(ts).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}` : `${dayOf(ts)} ${new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric' })}`);
 
-  // every figure, row and filter is keyed by provider (its key, in a row's cmd); the head a request was read through
-  // rides on the row only for the routes that still take it (its trace)
+  // every figure, row and filter is keyed by provider (its key, in a row's cmd); the key a request was read by rides on
+  // the row as its head, for the routes that take it (its trace)
   const provOf = cmd => SP.providerOf(cmd);
   const pc = cmd => (provOf(cmd) || {}).color || 'var(--ink-faint)';
   const pname = cmd => (provOf(cmd) ? SP.label(provOf(cmd)) : 'Another provider');
@@ -72,7 +72,7 @@
 
   /* ---------- the live read, in the page's shape ---------- */
   let A = { readAt: Date.now(), edges: edgesFor(Date.now()), since: 0, totals: {}, providers: [], accounts: [], models: [], sessions: [], projects: [], rows: [], sessionCount: null, projectCount: null, modelCount: null, accountCount: null };
-  let readOk = null, gates = new Map(), commands = [];
+  let readOk = null, gates = new Map(), running = 0, commands = [];
   /* the doors other pages open the list with (?why=), each asked of the daemon the way Requests asked it (TurnsFilter.kt),
      so it narrows the whole window and not only the newest rows; ?order=price lists each command's highest priced first */
   const WHY = {
@@ -106,10 +106,9 @@
     await SP.ready;
     const now = Date.now(), edges = edgesFor(now), since = sinceOf(now, edges), COLS = edges.length - 1, asked = win;
     const colOf = ts => { if (ts < edges[0] || ts >= edges[COLS]) return -1; let k = 0; while (edges[k + 1] <= ts) k++; return k; };
-    // the daemon keeps requests under the key of the legacy head they came through, so the read walks those keys and
-    // files each under its provider
+    // the daemon keeps the gateway's requests under each provider's key; a legacy head's gate still says its silence floor
+    commands = SP.providers.filter(p => p.route).map(p => ({ key: p.route, command: p.key }));
     const hd = await API.get('/api/heads');
-    if (hd.ok) commands = ((hd.body && hd.body.heads) || []).map(x => ({ key: x.key, command: (SP.providerOf(x.key) || { key: x.key }).key }));
     if (hd.ok) gates = new Map(((hd.body && hd.body.heads) || []).map(x => [x.key, x.gate || {}]));
     // a filter the daemon can apply narrows every figure, the week and Where it went with the list, as Usage's did: a
     // command reads that command alone, a model, a login or a session is asked of the daemon (TurnsFilter.kt)
@@ -117,15 +116,22 @@
     const narrow = filterAsk();
     const q = (key, extra) => '/api/perf/turns?' + new URLSearchParams({ head: key, since: String(since), time_zone: ZONE, local: '0', ...extra });
     const rowAsk = key => { const a = { n: String(ROWS_N), usage: '0', ...filterAsk() }; if (ui.order === 'price') a.order = 'price'; return Object.assign(a, whyAsk(key)); };
-    const [ec, ss, ...perf] = await Promise.all([
+    const [ec, ss, lv, ...perf] = await Promise.all([
       API.getReady('/api/economics'), API.get('/api/sessions'),
+      Promise.all(commands.map(p => API.get('/api/heads/' + encodeURIComponent(p.key) + '/turns/live'))),
       ...heads.flatMap(p => [
         API.perfRequest('perf:activity:totals:' + p.key, 'GET', q(p.key, { n: '1', ...narrow }), undefined, () => true, { ready: true }).then(r => r || { ok: false }),
         API.perfRequest('perf:activity:rows:' + p.key, 'GET', q(p.key, rowAsk(p.key))).then(r => r || { ok: false }),
       ]),
     ]);
     readOk = perf.some(r => r.ok) || ec.ok;
+    if (lv.some(r => r.ok)) running = lv.reduce((n, r) => n + ((r.ok && r.body && r.body.turns) || []).filter(t => !t.stopped).length, 0);
     const econ = Object.fromEntries(((ec.ok && ec.body && ec.body.heads) || []).map(x => [x.key, x]));
+    // /api/economics keeps hours only under a legacy head's key; a provider it has none for draws its hours from its
+    // newest requests (up to 2000 in the window), and the strip says so when they do not reach back to its start
+    const byRows = await Promise.all(heads.map(p => (econ[p.key] ? null
+      : API.perfRequest('perf:activity:hours:' + p.key, 'GET', q(p.key, { n: '2000', usage: '0', ...narrow })).then(r => (r && r.ok && r.body && (r.body.heads || [])[0]) || null))));
+    let partHours = false;
     const sess = new Map(((ss.ok && ss.body && ss.body.sessions) || []).map(s => [s.session_id, s]));
     const byShort = new Map([...sess.values()].map(s => [shortOf(s.session_id), s]));
     const sessionRow = id => sess.get(id) || byShort.get(shortOf(id)) || null;
@@ -147,6 +153,14 @@
       const e = econ[p.key];
       const hours = Array(COLS).fill(0), hfail = Array(COLS).fill(0), hval = Array(COLS).fill(0);
       let eReq = null, eFail = null, eLim = null, eVal = null, ePaid = null;
+      const hr = byRows[i];
+      if (hr) {
+        if (hr.truncated) partHours = true;
+        for (const r of hr.rows || []) {
+          const k = Number.isFinite(r.ts) ? colOf(r.ts) : -1; if (k < 0) continue;
+          hours[k]++; if (isFailed(r.outcome)) hfail[k]++; hval[k] += num(r.plan_value_usd) + num(r.cost_usd);
+        }
+      }
       if (e) {
         eReq = eFail = eLim = eVal = ePaid = 0;
         for (const b of e.buckets || []) {
@@ -207,7 +221,7 @@
     const sum = f => (providers.length ? providers.reduce((s, p) => (s == null || f(p) == null ? null : s + f(p)), 0) : null);
     const folded = perf.some((r, i) => i % 2 === 0 && r.ok);
     A = {
-      readAt: now, edges, since,
+      readAt: now, edges, since, partHours,
       totals: { requests: sum(p => p.requests), out: sum(p => p.out), in: sum(p => p.in), cached: sum(p => p.cached), value: sum(p => p.value), paid: sum(p => p.paid), failed: sum(p => p.failed), limited: sum(p => p.limited) },
       providers, accounts: top(accounts, 14), models: top(models, 16), sessions: top(sessions, 40), projects: top(projects, 16), rows,
       sessionCount: folded ? sessions.size : null, projectCount: folded ? projects.size : null, modelCount: folded ? models.size : null, accountCount: folded ? accounts.size : null,
@@ -272,7 +286,7 @@
     if (i == null) {
       if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : `No requests in the last ${WINS[win].label}`); return; }
       const busiest = Array.from({ length: COLS() }, (_, k) => k).sort((a, b) => hourTotal(b) - hourTotal(a))[0];
-      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`);
+      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`, A.partHours ? ' · drawn from the newest 2,000 requests' : '');
       return;
     }
     r.append(h('b', '', hourWord(tsOf(i))), ` · ${Deck.count(hourTotal(i), 'request')} · ${n0(hourFail(i))} failed · ${usd(hourVal(i))} API value`);
@@ -567,7 +581,6 @@
   /* ---------- header and the reads on their clock ---------- */
   function paint() {
     $('#acRange').textContent = `Last ${WINS[win].label} · ${new Date(A.since || A.edges[0]).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })} to ${new Date(A.readAt).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}`;
-    const running = [...gates.values()].reduce((n, g) => n + (g.inflight || 0), 0);
     // the clock beside it says the time now; the read's own time shows only once it is no longer now, when splice stops answering
     $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : `${Deck.count(running, 'request')} running`;
     if (!ins.open) { drawFigs(); drawStrip(); drawWhere(); }

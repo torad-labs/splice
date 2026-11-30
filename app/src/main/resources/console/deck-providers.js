@@ -5,9 +5,10 @@
    the same field.
 
    Reads, every 15 seconds while the page is shown and no glass is being typed in: /api/gateway and /api/topology
-   (through SPLICE), /api/perf/summary?window=24h, /api/economics, /api/models, /api/models/local, /api/accounts,
-   /api/claude-head, /api/add/profiles. A provider's figures are the rows those reads keep under its own key; where splice
-   keeps none yet, a figure reads as a dash. Writes: a provider that needs signing in takes its key (PUT /api/keys/{env},
+   (through SPLICE), /api/models, /api/models/local, /api/accounts, /api/claude-head, /api/add/profiles, and per
+   provider, by its key, /api/perf/turns over the last 7 days twice through the console's performance queue: its folded
+   totals (n=1: the week's requests, rate limits and API value) and its newest 2000 requests (the week by hour, and the
+   last 24 hours' failures, response times and cache). A figure splice did not report reads as a dash. Writes: a provider that needs signing in takes its key (PUT /api/keys/{env},
    the variable splice.toml names for it) or its sign-in (api.js's SIGNIN on /api/auth/{route}/login, SPLICE's route); the plain claude command through POST /api/claude-head/wrap|unwrap; and a new provider through
    /api/add (POST, its key PUT /api/keys/{env}, its sign-in through api.js's SIGNIN, verify, save).
 
@@ -34,35 +35,61 @@
      A part is a provider the gateway knows (SPLICE, GET /api/gateway). */
   let P = { providers: [], totals: {}, add: [], claude: null }, envs = {}, readOk = null, readAt = 0;
   const local = fam => fam === 'local' || fam === 'vast';
+  const DAY_MS = 24 * HOUR, QUIET = new Set(['ok', 'client_abort', 'error:stopped']);
+  /** one provider's week, by its key: the daemon's folded totals and its newest requests; null where it did not answer */
+  async function usage(key, since) {
+    const q = extra => '/api/perf/turns?' + new URLSearchParams({ head: key, since: String(since), local: '0', ...extra });
+    const [t, r] = await Promise.all([
+      API.perfRequest('perf:providers:totals:' + key, 'GET', q({ n: '1' }), undefined, () => true, { ready: true }),
+      API.perfRequest('perf:providers:rows:' + key, 'GET', q({ n: '2000', usage: '0' })),
+    ]);
+    const one = res => (res && res.ok && res.body && (res.body.heads || [])[0]) || null;
+    const tot = one(t), got = one(r);
+    return {
+      totals: (tot && tot.usage && tot.usage.totals) || null,
+      rows: got ? { whole: !got.truncated, list: (got.rows || []).filter(x => Number.isFinite(x.ts)) } : null,
+    };
+  }
+  const p50 = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? { p50: v[Math.floor((v.length - 1) / 2)] } : null; };
+  /** what a set of requests says: how many, the share that failed and why, the median times and the cache's share */
+  function fold(rows) {
+    const failed = rows.filter(r => !QUIET.has(r.outcome)), by = new Map();
+    for (const r of failed) { const k = String(r.outcome || 'failed'); by.set(k, (by.get(k) || 0) + 1); }
+    const input = rows.reduce((a, r) => a + (r.in_tokens || 0), 0), cached = rows.reduce((a, r) => a + (r.cached_tokens || 0), 0);
+    return {
+      count: rows.length, failure: rows.length ? failed.length / rows.length : null,
+      causes: [...by].map(([k, n]) => ({ cause: CAUSE[k] || k.replace(/^(failure|error):/, '').replace(/[_-]/g, ' '), n })).sort((a, b) => b.n - a.n),
+      time: p50(rows.map(r => r.total)), firstToken: p50(rows.map(r => r.first_byte)), cache: input + cached ? cached / (input + cached) : null,
+    };
+  }
   async function read() {
-    const [ok, ...got] = await Promise.all([SP.refresh(), ...['/api/perf/summary?window=24h', '/api/economics', '/api/models', '/api/models/local', '/api/accounts', '/api/claude-head', '/api/add/profiles', '/api/topology']
-      .map(p => (p === '/api/economics' ? API.getReady(p) : API.get(p)))]);
-    const [sm, ec, md, lo, ac, ch, pf, tp] = got.map(r => (r.ok ? r.body : null));
+    const [ok, ...got] = await Promise.all([SP.refresh(), ...['/api/models', '/api/models/local', '/api/accounts', '/api/claude-head', '/api/add/profiles', '/api/topology'].map(p => API.get(p))]);
+    const [md, lo, ac, ch, pf, tp] = got.map(r => (r.ok ? r.body : null));
     // the variable each provider's key is read from, which a missing key is saved under
     if (tp && tp.topology) envs = Object.fromEntries(Object.entries(tp.topology.providers || {}).map(([k, v]) => [k, v && v.auth && v.auth.env]).filter(([, e]) => e));
     readOk = ok;
     if (!ok && !SP.providers.length) { paintHead(); return; }
-    // figures and prices are read only under a provider's own key: rows kept under a legacy head's key count that
-    // head's own port, not what the gateway sends
-    const mine = (rows, k) => Object.fromEntries((rows || []).filter(x => SP.providers.some(p => p.key === x[k])).map(x => [x[k], x]));
-    const sum = mine(sm && sm.heads, 'key'), econ = mine(ec && ec.heads, 'key'), mods = mine(md && md.heads, 'head');
+    // prices are read only under a provider's own key: rows kept under a legacy head's key priced that head's own port
+    const mods = Object.fromEntries(((md && md.heads) || []).filter(x => SP.providers.some(p => p.key === x.head)).map(x => [x.head, x]));
+    const week0 = Date.now() - WEEK_MS, h0 = Math.floor(week0 / HOUR) * HOUR;
+    const used = await Promise.all(SP.providers.map(g => (g.route ? usage(g.route, week0) : { totals: null, rows: null })));
     const srvs = Object.fromEntries(((lo && lo.providers) || []).map(x => [x.provider, x]));
     const accounts = (ac && ac.accounts) || [];
-    const week0 = Date.now() - WEEK_MS, h0 = Math.floor(week0 / HOUR) * HOUR;
-    P.providers = SP.providers.map(g => {
-      const s = sum[g.key] || null, e = econ[g.key] || null, m = mods[g.key] || { models: [] }, srv = srvs[g.key];
-      const wk = e ? (e.buckets || []).filter(b => b.hour >= week0) : null;
-      const tot = k => (wk ? wk.reduce((a, b) => a + (b[k] || 0), 0) : null);
-      const hourly = Array.from({ length: 168 }, (_, i) => (wk ? wk.filter(b => b.hour >= h0 + i * HOUR && b.hour < h0 + (i + 1) * HOUR).reduce((a, b) => a + (b.turns || 0), 0) : 0));
+    P.providers = SP.providers.map((g, gi) => {
+      const { totals: t, rows } = used[gi], m = mods[g.key] || { models: [] }, srv = srvs[g.key];
+      // the last 24 hours, from the newest requests, while they reach back that far
+      const day0 = Date.now() - DAY_MS, day = rows && (rows.whole || rows.list.some(r => r.ts < day0)) ? rows.list.filter(r => r.ts >= day0) : null;
+      const s = day ? fold(day) : null;
+      const hourly = Array.from({ length: 168 }, () => 0);
+      for (const r of (rows && rows.list) || []) { const i = Math.floor((r.ts - h0) / HOUR); if (i >= 0 && i < 168) hourly[i]++; }
       const rated = Object.fromEntries((m.models || []).map(x => [x.id, x]));
       const models = g.models.map(([name, id, , , context]) => {
-        const x = rated[id] || {}, u = s && s.models ? s.models[id] : null;
+        const x = rated[id] || {}, u = day ? fold(day.filter(r => r.model === id)) : null;
         return { id, name, context: context || x.context_window || null, maxContext: x.max_context_window || null,
           rates: x.rates ? { input: x.rates.input, output: x.rates.output, cached: x.rates.cache_read ?? null } : null,
-          used: u ? { requests: u.count, failure: u.failure_share, time: u.total_ms || null } : null };
+          used: u && u.count ? { requests: u.count, failure: u.failure, time: u.time } : null };
       });
-      const causes = s ? Object.entries(s.failure_shares || {}).map(([k, v]) => ({ cause: CAUSE[k] || k.replace(/^(failure|error):/, '').replace(/[_-]/g, ' '), n: Math.round(v * (s.count || 0)) })).sort((a, b) => b.n - a.n) : [];
-      const planValue = tot('plan_value_usd'), cost = tot('cost_usd');
+      const planValue = t ? t.plan_value_usd : null, cost = t ? t.cost_usd : null;
       return {
         key: g.key, provider: SP.label(g), color: g.color, pid: g.family, gw: g, local: local(g.family) || !!srv, models,
         // its logins: the rows that name it, or that sit on a head of its own
@@ -70,18 +97,18 @@
           .map(a => ({ name: a.display_name || a.email || a.label, email: a.email || null, plan: a.plan || null }))
           // one login listed under two of its heads is said once
           .filter((a, i, all) => all.findIndex(x => x.name === a.name && x.email === a.email && x.plan === a.plan) === i),
-        day: { requests: s ? s.count || 0 : null, failure: s ? s.failure_share : null, causes, time: s && s.total_ms, firstToken: s && s.time_before_first_byte_ms, cache: s ? s.cache_hit_ratio ?? null : null },
-        week: { requests: tot('turns'), rateLimited: tot('rate_limited'), apiValue: wk ? Math.round((planValue || 0) + (cost || 0)) : null, onPlan: (planValue || 0) > 0, hourly },
+        day: { requests: s ? s.count : null, failure: s ? s.failure : null, causes: s ? s.causes : [], time: s && s.time, firstToken: s && s.firstToken, cache: s ? s.cache : null },
+        week: { requests: t ? t.requests || 0 : null, rateLimited: t ? t.rate_limited_requests || 0 : null, apiValue: t ? Math.round((planValue || 0) + (cost || 0)) : null, onPlan: (planValue || 0) > 0, hourly },
         // a test request goes through splice's playground on the provider's route
         canSend: !!g.route && g.status !== 'needs_signin' && g.auth !== 'client',
-        cantSend: !g.route ? 'Splice cannot send a test to this provider yet' : g.auth === 'client' ? 'It uses Claude Code’s own sign-in, which splice holds no key for' : 'It is not signed in',
+        cantSend: !g.route ? 'Only Claude Desktop sends to it' : g.auth === 'client' ? 'It uses Claude Code’s own sign-in, which splice holds no key for' : 'It is not signed in',
         server: srv ? { url: String(srv.url || '').replace(/^https?:\/\//, ''), reachable: !!srv.models, runtime: srv.runtime || null, version: srv.version || null,
           tools: Object.fromEntries((srv.models || []).filter(x => typeof x.tools === 'boolean').map(x => [x.id, x.tools])) } : null,
       };
     });
     const all = P.providers, day = all.reduce((a, p) => a + (p.day.requests || 0), 0);
     const timed = all.filter(p => p.day.time && p.day.time.p50), timedN = timed.reduce((a, p) => a + p.day.requests, 0);
-    const kept = Object.keys(econ).length > 0;
+    const kept = used.some(u => u.totals);
     P.totals = {
       week: kept ? all.reduce((a, p) => a + (p.week.requests || 0), 0) : null,
       apiValue: kept ? all.reduce((a, p) => a + (p.week.apiValue || 0), 0) : null,
@@ -102,6 +129,7 @@
   /** a provider's state, as the gateway says it */
   function status(p) {
     const g = p.gw;
+    if (g.unbuilt) return { word: 'Could not start', c: 'var(--vermilion)', ring: true };
     if (g.status === 'needs_signin') return { word: 'Needs sign-in', c: 'var(--vermilion)', ring: true };
     if (!g.served && !g.desktopOnly) return { word: 'Not served', c: 'var(--ink-faint)', ring: true };
     if (p.server && !p.server.reachable) return { word: 'Server not reachable', c: 'var(--ormolu)', ring: true };
@@ -285,7 +313,7 @@
     needRow(el, p);
     {
       const r = h('div', 'lr'); r.dataset.item = 'gateway';
-      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Through the gateway'), h('small', '', g.desktopOnly ? 'Claude Desktop runs it' : g.served ? 'claude reaches it with /model' : 'Not served until it is signed in'));
+      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Through the gateway'), h('small', '', g.desktopOnly ? 'Claude Desktop runs it' : g.unbuilt ? 'The gateway could not start it' : g.served ? 'claude reaches it with /model' : 'Not served until it is signed in'));
       const go = h('a', 'btn quiet press', 'Open Gateway'); go.href = 'gateway.html';
       r.append(nm, go);
       const k = h('div', 'kvs'), kv = (a, b) => { const d = h('div'); d.append(h('span', '', a), h('b', '', b)); k.append(d); };
@@ -295,7 +323,7 @@
       if (names.length) kv(names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', '), '');
       r.append(k);
       // why it is not ready, in the gateway's own words
-      if (g.status && g.status !== 'ready' && g.detail) r.append(h('div', 'faint small', g.detail));
+      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.detail));
       el.append(r);
     }
     // accounts

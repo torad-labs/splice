@@ -5,12 +5,11 @@
 // the stub serves, so the tab has somewhere real to land.
 // Rewritten Nov 21, 2026 for the Night Deck from models-sign-in-opens, which pressed Sign in on the old Models page, and
 // Nov 30, 2026 for a console that shows only the gateway's providers: a signed-out provider's Sign in is in its glass,
-// and runs on the head splice.toml links to it (the route's only key today), which the page never shows.
+// and runs on the provider's own key, with no head linked to it.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
 import { launch, provider, served, stub, type Stub } from "./deck-stub.ts";
 
-const HEAD = "alpha";
 // what the next sign-in does: names its page, or fails before it has one
 let failsAtOnce = false;
 
@@ -23,9 +22,9 @@ const status = () => {
 };
 beforeAll(async () => {
   s = stub({
-    ...served(provider("alpha-co", "ChatGPT", "openai", [["alpha-one", "Alpha One"]], { auth_kind: "chatgpt-oauth", account_status: "needs_signin", account_detail: "Signed out", served_count: 0 }, [HEAD])),
-    [`POST /api/auth/${HEAD}/login`]: () => status(),
-    [`/api/auth/${HEAD}/login/login-1`]: () => status(),
+    ...served(provider("alpha-co", "ChatGPT", "openai", [["alpha-one", "Alpha One"]], { auth_kind: "chatgpt-oauth", account_status: "needs_signin", account_detail: "Signed out", served_count: 0 })),
+    "POST /api/auth/alpha-co/login": () => status(),
+    "/api/auth/alpha-co/login/login-1": () => status(),
     // the provider's own page, served from the stub so the tab has somewhere real to land
     "/api/provider-page": () => new Response("<!doctype html><title>Provider sign-in</title><h1>Sign in to Alpha</h1>", { headers: { "content-type": "text/html" } }),
   });
@@ -42,7 +41,6 @@ async function pressSignIn() {
   await page.goto(`${s.url}/providers.html?provider=alpha-co`);
   const glass = page.locator(".lens:not([hidden])");
   await expect(glass.locator("h3")).toContainText("ChatGPT", { timeout: 15_000 });
-  await expect(glass).not.toContainText(HEAD);
   const opened = context.waitForEvent("page", { timeout: 10_000 });
   await glass.locator('[data-item="fix"]').getByRole("button", { name: "Sign in" }).click({ timeout: 15_000 });
   return { context, glass, tab: await opened };

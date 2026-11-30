@@ -55,10 +55,10 @@ beforeAll(async () => {
     "/api/economics": { heads: [] },
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [{ name: "KEYED_API_KEY", head: "keyed", source: "keyring" }] },
-    "POST /api/auth/acme/login": { id: "s-acme", state: "waiting", browser_url: "https://signin.example.invalid/acme" },
-    "/api/auth/acme/login/s-acme": { id: "s-acme", state: "waiting", browser_url: "https://signin.example.invalid/acme" },
-    "POST /api/auth/kimi/login": { id: "s-kimi", state: "waiting", browser_url: "https://signin.example.invalid/kimi" },
-    "/api/auth/kimi/login/s-kimi": { id: "s-kimi", state: "waiting", browser_url: "https://signin.example.invalid/kimi" },
+    "POST /api/auth/openai/login": { id: "s-acme", state: "waiting", browser_url: "https://signin.example.invalid/acme" },
+    "/api/auth/openai/login/s-acme": { id: "s-acme", state: "waiting", browser_url: "https://signin.example.invalid/acme" },
+    "POST /api/auth/moonshot/login": { id: "s-kimi", state: "waiting", browser_url: "https://signin.example.invalid/kimi" },
+    "/api/auth/moonshot/login/s-kimi": { id: "s-kimi", state: "waiting", browser_url: "https://signin.example.invalid/kimi" },
   });
   browser = await launch();
 }, 30_000);
@@ -98,7 +98,7 @@ test("Add account lives prominently in the top-right header and offers a provide
     await glass(page).locator('.add-pill[data-key="openai"]').click();
     await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();
   } finally {
     await page.close();
@@ -230,7 +230,7 @@ test("first-run with zero accounts renders the starter onboarding view with live
     await starter.locator('[data-start-add="openai"]').click();
     await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/acme/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
   } finally {
     await page.close();
   }

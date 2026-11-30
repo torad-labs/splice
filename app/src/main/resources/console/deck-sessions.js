@@ -5,8 +5,9 @@
    session's lane and its teammates', on a 30-minute axis), the question waiting on him as a Deck.answer above the
    composer, and the steering one move away. Back returns to the board where he left it.
 
-   Reads (polled as the old page polled them): /api/sessions, /api/heads and each head's /turns/live every 5 s;
-   /api/teams every 5 s; each head's /api/perf/turns over the last hour every 30 s (the activity and state history);
+   Reads (polled as the old page polled them): /api/sessions, /api/heads and each provider's /api/heads/{key}/turns/live
+   every 5 s; /api/teams every 5 s; each provider's /api/perf/turns over the last hour every 30 s (the activity and state
+   history), both by the provider's key, which the gateway's turns are kept under;
    /api/accounts every 30 s; a waiting session's /screen; /api/sessions/history for a search. The open session's
    conversation is read by the shared session reader's connector (reply-view/connect.js: its /transcript pages and its
    /live feed). Writes go where the old console sent them. */
@@ -123,6 +124,11 @@
     if (!first) return null;
     return first.length <= 80 ? first : first.slice(0, 79).trimEnd() + '…';
   }
+  /** the providers a session can continue on: a move starts Claude Code again through a provider's launch head
+   *  (SPLICE), so a provider with none is left out, and with none at all Continue on is not offered */
+  const movable = () => SPLICE.providers.filter(p => p.launch && p.models.length);
+  /** the keys a provider's requests are read by, one per provider the gateway knows */
+  const routes = () => [...new Set(SPLICE.providers.map(p => p.route).filter(Boolean))];
   function sessionOf(row, lives, waits) {
     const id = row.session_id, turn = lives.get(id) || null, head = heads.find(x => x.key === row.head);
     const { state, stall } = stateOf(row, turn, head);
@@ -139,7 +145,7 @@
       state, stall, stale: row.availability === 'stale', since: Math.min(since, Date.now()),
       startedAt: epoch(row.started_at) || epoch(row.updated_at) || Date.now(), turns: row.turns == null ? null : row.turns,
       version: row.version || '', last: row.last ? { tool: row.last.tool || null, text: row.last.text || '' } : null,
-      request: turn ? { phase: turn.phase || (wait ? 'queued' : null), compact: !!turn.compact, retries: turn.retries || 0, model: turn.model, startAbs: Date.now() - (turn.age_ms || 0), turn: turn.id }
+      request: turn ? { phase: turn.phase || (wait ? 'queued' : null), compact: !!turn.compact, retries: turn.retries || 0, model: turn.model, startAbs: Date.now() - (turn.age_ms || 0), turn: turn.id, via: turn.via }
         : wait ? { phase: 'queued', compact: false, retries: 0, model: null, startAbs: Date.now() - (wait.waited_ms || 0) } : null,
       ask: state === 'needs' ? askOf(row, SCREEN.get(id)) : null,
       window: row.client_context_window || null,
@@ -169,9 +175,11 @@
     if (!sessions.ok) { paint(); return; }
     reading = !(sessions.body && sessions.body.reading === false);
     const lives = new Map(), waits = new Map();
-    const live = await Promise.all(heads.map(x => API.get('/api/heads/' + enc(x.key) + '/turns/live')));
-    live.forEach(r => {
-      for (const t of (r.body && r.body.turns) || []) if (t.session && !t.stopped) lives.set(t.session, t);
+    // a running request is read, and stopped, by the key of the provider it runs on
+    const keys = routes();
+    const live = await Promise.all(keys.map(k => API.get('/api/heads/' + enc(k) + '/turns/live')));
+    live.forEach((r, i) => {
+      for (const t of (r.body && r.body.turns) || []) if (t.session && !t.stopped) lives.set(t.session, Object.assign({}, t, { via: keys[i] }));
       for (const w of (r.body && r.body.waiting) || []) if (w.session) waits.set(w.session, w);
     });
     const rows = ((sessions.body && sessions.body.sessions) || []).filter(r => r.session_id);
@@ -209,7 +217,7 @@
    *  console's performance queue (api.js perfRequest), four at a time inside the daemon's admission, as every page's do. */
   async function readPerf() {
     const since = Date.now() - WIN * MIN;
-    const got = await Promise.all(heads.map(x => API.perfRequest('perf:sessions:' + x.key, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: x.key, since: String(since), n: '2000', usage: '0' })).then(r => r || { ok: false, body: null })));
+    const got = await Promise.all(routes().map(k => API.perfRequest('perf:sessions:' + k, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: k, since: String(since), n: '2000', usage: '0' })).then(r => r || { ok: false, body: null })));
     const next = new Map();
     got.forEach(r => {
       for (const hd of (r.body && r.body.heads) || []) for (const row of hd.rows || []) {
@@ -717,7 +725,7 @@
       { label: 'Rename', run: () => nameInline(id) },
       '-',
       { label: 'Stop all', sub: 'Working and needs you', run: () => stopMany(t.members) },
-      { label: 'Move all to a model', sub: 'Continue on', run: () => pickModel(btn, (p, m) => Promise.all(t.members.map(i => setModelOf(i, p, m))), null) },
+      ...(movable().length ? [{ label: 'Move all to a model', sub: 'Continue on', run: () => pickModel(btn, (p, m) => Promise.all(t.members.map(i => setModelOf(i, p, m))), null) }] : []),
       '-',
       ...(inferred(t) ? [] : [{ label: 'Disband team', sub: 'Sessions stay live', danger: true, run: () => disband(id) }]),
     ], 'down');
@@ -928,7 +936,7 @@
     }
     if (s.stall.kind !== 'limit' && s.stall.kind !== 'gaveup') return null;
     const p = providerOf(s);
-    const m = p && p.models.find(x => x[1] !== s.model);
+    const m = p && p.launch && p.models.find(x => x[1] !== s.model);
     return m ? { label: 'Continue on ' + m[0], sub: s.stall.kind === 'limit' ? 'Its model is at a limit' : 'Its provider keeps failing', run: () => setModelOf(s.id, p, m) } : null;
   }
   function applyFix(id) {
@@ -1380,8 +1388,8 @@
     F.endBtn = rowBtn('End this session', 'Its conversation is kept', () => endSession(openId), true);
     if (!s.ended) acts.append(
       rowBtn('Stop', 'Ends the current request', () => stopSession(openId)),
-      rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model })),
-      rowBtn('Switch account…', 'Another login of its command', e => pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account)),
+      ...(movable().length ? [rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model }))] : []),
+      rowBtn('Switch account…', 'Another login of its provider', e => pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account)),
       rowBtn('Move to team…', 'A team, or a new one', e => pickTeam(e.currentTarget, openId)),
       rowBtn('Copy SendMessage line', 'Lets another session message it', () => copyLine(openId)),
       F.endBtn,
@@ -1577,8 +1585,7 @@
     const showProviders = () => ins.openBeside(anchor, el => {
       el.append(h('div', 'eyebrow', 'Continue on'));
       const list = h('div', 'pick-list');
-      // a move starts the session again on a provider's route (SPLICE): a provider with none is left out
-      SPLICE.providers.filter(p => p.route && p.models.length).forEach(p => {
+      movable().forEach(p => {
         list.append(pickRow(SPLICE.label(p), Deck.count(p.models.length, 'model'), () => showModels(p), !!cur && cur.p === p));
       });
       el.append(list);
@@ -1592,14 +1599,14 @@
     }, document.body);
     showProviders();
   }
-  /** the logins of the session's own command, as /api/accounts lists them */
   /** a session's login by the name /api/accounts gives it, as Accounts names it; its label where splice names no login */
   function loginNameOf(s) {
     if (!s.account) return null;
-    const r = accounts.find(a => (a.heads || []).includes(s.head) && ((a.account_labels && a.account_labels[s.head]) || a.label) === s.account);
+    const r = accountList(s).find(a => ((a.account_labels && a.account_labels[s.head]) || a.label) === s.account);
     return r ? r.display_name || r.email || r.label : s.account;
   }
-  function accountList(s) { return accounts.filter(a => (a.heads || []).includes(s.head) && a.credential_present !== false); }
+  // a session on the gateway's door names no head, so its provider's logins are the ones it can switch between
+  function accountList(s) { const p = providerOf(s); return accounts.filter(a => ((a.heads || []).includes(s.head) || (!!p && a.provider === p.key)) && a.credential_present !== false); }
   function pickAccount(anchor, cb, current) {
     const s = S.get(openId); if (!s) return;
     ins.openBeside(anchor, el => {
@@ -1627,7 +1634,7 @@
   async function stopSession(id) {
     const s = S.get(id); if (!s) return false;
     const r = s.request && s.request.turn && !SCREEN.has(id)
-      ? await API.post('/api/heads/' + enc(s.head) + '/turns/' + enc(s.request.turn) + '/stop')
+      ? await API.post('/api/heads/' + enc(s.request.via || s.head) + '/turns/' + enc(s.request.turn) + '/stop')
       : await API.post('/api/sessions/' + enc(id) + '/stop');
     said(r, 'Stopped', 'Not stopped');
     await read();
@@ -1647,14 +1654,16 @@
     await read();
   }
   async function setModelOf(id, p, m) {
-    const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.route, model: m[1] });
+    const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.launch, model: m[1] });
     said(r, 'Continued on ' + m[0], 'Not moved');
     if (r.ok && openId === id) composer.setModel(p.id, m[0]);
     await read();
   }
   async function setAccountOf(id, label) {
     const s = S.get(id); if (!s) return;
-    const r = await API.post('/api/auth/' + enc(s.head) + '/switch', { label, session: id });
+    // by the key of the provider the session runs on, which the auth routes answer for a provider with no head
+    const p = providerOf(s), key = (p && p.route) || s.head;
+    const r = await API.post('/api/auth/' + enc(key) + '/switch', { label, session: id });
     said(r, 'Switched to ' + label, 'Not switched');
     await read();
   }
@@ -1672,6 +1681,7 @@
     document.body.classList.toggle('is-conv', mode === 'conv');
     setHidden(compBar, mode !== 'conv');
     $('#steer').hidden = mode === 'conv' && S.get(openId) && S.get(openId).ended;
+    $('#stModel').hidden = !movable().length;
   }
   function revealNewest() {
     const last = newest();
@@ -1755,7 +1765,7 @@
     if (!openId) { composer.note('stalled', 'Open a session first, then /' + cmd, 3000); return 0; }
     if (cmd === 'stop') stopSession(openId);
     else if (cmd === 'end') endSession(openId);
-    else if (cmd === 'continue') $('#stModel').click();
+    else if (cmd === 'continue') { if (movable().length) $('#stModel').click(); else composer.note('stalled', 'No provider here can take a session yet', 3000); }
     else if (cmd === 'switch') $('#stAcct').click();
     else if (cmd === 'rename') { const el = $('#rName'); if (el) el.focus(); }
     else if (cmd === 'team') pickTeam($('#stMsg'), openId);

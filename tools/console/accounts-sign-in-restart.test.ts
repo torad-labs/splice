@@ -53,11 +53,12 @@ const server = Bun.serve({
   async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path.startsWith("/api/") && daemon.away) return new Response("", { status: 503 });
-    if (req.method === "POST" && path === `/api/auth/${HEAD}/login`) {
+    // a sign-in runs on the provider's own key (openai here), whichever legacy head holds its logins
+    if (req.method === "POST" && path === "/api/auth/openai/login") {
       Object.assign(daemon, { id: crypto.randomUUID(), born: daemon.up, read: 0 });
       return Response.json(status("waiting", { browser_url: "https://auth.example.invalid/authorize" }));
     }
-    if (daemon.id && path === `/api/auth/${HEAD}/login/${daemon.id}`) return signIn();
+    if (daemon.id && path === `/api/auth/openai/login/${daemon.id}`) return signIn();
     if (path === "/api/heads") return Response.json({ heads: [{ key: HEAD, label: HEAD }] });
     if (path === "/api/status") return Response.json({ registry: [{ key: HEAD, label: HEAD, family: "openai", authKind: "chatgpt-oauth" }] });
     const gw: Record<string, unknown> = servedFamilies([{ key: HEAD, family: "openai", authKind: "chatgpt-oauth" }]);

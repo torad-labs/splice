@@ -40,9 +40,9 @@ const server = Bun.serve({
         headers: { "content-type": "text/html" },
       });
     }
-    if (req.method === "POST" && path === `/api/auth/${HEAD}/login`) return Response.json(waiting);
-    if (path === `/api/auth/${HEAD}/login/login-1`) return Response.json(status);
-    // the provider the gateway knows, signed out until the sign-in lands; its head is the route's key, never shown
+    if (req.method === "POST" && path === "/api/auth/alpha-co/login") return Response.json(waiting);
+    if (path === "/api/auth/alpha-co/login/login-1") return Response.json(status);
+    // the provider the gateway knows, signed out until the sign-in lands; its sign-in runs on its own key, not its head
     if (path === "/api/gateway") {
       const gw = served(provider("alpha-co", "ChatGPT", "openai", [["alpha-one", "Alpha One"]], {
         auth_kind: "chatgpt-oauth", account_status: landed ? "ready" : "needs_signin", served_count: landed ? 1 : 0,

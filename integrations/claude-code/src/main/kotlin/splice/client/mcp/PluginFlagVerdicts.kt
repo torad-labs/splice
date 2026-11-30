@@ -12,6 +12,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -74,9 +75,11 @@ public class PluginFlagVerdicts(stateDir: Path, public val versionsDir: Path) {
 
     private fun read(): JsonObject = try {
         if (Files.isRegularFile(file)) Json.parseToJsonElement(Files.readString(file)) as? JsonObject else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("plugin_flag_verdicts.read_io", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("plugin_flag_verdicts.read_parse", failure)
         null
     } ?: JsonObject(emptyMap())
 }

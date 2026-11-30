@@ -7,6 +7,7 @@ package splice.client
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
@@ -114,9 +115,11 @@ internal object PathAbsence {
     /** What [folder] holds, or null where it cannot be listed, a listing that fails part-way included. */
     fun listed(folder: Path): List<Path>? = try {
         Files.list(folder).use { it.toList() }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("managed_reading.list_io", failure)
         null
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("managed_reading.list_unchecked_io", failure)
         null
     }
 
@@ -134,9 +137,11 @@ internal object PathAbsence {
     private fun listable(folder: Path): Boolean = try {
         Files.list(folder).use { it.findFirst() }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("managed_reading.listable_io", failure)
         false
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("managed_reading.listable_unchecked_io", failure)
         false
     }
 }

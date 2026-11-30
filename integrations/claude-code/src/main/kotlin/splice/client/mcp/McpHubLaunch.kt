@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -180,7 +181,8 @@ public class McpHubLaunch(
     private fun flagHolds(claude: Path?): Boolean {
         val version = try {
             claude?.toRealPath()?.fileName?.toString()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_launch.claude_real_path", failure)
             null
         } ?: return false
         return version == flag.proven || flag.checked.holds(version)
@@ -191,7 +193,8 @@ public class McpHubLaunch(
     private fun frontAnswers(): Boolean = try {
         Socket().use { it.connect(InetSocketAddress(HUB_FRONT_HOST, frontPort), HUB_FRONT_CONNECT_MS) }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_hub_launch.front_connect", failure)
         false
     }
 
@@ -201,7 +204,8 @@ public class McpHubLaunch(
         // An access key that cannot be read leaves the launch on its own servers: the hub-unreached answer.
         val key = try {
             bearer()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_launch.read_bearer", failure)
             return null
         }
         val body = buildJsonObject {

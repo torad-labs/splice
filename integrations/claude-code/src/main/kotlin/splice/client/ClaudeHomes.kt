@@ -8,6 +8,7 @@ import splice.client.mcp.PLUGINS_DIR
 import splice.client.mcp.PLUGIN_WALK_DEPTH
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,7 +20,12 @@ import kotlin.io.path.name
  *  share it into the global `~/.claude/plugins`) across many `.claude*` roots into the one tree it
  *  actually names, so the census counts a plugin's files once, not once per head that links to it. */
 internal class RealPathOrSelf {
-    operator fun invoke(path: Path): Path = Cancellables.runCatchingCancellable { path.toRealPath() }.getOrElse { path }
+    operator fun invoke(path: Path): Path = Cancellables.runCatchingCancellable {
+        path.toRealPath()
+    }.getOrElse { failure ->
+        HandledFailures.record("claude_homes.real_path", failure)
+        path
+    }
 }
 
 /** Every Claude Code identity on this box. Two different roots, because the vanilla identity is

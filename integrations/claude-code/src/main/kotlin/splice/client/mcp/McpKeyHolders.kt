@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -57,9 +58,11 @@ public class McpKeyHolders(stateDir: Path) {
     private fun startedBefore(started: Instant?): Boolean? {
         val published = try {
             Files.getLastModifiedTime(publication, NOFOLLOW_LINKS).toInstant()
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mcp_key_holders.publication_absent", failure)
             return false
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_key_holders.publication_mtime", failure)
             return null
         }
         return started?.isBefore(published)
@@ -77,7 +80,8 @@ public class McpKeyHolders(stateDir: Path) {
 
     private fun inState(value: String): Path? = try {
         Path.of(value).takeIf { it.isAbsolute }?.normalize()?.takeIf { it.startsWith(state) }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("mcp_key_holders.invalid_path", failure)
         null
     }
 
@@ -86,12 +90,15 @@ public class McpKeyHolders(stateDir: Path) {
         val servers = Json.parseToJsonElement(Files.readString(file)).jsonObject[Keys.MCP_SERVERS] as? JsonObject
         val own = file.fileName?.toString().orEmpty().startsWith(OWN_MCP_FILE_PREFIX)
         servers?.values?.any { spliceWrote(it, own) } ?: false
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("mcp_key_holders.config_absent", failure)
         missing
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_key_holders.config_read", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // not JSON, or not an object: kotlinx's SerializationException is one
+        HandledFailures.record("mcp_key_holders.config_parse", failure)
         null
     }
 

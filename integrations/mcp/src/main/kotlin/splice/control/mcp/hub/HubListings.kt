@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.catalog.McpCatalogSnapshots
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -59,7 +60,8 @@ internal class HubListings(private val dir: Path, private val log: LogSink) {
         val path = kept(digest) ?: return JsonObject(emptyMap())
         return try {
             JsonRpcCodec().parse(Files.readString(path)) ?: JsonObject(emptyMap())
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.hub_listings.read", failure)
             JsonObject(emptyMap())
         }
     }

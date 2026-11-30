@@ -3,6 +3,7 @@ package splice.control.mcp
 import kotlinx.coroutines.CompletableDeferred
 import splice.control.mcp.observation.McpPerfInvocation
 import splice.control.mcp.observation.McpPerfObservations
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
@@ -83,7 +84,8 @@ internal class McpWriteQueue(
         )
         executor.execute { write(delivery) }
         true
-    } catch (_: RejectedExecutionException) {
+    } catch (failure: RejectedExecutionException) {
+        HandledFailures.record("mcp.write_queue.offer", failure)
         rejected(delivery)
         false
     }

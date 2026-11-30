@@ -9,6 +9,7 @@ import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.transcript.SessionFiles
@@ -246,8 +247,9 @@ private class HistoryScanBuilder(
         val file = root.dir.resolve("history.jsonl")
         try {
             historyRows.rows(file) { prompt(it, root.head) }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // This config tree has no history file; its primary transcripts still count.
+            HandledFailures.record("transcript_history_index.history_absent", failure)
         } catch (error: IOException) {
             state.errors += "$file: ${SafeFailureText.render(error)}"
         }

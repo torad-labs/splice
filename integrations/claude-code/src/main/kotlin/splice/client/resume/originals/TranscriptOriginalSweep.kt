@@ -3,6 +3,7 @@ package splice.client.resume.originals
 
 import kotlinx.serialization.json.Json
 import splice.client.resume.TRANSCRIPT_SUFFIX
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -58,8 +59,9 @@ internal class TranscriptOriginalSweep(private val root: Path, private val log: 
         try {
             val files = Files.walk(children).use { it.sorted(Comparator.reverseOrder()).toList() }
             for (file in files) Files.delete(file)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // This session kept no nested originals.
+            HandledFailures.record("transcript_original_sweep.children_absent", failure)
         }
     }
 
@@ -67,7 +69,8 @@ internal class TranscriptOriginalSweep(private val root: Path, private val log: 
         val attributes = Files.readAttributes(path, "basic:isRegularFile")
         if (!attributes.containsKey("isRegularFile")) throw IOException("Transcript source probe did not answer")
         false
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("transcript_original_sweep.source_absent", failure)
         true
     }
 

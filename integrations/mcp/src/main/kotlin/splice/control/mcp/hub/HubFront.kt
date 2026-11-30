@@ -3,6 +3,7 @@ package splice.control.mcp.hub
 
 import kotlinx.serialization.json.JsonObject
 import splice.control.mcp.JsonRpcCodec
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -47,7 +48,8 @@ internal class HubFront(private val file: Path) {
 private class HubFrontReader(private val file: Path) {
     fun read(): JsonObject? = try {
         file.takeIf(Files::isRegularFile)?.let { JsonRpcCodec().parse(Files.readString(it)) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_front.read", failure)
         null
     }
 }

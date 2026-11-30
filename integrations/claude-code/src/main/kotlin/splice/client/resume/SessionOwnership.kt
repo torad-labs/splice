@@ -30,6 +30,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -165,5 +166,8 @@ public class SessionOwnership(
     /** realpath when the directory resolves, the given spelling otherwise (a cwd that no longer
      *  exists still names the same place the transcript was written under). */
     private fun canonical(cwd: String): String =
-        Cancellables.runCatchingCancellable { Path.of(cwd).toRealPath().toString() }.getOrElse { cwd }
+        Cancellables.runCatchingCancellable { Path.of(cwd).toRealPath().toString() }.getOrElse { failure ->
+            HandledFailures.record("session_ownership.canonical_cwd", failure)
+            cwd
+        }
 }

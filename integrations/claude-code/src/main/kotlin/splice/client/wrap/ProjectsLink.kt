@@ -62,6 +62,7 @@ package splice.client.wrap
 import splice.client.wrap.projects.ProjectsMigrationPlan
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -157,12 +158,12 @@ internal class ProjectsLink(
             return
         }
         val back = linkTo?.takeIf { made.isSuccess }
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup {
                 back?.let { fs.createSymbolicLink(dst, it) }
                 Files.deleteIfExists(staged)
             },
-            "the link is put back and the empty staged tree removed, best-effort",
+            "projects_link.restore_link_cleanup",
         )
         log(
             "[projects] $dst is a link although this head isolates projects, and it could not become a private " +
@@ -205,9 +206,9 @@ internal class ProjectsLink(
         } finally {
             // DR-104: the staged leftover is a courtesy — a cleanup throw must never REPLACE the
             // in-flight outcome. Same rule as SessionRegistryLink and LoginInterception's teardown.
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
-                "staged-link cleanup: the link outcome must stand",
+                "projects_link.staged_link_cleanup",
             )
         }
     }
@@ -272,7 +273,7 @@ internal class ProjectsLink(
      *  next launch's preflight skips them. Returns the sentence the failure log carries. */
     private fun rollback(dst: Path, aside: Path, created: List<Path>, createdDirs: List<Path>): String {
         val asideDone = Files.isDirectory(aside, NOFOLLOW_LINKS)
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 if (asideDone) {
                     fs.move(aside, dst, ATOMIC_MOVE)
@@ -285,7 +286,7 @@ internal class ProjectsLink(
                     }
                 }
             },
-            "best-effort rollback after a failed projects migration",
+            "projects_link.rollback_migration",
         )
         return if (asideDone) {
             "put the head tree back (its ${created.size} global links stay; a retry skips them)"

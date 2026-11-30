@@ -177,7 +177,8 @@ private class HolderWireIds {
     private fun objectOrNull(line: String): JsonObject? =
         try {
             Json.parseToJsonElement(line) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            Say("ignored non-JSON wire line (${failure::class.simpleName})")
             null
         }
 

@@ -1,5 +1,6 @@
 package splice.client.transcript.capture
 
+import splice.core.util.HandledFailures
 import java.util.Base64
 
 private const val CAPTURE_CURSOR_PREFIX = "capture:"
@@ -34,7 +35,8 @@ internal object CaptureCursor {
 
     private fun turn(encoded: String): String? = try {
         Base64.getUrlDecoder().decode(encoded).toString(Charsets.UTF_8)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("capture_cursor.decode_turn", failure)
         null
     }
 }

@@ -23,12 +23,18 @@ class NativeMcpResults(files: HubFiles, private val clock: Clock) {
                     publish(identity, outcome)
                 }
             }
-        } catch (_: IllegalStateException) {
-            report("raw MCP result capture refused; no complete receipt was published")
-        } catch (_: IllegalArgumentException) {
-            report("raw MCP result capture refused; its retained record was malformed")
-        } catch (_: CharacterCodingException) {
-            report("raw MCP result capture refused; its retained bytes are invalid UTF-8")
+        } catch (failure: IllegalStateException) {
+            report(
+                "raw MCP result capture refused (${failure::class.simpleName}); no complete receipt was published",
+            )
+        } catch (failure: IllegalArgumentException) {
+            report(
+                "raw MCP result capture refused (${failure::class.simpleName}); its retained record was malformed",
+            )
+        } catch (failure: CharacterCodingException) {
+            report(
+                "raw MCP result capture refused (${failure::class.simpleName}); its retained bytes are invalid UTF-8",
+            )
         }
     }
 

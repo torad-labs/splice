@@ -13,6 +13,7 @@ package splice.client
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -108,7 +109,8 @@ public class PlatformPolicy(
         if (!finished) process.destroyForcibly()
         val clean = finished && process.exitValue() == 0 && bytes.size <= OUTPUT_LIMIT
         if (clean) bytes.toString(Charsets.UTF_8) else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("platform_policy.run_command", failure)
         null
     }
 }

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import splice.client.resume.ModelMoves
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -106,8 +107,9 @@ public class TranscriptOriginals(
                     }
                 }
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // No original of this session exists yet; an unchanged resume creates none.
+            HandledFailures.record("transcript_originals.remember_if_kept_absent", failure)
         }
     }
 
@@ -121,8 +123,9 @@ public class TranscriptOriginals(
                     channel.lock().use { TranscriptOriginalSweep(root, log).run() }
                 }
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // No original store yet.
+            HandledFailures.record("transcript_originals.sweep_root_absent", failure)
         } catch (error: IOException) {
             log("[resume] original sweep kept unresolved files (${SafeFailureText.render(error)})\n")
         }
@@ -145,7 +148,8 @@ public class TranscriptOriginals(
         val lock = root.resolve(".lock")
         try {
             SecureFile.createNew0600(lock, byteArrayOf())
-        } catch (_: FileAlreadyExistsException) {
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("transcript_originals.lock_exists", failure)
             regular(lock)
         }
         return FileChannel.open(lock, WRITE, NOFOLLOW_LINKS)
@@ -161,7 +165,8 @@ public class TranscriptOriginals(
         val sources = try {
             regular(marker)
             Json.decodeFromString<List<String>>(Files.readString(marker))
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("transcript_originals.sources_marker_absent", failure)
             emptyList()
         }
         val live = transcript.toRealPath().toString()
@@ -176,8 +181,9 @@ public class TranscriptOriginals(
         try {
             regular(target)
             return null
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // Only proven absence earns a new original.
+            HandledFailures.record("transcript_originals.target_absent", failure)
         }
         val staged = target.parent.resolve(".original-${UUID.randomUUID()}.tmp")
         SecureFile.createNew0600(staged, byteArrayOf())
@@ -195,7 +201,8 @@ public class TranscriptOriginals(
         try {
             // A hard-link publication is exclusive; unlike ATOMIC_MOVE it cannot replace an existing original.
             Files.createLink(original.target, original.staged)
-        } catch (_: FileAlreadyExistsException) {
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("transcript_originals.publish_exists", failure)
             regular(original.target)
         }
         force(original.target.parent)

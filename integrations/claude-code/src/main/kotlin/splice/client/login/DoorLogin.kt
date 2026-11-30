@@ -11,6 +11,7 @@ package splice.client.login
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -53,7 +54,8 @@ public class DoorLogin(private val claudeDir: Path, private val hookDir: Path) {
     /** True when splice's own `commands/login.md` is already laid in [claudeDir] (read-only; never writes). */
     public fun isLaid(): Boolean = try {
         splices(current())
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("door_login.is_laid", failure)
         false
     }
 

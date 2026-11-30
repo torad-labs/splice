@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.client.Keys
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.sessions.registry.LaunchMarker
 import java.nio.file.Files
@@ -99,7 +100,13 @@ public class DoorOverlayMerge(
 
     /** [value] as a settings object, or null when it is not one or its file cannot be read. */
     private fun readOrNull(value: String): JsonObject? =
-        Cancellables.runCatchingCancellable { read(value) }.fold(onSuccess = { it }, onFailure = { null })
+        Cancellables.runCatchingCancellable { read(value) }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("door_overlay_merge.read_settings", failure)
+                null
+            },
+        )
 
     /** [value] as a settings object: inline JSON, or the file it names; null when it holds something else, and a throw
      *  when the file cannot be read or the text is not JSON. */

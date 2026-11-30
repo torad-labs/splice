@@ -1,5 +1,6 @@
 package splice.control.mcp
 
+import splice.core.util.HandledFailures
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.Executors
@@ -31,7 +32,8 @@ internal class McpWriteFailures(name: String, private val failed: McpWriteFailur
             budget.inWholeMilliseconds.coerceAtLeast(1L),
             TimeUnit.MILLISECONDS,
         )
-    } catch (_: RejectedExecutionException) {
+    } catch (failure: RejectedExecutionException) {
+        HandledFailures.record("mcp.write_failures.schedule", failure)
         null
     }
 
@@ -48,7 +50,8 @@ internal class McpWriteFailures(name: String, private val failed: McpWriteFailur
         } ?: return false
         try {
             executor.execute { dispatch(child, drain) }
-        } catch (_: RejectedExecutionException) {
+        } catch (failure: RejectedExecutionException) {
+            HandledFailures.record("mcp.write_failures.dispatch", failure)
             synchronized(pending) { pending.remove(child) }
         }
         return true

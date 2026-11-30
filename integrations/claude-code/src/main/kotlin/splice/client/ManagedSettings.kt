@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -156,7 +157,8 @@ public class ManagedSettings(
     private fun read(file: Path): JsonObject? = try {
         // why: Claude Code reads these files with `JSON.parse`, which keeps the last of a repeated key.
         JsonScalars.strictObjectOrNull(Json, Files.readString(file), lastKeyWins = true)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("managed_settings.read", failure)
         null
     }
 }

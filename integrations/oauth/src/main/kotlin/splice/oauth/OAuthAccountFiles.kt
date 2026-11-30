@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AccountRef
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.credentials.CredentialLock
 import java.nio.file.Files
@@ -117,9 +118,9 @@ public class OAuthLoginAccount(
 
     internal fun releaseReservation() {
         val lease = reservation.getAndSet(null) ?: return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup(lease::close),
-            "an OAuth ordinal lease is process-local cleanup after its login completes",
+            "oauth.account_files.release_lease",
         )
     }
 }

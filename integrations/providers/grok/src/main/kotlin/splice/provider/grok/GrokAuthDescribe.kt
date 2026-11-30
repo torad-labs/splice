@@ -61,8 +61,8 @@ internal class GrokAuthDescribe(
         val presentOutcome = Cancellables.runCatchingCancellable {
             authJson.tokensOf()?.get("access_token") != null
         }
-        // A failed read is not "present"; its failure is consumed below via exceptionOrNull -> read_error.
-        val present = presentOutcome.getOrElse { false }
+        val readFailure = presentOutcome.exceptionOrNull()
+        val present = readFailure == null && presentOutcome.getOrThrow()
         return AuthDescription(
             present = present,
             kind = "grok-oauth",
@@ -70,7 +70,7 @@ internal class GrokAuthDescribe(
                 put("auth_path", authPath.toString())
                 put("login", "browser")
                 if (renewal.latch.isLatched(renewal.identity())) put("refresh_latched", INVALID_GRANT_REASON)
-                presentOutcome.exceptionOrNull()?.let { failure ->
+                readFailure?.let { failure ->
                     // DR-59: indeterminate is not logged-out — name it in the description instead.
                     val genuinelyAbsent = failure is java.nio.file.NoSuchFileException &&
                         !Files.exists(authPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)

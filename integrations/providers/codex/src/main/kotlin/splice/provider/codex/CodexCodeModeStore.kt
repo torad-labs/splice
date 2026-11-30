@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapText
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -303,7 +304,8 @@ internal class CodexCodeModeStore(
         } catch (failure: IOException) {
             log("[code-mode] ${location.legacyFile.fileName} not read (${SafeFailureText.render(failure)}): it stays")
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("codex.code_mode_store.legacy_parse", failure)
             log(
                 "[code-mode] ${location.legacyFile.fileName} is not code-mode state: " +
                     "removed, so its scripts are dropped",

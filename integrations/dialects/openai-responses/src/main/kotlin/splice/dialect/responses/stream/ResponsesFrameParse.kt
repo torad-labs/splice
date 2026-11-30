@@ -7,6 +7,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.core.turn.ModelTextPicker
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 // Shared wire-field vocabulary — internal so the reducer and the two fold files read one source
@@ -33,9 +34,11 @@ internal class ResponsesFrameParse {
         if (text.isBlank()) return "empty arguments for an opened tool call"
         return try {
             Json.parseToJsonElement(text).run { null }
-        } catch (ignored: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("responses.tool_args_json", failure)
             "malformed JSON"
-        } catch (ignored: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("responses.tool_args_json", failure)
             "malformed JSON"
         }
     }

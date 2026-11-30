@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import splice.core.util.HandledFailures
 import splice.provider.codex.state.CodeModeStateJournal
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -40,7 +41,8 @@ class CodeModeStateFiles(val dir: Path) {
         val conversations = files().mapNotNull { file ->
             try {
                 Json.parseToJsonElement(json.encodeToString(CodeModeStateJournal.read(file, Json))).jsonObject
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("test.state_files.read_vanished", failure)
                 null
             }
         }

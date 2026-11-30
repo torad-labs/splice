@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LoopbackOverride
 import java.net.URI
@@ -111,7 +112,8 @@ public class MuseOAuth {
      *  token persistIfSignedIn refuses). */
     private fun parseObject(responseBody: String): JsonObject? = try {
         museJson.parseToJsonElement(responseBody) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("muse.oauth.parse_response", failure)
         null
     }
 
@@ -134,7 +136,8 @@ public class MuseOAuth {
 
     private fun uriOrNull(text: String): URI? = try {
         URI.create(text)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("muse.oauth.parse_uri", failure)
         null
     }
 

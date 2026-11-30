@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
@@ -196,14 +197,16 @@ internal class DoorToolBridge : AutoCloseable {
 
     private fun awaitResult(id: String, future: CompletableFuture<BridgedToolResult>): BridgedToolResult = try {
         future.get(TOOL_WAIT_SECONDS, TimeUnit.SECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("antigravity.door_tool_bridge.await_interrupted", failure)
         pending.remove(id)
         BridgedToolResult(id, "tool execution interrupted", isError = true)
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("antigravity.door_tool_bridge.await_timeout", failure)
         pending.remove(id)
         BridgedToolResult(id, "timed out waiting for client tool result", isError = true)
-    } catch (_: ExecutionException) {
+    } catch (failure: ExecutionException) {
+        HandledFailures.record("antigravity.door_tool_bridge.await_execution", failure)
         pending.remove(id)
         BridgedToolResult(id, "tool execution failed", isError = true)
     }

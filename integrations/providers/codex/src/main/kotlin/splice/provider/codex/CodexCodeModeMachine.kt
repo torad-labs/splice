@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import splice.core.turn.TurnOutcome
+import splice.core.util.Cancellables
 import splice.provider.codex.callbacks.CodeModeCallIssuanceGuard
 import splice.provider.codex.callbacks.CodeModeCallIssuerEmitter
 import splice.provider.codex.callbacks.CodeModeCallIssuerPoison
@@ -158,30 +159,25 @@ internal class CodexCodeModeMachine(
 
     fun lostMessage(record: CodeModeRecord): String = failures.lostMessage(record)
 
-    private suspend fun advanceCell(request: CodeModeAdvanceRequest, cell: CodeModeCell): TurnOutcome = try {
-        registry.changes.edit(request.record) { it.progress.rounds++ }
-        dispatchStep(request, cell, cell.advance(request.results))
-    } catch (error: CancellationException) {
-        cancelled(request.record, cell, error)
-        throw error
-    } catch (error: CodeModePersistenceException) {
-        throw error
-    } catch (error: CodeModeToolException) {
-        if (error.preserveCell) nativeSteps.observation(cell)?.handOff()
-        registry.complete(request.record, error.diagnostic)
-        CodeModeLocalOutcome.success()
-    } catch (error: IOException) {
-        failures.ioFailure(request.record, error)
-    } catch (error: IllegalStateException) {
-        poison(request.record, failures.runtimeFailure(error, request.record))
-    } catch (error: IllegalArgumentException) {
-        poison(request.record, failures.runtimeFailure(error, request.record))
-    } catch (_: RuntimeException) {
-        poison(
-            request.record,
-            "code-mode runtime failed: RuntimeException: message withheld; " +
-                "accepted results=${request.record.results.size}; source was not rerun",
-        )
+    private suspend fun advanceCell(request: CodeModeAdvanceRequest, cell: CodeModeCell): TurnOutcome {
+        val attempt = try {
+            Cancellables.runCatchingBestEffort {
+                registry.changes.edit(request.record) { it.progress.rounds++ }
+                dispatchStep(request, cell, cell.advance(request.results))
+            }
+        } catch (error: CancellationException) {
+            cancelled(request.record, cell, error)
+            throw error
+        }
+        return attempt.getOrElse { failure ->
+            if (failure is CodeModeToolException) {
+                if (failure.preserveCell) nativeSteps.observation(cell)?.handOff()
+                registry.complete(request.record, failure.diagnostic)
+                CodeModeLocalOutcome.success()
+            } else {
+                failures.advanceFailure(request.record, failure)
+            }
+        }
     }
 
     private suspend fun cancelled(record: CodeModeRecord, cell: CodeModeCell, cancellation: CancellationException) {

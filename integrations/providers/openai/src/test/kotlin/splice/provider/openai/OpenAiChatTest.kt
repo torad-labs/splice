@@ -30,7 +30,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.ChatRequestBuilder
 import splice.head.HeadDeps
@@ -88,8 +88,8 @@ private class MockChatUpstream {
         sse(ex, CONTENT_FRAME)
         sse(ex, FINISH_FRAME)
         ex.responseBody.write("data: [DONE]\n\n".toByteArray())
-        Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-        Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+        HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.openai_chat.close_body")
+        HandledFailures.recordResult(runCatching { ex.close() }, "test.openai_chat.close_exchange")
     }
 }
 

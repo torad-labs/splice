@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
@@ -117,17 +118,23 @@ internal class McpBridge(
 
     private fun awaitReply(requestId: String, rpc: PendingRpc): JsonObject? = try {
         rpc.future.get(BRIDGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("antigravity.mcp_bridge.await_interrupted", failure)
         pending.remove(requestId)
         null
-    } catch (_: ExecutionException) {
+    } catch (failure: ExecutionException) {
+        HandledFailures.record("antigravity.mcp_bridge.await_execution", failure)
         pending.remove(requestId)
         null
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("antigravity.mcp_bridge.await_timeout", failure)
         pending.remove(requestId)
         null
-    } catch (_: CancellationException) {
+    } catch (failure: CancellationException) {
+        HandledFailures.record(
+            "antigravity.mcp_bridge.await_cancelled",
+            IllegalStateException("MCP bridge RPC cancelled", failure),
+        )
         pending.remove(requestId)
         null
     }

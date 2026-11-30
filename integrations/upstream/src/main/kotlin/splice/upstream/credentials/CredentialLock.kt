@@ -15,6 +15,7 @@ package splice.upstream.credentials
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.PollRuntime
 import splice.upstream.Waiter
@@ -127,7 +128,8 @@ public object CredentialLock {
             val waited = (System.nanoTime() - t0) / NANOS_PER_MS
             val lock = try {
                 channel.tryLock()
-            } catch (ignored: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("upstream.credential_lock.overlap", failure)
                 null // held by this JVM via another channel — same contention, same poll
             }
             if (lock != null) {

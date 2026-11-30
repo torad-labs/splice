@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.failure.PersistedCause
 import splice.core.turn.TurnOutcome
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.provider.codex.stream.CodeModeRejection
 import splice.upstream.RedirectableRoundPost
@@ -114,9 +115,11 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
                         }
                         sink.customToolSource(CustomToolSource.Started(started))
                         sink.customToolSource(CustomToolSource.Completed(outer(callId = "changed-id")))
-                    } catch (_: IllegalStateException) {
+                    } catch (failure: IllegalStateException) {
+                        HandledFailures.record("test.source_terminal.escaped_state", failure)
                         escaped++
-                    } catch (_: IllegalArgumentException) {
+                    } catch (failure: IllegalArgumentException) {
+                        HandledFailures.record("test.source_terminal.escaped_argument", failure)
                         escaped++
                     }
                     return RoundResult.Outcome(outerOutcome())

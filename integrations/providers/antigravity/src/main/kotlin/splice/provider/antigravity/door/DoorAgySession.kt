@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -102,8 +103,16 @@ internal class DoorAgySession(
         dead = true
         activePromptId = null
         mcpApplied = false
-        Cancellables.runCatchingBestEffort { bridge.close() }
-        Cancellables.runCatchingBestEffort { connection?.close() }
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { bridge.close() },
+            "antigravity.door_session.close_bridge",
+            log,
+        )
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { connection?.close() },
+            "antigravity.door_session.close_connection",
+            log,
+        )
         connection = null
         session = null
         scratch?.remove(log)

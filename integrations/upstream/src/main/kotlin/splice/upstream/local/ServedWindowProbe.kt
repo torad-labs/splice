@@ -12,6 +12,7 @@ import kotlinx.serialization.json.longOrNull
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServedWindowConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.upstream.transport.LocalHttp
 
@@ -40,7 +41,13 @@ public class ServedWindowProbe(private val http: LocalHttp) {
     /** The window [body] holds at the dotted [field], or why it holds none. */
     private fun windowIn(body: String, field: String): Read {
         val json = Cancellables.runCatchingCancellable { Json.parseToJsonElement(body) }
-            .fold(onSuccess = { it }, onFailure = { null }) ?: return Read.Failed("answered with no JSON")
+            .fold(
+                onSuccess = { it },
+                onFailure = { failure ->
+                    HandledFailures.record("upstream.served_window_probe.parse_json", failure)
+                    null
+                },
+            ) ?: return Read.Failed("answered with no JSON")
         return at(json, field)?.takeIf { it > 0 }?.let { Read.Window(it) }
             ?: Read.Failed("has no positive integer at $field")
     }

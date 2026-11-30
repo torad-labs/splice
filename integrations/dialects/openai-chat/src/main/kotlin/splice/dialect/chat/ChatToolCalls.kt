@@ -7,6 +7,7 @@ package splice.dialect.chat
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.index.WireBlockIndex
+import splice.core.util.HandledFailures
 import splice.upstream.SyntheticToolIds
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BufferCapacity
@@ -192,9 +193,11 @@ internal class ChatToolCalls(private val frame: ChatToolFrame, private val prose
         if (text.isBlank()) return "empty arguments for an opened tool call"
         return try {
             kotlinx.serialization.json.Json.parseToJsonElement(text).run { null }
-        } catch (ignored: kotlinx.serialization.SerializationException) {
+        } catch (failure: kotlinx.serialization.SerializationException) {
+            HandledFailures.record("chat.tool_args_json", failure)
             "malformed JSON"
-        } catch (ignored: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("chat.tool_args_json", failure)
             "malformed JSON"
         }
     }

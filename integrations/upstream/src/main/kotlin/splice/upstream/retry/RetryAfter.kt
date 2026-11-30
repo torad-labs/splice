@@ -10,6 +10,7 @@
 // second copy anywhere is a mirror.
 package splice.upstream.retry
 
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 
 /**
@@ -69,9 +70,11 @@ public class RetryAfter {
     private fun httpDateMs(value: String, nowEpochMs: WallClock): Long? = try {
         val at = java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
         Math.subtractExact(at.toInstant().toEpochMilli(), nowEpochMs()).coerceAtLeast(0L)
-    } catch (ignored: java.time.format.DateTimeParseException) {
+    } catch (failure: java.time.format.DateTimeParseException) {
+        HandledFailures.record("upstream.retry_after.parse_http_date", failure)
         null // not seconds, not an HTTP-date: garbage stays null BY CONTRACT — the curve decides
-    } catch (ignored: ArithmeticException) {
+    } catch (failure: ArithmeticException) {
+        HandledFailures.record("upstream.retry_after.http_date_overflow", failure)
         null // valid date outside epoch-millisecond arithmetic: the curve decides
     }
 }

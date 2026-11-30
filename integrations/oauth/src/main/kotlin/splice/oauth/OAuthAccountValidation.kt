@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.upstream.credentials.AccountLabelPolicy
@@ -17,12 +18,17 @@ import java.nio.file.Path
 
 internal class OAuthAccountValidation(private val json: Json) {
     /** [path] parsed as a JSON object; null when it cannot be read or is not one. */
-    fun jsonObjectOrNull(path: Path): JsonObject? = try {
-        json.parseToJsonElement(Files.readString(path)) as? JsonObject
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    fun jsonObjectOrNull(path: Path): JsonObject? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.parseToJsonElement(Files.readString(path)) as? JsonObject
+        } catch (failure: IOException) {
+            HandledFailures.record("oauth.account_validation.read_json", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.account_validation.parse_json", failure)
+            null
+        }
     }
 
     /** What the pool file at [path] is to discovery. A refusal is the one login's, with its reason, so a
@@ -32,7 +38,13 @@ internal class OAuthAccountValidation(private val json: Json) {
         val label = path.fileName.toString().removeSuffix(".json")
         // An unreadable file is classified, not dropped: its login lists as refused with the reason.
         val entry = Cancellables.runCatchingCancellable { Files.readString(path) }
-            .fold(onSuccess = { classify(kind, label, it) }, onFailure = { classify(kind, label, null) })
+            .fold(
+                onSuccess = { classify(kind, label, it) },
+                onFailure = { failure ->
+                    HandledFailures.record("oauth.account_validation.read_pool_file", failure)
+                    classify(kind, label, null)
+                },
+            )
         when (entry) {
             is PoolFile.Skipped -> {
                 val filename = if (AccountLabelPolicy.isSafe(label)) "$label.json" else "<unsafe filename>"
@@ -91,7 +103,8 @@ internal class OAuthAccountValidation(private val json: Json) {
 
     private fun objectOrNull(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("oauth.account_validation.parse_pool_json", failure)
         null
     }
 }

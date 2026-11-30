@@ -9,6 +9,7 @@ package splice.upstream.local
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.upstream.transport.LocalHttpReply
@@ -58,7 +59,8 @@ internal class LocalLiveReading {
     // An SSE chunk that is not a JSON object cannot carry a tool call, so null is the complete reading.
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream.local_live_reading.parse_json", failure)
         null
     }
 }

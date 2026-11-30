@@ -6,6 +6,7 @@ package splice.upstream.local
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.upstream.transport.LocalHttp
@@ -23,7 +24,8 @@ public class LocalPropsWindow(baseUrl: String, private val http: LocalHttp) {
 
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream.local_props_window.parse_json", failure)
         null
     }
 }

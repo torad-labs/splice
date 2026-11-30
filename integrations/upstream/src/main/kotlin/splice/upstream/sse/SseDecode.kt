@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.transport.ChannelReads
 import splice.upstream.transport.SseFrameTooLarge
 import java.nio.ByteBuffer
@@ -127,7 +128,10 @@ internal class SseEventAssembler(
         dataBuffer.setLength(0)
         if (payload == DONE_SENTINEL) return
         Cancellables.runCatchingCancellable { lenient.parseToJsonElement(payload).jsonObject }
-            .onFailure { onMalformed(payload) }
+            .onFailure { failure ->
+                HandledFailures.record("upstream.sse.parse_frame", failure)
+                onMalformed(payload)
+            }
             .getOrNull()
             ?.let { collector.emit(it) }
     }

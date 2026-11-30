@@ -1,5 +1,6 @@
 package splice.provider.codex.history.durable
 
+import splice.core.util.HandledFailures
 import splice.core.util.JSONL_LOCK_SUFFIX
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -73,8 +74,9 @@ internal class CodeModeHistorySweeper(private val dir: Path, private val log: Lo
             val size = Files.size(file)
             if (Files.deleteIfExists(file)) size else NOT_REMOVED
         }
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
         // Removed by its own conversation's rewrite between the listing and now.
+        HandledFailures.record("codex.history_sweeper.file_vanished", failure)
         NOT_REMOVED
     } catch (failure: IOException) {
         log("[code-mode] history file ${file.fileName} not removed (${SafeFailureText.render(failure)})")

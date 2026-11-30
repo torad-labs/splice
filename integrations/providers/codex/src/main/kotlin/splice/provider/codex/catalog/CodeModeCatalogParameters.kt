@@ -3,6 +3,7 @@ package splice.provider.codex.catalog
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.upstream.codemode.CodeModeSchemaProjection
 import splice.upstream.codemode.json.CodeModeJson
 import splice.upstream.codemode.json.CodeModeJsonException
@@ -12,7 +13,10 @@ internal object CodeModeCatalogParameters {
     data class Parsed(val schema: JsonObject?, val reason: String? = null)
 
     fun parse(text: String): Parsed {
-        val value = try { CodeModeJson.parse(text) } catch (_: CodeModeJsonException) {
+        val value = try {
+            CodeModeJson.parse(text)
+        } catch (failure: CodeModeJsonException) {
+            HandledFailures.record("codex.catalog_parameters.parse_schema", failure)
             return Parsed(null, "schema is not valid JSON")
         }
         val objectSchema = value as? JsonObject

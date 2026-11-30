@@ -26,6 +26,8 @@ import splice.core.failure.Tear
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.StreamTranslator
 import splice.upstream.failure.TerminalStates
 import splice.upstream.retry.FIRST_OUTPUT_TIER
@@ -60,52 +62,35 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
 
     override suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome {
         val out = cutAtStops(sink)
-        try {
-            upstream
-                .takeWhile {
-                    // Tool args accumulate both before deferred opens and after explicit-index tools
-                    // open; the guard counts both retained surfaces. Stop collection at the cap so
-                    // the producer and its upstream response unwind too.
-                    val withinCapacity = !BufferCapacity.over(
-                        channels.textBuf.length,
-                        channels.thinkingBuf.length,
-                        toolIndexCount = toolCalls.retainedIndexEntryCount,
-                        pendingArgsLen = toolCalls.bufferedArgsChars,
-                    )
-                    if (!withinCapacity) terminal.runawayGuard = RUNAWAY_GUARD_MESSAGE
-                    withinCapacity
-                }
-                .firstOrNull { evt ->
-                    router.onEvent(evt, out)
-                    // The backend's last word (its finish with the bill, or an error chunk) ends the read, as the
-                    // Responses twin stops at its completed response, instead of waiting for the socket to close.
-                    terminal.ended(usage.billed)
-                }
+        val streamAttempt = try {
+            Cancellables.runCatchingBestEffort {
+                upstream
+                    .takeWhile {
+                        // Tool args accumulate both before deferred opens and after explicit-index tools
+                        // open; the guard counts both retained surfaces. Stop collection at the cap so
+                        // the producer and its upstream response unwind too.
+                        val withinCapacity = !BufferCapacity.over(
+                            channels.textBuf.length,
+                            channels.thinkingBuf.length,
+                            toolIndexCount = toolCalls.retainedIndexEntryCount,
+                            pendingArgsLen = toolCalls.bufferedArgsChars,
+                        )
+                        if (!withinCapacity) terminal.runawayGuard = RUNAWAY_GUARD_MESSAGE
+                        withinCapacity
+                    }
+                    .firstOrNull { evt ->
+                        router.onEvent(evt, out)
+                        // The backend's last word (its finish with the bill, or an error chunk) ends the read, as the
+                        // Responses twin stops at its completed response, instead of waiting for the socket to close.
+                        terminal.ended(usage.billed)
+                    }
+            }
         } catch (e: CancellationException) {
             // Only a watchdog fire may swallow cancellation; a real cancel propagates.
             if (ctx.watchdogFired() == null) throw e
-        } catch (ignored: IOException) {
-            // stream read error: surface via the honest terminal decision, never a crash
-        } catch (ignored: RuntimeException) {
-            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
-            // The named arms above are a classifier with only KNOWN cells; SerializationException
-            // and IllegalArgumentException had arms of their own and are both RuntimeExceptions, so
-            // one arm covers them plus every failure class this dialect has never seen. An
-            // unrecognised throwable used to ESCAPE the translator, which lost the salvage and made
-            // the round unrecoverable by construction — and the salvage is the only thing that
-            // makes a post-content failure resumable. Nothing is mislabelled: the sentence names the
-            // throwable's own class and text (Throwable.toString(), the TurnEnding idiom), and
-            // providerReported keeps its default false, the attribution it had when it escaped.
-            // AND IT ONLY APPLIES MID-STREAM. Before the client has seen content there is nothing
-            // to salvage, and an escaping throwable already gets MORE retry than this arm can give
-            // it: the G5 reissue budget, the WS overlay's NeedsSse fallback and the connect-phase
-            // budgets all live above this seam and key off the exception class. Swallowing a
-            // pre-content throw would starve every one of them, and would also lose the
-            // conn-reset provenance SseRoundDriver.tearOutcome and TurnConnEnd exist to carry —
-            // which is what a first pass at this arm did, and what its tests caught.
-            if (!clientSawContent()) throw ignored
-            unexpected = ignored
+            Result.success(null)
         }
+        streamAttempt.exceptionOrNull()?.let(::handleStreamFailure)
         toolCalls.flushPendingTools(out)
         // CX-01: parse each opened tool's accumulated args at terminal; a corrupt/empty tool call
         // becomes a Failure in terminalOutcome, never a Success with a malformed tool_use. Only on a
@@ -117,6 +102,21 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
         }
         out.closeAll()
         return terminalOutcome()
+    }
+
+    private fun handleStreamFailure(failure: Throwable) {
+        when (failure) {
+            // stream read error: surface via the honest terminal decision, never a crash
+            is IOException -> HandledFailures.record("chat.stream_read_io", failure)
+            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
+            // Mid-stream runtime failures keep the round inside the translator so partial salvage survives;
+            // pre-content failures escape so upstream retry budgets and conn-reset provenance stay intact.
+            is RuntimeException -> {
+                if (!clientSawContent()) throw failure
+                unexpected = failure
+            }
+            else -> throw failure
+        }
     }
 
     // Ordering enforced by the shared spi.terminalPrecedence (a FINISHED turn beats a late

@@ -6,6 +6,7 @@ package splice.provider.codex.state.letgo
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -59,7 +60,8 @@ internal class CodeModeLetGoFile(private val dir: Path, private val json: Json, 
             Files.getAttribute(journal, "fileKey")?.toString(),
             entry,
         )
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("codex.let_go_file.stamp", failure)
         null
     }
 

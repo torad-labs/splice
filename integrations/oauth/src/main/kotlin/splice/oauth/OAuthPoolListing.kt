@@ -4,6 +4,7 @@
 // link never reached the console. Split from OAuthAccountFiles for its function count.
 package splice.oauth
 
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -51,7 +52,8 @@ internal class OAuthPoolListing(private val validation: OAuthAccountValidation) 
         try {
             validation.requireLabel(label)
             true
-        } catch (_: OAuthAccountRefused) {
+        } catch (failure: OAuthAccountRefused) {
+            HandledFailures.record("oauth.pool_listing.account_refused", failure)
             false
         }
 }

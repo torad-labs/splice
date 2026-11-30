@@ -52,8 +52,8 @@ note: >
   ClientChannel.kt:141-143 already states both shapes. Unpaired, the IllegalStateException escapes
   as an unclassified fault: clientGone is never set, detachIfRecording never runs, the pinger keeps
   ticking, and the slot is held for the whole watchdog budget for a client that has hung up. Add a
-  sibling `catch (e: IllegalStateException)` arm doing the same thing, or — for discardable cleanup —
-  `Cancellables.discard(Cancellables.runCatchingCleanup { … }, "<why>")`.
+  sibling `catch (e: IllegalStateException)` arm doing the same thing, or — for best-effort cleanup —
+  `HandledFailures.recordResult(Cancellables.runCatchingCleanup { … }, "<operation>")`.
 files:
   - features/turns/src/main/**/wire/**/*.kt
   - "build-logic/src/main/**/*.kt"

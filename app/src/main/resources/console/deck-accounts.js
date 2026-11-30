@@ -696,7 +696,7 @@
       }
       // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
       if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
-      else if (!mine.length && !p.heads.length) s.append(h('div', 'small faint', p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported'));
+      else if (!mine.length && !p.heads.length) { const d = h('div', 'small faint'); d.append(SPLICE.sentence(p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported')); s.append(d); }
       const sel = mine.length > 1 ? mine.find(r => r.selected === true) : null;
       for (const r of mine) {
         const a = accountOf(r, rowHead(r), sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');

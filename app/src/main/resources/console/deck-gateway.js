@@ -316,7 +316,7 @@
     head.append(id, ctrls);
     const empty = h('div', 'gw-provider-empty');
     // the gateway builds its providers as splice starts, so a fix takes effect on the next start
-    empty.append(h('span', '', 'Why: ' + (u.reason || 'not given') + '. Splice tries it again when it restarts (splice restart).'));
+    const said = h('span'); said.append(SPLICE.sentence('Why: ' + (u.reason || 'not given') + '. Splice tries it again when it restarts (`splice restart`).')); empty.append(said);
     card.append(head, empty);
     return card;
   }
@@ -405,7 +405,7 @@
 
     if (!allModels.length) {
       const empty = h('div', 'gw-provider-empty');
-      empty.append(h('span', '', p.account_detail || 'No discovered models.'));
+      const said = h('span'); said.append(SPLICE.sentence(p.account_detail || 'No discovered models.')); empty.append(said);
       if (p.account_status === 'needs_signin') {
         const link = h('a', 'btn quiet press', 'Open Accounts');
         link.href = 'accounts.html';

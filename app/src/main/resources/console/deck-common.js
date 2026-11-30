@@ -115,5 +115,15 @@ window.SPLICE = (() => {
       return r.ok ? { state: 'idle', said: 'Sent to the manager' } : { state: 'stalled', said: 'Not sent: ' + why(r) };
     },
   };
-  return { providers, refresh: read, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, MODES, ready, manager };
+  /** a sentence the daemon wrote, its `quoted` commands set in the data face, so a flag such as --stdin reads as typed
+   *  and not as a dash in the text face */
+  const sentence = text => {
+    const f = document.createDocumentFragment();
+    String(text || '').split('`').forEach((part, i) => {
+      if (!part) return;
+      if (i % 2) { const c = document.createElement('span'); c.className = 'mono'; c.textContent = part; f.append(c); } else f.append(part);
+    });
+    return f;
+  };
+  return { providers, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, MODES, ready, manager };
 })();

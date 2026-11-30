@@ -325,7 +325,7 @@
       r.append(k);
       // why it is not ready, in the gateway's own words
       // the gateway builds its providers as splice starts, so for one it could not start a fix takes effect on the next start
-      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) r.append(h('div', 'faint small', g.unbuilt ? `Why: ${g.detail}. Splice tries it again when it restarts (splice restart).` : g.detail));
+      if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) { const d = h('div', 'faint small'); d.append(SP.sentence(g.unbuilt ? `Why: ${g.detail}. Splice tries it again when it restarts (\`splice restart\`).` : g.detail)); r.append(d); }
       el.append(r);
     }
     // accounts

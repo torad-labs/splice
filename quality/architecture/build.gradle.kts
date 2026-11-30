@@ -190,7 +190,8 @@ tasks.withType<Test>().configureEach {
     // (ArchitectureLawsTest.kt:325-330). None was an input, so a test-only edit left this task
     // UP-TO-DATE and those laws graded a tree they never re-read.
     inputs.files(
-        moduleDirectories.values.map { dir -> repoRoot.dir("$dir/src/test").asFileTree },
+        moduleDirectories.values.map { dir -> repoRoot.dir("$dir/src/test").asFileTree } +
+            listOf(repoRoot.dir("build-logic/src/test").asFileTree),
     ).withPropertyName("scannedTestSources")
     // The ratchets' recorded censuses, moved here from checks/config/ with their checkers. They are
     // the OTHER half of every one of those laws' verdicts: a baseline lowered by hand must re-run

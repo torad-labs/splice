@@ -11,8 +11,9 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -116,7 +117,7 @@ class MockChatGptUpstream(
 
     private fun handle(ex: HttpExchange) {
         val raw = readBody(ex)
-        val body = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        val body = JsonScalars.objectOrNull(Json, raw)
         val wire = MockSseWire(ex, pacer)
         // FALSE-GREEN GENERATOR, closed (review 2026-08-12). When the mock cannot read the request
         // it used to fall through to the `?: "basic"` default and serve the HAPPY PATH: that
@@ -185,8 +186,16 @@ class MockChatGptUpstream(
                 "unexpected mid-stream I/O failure in scenario '$scenario': ${abort.message}"
             }
         } finally {
-            Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-            Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+            HandledFailures.recordResult(
+                runCatching { ex.responseBody.close() },
+                "mock_upstream.close_body",
+                LogSink {},
+            )
+            HandledFailures.recordResult(
+                runCatching { ex.close() },
+                "mock_upstream.close_exchange",
+                LogSink {},
+            )
         }
     }
 

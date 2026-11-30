@@ -27,6 +27,8 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.turn.GATEWAY_PATH
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -80,7 +82,8 @@ public class ProcessEnvironment(
         // gone, or not this user's; a zombie's is empty, which is not its arguments either
         val read = try {
             Files.readAllBytes(procRoot.resolve(pid.toString()).resolve("cmdline")).takeIf { it.isNotEmpty() }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("process_environment.read_cmdline", failure, LogSink {})
             null
         } ?: return null
         // each argument ends with a NUL byte, the command first
@@ -142,7 +145,7 @@ public class ProcessEnvironment(
         val scan = EnvironScan(keys)
         val read = Cancellables.runCatchingCancellable {
             Files.newInputStream(procRoot.resolve(pid.toString()).resolve("environ")).use(scan::read)
-        }
+        }.onFailure { HandledFailures.record("process_environment.read_environ", it, LogSink {}) }
         return scan.found.takeIf { read.isSuccess && scan.bytes > 0 }
     }
 

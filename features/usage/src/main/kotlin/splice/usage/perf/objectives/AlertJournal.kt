@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Path
@@ -53,7 +54,8 @@ internal class AlertJournal(private val path: Path, admitted: Boolean) {
             data = bounded
             issue = null
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("alert_journal.write", failure)
             issue = "lifecycle_write_failed"
             false
         }
@@ -89,10 +91,12 @@ internal class AlertJournal(private val path: Path, admitted: Boolean) {
                 )
             }
         }
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("alert_journal.decode", failure)
         issue = "invalid_lifecycle_file"
         AlertJournalData()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("alert_journal.read", failure)
         issue = "lifecycle_read_failed"
         AlertJournalData()
     }

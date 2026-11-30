@@ -29,6 +29,7 @@ import kotlinx.serialization.json.Json
 import splice.core.session.SessionPane
 import splice.core.session.SessionPanes
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -82,7 +83,7 @@ public class RememberedPanes(stateDir: Path) : SessionPanes {
         }
         val read = Cancellables.runCatchingCancellable {
             json.decodeFromString<Map<String, String>>(Files.readString(file))
-        }
+        }.onFailure { HandledFailures.record("remembered_panes.refresh", it) }
         parsed = read.isSuccess
         panes = read.getOrNull()?.toMutableMap() ?: mutableMapOf()
     }

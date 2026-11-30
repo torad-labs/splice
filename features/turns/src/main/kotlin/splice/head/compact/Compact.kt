@@ -19,6 +19,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.JsonlSink
 import splice.core.util.LogSink
@@ -128,7 +129,8 @@ public class CompactStats(
         val rows = Cancellables.runCatchingCancellable {
             JsonlSink.readTail(file, READ_TAIL_BYTES).mapNotNull { line ->
                 Cancellables.runCatchingCancellable { json.parseToJsonElement(line).jsonObject }
-                    .onFailure {
+                    .onFailure { failure ->
+                        HandledFailures.record("compact_stats.parse_row", failure, LogSink {})
                         if (skippedLogged.compareAndSet(false, true)) {
                             log("[compact] $file has unreadable rows; stats totals are LOW by those rows\n")
                         }

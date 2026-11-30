@@ -30,6 +30,7 @@ import kotlinx.serialization.json.putJsonArray
 import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 import splice.usage.UsageHeadLookup
 import splice.usage.economics.UNPRICED_REASON
@@ -83,7 +84,8 @@ public class BudgetRoutes(
         // expected, so the failure has nothing more to say.
         val parsed = try {
             json.decodeFromString(BudgetsWireBody.serializer(), body)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("budget_routes.parse_body", failure)
             null
         } ?: return@withStore refuse(HttpStatusCode.BadRequest, "the body must be {\"budgets\": [...]}")
         val budgets = parsed.budgets.map { row -> Budget(row.head, row.dailyUsd, row.action ?: defaultAction()) }

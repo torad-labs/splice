@@ -26,6 +26,7 @@ package splice.sessions.registry
 
 import splice.core.config.UserHome
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PathProbe
 import java.nio.file.Files
@@ -132,11 +133,13 @@ internal class RepoResolver(
     }
 
     /** The first line of a git pointer file with [prefix] stripped, or null when it is not one. */
-    private fun pointer(file: Path, prefix: String): String? =
+    private fun pointer(file: Path, prefix: String): String? {
+        if (!Files.isRegularFile(file)) return null
         // An unreadable or absent pointer file means "not this layout", which is the answer the caller branches on.
-        try {
+        return try {
             if (Files.size(file) > MAX_POINTER_BYTES) null else Files.readAllLines(file).firstOrNull()
-        } catch (_: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("repo_resolver.read_pointer", failure)
             null
         }
             ?.trim()
@@ -144,6 +147,7 @@ internal class RepoResolver(
             ?.removePrefix(prefix)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+    }
 
     private fun absolute(cwd: String): Boolean = cwd.startsWith("/") && cwd.none { it.code == 0 }
 

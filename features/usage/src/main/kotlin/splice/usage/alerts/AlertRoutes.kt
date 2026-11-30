@@ -31,6 +31,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 
 /** The daemon's alert-settings store, read per request — the same discipline [BudgetSource] and
@@ -72,7 +73,8 @@ public class AlertRoutes(
         // expected, so the failure has nothing more to say.
         val parsed = try {
             json.decodeFromString(AlertSettings.serializer(), body)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("alert_routes.parse_body", failure)
             null
         } ?: return@withStore refuse(HttpStatusCode.BadRequest, BAD_ALERT_BODY)
         Cancellables.runCatchingCancellable { store.replace(parsed) }.fold(

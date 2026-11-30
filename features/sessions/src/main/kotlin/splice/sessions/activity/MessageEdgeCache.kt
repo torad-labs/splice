@@ -9,6 +9,7 @@ import splice.core.storage.ActivityDays
 import splice.core.storage.DayFiles
 import splice.core.storage.DayLine
 import splice.core.storage.LineFile
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -78,14 +79,18 @@ internal class MessageEdgeCache(
         return since == null || written == null || written >= since
     }
 
-    private fun attributes(path: Path): Map<String, Any>? = try {
-        Files.readAttributes(
-            path,
-            "basic:fileKey,creationTime,lastModifiedTime,isRegularFile",
-            LinkOption.NOFOLLOW_LINKS,
-        ).takeIf { it["isRegularFile"] == true }
-    } catch (_: NoSuchFileException) {
-        null
+    private fun attributes(path: Path): Map<String, Any>? {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            Files.readAttributes(
+                path,
+                "basic:fileKey,creationTime,lastModifiedTime,isRegularFile",
+                LinkOption.NOFOLLOW_LINKS,
+            ).takeIf { it["isRegularFile"] == true }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("message_edge_cache.attributes", failure)
+            null
+        }
     }
 
     private fun identity(path: Path, attrs: Map<String, Any>): Any =

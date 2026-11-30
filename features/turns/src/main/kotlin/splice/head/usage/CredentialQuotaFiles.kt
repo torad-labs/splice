@@ -4,6 +4,7 @@ package splice.head.usage
 import splice.core.usage.QuotaJson
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -19,11 +20,13 @@ public class CredentialQuotaFiles(private val base: Path, private val log: LogSi
     /** A missing observation is unknown; an unreadable one is named without revealing its private join key. */
     public fun read(key: String): QuotaSnapshot? {
         val file = file(key)
+        if (!Files.exists(file)) return null
         return try {
             codec.decode(Files.readString(file)).also { snapshot ->
                 if (snapshot == null) log("[quota] credential observation malformed; standing is unknown\n")
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("credential_quota_files.read_absent", failure, LogSink {})
             null
         } catch (failure: java.io.IOException) {
             log("[quota] credential observation unreadable (${failure::class.simpleName}); standing is unknown\n")

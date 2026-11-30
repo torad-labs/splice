@@ -3,6 +3,7 @@ package splice.usage.perf.query
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.util.Base64
 
@@ -21,7 +22,8 @@ internal object PerfObservationCursor {
                 value,
                 "cursor",
             ).takeIf { JsonScalars.str(value, "query_hash") == PerfMultiCursor.hash(query) }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_observation_cursor.decode", failure)
             null
         }
     }

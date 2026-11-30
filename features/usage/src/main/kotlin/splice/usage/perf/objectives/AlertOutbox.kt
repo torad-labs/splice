@@ -2,6 +2,7 @@ package splice.usage.perf.objectives
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 
 /** Dispatch is serialized with evaluation. Attempts are persisted before queue acceptance and never loop without a bound. */
 internal class AlertOutbox(
@@ -85,7 +86,10 @@ internal class AlertOutbox(
         val accepted = Cancellables.runCatchingCancellable { delivery.enqueue(attempt.event) }.fold(
             onSuccess = { it },
             // A thrown queue operation is a failed acceptance, never an actual HTTP delivery failure.
-            onFailure = { false },
+            onFailure = { failure ->
+                HandledFailures.record("alert_outbox.enqueue", failure)
+                false
+            },
         )
         val status = if (accepted) {
             "accepted"

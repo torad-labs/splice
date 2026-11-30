@@ -19,6 +19,7 @@ import splice.core.storage.DayBodyBudget
 import splice.core.storage.DayBodyCapacityException
 import splice.core.storage.TRACE_BODY_MAX_BYTES
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
@@ -158,7 +159,8 @@ internal class TraceBodies(
                         resolution.resolve(value, day, readers, selection)
                     } catch (capacity: HeapCapacityException) {
                         throw capacity
-                    } catch (_: IOException) {
+                    } catch (failure: IOException) {
+                        HandledFailures.record("trace_bodies.resolve", failure)
                         JsonObject(value + (UNAVAILABLE_TAG to JsonPrimitive(true)))
                     }
                 } else {

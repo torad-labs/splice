@@ -177,8 +177,14 @@ internal class RequestEvidenceCoverage(
             StandardOpenOption.WRITE,
         )
         try {
-            val held = try { opened.tryLock() != null } catch (_: OverlappingFileLockException) { false }
-            if (!held) throw IOException("evidence coverage writer busy")
+            var overlap: OverlappingFileLockException? = null
+            val held = try {
+                opened.tryLock() != null
+            } catch (failure: OverlappingFileLockException) {
+                overlap = failure
+                false
+            }
+            if (!held) throw IOException("evidence coverage writer busy", overlap)
             lock = opened
         } finally {
             if (lock !== opened) opened.close()

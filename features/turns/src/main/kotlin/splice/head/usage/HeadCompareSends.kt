@@ -15,6 +15,7 @@ import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
 import splice.core.util.Cancellables
 import splice.core.util.FileIoTask
+import splice.core.util.HandledFailures
 import splice.head.HeadDeps
 import splice.head.perf.PerfAccount
 import splice.head.perf.PerfRowMeta
@@ -82,22 +83,22 @@ internal class HeadCompareSends(private val deps: HeadDeps) : CompareSends {
             whole = if (spend) FileIoTask { economics(snap, model, account, outcome) } else FileIoTask { },
         )
         if (spend) {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     deps.quotaBundle.budget.spentOn(account, ts, model, snap.counters, outcome)
                 },
-                "a Compare send's record is best-effort; it must never fail the send it describes",
+                "head_compare_sends.budget_spend",
             )
         }
     }
 
     private fun economics(snap: PerfSnapshot, model: String, account: String?, outcome: String) {
         val store = deps.stores.economicsStore ?: return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 store.record(SnapshotEconomics().of(snap, model), account, outcome)
             },
-            "a Compare send's record is best-effort; it must never fail the send it describes",
+            "head_compare_sends.economics_record",
         )
     }
 }

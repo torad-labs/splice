@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.usage.perf.query.PerfQueryJson.queryJson
 import splice.usage.perf.query.PerfQueryJson.textValue
@@ -45,7 +46,8 @@ internal object PerfMultiCursor {
                 val state = requireNotNull(value as? JsonObject)
                 HeadCursor(requireNotNull(JsonScalars.str(state, "start")), JsonScalars.str(state, "next"))
             }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_multi_cursor.decode", failure)
             null
         }
     }

@@ -20,6 +20,7 @@ import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
 import splice.core.perf.KeptHistory
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import splice.core.util.SecureFile
@@ -78,7 +79,9 @@ public class SeenSessions(
     internal fun note(records: List<SessionRecord>) {
         records.mapNotNull(::seen).forEach { seen ->
             if (held[seen.sessionId] == seen) return@forEach
-            Cancellables.runCatchingCancellable { write(seen) }.onSuccess { held[seen.sessionId] = seen }
+            Cancellables.runCatchingCancellable { write(seen) }
+                .onSuccess { held[seen.sessionId] = seen }
+                .onFailure { HandledFailures.record("seen_sessions.write", it) }
         }
     }
 
@@ -166,19 +169,28 @@ public class SeenSessions(
     }
 
     /** A record file's text, or null when it is missing, unreadable or larger than any record. */
-    private fun text(file: Path): String? = try {
-        if (Files.size(file) > MAX_SEEN_BYTES) null else PathProbe.text(file)
-    } catch (_: IOException) {
-        null
+    private fun text(file: Path): String? {
+        if (!Files.exists(file)) return null
+        return try {
+            if (Files.size(file) > MAX_SEEN_BYTES) null else PathProbe.text(file)
+        } catch (failure: IOException) {
+            HandledFailures.record("seen_sessions.read", failure)
+            null
+        }
     }
 
-    private fun files(): List<Path> = try {
-        Files.newDirectoryStream(dir, "*.json").use { stream ->
-            stream.filterNot { it.fileName.toString().startsWith(".") }
+    private fun files(): List<Path> {
+        if (!Files.exists(dir)) return emptyList()
+        return try {
+            Files.newDirectoryStream(dir, "*.json").use { stream ->
+                stream.filterNot { it.fileName.toString().startsWith(".") }
+            }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("seen_sessions.list_dir", failure)
+            emptyList()
+        } catch (failure: IOException) {
+            HandledFailures.record("seen_sessions.list_dir", failure)
+            emptyList()
         }
-    } catch (_: NoSuchFileException) {
-        emptyList()
-    } catch (_: IOException) {
-        emptyList()
     }
 }

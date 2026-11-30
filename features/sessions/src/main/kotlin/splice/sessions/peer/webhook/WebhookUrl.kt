@@ -4,6 +4,7 @@
 // it is set, and again before each push.
 package splice.sessions.peer.webhook
 
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
@@ -45,7 +46,8 @@ public object WebhookUrl {
 
     private fun parse(url: String): URI? = try {
         URI(url).takeIf { it.isAbsolute }
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("webhook_url.parse", failure)
         null
     }
 }

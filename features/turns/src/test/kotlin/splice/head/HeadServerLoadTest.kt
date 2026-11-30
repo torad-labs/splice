@@ -38,7 +38,8 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.AsyncFileIo
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -83,14 +84,21 @@ private class HoldingSseUpstream {
     init {
         Thread.ofVirtual().name("hold-accept").start {
             while (!closed.get()) {
-                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                val sock = runCatching { server.accept() }
+                    .onFailure { HandledFailures.record("load_test.accept", it, LogSink {}) }
+                    .getOrNull() ?: break
                 val acceptedAtNanos = System.nanoTime()
                 Thread.ofVirtual().start {
-                    Cancellables.discard(
+                    HandledFailures.recordResult(
                         runCatching { serve(sock, acceptedAtNanos) },
-                        "load-test peer: serve errors are the scenario",
+                        "load_test.serve",
+                        LogSink {},
                     )
-                    Cancellables.discard(runCatching { sock.close() }, "test-socket teardown")
+                    HandledFailures.recordResult(
+                        runCatching { sock.close() },
+                        "load_test.close_socket",
+                        LogSink {},
+                    )
                 }
             }
         }
@@ -99,7 +107,7 @@ private class HoldingSseUpstream {
     fun stop() {
         closed.set(true)
         release.countDown()
-        Cancellables.discard(runCatching { server.close() }, "test-server teardown")
+        HandledFailures.recordResult(runCatching { server.close() }, "load_test.close_server", LogSink {})
     }
 
     fun parkedAfterCancel(cancelledAtNanos: Long, cancelledMarkers: Set<String>): String {

@@ -35,6 +35,7 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
 import splice.head.TurnsHead
@@ -94,7 +95,8 @@ public class CaptureRoutes(
 
     private fun decoded(body: String): CaptureWrite? = try {
         json.decodeFromString(CaptureWrite.serializer(), body)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("capture_routes.parse_body", failure)
         null
     }
 

@@ -14,6 +14,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.UsageSizing
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.head.ClientWindowWitness
 import splice.head.GatewayTurn
@@ -107,9 +108,11 @@ public class DirectAnthropicTurn(
         } catch (cancelled: CancellationException) {
             emitter.abandon()
             throw cancelled
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("direct_anthropic_turn.write_stream", failure)
             emitter.abandon()
-        } catch (_: IllegalStateException) {
+        } catch (failure: IllegalStateException) {
+            HandledFailures.record("direct_anthropic_turn.write_stream", failure)
             emitter.abandon()
         }
     }

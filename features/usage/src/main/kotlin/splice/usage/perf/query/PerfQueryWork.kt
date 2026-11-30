@@ -2,6 +2,7 @@ package splice.usage.perf.query
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -29,7 +30,8 @@ internal class PerfQueryWork(private val clock: WallClock, private val sources: 
         if (!lock.tryLock()) return queryError("query_busy", "query_in_progress", "busy")
         return try {
             if (closed) queryError("query_closed", "query_service_closed") else admitted(query, operation, read)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_query_work.read_source", failure)
             queryError("source_unreadable", "local_source_read_failed")
         } finally {
             lock.unlock()

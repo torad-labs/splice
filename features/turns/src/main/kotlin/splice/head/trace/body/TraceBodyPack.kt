@@ -18,6 +18,7 @@ import splice.core.storage.DayBodyBudget
 import splice.core.storage.DayBodyCapacityException
 import splice.core.storage.TRACE_BODY_MAX_BYTES
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import java.io.IOException
@@ -160,7 +161,8 @@ internal class TraceBodyPack(
         while (true) {
             val lock = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("trace_body_pack.try_lock", failure, LogSink {})
                 null
             }
             if (lock != null) return lock

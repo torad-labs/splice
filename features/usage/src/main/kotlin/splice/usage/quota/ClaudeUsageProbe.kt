@@ -48,6 +48,7 @@ import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAYS_SECONDS
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.time.DateTimeException
 import java.time.OffsetDateTime
@@ -172,7 +173,8 @@ internal class ClaudeUsageParser : QuotaParse {
         val text = (element as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         return try {
             OffsetDateTime.parse(text).plusNanos(RESET_ROUNDING_HALF_SECOND_NANOS).toEpochSecond()
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("claude_usage.parse_reset", failure)
             null
         }
     }

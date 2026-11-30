@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
 import java.net.URISyntaxException
@@ -21,7 +22,8 @@ internal object PerfExportValidation {
         if (value.length > MAX_ENDPOINT || value.any { it <= ' ' }) return false
         return try {
             validUri(URI(value))
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("perf_export.parse_endpoint_uri", failure)
             false
         }
     }
@@ -43,9 +45,11 @@ internal object PerfExportValidation {
         if (text.length > MAX_HEADER_JSON) return null
         return try {
             (Json.parseToJsonElement(text) as? JsonObject)?.let(::stringHeaders)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("perf_export.parse_headers_json", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_export.parse_headers_arg", failure)
             null
         }
     }

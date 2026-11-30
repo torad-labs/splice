@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 
 // why: TOML's `\uXXXX` escape names a code point in four hex digits.
 private const val UNICODE_SHORT = 4
@@ -32,7 +33,8 @@ internal class TomlValueRead(private val text: String) {
         val value = value()
         skip()
         value.takeIf { at == text.length }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("toml_value_read.parse", failure)
         null
     }
 

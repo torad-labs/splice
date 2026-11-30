@@ -95,14 +95,13 @@ public object Cancellables {
         AutoCloseable { cleanup() }.use { block() }
 
     /**
-     * The ONLY sanctioned way to drop a [Result] on the floor. Neither argument is read at runtime:
-     * the Result is the thing being dropped (hence the parameter name — nothing here inspects it),
-     * and [why] exists so the call site states the justification and the discard is
-     * greppable/wall-checkable. Anything that cannot articulate a one-line reason should be handling
-     * the failure instead (the swallow-into-null incidents of 2026-07-18 are what this fences off;
-     * `-Xreturn-value-checker` flags the bare form).
+     * Temporary bridge while Phase 2 replaces all remaining callers across modules with
+     * [HandledFailures.recordResult]; Phase 3 deletes this method completely.
+     *
+     * Delegates immediately to [HandledFailures.recordResult] so no failure is dropped silently.
      */
-    public fun discard(ignored: Result<*>, why: String) {
+    public fun discard(result: Result<*>, why: String) {
         require(why.isNotBlank()) { "discard() requires a stated reason" }
+        HandledFailures.recordResult(result, why)
     }
 }

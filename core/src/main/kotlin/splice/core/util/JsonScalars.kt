@@ -75,7 +75,8 @@ public object JsonScalars {
     /** [text] parsed by [json] as an object; null when it is not valid JSON or not an object. */
     public fun objectOrNull(json: Json, text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("json_scalars.parse_object", failure)
         null
     }
 

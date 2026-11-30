@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
+import splice.core.util.HandledFailures
 
 private const val NOT_TOML = "not TOML this reader knows"
 
@@ -18,7 +19,8 @@ public object TomlTree {
      *  it cannot read, or a key given twice. The text itself is never repeated. */
     public fun read(text: String): JsonObject? = try {
         TreeBuilder(text).build()
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("toml_tree.parse", failure)
         null
     }
 }

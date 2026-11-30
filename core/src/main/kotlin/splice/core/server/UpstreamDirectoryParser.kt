@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.topology.UpstreamConfig
 import splice.core.topology.UpstreamRules
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 /** Result of parsing an external upstream directory payload (`[server.upstreams.<provider>]`). */
@@ -35,7 +36,8 @@ public object UpstreamDirectoryParser {
 
     private fun parseJson(text: String): JsonElement? = try {
         Json.parseToJsonElement(text)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream_directory.parse_json", failure)
         null
     }
 

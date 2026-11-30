@@ -52,7 +52,8 @@ internal object JsonlLocks {
         while (true) {
             val lock = try {
                 channel.tryLock()
-            } catch (ignored: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("jsonl_locks.overlapping_lock", failure, LogSink {})
                 null // held by this JVM via another channel — same contention, same poll
             }
             if (lock != null) return lock

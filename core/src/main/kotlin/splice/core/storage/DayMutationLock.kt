@@ -1,6 +1,8 @@
 // NEW: V4-457 bounded cross-process exclusion for day index, companion and purge mutations.
 package splice.core.storage
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -73,7 +75,8 @@ internal class DayMutationLock(
         while (true) {
             val lock = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("day_mutation_lock.overlapping_lock", failure, LogSink {})
                 null
             }
             if (lock != null) return lock

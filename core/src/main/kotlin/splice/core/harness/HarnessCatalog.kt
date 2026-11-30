@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpRegistryNames
 import splice.core.topology.TopologyFinding
+import splice.core.util.HandledFailures
 import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
 import java.net.URISyntaxException
@@ -35,7 +36,8 @@ public data class HarnessPeerConfig(
     public fun loopbackWebhook(): URI? {
         val uri = try {
             webhookUrl?.let(::URI)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("harness_peer.parse_webhook_url", failure)
             null
         } ?: return null
         val httpLoopback = uri.scheme.equals("http", ignoreCase = true) && uri.host?.lowercase() in LOOPBACK_HOSTS
@@ -122,7 +124,8 @@ public class HarnessCatalog(configured: Map<String, HarnessConfig> = emptyMap())
 
     private fun absolute(executable: String?): Boolean = try {
         executable != null && Path.of(executable).isAbsolute
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("harness_catalog.parse_executable_path", failure)
         false
     }
 }

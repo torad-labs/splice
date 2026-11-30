@@ -55,7 +55,10 @@ class LawReadSet(
             .decode(ByteBuffer.wrap(field))
             .toString()
     } catch (failure: CharacterCodingException) {
-        error("the read-set list holds a name that is not UTF-8: ${hex(field)} (${failure.message})")
+        throw IllegalStateException(
+            "the read-set list holds a name that is not UTF-8: ${hex(field)} (${failure.message})",
+            failure,
+        )
     }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }

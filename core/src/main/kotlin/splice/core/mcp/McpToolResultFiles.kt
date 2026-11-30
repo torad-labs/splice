@@ -1,5 +1,6 @@
 package splice.core.mcp
 
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -48,7 +49,8 @@ internal class McpToolResultFiles(
     fun bytes(path: Path): ByteArray? {
         val attributes = try {
             Files.readAttributes(path, "basic:isRegularFile,size", LinkOption.NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mcp_tool_result_files.bytes_absent", failure)
             return null
         }
         val size = attributes["size"] as? Long ?: Long.MAX_VALUE
@@ -71,7 +73,8 @@ internal class McpToolResultFiles(
         val attributes = Files.readAttributes(path, "basic:isRegularFile", LinkOption.NOFOLLOW_LINKS)
         if (attributes["isRegularFile"] != true) throw IOException("raw MCP receipt is not a regular file")
         true
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("mcp_tool_result_files.present_absent", failure)
         false
     }
 

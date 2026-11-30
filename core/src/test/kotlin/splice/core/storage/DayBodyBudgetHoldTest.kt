@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlForce
 import splice.core.util.WallClock
 import java.io.IOException
@@ -289,7 +290,8 @@ class DayBodyBudgetHoldTest {
 
     private fun dateOf(text: String): LocalDate? = try {
         LocalDate.parse(text)
-    } catch (_: DateTimeParseException) {
+    } catch (failure: DateTimeParseException) {
+        HandledFailures.record("day_body_budget_hold_test.parse_date", failure)
         null
     }
 

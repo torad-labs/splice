@@ -5,6 +5,7 @@
 // partway, escaped every catch and stopped the daemon's start.
 package splice.core.storage
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
@@ -18,7 +19,8 @@ public object DirectoryEntries {
     public fun of(dir: Path): List<Path> =
         try {
             Files.newDirectoryStream(dir).use { it.toList() }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("directory_entries.dir_absent", failure)
             emptyList()
         } catch (partway: DirectoryIteratorException) {
             throw partway.cause ?: IOException(partway)

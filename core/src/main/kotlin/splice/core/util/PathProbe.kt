@@ -13,10 +13,14 @@ import java.nio.file.attribute.FileTime
 
 public object PathProbe {
     /** [path] with its links resolved; null when it is absent or unreadable. */
-    public fun resolved(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    public fun resolved(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("path_probe.resolved", failure)
+            null
+        }
     }
 
     /** Where [path] is or would be: every link on the way resolved as far as the path exists, the rest as written. Two
@@ -69,37 +73,55 @@ public object PathProbe {
     /** [raw] as a path; null for text the filesystem cannot spell (a NUL byte). */
     public fun spelled(raw: String): Path? = try {
         Path.of(raw)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("path_probe.spelled", failure)
         null
     }
 
     /** Where the link at [link] points; null when it is absent, unreadable, or not a link. */
-    public fun linkTarget(link: Path): Path? = try {
-        Files.readSymbolicLink(link)
-    } catch (_: IOException) {
-        null
+    public fun linkTarget(link: Path): Path? {
+        if (!Files.isSymbolicLink(link)) return null
+        return try {
+            Files.readSymbolicLink(link)
+        } catch (failure: IOException) {
+            HandledFailures.record("path_probe.link_target", failure)
+            null
+        }
     }
 
     /** The whole text of [file]; null when it cannot be read. */
-    public fun text(file: Path): String? = try {
-        Files.readString(file)
-    } catch (_: IOException) {
-        null
+    public fun text(file: Path): String? {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readString(file)
+        } catch (failure: IOException) {
+            HandledFailures.record("path_probe.text", failure)
+            null
+        }
     }
 
     /** The entries of [dir]; empty when it is absent or unreadable, including when it fails while being listed. */
-    public fun entries(dir: Path): List<Path> = try {
-        Files.list(dir).use { it.toList() }
-    } catch (_: IOException) {
-        emptyList()
-    } catch (_: UncheckedIOException) {
-        emptyList()
+    public fun entries(dir: Path): List<Path> {
+        if (!Files.isDirectory(dir)) return emptyList()
+        return try {
+            Files.list(dir).use { it.toList() }
+        } catch (failure: IOException) {
+            HandledFailures.record("path_probe.entries", failure)
+            emptyList()
+        } catch (failure: UncheckedIOException) {
+            HandledFailures.record("path_probe.entries_iter", failure)
+            emptyList()
+        }
     }
 
     /** When [path] last changed; null when it does not exist or cannot be read. */
-    public fun modified(path: Path): FileTime? = try {
-        Files.getLastModifiedTime(path)
-    } catch (_: IOException) {
-        null
+    public fun modified(path: Path): FileTime? {
+        if (!Files.exists(path)) return null
+        return try {
+            Files.getLastModifiedTime(path)
+        } catch (failure: IOException) {
+            HandledFailures.record("path_probe.modified", failure)
+            null
+        }
     }
 }

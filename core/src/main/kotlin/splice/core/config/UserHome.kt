@@ -8,6 +8,7 @@
 package splice.core.config
 
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -54,7 +55,8 @@ public object UserHome {
             raw.startsWith("~/") -> home.resolve(raw.removePrefix("~/"))
             else -> Paths.get(raw)
         }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("user_home.declared_path", failure)
         null
     }
 

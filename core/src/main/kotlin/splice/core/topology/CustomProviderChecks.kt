@@ -6,6 +6,7 @@ package splice.core.topology
 import kotlinx.serialization.Serializable
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.nio.file.Files
@@ -56,8 +57,15 @@ public class ProviderCaFile(private val raw: String, private val configDir: Path
      *  none, so it is a finding like an empty file, never a failure that stops boot. */
     private fun readable(): List<X509Certificate> =
         try {
-            Cancellables.runCatchingCancellable { certificates() }.fold(onSuccess = { it }, onFailure = { emptyList() })
-        } catch (_: CertificateException) {
+            Cancellables.runCatchingCancellable { certificates() }.fold(
+                onSuccess = { it },
+                onFailure = { failure ->
+                    HandledFailures.record("custom_provider.read_ca_file", failure)
+                    emptyList()
+                },
+            )
+        } catch (failure: CertificateException) {
+            HandledFailures.record("custom_provider.parse_ca_certificates", failure)
             emptyList()
         }
 
@@ -136,6 +144,9 @@ internal class CustomProviderChecks(private val topology: Topology, private val 
 
     private fun absoluteHttp(url: String): Boolean = Cancellables.runCatchingCancellable { URI(url.trim()) }.fold(
         onSuccess = { uri -> (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank() },
-        onFailure = { false },
+        onFailure = { failure ->
+            HandledFailures.record("custom_provider.parse_served_window_url", failure)
+            false
+        },
     )
 }

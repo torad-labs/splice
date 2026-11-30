@@ -10,6 +10,7 @@ import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
 
 internal interface ServedProvider {
@@ -72,6 +73,10 @@ internal interface ServedProvider {
 
     /** Live selection evidence after login succeeds; null when the runtime exposes no account standing. */
     suspend fun accounts(nowSeconds: Long): GatewayRoster? = null
+
+    /** Its error counters since the daemon started it, which `splice doctor` reports per provider; null where no
+     *  runtime of splice's runs its turns. */
+    fun health(): ProviderHealth? = null
 
     /** Whether a turn can run on it now, and why not when it cannot ([ProviderLogins]). */
     suspend fun login(): ProviderLogin

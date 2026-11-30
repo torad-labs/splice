@@ -2,7 +2,8 @@
 // doctor runtime section. Every other section reads configuration and presence; this one reads
 // what actually HAPPENED — the G20 health counters (/api/heads) and the per-head perf JSONL
 // outcome tail — so a fully-configured install with dying turns cannot print "Everything
-// checks out."
+// checks out." Nov 30, 2026: each row is a provider's, from the gateway's counters for it and
+// those of any head still on it (ProviderRuntimeReads); no row names a head.
 package splice.diagnostics.doctor
 
 import splice.core.config.StatePaths
@@ -10,6 +11,7 @@ import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayRead
 import splice.topology.TopologyStatePaths
 
 /** The doctor runtime section as a constructed collaborator (Kotlin style law, 2026-08-15: main
@@ -32,30 +34,38 @@ internal class DoctorRuntime {
         snapshot.unanswered?.let { return listOf(skipped(it)) }
         // The key is read ONCE, inside the loopback read (review #94, F154: a guard-and-use double read
         // raced key rotation), and a key never minted is not a key that could not be read (DR-174).
-        return when (val heads = reads.heads(snapshot.port, envReader)) {
-            is DaemonRead.Answered -> heads.value.flatMap { h ->
-                headRuntimeRows(h, statePaths, providerName(h.key, topology))
-            }
-            is DaemonRead.KeyUnreadable -> listOf(skipped("mgmt-key unreadable: ${heads.reason}"))
-            DaemonRead.KeyAbsent -> listOf(skipped("mgmt-key not minted yet"))
-            DaemonRead.Unreachable -> listOf(skipped("/api/heads unreachable"))
-            DaemonRead.Unreadable -> listOf(skipped("/api/heads answered with a body doctor cannot read"))
+        val heads = reads.heads(snapshot.port, envReader)
+        val lineup = (snapshot.gateway as? GatewayRead.Read)?.lineup
+        if (lineup == null && heads !is DaemonRead.Answered) return listOf(skipped(unread(heads)))
+        val headRuntimes = if (heads is DaemonRead.Answered) heads.value else emptyList()
+        return ProviderRuntimeReads(lineup, topology).of(headRuntimes).flatMap { read ->
+            providerRuntimeRows(read.runtime, statePaths, providerName(read.runtime.key, topology), read.perfKeys)
         }
+    }
+
+    private fun unread(heads: DaemonRead<*>): String = when (heads) {
+        is DaemonRead.KeyUnreadable -> "mgmt-key unreadable: ${heads.reason}"
+        DaemonRead.KeyAbsent -> "mgmt-key not minted yet"
+        DaemonRead.Unreadable -> "/api/heads answered with a body doctor cannot read"
+        DaemonRead.Unreachable, is DaemonRead.Answered -> "/api/heads unreachable"
     }
 
     private fun skipped(why: String) = DoctorCheck("runtime", CheckStatus.INFO, "skipped ($why)")
 
-    internal fun headRuntimeRows(
+    /** A provider's rows: [h] is its counters, keyed by the provider, and [perfKeys] every key its turns are filed
+     *  under. */
+    internal fun providerRuntimeRows(
         h: DaemonProbe.HeadRuntime,
         statePaths: StatePaths,
         providerName: String = "the provider",
+        perfKeys: List<String> = listOf(h.key),
     ): List<DoctorCheck> {
         val rates = h.rateLimit
         val limited = rates != null && (rates.providerTurns > 0 || rates.heldTurns > 0)
         val hasEvents = h.providerErrors > 0 || h.localOriginErrors > 0
         val counters = if (limited || hasEvents) {
             DoctorCheck(
-                "head ${h.key} errors",
+                "provider ${h.key} errors",
                 CheckStatus.WARN,
                 if (limited) {
                     rateLimitSentence(h, providerName)
@@ -73,9 +83,10 @@ internal class DoctorRuntime {
                 ),
             )
         } else {
-            DoctorCheck("head ${h.key} errors", CheckStatus.OK, "none since last restart")
+            DoctorCheck("provider ${h.key} errors", CheckStatus.OK, "none since last restart")
         }
-        return listOf(counters, DoctorProbeWrite().perfTailRow(h.key, statePaths.perfStatsFile(h.key)))
+        val perf = perfKeys.map(statePaths::perfStatsFile)
+        return listOf(counters, DoctorProbeWrite().perfTailRow(h.key, perf.first(), perf.drop(1)))
     }
 
     private fun errorSentence(h: DaemonProbe.HeadRuntime): String {
@@ -101,9 +112,8 @@ internal class DoctorRuntime {
         return "${h.key}: $total $turns hit $provider's rate limit after the restart$held"
     }
 
-    private fun providerName(head: String, topology: Topology?): String {
-        val key = topology?.heads?.get(head)?.provider ?: return "the provider"
-        val provider = topology.providers[key] ?: return "the provider"
+    private fun providerName(key: String, topology: Topology?): String {
+        val provider = topology?.providers?.get(key) ?: return "the provider"
         val family = ProviderFamilyRule().of(key, provider)
         return when (family) {
             null -> key

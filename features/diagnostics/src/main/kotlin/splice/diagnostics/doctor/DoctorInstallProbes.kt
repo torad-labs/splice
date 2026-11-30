@@ -51,7 +51,7 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
         val shim = paths.shareDir.resolve("splice-launch")
         // Orphans are judged only against a PARSED topology: with none, every head's wrapper would
         // read as a command no head claims.
-        // The wrapped `claude` is the wrapper the claude-head prerequisite reports, so it is claimed too (V4-445).
+        // The wrapped `claude` is the wrapper the `claude on PATH` prerequisite reports, so it is claimed too (V4-445).
         // `claude-splice` is the side-by-side launcher `splice setup` links onto the shim; no head names it.
         val claimed = heads.toSet() + commands + CLAUDE_SPLICE_COMMAND +
             listOfNotNull(probes.wrappedCommand())

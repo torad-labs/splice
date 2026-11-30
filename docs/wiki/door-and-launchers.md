@@ -202,6 +202,7 @@ curl -fsS -X PATCH -H "Authorization: Bearer $KEY" -H "Content-Type: application
     { "key": "codex", "label": "ChatGPT", "family": "openai", "auth_kind": "chatgpt-oauth",
       "account_status": "ready", "account_detail": "Ready", "desktop_only": false,
       "books_key": "codex",
+      "health": { "localOriginErrors": 0, "providerErrors": 2, "provider_rate_limit_turns": 1, "cooldown_held_turns": 0 },
       "mode": "latest", "total_count": 3, "served_count": 2, "latest_ids": ["gpt-6.2", "gpt-6.2-codex"],
       "models": [
         { "id": "gpt-6.1", "label": "GPT-6.1", "selector": "claude-codex--gpt-6.1",
@@ -213,7 +214,7 @@ curl -fsS -X PATCH -H "Authorization: Bearer $KEY" -H "Content-Type: application
 }
 ```
 
-`account_status` is `ready`, `quota_full` (a plan window is full) or `needs_signin`; a signed-out provider is listed with no models, and its `account_detail` says why and what to do. `books_key` is the key its usage and logins are kept under (absent on a signed-out provider). `unbuilt_providers` names each provider `splice.toml` declares that the gateway could not start, with why. `splice status`, `splice doctor` and `splice usage --json` read this route. `is_latest` and `latest_ids` mark what `latest` would list, kept models included. `door_models_preview` is the terminal's `/door/v1/models` list. The starting models and reasoning defaults the page sets go through `PATCH /api/gateway/defaults`; see [Which models the gateway serves](configuration-reference.md#which-models-the-gateway-serves).
+`account_status` is `ready`, `quota_full` (a plan window is full) or `needs_signin`; a signed-out provider is listed with no models, and its `account_detail` says why and what to do. `books_key` is the key its usage and logins are kept under (absent on a signed-out provider). `health` counts its gateway turns' errors since the daemon started, at the provider and inside splice, and the turns that met the provider's rate limit or that splice held while it cooled down, under the names an `/api/heads` entry uses (absent on a signed-out provider). `unbuilt_providers` names each provider `splice.toml` declares that the gateway could not start, with why. `splice status`, `splice doctor` and `splice usage --json` read this route. `is_latest` and `latest_ids` mark what `latest` would list, kept models included. `door_models_preview` is the terminal's `/door/v1/models` list. The starting models and reasoning defaults the page sets go through `PATCH /api/gateway/defaults`; see [Which models the gateway serves](configuration-reference.md#which-models-the-gateway-serves).
 
 **When it takes effect.** A change is saved before it applies, and then reaches the next `GET /door/v1/models`, `splice claude` and team-server listing with no restart. splice also rewrites the model list in the configuration of each Claude Desktop that is on the door at once; Desktop reads it only at launch, so [quit and reopen Desktop](claude-desktop.md#quit-and-reopen-desktop-after-every-change) to see the new picker.
 

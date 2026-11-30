@@ -10,9 +10,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.core.head.RateLimitHealth
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
+import splice.daemonclient.DaemonProbe
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 
@@ -44,6 +46,8 @@ public data class GatewayProvider(
 public data class GatewayLineup(
     public val providers: List<GatewayProvider>,
     public val unbuilt: Map<String, String> = emptyMap(),
+    /** Each served provider's error counters since the daemon started it, by provider key. */
+    public val health: Map<String, DaemonProbe.HeadRuntime> = emptyMap(),
 ) {
     public val served: List<GatewayProvider> get() = providers.filter { it.served }
 
@@ -97,7 +101,11 @@ public class GatewayLineupJson {
             val key = JsonScalars.str(it, "key") ?: return@mapNotNull null
             key to (JsonScalars.str(it, "reason") ?: "`splice logs` says why")
         }
-        return GatewayLineup(rows.mapNotNull(::provider), unbuilt.toMap(sortedMapOf()))
+        val health = rows.mapNotNull { row ->
+            val key = JsonScalars.str(row, "key") ?: return@mapNotNull null
+            (row["health"] as? JsonObject)?.let { key to health(key, it) }
+        }
+        return GatewayLineup(rows.mapNotNull(::provider), unbuilt.toMap(sortedMapOf()), health.toMap())
     }
 
     /** The `error` sentence of a refusal, which says why (the gateway is still opening), or null. */
@@ -115,6 +123,19 @@ public class GatewayLineupJson {
             servedModels = JsonScalars.int(row, "served_count") ?: 0,
             quotaNote = detail.takeIf { status == QUOTA_FULL },
             booksKey = JsonScalars.str(row, "books_key"),
+        )
+    }
+
+    /** A provider's `health`, written under the names a head's /api/heads entry uses. */
+    private fun health(key: String, health: JsonObject): DaemonProbe.HeadRuntime {
+        val providerTurns = JsonScalars.long(health, "provider_rate_limit_turns")?.takeIf { it >= 0 }
+        val heldTurns = JsonScalars.long(health, "cooldown_held_turns")?.takeIf { it >= 0 }
+        val rates = if (providerTurns == null || heldTurns == null) null else RateLimitHealth(providerTurns, heldTurns)
+        return DaemonProbe.HeadRuntime(
+            key = key,
+            localOriginErrors = JsonScalars.long(health, "localOriginErrors") ?: 0L,
+            providerErrors = JsonScalars.long(health, "providerErrors") ?: 0L,
+            rateLimit = rates,
         )
     }
 }

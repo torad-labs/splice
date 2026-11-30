@@ -8,6 +8,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -23,6 +24,7 @@ import splice.app.provider.ServingProviders
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.ConfigService
 import splice.core.config.StatePaths
+import splice.core.head.RateLimitHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.terminal.CliPalette
@@ -37,6 +39,7 @@ import splice.core.util.LogSink
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayLineupJson
 import splice.head.GatewayTurn
+import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files
@@ -55,7 +58,7 @@ class GatewayStatusTest {
     )
 
     private val served = listOf(
-        StubProvider("codex", listOf("gpt-6.2", "gpt-6.2-codex")),
+        StubProvider("codex", listOf("gpt-6.2", "gpt-6.2-codex"), health = ProviderHealth(0, 2, RateLimitHealth(1, 0))),
         StubProvider("deepseek", listOf("deepseek-v4")),
         StubProvider("kimi", listOf("kimi-k3"), ProviderLogin.Missing(signedOut)),
     )
@@ -133,6 +136,17 @@ class GatewayStatusTest {
         assertEquals(listOf("codex", "deepseek"), lineup.served.map { it.key })
         assertEquals(listOf(signedOut), lineup.providers.mapNotNull { it.leftOut })
     }
+
+    /** Doctor reports a provider's errors from these counters, which only a head's /api/heads entry carried. */
+    @Test
+    fun `the lineup carries each served provider's error counters`(@TempDir tmp: Path) {
+        val lineup = checkNotNull(GatewayLineupJson().parse(gatewayAnswer(tmp, Topology(providers = providers))))
+
+        val codex = checkNotNull(lineup.health["codex"])
+        assertEquals(2L, codex.providerErrors)
+        assertEquals(1L, codex.rateLimit?.providerTurns)
+        assertNull(lineup.health["kimi"], "a provider left out runs no turns")
+    }
 }
 
 /** A provider the gateway serves, with [models] and the [login] the gateway reads. */
@@ -140,6 +154,7 @@ private class StubProvider(
     override val key: String,
     models: List<String>,
     private val login: ProviderLogin = ProviderLogin.Ready,
+    private val health: ProviderHealth? = null,
 ) : ServedProvider {
     override val catalog: ModelCatalog = ModelCatalog(
         discoveryPrefix = "claude-$key--",
@@ -156,6 +171,8 @@ private class StubProvider(
     override val requestReadTimeoutMs: Long = 30_000L
 
     override fun quotaFull(): QuotaFull? = null
+
+    override fun health(): ProviderHealth? = health
 
     override suspend fun login(): ProviderLogin = login
 

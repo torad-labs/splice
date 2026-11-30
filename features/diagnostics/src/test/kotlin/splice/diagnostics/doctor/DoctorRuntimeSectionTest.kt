@@ -1,7 +1,9 @@
 // NEW (JW-05): the doctor runtime section. Every other section reads configuration and
 // presence; this one reads what HAPPENED — the G20 health counters from /api/heads and the
 // per-head perf JSONL outcome tail — so a fully-configured install with dying turns can no
-// longer print "Everything checks out."
+// longer print "Everything checks out." Nov 30, 2026: the rows are a provider's, so the tests that
+// read "head <key> errors" read "provider <key> errors", and a head's counters are named by the provider
+// splice.toml runs it on ("the rate-limit vendor ..." reads my-provider's row, not claude-openai's).
 package splice.diagnostics.doctor
 
 import kotlinx.serialization.json.jsonArray
@@ -13,6 +15,15 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
+import splice.core.topology.AuthConfig
+import splice.core.topology.Dialect
+import splice.core.topology.HeadConfig
+import splice.core.topology.ProviderConfig
+import splice.core.topology.Topology
+import splice.daemonclient.DaemonProbe.HeadRuntime
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
+import splice.daemonclient.gateway.GatewayRead
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.net.InetSocketAddress
@@ -28,10 +39,10 @@ class DoctorRuntimeSectionTest {
             """{"heads":[{"key":"synthetic","health":{"localOriginErrors":91,"providerErrors":57,
                 "provider_rate_limit_turns":4,"cooldown_held_turns":6}}]}""",
         ).single()
-        val row = DoctorRuntime().headRuntimeRows(
+        val row = DoctorRuntime().providerRuntimeRows(
             head,
             splice.core.config.StatePaths(baseOverride = tmp),
-        ).single { it.name == "head synthetic errors" }
+        ).single { it.name == "provider synthetic errors" }
         assertEquals(
             "synthetic: 10 turns hit the provider's rate limit after the restart; " +
                 "splice held back 6 of them while it cooled down.",
@@ -64,9 +75,66 @@ class DoctorRuntimeSectionTest {
         val reads = AnsweredDaemon(answers)
         val env = splice.core.util.EnvReader { if (it == "SPLICE_STATE_DIR") tmp.toString() else null }
         val row = DoctorRuntime().runtimeChecks(DaemonSnapshot(1, reads.health(1)), env, reads, topology)
-            .single { it.name == "head claude-openai errors" }
-        assertTrue(row.detail.contains("10 turns hit Anthropic's rate limit"), row.detail)
+            .single { it.name == "provider my-provider errors" }
+        assertTrue(row.detail.contains("my-provider: 10 turns hit Anthropic's rate limit"), row.detail)
         assertTrue(!row.detail.contains("OpenAI's rate limit"), row.detail)
+    }
+
+    /** The runtime section drawn from [heads] (an /api/heads body) and [lineup], over the state dir [tmp]. */
+    private fun runtimeRows(
+        tmp: Path,
+        heads: String,
+        lineup: GatewayLineup,
+        topology: Topology? = null,
+    ): List<DoctorCheck> {
+        val reads = AnsweredDaemon(
+            DaemonAnswers(
+                health = """{"version":"0.4.0","heads":0,"readyHeads":0,"failedHeads":0}""",
+                heads = heads,
+                auth = "{}",
+                trace = emptyMap(),
+            ),
+        )
+        val env = splice.core.util.EnvReader { if (it == "SPLICE_STATE_DIR") tmp.toString() else null }
+        val snapshot = DaemonSnapshot(1, reads.health(1), GatewayRead.Read(lineup))
+        return DoctorRuntime().runtimeChecks(snapshot, env, reads, topology)
+    }
+
+    private fun turn(outcome: String) = """{"ts":${System.currentTimeMillis()},"outcome":"$outcome"}""" + "\n"
+
+    @Test
+    fun `a provider the gateway serves with no head reports the gateway's counters and its own turns`(
+        @TempDir tmp: Path,
+    ) {
+        Files.writeString(tmp.resolve("deepseek-perf.jsonl"), turn("ok"))
+        val deepseek = GatewayProvider("deepseek", servedModels = 1, booksKey = "deepseek")
+        val health = mapOf("deepseek" to HeadRuntime("deepseek", localOriginErrors = 0, providerErrors = 4))
+        val rows = runtimeRows(tmp, """{"heads":[]}""", GatewayLineup(listOf(deepseek), health = health))
+
+        val errors = rows.single { it.name == "provider deepseek errors" }
+        assertEquals("deepseek: 4 errors at the provider since the restart", errors.detail)
+        assertEquals("last 1 turn(s) clean", rows.single { it.name == "provider deepseek turns" }.detail)
+        assertTrue(rows.none { it.name.startsWith("head") }, "$rows")
+    }
+
+    @Test
+    fun `a head still on a provider adds its errors and turns to the provider's rows`(@TempDir tmp: Path) {
+        Files.writeString(tmp.resolve("codex-perf.jsonl"), turn("ok"))
+        Files.writeString(tmp.resolve("claudex-perf.jsonl"), turn("error:conn-reset"))
+        val topology = Topology(
+            providers = mapOf(
+                "codex" to ProviderConfig(Dialect.OPENAI_RESPONSES, "https://x.invalid", AuthConfig("api-key")),
+            ),
+            heads = mapOf("claudex" to HeadConfig("codex", 12345, "claude-claudex--")),
+        )
+        val codex = GatewayProvider("codex", servedModels = 2, booksKey = "codex")
+        val health = mapOf("codex" to HeadRuntime("codex", localOriginErrors = 1, providerErrors = 3))
+        val heads = """{"heads":[{"key":"claudex","health":{"localOriginErrors":0,"providerErrors":2}}]}"""
+        val rows = runtimeRows(tmp, heads, GatewayLineup(listOf(codex), health = health), topology)
+
+        assertEquals(listOf("provider codex errors", "provider codex turns"), rows.map { it.name })
+        assertEquals("codex: 5 errors at the provider and 1 inside splice since the restart", rows[0].detail)
+        assertTrue(rows[1].detail.startsWith("1 of last 2 turn(s) failed"), rows[1].detail)
     }
 
     @Test
@@ -75,10 +143,10 @@ class DoctorRuntimeSectionTest {
             """{"heads":[{"key":"synthetic","health":{"localOriginErrors":3,"providerErrors":2,
                 "provider_rate_limit_turns":0,"cooldown_held_turns":0}}]}""",
         ).single()
-        val row = DoctorRuntime().headRuntimeRows(
+        val row = DoctorRuntime().providerRuntimeRows(
             head,
             splice.core.config.StatePaths(baseOverride = tmp),
-        ).single { it.name == "head synthetic errors" }
+        ).single { it.name == "provider synthetic errors" }
         assertEquals("synthetic: 2 errors at the provider and 3 inside splice since the restart", row.detail)
     }
 
@@ -91,7 +159,7 @@ class DoctorRuntimeSectionTest {
             Triple(13L, 20L, "13 errors at the provider and 20 inside splice"),
         )
         for ((provider, local, words) in cases) {
-            val row = DoctorRuntime().headRuntimeRows(
+            val row = DoctorRuntime().providerRuntimeRows(
                 splice.daemonclient.DaemonProbe.HeadRuntime(
                     key = "synthetic",
                     localOriginErrors = local,
@@ -106,7 +174,7 @@ class DoctorRuntimeSectionTest {
 
     @Test
     fun `one rate-limited turn does not add a sentence about zero cooldown holds`(@TempDir tmp: Path) {
-        val row = DoctorRuntime().headRuntimeRows(
+        val row = DoctorRuntime().providerRuntimeRows(
             splice.daemonclient.DaemonProbe.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 0,
@@ -123,7 +191,7 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `rate headline and raw error counts are separate in the report`(@TempDir tmp: Path) {
         val paths = splice.core.config.StatePaths(baseOverride = tmp)
-        val row = DoctorRuntime().headRuntimeRows(
+        val row = DoctorRuntime().providerRuntimeRows(
             splice.daemonclient.DaemonProbe.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 91,
@@ -173,11 +241,11 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `the error-counter row carries its own fix, not one borrowed from a sibling row`(@TempDir tmp: Path) {
         val statePaths = splice.core.config.StatePaths(baseOverride = tmp.resolve("state"))
-        val rows = DoctorRuntime().headRuntimeRows(
+        val rows = DoctorRuntime().providerRuntimeRows(
             splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
             statePaths,
         )
-        val counters = rows.single { it.name == "head codex errors" }
+        val counters = rows.single { it.name == "provider codex errors" }
         assertEquals(CheckStatus.WARN, counters.status, "non-zero errors are a WARN: $counters")
         assertEquals(
             "splice logs --provider codex --tail 50",
@@ -189,11 +257,11 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `a clean head states it and offers no fix, so the WARN fix is not a constant`(@TempDir tmp: Path) {
         val statePaths = splice.core.config.StatePaths(baseOverride = tmp.resolve("state"))
-        val rows = DoctorRuntime().headRuntimeRows(
+        val rows = DoctorRuntime().providerRuntimeRows(
             splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 0, providerErrors = 0),
             statePaths,
         )
-        val counters = rows.single { it.name == "head codex errors" }
+        val counters = rows.single { it.name == "provider codex errors" }
         assertEquals(CheckStatus.OK, counters.status, "no errors is OK: $counters")
         assertNull(counters.fix, "a clean row has nothing to fix: $counters")
     }
@@ -292,7 +360,7 @@ class DoctorRuntimeSectionTest {
     }
 
     private fun assertRateFindingOutput(output: String) {
-        val finding = output.substringAfter("\n  ! head codex errors\n").substringBefore("\n\n")
+        val finding = output.substringAfter("\n  ! provider codex errors\n").substringBefore("\n\n")
         assertEquals(
             listOf(
                 "      codex: 10 turns hit the provider's rate limit after the restart; " +

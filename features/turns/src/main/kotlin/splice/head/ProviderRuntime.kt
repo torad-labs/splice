@@ -9,6 +9,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.failure.VoiceFacts
+import splice.core.head.RateLimitHealth
 import splice.core.head.TurnRouteLifetime
 import splice.core.topology.ForwardHeaders
 import splice.core.usage.QuotaFull
@@ -63,6 +64,13 @@ public class ProviderRuntime(
 
     /** The plan window the provider reads fully used now, if one is: a reading, never a refusal (V4-452). */
     public fun quotaFull(): QuotaFull? = deps.turnQuota.full(deps.traffic.held)
+
+    /** Its errors since it started, at the provider and inside splice, and the turns that met the provider's rate limit:
+     *  the counters a head's /api/heads entry carries, kept by this runtime for the gateway's turns. */
+    public fun health(): ProviderHealth {
+        val counts = turns.diagnostics.healthSnapshot(running = phase == Phase.SERVING, port = 0)
+        return ProviderHealth(counts.localOriginErrors, counts.providerErrors, turns.diagnostics.rateLimitSnapshot())
+    }
 
     /** No listener to bind: starting is the driver's fresh health baseline and the admission window opening. */
     public fun start() {
@@ -119,3 +127,10 @@ public class ProviderRuntime(
         }
     }
 }
+
+/** A provider's error counters since its runtime started ([ProviderRuntime.health]). */
+public data class ProviderHealth(
+    public val localOriginErrors: Long,
+    public val providerErrors: Long,
+    public val rateLimit: RateLimitHealth,
+)

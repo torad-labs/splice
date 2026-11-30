@@ -15,6 +15,7 @@ import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
 
 internal class ServedProviderRoute(
@@ -64,6 +65,8 @@ internal class ServedProviderRoute(
     override suspend fun accounts(nowSeconds: Long) = GatewayAccounts.of(key, route, nowSeconds)
 
     override fun quotaFull(): QuotaFull? = route.runtime.quotaFull()
+
+    override fun health(): ProviderHealth = route.runtime.health()
 
     override suspend fun login(): ProviderLogin = logins.of(
         route.wired.auth,

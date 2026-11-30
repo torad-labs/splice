@@ -669,7 +669,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
   const marker = (root: string, name: string): string => join(root, "..", `${basename(root)}-${name}.ran`);
   const marks = (root: string, name: string): string[] => ["bun", "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker(root, name))}, "")`];
 
-  test("on a machine that runs no checks, a push runs only the legs that read the commit, and says which it left", async () => {
+  test("the browser travels with Gradle rather than being deferred on an offload host", async () => {
     const root = oneModule();
     const legs: Leg[] = [
       { task: "gateRules", command: marks(root, "rules"), inputs: ["**/*.kt"] },
@@ -677,10 +677,11 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
       { task: "typescriptTypecheck", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] },
     ];
     const lines: PushTiming[] = [];
+    const tasks: string[][] = [];
     let linted = false;
     const { result, text } = await captured(() =>
       prePush(lay(root), pushOf(root, head(root)), {
-        gate: compiler(root),
+        gate: compiler(root, tasks),
         keptOff: () => true,
         openRun: () => null,
         legs,
@@ -694,10 +695,11 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     expect(result).toBe(0);
     expect(existsSync(marker(root, "rules"))).toBe(true);
     expect(existsSync(marker(root, "console"))).toBe(false);
+    expect(tasks.flat()).toContain(":consoleTests");
     expect(linted).toBe(false);
-    expect(text).toContain("not run on this machine, which runs no builds, checks or tests: consoleTests, typescriptTypecheck. The pull request's checks run them");
+    expect(text).toContain("not run on this machine, which runs no builds, checks or tests: typescriptTypecheck. The pull request's checks run them");
     expect(text).toContain("ktlint: gradle lints every module in scope (this machine runs no checks)");
-    expect(text).toContain("PRE-PUSH: SENT, 2 CHECK(S) NOT RUN — judged the pushed sha");
+    expect(text).toContain("PRE-PUSH: SENT, 1 CHECK(S) NOT RUN — judged the pushed sha");
     expect(text).not.toContain("PRE-PUSH: PASS");
     expect(lines.map((line) => line.verdict)).toEqual(["sent:legs-unrun"]);
   });

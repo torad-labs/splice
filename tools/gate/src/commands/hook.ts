@@ -68,6 +68,7 @@ import { preparePrePushTree, type PrePushTree, takePrePushTreeNow } from "../lib
 import { type Lane, type LaneOptions, type LaneOutcome, openLane } from "../lib/push-lane.ts";
 import { APP_CHECK, PACKAGED_TEST, packagedTestReason } from "../lib/packaged-worker.ts";
 import { appendPushTiming, type PushTiming, readProfile } from "../lib/prepush-timing.ts";
+import { hasConsoleJvm } from "../lib/console-assets.ts";
 import { gradleElsewhere, keptOffThisMachine, noMachineFor } from "../lib/elsewhere.ts";
 import { isoSeconds } from "../lib/slot.ts";
 import { exitStatusOf } from "../lib/status.ts";
@@ -151,7 +152,7 @@ export interface HookDeps {
   readonly rivalLive?: () => boolean;
   /** Why no machine is there to take the Gradle tier of the tree at [root], or undefined when the tier can run. The
    *  default checks for the platform runner; a judgement handed its own [gate] and no answer here runs the tier. */
-  readonly noMachine?: (root: string) => Promise<string | undefined>;
+  readonly noMachine?: (root: string, tasks: readonly string[]) => Promise<string | undefined>;
   /** Whether the builds, checks and tests of the tree at [root] are kept off this machine, so that only the legs that
    *  read the commit run here. The default asks elsewhere.ts; a judgement handed its own [gate] and no answer here
    *  runs every leg where it stands. */
@@ -470,8 +471,8 @@ export function ktlintFullRunReason(changed: readonly string[], catalog?: Catalo
  *  every run, a collision's rerun included, and so do the [options] a run is handed. A raised [cancel] sends the slot SIGTERM:
  *  it forwards the signal to gradle's process group and holds the slot until the group is gone (runUnderSlot). */
 /** Why no platform runner is installed for this build tree. No tree is copied just to ask. */
-const absentMachine = (root: string): string | undefined =>
-  noMachineFor({ buildRoot: root, env: Bun.env });
+const absentMachine = (root: string, tasks: readonly string[]): string | undefined =>
+  noMachineFor({ buildRoot: root, env: Bun.env }, tasks);
 /** Whether the tree at [root] has its builds, checks and tests kept off this machine (elsewhere.ts). */
 const keptOffHere = (root: string): boolean => keptOffThisMachine({ buildRoot: root, env: Bun.env });
 
@@ -796,7 +797,7 @@ async function judgeIn(
   // The unit suites the push runs: the classes the diff reaches in each module the scope checks, or the full suite when a
   // scope.json `full` path changed. A push that starts no gradle has no test run to narrow.
   const checkedModules = scope.gradle.flatMap((task) => (task.endsWith(":check") ? task.slice(0, -":check".length) : []));
-  const impact = scope.gradle.length === 0 ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
+  const impact = scope.gradle.length === 0 || hasConsoleJvm(scope.gradle) ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
   const tests = impact === undefined ? { tasks: [], options: [] } : testArgs(impact, checkedModules, modules.map((module) => module.path));
   const summary = `${scope.summary}${impact === undefined ? "" : `; ${impactClause(impact)}`}`;
   const scopeClause = `; scope: ${summary}${skipPackaged ? `; ${PACKAGED_TEST} skipped: ${PACKAGED_SKIPPED}` : ""}`;
@@ -894,7 +895,7 @@ async function judgeIn(
   let gradleSeconds: number | null = null;
   // Check for a runner before the last branch look, so a stop or moved ref cannot start a tier after that look.
   const askMachine = deps.noMachine ?? (deps.gate === undefined ? absentMachine : undefined);
-  const unrun = gradlePhase === "waiting" && stoppedFor === undefined && askMachine !== undefined ? await askMachine(root) : undefined;
+  const unrun = gradlePhase === "waiting" && stoppedFor === undefined && askMachine !== undefined ? await askMachine(root, [...scope.gradle, ...tests.tasks]) : undefined;
   // The branch is looked at once more before gradle starts: one that moved while the legs ran fails the push however gradle ends.
   if (gradlePhase === "waiting" && stoppedFor === undefined) {
     const movedBefore = movedRefs(lay.repoRoot, pushed);

@@ -10,6 +10,7 @@
 // runs when a changed path is one scope.json's `laws` list names. A jar leg runs when its own inputs match, and not
 // because some product file changed. Which test classes those checks run is test-impact.ts's call.
 
+import { CONSOLE_BROWSER, CONSOLE_JVM, onlyConsoleAssets } from "./console-assets.ts";
 import type { CatalogImpact } from "./catalog-scope.ts";
 import { type ModuleGraph, select } from "./selector.ts";
 import { isMatchAll, lawRule, matchesAny, type ScopeRules, repoScope } from "./scope.ts";
@@ -156,6 +157,7 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   const { changed } = input;
   const graph = input.graph ?? new Map();
   const selection = select({ changed, modules: input.modules, moduleOf: input.moduleOf, graph, scope, ...(input.catalog === undefined ? {} : { catalog: input.catalog }) });
+  const consoleOnly = !selection.full && selection.modules.length === 1 && selection.modules[0] === ":app" && onlyConsoleAssets(changed);
   const docsOnly = selection.docsOnly;
   const modules = docsOnly ? [] : selection.modules;
   const selected = new Set(modules);
@@ -202,16 +204,17 @@ export function prePushScope(input: ScopeInput): PrePushScope {
     },
   ];
 
-  const gradleLegs = inScope.filter(needsGradle);
+  const gradleLegs = inScope.filter((leg) => needsGradle(leg) || `:${leg.task}` === CONSOLE_BROWSER);
   const directLegs = inScope.filter((leg) => !gradleLegs.includes(leg));
   const gradle: string[] = [];
-  for (const module of modules) gradle.push(`${module}:check`);
+  if (consoleOnly) gradle.push(...CONSOLE_JVM);
+  else for (const module of modules) gradle.push(`${module}:check`);
   if (laws) gradle.push(LAW_SUITES_TASK);
   if (buildLogicChanged) gradle.push("build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck");
   for (const leg of gradleLegs) gradle.push(`:${leg.task}`);
 
   const legList = inScope.length === 0 ? "no legs" : `legs ${inScope.map((leg) => leg.task).join(", ")}`;
-  const check = `check of ${modules.length === 0 ? "no module" : modules.join(", ")}`;
+  const check = consoleOnly ? `console asset tests: ${CONSOLE_JVM.join(" ")}` : `check of ${modules.length === 0 ? "no module" : modules.join(", ")}`;
   const publicSource = `${PUBLIC_SOURCE_TEST} in ${LAW_SUITES_TASK}`;
   const gradleClause = docsOnly
     ? "gradle: none (docs only)"

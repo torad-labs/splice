@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, type } from "node:os";
 import { dirname, join } from "node:path";
+import { CONSOLE_JVM, CONSOLE_BROWSER } from "../src/lib/console-assets.ts";
 import { keptOffThisMachine, noMachineFor } from "../src/lib/elsewhere.ts";
 import { runUnderSlot } from "../src/lib/slot.ts";
 
@@ -31,7 +32,7 @@ function worktree(runners = [matching, other]) {
   writeFileSync(join(dir, gate), "throw new Error('this fixture must check off-host');");
   writeFileSync(join(remote, gate), `
     if (Bun.env.SPLICE_GRADLE_HERE !== "1" || process.argv[2] !== "slot" || process.argv[3] !== "elsewhere-test") process.exit(66);
-    if (process.argv.includes(":app:test") && !process.argv.includes("splice.Test with spaces")) process.exit(67);
+    if (process.argv.includes(":app:test") && !process.argv.some((arg) => arg.startsWith("--tests=")) && !process.argv.includes("splice.Test with spaces")) process.exit(67);
     if (process.argv.includes(":app:shadowJar")) {
       if (!process.argv.includes("-Psplice.allPlatforms=" + (Bun.env.PLATFORMS ?? "true"))) process.exit(68);
       if (!Bun.env.NO_JAR) await Bun.write(${JSON.stringify(jar)}, new Uint8Array(${JSON.stringify([...bytes])}));
@@ -98,6 +99,15 @@ describe("Gradle on another machine", () => {
     expect(noMachineFor(installed.location({ RUNNER_STATUS: "75" }))).toBeUndefined();
     for (const status of [64, 75, 255]) expect(await installed.run(checks, { RUNNER_STATUS: String(status) })).toBe(status);
     expect(installed.builtHere()).toBe(false);
+  });
+
+  test("the console verdict runs across platforms; adding a native task still requires a matching host", async () => {
+    const tree = worktree([other]);
+    const args = [...CONSOLE_JVM, "lawSuites", CONSOLE_BROWSER];
+    expect(noMachineFor(tree.location(), args)).toBeUndefined();
+    expect(await tree.run(args, { WRONG_SYSTEM: "1", GRADLE_STATUS: "3" })).toBe(3);
+    expect(await tree.run([...args, ":integrations-mcp-hub:check"])).toBe(75);
+    expect(tree.builtHere()).toBe(false);
   });
 
   test("a portable jar can return from the other platform, with no build logs in its bytes", async () => {

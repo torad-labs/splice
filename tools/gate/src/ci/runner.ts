@@ -2,12 +2,13 @@ import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSy
 import { dirname, join, relative, resolve } from "node:path";
 import { pathsSince, readLadder, runDirectLegs } from "../commands/hook.ts";
 import { ciSelection } from "../lib/ci-selection.ts";
+import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
 import { partitionGraph, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
-interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; }
+interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
 interface WorkerReceipt extends Receipt { files: FileRecord[]; products?: FileRecord[]; }
 const PRODUCTS = ["app/build/libs/app-all.jar", "app/src/main/dist/bin/splice-launch", "integrations/mcp-hub/build/bin/linuxX64/holderReleaseExecutable/splice-mcp-holder.kexe", "integrations/mcp-hub/build/bin/linuxX64/frontReleaseExecutable/splice-mcp-front.kexe"];
@@ -47,10 +48,11 @@ export async function prepare(base?: string): Promise<number> {
   }
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], 4);
+  const consoleJvm = hasConsoleJvm(tasks);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], 4, consoleJvm ? new Set([":app:test"]) : undefined);
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
-  const body = { ...plan, candidate: sha(), main, graph };
+  const body = { ...plan, candidate: sha(), main, graph, consoleJvm };
   const bound = { ...body, digest: hash(JSON.stringify(body)) };
   save(location(), bound);
   const active = plan.workers.filter((worker) => worker.tasks.length || worker.direct.length || worker.id === "rehearsal");
@@ -92,7 +94,7 @@ export async function execute(id: string): Promise<number> {
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
         if (plan.main) { rc = await gradle(["clean"]); if (rc !== 0) return rc; }
-        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...worker.tasks, ...excluded.flatMap((task) => ["-x", task])], env);
+        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]), ...excluded.flatMap((task) => ["-x", task])], env);
         if (rc === 0) {
           const observed = new Set(readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).map((line) => (JSON.parse(line) as {path:string}).path));
           for (const task of worker.tasks.filter((task) => !task.startsWith("build-logic:"))) if (!observed.has(task)) throw new Error(`Worker did not execute ${task}`);

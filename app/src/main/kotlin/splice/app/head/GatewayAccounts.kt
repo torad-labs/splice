@@ -23,7 +23,7 @@ internal object GatewayAccounts {
         val stores = route.books.stores.accounts
         val pool = stores.pool?.takeIf { it.active }
         if (pool != null) {
-            val view = poolViews.controlView(pool.view(null))
+            val view = route.accounts?.view(null) ?: poolViews.controlView(pool.view(null))
             val accounts = view.accounts.filter { held.held(it.label) }
             val descriptions = pool.members.filter { held.held(it.label) }.associate { it.label to it.auth.describe() }
             return GatewayRoster(provider, view.copy(accounts = accounts), descriptions, singleLogin = false)

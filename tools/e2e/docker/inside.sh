@@ -367,7 +367,7 @@ pin_step() {
   printf 'pin: %s\n' "$out"
   grep -q '"ok":true' <<<"$out" || { echo "the pin was refused"; return 1; }
   out="$(splice status </dev/null 2>&1 | strip_ansi)"
-  printf '%s\n' "$out" | grep -E 'claudex|pinned' | head -4
+  printf '%s\n' "$out" | grep -E 'codex|pinned' | head -4
   grep -q 'pinned to work' <<<"$out" || { echo "splice status does not say pinned to work"; return 1; }
   out="$(curl_mgmt -X DELETE "$url")" || return 1
   printf 'unpin: %s\n' "$out"

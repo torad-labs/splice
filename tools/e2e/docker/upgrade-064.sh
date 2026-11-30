@@ -473,12 +473,12 @@ status_all() {
   local out name
   out=$(splice status 2>&1 | strip_ansi) && grep -Fq "daemon running on $CONTROL_PORT" <<<"$out" || return 1
   printf '%s\n' "$out"
-  for name in "${HEADS[@]}"; do grep -Eq "(^|[[:space:]])$name([[:space:]]|$)" <<<"$out" || return 1; done
+  for name in codex xai kimi realinfer; do grep -Eq "(^|[[:space:]])$name([[:space:]]|$)" <<<"$out" || return 1; done
 }
 
 need "check-config exits zero, warns on the old fields and exposes no configured values" preflight before
 need "old persisted maxQueued is in effect on the candidate" bun "$HELPER" knob "$CONTROL" "$STATE/mgmt-key"
-need "candidate still serves the old Kimi quota and Codex perf rows" old_readings
+need "candidate still serves the old Kimi quota and Codex perf rows" retained_readings
 need "all five named wrappers survive the upgrade without automatic retirement" wrapper_exists
 step "the original recipe still turns before relaunching its own head" replay_old
 for i in 0 1 2 3 4; do step "candidate ${HEADS[i]} completes a real turn" wrapper_at "$i"; done

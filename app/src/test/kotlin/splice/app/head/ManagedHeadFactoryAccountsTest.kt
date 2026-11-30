@@ -272,4 +272,21 @@ class ManagedHeadFactoryAccountsTest {
             cfg = ConfigService(statePaths, headOverrides = mapOf("quotaPoll" to "off")).getConfig(),
         )
     }
+
+    @Test
+    fun `gateway accounts roster exposes pinned label from shared pool`(@TempDir tmp: Path) = runTest {
+        val env = EnvReader { if (it == "HOME") tmp.toString() else null }
+        val paths = StatePaths(baseOverride = tmp.resolve("pin"), homeDir = tmp, envReader = env)
+        val ctx = build(paths, key = "codex")
+        seed(primaryFile(ctx))
+        val factory = factory(paths, backgroundScope)
+        val route = factory.assembleRoute(ctx, "providers.codex")
+        val pool = requireNotNull(route.books.stores.accounts.pool)
+        assertEquals(true, pool.pin("backup"))
+        val pinned = GatewayAccounts.of("codex", route, nowSeconds = 1_700_000_000L)
+        assertEquals("backup", pinned.pool.pinnedLabel)
+        pool.unpin()
+        val unpinned = GatewayAccounts.of("codex", route, nowSeconds = 1_700_000_000L)
+        assertEquals(null, unpinned.pool.pinnedLabel)
+    }
 }

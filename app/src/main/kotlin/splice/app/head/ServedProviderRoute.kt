@@ -5,7 +5,6 @@ package splice.app.head
 import io.ktor.server.application.ApplicationCall
 import splice.app.control.GatewayBilling
 import splice.app.control.GatewayBooks
-import splice.app.control.ServedTarget
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
@@ -13,6 +12,7 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServedTarget
 import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog

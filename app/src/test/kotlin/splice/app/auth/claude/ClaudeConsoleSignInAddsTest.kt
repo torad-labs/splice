@@ -48,11 +48,11 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
-import splice.app.control.ServedTarget
-import splice.app.control.ServedTargets
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerServing
+import splice.app.provider.ServedTarget
+import splice.app.provider.ServedTargets
 import splice.client.ClaudeHead
 import splice.client.ClaudeLogins
 import splice.client.HeadSessions

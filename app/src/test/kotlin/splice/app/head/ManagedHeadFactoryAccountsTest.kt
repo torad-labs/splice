@@ -16,7 +16,6 @@ import splice.accounts.availability.AvailabilityStatus
 import splice.app.TokenUrlRefreshCall
 import splice.app.auth.EndpointModels
 import splice.app.auth.SignInPlanner
-import splice.app.control.ServedTarget
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
@@ -30,6 +29,7 @@ import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogins
+import splice.app.provider.ServedTarget
 import splice.app.provider.ServingProviders
 import splice.app.provider.UpstreamFaultPlan
 import splice.client.desktop.DesktopAppConfig

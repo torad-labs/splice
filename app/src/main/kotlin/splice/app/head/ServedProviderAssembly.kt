@@ -6,11 +6,11 @@ package splice.app.head
 
 import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.app.control.GatewayRoutes
-import splice.app.control.ServedTarget
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServedTarget
 import splice.app.provider.ServingProviders
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.PROVIDER_LAYER_PREFIX

@@ -17,7 +17,6 @@ import splice.accounts.pool.HeadAccountPinSource
 import splice.app.TokenUrlRefreshCall
 import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.ClaudeCredentialProfiles
-import splice.app.control.ServedTarget
 import splice.app.head.books.AssembledRoute
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
@@ -25,6 +24,7 @@ import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
+import splice.app.provider.ServedTarget
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.CredentialKey
 import splice.core.config.ConfigService

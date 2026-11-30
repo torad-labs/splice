@@ -7,7 +7,7 @@ package splice.app.provider
 import io.ktor.server.application.ApplicationCall
 import splice.accounts.pool.GatewayRoster
 import splice.app.control.GatewayBooks
-import splice.app.control.ServedTarget
+import splice.app.control.ManagedHead
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
@@ -104,4 +104,17 @@ internal fun interface ServingProviders {
     /** The providers splice.toml declares that could not be built, each with why: `splice status` and `splice doctor`
      *  say them on the provider's row (Nov 30, 2026), where the daemon's log alone used to. */
     fun unbuilt(): Map<String, String> = emptyMap()
+}
+
+/** What an act reaches for one provider the gateway serves: [managed], the record of the runtime that carries its
+ *  turns, keyed by the key its books are kept under (BooksKeys), which is the provider's own key in splice.toml unless
+ *  a head of that name serves another provider; [configLayer], the config layer that runtime reads
+ *  (`providers.<name>`), where a head reads its own key's; and [command], the name a person types for it where that is
+ *  not its key: `claude` for the provider that forwards Claude Code's login, the name `splice login` and the console
+ *  reach it by. A name reaches a head's command before it reaches this one. */
+internal data class ServedTarget(val managed: ManagedHead, val configLayer: String, val command: String? = null)
+
+/** The providers the gateway serves, read at call time: they serve once the door opens, after the heads. */
+internal fun interface ServedTargets {
+    operator fun invoke(): List<ServedTarget>
 }

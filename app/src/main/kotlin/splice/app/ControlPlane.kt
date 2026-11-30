@@ -27,7 +27,6 @@ import splice.app.control.HandOver
 import splice.app.control.KeyRotation
 import splice.app.control.ManagedHead
 import splice.app.control.ProcessReads
-import splice.app.control.ServedTargets
 import splice.app.control.ServerModeSource
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
@@ -42,6 +41,7 @@ import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
+import splice.app.provider.ServedTargets
 import splice.core.compaction.CompactionInstructions
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures

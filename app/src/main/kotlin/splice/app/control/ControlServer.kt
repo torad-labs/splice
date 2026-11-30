@@ -59,6 +59,7 @@ import splice.app.control.peer.PeersMount
 import splice.app.control.usage.UsageMount
 import splice.app.head.HeadRemovalAssembly
 import splice.app.peer.PeersWiring
+import splice.app.provider.ServedTargets
 import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
 import splice.core.config.ConfigService

@@ -17,7 +17,7 @@ import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.app.control.ManagedHead
-import splice.app.control.ServedTargets
+import splice.app.provider.ServedTargets
 import splice.core.topology.TopologyMessages
 import splice.heads.HeadStatus
 

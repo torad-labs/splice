@@ -7,6 +7,8 @@ package splice.head
 
 import splice.core.failure.HeadVoice
 import splice.core.failure.VoiceFacts
+import splice.core.head.HeldTurnReading
+import splice.core.head.ProviderAnswer
 import splice.core.util.AsyncFileIo
 import splice.core.util.WallClockTime
 import splice.head.admission.AdmissionGate
@@ -18,6 +20,7 @@ import splice.head.admission.HeadAdmission
 import splice.head.compaction.CompactionReplay
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
+import splice.head.turn.TurnState
 import splice.upstream.Provider
 import java.util.concurrent.TimeUnit
 
@@ -95,6 +98,26 @@ internal class TurnService(
     fun open() {
         provider.onRouteStart()
         window.open()
+    }
+
+    /** The turns this provider holds until their cause lifts (failure-handling slice 5), oldest first. */
+    fun heldTurns(): List<HeldTurnReading> = deps.traffic.liveTurns.list()
+        .mapNotNull { it.state as? TurnState.Held }
+        .sortedBy { it.since }
+        .map { HeldTurnReading(it.until?.epochSecond, it.login, it.cause, it.heapBytes) }
+
+    /** The newest answer of [account]'s own credential, never another account's route-wide answer; [account] null is
+     *  the provider's own credential, which a route with no pool also reads unscoped. */
+    fun providerAnswer(account: String?): ProviderAnswer? {
+        val auth = if (account == null) {
+            provider.auth
+        } else {
+            deps.quotaBundle.activePool?.members?.singleOrNull { it.label == account }?.auth
+        }
+        val scoped = auth?.let(deps.stores.usageStore::providerAnswer)
+        return scoped ?: deps.stores.usageStore.unscopedProviderAnswer().takeIf {
+            account == null && deps.quotaBundle.activePool == null
+        }
     }
 
     /** The half of a drain that does not depend on how a request arrives. The caller has already refused new turns;

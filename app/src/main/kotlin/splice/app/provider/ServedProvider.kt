@@ -7,6 +7,7 @@ package splice.app.provider
 import io.ktor.server.application.ApplicationCall
 import splice.accounts.pool.GatewayRoster
 import splice.app.control.GatewayBooks
+import splice.app.control.ServedTarget
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
@@ -51,6 +52,11 @@ internal interface ServedProvider {
     /** The books its turns are written into, as the control plane's usage, perf, economics and live-turn readers read
      *  them (GatewayBooks); null for a provider whose turns run elsewhere and keep none of splice's. */
     val books: GatewayBooks? get() = null
+
+    /** What the control plane's acts reach when they name this provider (sign-in, its accounts, its live turns and their
+     *  stop, its trace, wire, capture and logs): the runtime that carries its turns, keyed by [booksKey], and the config
+     *  layer it reads. Null for a provider whose turns run elsewhere, which splice holds nothing of to act on. */
+    val target: ServedTarget? get() = null
 
     /** Whether the provider is called with a login splice holds (a ChatGPT, Grok, Kimi or Muse sign-in, or accounts added
      *  to a Claude one), as against an API key or a local server: a login provider lists all its models in a picker, a

@@ -17,6 +17,8 @@ import splice.accounts.pool.HeadAccountPinSource
 import splice.app.TokenUrlRefreshCall
 import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.ClaudeCredentialProfiles
+import splice.app.control.ServedTarget
+import splice.app.head.books.AssembledRoute
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
@@ -75,7 +77,7 @@ class SharedPoolSyncTest {
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
         val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
-        val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
+        val served = rig.factory.served(routeCtx, assembled)
 
         assertTrue(served.login() is ProviderLogin.Missing)
 
@@ -108,7 +110,7 @@ class SharedPoolSyncTest {
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
         val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
-        val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
+        val served = rig.factory.served(routeCtx, assembled)
 
         assertTrue(served.login() is ProviderLogin.Ready)
 
@@ -133,7 +135,7 @@ class SharedPoolSyncTest {
         val head2 = rig.factory.assembleHead(claudeBuild(statePaths, key = "claude2"), controlPort = 3100)
         val routeCtx = claudeBuild(statePaths, key = "anthropic")
         val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
-        val served = ServedProviderRoute("anthropic", routeCtx, assembled, ProviderLogins())
+        val served = rig.factory.served(routeCtx, assembled)
         assertTrue(served.login() is ProviderLogin.Missing)
 
         val migratedReset = System.currentTimeMillis() / 1_000L + 5_400L
@@ -418,6 +420,18 @@ class SharedPoolSyncTest {
             """{"oauthAccount":{"accountUuid":"uuid-$label","emailAddress":"$label@example.invalid"}}""",
         )
     }
+
+    /** The gateway's route for anthropic as ServedProviderAssembly files it, with the control plane's record of it. */
+    private fun ManagedHeadFactory.served(ctx: ProviderBuild, assembled: AssembledRoute) = ServedProviderRoute(
+        "anthropic",
+        ctx,
+        assembled,
+        ProviderLogins(),
+        ServedTarget(
+            managed(ctx, assembled.wired, assembled.books, assembled.runtime.head, launchSpec = null),
+            "providers.anthropic",
+        ),
+    )
 
     private fun rig(
         statePaths: StatePaths,

@@ -3,6 +3,11 @@
 // private -> internal: it now serves headAction, authAction, logsJson and launch across HeadRoutes,
 // the accounts routes (through AccountHeadAdapter), LaunchRoutes and StatuslineRoute, not just members
 // of ControlServer.
+//
+// control-acts-by-provider (Nov 30, 2026): a name resolves to a provider the gateway serves too (ServedTargets), so
+// every act a route offers by key reaches a provider with no head. A head's key keeps its precedence, then a provider's
+// key, then a head's command, then the command a person types for a provider (`claude`). The heads list and /launch
+// stay the heads' own.
 package splice.app.control.api
 
 import io.ktor.http.ContentType
@@ -12,20 +17,29 @@ import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.app.control.ManagedHead
+import splice.app.control.ServedTargets
 import splice.core.topology.TopologyMessages
 import splice.heads.HeadStatus
 
 internal class HeadResolver(
     private val heads: Map<String, ManagedHead>,
     private val signals: HeadSignals,
+    /** The providers the gateway serves, which a name reaches after a head's key; none for a control plane that acts
+     *  on heads alone. */
+    private val served: ServedTargets = ServedTargets { emptyList() },
 ) {
+    /** The same lookup over the heads alone, for the acts that are a head's only: starting, stopping and restarting
+     *  it from the console, where a stop cuts the turns it carries. A provider's runtime stops with the daemon. */
+    fun headsOnly(): HeadResolver = HeadResolver(heads, signals)
+
     // The shim names a head by its wrapper command (argv[0]); the topology keys heads independently
     // (starter: head `openrouter`, command `claude-openrouter`). Accept either name — a map-KEY match (unique)
     // comes first for precedence, then every LABEL (wrapper command) match. Two label matches mean a
     // misconfigured topology sharing one command; callers decide unknown-vs-ambiguous from the size.
+    // A served provider's key is a key: it answers where no head's key does, ahead of the commands.
     fun headByName(name: String): List<ManagedHead> {
-        val byKey = heads[name]
-        val byLabel = heads.values.filter { it.head.label == name && it !== byKey }
+        val byKey = byKey(name)
+        val byLabel = byCommand(name).filter { it !== byKey }
         return listOfNotNull(byKey) + byLabel
     }
 
@@ -34,8 +48,8 @@ internal class HeadResolver(
     // head's colliding command); otherwise wrapper-command matches — none is a 404, and 2+ is a 409
     // naming the colliding heads so a shared-command misconfiguration never reads as a typo.
     suspend fun resolveHeadOrRespond(call: ApplicationCall, name: String): ManagedHead? {
-        heads[name]?.let { return it }
-        val byLabel = heads.values.filter { it.head.label == name }
+        byKey(name)?.let { return it }
+        val byLabel = byCommand(name)
         return when {
             byLabel.size > 1 -> {
                 call.respondText(
@@ -56,6 +70,24 @@ internal class HeadResolver(
             else -> byLabel.single()
         }
     }
+
+    /** Whether [managed] is a provider the gateway serves rather than one of the heads. */
+    fun isServed(managed: ManagedHead): Boolean = heads[managed.head.key] !== managed
+
+    /** The config layer [managed]'s turns read: a provider's own (`providers.<name>`), else the head's key. */
+    fun configLayer(managed: ManagedHead): String =
+        served().firstOrNull { it.managed === managed }?.configLayer ?: managed.head.key
+
+    /** The head keyed [name], else the provider the gateway serves under that key. */
+    private fun byKey(name: String): ManagedHead? =
+        heads[name] ?: served().firstOrNull { it.managed.head.key == name }?.managed
+
+    /** The heads whose command is [name], else the providers the gateway serves that a person reaches by it
+     *  (ServedTarget.command): `claude` reaches the provider that forwards Claude Code's login on an install with no
+     *  head of that command, as `splice login claude` does, and two such providers are as ambiguous as two heads. */
+    private fun byCommand(name: String): List<ManagedHead> =
+        heads.values.filter { it.head.label == name }
+            .ifEmpty { served().filter { it.command == name }.map { it.managed } }
 
     // The launchable heads a `/launch/<name>` resolves to, with precedence applied so the launchable
     // filter runs across BOTH key- and label-matched candidates: a launchable KEY match wins outright

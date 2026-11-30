@@ -4,12 +4,15 @@
 // every provider. A provider that cannot be built is left out with a line saying why; it never stops the daemon.
 package splice.app.head
 
+import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.app.control.GatewayRoutes
+import splice.app.control.ServedTarget
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
+import splice.core.auth.ClientAuthProvider
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
@@ -84,8 +87,11 @@ internal class ServedProviderAssembly(
         )
         val live = LiveRosterCatalog(ctx).attached()
         val route = managedHeadFactory.assembleRoute(live, layer)
-        route.runtime.start()
+        route.runtime.open()
         runtimes += route.runtime
-        served += ServedProviderRoute(provider, live, route, logins)
+        val managed = managedHeadFactory.managed(live, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val forwardsLogin = route.wired.auth is ClientAuthProvider
+        val target = ServedTarget(managed, layer, command = CLAUDE_LOGIN_HEAD.takeIf { forwardsLogin })
+        served += ServedProviderRoute(provider, live, route, logins, target)
     }
 }

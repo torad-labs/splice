@@ -8,6 +8,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
+import splice.accounts.claude.ClaudeLoginKeys
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.claude.ClaudeLoginRoutes
 import splice.accounts.edit.AccountEditRoutes
@@ -77,7 +78,12 @@ internal class AccountsMount(
     private val readFailures = QuotaReadFailureSource { head, label -> ports.quotaReadFailures?.failure(head, label) }
     private val accountsRoute = AccountsRoute(accountHeads, OAuthFirstAccounts(), names, readFailures)
     private val nameRoute = names?.let(::AccountNameRoute)
-    private val claudeRoutes = ClaudeLoginRoutes(logins)
+
+    // a sign-in is matched by the key its route's name reaches, as every other route resolves it
+    private val claudeRoutes = ClaudeLoginRoutes(
+        logins,
+        ClaudeLoginKeys { name -> resolver.headByName(name).firstOrNull()?.head?.key ?: name },
+    )
     private val accountOrderRoute = AccountOrderRoute(accountResolver)
 
     // Read at CALL time, like [loginRoutes]' port: ConsoleWiring assigns [ConsolePorts.keys] after construction.

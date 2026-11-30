@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 /** The three upstream formats the gateway's provider adapters speak. */
@@ -31,6 +32,16 @@ internal class FormatProvider(private val format: Format, private val model: Str
 
     @Volatile var reasoning: String? = null
 
+    /** When set, a turn is kept unanswered until this opens, so a test can act on a turn while it runs. */
+    @Volatile var holding: CountDownLatch? = null
+
+    /** When set, a streamed answer sends up to its first text, then waits for this to open before the rest: a turn past
+     *  its first byte, which a client does not send again if it is cut. */
+    @Volatile var midway: CountDownLatch? = null
+
+    /** Turns sent with one of these credentials are refused 401, as a provider refuses a login it no longer accepts. */
+    @Volatile var refusedTokens: Set<String> = emptySet()
+
     val baseUrl get() = "http://127.0.0.1:${server.address.port}/v1"
 
     init {
@@ -54,11 +65,33 @@ internal class FormatProvider(private val format: Format, private val model: Str
             name.lowercase() to values.joinToString()
         }
         turns += Seen(ex.requestURI.path, headers, body)
+        holding?.await()
         val refused = refusing
+        val auth = headers["authorization"].orEmpty()
         when {
             refused != null -> reply(ex, refused.first, JSON, refused.second)
-            "\"stream\":true" in body.replace(" ", "") -> reply(ex, 200, STREAM, stream())
+            refusedTokens.any { it in auth } -> reply(ex, 401, JSON, UNAUTHORIZED)
+            "\"stream\":true" in body.replace(" ", "") -> streamed(ex)
             else -> reply(ex, 200, JSON, whole())
+        }
+    }
+
+    private fun streamed(ex: HttpExchange) {
+        val gate = midway
+        if (gate == null) reply(ex, 200, STREAM, stream()) else streamMidway(ex, gate)
+    }
+
+    private fun streamMidway(ex: HttpExchange, gate: CountDownLatch) {
+        val text = stream()
+        // just past the frame that carries the first of the answer's text
+        val cut = text.indexOf("\n\n", text.indexOf(says)) + 2
+        ex.responseHeaders.add("Content-Type", STREAM)
+        ex.sendResponseHeaders(200, 0)
+        ex.responseBody.use { out ->
+            out.write(text.substring(0, cut).toByteArray())
+            out.flush()
+            gate.await()
+            out.write(text.substring(cut).toByteArray())
         }
     }
 
@@ -148,3 +181,5 @@ internal class FormatProvider(private val format: Format, private val model: Str
 
 private const val JSON = "application/json"
 private const val STREAM = "text/event-stream"
+private const val UNAUTHORIZED =
+    """{"error":{"message":"invalid token","type":"invalid_request_error","code":"invalid_api_key"}}"""

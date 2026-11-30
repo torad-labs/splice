@@ -16,6 +16,8 @@ public data class TurnsHead(
     val catalog: ModelCatalog? = null,
     /** Whether the head records its next request; the capture switch reads and moves it. Null = no trace store. */
     val trace: TraceSwitch? = null,
+    /** The config layer its turns read: its own key for a head, `providers.<name>` for a provider the gateway serves. */
+    val configKey: String = key,
 )
 
 /** Every configured head, in topology order, read at CALL time. */

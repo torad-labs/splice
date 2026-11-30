@@ -72,8 +72,13 @@ import splice.sessions.registry.SessionSource
 
 /** What a control server reports about its heads: the /health body and the per-head signals (a silent runtime, a
  *  quota reset, a full window) the heads route and the doctor read. */
-internal class ControlReadings(val health: ControlHealthReport, private val signals: HeadSignals) {
-    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals)
+internal class ControlReadings(
+    val health: ControlHealthReport,
+    private val signals: HeadSignals,
+    /** The providers the gateway serves, which every by-key act reaches too (ServedTargets). */
+    private val served: ServedTargets = ServedTargets { emptyList() },
+) {
+    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals, served)
 }
 
 internal class ControlServer(

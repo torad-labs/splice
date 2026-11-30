@@ -10,6 +10,7 @@
 package splice.app
 
 import kotlinx.coroutines.cancel
+import splice.accounts.signin.ConsoleAccounts
 import splice.app.auth.EndpointModels
 import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.AddedLoginHeaders
@@ -26,6 +27,7 @@ import splice.app.control.HandOver
 import splice.app.control.KeyRotation
 import splice.app.control.ManagedHead
 import splice.app.control.ProcessReads
+import splice.app.control.ServedTargets
 import splice.app.control.ServerModeSource
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
@@ -237,6 +239,10 @@ internal class ControlPlane(
     /** #523: the hand-over's two requests, assigned by Daemon before [start] and published to the lifecycle routes. */
     internal var handOver: HandOver? = null
 
+    /** The console's sign-in and account edits in place of the daemon's own, assigned by Daemon before [start]; null
+     *  keeps the daemon's own. */
+    internal var accounts: ConsoleAccounts? = null
+
     /** The gateway's provider routes, assigned by Daemon before [start] and published to the lifecycle routes. */
     internal var gatewayRoutes: GatewayRoutes? = null
 
@@ -283,7 +289,12 @@ internal class ControlPlane(
             config,
             guard,
             log,
-            readings = ControlReadings(health.report(heads, failedHeads, headCount, probes, signals), signals),
+            readings = ControlReadings(
+                health.report(heads, failedHeads, headCount, probes, signals),
+                signals,
+                // a provider served with no head is acted on by its key as a head is (control-acts-by-provider)
+                ServedTargets { desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
+            ),
             runtime = ControlRuntime(
                 launchService = launch.service(home, sharing, controlPort, mcp.hubLive, modLaunches)
                     .also {
@@ -350,6 +361,7 @@ internal class ControlPlane(
         srv.ports.mcpSharing = mcp.sharing
         srv.ports.mcpAttached = mcp.attached
         ConsoleWiring.wire(srv, topology, modelRosters, statePaths.configBackupsDir, log)
+        accounts?.let { srv.ports.accounts = it }
         srv.ports.activity = console.stores
         srv.ports.teams = teams
         srv.ports.sessionDriver = sessionWiring.driver()

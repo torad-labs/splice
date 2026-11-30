@@ -5,6 +5,7 @@ package splice.app.head
 import io.ktor.server.application.ApplicationCall
 import splice.app.control.GatewayBilling
 import splice.app.control.GatewayBooks
+import splice.app.control.ServedTarget
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
@@ -28,6 +29,7 @@ internal class ServedProviderRoute(
     private val ctx: ProviderBuild,
     private val route: AssembledRoute,
     private val logins: ProviderLogins,
+    override val target: ServedTarget,
 ) : ServedProvider {
     override val catalog: ModelCatalog get() = ctx.catalog
 

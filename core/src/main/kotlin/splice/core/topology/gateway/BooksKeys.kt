@@ -24,6 +24,10 @@ public class BooksKeys(private val topology: Topology) {
      *  state as the state of a head that is gone. */
     public fun all(): Set<String> = topology.providers.keys.map(::forProvider).toSet()
 
+    /** The provider whose books are kept under [key], or null when no provider's are: the way back from [forProvider],
+     *  for an act that names a provider by the key the gateway serves it under (control-acts-by-provider). */
+    public fun providerOf(key: String): String? = topology.providers.keys.firstOrNull { forProvider(it) == key }
+
     /** Each catalog key backed by a dynamic pool, mapped to the pool's provider key. */
     public fun poolCatalogKeys(): Map<String, String> = buildMap {
         val dynamic = topology.server.upstreams.keys

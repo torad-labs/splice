@@ -64,10 +64,11 @@ public class CaptureRoutes(
 
     /** GET: the head's EFFECTIVE trace settings, in the layering GET /api/config reports: `trace` from
      *  that head's overrides only (a head-only knob), retention from every layer
-     *  (env/state/PATCH included) — what the daemon is actually doing right now. */
+     *  (env/state/PATCH included) — what the daemon is actually doing right now. A provider the gateway serves reads
+     *  its own layer, `providers.<name>`, so that is the one reported for it. */
     public fun read(head: String): JsonReply {
         val found = heads.byName(head).firstOrNull() ?: return unknownHead(head)
-        val cfg = config.getConfig(found.key)
+        val cfg = config.getConfig(found.configKey)
         // The switch is what the head is doing right now; the config is only what it booted with.
         val enabled = found.trace?.on ?: cfg.trace
         val body = captureJson(enabled, cfg.traceKeptDays, false)

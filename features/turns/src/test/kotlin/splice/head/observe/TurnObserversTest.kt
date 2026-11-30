@@ -159,7 +159,7 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
         val answering = Recorder()
         withUpstream { upstream ->
             val runtime = ProviderRuntime(provider(upstream, "answering"), deps(answering))
-            runtime.start()
+            runtime.open()
             try {
                 val other = OtherHeads { ask ->
                     OtherAnswer { call ->

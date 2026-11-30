@@ -114,6 +114,26 @@ internal fun controlServerFor(
     ).servingAsProviders(heads)
 }
 
+/** A rig on a port the OS picks with no heads, whose acts reach the providers in [served] by key as ControlPlane wires
+ *  them for a gateway serving providers with no head. */
+internal fun controlServerServing(served: ServedTargets, config: ConfigService, auth: ControlAuth): ControlServer {
+    val runtime = ControlRuntime()
+    val signals = signalsFor(emptyMap(), typed = TypedCommand { null })
+    return ControlServer(
+        ControlListen(0),
+        emptyMap(),
+        config,
+        auth.guard(),
+        auth.log,
+        readings = ControlReadings(
+            healthFor(emptyMap(), signals = signals, clientVersions = runtime.clientVersions),
+            signals,
+            served,
+        ),
+        runtime = runtime,
+    )
+}
+
 /** A rig whose /health body is [health], on a port the OS picks. */
 internal fun controlServerWith(
     health: ControlHealthReport,

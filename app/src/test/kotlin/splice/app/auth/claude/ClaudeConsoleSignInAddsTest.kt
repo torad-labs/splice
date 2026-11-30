@@ -14,6 +14,7 @@ package splice.app.auth.claude
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -41,19 +42,38 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
+import splice.app.auth.ConsoleAccountsImpl
+import splice.app.auth.ConsoleAccountsTopology
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
-import splice.app.control.controlServerFor
+import splice.app.control.HeadSources
+import splice.app.control.ManagedHead
+import splice.app.control.ServedTarget
+import splice.app.control.ServedTargets
+import splice.app.control.UsageWarning
+import splice.app.control.UsageWarningSource
+import splice.app.control.controlServerServing
 import splice.client.ClaudeHead
 import splice.client.ClaudeLogins
 import splice.client.HeadSessions
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
+import splice.core.auth.AuthDescription
+import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.head.Head
+import splice.core.head.HeadHealth
 import splice.core.process.LaunchOwners
+import splice.diagnostics.logs.HeadLogSource
+import splice.head.compact.CompactView
+import splice.head.compact.HeadCompactSource
+import splice.topology.TopologyLoader
+import splice.usage.quota.HeadUsageSource
+import splice.usage.quota.RateLimitView
+import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -243,6 +263,46 @@ class ClaudeConsoleSignInAddsTest {
         assertEquals(before, rig.live())
     }
 
+    // A person on 0.7.0 has no head: the console names the provider. Adding an account by its key files the account
+    // where the provider's turns read it, and Remove by its key is how a wrongly added one is taken back out.
+    @Test
+    fun `a provider served with no head adds an account by its key, and removes it by its key`() {
+        rig.close()
+        val target = ServedTarget(providerTarget(), "providers.$PROVIDER")
+        rig = Rig(root.resolve("provider"), PROVIDER_TOPOLOGY, ServedTargets { listOf(target) })
+        rig.plan("paste")
+
+        val added = rig.signInByKey(PROVIDER, code = "uuid-provider")
+
+        assertEquals("signed_in", added.state, added.toString())
+        val account = rig.accountsOf(PROVIDER).single()
+        assertEquals("uuid-provider", account.identity?.uuid, "filed under the provider's key, where its turns read it")
+        val (status, body) = rig.removeByKey(PROVIDER, account.label)
+        assertEquals(200, status, body)
+        assertEquals(emptyList<ClaudeAccount>(), rig.accountsOf(PROVIDER), "removed by the provider's key")
+        assertEquals(404, rig.removeByKey("nobody", account.label).first, "a name nothing serves is unknown")
+    }
+
+    // The console names Claude's card `claude` when its list carries no Claude provider, and its Sign out sends no
+    // target for a login with no native place. On a provider with no head the sign-in answered 404 and Sign out 409,
+    // saying the label named a native login place it never named.
+    @Test
+    fun `on a provider with no head, Sign in on claude adds an account, and Sign out with no target removes it`() {
+        rig.close()
+        val target = ServedTarget(providerTarget(), "providers.$PROVIDER", command = HEAD)
+        rig = Rig(root.resolve("provider-claude"), PROVIDER_TOPOLOGY, ServedTargets { listOf(target) })
+        rig.plan("paste")
+
+        val added = rig.signInByKey(HEAD, code = "uuid-by-command")
+
+        assertEquals("signed_in", added.state, added.toString())
+        val account = rig.accountsOf(PROVIDER).single()
+        assertEquals("uuid-by-command", account.identity?.uuid, "filed under the provider's key")
+        val (status, body) = rig.removeByKey(HEAD, account.label, targeted = false)
+        assertEquals(200, status, body)
+        assertEquals(emptyList<ClaudeAccount>(), rig.accountsOf(PROVIDER), "signed out with no target")
+    }
+
     @Test
     fun `Cancel then Sign in again on the same card starts a new sign-in instead of refusing`() {
         rig.plan("wait uuid-walked-away")
@@ -281,7 +341,11 @@ private data class Seen(
 }
 
 /** A daemon's Claude login machinery on a temporary home, wired as the daemon wires it, behind its own control server. */
-private class Rig(root: Path) : AutoCloseable {
+private class Rig(
+    root: Path,
+    topologyText: String = TOPOLOGY,
+    served: ServedTargets = ServedTargets { emptyList() },
+) : AutoCloseable {
     val home: Path = root.resolve("home")
     val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"))
     val nativeDir: Path = home.resolve(".claude")
@@ -305,7 +369,7 @@ private class Rig(root: Path) : AutoCloseable {
         Files.setPosixFilePermissions(claude, PosixFilePermissions.fromString("rwx------"))
         plan("ok uuid-unused")
         val topology = root.resolve("splice.toml")
-        Files.writeString(topology, TOPOLOGY)
+        Files.writeString(topology, topologyText)
         val refresh = ClaudeIdentityRefresh(
             probes,
             Dispatchers.IO,
@@ -324,8 +388,14 @@ private class Rig(root: Path) : AutoCloseable {
         ).create(topology)
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
-        control = controlServerFor(0, emptyMap(), ConfigService(paths), ControlAuth(mgmt, log = {}))
+        control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))
         control.ports.claudeLogins = arm.owner
+        // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
+        val parsed = TopologyLoader.parse(topologyText)
+        control.ports.accounts = ClaudeAccountsArm(
+            ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { parsed }),
+            ClaudeAccountsSource { arm.accounts },
+        )
         runBlocking { control.start() }
     }
 
@@ -403,6 +473,29 @@ private class Rig(root: Path) : AutoCloseable {
         return awaitCard(started) { it.state in ENDED }
     }
 
+    /** + Add account on a provider's card, addressed by the provider's key: start, paste [code], poll to its end. */
+    fun signInByKey(provider: String, code: String): Seen {
+        val started = Seen.of(post("/api/auth/$provider/login", """{"label":null}"""))
+        require(started.id != null) { "the sign-in did not start: $started" }
+        val poll = { Seen.of(get("/api/auth/$provider/login/${started.id}")) }
+        val asked = pump(poll) { it.state != "starting" }
+        if (asked.state == "waiting") post("/api/auth/$provider/login/${started.id}/code", """{"code":"$code"}""")
+        return pump(poll) { it.state in ENDED }
+    }
+
+    fun accountsOf(head: String): List<ClaudeAccount> = ClaudeAccountFolders(paths.stateDir).accounts(head)
+
+    /** Remove on one of a provider's added accounts, addressed by [provider]: its status and body. [targeted] names the
+     *  pooled login as the account card does; Sign out on a login with no native place sends no target. */
+    fun removeByKey(provider: String, label: String, targeted: Boolean = true): Pair<Int, String> = runBlocking {
+        val target = if (targeted) "?target_kind=pool&target_id=$label" else ""
+        val path = "/api/auth/$provider/accounts/$label$target"
+        val response = client.delete("http://127.0.0.1:${control.listeningPort}$path") {
+            header("Authorization", "Bearer $key")
+        }
+        response.status.value to response.bodyAsText()
+    }
+
     fun startCard(place: String): Seen = Seen.of(post("/api/claude-logins/$place/login", """{"label":null}"""))
         .also { require(it.id != null) { "the card's sign-in did not start: $it" } }
 
@@ -461,3 +554,42 @@ private class Rig(root: Path) : AutoCloseable {
         client.close()
     }
 }
+
+// control-acts-by-provider (Nov 30, 2026): a Claude provider the gateway serves with no head, the 0.7.0 shape.
+private const val PROVIDER = "anthropic"
+
+private val PROVIDER_TOPOLOGY = """
+    [providers.$PROVIDER]
+    dialect = "anthropic-passthrough"
+    base_url = "http://127.0.0.1:9"
+    [providers.$PROVIDER.auth]
+    kind = "client"
+""".trimIndent() + "\n"
+
+/** What the control plane acts on for [PROVIDER]: the record ServedProviderAssembly builds for its runtime, here with
+ *  nothing behind it but its key and the credential kind its accounts are edited by. */
+private fun providerTarget(): ManagedHead = ManagedHead(
+    head = object : Head {
+        override val key: String = PROVIDER
+        override val label: String = PROVIDER
+        override val port: Int = 0
+        override suspend fun start() = Unit
+        override suspend fun stop() = Unit
+        override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
+    },
+    auth = object : AuthProvider {
+        override suspend fun credentials() = null
+        override suspend fun describe() = AuthDescription(true, "client", emptyMap())
+    },
+    sources = HeadSources(
+        usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
+        compact = object : HeadCompactSource {
+            override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
+        },
+        logs = object : HeadLogSource {
+            override fun tail(lines: Int): String = ""
+            override fun path(): String = ""
+        },
+    ),
+    usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
+)

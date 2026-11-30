@@ -62,6 +62,9 @@ private const val RESTART_READ_WAIT_MS = 5_000L
 internal class LoginSessions(
     private val scope: LifecycleScope = LifecycleScope(ProcessDispatchers().io()),
     private val log: LogSink = LogSink { },
+    private val flow: LoginFlow = LoginFlow { head, provider, topology, label, observer ->
+        LoginCommand().runLoginAttempt(head, provider, topology, label, observer)
+    },
 ) {
     private val lock = Any()
     private val sessions = object : LinkedHashMap<String, Session>(
@@ -191,7 +194,7 @@ internal class LoginSessions(
     ) {
         val cell = session.cell
         val result = Cancellables.runCatchingBestEffort {
-            LoginCommand().runLoginAttempt(attempt.headKey, attempt.provider, attempt.topology, attempt.label, observer)
+            flow.run(attempt.headKey, attempt.provider, attempt.topology, attempt.label, observer)
         }.getOrElse { e ->
             update(cell) { it.closed(thrown(e), SafeFailureText.render(e)) }
             null
@@ -251,13 +254,14 @@ private class LoginLanding(
 ) {
     /** The credential is on disk, so signed in is what happened, even when a cancel reached it a moment before. The
      *  head's first login carries no label, or its reserved one, and the head always holds it; a login it holds is
-     *  read again by the head's own restart. One it does not hold goes to [landNew]. */
+     *  read again by the head's own restart, and a provider the gateway serves asks it again with no restart, so it
+     *  reads live after restart only when something restarted. One it does not hold goes to [landNew]. */
     suspend fun landed(label: String?) {
         val pooled = label?.takeUnless { it == PRIMARY_LABEL }
         if (pooled != null && restart?.holds(pooled) == false) return landNew(pooled, restart)
         cell.getAndUpdate { it.copy(state = LoginState.SIGNED_IN, failure = null, label = label) }
         if (restart == null) return
-        val restarted = Cancellables.runCatchingBestEffort { restart.restart() }.isSuccess
+        val restarted = Cancellables.runCatchingBestEffort { restart.signedInAgain(label) }.getOrDefault(false)
         if (restarted) cell.getAndUpdate { it.copy(state = LoginState.LIVE_AFTER_RESTART) }
     }
 
@@ -316,4 +320,15 @@ internal class AddSignInSessions(private val sessions: LoginSessions = LoginSess
     override fun poll(id: String): LoginStatus? = sessions.poll(id)
 
     override suspend fun cancel(id: String): LoginStatus? = sessions.cancel(id)
+}
+
+/** The sign-in a provider's kind runs (LoginCommand's device or browser flow), up to its credential reaching disk. */
+internal fun interface LoginFlow {
+    suspend fun run(
+        headKey: String,
+        provider: ProviderConfig,
+        topology: Topology,
+        label: String?,
+        observer: LoginObserver?,
+    ): LoginCommand.LoginResult
 }

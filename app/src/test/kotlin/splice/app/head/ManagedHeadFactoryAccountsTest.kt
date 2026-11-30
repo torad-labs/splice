@@ -16,6 +16,7 @@ import splice.accounts.availability.AvailabilityStatus
 import splice.app.TokenUrlRefreshCall
 import splice.app.auth.EndpointModels
 import splice.app.auth.SignInPlanner
+import splice.app.control.ServedTarget
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
@@ -113,7 +114,9 @@ class ManagedHeadFactoryAccountsTest {
         seed(authFile)
         val factory = factory(paths, backgroundScope)
         val route = factory.assembleRoute(ctx, "providers.codex")
-        val served = ServedProviderRoute("codex", ctx, route, ProviderLogins())
+        val managed = factory.managed(ctx, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val target = ServedTarget(managed, "providers.codex")
+        val served = ServedProviderRoute("codex", ctx, route, ProviderLogins(), target)
         val pool = requireNotNull(route.books.stores.accounts.pool)
         val at = System.currentTimeMillis()
         val reset = at / 1000 + 3600

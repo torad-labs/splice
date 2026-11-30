@@ -7,6 +7,7 @@ package splice.app.desktop.record
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -42,14 +43,18 @@ internal open class StateRecords<T>(
         return next
     }
 
-    private fun read(): T = try {
-        json.decodeFromString(serializer, Files.readString(file))
-    } catch (_: NoSuchFileException) {
-        empty
-    } catch (e: IOException) {
-        unread(e)
-    } catch (e: SerializationException) {
-        unread(e)
+    private fun read(): T {
+        if (!Files.exists(file)) return empty
+        return try {
+            json.decodeFromString(serializer, Files.readString(file))
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("desktop.records.read_vanished", failure, log)
+            empty
+        } catch (e: IOException) {
+            unread(e)
+        } catch (e: SerializationException) {
+            unread(e)
+        }
     }
 
     private fun unread(e: Exception): T {

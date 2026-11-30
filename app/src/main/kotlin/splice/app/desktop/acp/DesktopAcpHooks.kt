@@ -23,6 +23,7 @@ import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.daemonclient.ControlPlaneClient
@@ -61,6 +62,8 @@ internal class DesktopAcpHooks(
                 out = TerminalOutput { lines += it },
                 browserOut = stderrOut,
             ).openOn(port, AdminSupport.readMgmtKey(), stateDir, openBrowser = true)
+        }.onFailure { failure ->
+            HandledFailures.record("desktop.acp.open_console", failure, log)
         }.getOrDefault(false)
         val joined = lines.joinToString(" ").trim()
         return if (ok && ACP_CONSOLE_OPENED in joined) {
@@ -104,17 +107,22 @@ internal class DesktopAcpHooks(
 
     private fun postAsync(path: String, body: String, owner: String) {
         scope.launch {
-            Cancellables.runCatchingCancellable {
-                val key = (AdminSupport.readMgmtKey() as? MgmtKeyRead.Present)?.key ?: return@runCatchingCancellable
-                val port = AdminSupport.controlPort(env)
-                ControlPlaneClient.postWithHeaders(
-                    "http://127.0.0.1:$port$path",
-                    key,
-                    body,
-                    ACP_HOOK_TIMEOUT_MS,
-                    mapOf(FOREGROUND_OWNER_HEADER to owner),
-                )
-            }
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCancellable {
+                    val key = (AdminSupport.readMgmtKey() as? MgmtKeyRead.Present)?.key
+                        ?: return@runCatchingCancellable
+                    val port = AdminSupport.controlPort(env)
+                    ControlPlaneClient.postWithHeaders(
+                        "http://127.0.0.1:$port$path",
+                        key,
+                        body,
+                        ACP_HOOK_TIMEOUT_MS,
+                        mapOf(FOREGROUND_OWNER_HEADER to owner),
+                    )
+                },
+                "desktop.acp.post_hook",
+                log,
+            )
         }
     }
 }

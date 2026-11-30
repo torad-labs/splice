@@ -10,6 +10,7 @@ import splice.core.perf.OutcomeTag
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.upstream.BuiltTurn
 import splice.upstream.ClientGone
@@ -41,7 +42,13 @@ internal class PlaygroundUsage {
         val signals = TurnSignals(WatchdogProbe { null }, ClientGone { false })
         return Cancellables.runCatchingCancellable {
             provider.streamTranslator(turn.meta, signals).driveTurn(events, DiscardingSink())
-        }.fold(onSuccess = ::readOf, onFailure = { ReadSend(null, OutcomeTag.UPSTREAM_FAILED.wire) })
+        }.fold(
+            onSuccess = ::readOf,
+            onFailure = { failure ->
+                HandledFailures.record("probe.playground.read_usage", failure)
+                ReadSend(null, OutcomeTag.UPSTREAM_FAILED.wire)
+            },
+        )
     }
 
     private fun readOf(outcome: TurnOutcome): ReadSend = when (outcome) {

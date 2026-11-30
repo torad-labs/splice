@@ -18,6 +18,7 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.launch.install.InstallCommand
 import splice.topology.TopologyStatePaths
@@ -34,15 +35,15 @@ internal class DesktopFactsRead(
     fun read(topology: Topology?): DesktopFacts {
         val program = Cancellables.runCatchingBestEffort {
             SideBySideDesktop(env, quiet, quiet, osName = osName).findClaudeDesktop()
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("capability.desktop.find_program", it) }.getOrNull()
         val cli = Cancellables.runCatchingBestEffort {
             InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
-        }.getOrDefault(false)
+        }.onFailure { HandledFailures.record("capability.desktop.runs_shim", it) }.getOrDefault(false)
         val app = Files.exists(SideBySideLaunchers(env, osName).desktopLauncherPath())
         val settings = Cancellables.runCatchingBestEffort {
             val launch = DesktopPrograms(TopologyStatePaths(env).of(topology).stateDir).launch
             managed?.reading(env)?.let { WrapperSettings(it, launch) }
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("capability.desktop.managed_settings", it) }.getOrNull()
         return DesktopFacts(program, mode(topology), cli, app, settings)
     }
 
@@ -55,5 +56,5 @@ internal class DesktopFactsRead(
             DesktopAppLibrary(DesktopAppConfig(env, osName)),
             DesktopPrograms(paths.stateDir),
         ).mode()
-    }.getOrDefault(DesktopMode.OFF)
+    }.onFailure { HandledFailures.record("capability.desktop.mode", it) }.getOrDefault(DesktopMode.OFF)
 }

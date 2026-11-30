@@ -7,6 +7,7 @@ package splice.app.desktop.pipe
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -23,7 +24,8 @@ internal class PipeLeg(private val process: Process, private val sessions: Path)
         input.write(LINE_END)
         input.flush()
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("desktop.pipe_leg.send", failure)
         false
     }
 
@@ -31,8 +33,9 @@ internal class PipeLeg(private val process: Process, private val sessions: Path)
     fun endInput() {
         try {
             input.close()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Already gone: nothing is left to tell it.
+            HandledFailures.record("desktop.pipe_leg.end_input", failure)
         }
     }
 
@@ -74,7 +77,8 @@ internal class PipeLeg(private val process: Process, private val sessions: Path)
         if (!Files.isRegularFile(file)) return null
         val text = try {
             Files.readString(file)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.pipe_leg.read_session_record", failure)
             return null
         }
         val record = JsonScalars.objectOrNull(Json, text)

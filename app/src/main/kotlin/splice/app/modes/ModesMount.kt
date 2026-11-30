@@ -19,6 +19,7 @@ import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
 import splice.http.JsonReply
 import splice.modes.api.ModeKind
@@ -55,7 +56,10 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
     private suspend fun switch(call: ApplicationCall, modes: DaemonModes) {
         val name = call.parameters["name"].orEmpty()
         val body = call.receiveText().takeIf(String::isNotBlank)?.let { text ->
-            Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) }.getOrElse { JsonNull }
+            Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) }.getOrElse { failure ->
+                HandledFailures.record("modes.mount.parse_body", failure)
+                JsonNull
+            }
         }
         when (val switched = ModeSwitch(modes).put(name, body, ports.topology)) {
             is Switched.Done -> {

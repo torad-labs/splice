@@ -3,6 +3,7 @@ package splice.app.mods.run
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.app.mods.install.ModPrivateDir
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -28,9 +29,11 @@ internal class ModRunFiles(modsDir: Path) {
 
     fun read(name: String): ModRunOwner? {
         val path = directory.resolve("$name.json")
+        if (!Files.exists(path)) return null
         return try {
             decode(Files.readString(path))
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mods.run_files.read_vanished", failure)
             null
         } catch (failure: IllegalArgumentException) {
             throw unreadable(path, failure)

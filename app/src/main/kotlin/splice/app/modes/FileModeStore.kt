@@ -3,6 +3,7 @@
 // call's answer goes back, so a restarted daemon reads it back.
 package splice.app.modes
 
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.modes.api.ModeStore
 import java.nio.file.Files
@@ -13,10 +14,15 @@ import java.nio.file.Path
 internal class FileModeStore(stateDir: Path, mode: String) : ModeStore {
     private val dir = stateDir.resolve(STORE_DIR).resolve(mode)
 
-    override fun read(session: String): String? = try {
-        Files.readString(file(session))
-    } catch (_: NoSuchFileException) {
-        null
+    override fun read(session: String): String? {
+        val path = file(session)
+        if (!Files.exists(path)) return null
+        return try {
+            Files.readString(path)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("modes.store.read_vanished", failure)
+            null
+        }
     }
 
     override fun write(session: String, text: String) {

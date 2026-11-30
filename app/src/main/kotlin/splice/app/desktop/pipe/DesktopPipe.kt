@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import splice.core.terminal.TerminalOutput
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -48,8 +49,9 @@ internal class DesktopPipe(
     private fun unhook(stop: Thread) {
         try {
             Runtime.getRuntime().removeShutdownHook(stop)
-        } catch (_: IllegalStateException) {
+        } catch (failure: IllegalStateException) {
             // The runtime is shutting down: the hook runs, and kills what is left.
+            HandledFailures.record("desktop.pipe.remove_shutdown_hook", failure)
         }
     }
 
@@ -67,8 +69,9 @@ internal class DesktopPipe(
                 input.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
                     lines.forEach { heard.trySend(Heard.Line(it)) }
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // Desktop's pipe closed under the read: the same as its end.
+                HandledFailures.record("desktop.pipe.read_stdin", failure)
             } finally {
                 heard.trySend(Heard.InputEnded)
             }

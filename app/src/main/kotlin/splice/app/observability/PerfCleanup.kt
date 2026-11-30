@@ -1,6 +1,7 @@
 package splice.app.observability
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,7 @@ internal class PerfCleanup(private val log: LogSink) {
         synchronized(took) { took.merge(owner, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began), Long::plus) }
         outcome.onFailure { failure ->
             throwIfInterrupted(failure)
+            HandledFailures.record("perf.cleanup.$owner", failure, LogSink {})
             failed(owner)
         }
     }
@@ -31,8 +33,10 @@ internal class PerfCleanup(private val log: LogSink) {
         val slow = steps.filter { it.second >= SAID_STEP_MS }.sortedByDescending { it.second }
         val rest = (totalMs - steps.sumOf { it.second }).coerceAtLeast(0L)
         val parts = slow.map { "${it.first} ${it.second}ms" } + "outside its steps ${rest}ms"
-        Cancellables.runCatchingBestEffort { log("[perf] close took ${totalMs}ms: ${parts.joinToString()}\n") }
-            .getOrElse { throwIfInterrupted(it) }
+        recordLogFailure(
+            Cancellables.runCatchingBestEffort { log("[perf] close took ${totalMs}ms: ${parts.joinToString()}\n") },
+            "perf.cleanup.log_said",
+        )
     }
 
     /** Teardown still releases later owners when a step must propagate cancellation or a fatal failure. */
@@ -46,8 +50,16 @@ internal class PerfCleanup(private val log: LogSink) {
     @Synchronized
     fun failed(owner: String) {
         if (failures.size < MAX_FAILURES) failures += "cleanup_$owner"
-        Cancellables.runCatchingBestEffort { log("[perf] cleanup failed: $owner\n") }
-            .getOrElse { throwIfInterrupted(it) }
+        recordLogFailure(
+            Cancellables.runCatchingBestEffort { log("[perf] cleanup failed: $owner\n") },
+            "perf.cleanup.log_failed",
+        )
+    }
+
+    private fun recordLogFailure(result: Result<Unit>, operation: String) {
+        val failure = result.exceptionOrNull() ?: return
+        throwIfInterrupted(failure)
+        HandledFailures.recordResult(result, operation, LogSink {})
     }
 
     @Synchronized

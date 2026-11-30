@@ -13,6 +13,7 @@ import splice.core.mcp.McpHarness
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
@@ -35,6 +36,7 @@ internal class CapabilityLook(
     private fun harness(): HarnessFacts {
         val home = UserHome.dir(env)
         val discovery = Cancellables.runCatchingBestEffort { McpHarnessDiscovery(home, env, osName) }
+            .onFailure { HandledFailures.record("capability.look.mcp_discovery", it) }
             .getOrNull()
         val synced = buildSet {
             if (discovery != null && pointsAtSplice(discovery.agyConfigFile())) add(McpHarness.AGY)
@@ -45,7 +47,7 @@ internal class CapabilityLook(
             Cancellables.runCatchingBestEffort {
                 val hooks = CodexPeerHooks()
                 hooks.inspect(hooks.hooksFile(home, env))
-            }.getOrNull()
+            }.onFailure { HandledFailures.record("capability.look.codex_hooks", it) }.getOrNull()
         }
         return HarnessFacts(onPath(AGY_BIN), codex, GeminiShim(env).current(), synced, codexHooks)
     }
@@ -60,17 +62,21 @@ internal class CapabilityLook(
     /** Whether [file] holds an MCP server on splice's loopback `/mcp/` route, as harness sync writes it. */
     private fun pointsAtSplice(file: Path): Boolean = Cancellables.runCatchingBestEffort {
         Files.isRegularFile(file) && SPLICE_MCP_URL.containsMatchIn(Files.readString(file))
-    }.getOrDefault(false)
+    }.onFailure { HandledFailures.record("capability.look.points_at_splice", it) }.getOrDefault(false)
 
     private fun topology(): Topology? = Cancellables.runCatchingBestEffort {
         val path = TopologyLoader.configPath(env)
         if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)) else null
-    }.getOrNull()
+    }.onFailure { HandledFailures.record("capability.look.read_topology", it) }.getOrNull()
 
     /** [name]'s first executable on [env]'s PATH, or null. */
     private fun onPath(name: String): Path? = env(PATH_ENV).orEmpty().split(':').asSequence()
         .filter { it.isNotBlank() }
-        .mapNotNull { dir -> Cancellables.runCatchingBestEffort { Path.of(dir, name) }.getOrNull() }
+        .mapNotNull { dir ->
+            Cancellables.runCatchingBestEffort { Path.of(dir, name) }
+                .onFailure { HandledFailures.record("capability.look.path_entry", it) }
+                .getOrNull()
+        }
         .firstOrNull { Files.isExecutable(it) && !Files.isDirectory(it) }
 }
 

@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.withScriptedHeads
@@ -227,7 +228,11 @@ class CodeModeStreamedWriteTest {
     /** The client's tool_use blocks so far: each one's id, name, and the input its deltas spell. */
     private fun writes(answer: ClientAnswer): List<ClientWrite> {
         val opened = linkedMapOf<Int, ClientWrite>()
-        answer.events.mapNotNull { runCatching { Json.parseToJsonElement(it.data).jsonObject }.getOrNull() }
+        answer.events.mapNotNull { event ->
+            runCatching { Json.parseToJsonElement(event.data).jsonObject }
+                .onFailure { HandledFailures.record("test.codemode_write.parse_event", it) }
+                .getOrNull()
+        }
             .forEach { data ->
                 val index = JsonScalars.int(data, "index") ?: return@forEach
                 val block = data["content_block"] as? JsonObject

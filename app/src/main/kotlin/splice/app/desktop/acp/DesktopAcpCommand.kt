@@ -19,6 +19,7 @@ import splice.core.harness.HarnessPeerProtocol
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
@@ -78,7 +79,8 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
         val path = TopologyLoader.configPath(env).toAbsolutePath()
         val read = try {
             ConfigFindings.read(Files.readString(path), path.parent, path.parent)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.acp.read_catalog", failure)
             err.line("splice desktop acp: cannot read the harness catalog")
             return null
         }

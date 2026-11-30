@@ -2,6 +2,7 @@ package splice.app.mods.run
 
 import splice.app.mods.install.ModPrivateDir
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Path
@@ -60,9 +61,9 @@ internal class ModStartTurn(private val mine: Semaphore, private val lock: FileL
     override fun close() {
         try {
             // Closing the channel frees the file lock.
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable { lock.channel().close() },
-                "the turn is over; a channel that will not close has nothing left to protect",
+                "mods.start_lock.close",
             )
         } finally {
             mine.release()

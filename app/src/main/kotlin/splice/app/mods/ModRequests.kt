@@ -54,8 +54,8 @@ internal object ModRequests {
     private fun absolute(raw: String): Path {
         val path = try {
             Path.of(raw)
-        } catch (_: InvalidPathException) {
-            throw ModRefusal("give a valid absolute file path")
+        } catch (failure: InvalidPathException) {
+            throw ModRefusal("give a valid absolute file path", cause = failure)
         }
         if (!path.isAbsolute) throw ModRefusal("give an absolute path on the daemon's machine")
         return path

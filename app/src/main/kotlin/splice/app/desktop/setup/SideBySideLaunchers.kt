@@ -12,6 +12,7 @@ import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -80,7 +81,10 @@ internal class SideBySideLaunchers(
         Files.writeString(contents.resolve("Info.plist"), LauncherTemplates.macInfoPlist(hasIcon))
         val launcher = macOsDir.resolve(SIDE_BY_SIDE_DIR_NAME)
         Files.writeString(launcher, LauncherTemplates.macExecScript(spliceBin()))
-        Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(launcher, EXEC_PERMS) }
+        HandledFailures.recordResult(
+            Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(launcher, EXEC_PERMS) },
+            "desktop.launchers.set_exec_perms",
+        )
         Files.writeString(marker, "managed by splice\n")
         return AppLauncherInstall.Installed(appDir)
     }
@@ -93,6 +97,8 @@ internal class SideBySideLaunchers(
         return Cancellables.runCatchingBestEffort {
             Files.copy(source, resourcesDir.resolve("electron.icns"), StandardCopyOption.REPLACE_EXISTING)
             true
+        }.onFailure { failure ->
+            HandledFailures.record("desktop.launchers.copy_mac_icon", failure)
         }.getOrDefault(false)
     }
 
@@ -113,7 +119,9 @@ internal class SideBySideLaunchers(
     }
 
     private fun isManagedDesktopFile(file: Path): Boolean =
-        Cancellables.runCatchingBestEffort { Files.readString(file).contains(MANAGED_COMMENT) }.getOrDefault(false)
+        Cancellables.runCatchingBestEffort { Files.readString(file).contains(MANAGED_COMMENT) }
+            .onFailure { failure -> HandledFailures.record("desktop.launchers.read_desktop_file", failure) }
+            .getOrDefault(false)
 }
 
 private object LauncherTemplates {

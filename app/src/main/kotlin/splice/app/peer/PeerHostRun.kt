@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFiles
@@ -73,20 +74,30 @@ internal class HelperArgs(private val args: List<String>) {
         args.indices.filter { args[it] == flag && it + 1 < args.size }.map { args[it + 1] }
 
     /** This process's uid, read off /proc/self, which the kernel makes the process's own. */
-    private fun uid(): Long? = Cancellables.runCatchingCancellable {
-        (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Int)?.toLong()
-    }.fold(onSuccess = { it }, onFailure = { null })
+    private fun uid(): Long? {
+        val self = Path.of("/proc/self")
+        if (!Files.exists(self)) return null
+        return Cancellables.runCatchingCancellable {
+            (Files.getAttribute(self, "unix:uid") as? Int)?.toLong()
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("peer.host.read_uid", failure)
+                null
+            },
+        )
+    }
 }
 
 /** host.lock, held for as long as this host runs. */
 internal class HostLock(private val channel: FileChannel, private val lock: FileLock) {
     fun release() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 lock.release()
                 channel.close()
             },
-            "the host is ending, and its exit releases the lock regardless",
+            "peer.host.release_lock",
         )
     }
 }
@@ -161,9 +172,9 @@ internal class PeerHostRun(private val args: List<String>) {
 
     /** SIGHUP is the supervisor's reload: every peer looks at its peer.json now. Its 10 s look is the fallback. */
     private fun hangups(peers: PeerHost) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { Signal.handle(Signal("HUP")) { peers.look() } },
-            "each peer still looks at its peer.json every 10 s",
+            "peer.host.register_sighup",
         )
     }
 }

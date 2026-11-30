@@ -18,6 +18,7 @@ import splice.client.mcp.TempleMcpEntry
 import splice.core.config.StatePaths
 import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -61,18 +62,22 @@ internal class PersonMcpNames(
     /** Each gateway profile; none when Desktop's config folder can't be listed, which fails no request or launch. */
     private fun gatewayProfiles(): List<Path> = try {
         gateways.profiles()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.person_mcp.profiles_io", failure)
         emptyList()
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("modes.person_mcp.profiles_unchecked_io", failure)
         emptyList()
     }
 
     /** The servers of the Desktop profile [appData]; none when it holds none or can't be read. */
     private fun servers(appData: Path): JsonObject = try {
         desktop.serversIn(appData)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.person_mcp.servers_io", failure)
         JsonObject(emptyMap())
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("modes.person_mcp.servers_unchecked_io", failure)
         JsonObject(emptyMap())
     }
 
@@ -84,7 +89,8 @@ internal class PersonMcpNames(
         } else {
             null
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.person_mcp.stamp_io", failure)
         null
     }
 

@@ -16,6 +16,7 @@ import splice.client.transcript.CONTENT
 import splice.client.transcript.THINKING_STAND_IN
 import splice.client.transcript.TranscriptRow
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 private const val TRANSCRIPT_TYPE = "type"
@@ -80,8 +81,13 @@ internal class AssistantRowMove {
 
     /** The line as the move reads it. */
     fun read(line: String): LineShape =
-        Cancellables.runCatchingCancellable { json.parseToJsonElement(line).jsonObject }
-            .fold(onSuccess = { classify(it) }, onFailure = { LineShape.NotAnObject })
+        Cancellables.runCatchingCancellable { json.parseToJsonElement(line).jsonObject }.fold(
+            onSuccess = { classify(it) },
+            onFailure = { failure ->
+                HandledFailures.record("assistant_row_move.parse_line", failure)
+                LineShape.NotAnObject
+            },
+        )
 
     /** The one decision a move makes about a line, shared by the survey that counts the moves and the write that
      *  applies them: null when the line stays exactly as it is (history, or an assistant row on a model [kept]

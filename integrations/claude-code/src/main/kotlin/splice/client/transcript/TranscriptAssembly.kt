@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.sessions.transcript.KIND_TAKEN_BACK
 import splice.sessions.transcript.SKIPPED_SIDECHAIN
@@ -245,7 +246,8 @@ internal class TranscriptRecords {
         // ts is optional in the contract; a record whose timestamp does not parse simply carries none.
         try {
             java.time.Instant.parse(raw).toEpochMilli()
-        } catch (_: java.time.format.DateTimeParseException) {
+        } catch (failure: java.time.format.DateTimeParseException) {
+            HandledFailures.record("transcript_assembly.parse_timestamp", failure)
             null
         }
     }

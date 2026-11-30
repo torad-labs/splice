@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.speed.SpeedHook
 import splice.core.client.DOOR_HOOK_KEY
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -30,8 +31,12 @@ private const val HOSTILE_LABEL = "Ops' \"Prime\" \\ Co;\nsecond line"
 
 private data class Ran(val exit: Int, val out: String, val err: String)
 
-private fun bashAvailable(): Boolean =
-    runCatching { ProcessBuilder("bash", "-c", "exit 0").start().waitFor(10, TimeUnit.SECONDS) }.getOrDefault(false)
+private fun bashAvailable(): Boolean = runCatching {
+    ProcessBuilder("bash", "-c", "exit 0").start().waitFor(10, TimeUnit.SECONDS)
+}.getOrElse { failure ->
+    HandledFailures.record("login_hook_script_safety_test.bash_available", failure)
+    false
+}
 
 private fun run(script: Path, stdin: String, dir: Path, path: String? = null): Ran {
     val builder = ProcessBuilder("bash", script.toString()).directory(dir.toFile())

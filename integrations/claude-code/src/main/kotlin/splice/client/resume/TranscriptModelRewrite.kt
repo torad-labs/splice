@@ -38,6 +38,7 @@ import splice.client.resume.originals.TranscriptOriginals
 import splice.client.transcript.TranscriptLines
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.sessions.transcript.ModelMove
@@ -253,11 +254,11 @@ public class TranscriptModelRewrite(
         val target = survey.file
         val staged = Files.createTempFile(target.parent, ".${target.fileName}.", ".tmp")
         Cancellables.runCatchingCancellable {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort {
                     Files.setPosixFilePermissions(staged, Files.getPosixFilePermissions(target))
                 },
-                "no POSIX permissions on this filesystem, so there are none to carry over",
+                "transcript_model_rewrite.preserve_posix_permissions",
             )
             val changedWhileStaging = "Transcript changed while staging its rewrite"
             var consumed = ByteArray(0)
@@ -266,12 +267,12 @@ public class TranscriptModelRewrite(
             if (!MessageDigest.isEqual(consumed, survey.digest)) throw IOException(changedWhileStaging)
             ensureUnchanged(survey, changedWhileStaging)
             fs.move(staged, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }.onFailure {
-            Cancellables.discard(
+        }.onFailure { failure ->
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) },
-                "the temp file's cleanup is best-effort; the write failure rethrows",
+                "transcript_model_rewrite.cleanup_staged",
             )
-            throw it
+            throw failure
         }
     }
 

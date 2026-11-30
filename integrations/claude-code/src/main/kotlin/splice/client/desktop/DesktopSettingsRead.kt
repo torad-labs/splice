@@ -7,6 +7,7 @@ package splice.client.desktop
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -33,7 +34,8 @@ public class DesktopSettingsRead(private val path: Path) {
             (Json.parseToJsonElement(text) as? JsonObject)?.let { SettingsRead.Held(it) }
                 ?: SettingsRead.Unreadable("$path is not a JSON object")
         }
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("desktop_settings_read.absent", failure)
         SettingsRead.Absent
     } catch (e: IOException) {
         SettingsRead.Unreadable("$path could not be read (${SafeFailureText.render(e)})")

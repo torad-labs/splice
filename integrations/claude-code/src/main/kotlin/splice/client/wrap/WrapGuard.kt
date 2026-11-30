@@ -7,6 +7,7 @@
 package splice.client.wrap
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.nio.file.ClosedWatchServiceException
@@ -46,9 +47,9 @@ public class WrapGuard(
     override fun close() {
         closed = true
         stopped.countDown()
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { watcher?.close() },
-            "closing the watch ends its wait; a failure to close changes nothing about stopping",
+            "wrap_guard.close_watcher",
         )
         thread.shutdownNow()
     }
@@ -75,8 +76,8 @@ public class WrapGuard(
             // on a machine with no bin folder to watch).
             try {
                 stopped.await(tickSeconds, TimeUnit.SECONDS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+            } catch (failure: InterruptedException) {
+                HandledFailures.record("wrap_guard.await_interrupted", failure)
             }
             return
         }
@@ -87,9 +88,10 @@ public class WrapGuard(
                 service.close()
                 watcher = null
             }
-        } catch (_: ClosedWatchServiceException) {
+        } catch (failure: ClosedWatchServiceException) {
             watcher = null
             // close() ended the wait: run() sees `closed` next and returns.
+            HandledFailures.record("wrap_guard.watch_closed", failure)
             if (!closed) log("[wrap] the watch on $binDir closed unexpectedly\n")
         }
     }

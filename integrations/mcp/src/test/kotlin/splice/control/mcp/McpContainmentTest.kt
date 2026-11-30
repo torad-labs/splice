@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.mcp.McpServerSpec
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Files
@@ -139,7 +140,8 @@ class McpContainmentTest {
             val adj = Path.of("/proc/${probe.pid()}/oom_score_adj")
             Files.writeString(adj, HOSTED_ADJ.toString())
             Files.readString(adj).trim() == HOSTED_ADJ.toString()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.containment_test.probe_oom_score_adj", failure)
             false
         } finally {
             probe.destroyForcibly().waitFor(10, TimeUnit.SECONDS)

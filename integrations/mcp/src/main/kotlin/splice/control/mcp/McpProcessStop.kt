@@ -1,6 +1,7 @@
 // NEW: v0.4.0 FEATURES.md §8 — all signalled MCP children share one shutdown grace budget.
 package splice.control.mcp
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -88,19 +89,26 @@ internal class McpProcessGeneration(
 
 /** A unique cgroup is the process-generation identity; a failed read never proves its members are gone. */
 internal class McpProcessContainment(private val directory: Path) {
-    fun members(): List<ProcessHandle>? = try {
-        val ids = Files.readAllLines(directory.resolve("cgroup.procs")).map { it.toLongOrNull() }
-        if (ids.any { it == null }) {
+    fun members(): List<ProcessHandle>? {
+        val procs = directory.resolve("cgroup.procs")
+        if (!Files.exists(procs)) return emptyList()
+        return try {
+            val ids = Files.readAllLines(procs).map { it.toLongOrNull() }
+            if (ids.any { it == null }) {
+                null
+            } else {
+                ids.mapNotNull { it?.let(ProcessHandle::of)?.orElse(null) }
+            }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mcp.process_stop.cgroup_procs_absent", failure)
+            emptyList()
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.process_stop.cgroup_procs_read", failure)
             null
-        } else {
-            ids.mapNotNull { it?.let(ProcessHandle::of)?.orElse(null) }
+        } catch (failure: SecurityException) {
+            HandledFailures.record("mcp.process_stop.cgroup_procs_security", failure)
+            null
         }
-    } catch (_: NoSuchFileException) {
-        emptyList()
-    } catch (_: IOException) {
-        null
-    } catch (_: SecurityException) {
-        null
     }
 }
 
@@ -134,7 +142,8 @@ internal class SystemdScopeLookup : McpScopeLookup {
         } else {
             lookup.inputStream.bufferedReader().use { it.readText() }.trim().takeIf { lookup.exitValue() == 0 }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.process_stop.scope_lookup", failure)
         null
     }
 }
@@ -216,12 +225,17 @@ internal class McpProcessStop(private val scopes: McpScopeLookup = SystemdScopeL
         }
     }
 
-    private fun cgroup(pid: Long): String? = try {
-        Files.readAllLines(Path.of("/proc", pid.toString(), "cgroup"))
-            .firstOrNull { it.startsWith("0::") }
-            ?.substringAfter("0::")
-    } catch (_: IOException) {
-        null
+    private fun cgroup(pid: Long): String? {
+        val file = Path.of("/proc", pid.toString(), "cgroup")
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readAllLines(file)
+                .firstOrNull { it.startsWith("0::") }
+                ?.substringAfter("0::")
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.process_stop.proc_cgroup", failure)
+            null
+        }
     }
 
     private fun waitFor(handles: List<ProcessHandle>, deadline: Long): List<McpStopWait> =
@@ -231,9 +245,11 @@ internal class McpProcessStop(private val scopes: McpScopeLookup = SystemdScopeL
         val left = (deadline - System.nanoTime()).coerceAtLeast(0L)
         process.onExit().get(left, TimeUnit.NANOSECONDS)
         McpStopWait(exited = true, interrupted = false)
-    } catch (_: InterruptedException) {
-        McpStopWait(exited = false, interrupted = true)
-    } catch (_: TimeoutException) {
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("mcp.process_stop.wait_interrupted", failure)
+        McpStopWait(exited = false, interrupted = Thread.interrupted())
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("mcp.process_stop.wait_timeout", failure)
         McpStopWait(exited = false, interrupted = false)
     }
 }

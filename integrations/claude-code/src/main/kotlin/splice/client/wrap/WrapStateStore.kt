@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.FileTightening
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -42,13 +43,17 @@ public class WrapStateStore(
     /** Absent only when the file is not there; a file that is there and cannot be used is [StoredWrap.Unreadable]. */
     public fun read(): StoredWrap = try {
         parse(Files.readString(file))
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("wrap_state_store.read_absent", failure)
         StoredWrap.Absent(file)
-    } catch (_: AccessDeniedException) {
+    } catch (failure: AccessDeniedException) {
+        HandledFailures.record("wrap_state_store.read_access_denied", failure)
         StoredWrap.Unreadable(file, "is not readable by this user")
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("wrap_state_store.read_encoding", failure)
         StoredWrap.Unreadable(file, "is not valid text")
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("wrap_state_store.read_io", failure)
         StoredWrap.Unreadable(file, "could not be read")
     }
 
@@ -112,12 +117,12 @@ public class WrapStateStore(
 
     /** Best-effort: a failed delete only leaves a stale file a later wrap's write() will overwrite anyway. */
     public fun clear() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 Files.deleteIfExists(file)
                 Files.deleteIfExists(unwrapped)
             },
-            "wrap-state clear is best-effort: a file left behind is overwritten by the next wrap",
+            "wrap_state_store.clear",
         )
     }
 }

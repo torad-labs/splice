@@ -13,6 +13,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.client.ClientVersionParser
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Files
@@ -79,7 +80,8 @@ public class PluginFlagChecks(
         Files.list(verdicts.versionsDir).use { files ->
             files.filter { Files.isRegularFile(it) && Files.isExecutable(it) }.map { it.fileName.toString() }.toList()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("plugin_flag_checks.list_versions", failure)
         emptyList()
     }
 }

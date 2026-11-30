@@ -29,6 +29,7 @@ import splice.client.SymlinkOp
 import splice.core.config.InstallPaths
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import splice.core.util.WallClock
 import java.nio.file.Files
@@ -52,9 +53,9 @@ private val WRAP_LOCK = Any()
 private object WrapBackups {
     fun restore(target: Path, backupFrom: Path) {
         if (!Files.exists(backupFrom, NOFOLLOW_LINKS)) {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable { Files.deleteIfExists(target) },
-                "restoring to absence: the pre-wrap state genuinely had nothing here",
+                "wrapped_head.restore_to_absence",
             )
             return
         }
@@ -339,9 +340,9 @@ internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallCl
         try {
             Files.move(staged, link, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
-                "staged-link cleanup: the move outcome must stand",
+                "wrapped_head.staged_link_cleanup",
             )
         }
     }

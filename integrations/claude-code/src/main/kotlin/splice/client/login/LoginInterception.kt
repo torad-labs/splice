@@ -151,14 +151,14 @@ internal object LoginInterception {
                     listOf(HookScriptFiles.hookEntry(script, HookScriptFiles.HOOK_TIMEOUT_SECONDS)),
             )
         }
-        if (leg.isFailure) {
+        return leg.getOrElse { failure ->
             log(
                 "[login] key-setup advertiser NOT installed in $configDir " +
-                    "(${leg.exceptionOrNull()?.let(SafeFailureText::render)})" +
+                    "(${SafeFailureText.render(failure)})" +
                     "; the paste flow stays undiscoverable this launch\n",
             )
+            emptyMap()
         }
-        return leg.getOrElse { emptyMap() }
     }
 
     /** Concatenate two hook-addition maps per event — a plain map `+` would silently overwrite

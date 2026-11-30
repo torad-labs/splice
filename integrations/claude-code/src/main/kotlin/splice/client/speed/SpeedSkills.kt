@@ -20,6 +20,7 @@ import splice.client.wrap.GlobalEntryLinks
 import splice.client.wrap.HeadRealDir
 import splice.core.model.ServiceTier
 import splice.core.speed.Speed
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -76,7 +77,8 @@ internal class SpeedSkills(private val log: LogSink) {
 
     fun isOwn(dir: Path): Boolean = try {
         bodyOf(Files.readString(dir.resolve(SKILL_FILE))).startsWith("$SPEED_SENTINEL ")
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("speed_skills.skill_file_absent", failure)
         false
     }
 

@@ -9,6 +9,7 @@ package splice.client.resume.originals
 import kotlinx.serialization.json.Json
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -80,7 +81,8 @@ internal class TranscriptOriginalAge(private val root: Path) {
             Files.walk(project.resolve(id)).use { walk ->
                 walk.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.toList()
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("transcript_original_age.nested_absent", failure)
             emptyList()
         }
         return own + nested
@@ -89,7 +91,8 @@ internal class TranscriptOriginalAge(private val root: Path) {
     private fun activity(project: Path, id: String, files: List<Path>): Long {
         val sources = try {
             Json.decodeFromString<List<String>>(Files.readString(project.resolve(id + SOURCES_SUFFIX)))
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("transcript_original_age.sources_absent", failure)
             emptyList()
         }
         val live = sources.mapNotNull { stamp(Path.of(it)) }
@@ -98,7 +101,8 @@ internal class TranscriptOriginalAge(private val root: Path) {
 
     private fun stamp(file: Path): Long? = try {
         Files.getLastModifiedTime(file).toMillis()
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("transcript_original_age.stamp_absent", failure)
         null
     }
 
@@ -107,8 +111,9 @@ internal class TranscriptOriginalAge(private val root: Path) {
             Files.walk(session).use { walk -> walk.sorted(Comparator.reverseOrder()).toList() }
                 .filter { Files.isDirectory(it, NOFOLLOW_LINKS) }
                 .forEach { Files.deleteIfExists(it) }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // This session kept no nested originals.
+            HandledFailures.record("transcript_original_age.remove_empty_absent", failure)
         }
         val project = session.parent
         if (children(project).isEmpty()) Files.deleteIfExists(project)
@@ -116,7 +121,8 @@ internal class TranscriptOriginalAge(private val root: Path) {
 
     private fun children(dir: Path): List<Path> = try {
         Files.list(dir).use { it.toList() }
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("transcript_original_age.children_absent", failure)
         emptyList()
     } catch (error: IOException) {
         throw IOException("cannot read $dir: ${SafeFailureText.render(error)}", error)

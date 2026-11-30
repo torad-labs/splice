@@ -8,6 +8,7 @@ package splice.client
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,11 +44,16 @@ public object ClaudeModelLists {
 
     /** [file] read as a JSON object, or null when it is absent, unreadable or not an object, as Claude Code itself
      *  reads a settings file it cannot parse: as setting nothing. */
-    public fun read(file: Path): JsonObject? = try {
-        Json.parseToJsonElement(Files.readString(file)) as? JsonObject
-    } catch (_: IOException) {
-        null
-    } catch (_: SerializationException) {
-        null
+    public fun read(file: Path): JsonObject? {
+        if (!Files.exists(file)) return null
+        return try {
+            Json.parseToJsonElement(Files.readString(file)) as? JsonObject
+        } catch (failure: IOException) {
+            HandledFailures.record("claude_model_lists.read_io", failure)
+            null
+        } catch (failure: SerializationException) {
+            HandledFailures.record("claude_model_lists.read_parse", failure)
+            null
+        }
     }
 }

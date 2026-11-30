@@ -18,6 +18,7 @@
 package splice.client.login
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -68,7 +69,7 @@ public object LoginOutcomeFile {
             // longer race to truncate each other mid-write; the last write to land wins cleanly.
             SecureFile.writeAtomic0600(path, message.replace('\n', ' ').trim() + "\n")
         }
-        Cancellables.discard(receipt, "the login itself already succeeded or failed; the receipt is a courtesy")
+        HandledFailures.recordResult(receipt, "login_outcome_file.write_receipt")
     }
 
     /** Read and CONSUME a fresh receipt, or null. Consuming is the point: a confirmation is shown
@@ -77,7 +78,8 @@ public object LoginOutcomeFile {
         // A receipt is a one-shot confirmation; an unreadable one is simply not shown.
         try {
             readAndRemove(pathFor(stateDir, head), nowMs)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("login_outcome_file.consume_receipt", failure)
             null
         }
 

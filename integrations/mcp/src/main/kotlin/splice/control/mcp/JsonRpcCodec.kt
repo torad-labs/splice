@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.GATEWAY_VERSION
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 private const val ID = "id"
@@ -28,7 +29,8 @@ internal class JsonRpcCodec(private val json: Json = Json { ignoreUnknownKeys = 
 
     fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp.json_rpc.parse", failure)
         null
     }
 

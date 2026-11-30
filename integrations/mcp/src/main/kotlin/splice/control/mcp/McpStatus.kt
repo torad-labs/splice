@@ -21,6 +21,7 @@ import splice.client.mcp.McpInventory
 import splice.client.mcp.McpSharing
 import splice.client.mcp.McpSourceKind
 import splice.client.mcp.McpWhy
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -99,7 +100,8 @@ internal class McpStatus(
         if (!Files.isReadable(status)) return null
         val lines = try {
             Files.readAllLines(status)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.status.read_proc_status", failure)
             return null
         }
         val kb = lines.firstOrNull { it.startsWith("VmRSS:") }?.filter(Char::isDigit)?.toLongOrNull()

@@ -1,14 +1,20 @@
 package splice.app.cli.auth
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
+import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
+import splice.core.wire.HttpStatus
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -125,13 +131,17 @@ class LoginCommandTest {
         assertTrue(printed.contains("splice: no provider 'nope' (providers: [anthropic, openrouter])"), printed)
     }
 
-    /** A head's name, or its command, is not a provider: `claude-fast login` and `splice login fast` say so and name
-     *  the providers, where they used to sign the head's provider in under the head's key. */
+    /** A custom head still launches, so its name and command still sign in: `claude-fast login` and `splice login
+     *  fast` sign in the provider the head sits on, under the provider's key, and say in the launch's words that
+     *  custom heads are deprecated and which word to use. This replaced a test pinning them as unknown providers. */
     @Test
-    fun `a head's name or command is an unknown provider`(@TempDir tmp: Path) {
+    fun `a head's name or command signs in its provider and says heads are deprecated`(@TempDir tmp: Path) {
         for (word in listOf("fast", "claude-fast")) {
             val printed = loginOn(tmp, FAST_HEAD_TOML, word)
-            assertTrue(printed.contains("splice: no provider '$word' (providers: [openrouter])"), printed)
+            val said = "splice: `$word` is a custom head, and custom heads are deprecated and will be removed in a " +
+                "coming release: sign in with `splice login openrouter`"
+            assertTrue(printed.contains(said), printed)
+            assertTrue(printed.contains("splice key set OPENROUTER_API_KEY --stdin"), printed)
             assertFalse(printed.contains("FAST_API_KEY"), printed)
         }
     }
@@ -144,6 +154,38 @@ class LoginCommandTest {
         val said = "splice: --discard has nothing to drop on 'anthropic'; " +
             "remove an account on the console's Accounts page"
         assertTrue(printed.contains(said), printed)
+    }
+
+    /** `claude` is what a person types for Claude (the acceptance walk did, and got "unknown head 'claude'"): with no
+     *  provider of that key, it names the one Claude provider, and the sign-in asks the daemon to add an account to
+     *  that provider by its key. The daemon is stood in for; the word's resolution is the real one. */
+    @Test
+    fun `splice login claude names the Claude provider of an install with no heads`(@TempDir tmp: Path) {
+        val config = tmp.resolve(".config").resolve("splice").resolve("splice.toml")
+        Files.createDirectories(config.parent)
+        Files.writeString(config, GATEWAY_ONLY_TOML)
+        val posted = mutableListOf<String>()
+        val signedIn = buildJsonObject {
+            put("id", "login-1")
+            put("state", "signed_in")
+            put("label", "Max")
+        }
+        val daemon = object : ClaudeCliSignInClient {
+            override fun mgmtKey(): String = "mgmt-key"
+            override fun getJson(url: String, key: String): JsonObject = signedIn
+            override fun postJson(url: String, key: String, body: String): JsonObject = signedIn.also { posted += url }
+            override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, signedIn)
+        }
+        val lines = mutableListOf<String>()
+        val output = TerminalOutput { lines += it }
+
+        val ok = UserHome.within(tmp) {
+            assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
+            runBlocking { LoginCommand(output, claudeCli = ClaudeCliSignIn(output, client = daemon)).login("claude") }
+        }
+
+        assertTrue(ok, "$lines")
+        assertEquals(listOf("/api/auth/anthropic/login"), posted.map { java.net.URI(it).path })
     }
 
     /** What `splice login <word>` prints over the config [toml], with the home redirected to [tmp]. */

@@ -29,7 +29,9 @@ internal class LaunchOwnerCommand(private val args: List<String>) : Command() {
         val pid = pidText.toLong()
         if (ProcessHandle.current().parent().map { it.pid() }.orElse(-1L) != pid) return 1
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
-        val head = resolveHead(topology, selector, baseUrl, kind) ?: return 1
+        // A sign-in names a provider, which no head is: there is no session to own, so nothing is recorded, and the
+        // launcher has nothing to warn about. A session that names no head is the failure the launcher reports.
+        val head = resolveHead(topology, selector, baseUrl, kind) ?: return if (kind == "session") 1 else 0
         LaunchOwners(StatePaths().stateDir).write(pid, LaunchDeclaration(head, baseUrl, kind, origin, terminal))
         return 0
     }

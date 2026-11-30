@@ -89,8 +89,9 @@
   count, and says to start with `claude` and /model; a local provider whose runtime is silent says so on its row. With
   the daemon stopped it says what the gateway serves is unknown. Mode and capability lines say what a gateway session
   gets. `splice doctor` counts an install as set up when the gateway serves a provider, and drops the per-head port
-  and head-count rows. `splice login <provider>` takes a provider's key only; a head's name is an unknown provider, and
-  `--label` on a Claude provider names the account its sign-in adds. `splice usage --json` is now version 2, with
+  and head-count rows. `splice login <provider>` takes a provider's key; `claude` names the one Claude provider. A head's name or
+  command still signs in to the provider it sits on and says, as its launch does, that custom heads are deprecated; it
+  goes when they do. `--label` on a Claude provider names the account its sign-in adds. `splice usage --json` is now version 2, with
   `providers` in place of `commands`. `GET /api/gateway` gains `providers[].books_key` and `unbuilt_providers`.
 - **A missing `seatd` runtime bundle or managed wrapper policy is an interactive aftercare item, not an automatic
   install (#888, #886).** `splice doctor` warns if Desktop is enabled and `seatd` or the managed wrapper settings are

@@ -7,6 +7,7 @@ package splice.app.cli.auth
 
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.SafeFailureText
@@ -32,6 +33,7 @@ internal class LoginCommand(
     // The flows' lines, which this verb prints to the terminal (LAYOUT-01: the flows no longer do).
     private val output: TerminalOutput = TerminalOutput { println(it) },
     private val openConsole: ConsoleAccountsOpen = DefaultConsoleAccountsOpen(output),
+    private val claudeCli: ClaudeCliSignIn = ClaudeCliSignIn(output),
 ) {
 
     private val codex = LoginCodex()
@@ -39,7 +41,6 @@ internal class LoginCommand(
     private val kimi = LoginKimi()
     private val muse = LoginMuse(output)
     private val cliSignIn = CliSignIn()
-    private val claudeCli = ClaudeCliSignIn(output)
 
     internal suspend fun login(
         arg: String?,
@@ -169,9 +170,31 @@ internal class LoginCommand(
     /** The provider [arg] names, by its key, with that key. Null, with the line that says why, when it names none. */
     private fun resolveTarget(arg: String?, topology: Topology): Pair<String, ProviderConfig>? {
         if (arg == null) return soleSignIn(topology)
-        topology.providers[arg]?.let { return arg to it }
+        val key = arg.takeIf { it in topology.providers }
+            ?: claudeProvider(arg, topology)
+            ?: headProvider(arg, topology)
+        key?.let { return it to topology.providers.getValue(it) }
         println("splice: no provider '$arg' (providers: ${topology.providers.keys.sorted()})")
         return null
+    }
+
+    /** `claude`, the command a person types for Claude, names the one Claude provider when no provider has that key:
+     *  `splice login claude` adds an account to it, the account the gateway runs Claude models on. */
+    private fun claudeProvider(arg: String, topology: Topology): String? =
+        topology.providers.filterValues { it.auth.kind == CLIENT_AUTH_KIND }.keys.singleOrNull()
+            ?.takeIf { arg == CLAUDE_COMMAND }
+
+    /** A custom head's name or command, which no provider has: the provider the head sits on, which is what the person
+     *  means, said in the words a head's launch uses (HeadsDeprecated), since a head that still launches must still
+     *  sign in. It goes when custom heads do. */
+    private fun headProvider(arg: String, topology: Topology): String? {
+        val provider = topology.resolveHeadKeys(arg).mapNotNull { topology.heads[it]?.provider }.distinct()
+            .singleOrNull()?.takeIf { it in topology.providers } ?: return null
+        println(
+            "splice: `$arg` is a custom head, and custom heads are deprecated and will be removed in a coming " +
+                "release: sign in with `splice login $provider`",
+        )
+        return provider
     }
 
     /** No arg: the sole provider with a sign-in, else the choice — never whichever happens to be declared first. */

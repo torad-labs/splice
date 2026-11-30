@@ -17,10 +17,10 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.BooksKeys
 import splice.core.topology.Topology
 import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriter
+import splice.core.topology.gateway.BooksKeys
 import splice.harness.agent.AgentSession
 import splice.modes.api.ModeCatalogReader
 import splice.topology.ConfigFindings

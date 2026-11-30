@@ -1,5 +1,5 @@
-// NEW: v0.4.0 FEATURES.md §11 — the lines `splice status` prints beyond the head table: the jar it runs
-// (DR-86: unreadable says so) and, for a head holding more than one account, which one it is on.
+// NEW: v0.4.0 FEATURES.md §11 — the lines `splice status` prints beyond the provider table: the jar it runs
+// (DR-86: unreadable says so) and, for a provider holding more than one account, which one it is on.
 // Split from StatusCommand.kt (concentration, 2026-09-13).
 package splice.app.cli.status
 
@@ -10,6 +10,7 @@ import splice.core.terminal.YELLOW
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.daemonclient.gateway.GatewayLineup
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.AccountPoolText
@@ -17,9 +18,10 @@ import splice.diagnostics.doctor.accounts.AccountPoolText
 internal class StatusExtras(private val accountPools: AccountPoolRead) {
     private val accountText = AccountPoolText()
 
-    /** v0.4.0 (FEATURES.md §11): a head holding more than one account says which one it is on; a
-     *  projection this process could not read says so rather than passing for "one account". */
-    fun printAccounts(port: Int, envReader: EnvReader) {
+    /** v0.4.0 (FEATURES.md §11): a provider holding more than one account says which one it is on; a projection this
+     *  process could not read says so rather than passing for "one account". Each line names the provider of [lineup]
+     *  whose books the pool is kept in (Nov 30, 2026); a pool no provider of the lineup claims is not said. */
+    fun printAccounts(port: Int, envReader: EnvReader, lineup: GatewayLineup) {
         when (val read = accountPools(port, envReader)) {
             is AccountPoolsRead.Unread -> println(
                 "  accounts  ${YELLOW}not readable$RESET: ${read.reason}" + read.fix?.let { " (fix: $it)" }.orEmpty(),
@@ -27,21 +29,25 @@ internal class StatusExtras(private val accountPools: AccountPoolRead) {
             is AccountPoolsRead.Read -> {
                 if (read.pools.isNotEmpty()) println()
                 read.pools.forEach { (key, view) ->
+                    val provider = lineup.owning(key) ?: return@forEach
                     val text = accountText.summary(view, read.accountNames[key].orEmpty())
-                    println("  accounts  $BOLD$key$RESET $text")
+                    println("  accounts  $BOLD${provider.key}$RESET $text")
                 }
             }
         }
     }
 
-    /** The harness (docs/specs/harness.md, decision 1): each declared capability on a line of its own, with the heads
-     *  it is on for (`off` when none) and its worker. None declared prints nothing, and no blank line either. */
+    /** The harness (docs/specs/harness.md, decision 1): each declared capability on a line of its own, with the
+     *  providers whose gateway sessions it is on for (`off` when none) and its worker. A session through the gateway
+     *  runs on its provider's key, so a capability is on for it when that key is among the capability's (Nov 30,
+     *  2026). None declared prints nothing, and no blank line either. */
     fun printCapabilities(topology: Topology) {
         if (topology.capabilities.isEmpty()) return
         println()
         val width = topology.capabilities.maxOf { it.name.length }
         topology.capabilities.forEach { c ->
-            val on = if (c.heads.isEmpty()) "off" else "on ${c.heads.joinToString(", ")}"
+            val providers = topology.providers.keys.filter(c::onFor)
+            val on = if (providers.isEmpty()) "off" else "on ${providers.joinToString(", ")}"
             println("  capability  $BOLD${c.name.padEnd(width)}$RESET  $on  ${c.work.worker.describe()}")
         }
     }

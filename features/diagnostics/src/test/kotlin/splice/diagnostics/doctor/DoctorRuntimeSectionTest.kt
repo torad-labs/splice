@@ -165,7 +165,7 @@ class DoctorRuntimeSectionTest {
     }
 
     // The row-level grade, added when the wall's retirement proof caught the report-level one
-    // passing for the wrong reason (2026-09-21). The arm below asserts `splice logs --head codex
+    // passing for the wrong reason (2026-09-21). The arm below asserts `splice logs --provider codex
     // --tail 50` appears SOMEWHERE in doctor's output — and that exact string is also produced by
     // the perf-tail row in DoctorProbeWrite, so deleting the fix from the error-counter row left
     // the whole report still containing it and the arm still green. A fix belongs to a row: this
@@ -180,7 +180,7 @@ class DoctorRuntimeSectionTest {
         val counters = rows.single { it.name == "head codex errors" }
         assertEquals(CheckStatus.WARN, counters.status, "non-zero errors are a WARN: $counters")
         assertEquals(
-            "splice logs --head codex --tail 50",
+            "splice logs --provider codex --tail 50",
             counters.fix,
             "the row that names the errors carries the verb that reads them: $counters",
         )
@@ -276,7 +276,7 @@ class DoctorRuntimeSectionTest {
             Files.writeString(perf, perfLines.joinToString("\n") + "\n")
             val (_, out) = runDoctor(env)
             assertTrue(out.contains("codex: 7 errors at the provider and 1 inside splice since the restart"), out)
-            assertTrue(out.contains("splice logs --head codex --tail 50"), out)
+            assertTrue(out.contains("splice logs --provider codex --tail 50"), out)
             assertTrue(out.contains("1 of last 4 turn(s) failed"), out)
             assertTrue(out.contains("error:conn-reset"), out)
             assertTrue(!out.contains("Everything checks out"), out)
@@ -299,7 +299,7 @@ class DoctorRuntimeSectionTest {
                     "splice held back 6 of them while it cooled down.",
                 "      Show the details",
                 "        Provider errors: 57. Errors inside splice: 91.",
-                "      fix   splice logs --head codex --tail 50",
+                "      fix   splice logs --provider codex --tail 50",
             ).joinToString("\n"),
             finding,
         )

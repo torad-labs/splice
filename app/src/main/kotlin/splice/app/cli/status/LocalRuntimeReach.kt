@@ -1,12 +1,12 @@
-// NEW: V4-415. Whether each local head's runtime answers right now, asked by `splice status`. A local
-// head boots even when its runtime is down (ChatArm logs it and turns fail until it is up), so the
-// wrapper and the key say nothing about whether a turn would work; the runtime's own answer does.
+// NEW: V4-415. Whether each local runtime answers right now, asked by `splice status` of every local provider. The
+// gateway serves a local provider even when its runtime is down (turns fail until it is up), so the config and the key
+// say nothing about whether a turn would work; the runtime's own answer does.
 package splice.app.cli.status
 
 import splice.app.provider.local.JdkHealthHttp
 import splice.app.provider.local.LocalProbeInputs
 import splice.app.server.HealthHttp
-import splice.core.topology.Topology
+import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.upstream.transport.LocalHttp
@@ -33,16 +33,17 @@ internal class LocalRuntimeReach(
         false
     }
 
-    /** Head key to the endpoint (`:8099` on this machine, `host:port` elsewhere) of each local head
-     *  whose runtime does not answer; a head that is not a local runtime is never probed. When [includeRemote]
-     *  is false, remote `local = true` runtimes outside loopback are skipped on this tick (#703). */
+    /** Each key of [runtimes] to the endpoint (`:8099` on this machine, `host:port` elsewhere) of its runtime when
+     *  that does not answer; one that is not a local runtime is never probed. `splice status` asks it of the
+     *  providers splice.toml declares, by provider key (Nov 30, 2026); the daemon's watch of what it runs. When
+     *  [includeRemote] is false, remote `local = true` runtimes outside loopback are skipped on this tick (#703). */
     fun notAnswering(
-        topology: Topology,
+        runtimes: Map<String, ProviderConfig>,
         env: EnvReader = EnvReader(System::getenv),
         includeRemote: Boolean = true,
     ): Map<String, String> {
-        val targets = topology.heads.mapNotNull { (key, head) ->
-            val provider = topology.providers[head.provider]?.takeIf { it.isLocal } ?: return@mapNotNull null
+        val targets = runtimes.mapNotNull { (key, config) ->
+            val provider = config.takeIf { it.isLocal } ?: return@mapNotNull null
             if (!includeRemote && !isLoopback(provider.baseUrl)) return@mapNotNull null
             val headers = probeInputs.headers(provider, probeInputs.bearer(key, provider, env))
             key to ProbeTarget(provider.baseUrl, headers)

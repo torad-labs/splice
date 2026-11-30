@@ -19,6 +19,7 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.ProviderRuntime
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal class ServedProviderAssembly(
@@ -31,6 +32,7 @@ internal class ServedProviderAssembly(
     private val logins = ProviderLogins()
     private val served = CopyOnWriteArrayList<ServedProvider>()
     private val runtimes = CopyOnWriteArrayList<ProviderRuntime>()
+    private val unbuilt = ConcurrentHashMap<String, String>()
 
     /** Each provider as the gateway serves it: a 0.6.4 file's head still says what its provider does not (HeadFallbacks). */
     private val providers = HeadFallbacks(topology).providers()
@@ -51,12 +53,16 @@ internal class ServedProviderAssembly(
     fun open() {
         providers.forEach { (provider, config) ->
             Cancellables.runCatchingCancellable { serve(provider, config) }.onFailure { failure ->
-                log("[$provider] not served by the gateway: ${SafeFailureText.render(failure)}\n")
+                val why = SafeFailureText.render(failure)
+                unbuilt[provider] = why
+                log("[$provider] not served by the gateway: $why\n")
             }
         }
     }
 
     override fun invoke(): List<ServedProvider> = served.toList()
+
+    override fun unbuilt(): Map<String, String> = unbuilt.toSortedMap()
 
     /** The direct routes join the heads in the daemon's drain and handover phases. */
     fun running(): List<ProviderRuntime> = runtimes.toList()

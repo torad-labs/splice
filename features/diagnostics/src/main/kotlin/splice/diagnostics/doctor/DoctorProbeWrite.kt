@@ -141,7 +141,7 @@ internal class DoctorProbeWrite(
         // A row with no time (perfRow reads it as 0) is never called old.
         val recent = ts <= 0L || ageMs <= RECENT_FAILURE_MS
         val status = if (recent && stillFailing(rows)) CheckStatus.WARN else CheckStatus.INFO
-        return DoctorCheck(name, status, detail, "splice logs --head $headKey --tail 50", fixKind = FixKind.COMMAND)
+        return DoctorCheck(name, status, detail, "splice logs --provider $headKey --tail 50", fixKind = FixKind.COMMAND)
     }
 
     /** Whether the head is failing NOW, judged on its newest turns: the newest one failed, or at least

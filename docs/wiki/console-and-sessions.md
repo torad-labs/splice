@@ -811,7 +811,7 @@ the interval (every 1, 2, 5, 10 or 15 minutes):
 
 Heads using an API key do not poll, and a login forwarded from Claude Code gets no usage reading. Set
 `CLAUDEX_QUOTA_POLL=off` in the daemon's environment to disable polling, then restart the daemon after pending work
-finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints commands, logins and
+finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints providers, logins and
 plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Account headroom** rail on
 Sessions. More on the figures is in
 [interpretability-and-observability.md](interpretability-and-observability.md#plan-usage-and-soft-warnings).

@@ -223,7 +223,7 @@ public class DoctorCommand(
         // so a busy daemon is contacted a single time and the split-brain check can't silently self-skip.
         val topology = (topo as? DoctorTopology.Parsed)?.topology
         val port = settings.controlPort(topology, envReader)
-        val snapshot = DaemonSnapshot(port, reads.health(port))
+        val snapshot = DaemonSnapshot(port, reads.health(port)).withGateway(reads, envReader)
         val pools = if (snapshot.unanswered == null) reads.accountPools(port, envReader) else null
         val runningTrace = if (snapshot.unanswered == null && topology != null) {
             (reads.trace(port, envReader, topology.heads.keys) as? DaemonRead.Answered)?.value

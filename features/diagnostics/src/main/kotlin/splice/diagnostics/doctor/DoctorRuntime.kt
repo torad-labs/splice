@@ -62,7 +62,7 @@ internal class DoctorRuntime {
                 } else {
                     errorSentence(h)
                 },
-                "splice logs --head ${h.key} --tail 50",
+                "splice logs --provider ${h.key} --tail 50",
                 fixKind = FixKind.COMMAND,
                 notes = DoctorCheckNotes(
                     details = if (limited) {
@@ -132,7 +132,7 @@ internal class DoctorRuntime {
             CheckStatus.FAIL,
             "WEDGED on ${h.turnPathStalled.joinToString(", ")}: requests are accepted but never " +
                 "answered (loopback probes timed out). This is the 91h-outage signature. After a restart, " +
-                "`splice logs --head <key> --tail 100` says why.",
+                "`splice logs --provider <key> --tail 100` says why.",
             "splice restart",
             fixKind = FixKind.COMMAND,
         )

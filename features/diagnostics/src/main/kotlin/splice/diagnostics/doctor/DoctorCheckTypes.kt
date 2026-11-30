@@ -7,7 +7,9 @@
 package splice.diagnostics.doctor
 
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayRead
 
 internal const val CHECK_DAEMON = "daemon"
 internal const val FIX_RESTART = "splice restart"
@@ -81,8 +83,13 @@ public enum class DoctorFix(public val wire: String) {
 internal typealias HealthView = DaemonProbe.HealthView
 
 /** V4-230: [probe] is what /health found, each case its own; a daemon too slow to answer is not a
- *  stopped one. */
-internal data class DaemonSnapshot(val port: Int, val probe: DaemonProbe.HealthProbe) {
+ *  stopped one. [gateway] is the lineup the daemon serves (GET /api/gateway), read once /health answered; null when
+ *  it was not asked (Nov 30, 2026). */
+internal data class DaemonSnapshot(
+    val port: Int,
+    val probe: DaemonProbe.HealthProbe,
+    val gateway: GatewayRead? = null,
+) {
     val health: HealthView? get() = (probe as? DaemonProbe.HealthProbe.Up)?.view
     val healthVersion: String? get() = health?.version
 
@@ -96,6 +103,10 @@ internal data class DaemonSnapshot(val port: Int, val probe: DaemonProbe.HealthP
         is DaemonProbe.HealthProbe.Slow -> "daemon slow to answer: /health waited ${probe.waitedMs}ms"
         is DaemonProbe.HealthProbe.Odd -> "the listener on :$port is not splice's daemon: ${probe.detail}"
     }
+
+    /** This snapshot with the lineup [reads] gives, asked only once /health answered. */
+    fun withGateway(reads: DaemonReads, env: EnvReader): DaemonSnapshot =
+        if (unanswered == null) copy(gateway = reads.gateway(port, env)) else this
 }
 
 /** The topology as doctor sees it: not written yet, readable, or broken (with the parse error, and for a

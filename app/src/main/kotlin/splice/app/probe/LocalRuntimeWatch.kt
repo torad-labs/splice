@@ -130,7 +130,8 @@ internal class LocalRuntimeWatch(
     internal fun tick() {
         val includeRemote = ticks % remoteEveryTicks == 0L
         ticks++
-        val probed = reach.notAnswering(topology, includeRemote = includeRemote)
+        val runtimes = topology.heads.mapNotNull { (key, head) -> topology.providers[head.provider]?.let { key to it } }
+        val probed = reach.notAnswering(runtimes.toMap(), includeRemote = includeRemote)
         val previous = silent.get().orEmpty()
         val now = if (includeRemote) probed else mergeUnprobedRemote(probed, previous)
         val before = silent.getAndSet(now).orEmpty()

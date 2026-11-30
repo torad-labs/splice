@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.status.StatusReadings
 import splice.app.cli.status.StatusTable
 import splice.app.control.api.HeadResolver
@@ -23,21 +22,14 @@ import splice.core.head.HeadHealth
 import splice.core.head.RefusingReading
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
-import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
-import splice.core.util.EnvReader
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
-import java.nio.file.Files
-import java.nio.file.Path
 
 private const val REASON = "the request carries `x`: claudex cannot carry a request field it does not recognize, " +
     "so the turn was not sent"
@@ -106,29 +98,14 @@ class RefusingHeadSurfacesTest {
     }
 
     @Test
-    fun `the status row of a refusing head says so in place of ready`(@TempDir bin: Path) {
-        val provider = ProviderConfig(
-            dialect = Dialect.OPENAI_RESPONSES,
-            baseUrl = "https://api.example.invalid/v1",
-            auth = AuthConfig(kind = "api-key", env = "TEST_KEY"),
+    fun `the status row of a refusing head's provider says so in place of ready`() {
+        val lineup = GatewayLineup(
+            listOf(GatewayProvider("p", servedModels = 1, booksKey = "claudex")),
         )
-        val head = HeadConfig(
-            provider = "p",
-            port = 3099,
-            discoveryPrefix = "claudex--",
-            pinnedModel = "m",
-            claude = ClaudeWrapperConfig(command = "claudex"),
-        )
-        Files.createSymbolicLink(bin.resolve("claudex"), bin.resolve("t"))
-        val vars = mapOf("SPLICE_BIN_DIR" to bin.toString(), "TEST_KEY" to "k")
 
         val row = StatusTable(CliPalette(ColorDepth.NONE))
-            .lines(
-                Topology(providers = mapOf("p" to provider), heads = mapOf("claudex" to head)),
-                EnvReader(vars::get),
-                StatusReadings(refusing = mapOf("claudex" to REASON)),
-            )
-            .single { it.contains("claudex") && it.contains("3099") }
+            .lines(lineup, StatusReadings(refusing = mapOf("claudex" to REASON)))
+            .single { it.contains("claudex") }
 
         assertTrue(row.contains("refusing every turn: $REASON"), row)
         assertFalse(row.contains("ready"), row)

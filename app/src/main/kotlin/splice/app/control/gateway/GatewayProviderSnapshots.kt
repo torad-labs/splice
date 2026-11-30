@@ -72,6 +72,7 @@ internal class GatewayProviderSnapshots {
             put("account_status", accountStatus)
             put("account_detail", accountDetail)
             put("desktop_only", desktopOnly)
+            put("books_key", provider.booksKey)
             put("mode", rule.mode.wire)
             put("total_count", models.size)
             put("served_count", servedCount)

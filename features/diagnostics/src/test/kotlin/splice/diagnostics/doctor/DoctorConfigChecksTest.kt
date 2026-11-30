@@ -19,14 +19,26 @@ import java.nio.file.Paths
 
 class DoctorConfigChecksTest {
 
+    // Nov 30, 2026: this test pinned "not set up yet" for a topology with no heads. A gateway-only install has none
+    // and is set up, so it was rewritten: no providers is what still needs setup.
     @Test
-    fun `a parsed topology with no heads is setup guidance, not a failure`() {
+    fun `a parsed topology with no providers is setup guidance, not a failure`() {
         val row = DoctorTestPorts.configChecks()
             .configurationChecks(DoctorTopology.Parsed(Topology()), Paths.get("/tmp/splice.toml"))
             .single { it.name == "topology" }
         assertEquals(CheckStatus.INFO, row.status)
         assertTrue(row.detail.contains("not set up yet"), row.detail)
         assertEquals("splice setup", row.fix)
+    }
+
+    @Test
+    fun `a gateway-only topology with providers and no heads is set up`(@TempDir tmp: Path) {
+        val gatewayOnly = TopologyLoader.parse(toml(tmp, projectMode = null).substringBefore("[heads.one]"))
+        val row = DoctorTestPorts.configChecks()
+            .configurationChecks(DoctorTopology.Parsed(gatewayOnly), Paths.get("/tmp/splice.toml"))
+            .single { it.name == "topology" }
+        assertEquals(CheckStatus.OK, row.status, row.toString())
+        assertEquals("/tmp/splice.toml, 1 provider(s): cloud", row.detail)
     }
 
     // V4-109: a key the operator wrote and did not get is a WARN that names it. Nothing pinned this

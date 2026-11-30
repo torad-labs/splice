@@ -165,7 +165,7 @@ internal class ControlServer(
         ports,
         guard,
         log,
-        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts),
+        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts, ports),
     )
 
     private val models = ModelsMount(heads, ports, guard)

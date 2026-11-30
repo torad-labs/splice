@@ -608,7 +608,7 @@ prints exactly this document:
 | --- | --- |
 | `splice sessions`, `splice session list` | A last line such as `Providers: available: codex (claude-codex--gpt-6.2-sol), ollama (claude-ollama--qwen3-coder) \| exhausted: anthropic (resets Dec 1, 9:00 AM CST) \| unavailable: kimi`; a partial provider is tagged `[partial]`. Nothing is added when the daemon doesn't answer. |
 | `splice sessions --json`, `splice session list --json` | The whole report as a top-level `availability` object beside `sessions` (each session's own `availability` field stays its `live`, `stale` or `gone` state). |
-| `splice usage --json` | Each command gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, from the command's head roster. |
+| `splice usage --json` | Each provider gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, computed by the same rules. |
 | `splice launch claude` | A warning before a launch onto an exhausted model; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options). |
 | Console **Accounts** | Each login's lane reads **serving now**, **next up**, **ready**, **at a limit** (or **back** with its time) or **needs sign-in**, from the same `GET /api/accounts` rows. See [Accounts](console-and-sessions.md#accounts). |
 

@@ -34,6 +34,8 @@ public data class DaemonAnswers(
     public val unmappedTiers: Map<String, Map<String, String>> = emptyMap(),
     /** The exact /api/accounts roster, not the auth endpoint's different account-pool denominator. */
     public val accounts: String = """{"accounts":[]}""",
+    /** The exact /api/gateway lineup, the providers the gateway serves and leaves out (Nov 30, 2026). */
+    public val gateway: String? = null,
 )
 
 /** The authoritative roster was read, or its exact read failure, shared by doctor and status. */

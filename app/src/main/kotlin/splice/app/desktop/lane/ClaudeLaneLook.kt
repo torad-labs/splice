@@ -28,9 +28,6 @@ internal class ClaudeLaneLook(topology: Topology, statePaths: StatePaths, log: L
         } else {
             ClaudeLaneReading(onDoor = false, said = RUNS_ON_HEAD)
         }
-
-    /** The line `splice status` prints. */
-    fun line(): String = reading().let { listOfNotNull(it.said, it.fix).joinToString("; ") }
 }
 
 private const val RUNS_ON_DOOR = "claude runs on splice's door"

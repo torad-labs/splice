@@ -494,7 +494,7 @@ Where it shows:
 - **`GET /api/usage`** (management key): each command's `usage.warn` as `{level, pct, source, reset}`, where `source` is
   `ratelimit`, `quota_5h`, `quota_7d`, `tokens5h` or `none`, and `reset` is when that window turns over. A provider refusal
   still pending forces `critical` at 100 with source `provider_reset`.
-- **`splice usage --json`**: every command's logins and their plan windows as one document.
+- **`splice usage --json`**: every provider's logins and their plan windows as one document.
 
 **Alerts and budgets.** The soft warning is separate from both. Login alerts fire when the last login that can serve a
 command passes 80% of a limit and when no login can serve it, each said once, and go to the program named by

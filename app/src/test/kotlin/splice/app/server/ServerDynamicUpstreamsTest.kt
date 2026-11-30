@@ -8,7 +8,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -68,12 +71,14 @@ class ServerDynamicUpstreamsTest {
                 oldStarted.countDown()
                 releaseOld.await(10, TimeUnit.SECONDS)
             })
-            val newBox = ChatBoxServer("new-box")
+            val restoredList = RestoredModelList()
+            val newBox = ChatBoxServer("new-box", onModels = restoredList::respond)
             val server = DynamicUpstreamsServer(dir)
             try {
                 server.writeUpstreams("""[{"name":"gpu-1","url":"${oldBox.baseUrl}"}]""")
                 server.start()
-                server.awaitUpstreamUrl("gpu-1", oldBox.baseUrl)
+                val admin = server.mint("ops@team.example")
+                val original = server.awaitModelReady(admin, "team-model", "gpu-1").getValue("gpu-1")
 
                 // Start turn 1 on session "sess-1" and pause it mid-flight on old-box (gpu-1).
                 val inflight = server.turnAsync("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn one")
@@ -85,8 +90,9 @@ class ServerDynamicUpstreamsTest {
                     val swapped = """[{"name":"gpu-2","url":"${secondBox.baseUrl}"},""" +
                         """{"name":"gpu-1","url":"${newBox.baseUrl}"}]"""
                     server.writeUpstreams(swapped)
-                    server.awaitUpstreamUrl("gpu-1", newBox.baseUrl)
-                    server.awaitUpstreamUrl("gpu-2", secondBox.baseUrl)
+                    // Both members must have published the model: one cannot stand in for the other.
+                    val replacement = server.awaitModelReady(admin, "team-model", "gpu-1", "gpu-2").getValue("gpu-1")
+                    assertNotEquals(original["generation"], replacement["generation"])
 
                     // Turn 2 in the SAME session follows the server name "gpu-1" to new-box (gpu-2 is listed first).
                     val second = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn two")
@@ -96,7 +102,6 @@ class ServerDynamicUpstreamsTest {
                     // OpenAI chat route also serves from the updated directory without restart.
                     server.writeUpstreams("""[{"name":"gpu-1","url":"${newBox.baseUrl}"}]""")
                     server.awaitUpstreamCount(1)
-                    awaitListed(server, "team-model")
                     val openAi = server.turn("/claude-dyn/v1/chat/completions", prompt = "openai turn")
                     assertEquals(200, openAi.statusCode(), openAi.body())
                     assertTrue("new-box" in openAi.body(), openAi.body())
@@ -107,12 +112,13 @@ class ServerDynamicUpstreamsTest {
                     assertEquals(200, first.statusCode(), first.body())
                     assertTrue("old-box" in first.body(), first.body())
 
-                    verifyMalformedAndEmptyRecovery(server, newBox.baseUrl)
+                    verifyMalformedAndEmptyRecovery(server, admin, newBox.baseUrl, restoredList)
                 } finally {
                     secondBox.stop()
                 }
             } finally {
                 releaseOld.countDown()
+                restoredList.release()
                 server.close()
                 oldBox.stop()
                 newBox.stop()
@@ -186,7 +192,13 @@ class ServerDynamicUpstreamsTest {
         emptyMap(),
     )
 
-    private suspend fun verifyMalformedAndEmptyRecovery(server: DynamicUpstreamsServer, baseUrl: String) {
+    private suspend fun verifyMalformedAndEmptyRecovery(
+        server: DynamicUpstreamsServer,
+        admin: String,
+        baseUrl: String,
+        restoredList: RestoredModelList,
+    ) {
+        val prior = server.readinessMembers(admin).getValue("gpu-1")
         // Malformed file preserves last-known-good server and keeps serving.
         server.writeUpstreams("{not valid json")
         val duringBad = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn three")
@@ -201,18 +213,41 @@ class ServerDynamicUpstreamsTest {
         val emptyOpenAi = server.turn("/claude-dyn/v1/chat/completions", prompt = "empty openai")
         assertEquals(503, emptyOpenAi.statusCode(), emptyOpenAi.body())
 
+        restoredList.hold()
         server.writeUpstreams("""{"upstreams":[{"name":"gpu-1","url":"$baseUrl"}]}""")
-        server.awaitUpstreamUrl("gpu-1", baseUrl)
+        // The old health-only barrier can already succeed with the new generation's model response still held.
+        val warming = server.awaitChecked(admin, "gpu-1")
+        assertNotEquals(prior["generation"], warming["generation"])
+        assertEquals(JsonNull, warming["models"])
+
+        restoredList.release()
+        val published = server.awaitModelReady(admin, "team-model", "gpu-1").getValue("gpu-1")
+        assertEquals(warming["generation"], published["generation"])
         val recovered = server.turn("/claude-dyn/v1/messages", sessionId = "sess-1", prompt = "turn five")
         assertEquals(200, recovered.statusCode(), recovered.body())
         assertTrue("new-box" in recovered.body(), recovered.body())
     }
 }
 
+/** Holds the loopback model response only after the tested address has been fully removed. */
+private class RestoredModelList {
+    private val released = CountDownLatch(1)
+    private val held = AtomicBoolean(false)
+
+    fun hold() = held.set(true)
+
+    fun release() = released.countDown()
+
+    fun respond(): String {
+        if (held.get()) check(released.await(10, TimeUnit.SECONDS)) { "the restored roster was never released" }
+        return TEAM_MODEL_ROSTER
+    }
+}
+
 internal class ChatBoxServer(
     private val label: String,
     private val onChat: () -> Unit = {},
-    private val onModels: () -> String = { """{"data":[{"id":"team-model"}]}""" },
+    private val onModels: () -> String = { TEAM_MODEL_ROSTER },
 ) {
     private val handlers = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -396,22 +431,38 @@ internal class DynamicUpstreamsServer(
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
+    fun readinessMembers(admin: String): Map<String, JsonObject> {
+        val reply = readiness(admin)
+        assertTrue(reply.statusCode() == 200 || reply.statusCode() == 503, reply.body())
+        return Json.parseToJsonElement(reply.body()).jsonObject.getValue("pools").jsonArray.single().jsonObject
+            .getValue("members").jsonArray.map { it.jsonObject }
+            .associateBy { it.getValue("name").jsonPrimitive.content }
+    }
+
+    suspend fun awaitModelReady(admin: String, model: String, vararg names: String): Map<String, JsonObject> {
+        val id = JsonPrimitive(model)
+        return awaitObservation {
+            readinessMembers(admin).takeIf { members ->
+                names.all { name -> (members[name]?.get("models") as? JsonArray)?.contains(id) == true }
+            }
+        }
+    }
+
+    suspend fun awaitChecked(admin: String, name: String): JsonObject = awaitObservation {
+        readinessMembers(admin)[name]?.takeIf { it["readiness"] == JsonPrimitive("ready") }
+    }
+
     fun writeUpstreams(json: String) {
         Files.writeString(upstreamsFile, json)
     }
 
-    suspend fun awaitUpstreamUrl(name: String, expectedUrl: String) = withTimeout(10_000) {
-        while (true) {
-            val rows = upstreams().getValue("upstreams").jsonArray.map { it.jsonObject }
-            if (rows.any { matchesHealthy(it, name, expectedUrl) }) return@withTimeout
+    private suspend fun <T : Any> awaitObservation(read: () -> T?): T = withTimeout(10_000) {
+        var observed = read()
+        while (observed == null) {
             delay(API_CHECK_INTERVAL_MS)
+            observed = read()
         }
-    }
-
-    private fun matchesHealthy(row: JsonObject, name: String, expectedUrl: String): Boolean {
-        val sameTarget = row["name"]?.jsonPrimitive?.content == name &&
-            row["url"]?.jsonPrimitive?.content == expectedUrl
-        return sameTarget && row["healthy"]?.jsonPrimitive?.content == "true"
+        observed
     }
 
     suspend fun awaitUpstreamCount(expected: Int) = withTimeout(10_000) {
@@ -481,8 +532,5 @@ internal class DynamicUpstreamsServer(
     }
 }
 
-private suspend fun awaitListed(server: DynamicUpstreamsServer, id: String) = withTimeout(10_000) {
-    while (server.openAiModels(id).statusCode() != 200) delay(API_CHECK_INTERVAL_MS)
-}
-
+private const val TEAM_MODEL_ROSTER = """{"data":[{"id":"team-model"}]}"""
 private const val API_CHECK_INTERVAL_MS = 50L

@@ -25,6 +25,8 @@
 // ([UpstreamLease.refused]).
 package splice.core.pool
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import splice.core.failure.Decline
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
@@ -53,6 +55,16 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
     /** Whether a check of it has come back yet. */
     var asked: Boolean = false
     var inflight: Int = 0
+    private val readiness = MutableStateFlow<UpstreamReadyEpoch?>(null)
+    val identity = UpstreamIdentity(config, readiness.asStateFlow())
+
+    fun probeState(): UpstreamProbeState = UpstreamProbeState(identity, healthy, asked, readiness.value)
+
+    fun hold(pool: UpstreamPool): UpstreamLease = UpstreamLease(pool, this).also { inflight++ }
+
+    fun retire() {
+        readiness.value = null
+    }
 
     fun reading(provider: String): UpstreamReading =
         UpstreamReading(provider, config.name, config.url, healthy, inflight)
@@ -63,6 +75,7 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
             log("[$provider] upstream ${config.name} $why; $others until it passes a health check\n")
         }
         healthy = false
+        readiness.value = null
     }
 
     fun markChecked(provider: String, ready: Boolean, said: String, othersUp: Boolean, log: LogSink) {
@@ -73,6 +86,7 @@ internal class UpstreamMember(val config: UpstreamConfig, var healthy: Boolean) 
             if (!healthy) log("[$provider] upstream ${config.name} passed its health check; it takes turns$again\n")
             healthy = true
             held = false
+            if (readiness.value == null) readiness.value = UpstreamReadyEpoch()
         } else {
             // A server held out from the start says why at its first check, as one taken out does when it goes down.
             markDown(provider, "failed its health check ($said)", othersUp, log, loud = healthy || held && first)
@@ -99,7 +113,7 @@ public class UpstreamPool(
     public val recheckSeconds: Long = 1,
 ) {
     private var members: List<UpstreamMember> = upstreams.map { UpstreamMember(it, startHealthy) }
-    private val homes = SessionHomes()
+    private val choices = UpstreamChoices(this)
 
     // The most turns each server takes at once (server mode's `inflight_per_upstream`); 0 takes any number.
     private var each = cap
@@ -114,6 +128,10 @@ public class UpstreamPool(
     /** Whether any server can take a turn. */
     public val up: Boolean
         @Synchronized get() = members.any { it.healthy }
+
+    /** Active member generations and their probe state, in directory order. */
+    public val probeStates: List<UpstreamProbeState>
+        @Synchronized get() = members.map { it.probeState() }
 
     /** Every server as it reads now, in the pool's current order. */
     @Synchronized
@@ -134,7 +152,9 @@ public class UpstreamPool(
         val nextConfigSet = nextConfigs.toSet()
         members = nextConfigs.map { cfg -> previousByConfig[cfg] ?: UpstreamMember(cfg, startHealthy) }
         val added = nextConfigs.filter { it !in previousByConfig }
-        val removed = previous.map { it.config }.filter { it !in nextConfigSet }
+        val retired = previous.filter { it.config !in nextConfigSet }
+        retired.forEach(UpstreamMember::retire)
+        val removed = retired.map { it.config }
         return UpstreamDiff(added = added, removed = removed, changed = true)
     }
 
@@ -171,31 +191,36 @@ public class UpstreamPool(
         val reserved = turn != null && reservations.remove(turn)
         val healthy = members.filter { it.healthy }
         val open = open(healthy, reserved) ?: return null
-        val home = homes.of(session)?.let { name -> healthy.firstOrNull { it.config.name == name } }
-        val chosen = choose(open, home, preferred)
-        // A session with no healthy home makes its home where its turn went; one whose home is only full keeps it.
-        val moves = home == null && chosen.healthy
-        if (session != null && moves) homes.served(session, chosen.config.name)
-        chosen.inflight++
-        return UpstreamLease(this, chosen)
+        return choices.take(healthy, open, preferred, session)
     }
 
-    /** The server of [open] a turn goes to: its session's healthy [home] while that one has room, the least busy when
-     *  it is full, and for a turn with no home [preferred] while that one has room, else the least busy. */
-    private fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
-        home != null && home in open -> home
-        home != null -> open.minBy { it.inflight }
-        else -> open.firstOrNull { it.config.name == preferred } ?: open.minBy { it.inflight }
+    /** Takes a slot on a checked eligible member. A translated server turn consumes its existing reservation [turn]
+     *  under the same lock as eligibility and capacity; its session home counts only inside the eligible cohort. */
+    @Synchronized
+    public fun offer(
+        allowed: UpstreamCandidates,
+        preferred: String?,
+        cap: Int? = null,
+        session: String? = null,
+        turn: String? = null,
+    ): UpstreamOffer {
+        if (cap != null) each = cap
+        val reserved = turn != null && reservations.remove(turn)
+        val eligible = members.filter { allowed.allows(it.identity) }
+        if (eligible.isEmpty()) return UpstreamOffer.Unavailable
+        val totalRoom = room(members.filter { it.healthy })
+        val available = open(eligible, reserved, totalRoom) ?: return UpstreamOffer.Full
+        return UpstreamOffer.Held(choices.take(eligible, available, preferred, session))
     }
 
     /** Healthy servers with room, or all servers if the uncapped legacy fallback applies; null if no lease is possible. */
-    private fun open(healthy: List<UpstreamMember>, reserved: Boolean): List<UpstreamMember>? {
+    private fun open(healthy: List<UpstreamMember>, reserved: Boolean, totalRoom: Long? = null): List<UpstreamMember>? {
         if (each <= 0) {
             val available = if (healthy.isEmpty() && allowUnhealthyFallback) members else healthy
             return available.takeIf { it.isNotEmpty() }
         }
         val roomy = healthy.filter { it.inflight < each }
-        val spare = reserved || room(healthy) > reservations.size
+        val spare = reserved || (totalRoom ?: room(healthy)) > reservations.size
         return roomy.takeIf { spare && it.isNotEmpty() }
     }
 
@@ -208,11 +233,10 @@ public class UpstreamPool(
     private fun room(servers: List<UpstreamMember>): Long =
         servers.sumOf { (each - it.inflight).coerceAtLeast(0).toLong() }
 
-    /** What a health check of the exact server [upstream] found; ignored if that server was removed or replaced by a
-     *  different address under the same name while the check was in flight. */
+    /** What a health watcher saw. A result from a retired generation cannot affect its replacement. */
     @Synchronized
-    public fun checked(upstream: UpstreamConfig, healthy: Boolean, said: String) {
-        val member = members.firstOrNull { it.config == upstream } ?: return
+    public fun checked(identity: UpstreamIdentity, healthy: Boolean, said: String) {
+        val member = members.firstOrNull { it.identity === identity } ?: return
         val othersUp = members.any { it !== member && it.healthy }
         member.markChecked(provider, healthy, said, othersUp, log)
     }
@@ -248,6 +272,8 @@ public class UpstreamPool(
 public class UpstreamLease internal constructor(private val pool: UpstreamPool, private val member: UpstreamMember) {
     private var released = false
 
+    public val identity: UpstreamIdentity get() = member.identity
+    public val readyEpoch: UpstreamReadyEpoch? = member.identity.readyEpoch.value
     public val name: String get() = member.config.name
 
     /** The server's API root, without a trailing slash. */
@@ -266,6 +292,31 @@ public class UpstreamLease internal constructor(private val pool: UpstreamPool, 
     public fun release() {
         if (!released) pool.released(member)
         released = true
+    }
+}
+
+/** The same session/preference ordering inside either the ordinary or the model-eligible cohort. */
+private class UpstreamChoices(private val pool: UpstreamPool) {
+    private val homes = SessionHomes()
+
+    fun take(
+        candidates: List<UpstreamMember>,
+        open: List<UpstreamMember>,
+        preferred: String?,
+        session: String?,
+    ): UpstreamLease {
+        val home = homes.of(session)?.let { name -> candidates.firstOrNull { it.config.name == name } }
+        val chosen = choose(open, home, preferred)
+        // A session with no eligible home moves; one whose home is only full keeps its home.
+        val moves = home == null && chosen.healthy
+        if (session != null && moves) homes.served(session, chosen.config.name)
+        return chosen.hold(pool)
+    }
+
+    private fun choose(open: List<UpstreamMember>, home: UpstreamMember?, preferred: String?): UpstreamMember = when {
+        home != null && home in open -> home
+        home != null -> open.minBy { it.inflight }
+        else -> open.firstOrNull { it.config.name == preferred } ?: open.minBy { it.inflight }
     }
 }
 

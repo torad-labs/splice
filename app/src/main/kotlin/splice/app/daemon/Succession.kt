@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicLong
 /** Set by the launcher on a daemon it starts beside a running one: that daemon's pid. Empty on the first. */
 internal const val SPLICE_SUCCEEDS: String = "SPLICE_SUCCEEDS"
 
+internal const val RETIRE_PREDECESSOR_PARAM: String = "predecessor"
+
 /** Set by the launcher on every daemon it supervises, to the launcher's own marker (shim-N): this process can be
  *  handed over to and from, by a launcher of that build. */
 internal const val SPLICE_GENERATIONS: String = "SPLICE_GENERATIONS"
@@ -55,11 +57,14 @@ internal class Generations(private val env: EnvReader = EnvReader(System::getenv
 /** #523: the launcher's shell that started this daemon, and the one thing a daemon asks of it: the next daemon.
  *  Built once, as the daemon starts, so [pid] is the launcher and not whatever adopted this process had the
  *  launcher died since. */
-internal class Launcher(private val generations: Generations = Generations()) {
+internal class Launcher(
+    private val generations: Generations = Generations(),
+    private val container: ContainerWorker? = null,
+) {
     private val pid: Long? = parent()
     private val lastAsk = AtomicLong(NEVER_ASKED)
 
-    val supervises: Boolean get() = generations.supervised()
+    val supervises: Boolean get() = container != null || generations.supervised()
 
     /** Sends the launcher the signal `splice restart` sends it through systemd (SIGHUP), and says whether it was
      *  sent. One signal starts one daemon, so a second ask inside [REASK_NS] answers yes without sending: two
@@ -86,9 +91,12 @@ internal class Succession(
     private val env: EnvReader,
     private val lockWait: DaemonLockWait,
     private val err: TerminalOutput,
+    private val container: ContainerWorker? = null,
     private val ask: HandOverAsk = HandOverAsk { port ->
         (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.let { read ->
-            ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/retire", "POST", read.key)
+            // A timed-out POST can remain in the shared accept queue and be read by the next worker.
+            val target = container?.retirementTarget?.let { "?$RETIRE_PREDECESSOR_PARAM=$it" }.orEmpty()
+            ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/retire$target", "POST", read.key)
         }
     },
 ) {
@@ -103,12 +111,21 @@ internal class Succession(
     }
 
     private fun succeed(lock: DaemonLock, controlPort: Int): LockOutcome {
+        container?.requestingRetirement()
         val status = ask.ask(controlPort)
+        if (container?.recovering == true) return recoverAfterAsk(lock, controlPort, status)
         if (status == HTTP_ACCEPTED) return lockWait.awaitHandOver(lock)
         err.line(
             "[daemon] the daemon on :$controlPort did not take the hand-over (${status ?: "no answer"}); " +
                 "this start leaves it serving",
         )
         return lockWait.acquire(lock, controlPort)
+    }
+
+    private fun recoverAfterAsk(lock: DaemonLock, controlPort: Int, status: Int?): LockOutcome {
+        // The old listener can already be detached even when its worker still owns state.
+        if (status != HTTP_ACCEPTED && lockWait.peerServing(controlPort)) return LockOutcome.PEER_SERVING
+        err.line("[daemon] waiting for the predecessor to release state for container recovery")
+        return if (lock.awaitRelease()) LockOutcome.WON else LockOutcome.EXPIRED
     }
 }

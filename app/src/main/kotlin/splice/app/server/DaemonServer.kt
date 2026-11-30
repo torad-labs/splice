@@ -2,7 +2,8 @@
 // keys and the people kept under `<state>/server` and the listener that answers key holders, opened once the heads
 // are up and closed first at stop — or started and stopped live in-process from the console. A server mode that can't
 // start (a port another program holds, a PEM file that is no certificate, a keys file that cannot be read) is said in
-// the log and to every `splice server` verb, and leaves the rest of the daemon serving.
+// the log and to every `splice server` verb, and leaves the rest of the daemon serving. The listener reads provider
+// endpoints and live pools through DaemonServerUpstreams.
 package splice.app.server
 
 import kotlinx.coroutines.sync.Mutex
@@ -10,7 +11,6 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.ManagedHead
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
-import splice.app.share.ManagedSharedHeads
 import splice.core.config.ConfigService
 import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
@@ -18,44 +18,28 @@ import splice.core.server.ServerModRoutes
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
-import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
 import splice.observability.served.ServedMetricsExport
 import splice.server.ServerMode
-import splice.server.ServerReach
 import splice.server.TeamGateway
-import splice.server.backup.BackupRun
-import splice.server.backup.ServerBackupStore
-import splice.share.ShareMachine
-import splice.upstream.codemode.ProcessDispatchers
-import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path
-import java.time.Clock
-
-/** Runtime hooks supplied by [splice.app.Daemon] once heads and doors are assembled, kept so server mode can also be
- *  started or restarted live from the console without rebooting the whole daemon. */
-private data class ServerAttachments(
-    val heads: Map<String, ManagedHead>,
-    val served: ServedTurnBoard,
-    val gateway: TeamGateway?,
-    val mods: ServerModRoutes?,
-)
 
 internal class DaemonServer(
     topology: Topology,
     private val config: ConfigService,
-    private val turnKey: TurnKey,
+    turnKey: TurnKey,
     private val log: LogSink,
     /** splice's state folder; the server keeps its keys and its people under `server/` in it. */
-    private val stateDir: Path,
+    stateDir: Path,
     /** splice.toml's directory, which a relative `tls_cert` or `tls_key` is under. */
     private val configDir: Path,
     /** The pools of the providers that list upstreams (F4), as the heads' providers hold them. */
     private val pools: UpstreamPools,
 ) : ServerModeSource {
     private val lifecycleLock = Mutex()
+    private val binding = DaemonServerBinding(config, turnKey, log, stateDir, configDir, pools)
 
     @Volatile
     private var currentTopology: Topology = topology
@@ -79,17 +63,6 @@ internal class DaemonServer(
 
     @Volatile
     private var directories: List<UpstreamDirectoryPoll> = emptyList()
-
-    private val upstreams = DaemonHeadUpstreams(
-        pools = pools,
-        runtime = object : ServerRuntimeView {
-            override fun currentTopology(): Topology = currentTopology
-
-            override fun currentHeads(): Map<String, ManagedHead> = attachments?.heads.orEmpty()
-
-            override fun currentAvailability(): UpstreamStateReading? = availabilityPoll?.reading()
-        },
-    )
 
     init {
         // The pools hold server mode's per-upstream cap from their first turn, whoever sends it (#791).
@@ -203,18 +176,7 @@ internal class DaemonServer(
             UpstreamDirectoryPoll(provider, source, configDir, pools, log)
         }
         return Cancellables.runCatchingBestEffort {
-            val offered = ManagedSharedHeads(attached.heads, topology, config, ShareMachine(log).name())
-            val folder = stateDir.resolve(SERVER_STATE)
-            val env = EnvReader(System::getenv)
-            val io = ProcessDispatchers().io()
-            val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted)
-            ServerBackupStore(
-                topology.server.backup,
-                folder,
-                BackupRun(io, Clock.systemUTC(), ProcessWaiter(), log),
-            ).restoreIfEmpty(env)
-            ServerMode(topology.server, folder, io, log, upstreams = upstreams)
-                .also { it.open(address, offered, reach, configDir, secret(topology)) }
+            binding.open(topology, address, attached, adopted, poll)
         }.fold(
             onSuccess = { mode ->
                 availabilityPoll = poll?.also { it.open() }
@@ -244,19 +206,7 @@ internal class DaemonServer(
         metricsExport?.close()
         metricsExport = null
     }
-
-    /** The sign-in's client secret from the variable `client_secret_env` names; a variable named and unset is said,
-     *  since the identity provider will then refuse every code this server trades. */
-    private fun secret(topology: Topology): String? {
-        val name = topology.server.signin?.clientSecretEnv?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val value = EnvReader(System::getenv)(name)?.takeIf(String::isNotEmpty)
-        if (value == null) log("[server] sign-in: $name is not set, so the identity provider will refuse every code\n")
-        return value
-    }
 }
-
-// The server's folder under splice's state.
-private const val SERVER_STATE = "server"
 
 private const val NO_SERVER = "this daemon runs no server: splice.toml has no [server]"
 private const val STOPPED_REASON = "server mode is stopped"

@@ -8,27 +8,28 @@ package splice.server
 
 import splice.core.failure.Decline
 import splice.core.pool.PoolWalk
+import splice.server.pool.PoolModelTurn
 import splice.share.OutwardServer
 import splice.share.OutwardWay
-import splice.share.SharedHead
 import java.net.URI
 
-/** The way of one request for [path], which follows a server's API root, to the provider of [head], whose one
+/** The way of one request for [path], which follows a server's API root, to [command]'s provider, whose one
  *  server's API root is [base] when it has no pool in [upstreams]. In a pool it goes first to the server named
  *  [preferred], while that one is healthy, and a completion admitted as [turn] takes the place reserved for it. */
 internal class ProviderWay(
-    private val head: SharedHead,
+    private val command: ServedCommand,
     private val path: String,
     private val base: String,
     private val upstreams: UpstreamApi,
     preferred: String?,
     turn: String? = null,
+    private val model: PoolModelTurn? = null,
 ) : OutwardWay {
-    private val pool = upstreams.pool(head.key)
-    private val walk = pool?.let { PoolWalk(it, preferred, turn = turn) }
+    private val pool = upstreams.pool(command)
+    private val walk = pool?.let { PoolWalk(it, preferred, turn = turn, source = model) }
 
     // How the client hears a provider named that is one server.
-    private val alone = "the model server behind ${head.command}"
+    private val alone = "the model server behind ${command.name}"
 
     private var asked = false
 
@@ -42,11 +43,14 @@ internal class ProviderWay(
         val left = if (first) pool.up else walk.moved()
         val server = if (left) walk.server() else null
         // A server left to ask that the cap gives no place on: every one is full, and none is asked (#791).
-        if (left && server == null) full = pool.full()
+        if (left && server == null) full = pool.takeIf { model == null }?.full()
         return server?.let { OutwardServer(URI.create(it.url + path), "upstream ${it.name} of ${pool.provider}") }
     }
 
-    override fun noneTook(): String = full?.let(::busy) ?: upstreams.noneUp(head.key) ?: "$alone is not answering"
+    override fun noneTook(): String = when {
+        model != null -> "no current upstream for this model took the request"
+        else -> full?.let(::busy) ?: upstreams.noneUp(command)?.message ?: "$alone is not answering"
+    }
 
     /** What a request no server had a place for is told, [full] under the cap (#791): no server was asked. */
     private fun busy(full: Decline.UpstreamsFull): String =

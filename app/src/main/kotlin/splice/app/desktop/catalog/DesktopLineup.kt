@@ -11,6 +11,7 @@ import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.client.desktop.GatewayDiscovery
+import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.usage.QuotaFull
 
@@ -62,7 +63,10 @@ internal data class DesktopLineup(
      *  could not be picked at all; a key provider's own list still stays out where splice.toml names the models to
      *  show. */
     val picker: List<DoorModel>
-        get() = models.filter(::inPicker)
+        get() {
+            val pools = providers.filter { it.catalog.live().client.publishedOnly }.mapTo(HashSet()) { it.key }
+            return models.filter { it.provider in pools || inPicker(it) }
+        }
 
     private fun inPicker(model: DoorModel): Boolean {
         val provider = providers.firstOrNull { it.key == model.provider } ?: return false
@@ -71,13 +75,38 @@ internal data class DesktopLineup(
 
     /** The selector a session on [provider] starts on: its pinned model, or its first model when its pin is not in the
      *  door. */
-    fun pinnedOf(provider: ServedProvider): String =
-        provider.catalog.wrap(pinnedId(provider)).takeIf { find(it) != null }
-            ?: models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+    fun pinnedOf(provider: ServedProvider): String {
+        val current = provider.catalog.live()
+        val pin = pinnedId(provider, current)
+        val exact = pin.takeIf(String::isNotEmpty)?.let(current::wrap)?.takeIf { find(it) != null }
+        return exact ?: if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
+            ""
+        } else {
+            models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+        }
+    }
 
-    /** The model a session on [provider] that names none runs: the one splice.toml pins, else its first. */
-    fun pinnedId(provider: ServedProvider): String =
-        provider.pinnedModel ?: provider.catalog.availableModelIds().firstOrNull().orEmpty()
+    /** An unresolved explicit pin does not fall back to a declared row. */
+    fun pinnedId(provider: ServedProvider, current: ModelCatalog = provider.catalog.live()): String =
+        if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
+            current.pinnedModel
+        } else {
+            provider.pinnedModel ?: current.models.firstOrNull()?.id.orEmpty()
+        }
+
+    /** The provider's model for [tier], else the caller's model or pin. A live slot with no published model
+     *  stays unavailable rather than running a different model. */
+    fun modelForTier(provider: ServedProvider, tier: String, fallback: String? = null): String? {
+        val current = provider.catalog.live()
+        val dynamic = current.client.firstModel
+        val id = if (dynamic != null) current.client.tierModels[tier] else provider.tiers[tier]
+        val model = id ?: if (tier in dynamic?.tiers.orEmpty()) {
+            null
+        } else {
+            fallback ?: pinnedId(provider, current)
+        }
+        return model?.takeIf(String::isNotBlank)
+    }
 
     /** The door as it stands for a caller that may use only the providers [allowed] says: those providers, their models,
      *  and the catalog rows of those models, so every list and every route read from it serves no other. */
@@ -105,6 +134,13 @@ internal data class DesktopLineup(
             ?: discovery.selectorOf(selector)?.let { listed -> models.firstOrNull { it.model == listed } }
             ?: return standingFor(selector)?.takeIf { it != selector }?.let(::find)
         return providers.firstOrNull { it.key == model.provider }?.let { it to model }
+    }
+
+    /** Resolves a qualified selector without claiming that its provider currently lists the model. */
+    fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
+        val named = aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of) ?: return null
+        val model = ModelTierSuffix.strip(named.model).takeIf(String::isNotBlank) ?: return null
+        return providers.firstOrNull { it.key == named.provider }?.let { it to model }
     }
 
     private fun standingFor(selector: String): String? = aliases.canonical(selector).takeIf { it != selector }
@@ -139,7 +175,15 @@ internal class DesktopProviders(
     private val aliases: SelectorAliases,
     private val published: PublishedCatalog,
     private val modelPolicy: GatewayModelPolicySource = GatewayModelPolicySource { GatewayModelPolicy() },
+    private val poolModels: DoorPoolModels? = null,
 ) {
+    /** Only a caller's allowed, configured provider can say that lack of model evidence is transient. */
+    fun waiting(
+        lineup: DesktopLineup,
+        selector: String,
+        allowed: ProviderSelection = ProviderSelection { true },
+    ): Pair<ServedProvider, String>? = poolModels?.waiting(lineup, selector, allowed)
+
     /** The door now, with the catalog published last and the live gateway model serving policy. */
     suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog().copy(modelPolicy = modelPolicy()))
 

@@ -7,6 +7,8 @@ package splice.server
 import com.google.protobuf.ByteString
 import com.google.protobuf.UnknownFieldSet
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -15,18 +17,23 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
 import splice.core.topology.ServerTeams
 import splice.core.topology.ServerTelemetry
+import splice.server.keys.KeyImport
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
@@ -53,29 +60,35 @@ internal class ServerTelemetryRelayTest {
         collector.stop(0)
     }
 
-    private fun open(trustedProxies: List<String> = emptyList(), custom: Boolean = false): String {
+    private fun open(
+        trustedProxies: List<String> = emptyList(),
+        custom: Boolean = false,
+        lanes: String = "{}",
+        existingKey: String? = null,
+    ): String {
         val url = "http://127.0.0.1:${collector.address.port}/"
-        val telemetry = if (custom) {
-            configJson.decodeFromString<ServerTelemetry>(
-                """{"forward_to":"$url",
-                    "identity_attributes":{"person":"org.actor","email":"org.email","team":"org.team"}}""",
-            )
-        } else {
-            ServerTelemetry(url)
-        }
+        val identity = if (custom) """{"person":"org.actor","email":"org.email","team":"org.team"}""" else "{}"
+        val telemetry = configJson.decodeFromString<ServerTelemetry>(
+            """{"forward_to":"$url","identity_attributes":$identity,"lane_attributes":$lanes}""",
+        )
         val teams = ServerTeams(mapOf("team.example" to "core"))
         val server = rig.config.copy(telemetry = telemetry, teams = teams, trustedProxies = trustedProxies)
         rig.open(state, listOf(StandInHead(TestPorts.reserve())), server)
-        return rig.keyFor("ann@team.example")
+        return existingKey ?: rig.keyFor("ann@team.example")
     }
 
-    private fun post(signal: String, type: String, body: ByteArray, key: String, gzip: Boolean = false): Int {
+    private fun post(
+        signal: String,
+        type: String,
+        body: ByteArray,
+        key: String,
+        headers: List<Pair<String, String>> = emptyList(),
+    ): Int {
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/server/otlp/v1/$signal"))
             .header("content-type", type)
             .header("authorization", "Bearer $key")
-        if (gzip) request.header("content-encoding", "gzip")
-        val sent = if (gzip) gzipped(body) else body
-        val posted = request.POST(HttpRequest.BodyPublishers.ofByteArray(sent)).build()
+        headers.forEach { (name, value) -> request.header(name, value) }
+        val posted = request.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
         return http.send(posted, HttpResponse.BodyHandlers.discarding()).statusCode()
     }
 
@@ -89,8 +102,11 @@ internal class ServerTelemetryRelayTest {
             {"key":"user.email","value":{"stringValue":"mallory@evil.test"}},
             {"key":"service.name","value":{"stringValue":"claude-code"}}]},
             "scopeLogs":[{"logRecords":[{"body":{"stringValue":"record-one"}}]}]}]}"""
-        assertEquals(200, post("logs", "application/json", body.encodeToByteArray(), key, gzip = true))
+        val sentHeaders = listOf("X-Splice-Lane-Branch" to "main", "Content-Encoding" to "gzip")
+        val status = post("logs", "application/json", gzipped(body.encodeToByteArray()), key, headers = sentHeaders)
+        assertEquals(200, status)
         val (headers, got) = next()
+        assertNull(headers["x-splice-lane-branch"])
         assertNull(headers["content-encoding"], "the collector gets the body as it reads it")
         assertEquals(null, headers["authorization"])
         val entry = Json.parseToJsonElement(got.decodeToString()).jsonObject.getValue("resourceLogs").jsonArray.single()
@@ -167,6 +183,132 @@ internal class ServerTelemetryRelayTest {
             UnknownFieldSet.parseFrom(value.getField(1).lengthDelimitedList.single())
         }
         assertEquals(expected, resource.getField(1).lengthDelimitedList.map(::readKeyValue).toMap())
+    }
+
+    @Test
+    fun `authenticated logs and traces project only configured labels in either encoding`() {
+        val key = open(lanes = laneConfig)
+        val headers = listOf("x-sPLICE-LANE-branch" to "release/stable", "X-Splice-Lane-Other" to "unconfigured")
+        val expected = emailIdentity + ("work.branch" to "release/stable")
+        for ((signal, envelope) in listOf("traces" to "resourceSpans", "logs" to "resourceLogs")) {
+            assertEquals(200, post(signal, "application/json", laneJson(envelope), key, headers = headers))
+            val (jsonHeaders, json) = next()
+            assertEquals(expected, jsonAttributes(envelope, json))
+            assertEquals(200, post(signal, "application/x-protobuf", laneProto(signal), key, headers = headers))
+            val (protoHeaders, proto) = next()
+            assertEquals(expected, protoAttributes(proto))
+            for (sent in listOf(jsonHeaders, protoHeaders)) {
+                assertNull(sent["x-splice-lane-branch"])
+                assertNull(sent["x-splice-lane-other"])
+                assertNull(sent["authorization"])
+            }
+        }
+    }
+
+    @Test
+    fun `missing, repeated, malformed, oversized, credential-like or unlisted labels cannot be claimed in the body`() {
+        val key = open(lanes = laneConfig)
+        val name = "X-Splice-Lane-Branch"
+        val rejected = listOf(
+            emptyList(),
+            listOf(name to "release/stable", name to "release/stable"),
+            listOf(name to "release/stable, release/stable"),
+            listOf(name to "release\tstable"),
+            listOf(name to "a".repeat(65)),
+            listOf(name to key),
+            listOf(name to "other-branch"),
+        )
+        for (headers in rejected) {
+            assertEquals(200, post("logs", "application/json", laneJson("resourceLogs"), key, headers = headers))
+            assertEquals(emailIdentity, jsonAttributes("resourceLogs", next().second))
+            assertEquals(200, post("traces", "application/x-protobuf", laneProto(), key, headers = headers))
+            assertEquals(emailIdentity, protoAttributes(next().second))
+        }
+        assertEquals(401, post("traces", "application/x-protobuf", laneProto(), "invalid", headers = rejected[1]))
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `lane headers do not change OTLP metrics resources`() {
+        val key = open(lanes = laneConfig)
+        val headers = listOf("X-Splice-Lane-Branch" to "release/stable")
+        assertEquals(200, post("metrics", "application/json", laneJson("resourceMetrics"), key, headers = headers))
+        val expected = emailIdentity + ("work.branch" to "client-claim")
+        assertEquals(expected, jsonAttributes("resourceMetrics", next().second))
+        assertEquals(200, post("metrics", "application/x-protobuf", laneProto("metrics"), key, headers = headers))
+        assertEquals(expected, protoAttributes(next().second))
+    }
+
+    @Test
+    fun `a plain key owner has no email and its imported key cannot become a lane label`() = runTest {
+        val dir = Files.createDirectories(state.resolve("server"))
+        val prefix = "fixture"
+        val key = "$prefix-${"a7".repeat(10)}"
+        val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray()))
+        val imported = KeyImport("docs-bot", prefix, hash)
+        checkNotNull(ServerKeys(dir.resolve("keys.json"), Dispatchers.IO).importKey(imported))
+        ServerPeople(dir.resolve("people.json"), Dispatchers.IO).set("docs-bot", PersonSettings(team = "docs"))
+        open(lanes = laneConfig.replace("\"main\"", "\"$key\""), existingKey = key)
+        val expected = mapOf("splice.person" to "docs-bot", "splice.team" to "docs")
+        val headers = listOf("X-Splice-Lane-Branch" to key)
+        assertEquals(200, post("logs", "application/json", laneJson("resourceLogs"), key, headers = headers))
+        assertEquals(expected, jsonAttributes("resourceLogs", next().second))
+        assertEquals(200, post("traces", "application/x-protobuf", laneProto(), key, headers = headers))
+        assertEquals(expected, protoAttributes(next().second))
+    }
+
+    private val laneConfig =
+        """{"X-Splice-Lane-Branch":{"attribute":"work.branch","values":["main","release/stable"]}}"""
+
+    private val emailIdentity = mapOf(
+        "splice.person" to "ann@team.example",
+        "user.email" to "ann@team.example",
+        "splice.team" to "core",
+    )
+
+    private fun laneJson(envelope: String): ByteArray {
+        val scopes = when (envelope) {
+            "resourceSpans" -> """"scopeSpans":[{"spans":[{"name":"example-span"}]}]"""
+            "resourceLogs" -> """"scopeLogs":[{"logRecords":[{"body":{"stringValue":"example-log"}}]}]"""
+            else -> """"scopeMetrics":[{"metrics":[{"name":"example-metric"}]}]"""
+        }
+        return """{"$envelope":[{"resource":{"attributes":[
+            {"key":"work.branch","value":{"stringValue":"client-claim"}},
+            {"key":"user.email","value":{"stringValue":"client-email"}}]},$scopes}]}""".encodeToByteArray()
+    }
+
+    private fun laneProto(signal: String = "traces"): ByteArray {
+        val resource = message(
+            1 to keyValue("work.branch", "client-claim"),
+            1 to keyValue("user.email", "client-email"),
+        )
+        val record = when (signal) {
+            "traces" -> message(5 to "example-span".utf8())
+            "logs" -> message(5 to message(1 to "example-log".utf8()))
+            else -> message(1 to "example-metric".utf8())
+        }
+        return message(1 to message(1 to resource, 2 to message(2 to record))).toByteArray()
+    }
+
+    private fun jsonAttributes(envelope: String, body: ByteArray): Map<String, String> {
+        val attrs = Json.parseToJsonElement(body.decodeToString()).jsonObject.getValue(envelope).jsonArray.single()
+            .jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray
+        val values = attrs.associate {
+            it.jsonObject.getValue("key").jsonPrimitive.content to
+                it.jsonObject.getValue("value").jsonObject.getValue("stringValue").jsonPrimitive.content
+        }
+        assertEquals(attrs.size, values.size, "resource attribute keys must be unique")
+        return values
+    }
+
+    private fun protoAttributes(body: ByteArray): Map<String, String> {
+        val resource = (1..2).fold(UnknownFieldSet.parseFrom(body)) { fields, _ ->
+            UnknownFieldSet.parseFrom(fields.getField(1).lengthDelimitedList.single())
+        }
+        val attrs = resource.getField(1).lengthDelimitedList.map(::readKeyValue)
+        val values = attrs.toMap()
+        assertEquals(attrs.size, values.size, "resource attribute keys must be unique")
+        return values
     }
 
     @Test

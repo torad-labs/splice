@@ -42,7 +42,12 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
      *  A second attempt from THIS process loses without opening anything (DR-162 — opening and
      *  closing a descriptor would drop the lock we already hold); another PROCESS holding it makes
      *  tryLock return null, and there closing our own fresh descriptor is harmless. */
-    public fun tryAcquire(): Boolean {
+    public fun tryAcquire(): Boolean = acquire { it.tryLock() }
+
+    /** A supervisor-authorized cold recovery waits for the owning process's actual release. */
+    internal fun awaitRelease(): Boolean = acquire { it.lock() }
+
+    private inline fun acquire(claim: (FileChannel) -> FileLock?): Boolean {
         val path = lockFile.toAbsolutePath().normalize()
         if (!heldPaths.add(path)) return false
         var won = false
@@ -53,18 +58,18 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
                 StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE,
             )
-            val fl = try {
-                ch.tryLock()
+            try {
+                val fl = claim(ch)
+                if (fl != null) {
+                    channel = ch
+                    lock = fl
+                    held = path
+                    won = true
+                }
             } catch (_: OverlappingFileLockException) {
-                null
-            }
-            if (fl == null) {
-                ch.close()
-            } else {
-                channel = ch
-                lock = fl
-                held = path
-                won = true
+                // An overlapping holder in this JVM is not a successor.
+            } finally {
+                if (!won) ch.close()
             }
         } finally {
             // Every non-winning exit — a peer process holds it, or the open itself threw — hands

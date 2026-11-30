@@ -13,6 +13,7 @@ internal class ServerMeteringChecks(private val topology: Topology) {
     private val server = topology.server
 
     fun findings(): List<TopologyFinding> = listOfNotNull(prefix(), identity()) +
+        server.telemetry?.let { ServerTelemetryLaneChecks(it).findings() }.orEmpty() +
         server.costMeters.flatMap { (name, meter) -> meter(name, meter) }
 
     private fun prefix(): TopologyFinding? =

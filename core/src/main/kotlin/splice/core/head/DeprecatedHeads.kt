@@ -32,7 +32,7 @@ public class DeprecatedHeads(
     public fun all(onGateway: Boolean): List<Said> = topology.heads.entries.mapNotNull { (key, head) ->
         val command = head.claude.command?.takeIf { it.isNotBlank() } ?: key
         if (command == CLAUDE_COMMAND || !stillHas(key, head, command)) return@mapNotNull null
-        val selector = head.pinnedModel.takeIf { it.isNotBlank() }?.let { head.discoveryPrefix + it }
+        val selector = ConfiguredHeadSelector.of(head)
         Said(command, selector, line(command, selector, onGateway))
     }
 

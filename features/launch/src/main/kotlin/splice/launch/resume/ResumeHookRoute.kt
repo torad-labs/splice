@@ -50,6 +50,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
+import splice.launch.LaunchModelSelection
 import splice.launch.LaunchSpec
 import java.io.IOException
 import java.nio.file.FileSystemException
@@ -192,7 +193,9 @@ public class ResumeHookRoute(
         return rewrite(managed, transcript, checkNotNull(managed.spec), hook.sessionId)
     }
 
-    private fun rewrite(managed: LaunchHead, transcript: Path, spec: LaunchSpec, sessionId: String): String? {
+    private fun rewrite(managed: LaunchHead, transcript: Path, boot: LaunchSpec, sessionId: String): String? {
+        val spec = boot.currentFor(managed.catalog)?.heldByClient()
+            ?: return LaunchModelSelection.PINNED_MODEL_UNAVAILABLE
         val pinnedModel = spec.models.pinnedModel
         val rewritten = Cancellables.runCatchingCancellable {
             val offered = spec.models.availableModelIds.takeUnless { spec.gateway.clientModels }

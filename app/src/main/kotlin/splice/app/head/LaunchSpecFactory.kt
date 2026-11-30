@@ -118,12 +118,12 @@ internal class LaunchSpecFactory(
 
     /** What the head's session may run on: its pinned row, roster, labels, tier slots and launch window. */
     private fun modelsOf(ctx: ProviderBuild): LaunchModels = LaunchModels(
-        pinnedModel = ctx.head.pinnedModel,
+        pinnedModel = ctx.catalog.pinnedModel,
         discoveryPrefix = ctx.head.discoveryPrefix,
         availableModelIds = ctx.catalog.availableModelIds(),
         modelLabels = ctx.catalog.models.associate { it.id to it.label.ifEmpty { it.id } },
         tiers = ModelTiers(
-            byTier = ctx.head.tierModels(),
+            byTier = ctx.catalog.client.tierModels,
             candidates = ctx.catalog.tierModelIds(),
             // V4-232: the rows the client resolves as a Claude model it knows (their `client_model`).
             modelOverrides = ctx.catalog.presented.overrides,

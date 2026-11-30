@@ -84,6 +84,11 @@ class UpstreamCompletionProbeTest {
     }
 
     private fun answer(name: String, exchange: HttpExchange) {
+        // This fixture controls health/completion answers, not the separate model listing.
+        if (exchange.requestURI.path == "/v1/models") {
+            exchange.sendResponseHeaders(404, -1)
+            return
+        }
         val body = exchange.requestBody.use { String(it.readBytes()) }
         val headers = exchange.requestHeaders.entries.associate { (key, values) -> key.lowercase() to values.first() }
         asked += Asked(name, "${exchange.requestMethod} ${exchange.requestURI.path}", headers, body)
@@ -375,7 +380,7 @@ class UpstreamCompletionProbeTest {
         landed()
         nextRound()
         assertEquals(listOf(true, false), healthy(pool))
-        assertEquals(setOf("GET /health"), asked.map { it.call }.toSet(), "only /health is ever asked")
+        assertEquals(setOf("GET /health"), asked.map { it.call }.toSet(), "the liveness probe asks /health")
         assertEquals(setOf("blue"), asked.map { it.headers["x-box-team"] }.toSet())
         answers["gpu-1"] = Answer.Reply(503, "")
         nextRound()

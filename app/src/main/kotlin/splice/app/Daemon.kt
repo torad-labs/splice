@@ -12,6 +12,7 @@
 // constructor, fields, start(), and stop(); everything else delegates to those collaborators.
 package splice.app
 
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
+import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.LaunchTopology
@@ -184,6 +186,7 @@ public class Daemon(
         log,
     ).also { it.compaction = compactionInstructions }
 
+    private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
     private val controlPlane = ControlPlane(
         DaemonEnvironment(statePaths, config, mgmtKey, log),
         shutdownDaemon,
@@ -195,18 +198,10 @@ public class Daemon(
         BootedTopology(
             digest = topologyDigest,
             path = topologyPath,
-            declaredHeads = DeclaredHeads {
-                topology.heads.mapValues { (_, head) ->
-                    val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
-                    // One row per declared tier: a model behind two tiers is two declared slots.
-                    val tiers = head.tierModels()
-                    val declared = head.models?.flatMap { model ->
-                        tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
-                            .ifEmpty { listOf(model.copy(slot = null)) }
-                    } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
-                    DeclaredHead(head.provider, declared, family)
-                }
-            },
+            models = BootedModelSources(
+                declaredHeads(),
+                poolCatalogKeys.filterValues { topology.providers[it]?.discovery?.disabledByExclude != true },
+            ),
             running = topologyWindows,
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
@@ -403,9 +398,9 @@ public class Daemon(
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
-        val rosterProviders = rosterProviders(legacySolo)
+        val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
-        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders)
+        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
         // Start heads BEFORE opening the control plane so a launch-shim that sees /health and
         // immediately POSTs /launch/<head> does not race a still-binding head (503 head is not
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds
@@ -414,7 +409,7 @@ public class Daemon(
         // After the heads, which build the shared books first: one runtime per provider, serving the gateway.
         providers.open()
         headProbes.startRuntimeWatch(
-            topology,
+            topology.copy(heads = topology.heads.filterValues { it.provider !in topology.server.upstreams }),
             controlPlane.probeScope,
             log,
             LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
@@ -430,9 +425,7 @@ public class Daemon(
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         controlPlane.serverMode = server
-        // The desktop door, on the control port, choosing among these heads.
-        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters)
-        controlPlane.desktop = desktop
+        openDesktop(controlPort)
         joinAntigravity()
         controlPlane.start(
             controlPort = controlPort,
@@ -452,6 +445,19 @@ public class Daemon(
         log("[daemon] up: control :$controlPort, heads ${heads.keys}$degraded\n")
     }
 
+    private suspend fun openDesktop(controlPort: Int) {
+        val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
+        val openingRevision = changes.value
+        desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
+        controlPlane.desktop = desktop
+        if (topology.server.upstreams.isNotEmpty()) {
+            controlPlane.probeScope.launch {
+                // Do not miss a change during open; the publisher always reads the current snapshot.
+                changes.dropWhile { it == openingRevision }.collect { desktop.republish() }
+            }
+        }
+    }
+
     /** desktop-antigravity: Antigravity's models are asked of agy in the background, since agy asks Google for them;
      *  once they arrive Desktop's list is published again with them. */
     private fun joinAntigravity() {
@@ -463,13 +469,38 @@ public class Daemon(
     /** Assembles every head and starts each one as it is built (HeadBoot). #525: the first heads serve before the
      *  last is assembled, and no re-read of splice.toml runs until every head has attached to it. */
 
+    private fun declaredHeads(): DeclaredHeads = DeclaredHeads {
+        topology.heads.mapValues { (_, head) ->
+            val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
+            val tiers = head.tierModels()
+            // One row per declared tier: a model behind two tiers is two declared slots.
+            val declared = head.models?.flatMap { model ->
+                tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
+                    .ifEmpty { listOf(model.copy(slot = null)) }
+            } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
+            DeclaredHead(head.provider, declared, family)
+        }
+    }
+
     /** Every endpoint asked what it serves: each head's provider by head key, and each provider the gateway serves with
      *  no head by the key its books live under. */
     private fun rosterProviders(legacySolo: Set<String>): Map<String, ProviderConfig> =
         topology.heads.mapNotNull { (key, head) ->
             val declared = topology.providers[head.provider] ?: return@mapNotNull null
-            key to buildInputs.effectiveProvider(key, declared, legacyKnobsGovern = key in legacySolo)
-        }.toMap() + providers.rosterProviders()
+            val effective = buildInputs.effectiveProvider(key, declared, legacyKnobsGovern = key in legacySolo)
+            key to effective.copy(picker = head.picker ?: effective.picker)
+        }.toMap().let { heads ->
+            heads + providers.rosterProviders().mapValues { (key, provider) ->
+                val head = heads[key]
+                val headDiscovers = head != null && head.discovery.enabled(head)
+                if (provider.isLocal && headDiscovers) provider.copy(picker = true) else provider
+            }
+        }
+
+    private fun firstModels(): Set<String> = providers.firstModels() + topology.heads.mapNotNull { (key, head) ->
+        val provider = topology.providers[head.provider] ?: return@mapNotNull null
+        key.takeIf { head.servedOn(provider).selectsFirstModel }
+    }
 
     private suspend fun assembleHeads(controlPort: Int, legacySolo: Set<String>): Map<String, String> {
         topologyWindows.assembling = true

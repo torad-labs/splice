@@ -481,6 +481,14 @@ class TopologyConfigOverridesTest {
 class QuirksConfigRetiredKnobTest {
 
     @Test
+    fun `a decoded compatibility key stays flat when serialized again`() {
+        val text = """{"effort_ceiling":"max","replay_reasoning":false}"""
+        val quirks = Json.decodeFromString<QuirksConfig>(text)
+        val encoded = Json.encodeToString(QuirksConfig.serializer(), quirks)
+        assertEquals(Json.parseToJsonElement(text), Json.parseToJsonElement(encoded))
+    }
+
+    @Test
     fun `compact_effort fails loudly at config load, naming the fix`() {
         val ex = assertThrows(IllegalArgumentException::class.java) { QuirksConfig(compactEffort = "low") }
         assertTrue("compact_effort" in ex.message!! && "retired" in ex.message!!, ex.message)

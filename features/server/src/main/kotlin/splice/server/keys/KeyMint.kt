@@ -5,6 +5,7 @@ package splice.server.keys
 
 import splice.core.topology.SERVER_KEY_ID_LENGTH
 import splice.core.topology.SERVER_KEY_MINTED_LENGTH
+import splice.core.topology.ServerKeyFormat
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.HexFormat
@@ -23,6 +24,9 @@ internal class KeyMint(private val random: SecureRandom, private val mark: Strin
     /** The SHA-256 of [key], in hex: what a presented key is looked up by, so the lookup's time says nothing of it. */
     fun hash(key: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.toByteArray()))
+
+    fun presentedHash(presented: String?): String? =
+        presented?.takeIf(ServerKeyFormat::validPresentedKey)?.let(::hash)
 
     private fun letters(from: List<Char>, count: Int): String =
         buildString { repeat(count) { append(from[random.nextInt(from.size)]) } }

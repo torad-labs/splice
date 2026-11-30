@@ -150,7 +150,7 @@ internal class ServerMessagesHeadersTest {
                 put("prefix", prefix)
                 put("hash", digest)
             }
-            assertInstanceOf(ServerAnswer.Done::class.java, runBlocking { mode.keyApi.importKey(body, "test") })
+            assertInstanceOf(ServerAnswer.Done::class.java, runBlocking { mode.keyApi.importKey(body) })
         }
         val benign = "${olaPrefix}_${"z".repeat(40)}"
         val benignForeign = "ri_Ab12Cd_${"z".repeat(40)}"

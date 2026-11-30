@@ -17,6 +17,7 @@ import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.topology.ServerLimits
+import splice.core.topology.ServerSignin
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
 import java.net.InetSocketAddress
@@ -262,8 +263,9 @@ internal class ServerLoadTest {
 
     @Test
     fun `a stop drains, health says draining, new turns are a 503 with Retry-After, and the turn in flight finishes`() {
-        serve(rig.config.copy(drainSeconds = 20))
+        serve(rig.config.copy(drainSeconds = 20, admins = listOf("ops")))
         val ada = rig.keyFor("ada@team.example")
+        val admin = rig.keyFor("ops")
         assertEquals(200, health().statusCode())
         assertEquals("""{"status":"ok"}""", health().body())
         val inFlight = turnHeld(ada)
@@ -272,6 +274,12 @@ internal class ServerLoadTest {
         val stopping = CompletableFuture.runAsync({ rig.close() }, workers)
         awaitUntil("health says the server is draining") { health().statusCode() == 503 }
         assertEquals("""{"status":"draining"}""", health().body())
+        val readiness = ask(admin, "/server/readiness")
+        assertEquals(503, readiness.statusCode(), readiness.body())
+        val state = Json.parseToJsonElement(readiness.body()).jsonObject
+        assertEquals("true", state.getValue("draining").jsonPrimitive.content)
+        assertEquals("false", state.getValue("ready").jsonPrimitive.content)
+        assertEquals(403, ask(ada, "/server/readiness").statusCode())
         val refused = turn(ada)
         assertEquals(503, refused.statusCode(), refused.body())
         val wait = refused.headers().firstValue("retry-after")
@@ -287,11 +295,14 @@ internal class ServerLoadTest {
     }
 
     @Test
-    fun `while it drains every keyed request is a 503 with Retry-After, whatever its route`() {
+    fun `forward-auth still checks identities while other keyed routes drain`() {
         val dashboards = ServerForwardAuth(allow = listOf("ada@team.example"))
-        serve(rig.config.copy(drainSeconds = 20, forwardAuth = dashboards))
+        val signin = ServerSignin("http://127.0.0.1:${head.address.port}", "splice", domains = listOf("team.example"))
+        serve(rig.config.copy(drainSeconds = 20, forwardAuth = dashboards, signin = signin))
+        assertEquals(401, ask("", "/server/signin/token", "{}").statusCode())
         val ada = rig.keyFor("ada@team.example")
         assertEquals(200, ask(ada, "/server/forward-auth").statusCode(), "forward_auth does not admit Ada")
+        val other = rig.keyFor("other@team.example")
         val inFlight = turnHeld(ada)
         awaitHeld(turns = 1)
 
@@ -302,8 +313,16 @@ internal class ServerLoadTest {
             "a models list" to ask(ada, "/claude-team/v1/models"),
             "a turn on the team's door" to ask(ada, "/door/v1/messages", TURN),
             "the server's profile" to ask(ada, "/server/profile"),
-            "a dashboard's forward_auth" to ask(ada, "/server/forward-auth"),
+            "a CLI sign-in trade" to ask("", "/server/signin/token", "{}"),
         )
+        val accepted = ask(ada, "/server/forward-auth")
+        assertEquals(200, accepted.statusCode(), accepted.body())
+        assertEquals("ada@team.example", accepted.headers().firstValue("X-Splice-Person").orElse(""))
+        assertEquals("no-store", accepted.headers().firstValue("Cache-Control").orElse(""))
+        val denied = ask(other, "/server/forward-auth")
+        assertEquals(403, denied.statusCode(), denied.body())
+        val unknown = ask("not-a-valid-key", "/server/forward-auth")
+        assertEquals(401, unknown.statusCode(), unknown.body())
         for ((what, refused) in asked) {
             assertEquals(503, refused.statusCode(), "$what: ${refused.body()}")
             assertEquals("5", refused.headers().firstValue("retry-after").orElse(""), "$what has no Retry-After")

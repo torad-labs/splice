@@ -76,17 +76,18 @@ internal class DoorRouting {
         held: ServedProvider?,
     ): DoorRoute? = when {
         exact != null -> exact
-        // Claude Code's own tier alias and auto-mode review always run: on the session's provider, else the caller's
-        // default model.
+        // Claude Code's own tier alias and auto-mode review follow the held provider, or the caller's default.
         ask.model.startsWith(ANTHROPIC_ALIAS) || ask.autoModeReview -> fallbackRoute(lineup, decided, held)
         refused(decided, held ?: defaultProvider(lineup, decided.default)) -> null
         held != null -> onHeld(lineup, held, decided.native, decided.name)
         else -> sideCall(lineup, decided)
     }
 
-    private fun fallbackRoute(lineup: DesktopLineup, decided: Tier, held: ServedProvider?): DoorRoute? =
-        held?.let { onHeld(lineup, it, decided.native, decided.name) }
-            ?: defaulted(lineup, decided.name, decided.default)
+    private fun fallbackRoute(lineup: DesktopLineup, decided: Tier, held: ServedProvider?): DoorRoute? {
+        if (held == null) return defaulted(lineup, decided.name, decided.default)
+        val dynamic = held.catalog.live().client.firstModel?.tiers.orEmpty()
+        return onHeld(lineup, held, decided.native.takeUnless { decided.name in dynamic }, decided.name)
+    }
 
     /** Whether a named model of Anthropic's, no provider serving it, is refused rather than run on the provider it
      *  would land on ([landing]: the session's, else the caller's default's). A provider whose `model_slots` names a
@@ -119,9 +120,10 @@ internal class DoorRouting {
      *  provider's model for the tier, else its pinned model. A provider with no tier for it ran its pinned model, which
      *  on one that declares none is the first model it lists: on Nov 17, 2026 every Opus turn of the door's sessions on
      *  the claude head ran as Fable 5, spent on every account, and was held for two days. */
-    private fun onHeld(lineup: DesktopLineup, provider: ServedProvider, native: String?, tier: String): DoorRoute {
+    private fun onHeld(lineup: DesktopLineup, provider: ServedProvider, native: String?, tier: String): DoorRoute? {
         val exact = native?.let { id -> lineup.models.firstOrNull { it.provider == provider.key && names(it, id) } }
-        return DoorRoute(provider, exact?.upstream ?: provider.tiers[tier] ?: lineup.pinnedId(provider))
+        val upstream = exact?.upstream ?: lineup.modelForTier(provider, tier) ?: return null
+        return DoorRoute(provider, upstream)
     }
 
     /** A picker ID picks the same provider here that supplied it to discovery, even when another serves the ID.
@@ -143,9 +145,9 @@ internal class DoorRouting {
      *  names one, else the default model; the first provider's model for [tier] when the default is out of the door. */
     private fun defaulted(lineup: DesktopLineup, tier: String, default: String?): DoorRoute? {
         val chosen = default?.let(lineup::find)
-            ?: return lineup.providers.firstOrNull()?.let { DoorRoute(it, it.tiers[tier] ?: lineup.pinnedId(it)) }
-        val (provider, model) = chosen
-        return DoorRoute(provider, provider.tiers[tier] ?: model.upstream)
+        val provider = chosen?.first ?: lineup.providers.firstOrNull() ?: return null
+        val upstream = lineup.modelForTier(provider, tier, fallback = chosen?.second?.upstream) ?: return null
+        return DoorRoute(provider, upstream)
     }
 }
 

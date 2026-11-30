@@ -491,6 +491,112 @@ supervise_daemon() {
   done
 }
 
+# With a container-owned socket set, the selection is a release ID, not a pathname or a mutable jar.
+# The parent holds the descriptors even if a candidate fails before becoming the active worker.
+co_selection() {
+  co_choice=$SPLICE_CONTAINER_RELEASES/selected
+  if [ ! -f "$co_choice" ] || [ -L "$co_choice" ]; then
+    warn "splice: container releases require a regular selected file"
+    return 1
+  fi
+  co_name=$(cat "$co_choice") || return 1
+  case "$co_name" in ''|.|..|*[!a-zA-Z0-9._-]*) warn "splice: invalid container release ID"; return 1 ;; esac
+  co_dir=$SPLICE_CONTAINER_RELEASES/$co_name
+  if [ -L "$co_dir" ] || [ -L "$co_dir/splice.jar" ] || [ -L "$co_dir/splice.toml" ] ||
+     [ ! -f "$co_dir/splice.jar" ] || [ ! -r "$co_dir/splice.jar" ] ||
+     [ ! -f "$co_dir/splice.toml" ] || [ ! -r "$co_dir/splice.toml" ]; then
+    warn "splice: container release '$co_name' must hold a regular splice.jar and splice.toml"
+    return 1
+  fi
+  printf '%s\n' "$co_dir"
+}
+
+co_spawn() {
+  co_pending_release=$1
+  co_recovery=${2-}
+  co_ticket=$((co_ticket + 1))
+  eval "set -- $sd_argv"
+  SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$co_active \
+  SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run SPLICE_CONTAINER_TICKET=$co_ticket \
+  SPLICE_CONTAINER_PREDECESSOR=$co_active_ticket SPLICE_CONTAINER_RECOVERY=$co_recovery \
+    sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" \
+      -jar "$co_pending_release/splice.jar" socket-worker-v3 &
+  co_pending=$!
+  sd_all="$sd_all $co_pending"
+  warn "splice: starting container release ${co_pending_release##*/} (pid $co_pending)"
+}
+
+co_promote() {
+  [ -n "$co_pending" ] && [ -f "$co_run/$co_ticket.ready" ] || return 0
+  co_active=$co_pending
+  co_active_ticket=$co_ticket
+  co_good=$co_pending_release
+  co_rollback=""
+  co_pending=""
+  warn "splice: container release ${co_good##*/} is ready"
+}
+
+co_roll() {
+  [ -n "$co_active" ] && [ -z "$co_pending" ] || return 0
+  co_next=$(co_selection) || return 0
+  [ "$co_next" != "$co_good" ] || return 0
+  co_spawn "$co_next"
+}
+
+co_failed() {
+  [ -n "$co_good" ] && [ -z "$co_rollback" ] || return 1
+  if [ ! -f "$co_run/$co_ticket.requested" ] && sd_ours "$co_active"; then
+    warn "splice: candidate did not reach handover; the active container worker was left serving"
+    co_pending=""
+    return 0
+  fi
+  warn "splice: candidate did not become ready; starting the last ready release"
+  co_rollback=yes
+  co_spawn "$co_good" yes
+}
+
+co_stop() {
+  trap '' HUP TERM INT USR1
+  sd_signal_all
+  wait
+}
+
+supervise_container() {
+  case "$SPLICE_CONTAINER_RELEASES" in /*) ;; *) fail "splice: SPLICE_CONTAINER_RELEASES must be absolute" ;; esac
+  [ "$(uname -s)" = Linux ] && [ "${LISTEN_PID-}" = "$$" ] && [ -n "${LISTEN_FDS-}" ] &&
+    [ -n "${LISTEN_FDNAMES-}" ] && command -v ps >/dev/null 2>&1 &&
+    [ "${SPLICE_HANDOVER-}" != off ] || fail "splice: container handover requires Linux and named inherited sockets"
+  co_initial=$(co_selection) || exit 1
+  co_run=$(mktemp -d) || exit 1
+  sd_argv=$(quote_words "$@")
+  sd_all=""
+  co_active=""
+  co_active_ticket=""
+  co_pending=""
+  co_good=""
+  co_rollback=""
+  co_ticket=0
+  trap 'co_roll' HUP
+  trap 'co_promote' USR1
+  trap 'co_stop; exit 143' TERM INT
+  trap 'rm -rf -- "$co_run"' EXIT
+  co_spawn "$co_initial"
+  while :; do
+    co_promote
+    co_watched=${co_pending:-$co_active}
+    wait "$co_watched"
+    co_status=$?
+    # A trap can interrupt wait before the watched worker exits. Only a departed worker is a failure.
+    if sd_ours "$co_watched"; then continue; fi
+    if [ "$co_watched" = "$co_pending" ] && co_failed; then continue; fi
+    # If no known-good worker can start, do not cut any retiring worker's accepted connections.
+    warn "splice: no ready container worker (exit $co_status)"
+    trap '' HUP USR1
+    wait
+    exit 1
+  done
+}
+
 # Required daemon diagnostics follow the caller's options, so a custom heap does not disable them. The resolved dump
 # and GC log paths are one argv item each, never split with the caller's whitespace-delimited options. Runs in a
 # function: it rebuilds the positional parameters, and the caller's are not its own.
@@ -499,6 +605,13 @@ exec_cli() {
     ec_gc=$(gc_log_flag)
     set -f
     # shellcheck disable=SC2086
+    if [ -n "${SPLICE_CONTAINER_RELEASES-}" ]; then
+      [ "$#" -eq 1 ] || fail "splice: container owner must start with just 'daemon'"
+      set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
+        -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"}
+      set +f
+      supervise_container "$@"
+    fi
     set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
       -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"} -jar "$JAR" "$@"
     set +f
@@ -527,7 +640,7 @@ exec_cli() {
 # `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
 # seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
 if [ "$HEAD" = splice ]; then
-  need_jar
+  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
   if [ "${1-}" = login ]; then
     shift
     head=$(login_head "$@")

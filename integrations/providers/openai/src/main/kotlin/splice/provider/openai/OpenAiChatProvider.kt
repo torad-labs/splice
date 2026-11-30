@@ -44,6 +44,8 @@ public class OpenAiChatProvider(
     override val replies: Replies = Replies(ChatReplies),
     /** Server mode (F4): set for a provider that lists upstreams, whose turns each go to one of [pool]'s servers. */
     private val pool: UpstreamPool? = null,
+    /** Set only when this provider's catalog is authoritative from live pool members. */
+    private val poolModels: ChatPoolModels? = null,
 ) : Provider, ProviderIdentity by tuning, RequestPlacements by ChatPlacements() {
 
     /** A provider that is several servers names its first here, for what asks the provider where it is; each turn
@@ -80,7 +82,8 @@ public class OpenAiChatProvider(
     override fun route(meta: TurnMeta): VendorRoute? =
         pool?.let {
             val relay = meta.route.relay
-            PoolRoute(it, relay.preferredUpstream, meta.scope.sessionId, CHAT_PATH, relay.servedTurn)
+            val model = poolModels?.let { observation -> PoolTurnModel(meta.route.upstreamModel, observation) }
+            PoolRoute(it, relay.preferredUpstream, meta.scope.sessionId, CHAT_PATH, relay.servedTurn, model)
         }
 
     /** An unknown vendor error code before any content is sent once more (retry totality); nothing else re-anchors. */

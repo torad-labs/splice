@@ -9,6 +9,7 @@ package splice.core.topology
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import splice.core.topology.telemetry.OtlpLaneAttribute
 import splice.core.topology.toml.TomlKeys
 import java.net.URI
 import java.net.URISyntaxException
@@ -148,9 +149,18 @@ private const val DEFAULT_BUSY_RETRY_AFTER = 5
 public data class ServerTelemetry(
     @SerialName("forward_to") val forwardTo: String = "",
     @SerialName("identity_attributes") val identityAttributes: OtlpIdentityAttributes = OtlpIdentityAttributes(),
+    /** Headers mapped to allowlisted trace/log resource labels. Empty enables no lane metadata. */
+    @SerialName("lane_attributes") val laneAttributes: Map<String, OtlpLaneAttribute> = emptyMap(),
 ) {
     /** [forwardTo] as the base each signal's path is put after, with no trailing slash. */
     public val collector: String get() = forwardTo.trim().trimEnd('/')
+
+    /** Header names without TOML key quotes, retaining case and duplicates for boot validation. */
+    public val laneHeaders: List<Pair<String, OtlpLaneAttribute>>
+        get() {
+            val keys = TomlKeys()
+            return laneAttributes.map { (header, lane) -> keys.unquote(header) to lane }
+        }
 }
 
 /** Trusted resource key names for the authenticated person's identity and team in relayed OTLP. */

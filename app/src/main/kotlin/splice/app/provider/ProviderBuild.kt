@@ -47,4 +47,6 @@ internal data class PublishedRoster(
     val discovered: HeadDiscoveredModels = HeadDiscoveredModels { emptyList() },
     /** Metadata already read before publishing the catalog; provider construction never repeats it. */
     val localRows: LocalRowsCheck? = null,
+    /** The selectors as configured, when the assembled head carries a resolved boot pin. */
+    val selection: HeadConfig? = null,
 )

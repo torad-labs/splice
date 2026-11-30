@@ -45,7 +45,6 @@ import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.parse.AnthropicParse
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
@@ -61,6 +60,7 @@ import splice.head.usage.CompareSends
 import splice.head.usage.ProviderReply
 import splice.head.usage.ProviderReplyObserver
 import splice.head.usage.ProviderReplySender
+import splice.launch.LaunchModelSelection
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.failure.FailedReply
@@ -107,7 +107,17 @@ internal class UpstreamPlaygroundProbe(
                 "head '${head.key}' has no running provider to send through",
                 PlaygroundFailureKind.NO_PROVIDER,
             )
-        val provider = target.provider
+        val selected = PlaygroundTurn.model(target.provider, model)
+            ?: return PlaygroundFailure(LaunchModelSelection.PINNED_MODEL_UNAVAILABLE)
+        return withCredentials(head, target, prompt, selected)
+    }
+
+    private suspend fun withCredentials(
+        head: PlaygroundHead,
+        target: PlaygroundTarget,
+        prompt: String,
+        model: String,
+    ): PlaygroundOutcome {
         val login = target.login
         val auth = login?.auth ?: target.auth ?: head.auth
         val creds = Cancellables.runCatchingCancellable { auth.credentials() }
@@ -122,9 +132,9 @@ internal class UpstreamPlaygroundProbe(
                 PlaygroundFailure(why, PlaygroundFailureKind.CALLER_AUTH)
             }
             else -> build(
-                provider,
+                target.provider,
                 Sender(creds, login, auth, target.observer, target.sends, head.key),
-                model ?: provider.pinnedModel,
+                model,
                 prompt,
             )
         }
@@ -147,7 +157,7 @@ internal class UpstreamPlaygroundProbe(
         prompt: String,
     ): PlaygroundOutcome {
         val turn = Cancellables.runCatchingCancellable {
-            provider.buildTurn(AnthropicParse.parseAnthropicBody(PlaygroundTurn.of(model, prompt)), false, null)
+            PlaygroundTurn.build(provider, model, prompt)
         }.getOrElse { return PlaygroundFailure("building the request failed: ${SafeFailureText.render(it)}") }
         return send(provider, sender, turn)
     }

@@ -15,15 +15,26 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.topology.OtlpIdentityAttributes
+import splice.core.topology.PersonEmails
 import splice.core.util.JsonScalars
 
-/** The authenticated identity a relay writes on each resource in either encoding. */
-internal class ResourceStamp(person: String, team: String?, names: OtlpIdentityAttributes) {
-    /** Drop both the configured keys and the default identity keys clients might otherwise spoof. */
-    val owned: Set<String> = DEFAULT_IDENTITY_NAMES + listOf(names.person, names.email, names.team)
+/** The relay's resource attributes in either encoding. A null lane value still reserves the key. */
+internal class ResourceStamp(
+    person: String,
+    team: String?,
+    names: OtlpIdentityAttributes,
+    lanes: Map<String, String?> = emptyMap(),
+) {
+    private val identityKeys = DEFAULT_IDENTITY_NAMES + listOf(names.person, names.email, names.team)
+    private val laneKeys = lanes.keys.mapTo(HashSet()) { it.lowercase() }
 
-    val written: List<Pair<String, String>> =
-        listOfNotNull(names.person to person, names.email to person, team?.let { names.team to it })
+    val written: List<Pair<String, String>> = listOfNotNull(
+        names.person to person,
+        person.takeIf { PersonEmails.read(it) != null }?.let { names.email to it },
+        team?.let { names.team to it },
+    ) + lanes.mapNotNull { (key, value) -> value?.let { key to it } }
+
+    fun owns(key: String): Boolean = key in identityKeys || (laneKeys.isNotEmpty() && key.lowercase() in laneKeys)
 }
 
 /** The OTLP signals a relay takes, each by its path segment and its camelCase and snake_case JSON envelope keys. */
@@ -73,7 +84,7 @@ internal class JsonStamp {
     /** One of a request's resource entries (a `ResourceLogs`, `ResourceMetrics` or `ResourceSpans`), stamped. */
     private fun stampedOne(entry: JsonObject, stamp: ResourceStamp): JsonObject? {
         val resource = resourceObject(entry) ?: return null
-        val kept = resourceAttributes(resource)?.let { keepUnowned(it, stamp.owned) } ?: return null
+        val kept = resourceAttributes(resource)?.let { keepUnowned(it, stamp) } ?: return null
         val written = stamp.written.map { (key, value) ->
             buildJsonObject {
                 put("key", key)
@@ -99,11 +110,11 @@ internal class JsonStamp {
     private fun objectElements(array: JsonArray): List<JsonObject>? =
         array.mapNotNull { it as? JsonObject }.takeIf { it.size == array.size }
 
-    private fun keepUnowned(attributes: List<JsonObject>, owned: Set<String>): List<JsonObject>? {
+    private fun keepUnowned(attributes: List<JsonObject>, stamp: ResourceStamp): List<JsonObject>? {
         val kept = ArrayList<JsonObject>(attributes.size)
         for (attribute in attributes) {
             val key = keyOf(attribute) ?: return null
-            if (key !in owned) kept.add(attribute)
+            if (!stamp.owns(key)) kept.add(attribute)
         }
         return kept
     }

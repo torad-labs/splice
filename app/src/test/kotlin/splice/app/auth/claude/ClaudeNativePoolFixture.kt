@@ -23,6 +23,7 @@ import splice.app.TokenUrlRefreshCall
 import splice.app.control.ControlServer
 import splice.app.control.ManagedHead
 import splice.app.control.SilentHeadProbes
+import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
@@ -173,7 +174,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         {},
         BootedTopology(
             path = file,
-            declaredHeads = DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) },
+            models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },
     )

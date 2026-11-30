@@ -47,7 +47,7 @@ import splice.core.util.SafeFailureText
  *  disagree on what they publish: xAI gives a window and aliases, Moonshot a window and a display
  *  name, DeepSeek an id and nothing else. An absent window is "not published", never zero. */
 internal data class UpstreamModel(
-    public val id: String,
+    public val fields: JsonObject,
     public val label: String = "",
     public val window: UpstreamWindow = UpstreamWindow(),
     public val aliases: List<String> = emptyList(),
@@ -61,6 +61,8 @@ internal data class UpstreamModel(
      *  one-`exec` surface), or null when it publishes none (V4-441). */
     public val runtimeMetadata: ModelRuntimeMetadata = ModelRuntimeMetadata(),
 ) {
+    public val id: String = JsonScalars.str(fields, "id") ?: JsonScalars.str(fields, "slug").orEmpty()
+
     public val toolMode: String? get() = runtimeMetadata.toolMode
     public val supportsImageDetailOriginal: Boolean get() = runtimeMetadata.supportsImageDetailOriginal
     public val modelMessages: JsonObject? get() = runtimeMetadata.modelMessages
@@ -128,8 +130,8 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         }
     }
 
-    private fun model(row: JsonObject): UpstreamModel = UpstreamModel(
-        id = JsonScalars.str(row, "id") ?: JsonScalars.str(row, "slug").orEmpty(),
+    internal fun model(row: JsonObject): UpstreamModel = UpstreamModel(
+        fields = row,
         label = JsonScalars.str(row, "display_name")?.takeIf(String::isNotBlank)
             ?: JsonScalars.str(row, "name").orEmpty(),
         window = UpstreamWindow(

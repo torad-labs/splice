@@ -26,7 +26,7 @@ internal class ServerLines(private val zone: ZoneId = ZoneId.systemDefault()) {
     /** The keys as a table, oldest first, as the daemon lists them. */
     fun keys(reply: JsonObject): String {
         val rows = (reply["keys"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        if (rows.isEmpty()) return "no keys; `splice server key create --person <email>` issues one"
+        if (rows.isEmpty()) return "no keys; `splice server key create --person <owner-id>` issues one"
         return table.of(
             rows.map { row ->
                 listOf(

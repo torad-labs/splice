@@ -112,8 +112,21 @@ public data class LaunchSpec(
      *  Discovered rows join the picker, never the positional tiers; client spellings follow their windows. */
     public fun withWindows(catalog: ModelCatalog): LaunchSpec {
         val current = catalog.live()
+        return refreshed(current, LaunchModelSelection.pinned(models.pinnedModel, current).orEmpty())
+    }
+
+    /** The same current selection for launch and resume. A required but unavailable pin cannot start either. */
+    public fun currentFor(catalog: ModelCatalog?): LaunchSpec? {
+        val current = catalog?.live() ?: return this
+        val pinned = LaunchModelSelection.pinned(models.pinnedModel, current) ?: return null
+        return refreshed(current, pinned)
+    }
+
+    private fun refreshed(current: ModelCatalog, pinned: String): LaunchSpec {
+        val liveSlots = current.client.firstModel != null || current.client.publishedOnly
         val refreshed = copy(
             models = models.copy(
+                pinnedModel = pinned,
                 availableModelIds = current.availableModelIds(),
                 modelLabels = current.models.associate {
                     it.id to it.label.ifBlank { models.modelLabels[it.id] ?: it.id }
@@ -121,6 +134,7 @@ public data class LaunchSpec(
                 contextWindow = current.clientLaunchWindow,
                 modelOptionsCache = pickerRows(current),
                 tiers = models.tiers.copy(
+                    byTier = if (liveSlots) current.client.tierModels else models.tiers.byTier,
                     candidates = models.tiers.candidates?.let { current.tierModelIds() },
                     modelOverrides = current.presented.overrides,
                 ),

@@ -29,12 +29,11 @@ internal class LedgerRows(private val parts: LedgerParts) {
         val heard = end.served?.let(::fromHead) ?: fromChat(turn)
         val ending = ending(turn, end)
         val tokens = heard.tokens
-        val person = turn.key.person
         return LedgerRow(
             at = Instant.ofEpochMilli(turn.startedMs).toString(),
-            person = person,
+            person = turn.person,
             team = turn.team,
-            device = turn.key.prefix,
+            device = turn.principal.usageDevice,
             command = turn.command.name,
             model = heard.model,
             route = turn.route,
@@ -73,7 +72,7 @@ internal class LedgerRows(private val parts: LedgerParts) {
     private fun fromHead(served: ServedTurn): Heard =
         Heard(served.model, served.tokens, served.speed, served.pace.ttftMs, served.upstream, served.costUsd)
 
-    /** An OpenAI-style turn as the dialect read it, priced at its head's rate card; for a turn that never reached a
+    /** An OpenAI-style turn as the dialect read it, priced at its command's rate card; for a turn that never reached a
      *  provider's server, only the model it asked for. */
     private fun fromChat(turn: LedgerTurn): Heard {
         val chat = turn.chat
@@ -84,9 +83,9 @@ internal class LedgerRows(private val parts: LedgerParts) {
         return Heard(model, tokens, reading?.speed, ttft, upstream = null, costUsd = price(turn, model, tokens))
     }
 
-    /** An OpenAI-style turn's price at its head's rate card; null when it billed nothing or the model has no card. */
+    /** An OpenAI-style turn's price at its command's rate card; null when it billed nothing or the model has no card. */
     private fun price(turn: LedgerTurn, model: String?, tokens: ServedTokens?): Double? {
         if (model == null || tokens == null) return null
-        return parts.upstreams.price(turn.command.key, model, tokens)
+        return parts.upstreams.price(turn.command, model, tokens)
     }
 }

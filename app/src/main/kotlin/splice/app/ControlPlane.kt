@@ -29,6 +29,9 @@ import splice.app.control.ServerModeSource
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
 import splice.app.head.LaunchSpeedWiring
+import splice.app.models.PoolAwareHeadModels
+import splice.app.models.PoolCatalogRosters
+import splice.app.models.PoolModelSnapshots
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModesNow
 import splice.app.mods.run.ModCallRows
@@ -112,10 +115,17 @@ internal class ControlPlane(
 
     /** 2026-09-22: every head's DISCOVERED models — Daemon.start() resolves them before any head is
      *  assembled, and each head's catalog reads its own through [buildInputs]. */
+    internal val poolCatalogRosters = PoolCatalogRosters(
+        topology.models.poolCatalogKeys,
+        PoolModelSnapshots { providerAssembly.upstreamPools.modelSnapshot(it) },
+    )
     internal val modelRosters = ModelRosters(
         statePaths,
         log,
-        EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
+        PoolAwareHeadModels(
+            EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
+            poolCatalogRosters,
+        ),
     )
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).

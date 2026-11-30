@@ -100,7 +100,7 @@ forward_to = "http://otel.team.example:4318" # your OTLP/HTTP collector; each pe
 | `commands` | empty | What key holders may use: a head's command or key, or a provider key |
 | `tls_cert`, `tls_key` | unset | PEM certificate chain and unencrypted PKCS#8 PEM private key, both or neither; relative to the config folder |
 | `trusted_proxies` | empty | Addresses or CIDRs whose `X-Forwarded-*` headers are trusted |
-| `admins` | empty | Admin emails |
+| `admins` | empty | Admin owner IDs (emails or plain IDs) |
 | `admin_cidrs` | empty (unrestricted) | Where admin routes may be reached from ([below](#admin-addresses-and-the-audit-log)) |
 | `keepalive_seconds` | 0 | SSE keepalive for streamed turns ([below](#keepalive-through-a-long-prefill)) |
 | `stream_idle_seconds` | 0 | End a streamed answer that falls silent this long after its first word ([below](#pool-limits-draining-and-stalled-streams)) |
@@ -442,7 +442,7 @@ ANTHROPIC_BASE_URL=https://gateway.team.example:3443/claude-team ANTHROPIC_API_K
 | A command the person may not use | 403 naming it. Someone neither a team nor their own setting names may use every command |
 | A splice older than `[server.client] minimum` | Answered in the conversation with the version it runs, the minimum and `splice upgrade`; reaches no model. A chat completion and a turn at the door meet the same minimum |
 
-The server keeps each key only as its SHA-256, bound to the person's email (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. They hold from the person's next turn.
+The server keeps each key only as its SHA-256, bound to the owner ID (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. They hold from the person's next turn. An admin's key also manages keys over the listener at `/server/api/keys`.
 
 A team whose own launcher wraps Claude Code can point the minimum at that launcher instead:
 
@@ -464,16 +464,23 @@ A client that cannot change its base path, such as an OpenAI tool fixed on `/v1`
 "/v1" = "claude-team"   # /v1/chat/completions, /v1/models, /v1/messages and /v1/messages/count_tokens are claude-team's
 ```
 
-The path is read as the one it stands for before anything judges it, so the key, the caps, the allowlist and the minimum client hold at `/v1/...` exactly as at `/claude-team/v1/...`. An alias is one path segment after a `/` and cannot be `/server`, `/health`, `/door` or a served head's own key or command. It targets a served head by key or command, or `door`. A provider key served without a head has no per-command routes and is not a valid target. For a provider-only deployment, use:
+An alias uses the target route's key checks, command grants, caps and client minimum. Its name is one path segment after `/` and cannot take `/server`, `/health`, `/door` or a served command's name. Target a served head by key or command, a served `openai-chat` provider by key for [native OpenAI routes](#openai-compatible-clients), or `"door"` for the team's Anthropic Messages, token counts and model discovery. The door does not serve OpenAI Chat Completions.
 
-```toml
-[server.aliases]
-"/v1" = "door"
+### Owners without an email
+
+Use the same owner ID for keys, limits, budgets, and usage. Email owners keep their existing normalization. Plain IDs such as `docs-bot` are 1–64 ASCII characters, start and end with a letter or digit, may contain `-` and `_` in between, and are stored lowercase. Whitespace is not allowed.
+
+```bash
+splice server person set docs-bot --team docs
+splice server key create --person docs-bot --name runner
+splice server key list --person docs-bot
+splice server usage rows --person docs-bot --since 1h
+splice server budget set --person docs-bot --daily-usd 5
+# To retire all of this owner's keys:
+# splice server key revoke-person docs-bot
 ```
 
-The door serves Messages, token counts and model discovery, not OpenAI `/v1/chat/completions`.
-
-A person is a lowercased email. Their team comes from `[server.teams] by_domain` unless `splice server person set <email> --team <team>` sets one (`--team ""` puts them back on their domain's team). `person set` with an empty `--upstream ""` takes the upstream preference back.
+Set a plain owner's team explicitly; `[server.teams] by_domain` only applies to email owners without an explicit team. `person set <owner-id> --upstream ""` clears their preferred upstream. OpenID Connect sign-in and dashboard forward-auth require an email owner, even for a dashboard admin. A plain owner listed in `[server] admins` can still use the team listener's admin APIs from an allowed address.
 
 ```toml
 [server.teams]
@@ -486,7 +493,7 @@ There is no rotate verb: a key is replaced by minting its successor and revoking
 
 1. `splice server key create --person ann@team.example --name laptop-2026-12 --expires 90d` prints the new key once. Hand it over by a channel you trust, or let the person run `splice login <server> --key-stdin` with it.
 2. `splice server key revoke <prefix>` retires the old one. The prefix is the first column of `splice server key list`; it names a key and is not a secret.
-3. When someone leaves, `splice server key revoke-person <email>` revokes every live key they hold, sign-in keys and browser sessions included, and answers how many (`revoked 3 keys of ann@team.example`, or `ann@team.example holds no live key, so none was revoked`). It does not stop their identity provider account from signing in again, so remove them there too.
+3. When someone leaves, `splice server key revoke-person <owner-id>` revokes every live key they hold, sign-in keys and browser sessions included, and answers how many (`revoked 3 keys of ann@team.example`, or `ann@team.example holds no live key, so none was revoked`). It does not stop their identity provider account from signing in again, so remove them there too.
 
 A revoke replaces the set the listener reads before it returns, so the key is refused on its next request. A revoked key keeps the moment it was first revoked, and a key that is revoked or expired is refused with its own sentence, never the key. A key that signs a laptop in is replaced by signing in again from the same device ([The laptop side](#the-laptop-side)); sign-in keys also expire after `key_days`.
 
@@ -509,11 +516,34 @@ printf %s "$THE_KEY" | sha256sum | cut -d' ' -f1
 ```
 
 ```json
-{"person": "ann@team.example", "prefix": "ri_Ab12Cd", "hash": "<64 hex: SHA-256 of the complete key>",
- "expires_at": "2027-03-01T00:00:00Z", "team": "platform", "device": "work-laptop"}
+{"person": "docs-bot", "prefix": "ri_Ab12Cd", "hash": "<64 hex: SHA-256 of the complete key>",
+ "expires_at": "2027-03-01T00:00:00Z", "team": "docs", "device": "runner"}
 ```
 
 `expires_at`, `revoked_at`, `team`, `device`, and `name` are optional. `expires_at` and `revoked_at` are UTC times (`2027-03-01T00:00:00Z`); a row imported with a `revoked_at` is stored revoked, so a repeat import cannot revive it. `device` and `name` are single-line labels stored on the key row (up to 64 characters), and `team` records the person's team in `people.json` while keeping any other settings already on that person. A success is a 201 whose body is the key's row (never the hash or the key), with `team` when one was given. A bad body is a 400 that says what to send. A duplicate hash or prefix, revoked rows included, is a 409. There is no `splice server` verb for import. The same import is on the loopback control plane as `POST /api/server/keys/import` ([Lifecycle routes](#lifecycle-routes-on-the-control-plane)), and the console's Server page has a form for it ([Importing a key from the page](#importing-a-key-from-the-page)). Each import is recorded in the audit log as `key.import`, with the admin's email as the actor over the listener and `control` over the control plane.
+
+Without a mapping, `person` is the owner the key authenticates and is metered as. To map an external owner to an existing record instead, send `"person": "build-runner", "map_to_person": "docs-bot"` with the same required prefix and hash. Create the target first with `splice server person set docs-bot --team docs`. Omit `team` from a mapped import: the key uses the target's existing settings and cannot map to an admin. Only an admin can set this field on the HTTP import endpoint. There is no CLI verb or flag for the mapping, and the key holder cannot claim it on a request.
+
+### Let a service act for specific owners
+
+Issue a separate service key with JSON at `POST /api/server/keys` on the local control plane (management key), or `POST /server/api/keys` on the team listener (ordinary admin key, subject to `admin_cidrs`):
+
+```json
+{"person":"docs-bot","kind":"service","allowed_targets":["alice"],"expires":"30d"}
+```
+
+Supply 1–32 distinct canonical owner IDs. The grant is stored with the issued key; it is not inferred from the owner's name or supplied through TOML, a CLI flag, import, or sign-in. Keep the returned key in a secrets store, never in `splice.toml`.
+
+Send the service key as a bearer token or `x-api-key` and exactly one `X-Splice-On-Behalf-Of: alice` header on a supported POST Messages or Chat Completions route. The target must still have at least one live ordinary inference key. Their command grants, caps, budget, team and usage apply. The server audit identifies the acting service with `actor_kind: service`; the actor key and delegation header are not forwarded to the provider. Service keys cannot make ordinary requests, administer the server or open a dashboard, even if their owner is an admin. See the [delegation contract](../specs/delegated-turns.md#listener-behavior) for refusals and audit details.
+
+### Check key status and watch revocations
+
+Use a live **ordinary admin key** in `Authorization: Bearer` or `x-api-key`, subject to the same client CIDR checks as other listener admin APIs. Both reads are non-consuming and return `Cache-Control: no-store`; they do not update last use or rotate a sign-in key. Never put a key in a URL.
+
+- `GET /server/people/{person}/status` returns `live` (any live ordinary inference key), `active_generation` (its newest live key's generation, or `null`), and `revoked_at` (latest ordinary-key revocation in epoch milliseconds, or `null`). Browser sessions and service keys do not count. Expiry can make `live` false without a revocation.
+- `GET /server/keys/events` opens a live SSE feed. The initial `resync` event means to read status for the owners you track. Subsequent `revoke` events carry `person` and `revoked_at`; use them to refresh that owner's status, not as proof they have no other live key. There is no historical replay. Re-read status after every reconnect; an expiry alone emits no revocation.
+
+During an ordinary stop, status stays available while the draining listener can authorize read-only checks. A retiring worker hands key state to its successor and refuses protected requests. The feed closes on shutdown or retirement. This is separate from the [dashboard forward-auth setting](#forward-auth-for-your-dashboards).
 
 ### Keys never leave the server
 
@@ -605,7 +635,7 @@ server_admin_only = true
 
 Restart the daemon, then call `/server/mod/inventory/...` with a live personal key. Without a live key the listener returns 401. A missing or disabled mode returns 404 to an authenticated caller. With `server_admin_only`, callers must be listed in `[server].admins` and satisfy `admin_cidrs` if set; otherwise they get 403. Omit that setting to allow any authenticated key holder.
 
-The mode receives the caller's email, team and admin status, not their key. Of the request's headers it gets only `accept`, `content-type` and `user-agent`, and a header or query parameter that holds a server key is left out. A body is read up to 1 MiB (413 past that) and for at most 30 seconds. A mode that throws is a 500 naming its exception's class. A mode exposed here may not use `server`, `door`, `health`, or a name in `[server].commands` (including the key and command of any head named there). See the [mode route contract](../specs/server-mode.md#mode-routes) for forwarded request fields and limits, and [installing an external mode](modes-and-extensions.md#install-an-external-mode) if the mode is not built in.
+The mode receives the caller's owner ID, team and admin status, not their key. Of the request's headers it gets only `accept`, `content-type` and `user-agent`, and a header or query parameter that holds a server key is left out. A body is read up to 1 MiB (413 past that) and for at most 30 seconds. A mode that throws is a 500 naming its exception's class. A mode exposed here may not use `server`, `door`, `health`, or a name in `[server].commands` (including the key and command of any head named there). See the [mode route contract](../specs/server-mode.md#mode-routes) for forwarded request fields and limits, and [installing an external mode](modes-and-extensions.md#install-an-external-mode) if the mode is not built in.
 
 ## Forward auth for your dashboards
 
@@ -618,6 +648,7 @@ browser_origin = "https://dash.team.example"   # turns on browser sign-in; needs
 session_seconds = 3600
 email_header = "X-Auth-Request-Email"
 role_header = "X-Auth-Request-Role"            # optional; values are admin or user
+record_key_use = false                         # optional; default true
 # A distinct web OAuth registration is optional and uses the same issuer and sign-in policy:
 # client_id = "dashboard-web-client"
 # client_secret_env = "SPLICE_DASHBOARD_OIDC_SECRET"
@@ -630,6 +661,7 @@ role_header = "X-Auth-Request-Role"            # optional; values are admin or u
 | `session_seconds` | 3600 | 1 to 86400 |
 | `email_header` | `X-Auth-Request-Email` | Must start `X-` or `Remote-`, and not `X-Splice-`, `X-Accel-`, `X-Forwarded-` or `X-Sendfile` |
 | `role_header` | none | Same rules, distinct from `email_header` |
+| `record_key_use` | `true` | Whether header keys and legacy cookie keys checked here count as used |
 | `client_id`, `client_secret_env` | none | A separate web client at the same issuer; if the named variable is unset or empty, the listener refuses to start |
 
 Without the table, the endpoint is a 404.
@@ -657,7 +689,9 @@ sequenceDiagram
   P-->>B: dashboard
 ```
 
-- **Check route:** `GET` or `HEAD /server/forward-auth`. It accepts a key as `x-api-key` or `Authorization: Bearer`; otherwise, without `browser_origin`, the `splice_forward_auth` cookie holding a splice key; with `browser_origin`, the signed session cookie instead. It answers 200 with `X-Splice-Person`, `X-Splice-Team` (when the person has one), `X-Splice-Admin` (`true`/`false`), the `email_header` and, if set, the `role_header`; 401 with no live key or session; 403 when not allowed; always `Cache-Control: no-store`. While the server drains at stop, an admitted key or session is a 503 as every keyed request is.
+- **Check route:** `GET` or `HEAD /server/forward-auth`. It accepts a key as `x-api-key` or `Authorization: Bearer`; otherwise, without `browser_origin`, the `splice_forward_auth` cookie holding a splice key; with `browser_origin`, the signed session cookie instead. It answers 200 with `X-Splice-Person`, `X-Splice-Team` (when the person has one), `X-Splice-Admin` (`true`/`false`), the `email_header` and, if set, the `role_header`; 401 with no live key or session; 403 when not allowed; always `Cache-Control: no-store`.
+- **Non-consuming checks:** Set `record_key_use = false` to verify header keys and legacy cookie keys without updating last use or triggering first-use rotation of older sign-in keys. Signed browser session checks never record a key use. Neither mode admits missing, expired, revoked or unauthorized callers; the setting does not change turn admission.
+- **Graceful drain:** While the draining listener still serves checks, `GET` and `HEAD /server/forward-auth` keep applying the usual key and dashboard policy. New turns and browser login/callback routes are still refused during drain; a retiring listener can also stop answering auth checks.
 - **Browser routes** (only with `browser_origin`): `GET /server/forward-auth/login?return_to=<same-origin path>` and `GET /server/forward-auth/callback`. Register `<browser_origin>/server/forward-auth/callback` with the identity provider. `return_to` must be a local path of at most 1024 characters.
 - **Cookies:** a flow cookie `__Host-splice-forward-flow` (300 s) and a session cookie `__Host-splice-forward` (`Max-Age` = `session_seconds`), both `Path=/; Secure; HttpOnly; SameSite=Lax`, signed with a key held only in memory, so **restarting the server signs every browser out**.
 - **Revoking:** browser sessions are in the key list with source `browser`; revoke one by prefix, or all of a person's with `key revoke-person`. Expired unrevoked browser rows are dropped the next time any key is minted.
@@ -665,6 +699,8 @@ sequenceDiagram
 Proxy setup: expose `/server/forward-auth/login` and `/server/forward-auth/callback` on the dashboard origin **without** the auth check, strip incoming identity and role headers and copy them only from a successful auth response, don't cache auth responses, and don't pass the splice cookie to the protected app. Keep your identity provider's account policy current so a revoked person cannot sign in again.
 
 ## Several model servers behind one provider
+
+For a local provider that publishes a model list, see [Follow a provider's live model](providers-and-accounts.md#follow-a-providers-live-model) for opt-in discovery, `@first` defaults and Chat reasoning replay. These settings are independent of configuring a pool.
 
 A team's model often runs on more than one machine. A provider that speaks `openai-chat` can list its servers in place of its one `base_url`:
 
@@ -798,6 +834,8 @@ Each read is bounded: a file, URL answer or command output over 16 KiB, or a rea
   "last_error": null, "last_checked": "2026-11-29T10:15:00Z"}}
 ```
 
+Unless the provider opts out with `discovery = { exclude = ["*"] }`, the daemon asks each member for its ordered OpenAI model rows when it first passes a check, then waits 60 seconds between samples (each has a 5-second deadline). This runs in the background; model and readiness requests do not poll the upstream. A failed `/models` fetch keeps the last successful roster of that member's uninterrupted checked-healthy period, or stays unknown if none has succeeded. A successful empty list replaces it. Replacing a member's address or losing health invalidates that evidence; the replacement or recovered member needs a fresh successful fetch.
+
 Use `[server.probe]` to check whether members of an `openai-chat` pool, or a provider on a single `base_url`, can
 actually complete a request rather than just answer `/health`.
 
@@ -838,6 +876,18 @@ See the [configuration reference](configuration-reference.md#server-mode) for de
 [server mode spec](../specs/server-mode.md#external-upstream-state-serverstate) for signal formats, failure
 handling and exact retry rules.
 
+### Readiness for schedulers
+
+Use `GET /server/readiness` on the team listener with a live admin key in `Authorization: Bearer` or `x-api-key`. Normal `admin_cidrs` and trusted-proxy rules apply. An invalid key gets 401; a live non-admin key or denied admin address gets 403. The response has `Cache-Control: no-store`. This check does not probe upstreams, admit turns, record key use or trigger first-use rotation.
+
+For an authorized caller, the JSON gives `ready`, `draining` and `pools`. **200** means the listener is not draining and every registered pool is ready. When model discovery is on, a pool needs at least one checked-healthy member whose observed roster contains a model ID safe to display. This reports what the member listed, not which requests it can complete. An opted-out pool (`discovery.exclude = ["*"]`) needs only a checked-healthy member. An empty pool is never ready. With no registered pools, 200 only means the listener is not draining. **503** returns the same JSON shape with `ready: false`, including during drain while the listener can still reply. The aggregate does not guarantee capacity, external admission state, or any particular model.
+
+- A pool includes its `provider`, its own `ready` flag and `members`, in current pool order.
+- A member includes its `name`, process-local `generation`, `readiness`, `healthy` and `models`. Generation stays the same through reordering and checks, and changes if the member is replaced or removed and re-added.
+- `readiness` is `not_checked`, `down`, or `ready` (checked healthy). Optimistic startup can show `healthy: true` before a check has passed. `models: null` means no reportable roster; `models: []` is a known empty answer. Nonempty lists show safe, distinct model IDs in upstream order, not raw model fields, URLs or credentials.
+
+A health check alone does not prove a generation can run a model. Before scheduling work on a newly provisioned member, check that it has the intended generation, is `ready`, and lists the expected model IDs; if discovery is disabled, verify the models separately. Recheck after replacement or loss of health. Use a completion probe if you also need evidence that the member can complete a request for the configured probe model. The unauthenticated `GET /health` remains a liveness check. See the [readiness response example](../specs/server-readiness.md).
+
 ### Pool limits, draining and stalled streams
 
 A small fixed pool of model servers takes only so many turns at once, whoever sends them. `[server.limits] inflight_total` caps the whole server's turns in flight, and `inflight_per_upstream` caps each server of a provider that lists `[[providers.<p>.upstreams]]` or that `[server.probe] single_url` names: a turn on such a provider is refused while every healthy server holds that many. A turn past either is refused at once, never queued, with `busy_status` (429, the default, which Claude Code and the OpenAI SDKs back off and retry on, or 503), `Retry-After: busy_retry_after` (5 seconds when left out) and `busy_message` or splice's own sentence naming the cap; it holds no slot of its person's and spends none of their turns a minute. With `inflight_per_upstream` a session's own server, or a person's preferred one, that is full hands the turn to a healthy server with room. A client that hangs up gives its place back at once, as it does its person's.
@@ -868,25 +918,52 @@ Tokens are relayed as the model server sends them. Such a turn has answered 200 
 
 ## OpenAI-compatible clients
 
-A script or another tool that speaks OpenAI's API uses the same server and keys. A command whose provider speaks `openai-chat` also answers `POST /<command>/v1/chat/completions`, `GET /<command>/v1/models` and `GET /<command>/v1/models/<id>`:
+OpenAI clients use a team server key on `POST /<command>/v1/chat/completions`, `GET /<command>/v1/models` and `GET /<command>/v1/models/<id>`. The served command can be a legacy head on an `openai-chat` provider or the provider itself. A completion with `stream: false` returns native OpenAI JSON; with `stream: true` it returns native OpenAI SSE. These routes don't translate the request to Anthropic Messages.
 
-```bash
-OPENAI_BASE_URL=https://gateway.team.example:3443/claude-team/v1 OPENAI_API_KEY=spk_… python script.py
+### Use a provider without a head
+
+This loopback example has no `[heads]` table. `BOX_API_KEY` is the name of the upstream credential variable, not the team server key.
+
+```toml
+[providers.box]
+dialect = "openai-chat"
+base_url = "http://127.0.0.1:8080/v1"
+local = false
+auth = { kind = "api-key", env = "BOX_API_KEY" }
+
+[[providers.box.models]]
+id = "team-model"
+context_window = 32768
+
+[server]
+listen = "127.0.0.1:3443"
+commands = ["box"]
+
+[server.aliases]
+"/v1" = "box"
 ```
+
+Set the OpenAI client's base URL to `http://127.0.0.1:3443/v1` and supply its team server key as a bearer token or `x-api-key`. Without the alias, use `http://127.0.0.1:3443/box/v1`. The same command grant covers completions and both model routes. This native provider command does not add `/v1/messages`; use the team door or a served head for Anthropic clients.
 
 | What | Behavior |
 | --- | --- |
-| Request body | Goes to the provider's own server as the client sent it, under the provider's key and its `extra_headers` |
+| Request body | Speaks native OpenAI Chat to the provider, using its credentials and `extra_headers`. Non-streaming requests retain their body; streaming adds the usage request described below |
 | Client headers | Only the ones the provider's `forward_headers` names ride on. The person's key stays on the server in whatever header it came (some tools send it as `api-key` beside `Authorization`), and so do cookies, the client's address and its `User-Agent`. A named header or query parameter holding one of the server's keys is not sent, and the log says so |
 | Answer | Status, body, content type and, on a refusal, `Retry-After`, as the server gave them; a stream event by event. The server's other response headers (cookies, request ids, rate-limit counts) stay on the server |
 | Usage | A streamed request always asks for usage (`stream_options.include_usage`); it reaches a client only when it asked, whether sent as its own chunk or on the finishing chunk. A stream the server ended whole ends with `data: [DONE]` |
 | Broken-off answer | A stream ends, after the chunks already relayed, with one `data: {"error": {…}}` event and no `[DONE]` (the OpenAI SDKs raise it); a non-streamed answer is a 502 with an error body. The log names the server that broke off |
 | Refusals | OpenAI's error shape: 401 without a live key, 429 with `Retry-After` at a cap, 503 naming the upstreams when none is up |
 | Keepalive | With `keepalive_seconds`, as a streamed turn: when the answer hasn't started within a second the stream opens and gets SSE comments, which the OpenAI SDKs skip; it ends with `data: [DONE]`. A refusal or failure after that arrives as one error event, the model server's own where it gave one. A non-streamed completion gets one JSON body and no keepalive |
-| Models | The provider server's own list; a lookup is answered from it, or a 404 in OpenAI's error shape for any other id. Claude Code's models request (which carries `anthropic-version`) is answered by the command as before |
-| Caps | A chat completion counts against its person's caps like any turn, and a multi-server provider places it like one |
+| Models | Providers without a pool or with pool discovery disabled relay their list and lookup. A discovery-enabled pool answers from its checked-healthy members, as below. Requests carrying `anthropic-version` do not use these native model routes |
+| Caps | A chat completion counts against its owner's caps like any turn. A pool applies capacity limits to the members eligible for that model |
 
-A command whose provider speaks another dialect answers no chat completions.
+### Native OpenAI models in a pool
+
+The list preserves the pool's member order and each member's published row order. The first row for each ID supplies the upstream's public model fields, not a synthesized picker row. If at least one ready member has a known roster but the union has no rows, the endpoint returns an empty list. If no ready member has a known roster, it returns 503. An ID lookup returns 404 when the ID is absent from all ready members and their rosters are all known, or 503 if there is no known roster or some ready member's roster is unknown.
+
+With authoritative model discovery, pooled Chat Completions require a model ID. Admission and retries can only choose checked-healthy members with a current roster listing that ID. An unknown roster is not evidence that a member serves a model. If all members that serve the model are full, the request is busy even when members for a different model have room. See [native OpenAI routes on a pool](../specs/server-readiness.md#native-openai-routes-on-a-pool) for details.
+
+A command whose provider speaks another dialect answers no native Chat Completions.
 
 ## The splice server commands
 
@@ -896,7 +973,7 @@ Every `splice server` verb is a call on the running daemon's control plane with 
 splice server key create --person ann@team.example --name laptop --expires 90d [--json]
 splice server key list [--person ann@team.example] [--json]
 splice server key revoke <prefix>
-splice server key revoke-person <email>
+splice server key revoke-person <owner-id>
 splice server person set <email> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] [--commands a,b|all]
 splice server team set <team> --commands a,b
 splice server budget set --person <email> | --team <name> [--daily-usd N] [--monthly-usd N] [--action block|warn]
@@ -928,6 +1005,102 @@ for ann@team.example (laptop), expires 2027-03-01 10:15. This is the one time it
 
 ## Operations: audit, backups and the console
 
+### Roll a Linux Compose service
+
+Run one socket owner per state directory. The Linux `systemd-socket-activate` executable opens the sockets and
+execs `splice-launch` on the first connection; no running systemd manager is needed. The launcher stays alive
+with the listeners while it starts and retires JVM workers. Use a Linux image with JDK 21, the compatible
+Splice launcher and Linux worker JAR, and the usual shell tools (including `ps` and `kill`). Run it as a
+dedicated user with a private, writable state mount.
+
+This head-free stage publishes only the team port on the host's loopback. Use your own compatible image in
+place of the fictional name. Do not use `--accept`, `--inetd`, or a wrapper that intercepts the owner's signals.
+
+```yaml
+services:
+  team:
+    image: example.invalid/splice-linux:fixture
+    entrypoint:
+      - systemd-socket-activate
+      - "-l"
+      - "127.0.0.1:3096"
+      - "-l"
+      - "0.0.0.0:3443"
+      - "--fdname=control:server"
+      - "-E"
+      - "HOME"
+      - "-E"
+      - "SPLICE_HEAD=splice"
+      - "-E"
+      - "SPLICE_CONTAINER_RELEASES=/releases"
+      - "-E"
+      - "SPLICE_STATE_DIR=/state"
+      - "/opt/splice/splice-launch"
+      - "daemon"
+    ports:
+      - "127.0.0.1:3443:3443"
+    volumes:
+      - "./releases:/releases:ro"
+      - "./state:/state"
+    stop_grace_period: 16m
+```
+
+Keep each `releases/<id>/splice.jar` and `splice.toml` immutable after staging. The release directory,
+both files, and `releases/selected` must not be symlinks. `selected` is a regular file containing one release
+ID, not a path. Add these settings to an otherwise complete [head-free configuration](#use-a-provider-without-a-head)
+by setting the corresponding keys in the existing tables:
+
+```toml
+[daemon]
+control_port = 3096
+state_dir = "/state"
+
+[server]
+listen = "0.0.0.0:3443"
+drain_seconds = 120
+```
+
+Keep the resolved state directory and all listening addresses and ports the same across releases. If you
+configure heads, add one loopback listener per head, named `head-<key>`; list names in the same order as the
+`-l` arguments. Relative TLS paths are resolved from the selected TOML's directory. Keep credentials out of
+the release files and Compose arguments. If a provider reads an environment variable, inject it through
+your secret setup and pass its name through the activator (for example, add `-E BOX_API_KEY`, without a value).
+
+1. Point `selected` at the initial release, run `docker compose up -d team`, and connect to the published
+   port to activate it. Wait for the owner to log that the release is ready. That mark describes the worker's
+   listener, not GPU/model readiness; use [authenticated readiness](#readiness-for-schedulers) and a completion
+   when you need those checks.
+2. Stage the next complete release and leave the last-ready one intact. Publish the new selector by renaming
+   it within the host's release directory, then signal the **same** owner:
+
+   ```sh
+   printf '%s\n' roll-002 > ./releases/.selected.next
+   mv -f ./releases/.selected.next ./releases/selected
+   docker compose kill -s SIGHUP team
+   ```
+
+   Wait for readiness or failure before selecting again. Replacing a file in a release already selected is
+   not a roll. A candidate that fails preflight leaves the old worker serving. If it fails later, the owner
+   can start a **fresh** worker from the last-ready release; it does not reactivate the retiring JVM.
+   Restore the selector atomically after an unsuccessful roll so a later start won't select the failed one.
+   A deliberate rollback is another selection and HUP, using compatible artifacts and state.
+3. To stop the service, stop rolling, let retained answers finish if you need them, then run
+   `docker compose stop team`. TERM/INT tells the owner to stop its workers and wait; set Compose's grace
+   period above your configured drain and daemon shutdown time. The values above are illustrative.
+   Stopping or recreating the container ends the socket owner; it is not a handover.
+
+Unaccepted connections can wait in the shared listen queue, subject to its size and the client's deadline.
+Accepted connections do not move: the old worker can finish retained answers, closes idle connections, and
+refuses new protected requests it receives with **503** and `Retry-After`. Reconnect and honor that header
+when present; a connection that times out or closes without a response has no such header. Do not blindly
+replay a turn that might already have run.
+
+The old worker flushes pending key use, seals key writes and closes its revocation feeds before transferring
+state. The successor uses the same durable key and revocation data. Reconnect to the feed and re-read status;
+there is no replay. A retained turn can commit usage after the new worker starts. The successor counts
+committed rows for later budgets and token caps; the last SSE frame is not a journal receipt. See the
+[worker handover contract](../specs/server-mode.md#linux-container-socket-owner-handover).
+
 ### Admin addresses and the audit log
 
 ```toml
@@ -937,7 +1110,7 @@ admin_cidrs = ["192.0.2.0/24"]
 
 With `admin_cidrs` set, every admin route on the listener (`/server/api/*` and `GET /server/metrics`) needs an admin key **and** a client address in one of the prefixes; it also decides whether a forward-auth caller gets the admin role. Behind a proxy, the client address comes from `X-Forwarded-For` only when the proxy is in `trusted_proxies`; a missing or invalid address is a 403. The loopback control plane is unaffected.
 
-Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`. The actor is the admin's email over the listener, or `control` for the control plane and CLI.
+Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`. The actor is the admin's owner ID over the listener, or `control` for the control plane and CLI.
 
 ```bash
 splice server audit --tail 50          # ts  actor  action  target
@@ -1091,11 +1264,11 @@ For the general picture of splice's own metrics, traces and exporters, see [Inte
 
 ### Telemetry relay with identity attributes
 
-The relay is new in 0.7.0: a 0.6.4 server had no `[server.telemetry]` table. On a server with `[server.telemetry]`, the profile names its relay, `<server>/server/otlp`, and a linked command launches Claude Code with its own telemetry on and its metrics and logs exported there over OTLP/HTTP.
+On a server with `[server.telemetry]`, the profile names its relay, `<server>/server/otlp`, and a linked command launches Claude Code with its own telemetry on and its metrics and logs exported there over OTLP/HTTP.
 
 - The person's key goes in an `otelHeadersHelper` that prints it from the owner-only key file, never in the session's environment.
 - Prompts are never logged: splice sets no `OTEL_LOG_USER_PROMPTS` and clears one the shell sets, along with `OTEL_EXPORTER_OTLP_HEADERS` and any per-signal OTLP endpoint, protocol or headers, which would send the key elsewhere.
-- The server takes JSON or protobuf, gzipped or not, on `POST /server/otlp/v1/{logs,metrics,traces}` (a body of 8 MiB at most, inflated; a content type that is neither is a 400); stamps the person, email and team on every resource over whatever the client claimed (a person on no team gets no team attribute); keeps everything else; and posts it to `forward_to` under the same signal's path in the same encoding, without the person's key.
+- The server takes JSON or protobuf, gzipped or not, on `POST /server/otlp/v1/{logs,metrics,traces}` (a body of 8 MiB at most, inflated; a content type that is neither is a 400); stamps the authenticated owner ID, email for email owners, and resolved team on every resource over whatever the client claimed; and posts it to `forward_to` under the same signal's path in the same encoding, without the person's key.
 - A collector that fails or can't be reached is a 502, 503 or 504, which Claude Code's exporter retries: its 429 or 503 is a 503, any other non-2xx is a 502, a connection that fails is a 502 and one that takes over 10 seconds a 504. The log says once when the collector starts failing and once when it answers again.
 - Where the organisation's managed settings set telemetry of their own, splice adds none. splice reads every place Claude Code takes managed settings from: the `remote-settings.json` in the command's config folder; a macOS configuration profile (the `com.anthropic.claudecode` managed preferences, the person's own or the device's); the Windows registry policy (the `Settings` value under `HKLM\SOFTWARE\Policies\ClaudeCode`, or under `HKCU` when nothing else is deployed); and the machine's `managed-settings.json` (`/etc/claude-code` on Linux, `/Library/Application Support/ClaudeCode` on macOS, `C:\Program Files\ClaudeCode` on Windows) with each `*.json` in the `managed-settings.d` folder beside it. A telemetry variable set in any of them counts, as Claude Code merges `env` across them. A document that is malformed or can't be read sets nothing, as Claude Code reads it.
 - The relay is followed at `splice remote add` and `refresh`, and each says in one line where the commands' telemetry goes when it starts or changes. A server that stops relaying stops getting telemetry from the next launch after a refresh.
@@ -1114,6 +1287,26 @@ team = "splice.team"
 ```
 
 The three must be different, nonblank names. Client-supplied values under both the configured and the default names are stripped. See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) for splice's own operator export.
+
+### Group traces and logs by lane
+
+For a collector that groups traces and logs by branch or worktree, opt in to specific request headers and values:
+
+```toml
+[server.telemetry]
+forward_to = "https://otel.team.example"
+
+[server.telemetry.lane_attributes]
+X-Splice-Lane-Branch = { attribute = "work.branch", values = ["main", "release/stable"] }
+```
+
+The mapping is empty by default. An authenticated OTLP trace or log export that sends one `X-Splice-Lane-Branch: release/stable` header gets the resource attribute `work.branch = "release/stable"` in either JSON or protobuf. The relay sends the attribute, not the HTTP header. It ignores unconfigured headers and drops repeated, malformed, oversized, unlisted or recognized credential-like values. On traces and logs, configured targets are relay-owned: matching body-supplied resource attributes are stripped even when the header is absent or rejected. Lane settings do not change OTLP metrics or Prometheus series.
+
+- Configure up to **8** headers. Names are case-insensitive and unique; each starts with `X-Splice-Lane-` followed by **1–48** ASCII letters, digits or hyphens, starting with a letter or digit.
+- Each target is **1–64** ASCII letters, digits, dots, underscores or hyphens, starting with a letter. Targets are unique ignoring case and cannot overlap the configured or default person, email or team attributes, or `actor`, `splice.actor` and their dotted subkeys.
+- Each target has **1–32** distinct values per configuration. Values match exactly, including case, and are **1–64** ASCII letters, digits, dots, underscores, slashes or hyphens, starting with a letter or digit.
+
+Choose short, nonsecret labels for a bounded set of lanes. These labels are client-supplied metadata: they do not authenticate a person, grant access, change teams or decide who is billed.
 
 ### Prometheus metrics
 

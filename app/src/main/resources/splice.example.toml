@@ -155,7 +155,9 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # outdated_message = "Run team-update: {version} is older than {minimum}."
 # checkin = true                        # POST /server/client/checkin {"version": "0.10.2"}, kept per person in memory
 # [server.aliases]
-# "/v1" = "claude-team"                 # /v1/chat/completions, /v1/models, /v1/messages are claude-team's; or = "door"
+# "/v1" = "claude-team"                 # or "door" for the team door's Messages API
+# # For native Chat and /v1/models without a head, list an openai-chat provider such as "box" in
+# # [server] commands and target it here: "/v1" = "box". This alias does not add /v1/messages.
 
 # ── compaction instructions: your text after Claude Code's own summarizer prompt ──
 # Most specific scope wins and REPLACES the others (project+model > project > model > global);
@@ -384,7 +386,8 @@ quirks = { cache_key = "session-id", summary_field = true, tool_choice = true, r
 # start while the vendor is down still offers it. `splice models`
 # shows both halves. A model the endpoint says cannot run a turn (no text output, no tools, hidden)
 # stays out by itself; xAI lists its image and video models with nothing to tell them apart, so they
-# are named out here — `include` narrows the same way, and `exclude = ["*"]` turns discovery off.
+# are named out here — `include` narrows the same way. `exclude = ["*"]` keeps every discovered row
+# out of the picker. A static hosted provider still reads model facts such as service tiers.
 discovery = { exclude = ["grok-imagine-*"] }
 # Windows from docs.x.ai/developers/models (each model's max prompt length, read 2026-09-25). The
 # build row is the concrete grok-build-0.1: the endpoint resolves grok-build-latest to grok-4.5 now.
@@ -428,8 +431,15 @@ context_window = 256000
 # A local head also GETS ITS EARLIER REASONING BACK: each earlier assistant turn carries the thinking
 # the model wrote as reasoning_content, which the model's chat template renders in that turn's think
 # block, so the model reads the history it produced rather than an empty think block on every turn.
-# Splice's own wait notice never rides. A hosted vendor's requests are unchanged, because some vendors
-# refuse reasoning_content in input messages.
+# Splice's own wait notice never rides. A hosted vendor's requests are unchanged unless it opts in with
+# quirks = { replay_reasoning = true }; false disables replay even on a local provider.
+# Local model lists are opt-in: discovery = { local = true }. An explicit picker = true also opts in
+# unless discovery sets local = false; exclude = ["*"] stops discovery. Within pinned_model and model_slots
+# only, "@first" selects the first current published model after discovery filters and any head model
+# allowlist. Use it on the provider or head; no live row means no dynamic default, not a literal model.
+# To follow the live list, set discovery = { local = true } and pinned_model = "@first" on the provider.
+# To point tiers at it too, set model_slots = { opus = "@first", sonnet = "@first" } on the provider.
+# A legacy head's own pin is separate: change its pinned_model below to "@first" if wanted.
 # [providers.ollama]
 # dialect = "openai-chat"
 # base_url = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1, vLLM: :8000/v1
@@ -957,6 +967,17 @@ discovery_prefix = "claude--"
 # busy_status = 429            # what a turn past inflight_total or inflight_per_upstream gets: 429 or 503
 # busy_retry_after = 5         # the seconds its Retry-After names
 # busy_message = ""            # said in place of splice's own sentence; blank says splice's
+#
+# [server.forward_auth]
+# allow = ["@team.example"]    # emails/domains in addition to admins
+# record_key_use = false       # default true; read-only key checks do not update last use or rotate keys
+#
+# [server.telemetry]
+# forward_to = "https://otel.team.example"
+# # Empty by default. Only authenticated OTLP traces/logs; metadata, not authorization. Up to 8 headers;
+# # each has 1–32 approved values of at most 64 characters. Do not list secrets or personal data.
+# [server.telemetry.lane_attributes]
+# X-Splice-Lane-Branch = { attribute = "work.branch", values = ["main", "release/stable"] }
 
 # ── KNOB REFERENCE: every key the config layers accept ──────────────────────────
 # Set a serving knob in `[defaults]` (all routes), or in `[providers.<key>.overrides]` for its provider.
@@ -1244,6 +1265,14 @@ discovery_prefix = "claude--"
 #                           one, so an answer in progress finishes on the old one while the next serves new
 #                           requests. SPLICE_SUCCEEDS is the pid of the daemon the new one takes over from, empty
 #                           on the first. Set by hand, either makes a daemon wait for a hand-over nothing will run
+#   SPLICE_CONTAINER_RELEASES  opt in to the Linux container socket owner in splice-launch; directory of immutable
+#                           releases, with a regular selected file naming the release to try on startup or SIGHUP
+#   SPLICE_CONTAINER_RUN / SPLICE_CONTAINER_TICKET  set by the container owner for each worker, never by an operator:
+#                           the private temporary status directory and this worker's generation ticket
+#   SPLICE_CONTAINER_PREDECESSOR  set by the container owner alongside SPLICE_SUCCEEDS; the predecessor's generation
+#                           ticket, not its PID, to find its ready record and checked transfer receipt
+#   SPLICE_CONTAINER_RECOVERY  set to yes by the container owner only when restarting the last-ready release;
+#                           without a transfer receipt this recovery must wait for the predecessor to exit
 #   SPLICE_HANDOVER         read by the launcher, in the unit's environment: `off` keeps the daemon as the unit's
 #                           first process, as it was before the launcher ran daemons side by side, and a restart
 #                           then ends every running turn with the restart line. For a machine whose own tools

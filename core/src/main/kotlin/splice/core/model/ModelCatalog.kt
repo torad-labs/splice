@@ -141,7 +141,10 @@ public data class ModelCatalog(
     val vendorBaseUrl: String = "",
 ) {
     init {
-        require(client.open || models.isNotEmpty()) { "a catalog needs at least one picker model" }
+        val mayBeEmpty = client.open || client.firstModel != null || client.publishedOnly
+        require(mayBeEmpty || models.isNotEmpty()) {
+            "a catalog needs at least one picker model"
+        }
         require(discoveryPrefix.isNotEmpty()) { "discovery prefix is the picker namespace and is never empty" }
     }
 
@@ -149,7 +152,7 @@ public data class ModelCatalog(
     private val bootPresented = PresentedRows(models, discoveryPrefix)
     public val presented: PresentedRows get() = windows.liveWindows?.current()?.presented ?: bootPresented
 
-    public val defaultModel: String get() = live().models.first().id
+    public val defaultModel: String get() = live().models.firstOrNull()?.id.orEmpty()
 
     // Canonical (suffix-stripped) ids — `contains` and `contextWindowFor` both strip the query the
     // same way. Storing the RAW picker id (e.g. "k3[1m]") let membership pass after the contains
@@ -360,21 +363,6 @@ internal class SelectorWindow(private val catalog: ModelCatalog) {
         else -> sessionWindow?.takeIf { it > 0 } ?: catalog.clientLaunchWindow
     }
 }
-
-/** What a [ModelCatalog] declares to the client about which models it may pick. */
-public data class ClientModelPolicy(
-    /** Declared Claude tier to model id, kept even when a listing omits the model. One id may fill
-     *  several tiers. */
-    val tierModels: Map<String, String> = emptyMap(),
-    /** The head forwards the client's own Claude login, so the client picks its models (2026-09-30): any id
-     *  is admitted and nothing about models is declared to the client. Window hints can only raise counts;
-     *  discounting a stated window still requires a Claude session with a learned divisor. [ModelCatalog.models] holds
-     *  only labels and rate cards, and may be empty. */
-    val open: Boolean = false,
-    /** The head's readable model names, or null when it has none: what a client that refuses another lab's name
-     *  in a model id sends instead of a selector ([ReadableIds]). */
-    val readable: ReadableIds? = null,
-)
 
 /** V4-232: a catalog's rows the CLIENT resolves as a Claude model it knows ([ModelEntry.clientModel]),
  *  through the head's settings.json `modelOverrides`. Keyed the way [ModelCatalog.contextWindowFor]

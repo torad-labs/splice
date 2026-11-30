@@ -571,8 +571,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/share/src/main/kotlin/splice/share/StateFile.kt" to mapOf("writeAtomic0600(" to 1),
     // A laptop's key for each server it signed in to (Nov 16, 2026), in the disk page's server-logins row.
     "features/share/src/main/kotlin/splice/share/ServerLogins.kt" to mapOf("writeAtomic0600(" to 1),
-    // Server mode's usage ledger (Nov 16, 2026), in the disk page's server/ledger.jsonl row.
-    "features/server/src/main/kotlin/splice/server/ledger/UsageLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
+    // The server usage journal and its empty cross-process writer lock, in the disk page's ledger.jsonl rows.
+    "features/server/src/main/kotlin/splice/server/state/UsageJournal.kt" to mapOf("FileChannel.open(" to 2),
     // Confirmed external cost intervals, in the disk page's server/cost-meters.jsonl row.
     "features/server/src/main/kotlin/splice/server/ledger/MeterIntervals.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's admin audit log (Nov 22, 2026), in the disk page's server/audit.jsonl row.

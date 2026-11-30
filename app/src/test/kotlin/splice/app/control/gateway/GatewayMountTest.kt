@@ -40,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
+import splice.app.auth.EndpointModels
 import splice.app.control.ClaudeLink
 import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
@@ -52,6 +53,7 @@ import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogSource
 import splice.app.desktop.catalog.GatewayModelPolicy
 import splice.app.desktop.setup.DesktopAppLibrary
+import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
@@ -103,7 +105,8 @@ internal class GatewayMountTest {
                 providers = ServingProviders { stubProviders() },
                 desktopOnly = ServingProviders { emptyList() },
                 controlPort = 3096,
-                rosters = ModelRosters(paths, LogSink {}),
+                rosters = ModelRosters(paths, LogSink {}, EndpointModels(env)),
+                poolRosters = PoolCatalogRosters(emptyMap()) { null },
             )
             daemon.opened?.claude?.toDoor(null)
         }

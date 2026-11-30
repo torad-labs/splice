@@ -12,6 +12,8 @@ import splice.app.provider.local.LocalProbeInputs
 import splice.app.provider.local.LocalRowsCheck
 import splice.app.provider.local.RuntimeSlotCount
 import splice.app.provider.local.SlotTables
+import splice.app.server.DaemonChatServer
+import splice.app.server.NativeChatProvider
 import splice.app.server.PoolReadiness
 import splice.app.server.UpstreamPools
 import splice.core.auth.Credentials
@@ -22,7 +24,10 @@ import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
 import splice.provider.openai.ApiKeyAuthProvider
+import splice.provider.openai.ChatPoolModels
 import splice.provider.openai.OpenAiChatProvider
+import splice.server.ChatBodyLimits
+import splice.server.ChatEndpoint
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -89,11 +94,29 @@ internal class ChatArm(
             affinity = slotAffinity(ctx, (auth as? ApiKeyAuthProvider)?.keyNow()),
             replies = chatReplies(providerCfg).words(providerCfg.errorMessages).recording(ctx.head.provider),
             pool = pool,
+            poolModels = poolModels(ctx),
         )
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
+        if (ctx.head.servedByGateway) registerNativeChat(ctx, ready)
         return Wired(configured, auth, accounts)
+    }
+
+    private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {
+        if (!ctx.roster.discovered.rosterFor(ctx.key).authoritative) return null
+        val provider = ctx.head.provider
+        return ChatPoolModels { model -> pools.modelSnapshot(provider)?.translatedCandidates(model) }
+    }
+
+    private fun registerNativeChat(ctx: ProviderBuild, ready: PoolReadiness) {
+        val provider = ctx.providerCfg
+        val cfg = ctx.cfg
+        val endpoint = ChatEndpoint(DaemonChatServer(provider.baseUrl, ready::headers), provider.forwarded.carried) {
+            val now = cfg.current()
+            ChatBodyLimits(now.maxRequestBytes, now.requestReadTimeoutMs)
+        }
+        pools.nativeChat.register(ctx.head.provider, NativeChatProvider(endpoint, ctx.catalog))
     }
 
     /** How this head reads its own failures, one line per head: a local runtime's own shapes, xAI's dead token

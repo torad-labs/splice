@@ -90,18 +90,21 @@ internal class DeclineSentences(private val spoken: Spoken) {
     fun said(why: Decline, facts: LineFacts): Said {
         val head = facts.head
         return when (why) {
-            is Decline.TooLarge -> tooLarge(why)
             is Decline.Budget -> Said(
                 "$head reached its daily budget of ${why.limit}, which resets ${spoken.at(why.resetsAt)}",
                 next = Next.Then(SEND_AFTER),
             )
             is Decline.Preflight -> preflight(why, head)
             is Decline.UnknownModel -> Said("$head does not serve ${spoken.model(why.model)}")
+            is Decline.ModelUnavailable -> Said(
+                "No eligible upstream is available for ${spoken.model(why.model)} right now",
+                next = Next.Resend(SEND_AGAIN),
+            )
             is Decline.Untranslatable -> Said(untranslatable(why.what, head))
             Decline.HeapBusy, Decline.ReadTimeout, is Decline.UpstreamsFull ->
                 Said(busy(why), next = Next.Resend(SEND_AGAIN))
-            is Decline.BadBody, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin,
-            Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
+            is Decline.BadBody, is Decline.TooLarge, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey,
+            is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
             -> local(why, facts)
             is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused -> refused(why, facts)
         }
@@ -129,6 +132,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
         is Decline.ModeRefused ->
             Said("mode ${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
+        is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout, is Decline.BadBody,
         is Decline.Unfit,
         Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
@@ -138,7 +142,9 @@ internal class DeclineSentences(private val spoken: Spoken) {
 
     /** The head's door: a splice key that is not this head's, or a session that proved nothing on a head holding logins
      *  (PR #247 review, Oct 29), which sent no splice key at all and must not be told its key is bad. */
-    private fun door(why: Decline, head: String): Said = if (why == Decline.NotLaunched) {
+    private fun door(why: Decline, head: String): Said = if (why == Decline.ForeignHost) {
+        Said("splice answers only requests addressed to this machine")
+    } else if (why == Decline.NotLaunched) {
         Said(
             "$head serves the logins it holds only to sessions splice started, and this session was started " +
                 "another way",
@@ -151,19 +157,18 @@ internal class DeclineSentences(private val spoken: Spoken) {
     /** Refusals about the request itself, its arrival and its caller. */
     private fun local(why: Decline, facts: LineFacts): Said = when (why) {
         is Decline.BadBody -> Said(arrived(why))
+        is Decline.TooLarge -> tooLarge(why)
         is Decline.Unfit -> Said("This request needs more memory than splice can give one request")
-        Decline.ForeignHost -> Said("splice answers only requests addressed to this machine")
-        Decline.BadLocalKey, Decline.NotLaunched -> door(why, facts.head)
+        Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched -> door(why, facts.head)
         is Decline.SpliceKeyAsLogin -> ownKey(why, facts)
         Decline.LivenessProbe -> Said("This request was a liveness probe, so no turn was started")
         Decline.NoSharedLogin -> Said(
             "${facts.head} on this machine has no free login for a turn shared from another machine, " +
                 "so the turn was not sent",
         )
-        is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
+        is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel, is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout,
-        is Decline.CapabilityRefused,
-        is Decline.CapabilityFailed, is Decline.ModeRefused,
+        is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> said(why, facts)
     }
 

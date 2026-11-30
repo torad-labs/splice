@@ -6,21 +6,21 @@ package splice.server
 
 import splice.share.SharedHead
 
-internal interface ServedCommand {
+internal sealed class ServedCommand {
     /** The key its ledger rows and upstream pool are asked by: the head's key, or the provider's. */
-    val key: String
+    abstract val key: String
 
     /** The name its refusals and its row say. */
-    val name: String
+    abstract val name: String
 
     /** The names a grant (`[server] commands`, a person's or team's `--commands`) may call it by. */
-    val callableAs: Set<String>
+    abstract val callableAs: Set<String>
 
-    fun running(): Boolean
+    abstract fun running(): Boolean
 }
 
 /** A served head, as a command: called by its command or its key. */
-internal class HeadCommand(private val head: SharedHead) : ServedCommand {
+internal class HeadCommand(private val head: SharedHead) : ServedCommand() {
     override val key: String get() = head.key
     override val name: String get() = head.command
     override val callableAs: Set<String> get() = setOf(head.command, head.key)
@@ -28,9 +28,9 @@ internal class HeadCommand(private val head: SharedHead) : ServedCommand {
     override fun running(): Boolean = head.running()
 }
 
-/** A provider the team door selected, as a command: called by [callableAs], which is every configured name that
+/** A provider selected by a server route: called by [callableAs], which is every configured name that
  *  resolves to this provider alone (TeamNames), and always running, since it has no process of its own to be down. */
-internal class ProviderCommand(override val key: String, override val callableAs: Set<String>) : ServedCommand {
+internal class ProviderCommand(override val key: String, override val callableAs: Set<String>) : ServedCommand() {
     override val name: String get() = key
 
     override fun running(): Boolean = true

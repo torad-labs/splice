@@ -126,12 +126,12 @@ internal class ManagedSharedHeads(
 
         override fun running(): Boolean = head.head.healthSnapshot().running
 
-        override fun launch(): LaunchSpec = head.statusline.catalog?.let(spec::withWindows) ?: spec
+        override fun launch(): LaunchSpec? = spec.currentFor(head.statusline.catalog)
 
         // A head with no catalog of its own launches every model on its one launch window.
         override fun windows(): Map<String, Long> {
-            val models = launch().models
             val catalog = head.statusline.catalog?.live()
+            val models = spec.currentFor(catalog)?.models ?: return emptyMap()
             return models.availableModelIds.associateWith { catalog?.contextWindowFor(it) ?: models.contextWindow }
         }
 

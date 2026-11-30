@@ -32,9 +32,7 @@ import splice.core.config.Knob
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessConfig
 import splice.core.mode.ModeSetting
-import splice.core.model.CatalogWindows
 import splice.core.model.ClientModelPolicy
-import splice.core.model.CodexCompactionReserves
 import splice.core.model.DiscoveredModel
 import splice.core.model.ExtraWindow
 import splice.core.model.ModelCatalog
@@ -44,6 +42,10 @@ import splice.core.model.ModelTierSuffix
 import splice.core.model.PublishedRates
 import splice.core.model.WindowRule
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
+import splice.core.topology.catalog.FirstModelSelection
+import splice.core.topology.catalog.PoolCatalogRows
+import splice.core.topology.catalog.ProviderCatalogWindows
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.telemetry.TelemetryConfig
 import splice.core.util.TopologySlotsFailure
@@ -267,8 +269,8 @@ public data class ProviderConfig(
     /** custom-provider: where this provider reports the window it serves, read when the daemon starts. */
     @SerialName("served_window") val servedWindow: ServedWindowConfig? = null,
     /** gateway-no-heads: the model a session that names none runs on when the gateway serves this provider with no
-     *  head. Absent = this provider's first declared model, or its first discovered one with none declared. Mirrors
-     *  HeadConfig.pinnedModel, but never required: a headless provider always has a usable default. */
+     *  head. Absent = this provider's first declared model, or its first discovered one with none declared.
+     *  `@first` instead selects the first currently published usable model, with no default while none is known. */
     @SerialName("pinned_model") val pinnedModel: String? = null,
     /** gateway-no-heads: which model an Anthropic tier (opus, sonnet, haiku, fable) runs on when the gateway serves
      *  this provider with no head. Mirrors HeadConfig.modelSlots; absent = no tier map, so a tier runs the session's
@@ -416,55 +418,42 @@ public data class ProviderConfig(
      *
      *  2026-09-22: [discovered] is what the provider's list endpoint published at daemon start. The
      *  provider's surface is its declared rows, then every published model no declared row already
-     *  covers ([rosterWith]); an allowlist may name either kind. Empty = the declared rows alone,
-     *  exactly the catalog every topology produced before discovery. */
+     *  covers ([rosterWith]); an allowlist may name either kind. For an authoritative pool, [publishedOnly] makes
+     *  the current publication the only source of membership, including when no model is ready. */
     public fun catalogFor(
         head: HeadConfig,
         contextWindowOverride: Long? = null,
         discovered: List<DiscoveredModel> = emptyList(),
+        liveDiscovered: List<DiscoveredModel> = discovered,
+        publishedOnly: Boolean = false,
     ): ModelCatalog {
-        val refusal = catalogRefusal(head, discovered)
+        val pool = if (publishedOnly) PoolCatalogRows(this, head, liveDiscovered) else null
+        val refusal = catalogRefusal(head, discovered, publishedOnly)
         require(refusal == null) { refusal.orEmpty() }
-        val selectedModels = withListedFacts(
-            withHeadRates(rowsFor(head, discovered), head.rates),
-            discovered,
-        )
+        val offered = pool?.entries() ?: rowsFor(head, discovered)
+        val facts = if (publishedOnly) liveDiscovered else discovered
+        val selectedModels = withListedFacts(withHeadRates(offered, head.rates), facts)
         val window = contextWindowOverride?.takeIf { it > 0 } ?: head.contextWindow
+        val resolved = FirstModelSelection(head).resolve(discovery, liveDiscovered, selectedModels)
+        val selection = pool?.resolve(resolved) ?: resolved
+        val catalogWindows = ProviderCatalogWindows(this)
         return ModelCatalog(
             // The pinned row's window IS the launch env, so the catalog needs it to know what the
             // client believes about every OTHER row (ModelCatalog.clientContextWindowFor).
-            pinnedModel = head.pinnedModel,
+            pinnedModel = selection.pinnedModel,
             discoveryPrefix = head.discoveryPrefix,
             models = if (window == null) {
                 selectedModels
             } else {
-                selectedModels.map { it.copy(contextWindow = headWindow(it, window, discovered)) }
+                selectedModels.map { it.copy(contextWindow = headWindow(it, window, facts)) }
             },
-            defaultContextWindow = if (window != null) {
-                window
-            } else if (defaultContextWindow > 0) {
-                defaultContextWindow
-            } else {
-                selectedModels.firstOrNull()?.contextWindow ?: DEFAULT_WINDOW_FLOOR
-            },
-            windows = CatalogWindows(
-                extraWindows = if (window == null) {
-                    extraWindows
-                } else {
-                    extraWindows.map { it.copy(contextWindow = window) }
-                },
-                windowRules = if (window == null) {
-                    windowRules
-                } else {
-                    windowRules.map { it.copy(contextWindow = window) }
-                },
-                headWindow = window,
-                compactionReserveDefaults = CodexCompactionReserves
-                    .takeIf { auth.kind == AuthKind.ChatgptOAuth.wire },
-            ),
+            defaultContextWindow = catalogWindows.default(window, selectedModels),
+            windows = catalogWindows.at(window),
             client = ClientModelPolicy(
-                tierModels = head.tierModels(),
-                open = clientPicksModels,
+                tierModels = selection.tiers,
+                open = clientPicksModels && !publishedOnly,
+                firstModel = selection.policy,
+                publishedOnly = publishedOnly,
                 readable = head.claude.readable?.takeIf { it.prefix.isNotEmpty() },
             ),
             // A head whose client picks its own models takes a turn on an id no row names (this provider
@@ -477,15 +466,17 @@ public data class ProviderConfig(
     /** Why [head] has no catalog on this provider, in the words an operator reads, or null when [catalogFor] builds
      *  one. The same decisions [catalogFor] takes, asked as a value: a writer that validates a topology names the
      *  refusal itself and catches nothing. */
-    public fun catalogRefusal(head: HeadConfig, discovered: List<DiscoveredModel> = emptyList()): String? {
+    public fun catalogRefusal(
+        head: HeadConfig,
+        discovered: List<DiscoveredModel> = emptyList(),
+        publishedOnly: Boolean = false,
+    ): String? {
+        val statics = HeadCatalogStatics.refusal(head)?.detail
+        if (publishedOnly) return statics ?: HeadModels(this).publishedRefusal(head)
         val roster = HeadModels(this).select(head, rosterWith(discovered, head))
-        if (roster is HeadModels.Roster.Refused) return roster.detail
-        HeadCatalogStatics.refusal(head)?.let { return it.detail }
-        return when {
-            !clientPicksModels && !head.servedByGateway && rowsFor(head, discovered).isEmpty() ->
-                "a catalog needs at least one picker model"
-            else -> null
-        }
+        val needsRows = !clientPicksModels && !head.servedByGateway && !head.selectsFirstModel
+        return (roster as? HeadModels.Roster.Refused)?.detail ?: statics
+            ?: "a catalog needs at least one picker model".takeIf { needsRows && rowsFor(head, discovered).isEmpty() }
     }
 
     /** The rows [modelsFor] selected, once [catalogRefusal] has found no reason against them. */
@@ -535,9 +526,8 @@ public data class ProviderConfig(
      *  [discovery] admits, in the endpoint's order. A declared row always wins its model: its window,
      *  label, rates and place carry decisions no endpoint can supply. */
     private fun rosterWith(discovered: List<DiscoveredModel>, head: HeadConfig): List<ModelEntry> {
-        // Local metadata supplies windows, not new picker rows, unless the head or its provider asks for every model
-        // its endpoint lists (custom-provider, cp-picker: `picker = true`).
-        if (isLocal && !head.listsEvery(this)) return models
+        // Declared-only local providers still use their window metadata without adding new picker rows.
+        if (!discovery.enabled(this, head)) return models
         val extra = undeclared(discovered)
             .filter { discovery.admits(it.id) }
             .map { ModelEntry(id = it.id, label = it.label, contextWindow = windowFor(it), discovered = true) }
@@ -568,12 +558,6 @@ public data class ProviderConfig(
     internal fun pinnedOnly(id: String): ModelEntry =
         ModelEntry(id = id, contextWindow = windowFor(DiscoveredModel(id)))
 
-    /** Whether an endpoint can list this provider's models at all: a local runtime and a provider
-     *  that forwards the client's own login are never asked, and `exclude = ["*"]` admits nothing.
-     *  Where none can, a model no row declares is a misspelling, never an endpoint's omission. */
-    internal val listsModels: Boolean
-        get() = !isLocal && !clientPicksModels && "*" !in discovery.exclude
-
     /** A provider that forwards the client's own Claude login: Claude Code picks the models, from its own
      *  picker, so a head on it authors no model list and its catalog is open (operator, 2026-09-30:
      *  "stop hardcoding models"). */
@@ -583,11 +567,12 @@ public data class ProviderConfig(
     /** [roster] with a row for [pinned] when no row serves it under its own spelling. A provider that
      *  lists no models keeps the pre-discovery rule: its declared rows are the catalog, and only an
      *  empty one gains the pinned row. */
-    internal fun withPinned(roster: List<ModelEntry>, pinned: String): List<ModelEntry> {
-        if (pinned.isBlank()) return roster
+    internal fun withPinned(roster: List<ModelEntry>, head: HeadConfig): List<ModelEntry> {
+        val pinned = head.pinnedModel
+        if (pinned.isBlank() || pinned == FIRST_PUBLISHED_MODEL) return roster
         val bare = ModelTierSuffix.strip(pinned)
         val served = roster.any { ModelTierSuffix.strip(it.id) == bare }
-        val declaredOnly = roster.isNotEmpty() && !listsModels
+        val declaredOnly = roster.isNotEmpty() && !discovery.selectsModels(this, head)
         return if (served || declaredOnly) roster else roster + pinnedOnly(pinned)
     }
 
@@ -608,7 +593,7 @@ public data class ProviderConfig(
 // TopologySchema.kt (concentration, 2026-08-19); HeadModel / HeadConfig in HeadConfig.kt
 // (concentration, 2026-09-23). Same-package FQCNs are unchanged.
 
-private const val DEFAULT_WINDOW_FLOOR: Long = 200_000
+internal const val DEFAULT_WINDOW_FLOOR: Long = 200_000
 internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")
 
 /** What a control-plane port collision names as its owner in [Topology.portCollisions] — the

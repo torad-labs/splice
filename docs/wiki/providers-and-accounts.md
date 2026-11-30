@@ -158,6 +158,39 @@ See [`tools/e2e/local-models/README.md`](../../tools/e2e/local-models/README.md)
 was tested. vLLM is documented, not tested, in 0.4.0: its tool calling needs `--enable-auto-tool-choice` and a
 `--tool-call-parser` for the model on `vllm serve`.
 
+### Follow a provider's live model
+
+A local provider normally keeps its declared model list. If its `/models` publishes the IDs you want to
+use, set `discovery = { local = true }`. An existing `picker = true` still opts in unless
+`discovery.local = false` is explicit.
+
+`exclude = ["*"]` keeps discovered rows out of the picker. It stops model-list probes for local
+endpoints and dynamic pools. A static hosted provider still reads its list for runtime facts such
+as Codex service tiers; those reads do not add picker rows.
+
+```toml
+[providers.box]
+dialect = "openai-chat"
+base_url = "http://127.0.0.1:8080/v1"
+auth = { kind = "api-key", env = "BOX_API_KEY" }
+discovery = { local = true }
+pinned_model = "@first"
+model_slots = { opus = "@first", sonnet = "@first" }
+quirks = { replay_reasoning = true }
+```
+
+`"@first"` is a selector only in `pinned_model` and `model_slots`, on a provider or a head. It selects
+the first usable ID in the live publication's order after the discovery filters and any head model
+allowlist. A declared row or a list kept from a failed probe does not supply the default. After
+refresh, the next launch or mapped tier turn uses the new ID; an explicit request for the old ID is not
+rewritten. While no live model is known, an explicit dynamic default or tier remains unavailable.
+For static endpoints, opted-in local discovery and eligible `@first` selectors use a 10-second
+refresh interval. Other hosted rosters keep their hourly cadence.
+
+`quirks.replay_reasoning` is separate from discovery and applies to translated Chat requests.
+Set it to `true` on a non-local endpoint whose chat template accepts earlier assistant
+`reasoning_content`, or `false` to disable it on a local one. Omit it to preserve the local or dialect default.
+
 ### A second head on the same provider
 
 `splice add <profile> --name <key>` adds a second head for a profile you already use, for example a second ChatGPT or

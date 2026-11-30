@@ -10,6 +10,7 @@ import kotlinx.serialization.Transient
 import splice.core.model.ModelRates
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.util.TopologySlotsFailure
 import java.nio.file.Path
 
@@ -25,7 +26,8 @@ public data class HeadConfig(
     val port: Int,
     @SerialName("discovery_prefix") val discoveryPrefix: String,
     /** Required on every head except one whose provider forwards the client's own Claude login, where
-     *  the client picks its models; a pin there selects only the launch default, never the roster. */
+     *  the client picks its models; a pin there selects only the launch default, never the roster.
+     *  `@first` selects the first currently published model that this head may serve. */
     @SerialName("pinned_model") val pinnedModel: String = "",
     val models: List<HeadModel>? = null,
     /** Tier mappings without a serving allowlist. [models] still restricts the roster; its entries
@@ -94,7 +96,11 @@ public data class HeadConfig(
         )
     }
 
-    /** The tier-to-id map the launcher consumes, independent of the provider's discovered roster.
+    /** An explicit default or tier that must come from the provider's live list. */
+    public val selectsFirstModel: Boolean
+        get() = pinnedModel == FIRST_PUBLISHED_MODEL || FIRST_PUBLISHED_MODEL in modelSlots.values
+
+    /** The declared tier-to-id map, independent of the provider's discovered roster.
      *  Several tiers may name one model; each keeps the same allowlisted client selector. */
     public fun tierModels(): Map<String, String> = if (modelSlots.isNotEmpty()) {
         modelSlots.entries.associate { (slot, id) -> slot.trim('"', '\'').lowercase() to id }

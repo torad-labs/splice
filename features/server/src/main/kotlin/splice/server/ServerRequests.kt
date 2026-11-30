@@ -68,17 +68,12 @@
 //
 package splice.server
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
-import io.ktor.server.response.respondText
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.core.server.SERVER_HEALTH_ROUTE
 import splice.core.server.SERVER_MOD_SEGMENT
 import splice.core.server.SERVER_ROOT
-import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.ServerConfig
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -91,13 +86,18 @@ import splice.server.load.DrainGate
 import splice.server.mod.ModRoute
 import splice.server.path.PathAliases
 import splice.server.path.RequestPaths
+import splice.server.routing.DelegatedTurnRoute
+import splice.server.routing.OrdinaryCommandRoutes
+import splice.server.routing.ServerTargets
 import splice.server.signin.SigninAttempts
 import splice.server.signin.SigninRoute
 import splice.server.telemetry.OTLP_ROUTE
 import splice.server.telemetry.TelemetryRelay
-import splice.server.web.BrowserForwardAuth
+import splice.server.web.BeforeKeyRoutes
 import splice.server.web.ForwardAuthRoute
+import splice.server.web.KeyLifecycleRoute
 import splice.server.web.ServerPublicRoutes
+import splice.server.web.ServerReadinessRoute
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
 import java.util.concurrent.TimeUnit
@@ -122,22 +122,17 @@ internal class ServerRequests(
     private val keys = KeyApi(parts.keys, log, reads.audit, parts.people)
     private val attempts = SigninAttempts(addresses, identity.clock)
     private val admin = ServerAdmin(adminAccess, keys, reads, voice)
-    private val signins = SigninRoute(identity.cli, keys, attempts, voice, log)
-    private val browser = server.forwardAuth?.takeIf { it.browserOrigin != null }?.let { policy ->
-        BrowserForwardAuth(
-            policy,
-            checkNotNull(identity.browser),
-            parts.keys,
-            adminAccess,
-            attempts,
-            voice,
-            identity.clock,
-        )
-    }
     private val drain = DrainGate(parts.limits.load)
-    private val forwardAuth = ForwardAuthRoute(server, parts.keys, parts.people, adminAccess, browser, voice, drain)
-    private val publicRoutes = ServerPublicRoutes(server, addresses, secure, voice, forwardAuth)
-    private val keyAdmission = KeyAdmission(parts.keys, addresses, log)
+    private val forwardAuth = ForwardAuthRoute(server, parts, adminAccess, identity, attempts, voice, drain)
+    private val keyAdmission = KeyAdmission(parts.keys, addresses, drain, log)
+    private val beforeKey = BeforeKeyRoutes(
+        parts.limits.load,
+        drain,
+        SigninRoute(identity.cli, keys, attempts, voice, log),
+        ServerReadinessRoute(keyAdmission, adminAccess, parts.limits.load, parts.upstreams::observations, voice),
+        KeyLifecycleRoute(parts.keys, keyAdmission, adminAccess, voice, drain),
+        ServerPublicRoutes(server, addresses, secure, voice, forwardAuth),
+    )
     private val watched = WatchedRelay(parts.limits.load.answers)
     private val paths = RequestPaths()
     private val admission = TurnAdmission(parts, voice, catalog, watched)
@@ -154,8 +149,11 @@ internal class ServerRequests(
     private val openAi = OpenAiRoute(parts, io, log, keepalive, minimum, streamIdleMs)
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
+    private val targets = ServerTargets(server, parts, io)
+    private val commands = OrdinaryCommandRoutes(targets, parts, openAi, heads, teamDoor, voice)
+    private val delegated = DelegatedTurnRoute(parts, targets, keyAdmission, drain, openAi, heads, teamDoor)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)
-    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log) }
+    private val telemetry = server.telemetry?.let { TelemetryRelay(it, voice, log, ServerCredentials(parts.keys)) }
     private val mods =
         ModRoute(optional.mods, server.teams, parts.people, adminAccess, voice, io, ServerCredentials(parts.keys))
 
@@ -165,59 +163,42 @@ internal class ServerRequests(
     suspend fun answer(call: ApplicationCall) {
         // An alias (#791) is read as the path it stands for once, here, so every route after judges that path.
         val path = paths.read(call)?.let(aliases::rewrite)
-        if (answeredOpen(call, path)) return
         // A request refused before its route is known is still refused in the shape its client reads.
-        val voiced = if (path != null && openAi.asks(call, path)) openAi.voice else voice
+        val chat = path?.let { openAi.api(call, it) }
+        val voiced = if (chat == null) voice else openAi.voice
+        if (beforeKey.refusesRetiring(call, path, voiced)) return
+        if (delegated.answered(call, path, chat, voiced) || beforeKey.answered(call, path)) return
         val key = keyAdmission.admitted(call, voiced) ?: return
-        when {
-            drain.refused(call, voiced) -> Unit
-            path == null -> noSuchPath(call)
-            else -> routed(call, key, path)
-        }
+        if (!drain.refused(call, voiced)) routed(call, key, path, chat)
         parts.keys.keepUse()
     }
 
-    /** Routes that handle their own auth or need none: health, sign-in, forward_auth, and install script. */
-    private suspend fun answeredOpen(call: ApplicationCall, path: List<String>?): Boolean = when {
-        path == null -> false
-        call.request.httpMethod == HttpMethod.Get && path == listOf(SERVER_HEALTH_ROUTE) -> {
-            if (parts.limits.load.draining) {
-                call.respondText(DRAINING_BODY, ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
-            } else {
-                call.respondText(HEALTH_BODY, ContentType.Application.Json)
-            }
-            true
-        }
-        signins.asks(path) -> {
-            signins.answer(call, path)
-            true
-        }
-        else -> publicRoutes.answered(call, path)
-    }
-
     /** [path] asked with a live [key]: what the server offers, its own API, or one of its commands. */
-    private suspend fun routed(call: ApplicationCall, key: ServerKey, path: List<String>) {
+    private suspend fun routed(call: ApplicationCall, key: ServerKey, path: List<String>?, chat: OpenAiRoute.Api?) {
         when {
+            path == null -> noSuchPath(call)
             path.isEmpty() && call.request.httpMethod == HttpMethod.Get -> catalog.directory(call)
             path.isEmpty() -> noSuchPath(call)
             profile.asks(call, path) -> profile.answer(call, key)
             checkins.asks(call, path) -> checkins.answer(call, key)
             path.take(2) == otlpRoute -> otlp(call, key, path.drop(2))
-            else -> beyond(call, key, path)
+            else -> beyond(call, key, path, chat)
         }
     }
 
     /** [path] is none of the listener's own routes: the server's admin API or its modes, the team's door, or one of its
      *  commands. */
-    private suspend fun beyond(call: ApplicationCall, key: ServerKey, path: List<String>) {
-        when (path.first()) {
-            SERVER_ROOT -> if (path.getOrNull(1) == SERVER_MOD_SEGMENT) {
-                mods.answer(call, key.person, path.drop(2))
+    private suspend fun beyond(call: ApplicationCall, key: ServerKey, path: List<String>, chat: OpenAiRoute.Api?) {
+        val name = path.first()
+        val rest = path.drop(1)
+        if (name == SERVER_ROOT) {
+            if (rest.firstOrNull() == SERVER_MOD_SEGMENT) {
+                mods.answer(call, key.person, rest.drop(1))
             } else {
-                admin.answer(call, key, path.drop(1))
+                admin.answer(call, key, rest)
             }
-            DOOR_SEGMENT -> teamDoor.answer(call, key, path.drop(1))
-            else -> if (!openAi.answered(call, key, path)) heads.answer(call, key, path)
+        } else if (!commands.answered(call, key, name, rest, chat)) {
+            noSuchPath(call)
         }
     }
 
@@ -235,6 +216,3 @@ internal class ServerRequests(
 
 /** What every error the server listener answers with starts with. */
 internal const val SERVER_ERROR_PREFIX: String = "splice server: "
-
-private const val HEALTH_BODY = """{"status":"ok"}"""
-private const val DRAINING_BODY = """{"status":"draining"}"""

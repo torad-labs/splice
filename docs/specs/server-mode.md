@@ -60,9 +60,10 @@ the laptop's client can do:
    an imported key verifies by the same rule its import was checked by. The first two parts are the visible prefix
    that names the key everywhere; only a hash of the whole key is stored. No file in the server's home, its log
    included, ever holds a key or its secret.
-5. **A person is a lowercased email.** Teams come from the email's domain (`[server.teams] by_domain`) unless the
-   operator sets one with `splice server person set <email> --team <team>`. Each ledger row keeps the team the person
-   had when it ran.
+5. **A key belongs to an owner ID:** a normalized email or a lowercase plain ID such as `ci-worker`. Plain IDs are
+   1–64 ASCII letters, digits, hyphens or underscores, start and end with a letter or digit, and cannot contain
+   whitespace. Set the team with `splice server person set <owner-id> --team <team>`; absent an explicit team, only
+   email owners use `[server.teams] by_domain`. Each ledger row keeps the team the owner had when it ran.
 6. **Limits refuse with 429 and `Retry-After`**, in Anthropic's error shape on the Messages route and OpenAI's on the
    OpenAI route. Claude Code honours `Retry-After`.
 7. **The ledger lives in the state directory and survives restarts.** Durable storage beyond local files (SQLite,
@@ -92,18 +93,20 @@ key_prefix = "spk_"                         # optional: only new keys use this m
   modes splice.toml lets serve here ([Mode routes](#mode-routes)).
 - A key arrives as `x-api-key` or `Authorization: Bearer`. A missing, unknown, revoked or expired key is a 401
   `authentication_error` that never echoes the key, and nothing reaches the upstream.
-- CLI: `splice server key create --person <email> [--name <n>] [--expires <duration>] --json`,
-  `server key list [--person <email>] --json`, `server key revoke <prefix>`,
-  `server key revoke-person <email>` (offboarding; prints how many keys it revoked).
+- CLI: `splice server key create --person <owner-id> [--name <n>] [--expires <duration>] --json`,
+  `server key list [--person <owner-id>] --json`, `server key revoke <prefix>`,
+  `server key revoke-person <owner-id>` (offboarding; prints how many keys it revoked).
 - Control plane (management key, loopback): `POST /api/server/keys`, `GET /api/server/keys`,
-  `DELETE /api/server/keys/<prefix>`, `DELETE /api/server/people/<email>/keys`.
+  `DELETE /api/server/keys/<prefix>`, `DELETE /api/server/people/<owner-id>/keys`.
 - Admin over the listener: `GET/POST /server/api/keys`, `DELETE /server/api/keys/<prefix>` and other
   admin routes, including metrics, require an admin key and, when `admin_cidrs` is set, a matching client IP.
   A trusted proxy must identify the client via `X-Forwarded-For`; a missing or invalid client address is denied.
   The loopback control plane continues to use the management key.
 - To migrate a Splice-format key without sending the secret, an admin can
   `POST /server/api/keys/import` with `person`, the existing public `prefix`, and the complete key's
-  SHA-256 hex `hash`. Copy any existing expiry or revocation into `expires_at` and `revoked_at` as
+  SHA-256 hex `hash`. The optional `map_to_person` names a configured, non-admin owner whose settings the key will
+  use; omit `team` when mapping. This is an admin HTTP import field, not a CLI verb or flag. Copy any existing
+  expiry or revocation into `expires_at` and `revoked_at` as
   ISO-8601 timestamps. The response never includes the hash or the key. Existing hashes or prefixes return
   409, including revoked ones. No external verifier is contacted. A `key_prefix` starts with a letter,
   ends in `_`, and is up to 24 ASCII letters, digits, hyphens or underscores. Changing it leaves
@@ -149,7 +152,7 @@ action = "block"            # or "warn"
 ```
 
 - Over the in-flight cap a turn is refused at once with 429, `Retry-After` and a message naming the cap; a client
-  that disconnects frees its slot. `splice server person set <email> --inflight N --rpm N --team T --upstream U`
+  that disconnects frees its slot. `splice server person set <owner-id> --inflight N --rpm N --team T --upstream U`
   overrides per person.
 - `splice server budget set --person|--team <name> --daily-usd N --monthly-usd N --action block|warn`, and
   `server budget list --json` with what each has spent today and this month and whether it is over. A blocked
@@ -187,6 +190,22 @@ keepalive_seconds = 10
 - `/<command>/v1/chat/completions` and `/<command>/v1/models` serve OpenAI-style clients with the same keys and
   limits. `stream_options.include_usage` is always asked of the upstream; the usage chunk reaches the client only
   when it asked.
+
+To serve native Chat without a head, name the OpenAI Chat provider itself:
+
+```toml
+[server]
+listen = "127.0.0.1:3443"
+commands = ["box"]
+
+[server.aliases]
+"/v1" = "box"
+```
+
+With the `[providers.box]` pool above, no `base_url` or `[heads.box]` is needed. An OpenAI client sends its
+server key to `/v1/models` or `/v1/chat/completions`; the server uses the provider's own credentials and live pool.
+The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows.
+`/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
 
 What F4's reviewers found outside its items' words was built next as the feature `server-hardening`
 (`messages-key.test.ts`, `openai-cut.test.ts`, `openai-reply.test.ts`, `openai-model.test.ts`,
@@ -270,24 +289,23 @@ busy_retry_after = 5         # seconds
 busy_message = ""            # blank: splice's own sentence naming the cap
 ```
 
-- A turn past `inflight_total`, or on a provider whose healthy upstreams each hold `inflight_per_upstream`, is
-  refused at once with `busy_status`, `Retry-After: busy_retry_after` and `busy_message` or a sentence naming the
-  cap. These caps are asked after the person's token cap and before their turns in flight and turns a minute, so a
-  turn they refuse spends none of its person's `rpm_per_person`. One slot holds both places, so a turn's end and its
-  client's hang-up each give both back, once. A turn that runs to its end gives them back as the last part of its
-  answer is handed to the client's connection, after its upstream has answered in full and before the client can have
-  the whole answer, so a client that asks again only once it has its answer is never refused for the turn before. With `inflight_per_upstream` each admitted turn reserves a place in the pool at
-  admission, counted against the servers' room together with every lease, so turns admitted before any of them leased
-  never add up past the cap; the turn's first lease takes its place. No lease is ever given on a server that is
-  full, and a lease that holds no reserved place never takes one that is reserved: a turn that finds no place (every
-  server full, or the one with room gone down after admission) is sent nowhere and told every upstream holds its cap,
-  as a retryable overload on a command's turn and a 503 on the OpenAI route. The pool places every turn on a server with room:
-  a session whose own server is full goes to the least busy healthy one with room and keeps its home, and a person's
-  preferred server that is full gives a new session's turn to the least busy with room.
-- `drain_seconds`: from a stop's first moment every keyed request, a turn on any route (a command's, the OpenAI route,
-  the team's door) or anything else a key asks, `/server/forward-auth` included, is a 503 with `Retry-After` in its
-  client's shape, and `GET /health`
-  answers 503 `{"status":"draining"}`; the stop waits up to that long (and at least the one second of grace) for every
+- After the token cap, the server takes an `inflight_total` place, then a refundable `inflight_per_person` place
+  for the effective person (the target on a delegated turn). If the person is capped, the server gives back the
+  total place before answering. For model-aware pooled Chat, both places are held before the body is read. The
+  server parses the model, then takes a per-upstream lease on a checked-healthy member that lists it. Only after
+  placement succeeds does it charge `rpm_per_person`. Invalid bodies and placement refusals give back the held
+  places without spending RPM.
+- A turn past a shared capacity limit is refused without queuing, with `busy_status`, `Retry-After: busy_retry_after`
+  and `busy_message` or a sentence naming the cap. When the model does not narrow placement, `inflight_per_upstream`
+  reserves room in the pool, counted together with leases; the turn's first lease takes its reserved place. A full
+  member or one that does not serve the requested model cannot take the turn. On the pool's usual routing path,
+  if a session's home or a person's preferred member is full, the pool uses a healthy member with room without
+  moving an existing session's home. A turn returns its places once, on hang-up or as the last part of the answer
+  is handed to the client's connection.
+- `drain_seconds`: from a stop's first moment, new turns receive 503 with `Retry-After` in the client's shape,
+  and `GET /health` returns 503 `{"status":"draining"}`. Read-only key-status and forward-auth checks can still
+  be served during ordinary stop; a worker retiring for handover refuses protected requests. A stop waits up
+  to the configured drain (and at least the one second of grace) for every
   answer the listener has begun to be written to its client's connection, then closes the listener. That is every
   answer, not only a turn's: a slow download, a mode's long poll on `/server/mod/` and the drain's own 503s hold the
   stop too, until their last bytes are on the socket or their connection closes, and whatever is still unwritten when
@@ -297,6 +315,7 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   listener is adoptable by name (`LISTEN_FDNAMES` entry `server`) on its configured non-loopback IPv4/IPv6 address,
   allowing zero-cut handover where the retiring daemon pauses accepting and drains in-flight turns while the new daemon
   takes new connections immediately.
+
 - `stream_idle_seconds`: a streamed answer silent that long after its last word is hung up on at the upstream, and the
   stream ends with an error event (504 in the ledger), on the Messages route and the OpenAI route alike, never with an
   ending. The relay passes a stream on event by event, so that error always follows a whole event; and a stream whose
@@ -308,6 +327,35 @@ busy_message = ""            # blank: splice's own sentence naming the cap
   (`keepalive_seconds` covers it); a keepalive comment, a `ping` event, splice's own wait notice and an OpenAI-style
   chunk with no text, reasoning or tool call in it (the role-only first chunk) are no word. Off by default: idle is a probe, never an error,
   and only the operator knows how long their models think in silence.
+
+### Linux container socket-owner handover
+
+The opt-in launcher, started as `splice-launch daemon` with `SPLICE_CONTAINER_RELEASES`, keeps the
+inherited, named listening descriptors in one Linux owner. The selected release supplies both the JAR and
+TOML; workers do not rebind a missing listener. The set is exactly `control`, `server`, and `head-<key>` for
+each configured head. Only `server` may be non-loopback. See the [Compose procedure](../wiki/team-server-mode.md#roll-a-linux-compose-service).
+
+Before requesting retirement, a candidate loads its config and checks that the resolved state path, named
+listeners and addresses match, and that any configured server TLS material is valid. Its retirement request
+names the predecessor PID so a delayed request cannot retire a different worker. The predecessor pauses
+accepts, seals key writes and stops revocation feeds. For a checked transfer it also fences mutable person and
+budget state, verifies listener detach, flushes the file lane and writes its transfer receipt before releasing
+the daemon lock. For a live succession, the candidate needs both the lock and that receipt. The owner marks it ready after
+its local server control check, not after a model inference. A preflight failure leaves the serving worker
+alone. After a failed handover the owner can make a fresh last-ready process; without a transfer receipt that
+cold recovery must wait for state ownership and the predecessor's exit.
+
+New connections can queue on the retained descriptors; accepted connections stay with the worker that accepted
+them. Idle connections can close; retained answers can finish only within their drain bounds. A late request
+for a protected route that reaches the retiring worker gets 503 with `Retry-After` before dispatch. There is no guarantee of an
+HTTP response if the queue or client deadline runs out. Key-state changes already committed remain visible to
+the successor. Revocation SSE is live-only: reconnect and reconcile through key status. This is distinct from
+read-only identity checks during an ordinary stop.
+
+A retained turn can still commit usage after the successor starts serving. The workers share one locked
+journal for append and repair. The successor folds complete, durably committed rows before deciding
+subsequent budget or token-cap checks; it does not require a usage or budget query first. A client seeing
+the last SSE frame does not establish that its row has been committed.
 
 ### External hourly costs
 
@@ -494,8 +542,9 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
   recipe; `splice remote set <command> --window N|server` pins one on the laptop or gives it back.
 - **F8 telemetry relay.** `[server.telemetry] forward_to` names the operator's collector.
   `POST /server/otlp/v1/{metrics,logs,traces}` takes Claude Code's own OTLP (JSON or protobuf) with the person's
-  key, sets `splice.person`, `splice.team` and `user.email` on every resource whatever the client claimed, and
-  forwards it in the same encoding. Override the three names independently with `person`, `team` and `email`
+  key, sets `splice.person`, `splice.team` (when resolved) and `user.email` (for email owners only) on every resource
+  over whatever the client claimed, and forwards it in the same encoding. Override the three names independently
+  with `person`, `team` and `email`
   under `[server.telemetry.identity_attributes]`. Keys must be distinct and nonblank. Client claims under either
   the configured names or the defaults are removed; a caller without a team gets no team attribute.
   The laptop recipe sets `CLAUDE_CODE_ENABLE_TELEMETRY=1` and
@@ -548,7 +597,7 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
 - **F11 session affinity.** A session's turns (by `X-Claude-Code-Session-Id`) go to the upstream that served its
   last turn while it is healthy, so the server's prefix cache stays warm. New sessions are still balanced; a
   session whose upstream goes down moves once and stays where it moved.
-- **F12 access and token caps.** `splice server team set <team> --commands a,b` and `server person set <email>
+- **F12 access and token caps.** `splice server team set <team> --commands a,b` and `server person set <owner-id>
   --commands a,b|all`; the person's setting wins over the team's. A command a person may not use is a 403
   `permission_error` naming it. `[server.limits] tpm_per_person` refuses a person's next turn with 429 once their
   last minute's tokens reach the cap, the turn whose answer they have just had among them, as for budgets (F3).
@@ -592,7 +641,7 @@ server_admin_only = true   # and only the people `[server] admins` names
 
 - **A key first.** A mod path is never one of the open routes: a missing, unknown, revoked or expired key is the same
   401 as anywhere else, and no mode is reached.
-- **Who is asking, never the key.** The mode is told the key's person (their email), their team (their own, else their
+- **Who is asking, never the key.** The mode is told the key's owner ID and team (their own, else their
   domain's) and whether they are an admin. It is never handed the key, its prefix or its hash, and of the request's
   headers only `accept`, `content-type` and `user-agent`: `authorization`, `x-api-key` and `cookie` never reach it. It
   gets the method, the path after `/server/mod/<name>`, the query (the first value of each name) and the body.

@@ -104,7 +104,7 @@ internal class QuirksOverlay {
         val usage = providerCfg.quirks.streamUsage ?: true.takeIf { providerCfg.isLocal || providerCfg.auth.isCommand }
         // A self-served runtime gets each earlier turn's reasoning back: its template renders it
         // in that turn's think block. A hosted vendor keeps its bytes, since some refuse reasoning_content in input.
-        val replay = true.takeIf { providerCfg.isLocal }
+        val replay = providerCfg.quirks.replayReasoning ?: true.takeIf { providerCfg.isLocal }
         val configuredVocabulary: ChatEffortVocabularyConfig? = providerCfg.quirks.chatEffortVocabulary
         val vocabulary = configuredVocabulary?.let {
             ChatEffortVocabulary(it.default, it.normalizedLevels(), it.modelPattern?.let(::Regex))

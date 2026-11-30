@@ -10,13 +10,29 @@ import splice.core.listen.InheritedSockets
 import splice.core.listen.ListenerNames
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
+import kotlin.system.exitProcess
 
 internal sealed class Handoff {
+    /** Turn the checked hand-off into serving ownership, or refuse before any listener binds. */
+    fun serving(log: LogSink): AdoptedServing = when (this) {
+        Nothing -> AdoptedServing()
+        is Adopted -> {
+            log("[daemon] $summary\n")
+            AdoptedServing(listeners)
+        }
+        is Refused -> {
+            val findings = reasons.joinToString("") { reason -> "  - $reason\n" }
+            log("[daemon] socket activation refused; nothing was bound:\n$findings")
+            exitProcess(1)
+        }
+    }
+
     /** Nothing was handed over: every listener binds its own port, exactly as without a manager. */
     data object Nothing : Handoff()
 
@@ -25,6 +41,8 @@ internal sealed class Handoff {
     data class Refused(val reasons: List<String>) : Handoff()
 }
 
+internal enum class SocketMode { System, Container }
+
 internal class SocketHandoff(
     private val env: EnvReader,
     private val pid: Long = ProcessHandle.current().pid(),
@@ -32,27 +50,60 @@ internal class SocketHandoff(
 ) {
     private val names = ListenerNames()
 
-    fun resolve(topology: Topology, controlPort: Int): Handoff {
+    fun resolve(topology: Topology, controlPort: Int, contract: SocketMode = SocketMode.System): Handoff {
         val endpoints = linkedMapOf(names.control to ExpectedEndpoint(controlPort))
         topology.heads.forEach { (key, head) -> endpoints[names.head(key)] = ExpectedEndpoint(head.port) }
         topology.server.address?.let { address ->
             endpoints[names.server] = ExpectedEndpoint(address.port, address.host, allowNonLoopback = true)
         }
-        return when (val plan = InheritedSockets(pid).plan(env, endpoints.keys)) {
-            InheritedPlan.None -> Handoff.Nothing
-            is InheritedPlan.Refuse -> Handoff.Refused(plan.reasons)
-            is InheritedPlan.Adopt -> when (val result = adoption.adoptEndpoints(plan.fds, endpoints)) {
-                is Adoption.Refused -> Handoff.Refused(result.reasons)
-                is Adoption.Ready -> {
-                    val served = plan.fds.size - result.left.size
-                    val left = (plan.left + result.left).joinToString("") { "; left: $it" }
-                    Handoff.Adopted(
-                        result.listeners,
-                        "socket-activation: inherited=$served self-bound=${endpoints.size - served}$left",
-                    )
-                }
-            }
+        val plan = InheritedSockets(pid).plan(env, endpoints.keys)
+        if (contract == SocketMode.Container) {
+            val findings = containerFindings(plan, endpoints.keys)
+            if (findings.isNotEmpty()) return Handoff.Refused(findings)
         }
+        return resolvePlan(plan, endpoints, contract)
+    }
+
+    private fun containerFindings(plan: InheritedPlan, expected: Set<String>): List<String> = when (plan) {
+        InheritedPlan.None -> listOf("missing: container socket owner did not pass named sockets")
+        is InheritedPlan.Refuse -> plan.reasons
+        is InheritedPlan.Adopt -> buildList {
+            if (names.server !in expected) add("missing: container socket owner requires [server] listen")
+            (expected - plan.fds.keys).forEach { add("missing: container socket owner did not pass '$it'") }
+            addAll(plan.left)
+        }
+    }
+
+    private fun resolvePlan(
+        plan: InheritedPlan,
+        endpoints: Map<String, ExpectedEndpoint>,
+        contract: SocketMode,
+    ): Handoff = when (plan) {
+        InheritedPlan.None -> Handoff.Nothing
+        is InheritedPlan.Refuse -> Handoff.Refused(plan.reasons)
+        is InheritedPlan.Adopt -> when (val result = adoption.adoptEndpoints(plan.fds, endpoints)) {
+            is Adoption.Refused -> Handoff.Refused(result.reasons)
+            is Adoption.Ready -> accepted(plan, endpoints.size, result, contract)
+        }
+    }
+
+    private fun accepted(
+        plan: InheritedPlan.Adopt,
+        expectedCount: Int,
+        result: Adoption.Ready,
+        contract: SocketMode,
+    ): Handoff {
+        if (contract == SocketMode.Container && result.left.isNotEmpty()) return Handoff.Refused(result.left)
+        val served = plan.fds.size - result.left.size
+        val left = (plan.left + result.left).joinToString("") { "; left: $it" }
+        val listeners = when (contract) {
+            SocketMode.Container -> result.listeners.withCheckedRetirement()
+            SocketMode.System -> result.listeners
+        }
+        return Handoff.Adopted(
+            listeners,
+            "socket-activation: inherited=$served self-bound=${expectedCount - served}$left",
+        )
     }
 }
 
@@ -73,6 +124,8 @@ internal class AdoptedServing(private val listeners: AdoptedListeners? = null) {
 
     /** The team server's socket, or null when the hand-off named none and it binds its own address. */
     fun server(): AdoptedBootstrap? = socketFor(names.server)
+
+    fun requireDetached() = checkNotNull(listeners).requireDetached()
 
     private fun socketFor(name: String): AdoptedBootstrap? =
         listeners?.takeIf { it.has(name) }?.bootstrapFor(name)

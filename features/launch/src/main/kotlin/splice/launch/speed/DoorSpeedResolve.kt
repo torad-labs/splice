@@ -82,8 +82,7 @@ internal class DoorSpeedResolve(
         if (fromDoor.isNotEmpty()) return fromDoor
         return heads.all().mapNotNull { managed ->
             val key = managed.head.key
-            val pinned = managed.spec?.models?.pinnedModel?.takeIf(String::isNotBlank)
-            if (pinned != null && speeds.offered(key) != null) DoorSpeedTarget(key, pinned) else null
+            speeds.pinnedForHead(key)?.takeIf(String::isNotBlank)?.let { DoorSpeedTarget(key, it) }
         }
     }
 }

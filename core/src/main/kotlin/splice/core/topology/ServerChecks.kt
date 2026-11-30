@@ -9,6 +9,7 @@ package splice.core.topology
 import splice.core.listen.IpLiterals
 import splice.core.topology.availability.ServerAvailabilityChecks
 import splice.core.topology.identity.ServerIdentityChecks
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.topology.metering.ServerMeteringChecks
 import splice.core.topology.routing.ServerRoutingChecks
 import splice.core.util.LoopbackOverride
@@ -123,8 +124,8 @@ internal class ServerChecks(
         return listOfNotNull(
             TopologyFinding("$SERVER_TABLE.trusted_proxies", proxy)
                 .takeUnless { server.trustedProxies.all { IpLiterals.prefix(it) != null } },
-            TopologyFinding("$SERVER_TABLE.admins", "each entry must be a person's email")
-                .takeUnless { server.admins.all { PersonEmails.read(it) != null } },
+            TopologyFinding("$SERVER_TABLE.admins", "each entry must be an email or a plain owner ID such as docs-bot")
+                .takeUnless { server.admins.all { ServerOwnerIds.read(it) != null } },
         )
     }
 

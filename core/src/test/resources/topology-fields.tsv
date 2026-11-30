@@ -132,6 +132,7 @@ providers.*.discovery
 providers.*.discovery.exclude	
 providers.*.discovery.family	
 providers.*.discovery.include	
+providers.*.discovery.local	
 providers.*.error_messages	
 providers.*.extra_headers	
 providers.*.extra_headers.*	
@@ -202,6 +203,7 @@ providers.*.quirks.parallel_tool_calls
 providers.*.quirks.reanchor_prefill	
 providers.*.quirks.reasoning_cache	
 providers.*.quirks.reasoning_effort	
+providers.*.quirks.replay_reasoning	
 providers.*.quirks.slot_affinity	
 providers.*.quirks.store	
 providers.*.quirks.stream_usage	
@@ -286,6 +288,7 @@ server.forward_auth.browser_origin
 server.forward_auth.client_id	
 server.forward_auth.client_secret_env	
 server.forward_auth.email_header	
+server.forward_auth.record_key_use	
 server.forward_auth.role_header	
 server.forward_auth.session_seconds	
 server.keepalive_seconds	
@@ -338,6 +341,9 @@ server.telemetry.identity_attributes
 server.telemetry.identity_attributes.email	
 server.telemetry.identity_attributes.person	
 server.telemetry.identity_attributes.team	
+server.telemetry.lane_attributes	
+server.telemetry.lane_attributes.*.attribute	
+server.telemetry.lane_attributes.*.values	
 server.tls_cert	
 server.tls_key	
 server.trusted_proxies	

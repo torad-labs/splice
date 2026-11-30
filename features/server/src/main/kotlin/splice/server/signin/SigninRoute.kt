@@ -37,11 +37,17 @@ import splice.core.wire.HttpStatus
 import splice.http.JsonBody
 import splice.server.KeyApi
 import splice.server.ServerAnswer
+import splice.server.load.DrainGate
 import splice.share.Asked
 import splice.share.RefusalVoice
 
 /** What a sign-in is checked and minted with, on a server whose `[server.signin]` is set. */
-internal data class SigninParts(val signin: ServerSignin, val issuer: SigninIssuer, val tokens: IdTokens) {
+internal data class SigninParts(
+    val signin: ServerSignin,
+    val issuer: SigninIssuer,
+    val tokens: IdTokens,
+    val drain: DrainGate,
+) {
     suspend fun verify(code: String, verifier: String, redirect: String, nonce: String): IdVerdict =
         when (val traded = issuer.trade(code, verifier, redirect)) {
             is Asked.Refused -> IdVerdict.Refused(traded.why)
@@ -103,6 +109,7 @@ internal class SigninRoute(
 
     /** A code traded for a key, or refused. */
     private suspend fun token(call: ApplicationCall, parts: SigninParts) {
+        if (parts.drain.refused(call, voice)) return
         val address = attempts.address(call)
         if (!attempts.admit(call, address, parts.signin.ratePerMinute, voice)) return
         when (val minted = signedIn(parts, jsonBody.parse(call))) {

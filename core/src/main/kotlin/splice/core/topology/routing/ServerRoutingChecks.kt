@@ -4,14 +4,15 @@
 // a URL drops them before the listener sees them), that is written twice once its quotes and spaces are gone (the
 // same key spelled twice exactly is refused before the decode, which would keep only the last), that shadows one of
 // the listener's own routes or a name a served head answers to (its head key or its command), or that stands for
-// nothing a head here serves. A provider served with no head is
-// served at the team's door alone, so an alias reaches it as "door". Each is a boot finding beside every other, naming
+// nothing the listener serves. A served OpenAI Chat provider can be named directly; other head-free providers are
+// served at the team's door. Each is a boot finding beside every other, naming
 // its key. No alias stands for one of the listener's own routes either, even where a head's command is so named: the
 // listener answers that segment itself and never reaches the head.
 package splice.core.topology.routing
 
 import splice.core.client.OUTDATED_IN_CONVERSATION
 import splice.core.topology.DOOR_SEGMENT
+import splice.core.topology.Dialect
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlKeys
@@ -78,15 +79,14 @@ internal class ServerRoutingChecks(private val topology: Topology) {
         else -> null
     }
 
-    /** Why the alias [prefix] cannot stand for [target]; null when [target] is the door or a served head that
-     *  is no route of the listener's own. */
+    /** An alias stands for the door, a served head, or an explicitly allowed native Chat provider. */
     private fun stands(prefix: String, target: String): String? = when {
         target in RESERVED ->
             "'$prefix' stands for '$target', one of the listener's own routes, which no head is served at"
         target == DOOR_SEGMENT || target in headNames -> null
-        target in server.commands ->
-            "'$prefix' stands for '$target', a provider served with no head, which is served at the team's door " +
-                "alone; write \"$DOOR_SEGMENT\""
+        target in server.commands && topology.providers[target]?.dialect == Dialect.OPENAI_CHAT -> null
+        target in server.commands && target in topology.providers ->
+            "'$prefix' stands for '$target', which does not speak OpenAI Chat; use the team's \"$DOOR_SEGMENT\""
         else ->
             "'$prefix' must stand for \"$DOOR_SEGMENT\" or a command [server] commands lists, not '$target'"
     }

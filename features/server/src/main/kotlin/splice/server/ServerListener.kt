@@ -69,7 +69,7 @@ internal class ServerListener(
      *  connections so clients reconnect to the next daemon, and refuses any further request on already-open
      *  connections while in-flight answers keep streaming (#885). */
     fun pauseAccepting() {
-        load.refuseNew()
+        load.retire()
         adopted?.pauseAccepting()
         load.answers.closeIdleConnections()
     }
@@ -80,10 +80,7 @@ internal class ServerListener(
     suspend fun stop(drainMs: Long = TimeUnit.SECONDS.toMillis(server.drainSeconds.toLong())) {
         val engine = engine ?: return
         load.refuseNew()
-        if (adopted != null) {
-            adopted.pauseAccepting()
-            load.answers.closeIdleConnections()
-        }
+        // Only a handover pauses accepts early. During an ordinary stop the listener still answers identity checks.
         if (!load.answers.written(maxOf(drainMs, SERVER_STOP_GRACE_MS)) && drainMs > 0) {
             val left = load.answers.unwritten()
             val turns = load.inflight()

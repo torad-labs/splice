@@ -67,8 +67,14 @@ public class ServerBookkeeping internal constructor(
     /** The ledger's rows and reports, as the CLI, the control plane and an admin's key ask them. */
     public val usageApi: UsageApi = UsageApi(ledger, people, server, run.clock, upstreams, costMeters)
 
-    /** Each person's and team's budgets, as the CLI and the control plane set and list them. */
-    public val budgetApi: BudgetApi = BudgetApi(budgetBook, budgets, run.log, audit)
+    private val budgetActions = BudgetApi(budgetBook, budgets, run.log, audit)
+
+    /** A budget read includes any durable rows the predecessor wrote since the last request. */
+    public val budgetApi: BudgetApi
+        get() {
+            ledger.refresh()
+            return budgetActions
+        }
 
     /** The ledger copied out hour by hour to `[server.export]`, on its own and when the CLI asks. */
     public val usageExport: UsageExport =
@@ -81,7 +87,7 @@ public class ServerBookkeeping internal constructor(
      *  each in [metrics] (F6), and the budgets each turn must be within. */
     internal fun open(reach: ServerReach, metrics: ServerMetrics): ServerBooks {
         val parts = LedgerParts(ledger, reach.served, people, server.teams, upstreams, run.clock, metrics)
-        val opened = TurnLedger(parts, run.io, run.log)
+        val opened = TurnLedger(parts, run.io, run.log, audit)
         turns = opened
         return ServerBooks(opened, budgets, tokens)
     }
@@ -97,6 +103,7 @@ public class ServerBookkeeping internal constructor(
     internal suspend fun stopBackground() {
         costMeters.close()
         usageExport.close()
+        ledger.retire()
     }
 
     /** Stops sampling and waits for any turn rows still being written, then stops the export. */

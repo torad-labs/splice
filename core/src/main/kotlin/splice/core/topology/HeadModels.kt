@@ -2,6 +2,8 @@
 package splice.core.topology
 
 import splice.core.model.ModelEntry
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
+import splice.core.topology.catalog.FirstModelSelection
 
 /** The rows [head] serves from a provider roster: the roster as it stands for a forwarded login, otherwise the
  *  pinned model and the head's own list and tiers checked against what the provider declares or can list. A refusal
@@ -13,19 +15,29 @@ internal class HeadModels(private val provider: ProviderConfig) {
         class Refused(val detail: String) : Roster()
     }
 
-    fun select(head: HeadConfig, roster: List<ModelEntry>): Roster {
+    fun select(head: HeadConfig, roster: List<ModelEntry>): Roster =
+        FirstModelSelection(head).refusal(provider)?.let { Roster.Refused(it) } ?: selectedRows(head, roster)
+
+    fun publishedRefusal(head: HeadConfig): String? = FirstModelSelection(head).refusal(provider, publishedOnly = true)
+        ?: authoredRefusal(head, emptyList(), publishedOnly = true)
+
+    private fun selectedRows(head: HeadConfig, roster: List<ModelEntry>): Roster {
         // Legacy pins/allowlists never constrain a forwarded login. Provider rows are labels and rates,
         // not the client's model surface; launches and materialization leave that surface untouched.
         if (provider.clientPicksModels) return Roster.Rows(roster)
         val requested = head.models
-        val refusal = pinRefusal(head)
-            ?: slotRefusal(head, roster)
-            ?: requested?.let { listRefusal(it) ?: undeclaredRefusal(head, it, roster) }
+        val refusal = authoredRefusal(head, roster, publishedOnly = false)
+            ?: requested?.let { undeclaredRefusal(head, it, roster) }
         return when {
             refusal != null -> Roster.Refused(refusal)
-            requested == null -> Roster.Rows(provider.withPinned(roster, head.pinnedModel))
+            requested == null -> Roster.Rows(provider.withPinned(roster, head))
             else -> chosen(head, requested, roster)
         }
+    }
+
+    private fun authoredRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+        if (provider.clientPicksModels) return null
+        return pinRefusal(head) ?: slotRefusal(head, roster, publishedOnly) ?: head.models?.let(::listRefusal)
     }
 
     // The head's pinned model always has a row (2026-09-23): it is the one model the operator named, and a
@@ -37,13 +49,15 @@ internal class HeadModels(private val provider: ProviderConfig) {
             .takeIf { head.pinnedModel.isBlank() && !head.servedByGateway }
 
     /** The first model slot of [head] that names a model its allowlist or its provider does not carry. */
-    private fun slotRefusal(head: HeadConfig, roster: List<ModelEntry>): String? {
+    private fun slotRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+        val canList = publishedOnly || provider.discovery.selectsModels(provider, head)
         for ((slot, id) in head.modelSlots) {
+            if (id == FIRST_PUBLISHED_MODEL) continue
             if (head.models != null && head.models.none { it.id == id }) {
                 return "model_slots.$slot names a model outside the head models allowlist; " +
                     "add it to models or remove the tier"
             }
-            if (roster.none { it.id == id } && !provider.listsModels) {
+            if (!canList && roster.none { it.id == id }) {
                 return "model_slots.$slot names model '$id' neither declared nor discovered by " +
                     "provider '${head.provider}'"
             }
@@ -73,7 +87,8 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // before discovery existed.
     private fun undeclaredRefusal(head: HeadConfig, requested: List<HeadModel>, roster: List<ModelEntry>): String? {
         val byId = roster.associateBy(ModelEntry::id)
-        val unknown = requested.firstOrNull { it.id !in byId && !provider.listsModels } ?: return null
+        if (provider.discovery.selectsModels(provider, head)) return null
+        val unknown = requested.firstOrNull { it.id !in byId } ?: return null
         return "head model '${unknown.id}' is not declared by provider '${head.provider}', which lists no models"
     }
 
@@ -84,11 +99,14 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // id, the roster, and the provenance, or the operator greps the TOML for a value that is not in it (DR-44a).
     private fun chosen(head: HeadConfig, requested: List<HeadModel>, roster: List<ModelEntry>): Roster {
         val byId = roster.associateBy(ModelEntry::id)
+        val fixedPin = head.pinnedModel.takeUnless { it == FIRST_PUBLISHED_MODEL }
         val selected = requested.mapNotNull { model ->
             byId[model.id]?.copy(discovered = false)
-                ?: provider.pinnedOnly(model.id).takeIf { model.id == head.pinnedModel }
+                ?: model.id.takeIf { it == fixedPin }?.let(provider::pinnedOnly)
         }
-        if (selected.any { it.id == head.pinnedModel }) return Roster.Rows(selected)
+        if (fixedPin == null || selected.any { it.id == fixedPin }) {
+            return Roster.Rows(selected)
+        }
         return Roster.Refused(
             "pinned model '${head.pinnedModel}' is not in the head model list " +
                 "[${selected.joinToString(", ") { it.id }}]; it was set by pinned_model in splice.toml " +

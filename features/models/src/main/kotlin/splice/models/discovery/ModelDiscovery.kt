@@ -8,10 +8,9 @@
 // mean next to the declared ones is the catalog's decision (ProviderConfig.catalogFor), not this
 // file's: here is only "what the endpoint says it serves, minus what it says cannot serve a turn".
 //
-// A LOCAL RUNTIME IS NOT ASKED. llama-server lists the .gguf path it loaded (measured 2026-09-22 on
-// 127.0.0.1:8099) and serves that model whatever id a request names, so its list names a file, not
-// a model an operator would pick, and the rows splice.toml declares for it are already checked
-// against the runtime at boot (LocalProbeInputs).
+// LOCAL DISCOVERY IS OPT-IN. Some llama-server builds list the .gguf path, not an ID the operator
+// wants to pick. A runtime with useful IDs can publish its list explicitly, without changing local
+// probing or the provider's reasoning behavior.
 //
 // BLOCKING. One HTTP GET per call, bounded by ModelsHttp's timeout; the daemon runs these off every
 // request path, before any head starts.
@@ -48,7 +47,10 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
     public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
-        if (provider.isLocal) return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+        // Hosted pickers can exclude every row without disabling runtime facts such as Codex service tiers.
+        if (provider.isLocal && !provider.discovery.enabled(provider)) {
+            return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+        }
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
             return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
         }
@@ -57,23 +59,25 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */
     internal fun answer(probed: ProbedProvider): Discovery = when (val roster = probed.roster) {
-        is UpstreamRoster.Published -> roster.models.mapNotNull(::usable).let { usable ->
+        is UpstreamRoster.Published -> roster.models.mapNotNull(DiscoveryFacts::usable).let { usable ->
             Discovery.Found(
                 probed.url,
                 usable,
                 ruledOut = roster.models.size - usable.size,
-                metadata = roster.models.filter { it.id.isNotBlank() }.map(::metadata),
+                metadata = roster.models.filter { it.id.isNotBlank() }.map(DiscoveryFacts::metadata),
             )
         }
         is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason)
         is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail)
     }
+}
 
-    private fun usable(model: UpstreamModel): DiscoveredModel? =
+internal object DiscoveryFacts {
+    fun usable(model: UpstreamModel): DiscoveredModel? =
         model.takeIf { it.unusable == null && it.id.isNotBlank() }
             ?.let(::metadata)
 
-    private fun metadata(model: UpstreamModel): DiscoveredModel = model.let {
+    fun metadata(model: UpstreamModel): DiscoveredModel = model.let {
         DiscoveredModel(
             it.id,
             it.label,

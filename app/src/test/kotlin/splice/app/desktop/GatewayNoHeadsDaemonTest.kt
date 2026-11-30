@@ -13,7 +13,9 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.core.auth.RefreshAttempt
 import splice.core.config.FileHeldKey
+import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
@@ -35,6 +38,7 @@ import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 class GatewayNoHeadsDaemonTest {
     private val client = HttpClient(CIO)
@@ -165,6 +169,82 @@ class GatewayNoHeadsDaemonTest {
         }
 
     /** One turn of [case]: it reaches that provider alone, as its model, under its key and nobody's else. */
+    @Test
+    fun `a local laptop gateway follows the live roster for launches and the next tier turn`() = runBlocking {
+        try {
+            xai.roster = listOf("box-b", "box-a")
+            running(singleBox("local = true\ndiscovery = { local = true }")) {
+                assertEquals("claude-box--box-b", launchModel())
+                assertEquals(200, post("claude-box--box-b", stream = false).status.value)
+                xai.roster = listOf("box-c")
+                awaitRoster(listOf("claude-box--box-c"))
+                assertEquals("claude-box--box-c", launchModel())
+                assertEquals(200, post("anthropic.claude-opus-4-6", stream = false).status.value)
+                assertEquals("box-c", json.parseToJsonElement(xai.turns.last().body).jsonObject.str("model"))
+                assertEquals(400, post("claude-box--box-b", stream = false).status.value)
+                assertEquals(400, post("@first", stream = false).status.value)
+                xai.roster = emptyList()
+                awaitRoster(emptyList())
+                assertEquals(400, post("anthropic.claude-opus-4-6", stream = false).status.value)
+            }
+        } finally {
+            stop()
+        }
+    }
+
+    @Test
+    fun `a hosted Chat provider can opt in to replaying the previous assistant turn`() = runBlocking {
+        try {
+            xai.reasoning = "I considered the first turn before writing the answer."
+            running(singleBox("local = false\nquirks = { replay_reasoning = true }")) {
+                val first = post("claude-box--grok-fast", stream = false)
+                assertEquals(200, first.status.value)
+                val content = json.parseToJsonElement(first.bodyAsText()).jsonObject.getValue("content")
+                assertTrue(xai.reasoning.orEmpty() in content.toString(), content.toString())
+                val history = """[{"role":"user","content":"hello"},{"role":"assistant","content":$content},""" +
+                    """{"role":"user","content":"follow up"}]"""
+                assertEquals(200, post("claude-box--grok-fast", stream = false, messages = history).status.value)
+                val sent = json.parseToJsonElement(xai.turns.last().body).jsonObject
+                val assistant = sent.getValue("messages").jsonArray.single { it.jsonObject.str("role") == "assistant" }
+                assertEquals(xai.reasoning, assistant.jsonObject.str("reasoning_content"))
+            }
+        } finally {
+            stop()
+        }
+    }
+
+    private suspend fun awaitRoster(ids: List<String>) {
+        withTimeout(20_000) {
+            while (listed() != ids) delay(100.milliseconds)
+        }
+    }
+
+    private suspend fun launchModel(): String {
+        val launch = client.post("http://127.0.0.1:$controlPort/launch/claude") {
+            header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
+            header("Content-Type", "application/x-www-form-urlencoded")
+            setBody("dangerouslySkipPermissions=no")
+        }
+        val body = launch.bodyAsText()
+        assertEquals(200, launch.status.value, body)
+        return json.parseToJsonElement(body).jsonObject.getValue("env").jsonObject.str("ANTHROPIC_MODEL")
+    }
+
+    private fun singleBox(options: String): String {
+        val file = tmp.resolve("box.json").also { Files.writeString(it, """{"api_key":"fixture-box"}""") }
+        return """
+            [daemon]
+            control_port = $controlPort
+            show_reasoning = "thinking"
+            [providers.box]
+            dialect = "openai-chat"
+            base_url = "${xai.baseUrl}"
+            auth = { kind = "api-key", file = "$file" }
+            pinned_model = "@first"
+            model_slots = { opus = "@first" }
+        """.trimIndent() + "\n" + options
+    }
+
     private suspend fun turn(case: Case, stream: Boolean) {
         val before = providers.associateWith { it.turns.size }
         val response = post(case.selector, stream)
@@ -203,14 +283,18 @@ class GatewayNoHeadsDaemonTest {
         assertEquals(setOf("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"), parts.keys)
     }
 
-    private suspend fun post(selector: String, stream: Boolean): HttpResponse =
+    private suspend fun post(
+        selector: String,
+        stream: Boolean,
+        messages: String = """[{"role":"user","content":"hello"}]""",
+    ): HttpResponse =
         client.post("http://127.0.0.1:$controlPort/door/v1/messages") {
             header("Authorization", "Bearer $terminal")
             header("Content-Type", "application/json")
             header("x-claude-code-session-id", "gateway-no-heads")
             setBody(
                 """{"model":"$selector","max_tokens":64,"stream":$stream,"thinking":{"type":"adaptive"},""" +
-                    """"output_config":{"effort":"max"},"messages":[{"role":"user","content":"hello"}]}""",
+                    """"output_config":{"effort":"max"},"messages":$messages}""",
             )
         }
 

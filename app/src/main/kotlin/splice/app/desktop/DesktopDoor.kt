@@ -16,6 +16,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.app.desktop.catalog.DOOR_MODEL_WAITING
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
@@ -137,7 +138,11 @@ internal class DesktopDoor(
     ): DoorRoute? {
         val desktopHit = lineup.findDesktopOnly(ask.model)
         if (desktopHit == null) {
-            caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")
+            if (providers.waiting(lineup, ask.model) != null) {
+                caller.voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, DOOR_MODEL_WAITING)
+            } else {
+                caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")
+            }
             return null
         }
         val headers = call.request.headers

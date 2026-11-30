@@ -20,6 +20,7 @@ import splice.http.JsonBody
 import splice.launch.LaunchAudit
 import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
+import splice.launch.LaunchModelSelection
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchReplies
 import splice.launch.LaunchSpec
@@ -112,7 +113,13 @@ public class LaunchRoutes(
         val refusal = service.loginGuard?.refusal(destination)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
         // Read both live windows and the native destination hold after body reception has finished.
-        val launched = target.catalog?.let(spec::withWindows) ?: spec
+        val launched = spec.currentFor(target.catalog)
+            ?: return refuse(
+                call,
+                key,
+                LaunchModelSelection.PINNED_MODEL_UNAVAILABLE,
+                HttpStatusCode.ServiceUnavailable,
+            )
         // head-catalog: every head's command starts on the Splice gateway but one that forwards the person's own Claude
         // login, which the gateway never carries
         val gateway = service.door?.takeIf { launched.startsOnGateway }?.gateway(launched.signIn.headKey)

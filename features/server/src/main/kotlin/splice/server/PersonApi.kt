@@ -13,11 +13,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import splice.core.topology.PersonEmails
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.audit.CONTROL_ACTOR
 import splice.server.audit.ServerAudit
+import splice.server.state.ServerStateWrite
 
 public class PersonApi(
     private val people: ServerPeople,
@@ -35,8 +36,8 @@ public class PersonApi(
      *  preference; a team is any name, or "" for none of their own; commands are "all" or some of the commands this
      *  server serves. */
     public suspend fun set(person: String, body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val who = PersonEmails.read(person)
-            ?: return refused("the person must be an email, as in ada@team.example")
+        val who = ServerOwnerIds.read(person)
+            ?: return refused("person must be an email or a plain owner ID such as docs-bot")
         val grant = body?.get(COMMANDS_FIELD)?.let { commandNames.read(it, everyAllowed = true) }
         val change = PersonSettings(
             cap(body?.get(INFLIGHT_FIELD)),
@@ -47,8 +48,11 @@ public class PersonApi(
             (grant as? GrantReading.Granted)?.grant,
         )
         val why = (grant as? GrantReading.Refused)?.why ?: whyNot(body, change)
-        why?.let { return refused(it) }
-        val now = people.set(who, change)
+        if (why != null) return refused(why)
+        return people.set(who, change)?.let { confirmed(who, it, actor) } ?: ServerStateWrite.retired
+    }
+
+    private suspend fun confirmed(who: String, now: PersonSettings, actor: String): ServerAnswer {
         log("[server] settings of ${LogSafe.str(who)} changed\n")
         val reply = buildJsonObject {
             put(PERSON, who)

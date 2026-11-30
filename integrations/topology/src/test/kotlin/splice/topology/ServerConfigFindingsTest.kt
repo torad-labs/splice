@@ -170,7 +170,7 @@ class ServerConfigFindingsTest {
         val lines = """
             tls_cert = "fullchain.pem"
             trusted_proxies = ["the-proxy"]
-            admins = ["ops"]
+            admins = ["ops/team"]
             keepalive_seconds = -5
             [server.limits]
             rpm_per_person = -1

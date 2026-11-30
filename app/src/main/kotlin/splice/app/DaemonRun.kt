@@ -8,6 +8,7 @@
 package splice.app
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -16,10 +17,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.app.daemon.ContainerWorker
 import splice.app.daemon.DaemonLock
 import splice.core.util.AsyncFileIo
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,6 +32,7 @@ internal class DaemonRun(
     private val boundary: DaemonBoundary = DaemonBoundary(),
     private val stopDeadlineMs: Long? = null,
     private val retiredFinishMs: Long? = null,
+    private val container: ContainerWorker? = null,
 ) {
 
     /** Registers the JVM shutdown hook and serves until the signal: the whole process-level stop path, as one seam so a
@@ -132,21 +136,46 @@ internal class DaemonRun(
     private suspend fun handOver(
         daemon: Daemon,
         lock: DaemonLock,
-        startup: Job,
+        startup: Deferred<Unit>,
         shutdownSignal: CompletableDeferred<Unit>,
         budgets: ResolvedBudgets,
     ) {
+        var unrecorded: IOException? = null
         process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
-            startup.join()
-            boundary.runCatchingDaemonBoundary { daemon.retire() }
-            release(lock)
+            if (container == null) {
+                startup.join()
+                daemon.retire()
+                release(lock)
+            } else {
+                startup.await()
+                daemon.retire()
+                daemon.adopted.requireDetached()
+                try {
+                    release(lock, container)
+                } catch (failure: IOException) {
+                    unrecorded = failure
+                }
+            }
         }
-        // Kept turns get their full drain window; cleanup still has the same ceiling as an ordinary stop.
-        val finishCap = budgets.retiredFinishMs + budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS
+        // A failed receipt does not transfer ownership. Finish already-detached answers within the
+        // configured stop drain while still holding the lock, then go through ordered stop.
+        val finishMs = unrecorded?.let { TimeUnit.SECONDS.toMillis(daemon.serverDrainSeconds.toLong()) }
+            ?: budgets.retiredFinishMs
+        finishAnswers(daemon, shutdownSignal, finishMs, budgets.stopDeadlineMs)
+        unrecorded?.let { throw it }
+    }
+
+    private suspend fun finishAnswers(
+        daemon: Daemon,
+        shutdownSignal: CompletableDeferred<Unit>,
+        finishMs: Long,
+        stopDeadlineMs: Long,
+    ) {
+        val finishCap = finishMs + stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS
         process.runBoundedTeardown(finishCap, hardHalt) {
             coroutineScope {
                 val finishing = launch {
-                    boundary.runCatchingDaemonBoundary { daemon.finish(budgets.retiredFinishMs) }
+                    boundary.runCatchingDaemonBoundary { daemon.finish(finishMs) }
                 }
                 select<Unit> {
                     shutdownSignal.onAwait { }
@@ -157,14 +186,14 @@ internal class DaemonRun(
         }
     }
 
-    /** The lock is the last thing released, after the file lane's flush: a daemon waiting on it reads what this one
-     *  wrote. That flush is the last reportable signal before the halt watchdog: a false means daemon.log, usage or
-     *  economics writes were lost on the way out. Called at a hand-over and again at the stop, where it finds the
-     *  lock already released. */
-    private fun release(lock: DaemonLock) {
+    /** A live container transfer requires a successful flush and a receipt before the next worker gets the lock.
+     *  Without a transfer, a flush failure is the last reportable signal before the halt watchdog. */
+    private fun release(lock: DaemonLock, transfer: ContainerWorker? = null) {
         if (!AsyncFileIo.drain()) {
-            System.err.println("[daemon] file lane did not flush before halt; telemetry writes may be lost\n")
+            check(transfer == null) { "container handover could not flush the file lane" }
+            System.err.println("[daemon] file lane did not flush; telemetry writes may be lost\n")
         }
+        transfer?.transferred()
         lock.close()
     }
 }

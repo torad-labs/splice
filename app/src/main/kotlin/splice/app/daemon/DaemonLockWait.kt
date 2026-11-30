@@ -51,6 +51,8 @@ internal class DaemonLockWait(
         return if (lock.tryAcquire()) LockOutcome.WON else LockOutcome.EXPIRED
     }
 
+    internal fun peerServing(controlPort: Int): Boolean = peer.serving(controlPort)
+
     fun windowMs(): Long = polls * pollIntervalMs
 }
 

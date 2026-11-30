@@ -4,6 +4,7 @@ package splice.modes.gather
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.file.Files
 import java.nio.file.Path
@@ -80,9 +81,11 @@ internal class GatherManifests(private val policy: GatherPolicy) {
     private fun summarizePackageJson(text: String): String {
         val obj = try {
             Json.parseToJsonElement(text) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("modes.gather.manifests.parsePackageJson", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("modes.gather.manifests.packageJsonArgument", failure)
             null
         } ?: return PRESENT
         val parts = buildList {

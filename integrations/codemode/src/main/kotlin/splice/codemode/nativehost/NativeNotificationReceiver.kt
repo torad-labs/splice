@@ -1,12 +1,12 @@
 package splice.codemode.nativehost
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.codemode.NativeCodeModeNotification
 import splice.upstream.codemode.NativeCodeModeNotificationDelivery
 import splice.upstream.codemode.NativeCodeModeNotifications
-import java.io.IOException
 
 /** Runtime identity stays fixed while the provider resolves the current delivery owner at each notification. */
 internal class NativeNotificationReceiver(
@@ -23,13 +23,10 @@ internal class NativeNotificationReceiver(
             checkNotNull(JsonScalars.str(request, "callId")),
             JsonScalars.str(request, "text").orEmpty(),
         )
-        return try {
+        return Cancellables.runCatchingBestEffort {
             target.deliver(notification)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: IOException) {
-            rejected()
-        } catch (_: RuntimeException) {
+        }.getOrElse { failure ->
+            HandledFailures.record("codemode.nativeNotification.deliver", failure)
             rejected()
         }
     }

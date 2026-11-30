@@ -2,6 +2,7 @@
 // skips symlinks pointing outside, skips secret/credential files and binary artifacts, and caps size and scan time.
 package splice.modes.gather
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -152,11 +153,14 @@ internal class GatherPolicy {
         return try {
             val path = Path.of(folder)
             if (Files.isDirectory(path)) path.toRealPath() else null
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("modes.gather.policy.canonicalRootIo", failure)
             null
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("modes.gather.policy.canonicalRootPath", failure)
             null
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("modes.gather.policy.canonicalRootSecurity", failure)
             null
         }
     }
@@ -165,9 +169,11 @@ internal class GatherPolicy {
     fun confinedPath(root: Path, candidate: Path): Path? = try {
         val real = candidate.toRealPath()
         real.takeIf { it.startsWith(root) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.policy.confinedPathIo", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("modes.gather.policy.confinedPathSecurity", failure)
         null
     }
 
@@ -219,9 +225,11 @@ internal class GatherPolicy {
             stream.readNBytes(MAX_FILE_READ_BYTES)
         }
         if (looksBinary(bytes)) null else bytes.decodeToString()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("modes.gather.policy.readNonBinaryIo", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("modes.gather.policy.readNonBinarySecurity", failure)
         null
     }
 

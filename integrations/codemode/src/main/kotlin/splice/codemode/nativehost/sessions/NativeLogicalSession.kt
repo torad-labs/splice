@@ -18,6 +18,7 @@ import splice.codemode.nativehost.NativeSessionBinding
 import splice.codemode.nativehost.NativeSessionDiagnostics
 import splice.codemode.nativehost.trace.NativeTraceContext
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.failure.CODE_MODE_RUNTIME_REPLACED_ERROR
 import splice.upstream.failure.CODE_MODE_SESSION_SHUTDOWN_ERROR
 import splice.upstream.failure.CodeModeToolException
@@ -111,9 +112,12 @@ internal class NativeLogicalSession(
                 host.discard(operation)
             } else if (!published) {
                 withContext(NonCancellable) {
-                    Cancellables.runCatchingBestEffort {
-                        host.operation(NativeRequests.session("session/shutdown", id))
-                    }
+                    HandledFailures.recordResult(
+                        Cancellables.runCatchingBestEffort {
+                            host.operation(NativeRequests.session("session/shutdown", id))
+                        },
+                        "codemode.nativeLogicalSession.shutdownUnpublished",
+                    )
                 }
             }
         }

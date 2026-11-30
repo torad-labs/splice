@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import splice.codemode.HostProtocol
 import splice.codemode.SharedWorkerChannel
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock as locked
@@ -45,7 +46,8 @@ internal class CodeModeSessionRetirement(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("codemode.sessionRetirement.close", failure)
                 val refusal = channel?.let { drains.failed(session.host, it) } ?: drains.capacity()
                 session.retired.completeExceptionally(refusal)
             } finally {

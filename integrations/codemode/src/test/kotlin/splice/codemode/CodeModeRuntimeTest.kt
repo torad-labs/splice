@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Timeout
 import splice.codemode.host.HostLaunch
 import splice.codemode.host.PoolLimits
 import splice.codemode.wire.CodeModeFrames
+import splice.core.util.HandledFailures
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -328,7 +329,8 @@ class CodeModeRuntimeTest {
         val startup = async {
             try {
                 runtime.start("while (true) {}", emptySet())
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("codemode.test.reapWorkerStart", failure)
                 null
             }
         }

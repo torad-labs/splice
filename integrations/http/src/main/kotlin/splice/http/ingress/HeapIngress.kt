@@ -25,6 +25,7 @@ import splice.core.memory.HeapCategory
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapWeights
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -137,9 +138,9 @@ public class HeapIngress(
         if (input.isClosedForRead || !owner.drainable(entry)) return
         val waitMs = readIdleMs?.invoke() ?: SMALL_BODY_WAIT_MS
         withContext(NonCancellable) {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { withTimeoutOrNull(waitMs) { input.discard() } },
-                "a body that cannot be read to its end stays unread, and settle closes its connection",
+                "http.ingress.drainBody",
             )
         }
     }

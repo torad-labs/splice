@@ -1,5 +1,7 @@
 package splice.observability.profile
 
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
@@ -44,8 +46,8 @@ internal class ProfileCaptureExecution(
         // The active worker's finally block owns capture closure before shutting down its supervisor.
         try {
             worker.awaitTermination(ProfileLimits.CONTROL_SECONDS, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        } catch (interrupted: InterruptedException) {
+            HandledFailures.record("observability.profileCapture.closeAwait", interrupted)
         }
         if (worker.isTerminated) supervisor.shutdown()
     }
@@ -58,23 +60,41 @@ internal class ProfileCaptureExecution(
             }
         }, run.record.request.durationSeconds + FINALIZATION_SECONDS, TimeUnit.SECONDS)
         try {
-            archive.prune(run.record)
-            artifacts.metadata(run.record)
-            capture(run)
-        } catch (_: ProfileUnavailable) {
-            settle(run, "unsupported", "profiler_mode_unavailable")
-        } catch (_: ProfileOversized) {
-            settle(run, "oversized", "artifact_limit_exceeded")
-        } catch (_: InterruptedException) {
-            settle(run, "aborted", "capture_cancelled_or_deadline_expired")
-            Thread.currentThread().interrupt()
-        } catch (_: IOException) {
-            settle(run, "failed", "profile_io_or_control_failed")
-        } catch (_: RuntimeException) {
-            settle(run, "failed", "profile_runtime_failed")
+            Cancellables.runCatchingBestEffort {
+                archive.prune(run.record)
+                artifacts.metadata(run.record)
+                capture(run)
+            }.onFailure { failure ->
+                handleExecutionFailure(run, failure)
+            }
         } finally {
             expiry.cancel(false)
             cleanup(run, completion)
+        }
+    }
+
+    private fun handleExecutionFailure(run: ProfileRun, failure: Throwable) {
+        when (failure) {
+            is ProfileUnavailable -> {
+                HandledFailures.record("observability.profileCapture.unavailable", failure)
+                settle(run, "unsupported", "profiler_mode_unavailable")
+            }
+            is ProfileOversized -> {
+                HandledFailures.record("observability.profileCapture.oversized", failure)
+                settle(run, "oversized", "artifact_limit_exceeded")
+            }
+            is InterruptedException -> {
+                settle(run, "aborted", "capture_cancelled_or_deadline_expired")
+                HandledFailures.record("observability.profileCapture.interrupted", failure)
+            }
+            is IOException -> {
+                HandledFailures.record("observability.profileCapture.io", failure)
+                settle(run, "failed", "profile_io_or_control_failed")
+            }
+            else -> {
+                HandledFailures.record("observability.profileCapture.runtime", failure)
+                settle(run, "failed", "profile_runtime_failed")
+            }
         }
     }
 
@@ -122,7 +142,8 @@ internal class ProfileCaptureExecution(
         try {
             artifacts.deleteTemporary(run.record)
             artifacts.metadata(run.record)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("observability.profileCapture.cleanup", failure)
             settle(run, "failed", "profile_metadata_or_cleanup_failed")
         } finally {
             completion.complete(run)

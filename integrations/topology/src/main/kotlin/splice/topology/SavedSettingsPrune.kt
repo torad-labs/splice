@@ -8,6 +8,7 @@ package splice.topology
 import splice.core.config.SavedSettings
 import splice.core.topology.TopologyBackupName
 import splice.core.topology.TopologyFinding
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -43,7 +44,8 @@ public class SavedSettingsPrune(private val backups: Path) {
         backups.resolve(TopologyBackupName.of(file, Instant.now(), hash)).also { copy ->
             SecureFile.writeAtomic0600(copy, bytes.toString(Charsets.UTF_8))
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("topology.savedSettingsPrune.copy", failure)
         null
     }
 }

@@ -4,6 +4,7 @@
 // 401/403; request() swallows non-2xx and that would paper over F1.
 package splice.daemonclient
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -132,7 +133,8 @@ public object ControlPlaneClient {
             val connected = try {
                 connection.connect()
                 true
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("daemonClient.controlPlane.connect", failure)
                 false
             }
             if (!connected) return PostReading.NotConnected
@@ -141,7 +143,8 @@ public object ControlPlaneClient {
                 val status = connection.responseCode
                 val stream = if (status in OK_RANGE) connection.inputStream else connection.errorStream
                 PostReading.Answered(ControlReply(status, stream?.readBytes()?.decodeToString().orEmpty()))
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("daemonClient.controlPlane.sendBody", failure)
                 PostReading.CutAfterSending
             }
         } finally {

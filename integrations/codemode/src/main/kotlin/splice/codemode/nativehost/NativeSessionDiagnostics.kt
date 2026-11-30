@@ -3,15 +3,26 @@ package splice.codemode.nativehost
 import splice.codemode.nativehost.grpc.NativeGrpcErrors
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 
 /** Operator-visible session loss retains process and typed failure facts, never guest source or exception messages. */
 internal class NativeSessionDiagnostics(private val log: LogSink = LogSink(DaemonLog::write)) {
     fun lost(connection: String, process: Process, error: Throwable, session: String? = null) {
         val reported = Cancellables.runCatchingBestEffort {
-            val pid = Cancellables.runCatchingBestEffort { process.pid() }.getOrNull()
-            val exit = Cancellables.runCatchingBestEffort { process.exitValue() }.getOrNull()
-            val alive = Cancellables.runCatchingBestEffort { process.isAlive }.getOrNull()
+            val pid = Cancellables.runCatchingBestEffort { process.pid() }
+                .onFailure { HandledFailures.record("codemode.nativeSessionDiagnostics.pid", it, LogSink {}) }
+                .getOrNull()
+            val alive = Cancellables.runCatchingBestEffort { process.isAlive }
+                .onFailure { HandledFailures.record("codemode.nativeSessionDiagnostics.isAlive", it, LogSink {}) }
+                .getOrNull()
+            val exit = if (alive == true) {
+                null
+            } else {
+                Cancellables.runCatchingBestEffort { process.exitValue() }
+                    .onFailure { HandledFailures.record("codemode.nativeSessionDiagnostics.exitValue", it, LogSink {}) }
+                    .getOrNull()
+            }
             val owner = session?.let { " session=$it" }.orEmpty()
             log(
                 "[code-mode] native session lost connection=$connection$owner " +
@@ -19,7 +30,7 @@ internal class NativeSessionDiagnostics(private val log: LogSink = LogSink(Daemo
                     "host_exit=${exit ?: "unknown"} causes=${causes(error)}",
             )
         }
-        Cancellables.discard(reported, "Diagnostic sink failures must not prevent native-session cleanup")
+        HandledFailures.recordResult(reported, "codemode.nativeSessionDiagnostics.lost", LogSink {})
     }
 
     fun replaced(previous: NativeSessionBinding, current: NativeSessionBinding) {
@@ -31,7 +42,7 @@ internal class NativeSessionDiagnostics(private val log: LogSink = LogSink(Daemo
                     "stored values and running cells were lost; accepted source was not replayed",
             )
         }
-        Cancellables.discard(reported, "A failed diagnostic sink cannot change the already-lost generation")
+        HandledFailures.recordResult(reported, "codemode.nativeSessionDiagnostics.replaced", LogSink {})
     }
 
     private fun causes(error: Throwable): String = generateSequence(error) { it.cause }

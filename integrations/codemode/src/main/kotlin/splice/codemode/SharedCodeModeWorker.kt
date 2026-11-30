@@ -1,13 +1,14 @@
 // NEW: session-owned engines share only the host transport; parked contexts occupy no executor thread.
 package splice.codemode
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import org.graalvm.polyglot.Engine
 import org.graalvm.polyglot.PolyglotException
 import splice.codemode.engine.WorkerSession
 import splice.codemode.host.HostWorkerControls
 import splice.codemode.wire.CodeModeFrames
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.failure.CodeModeInfrastructureCategory
 import splice.upstream.failure.CodeModeInfrastructureClass
 import java.io.DataInputStream
@@ -38,8 +39,9 @@ internal object SharedCodeModeWorker {
     private fun readFrames(input: DataInputStream, host: HostWorkerDispatcher) {
         try {
             while (true) host.dispatch(HostProtocol.parse(CodeModeWire.read(input)))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // EOF or a corrupt transport closes the addressed contexts and executor through use.
+            HandledFailures.record("codemode.sharedWorker.readFrames", failure)
         }
     }
 }
@@ -143,21 +145,29 @@ private class HostWorkerCell(private val engine: Engine, val owner: Long) : Auto
 
     fun reply(frame: JsonObject): JsonObject = lock.withLock {
         try {
-            check(!closed.get()) { "Code-mode cell is closed" }
-            answer(frame)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: IOException) {
-            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.IO)
-        } catch (_: IllegalArgumentException) {
-            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.RUNTIME)
-        } catch (error: PolyglotException) {
-            engineFailure(error)
-        } catch (_: RuntimeException) {
-            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.HOST, CodeModeInfrastructureClass.RUNTIME)
+            Cancellables.runCatchingBestEffort {
+                check(!closed.get()) { "Code-mode cell is closed" }
+                answer(frame)
+            }.getOrElse(::replyFailure)
         } catch (failure: VirtualMachineError) {
             // An uncaught error would end the task with no reply and leave the host waiting on this request.
             CodeModeFatalFrame.died(failure)
+        }
+    }
+
+    private fun replyFailure(failure: Throwable): JsonObject = when (failure) {
+        is IOException -> {
+            HandledFailures.record("codemode.hostWorkerCell.io", failure)
+            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.IO)
+        }
+        is IllegalArgumentException -> {
+            HandledFailures.record("codemode.hostWorkerCell.argument", failure)
+            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.RUNTIME)
+        }
+        is PolyglotException -> engineFailure(failure)
+        else -> {
+            HandledFailures.record("codemode.hostWorkerCell.runtime", failure)
+            CodeModeFatalFrame.create(CodeModeInfrastructureCategory.HOST, CodeModeInfrastructureClass.RUNTIME)
         }
     }
 

@@ -133,10 +133,11 @@ object ReadSet {
             .decode(ByteBuffer.wrap(name))
             .toString()
     } catch (failure: CharacterCodingException) {
-        error(
+        throw IllegalStateException(
             "git listed a name under '$root' that is not UTF-8: ${name.joinToString(
                 "",
             ) { "%02x".format(it) }} (${failure.message})",
+            failure,
         )
     }
 

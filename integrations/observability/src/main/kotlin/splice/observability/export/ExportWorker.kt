@@ -2,6 +2,7 @@ package splice.observability.export
 
 import splice.core.perf.export.PerfExportConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -55,7 +56,11 @@ internal class ExportWorker(
                 executor.submit<Boolean> {
                     try { work(ExportWork.TICK, FLUSH_SECONDS) } finally { flushing.set(false) }
                 }.get(FLUSH_SECONDS, TimeUnit.SECONDS)
-            }.getOrElse { workerFailures.incrementAndGet(); false }
+            }.getOrElse { failure ->
+                HandledFailures.record("observability.exportWorker.flush", failure)
+                workerFailures.incrementAndGet()
+                false
+            }
         } finally {
             if (executor.isShutdown) flushing.set(false)
         }
@@ -68,13 +73,14 @@ internal class ExportWorker(
             ExportWork.TICK -> engine.tick(waitMs)
             ExportWork.FINAL_TICK -> engine.tick(waitMs, finalTick = true)
         }
-    }.getOrElse {
+    }.getOrElse { failure ->
         // Worker interruption is control flow, not a failed optional export sample.
-        if (it is CancellationException) throw it
-        if (it is InterruptedException) {
+        if (failure is CancellationException) throw failure
+        if (failure is InterruptedException) {
             Thread.currentThread().interrupt()
-            throw it
+            throw failure
         }
+        HandledFailures.record("observability.exportWorker.${operation.name.lowercase()}", failure)
         workerFailures.incrementAndGet()
         false
     }

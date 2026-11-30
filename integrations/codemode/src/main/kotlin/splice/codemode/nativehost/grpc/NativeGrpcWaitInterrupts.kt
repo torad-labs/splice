@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import splice.codemode.nativehost.grpc.state.NativeGrpcWaitRun
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.util.concurrent.ConcurrentHashMap
 
 /** The two ways a live wait is cut short. CancelWait retires it, and retiring includes the host's acknowledgement
@@ -89,29 +90,34 @@ internal class NativeGrpcWaitInterrupts(
             run.waiting
         }
         if (waiting) {
-            Cancellables.runCatchingBestEffort {
-                try {
-                    NativeGrpcDeadlines.startup("yield observation") {
-                        channel.unary(
-                            NativeGrpcRequest(
-                                "YieldObservation",
-                                NativeGrpcWire.message(
-                                    "YieldObservationRequest",
-                                    mapOf("session_id" to run.session.id, "wait_id" to run.wait),
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort {
+                    try {
+                        NativeGrpcDeadlines.startup("yield observation") {
+                            channel.unary(
+                                NativeGrpcRequest(
+                                    "YieldObservation",
+                                    NativeGrpcWire.message(
+                                        "YieldObservationRequest",
+                                        mapOf("session_id" to run.session.id, "wait_id" to run.wait),
+                                    ),
+                                    run.session.route,
+                                    null,
                                 ),
-                                run.session.route,
-                                null,
-                            ),
-                        )
+                            )
+                        }
+                    } catch (error: NativeGrpcProtocolException) {
+                        HandledFailures.record("codemode.nativeGrpcWait.yieldProtocol", error)
+                        if (error.invalidatesSession) sink.invalidate(run.session, error)
+                    } catch (error: StatusRuntimeException) {
+                        HandledFailures.record("codemode.nativeGrpcWait.yieldStatus", error)
+                        if (NativeGrpcDeadlines.invalidatesRequest(error, run.session.route != null)) {
+                            sink.invalidate(run.session, error)
+                        }
                     }
-                } catch (error: NativeGrpcProtocolException) {
-                    if (error.invalidatesSession) sink.invalidate(run.session, error)
-                } catch (error: StatusRuntimeException) {
-                    if (NativeGrpcDeadlines.invalidatesRequest(error, run.session.route != null)) {
-                        sink.invalidate(run.session, error)
-                    }
-                }
-            }
+                },
+                "codemode.nativeGrpcWait.yield",
+            )
         }
         return true
     }

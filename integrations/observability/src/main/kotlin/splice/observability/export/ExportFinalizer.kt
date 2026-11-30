@@ -1,5 +1,6 @@
 package splice.observability.export
 
+import splice.core.util.HandledFailures
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -71,12 +72,13 @@ internal class ExportFinalizer(
         } catch (failure: ExecutionException) {
             markFinalFailure()
             rethrowFatalOrCancellation(failure.cause)
+            HandledFailures.record("observability.exportFinalizer.execution", failure)
             false
         } catch (failure: InterruptedException) {
             preserveCleanup = true
             expireFinalSample(sampling)
             markFinalFailure()
-            Thread.currentThread().interrupt()
+            HandledFailures.record("observability.exportFinalizer.interrupted", failure)
             false
         } finally {
             if (preserveCleanup) executor.shutdown() else executor.shutdownNow()
@@ -87,7 +89,8 @@ internal class ExportFinalizer(
 
     private fun awaitCleanup(cleanup: Future<Boolean>, timeoutMs: Long): Boolean? = try {
         cleanup.get(timeoutMs, TimeUnit.MILLISECONDS)
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("observability.exportFinalizer.timeout", failure)
         null
     }
 

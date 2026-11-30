@@ -10,13 +10,13 @@ import splice.app.mods.PendingMods
 import splice.app.mods.sessions.InstalledModNames
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** The daemon's installed roster. Readers see a snapshot; only management writes stage files and replace it. */
@@ -35,7 +35,9 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
     }
 
     @Volatile
-    private var records = loaded.getOrNull().orEmpty()
+    private var records = loaded.onFailure {
+        HandledFailures.record("mods.installed.load", it)
+    }.getOrNull().orEmpty()
 
     private val present = MutableStateFlow(records.isNotEmpty())
     val presence = present.asStateFlow()
@@ -162,11 +164,8 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
     }
 
     private fun read(): Map<String, ModRecord> {
-        val text = try {
-            Files.readString(file)
-        } catch (_: NoSuchFileException) {
-            return emptyMap()
-        }
+        if (!Files.exists(file)) return emptyMap()
+        val text = Files.readString(file)
         val stored = Json.decodeFromString<List<ModRecord>>(text)
         val named = stored.associateBy { it.name }
         if (named.size != stored.size || !named.keys.all(ModNames::isModName)) {

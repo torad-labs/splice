@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -52,7 +53,8 @@ internal class DesktopMcpEntries(
     /** [command] as an absolute path, or null when it is not one. */
     private fun absolute(command: String): Path? = try {
         Path.of(command).takeIf { it.isAbsolute }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("desktop.mcp.parse_command", failure)
         null
     }
 

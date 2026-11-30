@@ -8,6 +8,7 @@
 // taken away however the copy ends, read-only folders in it included.
 package splice.app.desktop.setup
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.DirectoryNotEmptyException
@@ -46,9 +47,11 @@ internal class DesktopTreeCopy(
     private fun moveInto(staging: Path, target: Path): Boolean = try {
         Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)
         true
-    } catch (_: FileAlreadyExistsException) {
+    } catch (failure: FileAlreadyExistsException) {
+        HandledFailures.record("desktop.tree_copy.target_exists", failure)
         false
-    } catch (_: DirectoryNotEmptyException) {
+    } catch (failure: DirectoryNotEmptyException) {
+        HandledFailures.record("desktop.tree_copy.target_not_empty", failure)
         false
     }
 
@@ -98,9 +101,13 @@ internal class DesktopTreeCopy(
         val named = Files.readSymbolicLink(link)
         val written = source.relativize(link.parent).resolve(named).normalize()
         val staysIn = !named.isAbsolute && written.firstOrNull()?.toString() != PARENT_DIR
+        if (!staysIn) return null
+        val target = link.parent.resolve(named)
+        if (!Files.exists(target)) return null
         return try {
-            named.takeIf { staysIn && link.parent.resolve(it).toRealPath().startsWith(root) }
-        } catch (_: IOException) {
+            named.takeIf { target.toRealPath().startsWith(root) }
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.tree_copy.resolve_symlink", failure)
             null
         }
     }

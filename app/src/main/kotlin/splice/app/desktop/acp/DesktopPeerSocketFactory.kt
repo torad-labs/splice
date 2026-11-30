@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Semaphore
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
@@ -115,10 +116,15 @@ internal class DesktopPeerSocketFactory(
             registryFiles.writeKey(sessionsDir, self, bound.socket, token)
         }.exceptionOrNull() ?: return true
         log("[antigravity] peer key file not written (${SafeFailureText.render(keyError)})\n")
-        Cancellables.discard(Cancellables.runCatchingCleanup { bound.channel.close() }, "closing failed bind")
-        Cancellables.discard(
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCleanup { bound.channel.close() },
+            "desktop.peer.close_failed_bind",
+            log,
+        )
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { Files.deleteIfExists(bound.socket) },
-            "removing failed bind",
+            "desktop.peer.remove_failed_bind",
+            log,
         )
         return false
     }
@@ -129,11 +135,19 @@ internal class DesktopPeerSocketFactory(
     }
 
     private fun resolveUid(fallbackPath: Path): Long? =
-        listOf(Path.of("/proc/self"), fallbackPath, UserHome.dir(env)).firstNotNullOfOrNull { probe ->
-            Cancellables.runCatchingCancellable {
-                (Files.getAttribute(probe, "unix:uid") as? Int)?.toLong()
-            }.fold(onSuccess = { it }, onFailure = { null })
-        }
+        listOf(Path.of("/proc/self"), fallbackPath, UserHome.dir(env))
+            .filter(Files::exists)
+            .firstNotNullOfOrNull { probe ->
+                Cancellables.runCatchingCancellable {
+                    (Files.getAttribute(probe, "unix:uid") as? Int)?.toLong()
+                }.fold(
+                    onSuccess = { it },
+                    onFailure = { failure ->
+                        HandledFailures.record("desktop.peer.resolve_uid", failure, log)
+                        null
+                    },
+                )
+            }
 }
 
 private data class PeerSocketTarget(
@@ -167,24 +181,27 @@ private class LiveDesktopPeerInbox(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         acceptJob.cancel()
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { target.bound.channel.close() },
-            "closing peer inbox socket",
+            "desktop.peer.close_socket",
+            context.log,
         )
         messages.close()
         while (true) {
             val queued = messages.tryReceive().getOrNull() ?: break
             queued.expire(ACP_CLOSED_REASON)
         }
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup {
                 target.registryFiles.removeKey(target.sessionsDir, target.pid, target.bound.socket)
             },
-            "removing peer inbox key file",
+            "desktop.peer.remove_key_file",
+            context.log,
         )
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { Files.deleteIfExists(target.bound.socket) },
-            "removing peer inbox socket file",
+            "desktop.peer.remove_socket_file",
+            context.log,
         )
     }
 
@@ -208,9 +225,10 @@ private class LiveDesktopPeerInbox(
                         } ?: DesktopPeerConnection(channel, context, receipts)
                         conn.serve()
                     } finally {
-                        Cancellables.discard(
+                        HandledFailures.recordResult(
                             Cancellables.runCatchingCleanup { channel.close() },
-                            "closing peer connection",
+                            "desktop.peer.close_connection",
+                            context.log,
                         )
                         slots.release()
                     }

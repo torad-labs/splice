@@ -51,9 +51,13 @@ internal class ModProcessSetup(
         val admission = Cancellables.runCatchingBestEffort {
             val identity = ModProcessIdentity.of(child.toHandle()) ?: error("could not identify the mod guardian")
             records.begin(mod.name, identity).also { ModProcessGroup.admit(child) }
-        }.onFailure {
+        }.onFailure { failure ->
             // EOF before the admission byte releases the guardian without running mod code.
-            child.outputStream.close()
+            try {
+                child.outputStream.close()
+            } catch (closeFailure: IOException) {
+                failure.addSuppressed(closeFailure)
+            }
         }.getOrThrow()
         return ModProcess(child, mod.name, calls, output, pipe, io, admission)
     }

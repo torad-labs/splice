@@ -18,7 +18,7 @@ internal const val MOD_FILE_LIMIT = 20_000
 internal const val MOD_BYTE_LIMIT = 200L * 1024 * 1024
 
 /** A refusal that can be shown verbatim, never an exception from parsing a caller's JSON. */
-internal class ModRefusal(message: String, val kind: Kind = Kind.INPUT, cause: IOException? = null) :
+internal class ModRefusal(message: String, val kind: Kind = Kind.INPUT, cause: Throwable? = null) :
     IOException(message, cause) {
     enum class Kind { INPUT, MISSING, CONFLICT }
 }

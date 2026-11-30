@@ -3,6 +3,7 @@ package splice.app.mods.install
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -44,7 +45,8 @@ internal class ModHashes(private val clock: Clock = Clock.systemUTC()) {
             delta(expected, HashTree(mod.root).read())
         } catch (unreadable: IOException) {
             "could not check installed files: ${SafeFailureText.render(unreadable)}"
-        } catch (_: IllegalArgumentException) {
+        } catch (unreadable: IllegalArgumentException) {
+            HandledFailures.record("mods.hashes.decode_record", unreadable)
             "the installed file record is unreadable"
         }
         return if (findings == null) {

@@ -6,6 +6,7 @@ package splice.app.desktop.setup
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -40,10 +41,14 @@ internal class DesktopSkillOffers(private val files: DesktopLibraryFiles) {
     }
 
     /** [path] with every link followed, or null when it leads nowhere. */
-    private fun real(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    private fun real(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.skills.real_path", failure)
+            null
+        }
     }
 
     /** Whether [folder] is a real folder holding a `SKILL.md`. */
@@ -57,7 +62,8 @@ internal class DesktopSkillOffers(private val files: DesktopLibraryFiles) {
             Files.newBufferedReader(folder.resolve(SKILL_MD_FILE)).use { reader ->
                 generateSequence { reader.readLine() }.take(FRONT_MATTER_LINES).toList()
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.skills.read_front_matter", failure)
             emptyList()
         }
         val front = head.takeIf { it.firstOrNull()?.trim() == FRONT_MATTER_FENCE }.orEmpty()

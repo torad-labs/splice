@@ -26,6 +26,7 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.http.JsonReply
 
@@ -132,7 +133,13 @@ internal class HeadRemoval(
         val current = writer() ?: return null
         return Cancellables.runCatchingCancellable {
             current.current().let { tree -> Stored(tree, json.decodeFromJsonElement(Topology.serializer(), tree)) }
-        }.fold(onSuccess = { it }, onFailure = { null })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("head_removal.read_topology", failure, log)
+                null
+            },
+        )
     }
 
     private fun without(topology: Topology, key: String): Topology = topology.copy(

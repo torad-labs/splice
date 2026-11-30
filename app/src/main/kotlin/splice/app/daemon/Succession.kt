@@ -15,6 +15,7 @@ import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
@@ -81,7 +82,7 @@ internal class Launcher(
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
-        }.isSuccess
+        }.onFailure { HandledFailures.record("daemon.succession.signal_launcher", it) }.isSuccess
     }
 
     private fun parent(): Long? = ProcessHandle.current().parent().map { it.pid() }.orElse(null)

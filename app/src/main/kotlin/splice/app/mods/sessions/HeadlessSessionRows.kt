@@ -1,6 +1,7 @@
 package splice.app.mods.sessions
 
 import splice.app.control.ConsolePorts
+import splice.core.util.HandledFailures
 import splice.sessions.registry.ServedLaunchRows
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
@@ -40,7 +41,8 @@ internal class HeadlessSessionRows(private val ports: ConsolePorts) : ServedLaun
 
     private fun startedAt(record: StoredModLaunch): Long? = try {
         record.processStart?.let { Instant.parse(it).toEpochMilli() }
-    } catch (_: DateTimeParseException) {
+    } catch (failure: DateTimeParseException) {
+        HandledFailures.record("mods.headless_sessions.parse_start", failure)
         null
     }
 }

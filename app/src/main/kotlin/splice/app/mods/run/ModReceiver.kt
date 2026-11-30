@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 internal sealed class ModLoad {
@@ -94,7 +95,10 @@ internal class ModReceiver(
         } else {
             val reply = Cancellables.runCatchingBestEffort {
                 calls.reply(name, id, JsonScalars.str(line, "method"))
-            }.getOrElse { calls.error(id, "Splice could not list sessions.") }
+            }.getOrElse { failure ->
+                HandledFailures.record("mods.receiver.call", failure)
+                calls.error(id, "Splice could not list sessions.")
+            }
             pipe.reply(id, reply)
         }
     }

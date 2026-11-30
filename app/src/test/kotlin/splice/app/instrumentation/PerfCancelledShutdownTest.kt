@@ -51,8 +51,9 @@ class PerfCancelledShutdownTest {
             currentCoroutineContext().cancel()
             try {
                 first.close()
-            } catch (_: CancellationException) {
+            } catch (cancelled: CancellationException) {
                 cancellationPreserved = true
+                throw cancelled
             }
         }.join()
         val schema = JsonScalars.str(reply, "schema_version")

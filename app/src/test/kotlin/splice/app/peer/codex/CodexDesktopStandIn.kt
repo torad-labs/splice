@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.core.util.HandledFailures
 import java.io.DataInputStream
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -87,8 +88,9 @@ internal class CodexDesktopStandIn(
             while (listener.isOpen) {
                 listener.accept().use(::serveConnection)
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Closing the stand-in is the fixture's owner-disconnect signal.
+            HandledFailures.record("test.codex_stand_in.accept_closed", failure)
         }
     }
 

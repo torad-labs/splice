@@ -15,6 +15,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
@@ -122,10 +123,14 @@ internal class SideBySideDesktop(
     }
 
     private fun publishBestEffort(port: Int) {
-        Cancellables.runCatchingCancellable {
-            val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key ?: return@runCatchingCancellable
-            ControlPlaneClient.post("http://127.0.0.1:$port/api/desktop/publish", key, "{}", PUBLISH_TIMEOUT_MS)
-        }
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable {
+                val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key
+                    ?: return@runCatchingCancellable
+                ControlPlaneClient.post("http://127.0.0.1:$port/api/desktop/publish", key, "{}", PUBLISH_TIMEOUT_MS)
+            },
+            "desktop.side_by_side.publish",
+        )
     }
 
     internal fun findClaudeDesktop(): Path? {

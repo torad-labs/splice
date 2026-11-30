@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.harness.HarnessDefinition
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -52,7 +53,8 @@ internal class DesktopHarnessFile(val file: Path) {
     /** The file as it reads now, or null when there is none or it can't be read: what a write would replace. */
     fun text(): String? = try {
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.readString(file) else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("desktop.harness.read_text", failure)
         null
     }
 

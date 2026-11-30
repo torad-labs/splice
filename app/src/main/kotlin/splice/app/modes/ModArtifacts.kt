@@ -3,6 +3,7 @@ package splice.app.modes
 import splice.core.topology.mods.ModJar
 import splice.core.topology.mods.ModsConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.io.InputStream
@@ -33,10 +34,15 @@ internal class ModArtifacts(private val stateDir: Path) {
 
     private fun urlJar(pin: String, address: URI): PinnedMod {
         val path = stateDir.resolve("mod-$pin.jar")
-        val cached = try {
-            read(path)
-        } catch (_: NoSuchFileException) {
+        val cached = if (Files.notExists(path, NOFOLLOW_LINKS)) {
             null
+        } else {
+            try {
+                read(path)
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("modes.artifacts.cache_vanished", failure)
+                null
+            }
         }
         return if (cached == null) PinnedMod(path, ModDownload.read(address), true) else PinnedMod(path, cached, false)
     }
@@ -98,14 +104,15 @@ internal class ModDirectory(private val config: ModsConfig, private val configDi
 
     private fun isRelative(raw: String): Boolean = try {
         !Path.of(raw).isAbsolute
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("modes.directory.is_relative", failure)
         false
     }
 
     private fun path(raw: String): Path = try {
         Path.of(raw)
-    } catch (_: InvalidPathException) {
-        throw ModFileFailure("invalid filesystem path")
+    } catch (failure: InvalidPathException) {
+        throw ModFileFailure("invalid filesystem path", cause = failure)
     }
 
     private fun parent(path: Path): Path =
@@ -124,13 +131,14 @@ internal class ModDirectory(private val config: ModsConfig, private val configDi
 
     private fun worldWritable(path: Path): Boolean = try {
         OTHERS_WRITE in Files.getPosixFilePermissions(path)
-    } catch (_: UnsupportedOperationException) {
-        throw ModFileFailure("cannot verify directory permissions on this filesystem")
+    } catch (failure: UnsupportedOperationException) {
+        throw ModFileFailure("cannot verify directory permissions on this filesystem", cause = failure)
     }
 }
 
 /** Safe diagnostic; neither a URL, a local path, nor an exception from mod code is part of a finding. */
-internal class ModFileFailure(val reason: String, val field: String = "") : IOException(reason)
+internal class ModFileFailure(val reason: String, val field: String = "", cause: Throwable? = null) :
+    IOException(reason, cause)
 
 // Bound the raw bytes held during verification, before any ZIP expansion.
 internal const val MAX_JAR_BYTES = 32 * 1024 * 1024

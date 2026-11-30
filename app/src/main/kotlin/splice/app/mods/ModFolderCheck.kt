@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.app.mods.install.ModRefusal
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.TOOL_NAME_MAX_LENGTH
 import java.io.IOException
@@ -83,7 +84,8 @@ internal class ModFolderCheck(private val root: Path) {
                     null
                 }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mods.folder_check.read_text", failure)
             null
         }
     }
@@ -91,7 +93,8 @@ internal class ModFolderCheck(private val root: Path) {
     fun json(relative: String): JsonElement? = text(relative)?.let { text ->
         try {
             Json.parseToJsonElement(text)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("mods.folder_check.parse_json", failure)
             null
         }
     }
@@ -102,9 +105,11 @@ internal class ModFolderCheck(private val root: Path) {
 
     private fun realFile(relative: String): Path? {
         val resolved = inside(root, relative) ?: return null
+        if (!Files.exists(resolved)) return null
         return try {
             resolved.toRealPath().takeIf { it.startsWith(root.toRealPath()) && Files.isRegularFile(it) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mods.folder_check.real_path", failure)
             null
         }
     }
@@ -113,7 +118,8 @@ internal class ModFolderCheck(private val root: Path) {
         val base = root.normalize()
         val path = try {
             root.fileSystem.getPath(relative)
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("mods.folder_check.resolve_path", failure)
             return null
         }
         if (path.isAbsolute || relative.isEmpty()) return null

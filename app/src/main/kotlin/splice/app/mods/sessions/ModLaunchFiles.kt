@@ -2,6 +2,7 @@ package splice.app.mods.sessions
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.launch.LaunchNotice
 import java.io.IOException
@@ -41,9 +42,11 @@ internal class ModLaunchFiles(modsDir: Path) {
         Json.decodeFromString<StoredModLaunch>(Files.readString(path)).takeIf {
             path.fileName.toString() == "${it.launch.owner}.json"
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mods.launch_files.read_io", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mods.launch_files.read_decode", failure)
         null
     }
 

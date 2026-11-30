@@ -20,6 +20,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.app.mcp.NativeCodexDaemonSocketDiscovery
 import splice.app.mcp.NativeCodexSocketPath
 import splice.core.GATEWAY_VERSION
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.sessions.peer.codex.CodexBinding
@@ -28,6 +29,7 @@ import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.SocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
 
 // why: a thread read, an initialize or a history read answers in well under a second; 15 s is the MCP config dialog's.
@@ -51,9 +53,14 @@ internal class CodexEndpoints {
      *  past them while the socket itself sits in a short folder (Oct 28: "Unix domain path too long"). */
     fun find(home: Path): Path? {
         val control = home.resolve("app-server-control").resolve("app-server-control.sock")
-        val resolved = try {
-            control.toRealPath()
-        } catch (_: IOException) {
+        val resolved = if (Files.exists(control)) {
+            try {
+                control.toRealPath()
+            } catch (failure: IOException) {
+                HandledFailures.record("peer.codex.resolve_control_socket", failure)
+                null
+            }
+        } else {
             null
         }
         return if (resolved != null && sockets.present(resolved)) resolved else daemons.find(home)?.path

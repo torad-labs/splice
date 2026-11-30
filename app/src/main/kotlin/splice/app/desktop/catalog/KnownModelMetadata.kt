@@ -1,5 +1,6 @@
 package splice.app.desktop.catalog
 
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -13,7 +14,8 @@ internal object KnownModelMetadata {
     fun find(baseUrl: String, id: String): KnownModel? {
         val host = try {
             URI(baseUrl).host?.lowercase()
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("desktop.catalog.parse_base_url", failure)
             null
         } ?: return null
         return models[host]?.get(id)

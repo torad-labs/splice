@@ -23,8 +23,8 @@ internal object ModDownload {
         val download = client.sendAsync(HttpRequest.newBuilder(address).build(), ::body)
         return try {
             download.get(deadlineMs, TimeUnit.MILLISECONDS).body()
-        } catch (_: TimeoutException) {
-            throw ModFileFailure("download exceeded its deadline", "url")
+        } catch (failure: TimeoutException) {
+            throw ModFileFailure("download exceeded its deadline", "url", cause = failure)
         } catch (failure: ExecutionException) {
             throw failure.cause ?: failure
         } finally {

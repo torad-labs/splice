@@ -3,6 +3,7 @@ package splice.app.mods.install
 import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.lifecycle.seatd.SeatdInstaller
 import java.io.File
 import java.nio.file.Files
@@ -74,7 +75,8 @@ internal class ModBun(private val env: EnvReader = EnvReader(System::getenv)) {
 
     private fun path(raw: String?): Path? = try {
         raw?.takeIf(String::isNotBlank)?.let(Path::of)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("mods.bun.parse_path", failure)
         null
     }
 }

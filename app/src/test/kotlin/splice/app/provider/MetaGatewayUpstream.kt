@@ -21,6 +21,7 @@ import okhttp3.Response
 import okio.BufferedSink
 import splice.core.testing.TestPorts
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import java.io.BufferedInputStream
@@ -168,8 +169,9 @@ internal class MetaGatewayUpstream {
         while (true) {
             val socket = try {
                 listener.accept()
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // The gateway stopped listening.
+                HandledFailures.record("test.meta_gateway.accept_closed", failure)
                 return
             }
             pool.execute { serve(socket) }
@@ -183,10 +185,12 @@ internal class MetaGatewayUpstream {
                 requests += request
                 answer(socket, request.route)
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // The head let go of the request; Meta goes on generating it all the same.
-        } catch (_: InterruptedException) {
+            HandledFailures.record("test.meta_gateway.serve_io", failure)
+        } catch (failure: InterruptedException) {
             // The gateway is stopping.
+            HandledFailures.record("test.meta_gateway.serve_interrupted", failure)
         }
     }
 

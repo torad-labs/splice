@@ -2,6 +2,7 @@ package splice.app.mods.sessions
 
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.launch.LaunchNotice
@@ -42,7 +43,8 @@ internal class ModLaunches(
 
     /** After the daemon owns its state, before serving routes. */
     fun restore() {
-        val restored = Cancellables.runCatchingCancellable(files::read).getOrElse {
+        val restored = Cancellables.runCatchingCancellable(files::read).getOrElse { failure ->
+            HandledFailures.record("mods.launches.restore", failure, log)
             log("[mods] could not read previous launch settings\n")
             emptyList()
         }

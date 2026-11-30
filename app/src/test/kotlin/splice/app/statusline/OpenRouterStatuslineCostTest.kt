@@ -34,8 +34,8 @@ import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -295,7 +295,7 @@ private class FakeOpenRouter {
             ex.responseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, bytes.size.toLong())
             ex.responseBody.write(bytes)
-            Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
+            HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.openrouter.close_body")
         }
     }
 
@@ -309,7 +309,7 @@ private class FakeOpenRouter {
         )
         frames.forEach { ex.responseBody.write("data: $it\n\n".toByteArray()) }
         ex.responseBody.write("data: [DONE]\n\n".toByteArray())
-        Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-        Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+        HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.openrouter.close_chat_body")
+        HandledFailures.recordResult(runCatching { ex.close() }, "test.openrouter.close_chat_exchange")
     }
 }

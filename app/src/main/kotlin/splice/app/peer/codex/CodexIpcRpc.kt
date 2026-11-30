@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
@@ -175,7 +176,8 @@ internal class CodexIpcRpc(
         } catch (cancelled: CancellationException) {
             finish(CLOSED_REASON)
             throw cancelled
-        } catch (_: CodexIpcFrameTooLargeException) {
+        } catch (failure: CodexIpcFrameTooLargeException) {
+            HandledFailures.record("peer.codex_ipc.request_too_large", failure)
             CodexIpcAnswer.Lost("the desktop IPC request exceeded its outbound frame limit", sent = false)
         } catch (failure: IOException) {
             finish(CLOSED_REASON)
@@ -217,9 +219,11 @@ internal class CodexIpcRpc(
         } catch (cancelled: CancellationException) {
             finish(CLOSED_REASON)
             throw cancelled
-        } catch (_: CodexIpcFrameTooLargeException) {
+        } catch (failure: CodexIpcFrameTooLargeException) {
+            HandledFailures.record("peer.codex_ipc.broadcast_too_large", failure)
             "the desktop IPC broadcast exceeded its outbound frame limit"
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer.codex_ipc.broadcast_io", failure)
             finish(CLOSED_REASON)
             CLOSED_REASON
         }
@@ -277,18 +281,22 @@ internal class CodexIpcRpc(
         } catch (cancelled: CancellationException) {
             finish(CLOSED_REASON)
             throw cancelled
-        } catch (_: CodexIpcFrameTooLargeException) {
+        } catch (failure: CodexIpcFrameTooLargeException) {
+            HandledFailures.record("peer.codex_ipc.send_too_large", failure)
             finish(CLOSED_REASON)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer.codex_ipc.send_io", failure)
             finish(CLOSED_REASON)
         }
     }
 
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text).jsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("peer.codex_ipc.parse_json", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("peer.codex_ipc.parse_object", failure)
         null
     }
 
@@ -304,8 +312,9 @@ internal class CodexIpcRpc(
         if (!closed.compareAndSet(false, true)) return
         try {
             socket.close()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // why: still settle readers and pending requests if the operating system rejects close().
+            HandledFailures.record("peer.codex_ipc.close_socket", failure)
         } finally {
             broadcasts.close()
             pending.values.forEach { it.answer.complete(CodexIpcAnswer.Lost(reason, sent = true)) }

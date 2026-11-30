@@ -7,7 +7,6 @@ package splice.app.peer.codex
 
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -125,11 +124,8 @@ internal class CodexSocket(private val channel: SocketChannel) : AutoCloseable {
 
     /** The next frame, or null at the end of the stream. */
     private fun next(): Frame? {
-        val first = try {
-            input.readUnsignedByte()
-        } catch (_: EOFException) {
-            return null
-        }
+        val first = input.read()
+        if (first < 0) return null
         val second = input.readUnsignedByte()
         val length = when (val short = second and LENGTH_MASK) {
             LENGTH_16 -> input.readUnsignedShort().toLong()

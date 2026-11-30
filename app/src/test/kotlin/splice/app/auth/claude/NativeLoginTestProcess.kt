@@ -2,6 +2,7 @@
 package splice.app.auth.claude
 
 import kotlinx.coroutines.CompletableDeferred
+import splice.core.util.HandledFailures
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -43,7 +44,8 @@ internal class NativeLoginTestProcess(text: String = "") : Process() {
     override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = try {
         ended.get(timeout, unit)
         true
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("test.native_login_process.wait_timeout", failure)
         false
     }
 

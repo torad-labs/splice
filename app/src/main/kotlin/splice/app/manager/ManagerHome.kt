@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -106,7 +107,9 @@ internal class ManagerHome(
      *  splice never counts as its own. */
     private fun onDisk(target: Path): String? {
         if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) return null
-        return Cancellables.runCatchingBestEffort { sha256(Files.readAllBytes(target)) }.getOrNull()
+        return Cancellables.runCatchingBestEffort { sha256(Files.readAllBytes(target)) }
+            .onFailure { HandledFailures.record("manager_home.hash_on_disk", it, log) }
+            .getOrNull()
     }
 
     /** [bytes] at [target] whole or not at all, said through [log] when it fails. The settings fence names where the
@@ -139,11 +142,12 @@ internal class ManagerHome(
                 }
                 channel.force(true)
             }
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort {
                     Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString(SHARED_MODE))
                 },
-                "a filesystem with no POSIX modes keeps the file at its own; the write still lands",
+                "manager_home.set_shared_perms",
+                log,
             )
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
@@ -185,7 +189,7 @@ internal class ManagerHome(
     private fun recorded(): Map<String, String> = Cancellables.runCatchingBestEffort {
         if (!Files.exists(record)) return@runCatchingBestEffort emptyMap()
         json.decodeFromString<ManagerHomeRecord>(Files.readString(record)).files
-    }.getOrNull().orEmpty()
+    }.onFailure { HandledFailures.record("manager_home.read_record", it, log) }.getOrNull().orEmpty()
 
     private fun saveRecord(files: Map<String, String>) {
         val attempt = Cancellables.runCatchingBestEffort {

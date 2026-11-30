@@ -46,6 +46,7 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.diagnostics.playground.PlaygroundBlocked
@@ -267,7 +268,8 @@ internal class UpstreamPlaygroundProbe(
     }
 
     private fun parseOrRaw(text: String): JsonElement =
-        Cancellables.runCatchingCancellable { json.parseToJsonElement(text) }.getOrElse {
+        Cancellables.runCatchingCancellable { json.parseToJsonElement(text) }.getOrElse { failure ->
+            HandledFailures.record("probe.playground.parse_response_json", failure)
             buildJsonObject { put("raw", text) }
         }
 }

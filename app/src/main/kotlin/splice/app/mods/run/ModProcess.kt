@@ -13,6 +13,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.upstream.LifecycleScope
 
@@ -128,9 +129,9 @@ internal class ModProcess(
         if (withTimeoutOrNull(PIPE_DRAIN_MS) { writer.join() } == null) {
             // Close only the input. A blocked JDK writer may hold its stream monitor, so do not join this close.
             Thread.startVirtualThread {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCancellable { process.outputStream.close() },
-                    "the guardian's exit below tells us whether closing its input worked",
+                    "mods.process.close_stdin",
                 )
             }
         }

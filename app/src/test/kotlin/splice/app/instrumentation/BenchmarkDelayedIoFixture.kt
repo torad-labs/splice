@@ -9,7 +9,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.ApplicationArtifactStamp
 import splice.core.util.AsyncFileIo
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.topology.TopologyLoader
 import java.io.FileDescriptor
 import java.io.FileInputStream
@@ -291,9 +293,11 @@ object BenchmarkDelayedIoFixture {
                 val next = ByteBuffer.allocate(1)
                 val count = input.read(next)
                 unblock(if (count < 0) "eof" else "extra_input")
-            } catch (_: java.nio.channels.AsynchronousCloseException) {
+            } catch (failure: java.nio.channels.AsynchronousCloseException) {
                 // Watchdog/owner close deliberately interrupts the blocking stdin channel.
-            } catch (_: Exception) {
+                HandledFailures.record("test.benchmark_delayed_io.stdin_closed", failure, LogSink {})
+            } catch (failure: Exception) {
+                HandledFailures.record("test.benchmark_delayed_io.controller", failure, LogSink {})
                 emit("refused")
             } finally {
                 unblock("controller_finished")

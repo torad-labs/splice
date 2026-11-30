@@ -18,6 +18,7 @@ import splice.core.util.DirectoryListing
 import splice.core.util.DropSink
 import splice.core.util.FileTightening
 import splice.core.util.FilesListing
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -90,7 +91,12 @@ private class DaemonLogFile(private val file: Path, private val rolled: Path, pr
             w.flush()
             written += line.toByteArray(Charsets.UTF_8).size
         }.onFailure { failure ->
-            Cancellables.runCatchingCancellable { writer?.close() }
+            val stderrSink = LogSink { System.err.print("$it\n") }
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCancellable { writer?.close() },
+                "daemon_log.close_failed_writer",
+                stderrSink,
+            )
             writer = null
             // SH-14: a failed rotate used to leave `written` >= the cap forever — every later
             // line re-entered the rotate branch, threw BEFORE reaching newBufferedWriter, and
@@ -99,7 +105,10 @@ private class DaemonLogFile(private val file: Path, private val rolled: Path, pr
             // The rotate failure and the reconciled size are printed together below; this
             // stat's own failure has nowhere further to go than that same line, so it maps to 0.
             written = Cancellables.runCatchingCancellable { if (Files.exists(file)) Files.size(file) else 0L }
-                .getOrElse { 0L }
+                .getOrElse { statFailure ->
+                    HandledFailures.record("daemon_log.reconcile_size", statFailure, stderrSink)
+                    0L
+                }
             System.err.print(
                 "[daemon-log] write/rotate failed (${SafeFailureText.render(failure)}); " +
                     "size reconciled to $written\n",
@@ -155,10 +164,9 @@ internal class DaemonBoundary(private val listing: DirectoryListing = FilesListi
 
     private inline fun ahead(scope: CoroutineScope, crossinline piece: () -> Unit) {
         val _ = scope.launch {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { piece() },
-                "a piece that failed ahead of the lock is made again where the start uses it, and fails there " +
-                    "with its reason",
+                "daemon.begin_ahead_of_lock",
             )
         }
     }
@@ -333,13 +341,17 @@ internal class DaemonBoundary(private val listing: DirectoryListing = FilesListi
                 else -> "${stamp}UNCAUGHT on ${thread.name}: ${SafeFailureText.render(e)}\n" + bootFrames(e)
             }
             System.err.print(line)
-            Cancellables.runCatchingCancellable {
-                // The crash line is this handler's one job; a logs dir left open was already said at
-                // boot, by persistentLogger's logsDirProblem.
-                val _ = SecureFile.ownerOnlyDirectory(statePaths.logsDir)
-                Files.writeString(statePaths.logsDir.resolve("daemon.log"), line, CREATE, APPEND)
-                val _ = SecureFile.ownerOnlyFile(statePaths.logsDir.resolve("daemon.log"))
-            }
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCancellable {
+                    // The crash line is this handler's one job; a logs dir left open was already said at
+                    // boot, by persistentLogger's logsDirProblem.
+                    val _ = SecureFile.ownerOnlyDirectory(statePaths.logsDir)
+                    Files.writeString(statePaths.logsDir.resolve("daemon.log"), line, CREATE, APPEND)
+                    val _ = SecureFile.ownerOnlyFile(statePaths.logsDir.resolve("daemon.log"))
+                },
+                "daemon.boot_failure_log",
+                LogSink { System.err.print("$it\n") },
+            )
         }
 
     /** DR-170: the boot trace WITHOUT its message. A StackTraceElement is a declaring class, a

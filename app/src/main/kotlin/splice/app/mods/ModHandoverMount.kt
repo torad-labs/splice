@@ -13,6 +13,7 @@ import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
 import splice.app.mods.handover.MOD_HANDOVER_PATH
 import splice.app.mods.handover.ModHandoverBatch
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 
 internal class ModHandoverMount(private val ports: ConsolePorts, private val guard: ControlGuard) {
@@ -24,7 +25,8 @@ internal class ModHandoverMount(private val ports: ConsolePorts, private val gua
         val runner = ports.modRunner
         val batch = try {
             Json.decodeFromString<ModHandoverBatch>(call.receiveText())
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("mods.handover.decode_batch", failure)
             null
         }
         when {

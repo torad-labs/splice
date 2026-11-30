@@ -34,7 +34,7 @@ import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -425,8 +425,8 @@ private class RecordingAnthropic {
             """{"type":"message_stop"}""",
         )
         frames.forEach { ex.responseBody.write("data: $it\n\n".toByteArray()) }
-        Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-        Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+        HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.key_rotation.close_body")
+        HandledFailures.recordResult(runCatching { ex.close() }, "test.key_rotation.close_exchange")
     }
 }
 

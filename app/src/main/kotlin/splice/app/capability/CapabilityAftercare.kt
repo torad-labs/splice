@@ -12,6 +12,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.launch.install.InstallCommand
@@ -66,5 +67,5 @@ internal class CapabilityAftercare(
     /** Whether plain `claude` runs splice's launch shim: an older `splice setup` wrapped it. */
     private fun claudeWrapped(): Boolean = Cancellables.runCatchingBestEffort {
         InstallCommand(quiet, quiet).runsShim(CLAUDE_COMMAND, env)
-    }.getOrDefault(false)
+    }.onFailure { HandledFailures.record("capability.aftercare.claude_wrapped", it) }.getOrDefault(false)
 }

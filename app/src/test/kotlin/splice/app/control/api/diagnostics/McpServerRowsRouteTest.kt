@@ -195,13 +195,11 @@ class McpServerRowsRouteTest {
             .flatMap { it.inetAddresses.toList() }
             .firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }
         org.junit.jupiter.api.Assumptions.assumeTrue(elsewhere != null, "this host has no non-loopback address")
-        val refused = try {
-            java.net.Socket(elsewhere, port).use { }
-            false
-        } catch (_: java.io.IOException) {
-            true
-        }
-        assertTrue(refused, "the control listener, which serves /mcp, must not answer on $elsewhere")
+        org.junit.jupiter.api.Assertions.assertThrows(
+            java.io.IOException::class.java,
+            { java.net.Socket(elsewhere, port).use { } },
+            "the control listener, which serves /mcp, must not answer on $elsewhere",
+        )
         assertEquals(HttpStatusCode.OK, connectStatus())
     }
 

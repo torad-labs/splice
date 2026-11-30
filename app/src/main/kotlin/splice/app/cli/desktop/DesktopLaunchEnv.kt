@@ -14,6 +14,8 @@ import splice.app.desktop.pipe.LegEnvironment
 import splice.app.desktop.pipe.NativePeerLeg
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
+import splice.client.desktop.GATEWAY_PROMPT_CACHE_TTL
+import splice.client.desktop.PROMPT_CACHE_TTL_1H
 import splice.core.config.STATE_DIR_ENV
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
@@ -52,7 +54,14 @@ internal class DesktopLaunchEnv(
         if (inheritedEnv.isNotEmpty()) vars.putAll(inheritedEnv)
         if (sideBySide) SIDE_BY_SIDE_ENV.forEach(vars::remove)
         state?.let { vars[STATE_DIR_ENV] = it }
-        if (claudeCode) keyed()?.let { name -> vars[name] = key() }
+        if (claudeCode) {
+            keyed()?.let { name ->
+                vars[name] = key()
+                if (vars[GATEWAY_PROMPT_CACHE_TTL].isNullOrEmpty()) {
+                    vars[GATEWAY_PROMPT_CACHE_TTL] = PROMPT_CACHE_TTL_1H
+                }
+            }
+        }
     }
 
     /** Where Claude Code keeps the records of running sessions: under CLAUDE_CONFIG_DIR when Desktop sets it. */

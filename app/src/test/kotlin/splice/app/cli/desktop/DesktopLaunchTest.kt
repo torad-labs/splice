@@ -165,6 +165,39 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
         assertEquals(0, exit)
         assertEquals("${tmp.resolve("config")}|claude.desktop|1", Files.readString(out))
     }
+
+    @Test
+    fun `door launch defaults prompt cache TTL to 1h, preserves caller override, and leaves non-door alone`() {
+        val baseEnv = mapOf(
+            "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
+            "HOME" to tmp.resolve("home").toString(),
+            "SPLICE_CONTROL_PORT" to PORT.toString(),
+            GATEWAY to door,
+        )
+        val defaulted = runBlocking {
+            DesktopLaunch(
+                EnvReader { baseEnv[it] },
+                TerminalOutput { said += it },
+                mapOf("CLAUDE_CODE_PROMPT_CACHE_TTL" to ""),
+            ).run(listOf(STATE_DIR_FLAG, tmp.resolve("state").toString(), *printing("CLAUDE_CODE_PROMPT_CACHE_TTL")))
+        }
+        assertEquals(0, defaulted)
+        assertEquals("1h", Files.readString(out))
+
+        val preserved = runBlocking {
+            DesktopLaunch(
+                EnvReader { baseEnv[it] },
+                TerminalOutput { said += it },
+                mapOf("CLAUDE_CODE_PROMPT_CACHE_TTL" to "5m"),
+            ).run(listOf(STATE_DIR_FLAG, tmp.resolve("state").toString(), *printing("CLAUDE_CODE_PROMPT_CACHE_TTL")))
+        }
+        assertEquals(0, preserved)
+        assertEquals("5m", Files.readString(out))
+
+        val foreign = mapOf(GATEWAY to "https://provider.invalid/v1")
+        assertEquals(0, launch(foreign, *printing("CLAUDE_CODE_PROMPT_CACHE_TTL")))
+        assertEquals(System.getenv("CLAUDE_CODE_PROMPT_CACHE_TTL").orEmpty(), Files.readString(out))
+    }
 }
 
 private const val PORT = 47_913

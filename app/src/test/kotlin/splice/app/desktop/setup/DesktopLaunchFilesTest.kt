@@ -102,6 +102,27 @@ class DesktopLaunchFilesTest {
             assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
             assertEquals("sessions", f.env("CLAUDE_CONFIG_DIR"))
             for (name in profile.keys) assertEquals("", f.env(name))
+            assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+        }
+
+    @Test
+    fun `desktop launcher defaults prompt cache TTL to 1h on the door only and preserves caller overrides`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(4567)
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door"))
+            assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+
+            f.run(
+                mapOf(
+                    "ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door",
+                    "CLAUDE_CODE_PROMPT_CACHE_TTL" to "5m",
+                ),
+            )
+            assertEquals("5m", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+            assertEquals("", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
         }
 }
 

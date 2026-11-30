@@ -16,6 +16,9 @@ public class UpstreamCooldowns(
     internal val cooldown: RateLimitCooldown = RateLimitCooldown(clock, wall)
     internal val credentials: CredentialCooldowns = CredentialCooldowns(clock, store, wall)
 
+    /** Read without creating a hold or borrowing a superseded credential's refusal. */
+    public fun observed(key: String?): RateLimitCooldown? = if (key == null) cooldown else credentials.observed(key)
+
     /** True once more than one route shares these cooldowns, so restarting one head does not wipe the other's holds. */
     @Volatile
     public var sharedAcrossRoutes: Boolean = false

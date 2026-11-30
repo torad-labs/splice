@@ -492,19 +492,24 @@ recorded accounts. Re-save it from a live login: sign in to that account with `/
 
 ## Live account availability
 
-New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The daemon computes it from
-the same login rows the Accounts page reads (`GET /api/accounts`: usage readings, holds and credential state) and the
-models the door serves, so every place below agrees.
+New in 0.7.0: one answer to "what can serve a turn right now?", by provider, login and model. The gateway reports the credentials it can select for the models in its picker.
+A login can read 100% and still serve: the selector prefers another login with room, but only an actual hold
+or credential exclusion takes a login out. A legacy head's roster does not decide gateway availability.
 
 | Status | A provider is this when | A login is this when |
 | --- | --- | --- |
-| `available` | At least one login is open and none of its models is held. A provider served on the door with no login rows (an API key, a local runtime) reads `available`, `1/1`, "ready on door". | Nothing holds it. |
+| `available` | At least one login is open and none of its models is held. | Nothing holds it. |
 | `partial` | Some of its models are held, and at least one model is ready on an open login. | Some models are held on it and others are not. |
-| `exhausted` | No login is open, or every model it serves is held. | Its current 5-hour or 7-day window reads 100%, the pool holds it, or every model it serves is held. |
+| `exhausted` | No login is open, or every model it serves is held. | The pool holds it, or every model it serves is held. |
+| `unknown` | The gateway lists the provider but cannot observe its accounts. Counts and quota are unknown, not zero. | - |
 | `offline` | Its head's listener is not running (a provider the door serves is never offline). | - |
 | `unauthenticated` | It has no signed-in login, or the door left it out (the reason is the door's, as `splice claude` prints it). | It has no credential, or its credential is expired, refused or blocked. |
 
 `available` and `partial` count as usable. A window whose reset time has passed no longer counts against a login.
+
+In `GET /api/accounts`, `gateway_labels` maps a provider to the selector it uses for that login.
+`heads` and `account_labels` still name only actual legacy heads; `heads` can be empty. `provider_pools` gives
+each observed gateway pool in the same format as `head_pools`. A shared credential has one roster row.
 
 ### `splice accounts`
 
@@ -520,10 +525,9 @@ open, up to three ready models, and a note:
 
 ```text
 PROVIDER            STATUS     ACCOUNTS  READY MODELS                NOTE
-codex (claudex)     AVAILABLE  1/1       claude-codex--gpt-6.2-sol   1 of 1 login open (Work, 5h 12%, 7d 35%)
-anthropic (claude)  EXHAUSTED  0/2       -                           0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST
-ollama              AVAILABLE  1/1       claude-ollama--qwen3-coder  ready on door
-kimi (claude-kimi)  OFFLINE    0/1       -                           head offline
+codex               AVAILABLE  1/2       claude-codex--gpt-6.2-astra 1 of 2 logins open (backup, 7d 100%)
+anthropic           EXHAUSTED  0/2       -                           0 of 2 logins open · provider limit, resets Dec 1, 9:00 AM CST
+ollama              AVAILABLE  1/1       claude-ollama--qwen3-coder  1 of 1 login open (primary)
 ```
 
 A partial provider's note names up to two held models and when each comes back (`held: fable until Dec 2, 6:00 PM CST`).
@@ -535,7 +539,7 @@ available (earliest reset: <time>)`.
 `unavailable_providers` is empty. The command asks the running daemon over the control port with the management key and
 waits at most 1.5 seconds. It exits 0 whenever the daemon answered, whatever the statuses. It exits 1 when there is no answer, saying that the
 daemon gave no account availability and that `splice status` says whether it is running, and 2 on an
-unknown or repeated option. Against an older daemon without the route, it computes the same report from
+unknown or repeated option. Against an older daemon without the route, it reports the legacy heads from
 `GET /api/accounts` and `GET /api/models`.
 
 ### `GET /api/accounts/availability`
@@ -550,18 +554,18 @@ prints exactly this document:
   "providers": [
     {
       "provider": "codex",
-      "head": "claudex",
+      "head": "codex",
       "status": "available",
       "open_accounts": 1,
       "total_accounts": 1,
       "ready_models": ["claude-codex--gpt-6.2-sol"],
       "held_models": [],
       "earliest_reset_epoch_seconds": null,
-      "reason": "1 of 1 login open (Work, 5h 12%, 7d 35%)",
+      "reason": "1 of 1 login open (primary, 5h 12%, 7d 35%)",
       "accounts": [
         {
           "label": "primary",
-          "name": "Work",
+          "name": null,
           "kind": "chatgpt-oauth",
           "plan": "pro",
           "available": true,
@@ -581,10 +585,10 @@ prints exactly this document:
   "unavailable_providers": [
     {
       "provider": "anthropic",
-      "head": "claude",
+      "head": "anthropic",
       "status": "exhausted",
       "earliest_reset_epoch_seconds": 1796137200,
-      "reason": "0 of 2 logins open · 7d at 100%, resets Dec 1, 9:00 AM CST"
+      "reason": "0 of 2 logins open · provider limit, resets Dec 1, 9:00 AM CST"
     }
   ]
 }
@@ -594,13 +598,13 @@ prints exactly this document:
 | --- | --- |
 | `version` | Schema version, `1`. |
 | `default_model` | The model a new terminal session on the door starts on; absent when `claude` is not on the door. |
-| `providers[].status`, `accounts[].status` | One of the five statuses above. `accounts[].available` is true for `available` and `partial`. |
+| `providers[].status`, `accounts[].status` | One of the statuses above. `accounts[].available` is true for `available` and `partial`. |
 | `ready_models`, `available_models` | Selectors that can run now: per provider, per login, and across every usable provider (top level). |
 | `held_models` | `{ "model", "resets_at_epoch_seconds" }` for each model that cannot run yet, with its reset when one is known. |
 | `earliest_reset_epoch_seconds` | The soonest reset still ahead (Unix seconds), or `null`. |
 | `five_hour_used_percent`, `seven_day_used_percent` | The current window's usage, or `null` when there is no current reading. |
 | `reason`, `unavailable_reason` | A short sentence for a person or an agent. It can name a login by its shown name. |
-| `unavailable_providers` | Every provider that is not usable, in short form. |
+| `unavailable_providers` | Providers known not to be usable, in short form. An unknown provider is not an exhausted one. |
 
 ### Where else availability shows
 
@@ -608,7 +612,7 @@ prints exactly this document:
 | --- | --- |
 | `splice sessions`, `splice session list` | A last line such as `Providers: available: codex (claude-codex--gpt-6.2-sol), ollama (claude-ollama--qwen3-coder) \| exhausted: anthropic (resets Dec 1, 9:00 AM CST) \| unavailable: kimi`; a partial provider is tagged `[partial]`. Nothing is added when the daemon doesn't answer. |
 | `splice sessions --json`, `splice session list --json` | The whole report as a top-level `availability` object beside `sessions` (each session's own `availability` field stays its `live`, `stale` or `gone` state). |
-| `splice usage --json` | Each command gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, computed by the same rules. |
+| `splice usage --json` | Each command gains `status`, `open_accounts`, `total_accounts` and `earliest_reset_epoch_seconds`, and each login `available` and `unavailable_reason`, from the command's head roster. |
 | `splice launch claude` | A warning before a launch onto an exhausted model; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options). |
 | Console **Accounts** | Each login's lane reads **serving now**, **next up**, **ready**, **at a limit** (or **back** with its time) or **needs sign-in**, from the same `GET /api/accounts` rows. See [Accounts](console-and-sessions.md#accounts). |
 

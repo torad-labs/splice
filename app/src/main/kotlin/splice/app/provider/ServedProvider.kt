@@ -5,6 +5,7 @@
 package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall
+import splice.accounts.pool.GatewayRoster
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
@@ -68,6 +69,9 @@ internal interface ServedProvider {
 
     /** The plan window the provider reads fully used now, if one is: a reading a picker says beside the model. */
     fun quotaFull(): QuotaFull?
+
+    /** Live selection evidence after login succeeds; null when the runtime exposes no account standing. */
+    suspend fun accounts(nowSeconds: Long): GatewayRoster? = null
 
     /** Whether a turn can run on it now, and why not when it cannot ([ProviderLogins]). */
     suspend fun login(): ProviderLogin

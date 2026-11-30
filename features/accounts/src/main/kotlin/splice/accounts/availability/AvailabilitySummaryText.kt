@@ -33,9 +33,11 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
         val otherDown = report.providers.filter {
             it.status == AvailabilityStatus.OFFLINE || it.status == AvailabilityStatus.UNAUTHENTICATED
         }.map(::unavailableChip)
+        val unknown = report.providers.filter { it.status == AvailabilityStatus.UNKNOWN }.map { it.provider }
         val sections = buildList {
             if (available.isNotEmpty()) add("available: ${available.joinToString(", ")}")
             if (exhausted.isNotEmpty()) add("exhausted: ${exhausted.joinToString(", ")}")
+            if (unknown.isNotEmpty()) add("unknown: ${unknown.joinToString(", ")}")
             if (otherDown.isNotEmpty()) add("unavailable: ${otherDown.joinToString(", ")}")
         }
         return sections.takeIf { it.isNotEmpty() }?.joinToString(" | ")?.let { "Providers: $it" }
@@ -54,7 +56,8 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
         } else {
             provider.provider
         }
-        val accounts = "${provider.counts.open}/${provider.counts.total}"
+        val counts = provider.counts
+        val accounts = if (counts.total == null) "unknown" else "${counts.open}/${counts.total}"
         val models = formatModels(provider.models.readyModels)
         return listOf(name, provider.status.label, accounts, models, provider.reason)
     }

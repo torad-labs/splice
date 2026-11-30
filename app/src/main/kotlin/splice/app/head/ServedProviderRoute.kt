@@ -61,6 +61,8 @@ internal class ServedProviderRoute(
 
     override val clientWallMs: Long get() = ctx.faultPlan.clientWallMs
 
+    override suspend fun accounts(nowSeconds: Long) = GatewayAccounts.of(key, route, nowSeconds)
+
     override fun quotaFull(): QuotaFull? = route.runtime.quotaFull()
 
     override suspend fun login(): ProviderLogin = logins.of(

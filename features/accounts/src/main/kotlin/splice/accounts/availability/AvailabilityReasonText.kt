@@ -14,6 +14,7 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
         heldModels: List<HeldModel>,
         earliestReset: Long?,
     ): String = when (status) {
+        AvailabilityStatus.UNKNOWN -> "gateway account standing unknown"
         AvailabilityStatus.OFFLINE -> "head offline"
         AvailabilityStatus.UNAUTHENTICATED -> unauthenticatedReason(counts, accounts)
         AvailabilityStatus.EXHAUSTED -> exhaustedReason(counts, accounts, earliestReset)

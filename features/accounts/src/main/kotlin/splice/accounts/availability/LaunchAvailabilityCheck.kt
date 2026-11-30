@@ -21,7 +21,7 @@ public class LaunchAvailabilityCheck(private val times: LocalTimeText = LocalTim
     }
 
     private fun checkAllExhausted(report: AvailabilityReport): LaunchAvailabilityWarning? {
-        if (report.providers.isEmpty() || report.providers.any { it.status.usable }) return null
+        if (report.providers.any { !it.status.knownUnavailable }) return null
         val first = report.providers.firstOrNull { it.status == AvailabilityStatus.EXHAUSTED } ?: return null
         val msg = "all configured providers are currently unavailable (${first.provider}: ${first.reason})"
         return LaunchAvailabilityWarning(msg, emptyList())

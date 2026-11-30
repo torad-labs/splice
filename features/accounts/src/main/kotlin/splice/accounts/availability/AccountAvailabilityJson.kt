@@ -85,8 +85,8 @@ public object AccountAvailabilityJson {
         val head = AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_HEAD) ?: provider
         val status = parseStatus(AvailabilityJsonRead.nonBlank(obj, AVAIL_FIELD_STATUS)) ?: return null
         val counts = AccountCounts(
-            open = JsonScalars.int(obj, "open_accounts") ?: 0,
-            total = JsonScalars.int(obj, "total_accounts") ?: 0,
+            open = JsonScalars.int(obj, "open_accounts"),
+            total = JsonScalars.int(obj, "total_accounts"),
         )
         val models = ProviderModelAvailability(
             readyModels = AvailabilityJsonRead.stringList(obj, AVAIL_FIELD_READY_MODELS),

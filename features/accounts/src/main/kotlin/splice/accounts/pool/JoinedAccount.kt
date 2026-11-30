@@ -40,6 +40,7 @@ internal data class JoinedAccount(
     val labelsByHead: MutableMap<String, String?> = sortedMapOf(),
 ) {
     /** The heads on which THIS credential is the pin: a credential two heads share can be pinned on one. */
+    val gatewayLabels: MutableMap<String, String> = sortedMapOf()
     val pinnedHeads: MutableSet<String> = sortedSetOf()
     val heads: Set<String> get() = labelsByHead.keys
 }

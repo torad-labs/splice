@@ -42,6 +42,7 @@ import splice.oauth.OAuthPrimaryAccount
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import java.nio.file.Path
+import java.time.Instant
 
 internal class AccountsMount(
     heads: Map<String, ManagedHead>,
@@ -102,7 +103,10 @@ internal class AccountsMount(
         val logins = ports.claudeLogins
         val native = logins?.places().orEmpty()
         val carrying = native.map { it.head }.distinct().associateWith { logins?.carrying(it) }
-        return accountsRoute.accountsJson(providers, native, carrying)
+        val now = Instant.now().epochSecond
+        val lineup = ports.desktop?.opened?.lineup()
+        val gateway = lineup?.providers.orEmpty().mapNotNull { it.accounts(now) }
+        return accountsRoute.accountsJson(providers, native, carrying, now, gateway)
     }
 
     /** V4-132: EXPLICIT constant segments (login, switch, accounts/{label}) ahead of the `{action}`
@@ -118,7 +122,7 @@ internal class AccountsMount(
         }
         route.get("/api/accounts/availability") {
             guard.guarded(call) {
-                ControlReplies.respond(call, availabilityBuilder.buildJson(accountsJson()))
+                ControlReplies.respond(call, availabilityBuilder.buildJson(AccountRoster { accountsJson() }))
             }
         }
         route.post("/api/auth/{head}/login") { guard.guarded(call) { loginRoutes.startLogin(call) } }

@@ -7,10 +7,12 @@ public enum class AvailabilityStatus(public val wire: String, public val label: 
     PARTIAL("partial", "PARTIAL"),
     EXHAUSTED("exhausted", "EXHAUSTED"),
     OFFLINE("offline", "OFFLINE"),
+    UNKNOWN("unknown", "UNKNOWN"),
     UNAUTHENTICATED("unauthenticated", "UNAUTHENTICATED"),
     ;
 
     public val usable: Boolean get() = this == AVAILABLE || this == PARTIAL
+    public val knownUnavailable: Boolean get() = !usable && this != UNKNOWN
 }
 
 /** Identifies a provider and its head key together. */
@@ -69,8 +71,8 @@ public data class AccountStatusView(
 
 /** Open vs total account counts for a provider/head. */
 public data class AccountCounts(
-    val open: Int,
-    val total: Int,
+    val open: Int?,
+    val total: Int?,
 )
 
 /** Model-level availability aggregated across all accounts of a provider/head. */
@@ -130,8 +132,6 @@ public data class AvailabilityContext(
     val modelsByHead: Map<String, List<String>> = emptyMap(),
     val offlineHeads: Set<String> = emptySet(),
     val providersByHead: Map<String, String> = emptyMap(),
-    val doorProviders: Map<String, List<String>> = emptyMap(),
-    val unauthenticatedProviders: Map<String, String> = emptyMap(),
     val defaultModel: String? = null,
 )
 

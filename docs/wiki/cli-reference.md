@@ -310,7 +310,7 @@ splice accounts --json
 |---|---|---|
 | `splice accounts [--available] [--json]` | Each flag at most once, in any order, and no other word; anything else prints the verb list on stderr and exits 2.<br>**Default:** an aligned table with the columns `PROVIDER STATUS ACCOUNTS READY MODELS NOTE`. `PROVIDER` reads `<provider> (<head>)` when the head key differs from the provider name. `ACCOUNTS` is `<open>/<total>`. `READY MODELS` lists up to three models, then `(+N more)`, or `-`. `NOTE` is the provider's `reason` sentence. With no providers it prints `no logged-in providers configured (run 'splice setup' or 'splice console')`.<br>**`--available`:** keeps only providers whose status is `available` or `partial`, and within each only the accounts that can serve. With nothing left it prints `no providers currently available`, followed by `(earliest reset: <local time>)` when a reset is known.<br>**`--json`:** prints one line of the [account availability JSON](#account-availability-json), filtered the same way when `--available` is also given. A filtered report has an empty `unavailable_providers`.<br>**Exit codes:** 0 when the daemon answered. 1 with `splice: the daemon gave no account availability; `splice status` says whether it is running` when there is no management key, the daemon does not answer within 1.5 s, or it answers with an error or a body that cannot be read. | [AccountsCommand.kt](../../app/src/main/kotlin/splice/app/cli/accounts/AccountsCommand.kt); [AvailabilitySummaryText.kt](../../features/accounts/src/main/kotlin/splice/accounts/availability/AvailabilitySummaryText.kt) |
 
-The CLI calls `GET /api/accounts/availability` on `127.0.0.1:<control port>` with the management key. A daemon that answers 404 (one older than the route) is read through `GET /api/accounts` and `GET /api/models` instead, and splice computes the same report from those. The same read feeds the `Providers:` footer of `splice session list` and the pre-launch check of `splice launch claude`. [DaemonAvailabilitySource.kt](../../app/src/main/kotlin/splice/app/cli/accounts/DaemonAvailabilitySource.kt)
+The CLI calls `GET /api/accounts/availability` on `127.0.0.1:<control port>` with the management key. A daemon that answers 404 (one older than the route) is read through `GET /api/accounts` and `GET /api/models` instead, and splice reports that daemon's head rosters instead. The same read feeds the `Providers:` footer of `splice session list` and the pre-launch check of `splice launch claude`. [DaemonAvailabilitySource.kt](../../app/src/main/kotlin/splice/app/cli/accounts/DaemonAvailabilitySource.kt)
 
 ### `splice launch claude`
 
@@ -1759,7 +1759,7 @@ The `/health` body uses these fields; the ones marked optional appear only when 
 | --- | --- | --- |
 | `GET /api/auth` | Per-head auth state. | [AccountsMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt); [AuthStatusRoutes.kt](../../features/accounts/src/main/kotlin/splice/accounts/status/AuthStatusRoutes.kt) |
 | `GET /api/accounts` | The full roster: accounts, logins, pools and quota. | [AccountsMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt) |
-| `GET /api/accounts/availability` | What can serve right now, per provider and per account, computed from the roster, the running heads and the door's catalog. The shape is below. `splice accounts --json` uses the same shape. | [AccountsMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt); [AccountsAvailabilityBuilder.kt](../../app/src/main/kotlin/splice/app/control/api/AccountsAvailabilityBuilder.kt); [AccountAvailabilityJson.kt](../../features/accounts/src/main/kotlin/splice/accounts/availability/AccountAvailabilityJson.kt) |
+| `GET /api/accounts/availability` | What can serve right now, per provider and per account, from the gateway's picker and the credentials its provider runtimes can select. The shape is below. `splice accounts --json` uses the same shape. | [AccountsMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt); [AccountsAvailabilityBuilder.kt](../../app/src/main/kotlin/splice/app/control/api/AccountsAvailabilityBuilder.kt); [AccountAvailabilityJson.kt](../../features/accounts/src/main/kotlin/splice/accounts/availability/AccountAvailabilityJson.kt) |
 | `POST /api/auth/{head}/login`, `GET /api/auth/logins` | Starts a sign-in, or lists the sign-ins in progress. | [AccountsMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt) |
 | `GET /api/auth/{head}/login/{id}`, `DELETE /api/auth/{head}/login/{id}` | Polls, or cancels, a sign-in. A native Claude sign-in is answered by the Claude handler first. | same |
 | `POST /api/claude-logins/{place}/login` | Starts a native Claude sign-in for a login location. | same |
@@ -1784,18 +1784,18 @@ The `/health` body uses these fields; the ones marked optional appear only when 
   "providers": [
     {
       "provider": "codex",
-      "head": "claudex",
+      "head": "codex",
       "status": "available",
       "open_accounts": 1,
       "total_accounts": 1,
       "ready_models": ["claude-codex--gpt-6.2-sol"],
       "held_models": [],
       "earliest_reset_epoch_seconds": null,
-      "reason": "1 of 1 login open (work, 5h 42%, 7d 18%)",
+      "reason": "1 of 1 login open (primary, 5h 42%, 7d 18%)",
       "accounts": [
         {
           "label": "primary",
-          "name": "work",
+          "name": null,
           "kind": "chatgpt-oauth",
           "plan": "pro",
           "available": true,
@@ -1812,14 +1812,14 @@ The `/health` body uses these fields; the ones marked optional appear only when 
     },
     {
       "provider": "grok",
-      "head": "claude-grok",
+      "head": "grok",
       "status": "exhausted",
       "open_accounts": 0,
       "total_accounts": 1,
       "ready_models": [],
       "held_models": [{ "model": "claude-grok--grok-4", "resets_at_epoch_seconds": 1796940000 }],
       "earliest_reset_epoch_seconds": 1796940000,
-      "reason": "0 of 1 login open · 5h at 100%, resets Nov 29, 2:00 PM CST",
+      "reason": "0 of 1 login open · provider limit, resets Nov 29, 2:00 PM CST",
       "accounts": []
     }
   ],
@@ -1827,10 +1827,10 @@ The `/health` body uses these fields; the ones marked optional appear only when 
   "unavailable_providers": [
     {
       "provider": "grok",
-      "head": "claude-grok",
+      "head": "grok",
       "status": "exhausted",
       "earliest_reset_epoch_seconds": 1796940000,
-      "reason": "0 of 1 login open · 5h at 100%, resets Nov 29, 2:00 PM CST"
+      "reason": "0 of 1 login open · provider limit, resets Nov 29, 2:00 PM CST"
     }
   ]
 }
@@ -1843,7 +1843,7 @@ The `/health` body uses these fields; the ones marked optional appear only when 
 | `providers[]` | One entry per head that has logins or is offline. It also covers each door provider that no head covers (status `available`, `1 of 1`, reason `ready on door`) and each provider the door left out for want of a sign-in (status `unauthenticated`). |
 | `provider`, `head` | The provider's name and the head key. A door-only provider uses its own name for both. |
 | `status` | See the status table below. |
-| `open_accounts`, `total_accounts` | Accounts that can serve now (status `available` or `partial`), and all the head's accounts. |
+| `open_accounts`, `total_accounts` | Accounts that can serve now (status `available` or `partial`), and all accounts on the route. Both are null when the provider exposes no account standing. |
 | `ready_models` | Models at least one open account can serve. These are the door's gateway IDs when the door is open, otherwise the head's discovery IDs. |
 | `held_models[]` | `{model, resets_at_epoch_seconds}` for each model no open account can serve, with the earliest future reset (or null). |
 | `earliest_reset_epoch_seconds` | For `exhausted` and `partial`, the earliest future reset across accounts and held models. Otherwise the earliest account reset, or null. |

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import splice.accounts.AccountHead
 import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.claude.ClaudeLoginPlaceView
@@ -29,6 +30,7 @@ import java.util.concurrent.TimeUnit
 // why: the label a head's OAuth pool polls its primary login under (OAuthAccountFiles.discover), which Accounts reads
 // a failed limits read by when the row shows that login with no label.
 private const val POLLED_PRIMARY = "primary"
+private const val AUTH_PATH = "auth_path"
 
 /** [firsts] answers for a command's first OAuth account, so its row can be renamed and removed. Null leaves it
  *  fixed. */
@@ -56,8 +58,10 @@ public class AccountsRoute(
         native: List<ClaudeLoginPlaceView>,
         carrying: Map<String, ClaudeLoginPlaceId?>,
         nowSeconds: Long = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()),
+        gateway: List<GatewayRoster> = emptyList(),
     ): String {
         val joined = LinkedHashMap<String, JoinedAccount>()
+        gateway.forEach { foldGateway(it, joined) }
         heads.values.forEach { head -> fold(head, joined) }
         val naming = AccountNaming(names)
         val poolRows = joined.values.map { row -> buildJsonObject { write(this, row, nowSeconds, providers, naming) } }
@@ -68,6 +72,11 @@ public class AccountsRoute(
         return buildJsonObject {
             putJsonArray("accounts") { rows.forEach { add(it) } }
             extras.pools(this)
+            putJsonObject("provider_pools") {
+                gateway.forEach { source ->
+                    putJsonObject(source.provider) { AccountPoolJson().write(this, source.pool) }
+                }
+            }
         }.toString()
     }
 
@@ -84,14 +93,42 @@ public class AccountsRoute(
         foldPooled(head.key, description.kind, pool.view(null), head.accountAuth?.descriptions().orEmpty(), joined)
     }
 
+    private fun foldGateway(source: GatewayRoster, joined: MutableMap<String, JoinedAccount>) {
+        source.pool.accounts.forEach { account ->
+            val auth = source.descriptions[account.label] ?: return@forEach
+            val key = credentialPath(auth) ?: "gateway:${source.provider}:${account.label}"
+            val row = joined.getOrPut(key) {
+                val login = pooledAccount(auth.kind, account, auth.fields)
+                login.copy(
+                    credential = login.credential.copy(singleLogin = source.singleLogin),
+                    label = account.label.takeUnless { source.singleLogin },
+                )
+            }
+            row.gatewayLabels[source.provider] = account.label
+        }
+    }
+
+    private fun credentialPath(description: AuthDescription): String? =
+        description.fields[AUTH_PATH] ?: if (description.kind == API_KEY_WIRE) {
+            when (val source = description.fields["key_source"]) {
+                "file" -> description.fields["key_file"]
+                "environment", "store" -> description.fields["env_var"]?.let { name ->
+                    "key:$source:$name"
+                }
+                else -> null
+            }
+        } else {
+            null
+        }
+
     private fun foldSingleLogin(
         headKey: String,
         description: AuthDescription,
         quota: QuotaView?,
         joined: MutableMap<String, JoinedAccount>,
     ) {
-        val authPath = description.fields["auth_path"]
-        merge(joined, authPath ?: "$headKey:single", headKey) {
+        val authPath = description.fields[AUTH_PATH]
+        merge(joined, credentialPath(description) ?: "$headKey:single", headKey) {
             JoinedAccount(
                 credential = JoinedCredential(path = authPath, kind = description.kind, singleLogin = true),
                 label = null,
@@ -139,7 +176,7 @@ public class AccountsRoute(
             if (kind == "client" && account.primary) return@forEach
             val fields = described[account.label]?.fields.orEmpty()
             if (fields["native_place"] != null) return@forEach
-            val row = merge(joined, fields["auth_path"] ?: "$headKey:${account.label}", headKey, account.label) {
+            val row = merge(joined, fields[AUTH_PATH] ?: "$headKey:${account.label}", headKey, account.label) {
                 pooledAccount(kind, account, fields)
             }
             if (account.label == view.pinnedLabel) row.pinnedHeads += headKey
@@ -154,7 +191,7 @@ public class AccountsRoute(
         account: HeadAccountView,
         fields: Map<String, String>,
     ): JoinedAccount = JoinedAccount(
-        credential = JoinedCredential(path = fields["auth_path"], kind = kind, singleLogin = false),
+        credential = JoinedCredential(path = fields[AUTH_PATH], kind = kind, singleLogin = false),
         label = account.label,
         primary = account.primary,
         quota = JoinedQuota(
@@ -213,11 +250,15 @@ public class AccountsRoute(
         providers: Map<String, String>,
         naming: AccountNaming,
     ) {
-        extras.write(into, row.labelsByHead, providers)
+        extras.write(into, row, providers)
         val first = first(row)
         // a login with a ref can always be named: the name lives in splice's own state, never in its credential file
-        val edit = management.edit(row.label, row.primary, first)
-            .let { if (row.authExclusion.ref != null) it.copy(canRename = true) else it }
+        val target = if (row.heads.isEmpty()) {
+            RowEdit(false, false, null)
+        } else {
+            management.edit(row.label, row.primary, first)
+        }
+        val edit = if (row.authExclusion.ref != null) target.copy(canRename = true) else target
         management.write(into, name(row, first, naming), row.authExclusion.ref != null, edit)
         into.put("email", naming.email(row.authExclusion.email))
         writeQuota(into, row, nowSeconds)

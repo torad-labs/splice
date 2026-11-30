@@ -81,24 +81,10 @@ internal class DaemonAvailabilitySource(
                 .distinct()
             if (ids.isNotEmpty()) modelsByHead[headKey] = ids
         }
-        val doorModels = extractCatalogModels(root)
         return AvailabilityContext(
             modelsByHead = modelsByHead,
             providersByHead = providersByHead,
-            doorProviders = doorModels,
         )
-    }
-
-    private fun extractCatalogModels(root: JsonObject): Map<String, List<String>> {
-        val models = (root["models"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        if (models.isEmpty()) return emptyMap()
-        val byProvider = LinkedHashMap<String, MutableList<String>>()
-        models.forEach { entry ->
-            val provider = JsonScalars.str(entry, "provider")?.takeIf(String::isNotBlank) ?: return@forEach
-            val id = JsonScalars.str(entry, "id")?.takeIf(String::isNotBlank) ?: return@forEach
-            byProvider.getOrPut(provider) { mutableListOf() }.add(id)
-        }
-        return byProvider.mapValues { (_, list) -> list.distinct() }
     }
 }
 

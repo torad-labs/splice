@@ -17,7 +17,7 @@ const API = (() => {
     if (handledErrors.length >= 128) handledErrors.shift();
     handledErrors.push(entry);
     if (typeof console !== "undefined" && typeof console.warn === "function") {
-      console.warn(`[splice] ${operation}: ${message}`, err);
+      console.warn("[splice] %s: %s", operation, message, err);
     }
     return entry;
   }

@@ -16,7 +16,7 @@ import splice.core.terminal.RED
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
-import splice.core.topology.BooksKeys
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars

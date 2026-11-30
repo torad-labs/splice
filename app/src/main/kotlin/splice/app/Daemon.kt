@@ -71,12 +71,12 @@ import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.retired.RetiredHeads
-import splice.core.topology.BooksKeys
 import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.compaction.CompactionTail

@@ -3,7 +3,7 @@ package splice.usage.perf.query
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.OutcomeTag
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.BooksKeys
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars

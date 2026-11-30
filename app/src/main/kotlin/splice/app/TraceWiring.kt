@@ -3,8 +3,8 @@
 // loader nor System.out itself.
 package splice.app
 
-import splice.core.topology.BooksKeys
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.head.trace.TraceCommand
 import splice.head.trace.TraceDirSource

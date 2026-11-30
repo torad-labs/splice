@@ -17,7 +17,7 @@ internal object PerfWiring {
                 args,
                 env,
                 splice.usage.perf.query.HeadPerfQuery { reader ->
-                    val keys = splice.core.topology.BooksKeys(
+                    val keys = splice.core.topology.gateway.BooksKeys(
                         splice.topology.TopologyLoader.parse(
                             java.nio.file.Files.readString(splice.topology.TopologyLoader.configPath(reader)),
                         ),

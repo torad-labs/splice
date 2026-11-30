@@ -9,7 +9,9 @@
 // usage, perf and economics readers listed only head keys, so every turn the gateway served on a provider whose books
 // key no head holds was written and never read. `splice perf`, which reads the files with no daemon, lives in
 // features/usage and could not reach :app.
-package splice.core.topology
+package splice.core.topology.gateway
+
+import splice.core.topology.Topology
 
 public class BooksKeys(private val topology: Topology) {
     /** The key the gateway keeps provider [provider]'s books under. */

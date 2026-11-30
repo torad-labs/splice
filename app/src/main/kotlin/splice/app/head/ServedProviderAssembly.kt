@@ -10,9 +10,9 @@ import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.config.PROVIDER_LAYER_PREFIX
-import splice.core.topology.BooksKeys
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.Cancellables

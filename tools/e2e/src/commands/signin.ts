@@ -339,10 +339,18 @@ async function removeHeadLogin(daemon: PrivateDaemon, profile: ProviderProfile, 
       }[];
     };
     const matches = (accountsJson.accounts ?? []).filter(
-      (a) => (a.heads ?? []).includes(profile.head) || Boolean(a.account_labels?.[profile.head]),
+      (a) =>
+        (a.heads ?? []).includes(profile.providerKey) ||
+        (a.heads ?? []).includes(profile.head) ||
+        Boolean(a.account_labels?.[profile.providerKey]) ||
+        Boolean(a.account_labels?.[profile.head]),
     );
     for (const acc of matches) {
-      const lbl = acc.selector_key ?? acc.account_labels?.[profile.head] ?? acc.label;
+      const lbl =
+        acc.selector_key ??
+        acc.account_labels?.[profile.providerKey] ??
+        acc.account_labels?.[profile.head] ??
+        acc.label;
       if (lbl && lbl !== "claude-code" && !lbl.startsWith("native:")) labels.add(lbl);
     }
   }
@@ -480,7 +488,7 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
       const trigger =
         profile.kind === "client"
           ? page.locator('[data-act="add"]')
-          : page.locator(`.rail-r [data-add="${profile.head}"]`);
+          : page.locator(`.rail-r [data-add="${profile.providerKey}"]`);
       await trigger.waitFor({ state: "visible", timeout: 15_000 });
       await trigger.click();
       const g = page.locator(".lens:not([hidden])").first();

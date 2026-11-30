@@ -132,9 +132,15 @@ public class TraceCommand(
             }
         }
 
+    /** A file with no head (0.7.0's providers-only file) is refused in a provider's words alone: such a person has no
+     *  head to name, so the list of none is left out. */
     private fun refuseName(head: String, configured: TraceHeads.Configured) {
-        val heads = configured.names.sorted().joinToString(", ").ifEmpty { "none" }
         val providers = configured.providers.keys.sorted().joinToString(", ").ifEmpty { "none" }
+        if (configured.names.isEmpty()) {
+            fail("no provider named '$head' in ${configured.path}; providers: $providers")
+            return
+        }
+        val heads = configured.names.sorted().joinToString(", ")
         fail("no head or provider named '$head' in ${configured.path}; heads: $heads; providers: $providers")
     }
 

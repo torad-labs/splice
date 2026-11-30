@@ -217,7 +217,8 @@ class TraceCommandTest {
 
         val (okNope, _, nope) = run(env, "nope", source = doorOnly)
         assertFalse(okNope)
-        assertTrue(nope.contains("heads: none; providers: openrouter"), nope)
+        assertTrue(nope.contains("no provider named 'nope' in splice.toml; providers: openrouter"), nope)
+        assertTrue("head" !in nope, "a providers-only file is refused with no head named: $nope")
     }
 
     @Test

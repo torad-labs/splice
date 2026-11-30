@@ -178,7 +178,11 @@ internal class ControlServer(
 
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 3), over the store the guard admits peer keys from.
     private val peers: PeersMount? = sessions?.let { source ->
-        guard.peers?.let { store -> PeersWiring().mount(store, source, guard, log) { peerServices } }
+        guard.peers?.let { store ->
+            // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
+            // the store the guard admits from was read with (ControlServerParts).
+            PeersWiring(config.statePaths.envReader).mount(store, source, guard, log) { peerServices }
+        }
     }
 
     /** The helper supervisor and the journal behind the peer routes, which ControlPlane sets once it has started them;

@@ -273,6 +273,11 @@
   model takes.
 
 ### Fixed
+- **`splice claude door` links a Claude Code installed anywhere on PATH, and never says it worked when it didn't.**
+  With no `claude` in `~/.local/bin` (Claude Code from npm, Homebrew or a version manager), the command said
+  "claude is on the door now" with exit 0 and linked nothing. It now links the `claude` your shell's PATH runs in
+  `~/.local/bin` and says where. With no Claude Code on PATH, or a shell that would not reach `~/.local/bin/claude`,
+  it refuses with exit 1, changes nothing, and says what to install or which PATH line to change.
 - **Auto mode works on a session whose model is not Claude's (#920, #922).** Claude Code asks a Claude model to review
   each action in auto mode. On a door with no Anthropic provider (or one at its limit) that request was refused, so
   every reviewed action failed; it now runs on the session's own provider, and a review never moves the session to

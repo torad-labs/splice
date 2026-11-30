@@ -68,6 +68,11 @@ internal class ClaudeLane(
     /** The window the terminal's sessions declared, or null before the first launch fixed one. */
     fun declared(): Long? = records.get().window
 
+    /** Why `splice claude door` refuses [model], or null when the door serves it (or none is named): asked before
+     *  `claude` is linked, so a refused move changes nothing at all. */
+    suspend fun refusal(model: String?): DesktopAct.Refused? =
+        chain.refusal(lineup(), model)?.let { DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
+
     /** `splice claude door [--model]`. */
     suspend fun toDoor(model: String?): DesktopAct = lock.withLock {
         val lineup = lineup()

@@ -32,7 +32,7 @@ The **door** is the gateway on the local control port (default `http://127.0.0.1
 | Command | What it does |
 | --- | --- |
 | `splice claude` or `splice claude --json` | Show the lane, door address, starting model and why it was chosen, the model picker, and omitted providers or heads with reasons. `splice status` and `splice doctor` also show the lane. |
-| `splice claude door [--model <selector>]` | Link plain `claude` to splice if needed and put new sessions on the gateway. An explicit starting selector must be served by the door. |
+| `splice claude door [--model <selector>]` | Link plain `claude` to splice if needed and put new sessions on the gateway. An explicit starting selector must be served by the door. With no `claude` in `~/.local/bin`, the Claude Code your shell's PATH runs (npm, Homebrew, a version manager) is linked there. It refuses, changing nothing, when there is no Claude Code on PATH or your shell would not reach `~/.local/bin/claude` (another `claude` earlier on PATH, or `~/.local/bin` not on PATH), and says what to change. |
 | `splice claude head` | Return new `claude` sessions to the configured head whose command is `claude`, if there is one. Clears the saved door model and removes splice's own `/login` file. Existing door sessions keep running. |
 | `splice claude check [--json]` | Check whether plain `claude` on the gateway is the one way Claude Code starts through splice, and whether those launches see one model list. Exits 0 only when both checks pass. |
 

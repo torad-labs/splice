@@ -39,6 +39,9 @@ internal class ClaudeCommand(
         opens = "door",
         plain = setOf("head"),
         usage = "splice claude $CLAUDE_USAGE",
+        // The daemon's PATH is its service manager's: which Claude Code this shell runs, and whether it would reach
+        // splice's `claude`, only this shell's PATH says (ClaudeLink).
+        sent = env("PATH")?.let { mapOf("path" to it) }.orEmpty(),
     )
     private val retire = ClaudeRetire(client, out)
     private val check = ClaudeCheck(client, env, out)

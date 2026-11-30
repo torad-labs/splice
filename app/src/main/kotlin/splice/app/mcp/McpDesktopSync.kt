@@ -1,8 +1,9 @@
 // NEW: desktop-3p-parity (Nov 23, 2026). `splice mcp sync --to claude` for Claude Desktop on the gateway: Claude Code
-// sessions load Splice's MCP servers through the launch overlay, but Desktop's Chat and Cowork read them only from
-// the gateway profile's `claude_desktop_config.json`. So each gateway profile on this machine (`Claude-3p` in Desktop's
-// config folder, and in each folder beside it where a second Desktop keeps one) is given them as DesktopProfileSync
-// gives them at `splice desktop on` and each daemon start. A profile Desktop has not made is not made.
+// sessions load Splice's MCP servers through the launch overlay, while each gateway profile's
+// `claude_desktop_config.json` (`Claude-3p` in Desktop's config folder, and in each folder beside it where a second
+// Desktop keeps one) holds Claude Desktop connectors and Desktop-only MCP modes and prunes any previously duplicated
+// Splice `desktop-mcp` bridge entries, as DesktopProfileSync does at `splice desktop on` and each daemon start. A
+// profile Desktop has not made is not made.
 package splice.app.mcp
 
 import splice.app.desktop.setup.DesktopProfileSync
@@ -23,7 +24,7 @@ internal class McpDesktopSync(
     private val env: EnvReader,
     private val osName: String,
 ) {
-    /** Every gateway profile given Splice's MCP servers. */
+    /** Syncs each gateway profile's Desktop connectors and Desktop-only MCP modes (pruning stale bridge entries). */
     fun sync(): List<McpDesktopProfile> {
         val sync = DesktopProfileSync(env, osName, home, mcp = SpliceDesktopMcp(env, home, paths))
         val found = try {

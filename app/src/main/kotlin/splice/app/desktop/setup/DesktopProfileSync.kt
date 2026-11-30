@@ -3,12 +3,11 @@
 // on macOS) into a 3P gateway profile (`<profile>/Claude-3p/`). Fills what is missing and never overwrites existing 3P
 // settings, never follows symlinks, and never reads cookies, credentials, or keyring stores.
 //
-// desktop-3p-parity (Nov 23, 2026): the profile is given what Claude Code and the 1P Desktop have, so Chat and Cowork
-// on the gateway work as they do there. Its MCP servers are Splice's, as every harness is given them
-// (DesktopMcpSource): each stdio server Desktop can start itself, and each one Splice hosts or the person reaches at a
-// URL through the stdio bridge, an entry splice keeps current at every sync and takes out when the server is gone
-// (DesktopMcpEntries). Extensions are copied with their programs runnable (DesktopExtensionsSync), and the person's
-// own skills are given to its skills plugins (DesktopSkillsSync).
+// desktop-3p-parity (Nov 23, 2026): the profile is given the 1P Desktop's connectors and settings it lacks, and
+// Desktop-only MCP modes through the stdio bridge (DesktopMcpSource), keeping `claude_desktop_config.json` separate
+// from general Splice MCP servers (which translate to Claude Code, Codex, and agy) and pruning any stale Splice bridge
+// entries at each sync (DesktopMcpEntries). Extensions are copied with their programs runnable (DesktopExtensionsSync),
+// and the person's own skills are given to its skills plugins (DesktopSkillsSync).
 package splice.app.desktop.setup
 
 import kotlinx.serialization.json.JsonArray
@@ -32,9 +31,9 @@ internal class DesktopProfileSync(
     private val extensionsSync = DesktopExtensionsSync(files, DesktopTreeCopy())
     private val skillsSync = DesktopSkillsSync(files, DesktopTreeCopy(), home.resolve(UserHome.CLAUDE_DIR))
 
-    /** Migrates safe non-auth settings, Splice's MCP servers, missing 1P Desktop extensions and the person's skills
-     *  into [targetAppData] (e.g. `~/.config/claude-splice/Claude-3p`). Returns true if any file under
-     *  [targetAppData] was created or updated. */
+    /** Migrates safe non-auth 1P Desktop settings and connectors, Desktop-only MCP modes, missing 1P Desktop
+     *  extensions and the person's skills into [targetAppData] (e.g. `~/.config/claude-splice/Claude-3p`). Returns
+     *  true if any file under [targetAppData] was created or updated. */
     fun syncInto(targetAppData: Path): Boolean {
         val configChanged = syncConfigInto(targetAppData)
         val extensionsChanged = extensionsSync.sync(sourceAppDataPath(), targetAppData)
@@ -42,8 +41,8 @@ internal class DesktopProfileSync(
         return configChanged || extensionsChanged || skillsChanged
     }
 
-    /** [targetAppData]'s `claude_desktop_config.json` given Splice's MCP servers and the 1P Desktop's settings it
-     *  lacks; whether it changed. */
+    /** [targetAppData]'s `claude_desktop_config.json` updated with Desktop-only MCP modes (pruning stale Splice
+     *  bridge entries) and the 1P Desktop's connectors and settings it lacks; whether it changed. */
     fun syncConfigInto(targetAppData: Path): Boolean {
         val source = sourceConfigPath()
         val target = targetAppData.resolve(DESKTOP_CONFIG_FILE)

@@ -3,6 +3,7 @@ package splice.app.mcp
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,8 +13,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.mcp.McpStdioCommand
 import splice.app.cli.mcp.McpStdioPipes
+import splice.app.desktop.setup.DesktopOwnMcp
 import splice.app.mcp.stdio.McpStdioResolution
 import splice.app.mcp.stdio.McpStdioTargets
+import splice.client.mcp.OwnMcpServers
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
@@ -46,31 +49,71 @@ class McpDesktopSyncTest {
     )
 
     @Test
-    fun `sync to claude gives every gateway Desktop profile Splice's servers, bridged by name only`() = runBlocking {
+    fun `sync separates Desktop connectors and modes from Splice MCP servers synced to agy`() = runBlocking {
         seedClaudeJson()
         val own = Files.createDirectories(home.resolve(".config/Claude-3p"))
         val beside = Files.createDirectories(home.resolve(".config/claude-splice/Claude-3p"))
+        val bridge = state.resolve("desktop-mcp").toAbsolutePath().toString()
+        val legacyBridges = listOf("temple", "eli-brain", "exa", "ast-grep", "live-coordinator")
+        listOf(own, beside).forEach { profile ->
+            seedDesktopConfig(profile, bridge, legacyBridges)
+        }
+        DesktopOwnMcp(state, OwnMcpServers { _, _ -> listOf("campaign_board", "visual") }).names()
 
-        val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(setOf(McpHarness.CLAUDE))
-        val claude = report.outcomes.single()
+        val report = McpHarnessSync(home, paths, env, LogSink {}, seams)
+            .sync(setOf(McpHarness.CLAUDE, McpHarness.AGY))
+        val claude = report.outcomes.single { it.harness == McpHarness.CLAUDE }
+        val agy = report.outcomes.single { it.harness == McpHarness.AGY }
         assertTrue(claude.ok, claude.detail)
         assertTrue(claude.changed)
         assertTrue(own.toString() in claude.detail && beside.toString() in claude.detail, claude.detail)
+        assertTrue("connectors and Desktop-only modes" in claude.detail, claude.detail)
+        assertTrue(agy.ok && agy.changed, agy.detail)
 
-        val bridge = state.resolve("desktop-mcp").toAbsolutePath().toString()
+        val agyServers = Json.parseToJsonElement(
+            Files.readString(home.resolve(".gemini/config/mcp_config.json")),
+        ).jsonObject.getValue("mcpServers").jsonObject
+        listOf("hosted", "scoped", "remote", "temple", "eli-brain", "exa", "ast-grep", "live-coordinator").forEach {
+            assertTrue(it in agyServers, "agy must still receive Splice MCP server '$it'")
+        }
+
         listOf(own, beside).forEach { profile ->
             val text = Files.readString(profile.resolve("claude_desktop_config.json"))
             val servers = Json.parseToJsonElement(text).jsonObject.getValue("mcpServers").jsonObject
-            assertEquals(bridge, command(servers, "remote"))
-            assertEquals(bridge, command(servers, "hosted"))
-            assertEquals("uvx", command(servers, "scoped"))
-            assertFalse("socket" in servers, "a server the bridge can't reach is not bridged")
+            assertEquals(setOf("desktop-notes", "campaign_board", "visual"), servers.keys)
+            assertEquals("npx", command(servers, "desktop-notes"), "user Desktop connector preserved untouched")
+            assertEquals(bridge, command(servers, "campaign_board"))
+            assertEquals(listOf("campaign_board"), args(servers, "campaign_board"))
+            assertEquals(bridge, command(servers, "visual"))
+            assertEquals(listOf("visual"), args(servers, "visual"))
+            (legacyBridges + listOf("hosted", "scoped", "remote", "socket")).forEach { name ->
+                assertFalse(name in servers, "general Splice MCP server '$name' must not be in Desktop config")
+            }
             assertFalse("TEST-MCP-BEARER" in text || "example.invalid" in text || "REMOTE_TOKEN" in text)
         }
         assertTrue(Files.isExecutable(state.resolve("desktop-mcp")))
         val again = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(setOf(McpHarness.CLAUDE))
         assertFalse(again.outcomes.single().changed, "a second sync changes nothing")
     }
+
+    @Test
+    fun `sync to claude prunes legacy Splice bridge entries without laying desktop-mcp when no mode is on`() =
+        runBlocking {
+            seedClaudeJson()
+            val profile = Files.createDirectories(home.resolve(".config/claude-splice/Claude-3p"))
+            val legacyBridge = tmp.resolve("earlier-state/desktop-mcp").toAbsolutePath().toString()
+            seedDesktopConfig(profile, legacyBridge, listOf("temple", "eli-brain", "exa", "ast-grep"))
+
+            val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(setOf(McpHarness.CLAUDE))
+            val claude = report.outcomes.single()
+            assertTrue(claude.ok && claude.changed, claude.detail)
+            val servers = Json.parseToJsonElement(
+                Files.readString(profile.resolve("claude_desktop_config.json")),
+            ).jsonObject.getValue("mcpServers").jsonObject
+            assertEquals(setOf("desktop-notes"), servers.keys)
+            assertEquals("npx", command(servers, "desktop-notes"))
+            assertFalse(Files.exists(state.resolve("desktop-mcp")), "no bridge laid when no Desktop mode is active")
+        }
 
     @Test
     fun `sync to claude with no gateway profile makes none and says so`() = runBlocking {
@@ -129,6 +172,26 @@ class McpDesktopSyncTest {
     private fun command(servers: JsonObject, name: String): String =
         servers.getValue(name).jsonObject.getValue("command").jsonPrimitive.content
 
+    private fun args(servers: JsonObject, name: String): List<String> =
+        servers.getValue(name).jsonObject.getValue("args").jsonArray.map { it.jsonPrimitive.content }
+
+    private fun seedDesktopConfig(profile: Path, bridge: String, legacyBridges: List<String>) {
+        val entries = legacyBridges.joinToString(",\n") { name ->
+            """    "$name": {"command": "$bridge", "args": ["$name"]}"""
+        }
+        Files.writeString(
+            profile.resolve("claude_desktop_config.json"),
+            """
+            {
+              "mcpServers": {
+                "desktop-notes": {"command": "npx", "args": ["-y", "desktop-notes"]},
+            $entries
+              }
+            }
+            """.trimIndent(),
+        )
+    }
+
     private fun seedClaudeJson() {
         val project = Files.createDirectories(tmp.resolve("project"))
         Files.createDirectories(home)
@@ -141,6 +204,11 @@ class McpDesktopSyncTest {
                 "scoped": {"command": "uvx", "args": ["scoped-mcp", "$project"]},
                 "remote": {"type": "http", "url": "https://example.invalid/mcp",
                            "headers": {"Authorization": "Bearer ${'$'}{REMOTE_TOKEN}"}},
+                "temple": {"type": "http", "url": "https://temple.example.invalid/mcp"},
+                "eli-brain": {"type": "http", "url": "https://brain.example.invalid/mcp"},
+                "exa": {"type": "http", "url": "https://exa.example.invalid/mcp"},
+                "ast-grep": {"command": "uvx", "args": ["ast-grep-mcp"]},
+                "live-coordinator": {"command": "uvx", "args": ["live-coordinator-mcp"]},
                 "legacy": {"type": "sse", "url": "https://example.invalid/sse"},
                 "socket": {"type": "ws", "url": "ws://example.invalid/socket"},
                 "injected": {"type": "http", "url": "https://example.invalid/mcp",

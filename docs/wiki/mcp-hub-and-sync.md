@@ -233,7 +233,7 @@ splice mcp sync                    # the harnesses already connected, else the o
 
 | Harness | What sync writes |
 | --- | --- |
-| `claude` | Claude Code sessions already get the servers through splice's launch overlay. Each Claude Desktop gateway profile (`Claude-3p`, and each folder beside it for a second Desktop) gets them in its `claude_desktop_config.json`. A profile Desktop has not made is not created |
+| `claude` | Claude Code sessions load Splice MCP servers through splice's launch overlay. Each Claude Desktop gateway profile (`Claude-3p`, and each folder beside it for a second Desktop) keeps Claude Desktop connectors and Desktop-only MCP modes in its `claude_desktop_config.json`, pruning any legacy Splice bridge entries for general servers so they are not dual-registered alongside `agy`. A profile Desktop has not made is not created |
 | `agy` | `~/.gemini/config/mcp_config.json`, in agy's own shape. Keeps unrelated keys and the servers you wrote. Backs up first to `~/.splice/state/mcp-sync-backups/`; writes owner-only. Refuses to overwrite a malformed file. Tracks the names it manages in `~/.splice/state/agy-mcp-managed.json` |
 | `codex` | Through Codex's config API when its app-server is reachable, else directly into `config.toml` `[mcp_servers.<name>]` (HTTP headers go to `http_headers`). Keeps other sections and per-server restriction keys. Backs up to `~/.splice/state/native-codex-config-backups/` |
 
@@ -245,13 +245,12 @@ agy counts as installed only when `agy` is an executable on `PATH`, or `~/.gemin
 
 ### Claude Desktop gets splice's servers through a stdio bridge
 
-Desktop on the gateway profile gets every MCP server splice gives its harnesses. Desktop starts only stdio servers, so:
+General Splice MCP servers (imported, `~/.claude.json`, registered services) translate to Claude Code (via splice's launch overlay), Codex, and agy (`~/.gemini/config/mcp_config.json`). A gateway profile's `claude_desktop_config.json` is kept for Claude Desktop connectors (migrating missing entries from your usual Desktop without overwriting your own) and Desktop-only MCP modes:
 
-- A stdio server Desktop can start is added where missing.
-- A server splice hosts, or one reached at an http(s) URL, becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. That program runs `splice mcp stdio <name>`, a stdio-to-HTTP bridge.
-- splice keeps those bridge entries current at every sync and removes them when the server is gone. Bridge entries contain only the local bridge path and server name, not the upstream address, headers or credentials. Direct stdio and migrated entries may retain existing URLs or credentials. Splice does not replace your own or first-party Desktop entries.
+- Each [mcp mode](modes-and-extensions.md#an-mcp-mode) the daemon gives Desktop becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. That program runs `splice mcp stdio <name>`, a stdio-to-HTTP bridge.
+- Splice keeps those Desktop-mode bridge entries current at every sync and prunes any stale or legacy `desktop-mcp` bridge entries (including general Splice servers written by earlier versions), without touching Claude Desktop connectors you configured yourself. Bridge entries contain only the local bridge path and server name, not the upstream address, headers or credentials. Direct stdio and migrated entries from your usual Desktop may retain existing URLs or credentials.
 
-This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Quit and reopen Desktop to pick up new servers. See [Claude Desktop](claude-desktop.md).
+This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Quit and reopen Desktop to pick up mode or connector changes. See [Claude Desktop](claude-desktop.md).
 
 #### What the bridge does
 

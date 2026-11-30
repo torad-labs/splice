@@ -1,6 +1,6 @@
 // Plans Splice's unified MCP server catalog (registry + ~/.claude.json + registered services) and syncs it
-// to every harness the user chose to connect: Claude Code / Desktop (its gateway profiles, McpDesktopSync),
-// Antigravity (agy), and Codex.
+// to every harness the user chose to connect: Claude Code (launch overlay; Desktop gateway profiles keep Claude
+// Desktop connectors and Desktop-only modes via McpDesktopSync), Antigravity (agy), and Codex.
 package splice.app.mcp
 
 import kotlinx.serialization.json.JsonArray
@@ -76,8 +76,9 @@ internal class McpHarnessSync(
         McpHarness.CODEX -> syncCodex(inputs, sharing)
     }
 
-    /** Claude Code sessions load every server through Splice's launch overlay; Claude Desktop on the gateway is given
-     *  them in each of its profiles (McpDesktopSync). */
+    /** Claude Code sessions load Splice MCP servers through Splice's launch overlay; `claude_desktop_config.json` in
+     *  each Claude Desktop gateway profile holds Claude Desktop connectors and Desktop-only MCP modes while pruning
+     *  any previously duplicated Splice MCP bridge entries (McpDesktopSync). */
     private fun syncClaude(inputs: List<McpServerInput>, basePlan: McpPlan): HarnessSyncOutcome {
         val profiles = McpDesktopSync(home, paths, env, seams.osName).sync()
         val desktop = profiles.joinToString(", ") { (profile, changed, failed) ->
@@ -85,7 +86,7 @@ internal class McpHarnessSync(
             "$profile ($verb)"
         }.ifEmpty { "no gateway profile found" }
         val detail = "Claude Code sessions load Splice MCP servers through Splice's launch overlay; " +
-            "Claude Desktop: $desktop"
+            "Claude Desktop (connectors and Desktop-only modes): $desktop"
         return HarnessSyncOutcome(
             harness = McpHarness.CLAUDE,
             ok = profiles.none { it.failed != null },

@@ -26,9 +26,31 @@ import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 
+/** Owner ancestry and liveness source for [PeerMcpStdio]. */
+internal interface PeerStdioProcesses {
+    fun ancestors(): List<NativeProcess>
+
+    fun live(owner: NativeProcess): Boolean
+}
+
+/** Control-plane POST transport for [PeerMcpStdio]. */
+internal fun interface PeerMcpPost {
+    operator fun invoke(endpoint: String, bearer: String, body: String, timeoutMs: Int): PostReading
+}
+
+private class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
+    PeerStdioProcesses {
+    override fun ancestors(): List<NativeProcess> = processes.ancestors()
+
+    override fun live(owner: NativeProcess): Boolean = processes.live(owner)
+}
+
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */
-internal class PeerMcpStdio(private val env: EnvReader) {
-    private val processes = PeerOwnerProcesses()
+internal class PeerMcpStdio(
+    private val env: EnvReader,
+    private val processes: PeerStdioProcesses = LivePeerStdioProcesses(),
+    private val post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
+) {
     private val protocol = InProcessMcpHost { _, _, _ -> UnboundPeerTools }
     private val endpoint = "http://127.0.0.1:${AdminSupport.controlPort(env)}$PEER_MCP_ENDPOINT"
     private val settings = KeyStorePath.defaultPath(env).toAbsolutePath().parent
@@ -51,13 +73,51 @@ internal class PeerMcpStdio(private val env: EnvReader) {
     }
 
     private fun forward(line: String, id: JsonElement?): String? {
-        val owned = binding ?: resolve()?.also { binding = it }
-        val key = owned?.takeIf { processes.live(it.owner) }?.key()
-        val result = key?.let { ControlPlaneClient.post(endpoint, it, line, CALL_TIMEOUT_MS) }
-        val reply = (result as? PostReading.Answered)?.reply
-        if (reply != null && reply.status in ControlPlaneClient.OK_RANGE) return reply.body
-        return unavailable(id, result)
+        val hadCached = binding != null
+        val firstKey = liveKey(binding ?: resolve()?.also { binding = it })
+        if (firstKey == null) {
+            binding = null
+            return if (hadCached) {
+                retryResolved(line, id, rejectedKey = null, fallback = null)
+            } else {
+                unavailable(id, null)
+            }
+        }
+        val firstResult = post(endpoint, firstKey, line, CALL_TIMEOUT_MS)
+        val okBody = okBody(firstResult)
+        if (okBody != null) return okBody
+        val retry = firstResult is PostReading.Answered
+        if (retry) binding = null
+        return if (retry && hadCached) {
+            retryResolved(line, id, rejectedKey = firstKey, fallback = firstResult)
+        } else {
+            unavailable(id, firstResult)
+        }
     }
+
+    private fun retryResolved(
+        line: String,
+        id: JsonElement?,
+        rejectedKey: String?,
+        fallback: PostReading?,
+    ): String? {
+        val freshKey = liveKey(resolve()?.also { binding = it })
+        if (freshKey == null || freshKey == rejectedKey) {
+            binding = null
+            return unavailable(id, fallback)
+        }
+        val retryResult = post(endpoint, freshKey, line, CALL_TIMEOUT_MS)
+        val okBody = okBody(retryResult)
+        if (okBody != null) return okBody
+        if (retryResult is PostReading.Answered) binding = null
+        return unavailable(id, retryResult)
+    }
+
+    private fun liveKey(owned: OwnedPeer?): String? =
+        owned?.takeIf { processes.live(it.owner) }?.key()
+
+    private fun okBody(result: PostReading): String? =
+        (result as? PostReading.Answered)?.reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.body
 
     private fun unavailable(id: JsonElement?, result: PostReading?): String? {
         val reason = when (result) {

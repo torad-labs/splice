@@ -123,7 +123,9 @@ internal class DesktopSkillIndexTest {
 
         val append = indexSent(rig)
         assertTrue("- shared: Shared in the repository (${shared.resolve("SKILL.md")})" in append, append)
-        assertEquals("External description", menu["escape"], "the person can still type it")
+        assertEquals(escape.resolve("SKILL.md").toString(), menu["escape"], "menu names the real path, not file text")
+        assertEquals(leafTarget.resolve("SKILL.md").toString(), menu["leaf"], "menu names the real path, not file text")
+        assertEquals("Shared in the repository", menu["shared"])
         for (excluded in listOf("External", "private-tree", "escape", "- leaf")) {
             assertFalse(excluded in append, append)
         }

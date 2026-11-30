@@ -25,6 +25,10 @@ internal class SkillRoots(private val cwd: Path, private val env: EnvReader) {
 
     fun nativeUnder(dir: Path): Path = dir.resolve(AGENTS_DIR).resolve(LOCAL_SKILLS_DIR)
 
+    /** The person's own skill folders: under [config], under home, then [plugin]. */
+    fun ownSkillDirs(config: Path, plugin: SkillRoot?): List<SkillRoot> =
+        listOf(config.resolve(LOCAL_SKILLS_DIR), nativeUnder(home())).map { SkillRoot(it) } + listOfNotNull(plugin)
+
     /** The skill folders in the order a shared name is settled, first wins: the person's own (under [config], under
      *  home, then [plugin]), then each [workspace] folder's, nearest first, which belong to the project (the
      *  repository root that ends the walk, or outside a repository the folder holding them). Personal over project
@@ -37,8 +41,13 @@ internal class SkillRoots(private val cwd: Path, private val env: EnvReader) {
             listOf(claudeUnder(dir).resolve(LOCAL_SKILLS_DIR), nativeUnder(dir))
                 .map { SkillRoot(it, project = repository ?: dir) }
         }
-        val own = listOf(config.resolve(LOCAL_SKILLS_DIR), nativeUnder(home())).map { SkillRoot(it) }
-        return own + listOfNotNull(plugin) + project
+        return ownSkillDirs(config, plugin) + project
+    }
+
+    /** The workspace's native `.agents/skills` folders, each carrying its project boundary. */
+    fun nativeSkillDirs(workspace: List<Path>): List<SkillRoot> {
+        val repository = workspace.lastOrNull()?.takeIf(::gitRoot)
+        return workspace.map { dir -> SkillRoot(nativeUnder(dir), project = repository ?: dir) }
     }
 
     fun commandDirs(workspace: List<Path>, config: Path): List<Path> =

@@ -50,7 +50,7 @@ internal class DesktopLists {
         val merged = LinkedHashMap<String, AgyCommand>()
         agy.forEach { merged.putIfAbsent(it.name, it) }
         local.forEach { item ->
-            merged.putIfAbsent(item.name, AgyCommand(item.name, item.menuDescription, item.hint))
+            merged.putIfAbsent(item.name, AgyCommand(item.name, item.menuDescription, item.menuHint))
         }
         return merged.values.toList()
     }

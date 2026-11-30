@@ -188,7 +188,36 @@ class TraceCommandTest {
 
         val (okHead, _, errHead) = run(env, "nope")
         assertFalse(okHead)
-        assertTrue(errHead.contains("no head named 'nope'") && errHead.contains("openrouter"), errHead)
+        assertEquals(
+            "splice trace: no head or provider named 'nope' in splice.toml; heads: openrouter; providers: none\n",
+            errHead,
+        )
+    }
+
+    @Test
+    fun `a provider the gateway serves with no head reads its door turns by its own name`(@TempDir tmp: Path) {
+        val env = env(tmp)
+        writeTrace(env)
+        val doorOnly = TraceHeadSource {
+            TraceHeads.Configured("splice.toml", emptySet(), mapOf("openrouter" to "openrouter"))
+        }
+
+        val (ok, out, err) = run(env, "openrouter", source = doorOnly)
+        assertTrue(ok, err)
+        assertTrue(out.contains("2 of 2 turn(s) on disk"), out)
+
+        val (okTurn, turn, _) = run(env, "openrouter", "--turn", "turn-2", source = doorOnly)
+        assertTrue(okTurn)
+        assertTrue(turn.contains("""{"upstream":1}"""), turn)
+        assertTrue(turn.contains("  Authorization: [redacted]"), "headers stay as redacted when written: $turn")
+
+        val (okEmpty, empty, _) = run(env(tmp.resolve("other")), "openrouter", source = doorOnly)
+        assertTrue(okEmpty)
+        assertTrue(empty.contains("[providers.openrouter.overrides] trace = true"), empty)
+
+        val (okNope, _, nope) = run(env, "nope", source = doorOnly)
+        assertFalse(okNope)
+        assertTrue(nope.contains("heads: none; providers: openrouter"), nope)
     }
 
     @Test

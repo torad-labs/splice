@@ -318,6 +318,10 @@
   authenticated**, never from the caller's headers.
 - **A cold start waits out a bound port that is merely slow to answer.**
 - **Each route over one account pool keeps its own wake-up**, so one no longer replaced another's.
+- **`splice trace` reads a provider that has no head.** On a door-only install, `splice trace openrouter` was refused
+  as "no head named 'openrouter'" while its door turns were on disk. A provider the gateway serves with no head is now
+  read by its own name, with `--last`, `--session`, `--turn`, `--json` and `--purge` as for a head, and a name that is
+  neither is refused with the heads and the providers listed.
 
 ## splice v0.6.4: `claude` runs on splice's door, and the door answers on your network - 2026-11-19
 

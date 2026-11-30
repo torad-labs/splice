@@ -82,7 +82,7 @@ private const val VERBS_USAGE =
         "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +
         "  claude [door|head]|restart [--now]|console [<action>]|\n" +
-        "  trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
+        "  trace <head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
         "  login [--no-browser | <head> [--label <name> [--discard]]]|\n" +
         "  key <set|list|unset>|rotate-key|logs [--head <key>] [--tail N] [--follow]|\n" +
         "  install|uninstall|init|plugin <install|uninstall|status|show>|\n" +

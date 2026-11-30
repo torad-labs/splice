@@ -51,7 +51,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice limit-reset <command> [<login> [fable\|weekly\|full\|5-hour]]` | List or spend a Claude quota reset. |
 | `splice perf [--window 1h\|24h\|7d]` / `perf summary\|series\|diagnose\|export` | Latency, errors, cache hit ratio, concurrency, and runtime profiling (`perf profile ...`). |
 | `splice wire <head> [--last N] [--json]` | Inspect in-memory upstream request ring (when `wireTap` is enabled on that head). |
-| `splice trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]` | Inspect or purge on-disk request/response trace days. |
+| `splice trace <head\|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]` | Inspect or purge on-disk request/response trace days; a provider with no head is read by its own name. |
 | `splice console [--no-browser \| <action>]` | Open the browser console, or drive an open tab (`snapshot`, `read`, `tap`, `fill`, `select`, `press`, `scroll`, `highlight`, `goto`). |
 | `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon (see `splice-mods`). |
 | `splice peer register\|list\|send\|inbox\|status\|prune\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads (see `splice-peer`). |

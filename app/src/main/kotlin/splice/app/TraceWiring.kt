@@ -3,6 +3,7 @@
 // loader nor System.out itself.
 package splice.app
 
+import splice.app.head.books.BooksKeys
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.head.trace.TraceCommand
@@ -23,12 +24,17 @@ internal object TraceWiring {
     ).trace(args, EnvReader(System::getenv))
 }
 
-/** The heads `splice trace` checks a head against: the configured topology's, or why it was unreadable. */
+/** The heads `splice trace` checks a head against: the configured topology's, with every provider the gateway serves
+ *  under the key its books and trace are kept by (BooksKeys, the key its door turns are written under), or why it was
+ *  unreadable. */
 internal class TopologyTraceHeads : TraceHeadSource {
     override fun load(env: EnvReader): TraceHeads {
         val path = TopologyLoader.configPath(env)
         return try {
-            TraceHeads.Configured(path.toString(), TopologyLoader.parse(Files.readString(path)).heads.keys)
+            val topology = TopologyLoader.parse(Files.readString(path))
+            val keys = BooksKeys(topology)
+            val providers = topology.providers.keys.associateBy(keys::forProvider).filterKeys { it !in topology.heads }
+            TraceHeads.Configured(path.toString(), topology.heads.keys, providers)
         } catch (unreadable: IOException) {
             TraceHeads.Unreadable(path.toString(), unreadable)
         }

@@ -23,8 +23,9 @@ private const val SESSION_COLUMN_CHARS = 8
 
 internal class TraceView(private val output: TerminalOutput) {
 
-    /** One line per turn: when, id, session, model, outcome, rounds/attempts, total ms. */
-    fun printTable(head: String, traceDir: Path, read: TraceRead): Boolean {
+    /** One line per turn: when, id, session, model, outcome, rounds/attempts, total ms. [knob] is the table the trace
+     *  switch of [head] is set in, named when nothing is on disk. */
+    fun printTable(head: String, traceDir: Path, read: TraceRead, knob: String): Boolean {
         val where = "$traceDir/$head-YYYY-MM-DD.jsonl"
         output.line(
             "${BOLD}splice trace $head$RESET$DIM: ${read.turns.size} of ${read.onDisk} turn(s) on disk, " +
@@ -32,7 +33,7 @@ internal class TraceView(private val output: TerminalOutput) {
         )
         if (read.onDisk == 0) {
             output.line(
-                "  ${DIM}no turns traced yet. Is [heads.$head.overrides] trace = true (restart required)?$RESET",
+                "  ${DIM}no turns traced yet. Is $knob trace = true (restart required)?$RESET",
             )
         }
         read.turns.forEach { turn -> output.line("  " + line(turn)) }

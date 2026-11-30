@@ -260,7 +260,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Wire(a.drop(1)) },
     ),
     "trace" to CommandRegistration(
-        "<head> [--last N] [--session S] [--turn ID] [--json] [--purge]",
+        "<head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]",
         CommandFactory { a -> Command.Trace(a.drop(1)) },
     ),
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 5); the verb's own words are PeerCommand's to parse.

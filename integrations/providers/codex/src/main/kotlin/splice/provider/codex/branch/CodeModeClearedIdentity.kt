@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.provider.codex.CodeModePending
@@ -42,7 +43,8 @@ internal class CodeModeClearedIdentity(
     private fun matchesWire(item: JsonObject, name: String, arguments: JsonObject): Boolean {
         val parsed = try {
             Json.parseToJsonElement(text(item, "arguments"))
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("codex.cleared_identity.parse_arguments", failure)
             log("[code-mode] cleared callback replay skipped: malformed callback arguments")
             return false
         }

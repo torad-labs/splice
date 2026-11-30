@@ -5,6 +5,7 @@ package splice.upstream.credentials
 import splice.core.auth.CredentialFileDigest
 import splice.core.auth.CredentialFileIdentity
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -78,7 +79,13 @@ public fun interface AccountCredentialIdentitySource {
 
         private fun entryMissing(path: Path): Boolean =
             Cancellables.runCatchingCancellable { Files.notExists(path, LinkOption.NOFOLLOW_LINKS) }
-                .fold(onSuccess = { it }, onFailure = { false })
+                .fold(
+                    onSuccess = { it },
+                    onFailure = { failure ->
+                        HandledFailures.record("upstream.credentials.entry_missing", failure)
+                        false
+                    },
+                )
 
         private fun unknown(): CredentialEvidence = CredentialEvidence(null, CredentialPresence.UNKNOWN)
     }

@@ -13,6 +13,7 @@ package splice.dialect.responses.reasoning
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.JSONL_LOCK_SUFFIX
 import splice.core.util.JsonlForce
 import splice.core.util.JsonlSink
@@ -168,9 +169,10 @@ internal class ReasoningCacheFiles(
             "an empty conversation or round"
         } catch (failure: IOException) {
             SafeFailureText.render(failure)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
             // kotlinx's SerializationException is one: a torn or foreign line. Its message quotes the line,
             // so the reason is ours.
+            HandledFailures.record("reasoning_cache.decode_round", failure)
             "a line that is not a round"
         }
         log(
@@ -184,7 +186,8 @@ internal class ReasoningCacheFiles(
     /** [line] as a round, or null when it is not one: the end of a write that was cut short. */
     private fun roundOrNull(line: String): StoredRound? = try {
         lines.decodeFromString(StoredRound.serializer(), line)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("reasoning_cache.decode_trailing_round", failure)
         null
     }
 
@@ -243,11 +246,17 @@ private class KnownFiles {
 
     /** [file] as its size, its time and the file it is ([java.nio.file.attribute.BasicFileAttributes.fileKey]: a
      *  replaced file is another one), or null when there is none to look at. */
-    private fun stampOf(file: Path): FileStamp? = try {
-        val seen = Files.readAttributes(file, STAMP_ATTRIBUTES)
-        (seen["size"] as? Long)?.let { FileStamp(it, seen["lastModifiedTime"].toString(), seen["fileKey"]?.toString()) }
-    } catch (_: IOException) {
-        null
+    private fun stampOf(file: Path): FileStamp? {
+        if (!Files.exists(file)) return null
+        return try {
+            val seen = Files.readAttributes(file, STAMP_ATTRIBUTES)
+            (seen["size"] as? Long)?.let {
+                FileStamp(it, seen["lastModifiedTime"].toString(), seen["fileKey"]?.toString())
+            }
+        } catch (failure: IOException) {
+            HandledFailures.record("reasoning_cache.file_stamp", failure)
+            null
+        }
     }
 }
 

@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.opentest4j.AssertionFailedError
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.RetryNotice
 import splice.upstream.codemode.ProcessElapsedNow
@@ -309,7 +310,10 @@ class AfterRefusedThreadStartTest {
             val client = refusalClient()
             val restore = refuseTaskRunnerThreads()
             try {
-                val _ = runCatching { runBlocking { client.posted(upstream.context(), "{}") { it.readWhole() } } }
+                HandledFailures.recordResult(
+                    runCatching { runBlocking { client.posted(upstream.context(), "{}") { it.readWhole() } } },
+                    "test.thread_refusal.refused_post",
+                )
             } finally {
                 restore()
             }
@@ -377,9 +381,15 @@ private class LoopbackUpstream : AutoCloseable {
     init {
         val _ = thread(isDaemon = true, name = "v4307-loopback-upstream") {
             while (!server.isClosed) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                val socket = runCatching { server.accept() }.getOrElse { failure ->
+                    HandledFailures.record("test.thread_refusal.accept", failure)
+                    null
+                } ?: break
                 val _ = accepted.incrementAndGet()
-                val _ = runCatching { socket.use(::serveEach) }
+                HandledFailures.recordResult(
+                    runCatching { socket.use(::serveEach) },
+                    "test.thread_refusal.serve_connection",
+                )
             }
         }
     }

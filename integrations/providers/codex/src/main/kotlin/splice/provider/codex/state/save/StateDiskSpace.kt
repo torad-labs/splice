@@ -1,6 +1,7 @@
 // NEW: persistence failures query available disk bytes without turning an unreadable store into a full disk.
 package splice.provider.codex.state.save
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,7 +15,8 @@ internal fun interface StateDiskSpace {
             val existing = generateSequence(file.toAbsolutePath()) { it.parent }.firstOrNull { Files.exists(it) }
             return try {
                 existing?.let { Files.getFileStore(it).usableSpace }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("codex.state_disk_space.usable", failure)
                 null
             }
         }

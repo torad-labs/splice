@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.io.IOException
@@ -31,7 +32,8 @@ internal class LiveHandoff {
         } else {
             try {
                 Files.readAllLines(path)
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("antigravity.live_handoff.read_transcript", failure)
                 emptyList()
             }
         }

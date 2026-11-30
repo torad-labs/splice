@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import splice.core.auth.Pkce
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -93,7 +94,8 @@ public class CodexOAuth {
             // id_token and ChatGPT-Account-ID was never sent (audit 2026-07-18, JVM-repro'd).
             val decoded = Base64.getDecoder().decode(padBase64(payload)).toString(Charsets.UTF_8)
             jwtJson.parseToJsonElement(decoded).jsonObject
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("codex.oauth.decode_jwt_claims", failure)
             JsonObject(emptyMap())
         }
     }

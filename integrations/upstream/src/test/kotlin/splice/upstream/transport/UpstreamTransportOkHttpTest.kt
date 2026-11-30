@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.auth.Credentials
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.InputStream
 import java.net.ServerSocket
@@ -59,8 +60,9 @@ class UpstreamTransportOkHttpTest {
                         output.flush()
                         try {
                             check(input.read() != -1) { "the client cut a progressing response" }
-                        } catch (_: SocketTimeoutException) {
+                        } catch (failure: SocketTimeoutException) {
                             // Poll client disconnect with a socket deadline while generation continues.
+                            HandledFailures.record("test.okhttp_transport.poll_deadline", failure)
                         }
                     }
                     output.write("0\r\n\r\n".toByteArray())
@@ -131,9 +133,11 @@ class UpstreamTransportOkHttpTest {
         peer.soTimeout = SILENT_GAP_MS
         val hungUp = try {
             input.read() == -1
-        } catch (_: SocketTimeoutException) {
+        } catch (failure: SocketTimeoutException) {
+            HandledFailures.record("test.okhttp_transport.silent_gap_poll", failure)
             false
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("test.okhttp_transport.client_hung_up", failure)
             true
         }
         if (hungUp) return@use "hung up"

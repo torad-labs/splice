@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.process.ProcessTree
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
@@ -168,7 +169,8 @@ internal class AcpConnection(
                 input.flush()
             }
             true
-        } catch (expectedOnceClosed: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("antigravity.acp.write_closed", failure)
             false
         }
     }

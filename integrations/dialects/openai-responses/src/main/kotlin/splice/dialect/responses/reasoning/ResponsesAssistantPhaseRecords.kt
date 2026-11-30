@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.perf.InputDigest
 import splice.core.reasoning.ReasoningHistory
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.ToolUseBlock
 import splice.dialect.responses.ResponsesTurnState
@@ -130,7 +131,8 @@ internal class ResponsesAssistantPhaseRecords {
                     record.start >= 0 && record.end > record.start &&
                         AssistantPhase.entries.any { it.wire == record.phase }
                 }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("responses.decode_assistant_phase", failure)
             null
         }
     }

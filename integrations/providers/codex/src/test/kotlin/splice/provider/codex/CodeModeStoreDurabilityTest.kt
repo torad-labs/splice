@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import splice.provider.codex.state.CodeModeExpiredHistory
 import splice.provider.codex.state.CodeModeStateDelta
 import splice.provider.codex.state.CodeModeStateJournal
@@ -286,7 +287,8 @@ class CodeModeStoreDurabilityTest {
                 lines.drop(1).forEach { line ->
                     assertEquals("alpha", oldCodec.decodeFromString<CodeModeStateDelta>(line).key)
                 }
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("test.store_durability.decode_invalid", failure)
                 Files.delete(file)
             }
         }

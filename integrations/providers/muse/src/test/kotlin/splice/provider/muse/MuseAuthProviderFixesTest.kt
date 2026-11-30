@@ -189,11 +189,14 @@ class MuseAuthProviderFixesTest {
         val scope = kotlinx.coroutines.CoroutineScope(job)
         val entered = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
+        var mintCancelled: CancellationException? = null
+        var refreshCancelled: CancellationException? = null
         val auth = backgroundProvider(file, prefetchScope = scope) { _, _ ->
             entered.complete(Unit)
             try {
                 proceed.await()
-            } catch (_: CancellationException) {
+            } catch (cancelled: CancellationException) {
+                mintCancelled = cancelled
             }
             MuseMintAttempt.Granted(
                 MuseSubscriptionKey(
@@ -205,13 +208,15 @@ class MuseAuthProviderFixesTest {
         val refresh = launch {
             try {
                 auth.refresh()
-            } catch (_: CancellationException) {
+            } catch (cancelled: CancellationException) {
+                refreshCancelled = cancelled
             }
         }
         entered.await()
         scope.cancel()
         proceed.complete(Unit)
         refresh.join()
+        assertTrue(mintCancelled != null || refreshCancelled != null, "cancellation must reach the in-flight mint")
         assertEquals(before, Files.readString(file))
     }
 

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -80,8 +81,9 @@ public class DesktopAcp(
                 input.bufferedReader(StandardCharsets.UTF_8).useLines { read ->
                     read.forEach { lines.trySend(it) }
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // Stream closed or interrupted on exit.
+                HandledFailures.record("antigravity.desktop_acp.stdin_closed", failure, log)
             } finally {
                 lines.close()
             }
@@ -139,8 +141,9 @@ public class DesktopAcp(
     private fun unhook(stop: Thread) {
         try {
             Runtime.getRuntime().removeShutdownHook(stop)
-        } catch (_: IllegalStateException) {
+        } catch (failure: IllegalStateException) {
             // Runtime is already shutting down; the hook runs cleanup itself.
+            HandledFailures.record("antigravity.desktop_acp.remove_shutdown_hook", failure, log)
         }
     }
 

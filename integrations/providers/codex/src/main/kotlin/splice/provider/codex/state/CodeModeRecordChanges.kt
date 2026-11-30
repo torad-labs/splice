@@ -4,6 +4,7 @@ package splice.provider.codex.state
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
 import splice.core.memory.HeapCapacityException
+import splice.core.util.HandledFailures
 import splice.provider.codex.CodeModeBridgeConfig
 import splice.provider.codex.CodeModeOmission
 import splice.provider.codex.CodeModePersistenceException
@@ -233,7 +234,8 @@ internal object CodeModeRecordErrors {
                 }
             }
             message
-        } catch (_: HeapCapacityException) {
+        } catch (failure: HeapCapacityException) {
+            HandledFailures.record("codex.record_changes.loss_error_capacity", failure)
             ""
         }
     }

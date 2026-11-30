@@ -27,6 +27,7 @@ import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.codex.auth.CodexCredentialShape
 import splice.provider.grok.GrokCredentialShape
@@ -90,12 +91,17 @@ public class StoredCredential(
         return shape to root
     }
 
-    private fun rootOrNull(path: Path): JsonObject? = try {
-        json.parseToJsonElement(Files.readString(path)).jsonObject
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun rootOrNull(path: Path): JsonObject? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.parseToJsonElement(Files.readString(path)).jsonObject
+        } catch (failure: IOException) {
+            HandledFailures.record("oauth.stored_credential.read_json", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.stored_credential.parse_json", failure)
+            null
+        }
     }
 
     /** The api-key this provider authenticates with, in the order its head reads it (ApiKeyAuthProvider): the
@@ -113,12 +119,17 @@ public class StoredCredential(
     /** The key the file at [path] supplies, read as the head reads its key file ([ApiKeyFile.key]); null when it holds
      *  none or cannot be read, and the store is read next, as the head reads it next. A failed read is not said here:
      *  the head's own read says it, and the daemon's model lists reread this file every two seconds. */
-    private fun keyFileKey(path: Path): String? = try {
-        ApiKeyFile.key(Files.readString(path))
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun keyFileKey(path: Path): String? {
+        if (!Files.exists(path)) return null
+        return try {
+            ApiKeyFile.key(Files.readString(path))
+        } catch (failure: IOException) {
+            HandledFailures.record("oauth.stored_credential.read_api_key", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.stored_credential.parse_api_key", failure)
+            null
+        }
     }
 
     /** The key store at [env]'s path, one per path for this reader's life. A store that cannot be read is said once

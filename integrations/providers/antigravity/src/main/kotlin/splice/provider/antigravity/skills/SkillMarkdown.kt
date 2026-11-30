@@ -1,5 +1,6 @@
 package splice.provider.antigravity.skills
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
@@ -26,7 +27,8 @@ internal class SkillMarkdown {
     private fun read(file: Path, limit: Int): SkillDocument? {
         val bytes = try {
             Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("antigravity.skill_markdown.read", failure)
             return null
         }
         val text = decodePrefix(bytes, limit).removePrefix("﻿")

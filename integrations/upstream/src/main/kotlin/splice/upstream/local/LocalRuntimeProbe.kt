@@ -33,6 +33,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.upstream.transport.LocalHttp
@@ -295,7 +296,8 @@ public class LocalRuntimeProbe(baseUrl: String, private val http: LocalHttp) {
     // Kind discrimination by shape: a runtime that is not the kind being probed answers with a body that is not a JSON object.
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream.local_runtime_probe.parse_json", failure)
         null
     }
 }

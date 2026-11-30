@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.auth.CredentialJson
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
@@ -37,7 +38,8 @@ public class MuseMintPersistence {
         }
         return persisted.fold(
             onSuccess = { true },
-            onFailure = {
+            onFailure = { failure ->
+                HandledFailures.record("muse.mint_persistence.persist_granted", failure)
                 log("[muse-auth] failed to persist the minted key; existing credential retained")
                 false
             },
@@ -58,7 +60,8 @@ public class MuseMintPersistence {
         val merged = Cancellables.runCatchingCancellable { mergedDocument(retained, expectedAccessToken, key, log) }
             .fold(
                 onSuccess = { it },
-                onFailure = {
+                onFailure = { failure ->
+                    HandledFailures.record("muse.mint_persistence.merge_granted", failure)
                     log("[muse-auth] the minted key could not be merged into the credential; existing credential kept")
                     null
                 },
@@ -102,7 +105,8 @@ public class MuseMintPersistence {
                     null
                 }
             },
-            onFailure = {
+            onFailure = { failure ->
+                HandledFailures.record("muse.mint_persistence.read_object", failure)
                 log("[muse-auth] credential file read failed; no credentials served")
                 null
             },

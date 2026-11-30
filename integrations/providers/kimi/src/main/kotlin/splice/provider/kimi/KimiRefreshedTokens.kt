@@ -188,8 +188,8 @@ internal class KimiAuthStore(
         val presentOutcome = Cancellables.runCatchingCancellable {
             oauth.parseSnapshot(authPath, synthesizeExpiry, text) != null
         }
-        // A failed read is not "present"; its failure is consumed below via exceptionOrNull -> read_error.
-        val present = presentOutcome.getOrElse { false }
+        val readFailure = presentOutcome.exceptionOrNull()
+        val present = readFailure == null && presentOutcome.getOrThrow()
         return AuthDescription(
             present = present,
             kind = "kimi-oauth",
@@ -199,7 +199,7 @@ internal class KimiAuthStore(
                 if (latch.isLatched(identity)) put("refresh_latched", INVALID_GRANT_REASON)
                 // DR-59: parseSnapshot already classified — genuine absence returned null quietly,
                 // so ANY failure reaching here is indeterminate access, named for the dashboard.
-                presentOutcome.exceptionOrNull()?.let { put("read_error", SafeFailureText.render(it)) }
+                readFailure?.let { put("read_error", SafeFailureText.render(it)) }
             },
         )
     }

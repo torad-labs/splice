@@ -1,5 +1,6 @@
 package splice.provider.antigravity.skills
 
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import java.io.IOException
@@ -66,9 +67,11 @@ internal class SkillScanner(private val log: LogSink) {
             log("[antigravity] skill discovery capped at $MAX_ENTRIES_PER_ROOT entries for $root\n")
         }
         entries.take(MAX_ENTRIES_PER_ROOT).sorted()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("antigravity.skill_scanner.list_dir", failure)
         missingChildren(dir)
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("antigravity.skill_scanner.list_dir", failure)
         missingChildren(dir)
     }
 

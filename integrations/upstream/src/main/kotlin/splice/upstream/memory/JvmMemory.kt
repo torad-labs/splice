@@ -2,6 +2,7 @@
 package splice.upstream.memory
 
 import splice.core.memory.HeapRetentionSnapshot
+import splice.core.util.HandledFailures
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryUsage
 import javax.management.JMException
@@ -34,9 +35,11 @@ internal object JvmMemory {
         val capacity = server.getAttribute(pool, "TotalCapacity") as? Long
         val used = server.getAttribute(pool, "MemoryUsed") as? Long
         if (count == null || capacity == null) null else JvmBufferSnapshot(count, used?.takeIf { it >= 0L }, capacity)
-    } catch (_: JMException) {
+    } catch (failure: JMException) {
+        HandledFailures.record("upstream.jvm_memory.read_buffer_pool", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("upstream.jvm_memory.read_buffer_pool", failure)
         null
     }
 }

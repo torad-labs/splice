@@ -8,7 +8,9 @@ import splice.core.failure.ProtocolFault
 import splice.core.failure.Tear
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.provider.codex.CodeModePersistenceException
 import splice.provider.codex.CodeModeRecord
 import splice.provider.codex.CodexCodeModeRegistry
 import splice.provider.codex.state.CodeModeWorkerRecovery
@@ -56,6 +58,22 @@ internal class CodeModeRuntimeFailures(private val registry: CodexCodeModeRegist
             workerRecovery.lost(record)
         }
         else -> poison(record, runtimeFailure(error, record))
+    }
+
+    fun advanceFailure(record: CodeModeRecord, failure: Throwable): TurnOutcome.Failure = when {
+        failure is CodeModePersistenceException -> throw failure
+        failure is IOException -> ioFailure(record, failure)
+        failure is IllegalStateException || failure is IllegalArgumentException ->
+            poison(record, runtimeFailure(failure, record))
+        failure is RuntimeException -> {
+            HandledFailures.record("codex.code_mode_machine.runtime_failure", failure)
+            poison(
+                record,
+                "code-mode runtime failed: RuntimeException: message withheld; " +
+                    "accepted results=${record.results.size}; source was not rerun",
+            )
+        }
+        else -> throw failure
     }
 
     /** Throwable messages may contain script or tool bytes. Only the known capacity message is public. */

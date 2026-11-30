@@ -122,7 +122,8 @@ internal class DoorRouting {
      *  the claude head ran as Fable 5, spent on every account, and was held for two days. */
     private fun onHeld(lineup: DesktopLineup, provider: ServedProvider, native: String?, tier: String): DoorRoute? {
         val exact = native?.let { id -> lineup.models.firstOrNull { it.provider == provider.key && names(it, id) } }
-        return exact?.let { DoorRoute(provider, it.upstream) } ?: onTier(lineup, provider, tier)
+        val upstream = exact?.upstream ?: lineup.modelForTier(provider, tier) ?: return null
+        return DoorRoute(provider, upstream)
     }
 
     /** A picker ID picks the same provider here that supplied it to discovery, even when another serves the ID.
@@ -144,26 +145,9 @@ internal class DoorRouting {
      *  names one, else the default model; the first provider's model for [tier] when the default is out of the door. */
     private fun defaulted(lineup: DesktopLineup, tier: String, default: String?): DoorRoute? {
         val chosen = default?.let(lineup::find)
-            ?: return lineup.providers.firstOrNull()?.let { onTier(lineup, it, tier) }
-        val (provider, model) = chosen
-        return onTier(lineup, provider, tier, model.upstream)
-    }
-
-    private fun onTier(
-        lineup: DesktopLineup,
-        provider: ServedProvider,
-        tier: String,
-        fallback: String? = null,
-    ): DoorRoute? {
-        val catalog = provider.catalog.live()
-        val dynamic = catalog.client.firstModel
-        val id = if (dynamic != null) catalog.client.tierModels[tier] else provider.tiers[tier]
-        val model = id ?: if (tier in dynamic?.tiers.orEmpty()) {
-            null
-        } else {
-            fallback ?: lineup.pinnedId(provider, catalog)
-        }
-        return model?.takeIf(String::isNotBlank)?.let { DoorRoute(provider, it) }
+        val provider = chosen?.first ?: lineup.providers.firstOrNull() ?: return null
+        val upstream = lineup.modelForTier(provider, tier, fallback = chosen?.second?.upstream) ?: return null
+        return DoorRoute(provider, upstream)
     }
 }
 

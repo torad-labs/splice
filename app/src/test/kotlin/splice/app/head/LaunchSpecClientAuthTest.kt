@@ -227,22 +227,20 @@ class LaunchSpecClientAuthTest {
     fun `launch spec exposes labels only for the head catalog`(@TempDir tmp: Path) {
         val shown = ModelEntry(id = "shown", label = "Shown", contextWindow = 500_000)
         val hidden = ModelEntry(id = "hidden", label = "Hidden", contextWindow = 256_000)
-        val base = build(tmp, Dialect.ANTHROPIC_PASSTHROUGH)
-        val ctx = base.copy(
-            head = base.head.copy(
-                pinnedModel = shown.id,
-                models = listOf(HeadModel(shown.id, slot = "opus")),
-            ),
-            providerCfg = base.providerCfg.copy(models = listOf(hidden, shown)),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-splice--",
-                models = listOf(shown),
-                defaultContextWindow = shown.contextWindow,
-                pinnedModel = shown.id,
-            ),
+        val base = build(tmp, Dialect.OPENAI_CHAT)
+        val head = base.head.copy(pinnedModel = shown.id, models = listOf(HeadModel(shown.id, slot = "opus")))
+        val provider = base.providerCfg.copy(
+            auth = AuthConfig(kind = "api-key", env = "FIXTURE_KEY"),
+            models = listOf(hidden, shown),
         )
+        val inputs = HeadBuildInputs(ConfigService(StatePaths(baseOverride = tmp)), SignInPlanner())
+        val ctx = inputs.providerContext(base.key, head, provider, legacyKnobsGovern = false)
+        val spec = factory(tmp).launchSpecFor(ctx, 3099, forwardClientAuth = false)
+        val launch = LaunchService(ClaudeConfigMaterializer(tmp.resolve("home")))
+            .launchOutcome(spec, emptyList(), dangerouslySkipPermissions = false) as LaunchOutcome.Ready
 
-        val spec = factory(tmp).launchSpecFor(ctx, 3099, forwardClientAuth = true)
+        assertEquals(shown.id, launch.recipe.env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals(shown.label, launch.recipe.env["ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"])
 
         assertEquals(listOf(shown.id), spec.models.availableModelIds)
         assertEquals(mapOf(shown.id to shown.label), spec.models.modelLabels)

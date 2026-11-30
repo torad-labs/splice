@@ -94,6 +94,20 @@ internal data class DesktopLineup(
             provider.pinnedModel ?: current.models.firstOrNull()?.id.orEmpty()
         }
 
+    /** The provider's model for [tier], else the caller's model or pin. A live slot with no published model
+     *  stays unavailable rather than running a different model. */
+    fun modelForTier(provider: ServedProvider, tier: String, fallback: String? = null): String? {
+        val current = provider.catalog.live()
+        val dynamic = current.client.firstModel
+        val id = if (dynamic != null) current.client.tierModels[tier] else provider.tiers[tier]
+        val model = id ?: if (tier in dynamic?.tiers.orEmpty()) {
+            null
+        } else {
+            fallback ?: pinnedId(provider, current)
+        }
+        return model?.takeIf(String::isNotBlank)
+    }
+
     /** The door as it stands for a caller that may use only the providers [allowed] says: those providers, their models,
      *  and the catalog rows of those models, so every list and every route read from it serves no other. */
     fun serving(allowed: ProviderSelection): DesktopLineup {

@@ -1,6 +1,7 @@
 package splice.app.mods.run
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.nio.file.Files
@@ -76,12 +77,17 @@ internal class ModProcessTable(
     }
 
     // A process that exits between the listing and this read is simply not there any more.
-    private fun groupFromStat(pid: Long): Long? = try {
-        val raw = Files.readString(Path.of("/proc/$pid/stat"), Charsets.ISO_8859_1)
-        val fields = raw.substringAfterLast(')').trim().split(' ')
-        fields[STAT_GROUP_INDEX].toLong().takeUnless { fields[STAT_STATE_INDEX] in "ZX" }
-    } catch (_: NoSuchFileException) {
-        null
+    private fun groupFromStat(pid: Long): Long? {
+        val statPath = Path.of("/proc/$pid/stat")
+        if (!Files.exists(statPath)) return null
+        return try {
+            val raw = Files.readString(statPath, Charsets.ISO_8859_1)
+            val fields = raw.substringAfterLast(')').trim().split(' ')
+            fields[STAT_GROUP_INDEX].toLong().takeUnless { fields[STAT_STATE_INDEX] in "ZX" }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mods.process_table.stat_vanished", failure, log)
+            null
+        }
     }
 
     private fun fromPs(): Map<Long, Long>? {

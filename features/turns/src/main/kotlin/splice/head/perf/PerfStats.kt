@@ -39,6 +39,7 @@ import splice.core.util.DaemonLog
 import splice.core.util.FileIoSink
 import splice.core.util.FileIoTask
 import splice.core.util.FileIoWrite
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.JsonlSink
@@ -172,11 +173,11 @@ public class PerfStats(
                         SessionEndingRecovery(resumeEpochSeconds = snap.counters[PerfKeys.RESUME_AT_EPOCH_SECONDS]),
                     ),
                 )
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCancellable {
                         meta.model?.let { totals?.add(session, it, snap.counters, ts, meta.account.price) }
                     },
-                    "telemetry is best-effort; a turn must never fail on its session's running total",
+                    "perf_stats.session_totals",
                 )
             }
         }
@@ -339,7 +340,10 @@ public class PerfStats(
                         // The next successful row ends a prior explicit deletion, on the same file lane.
                         Files.deleteIfExists(file.parent.resolve(TURN_STATS_DELETED_MARKER))
                         Unit
-                    }.onFailure { appendDrops.writeFailed() }.also { whole() }.isSuccess
+                    }.onFailure { failure ->
+                        HandledFailures.record("perf_stats.append_line", failure, LogSink {})
+                        appendDrops.writeFailed()
+                    }.also { whole() }.isSuccess
                 },
             )
             appendDrops.accepted(accepted)
@@ -370,9 +374,10 @@ public class PerfStats(
         }
 
         private fun report(message: String) {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { log(message) },
-                "perf loss reporting is best-effort; a broken log sink must not fail the turn",
+                "perf_stats.report_drop",
+                LogSink {},
             )
         }
     }

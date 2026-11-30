@@ -19,6 +19,7 @@ import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import splice.client.mcp.MCP_CALLER_HEADER
 import splice.client.mcp.MCP_HEAD_HEADER
+import splice.core.util.HandledFailures
 import splice.http.SseChannelResponse
 import splice.http.SseWrite
 import java.nio.charset.CharacterCodingException
@@ -35,7 +36,8 @@ public class McpRoutes(private val host: McpHost) {
         val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER])
         val body = try {
             document(call, name, entry)
-        } catch (_: CharacterCodingException) {
+        } catch (failure: CharacterCodingException) {
+            HandledFailures.record("mcp.routes.decode_utf8_body", failure)
             call.respondText(
                 """{"jsonrpc":"2.0","id":0,"error":{"code":-32600,"message":"the body is not valid UTF-8 JSON"}}""",
                 ContentType.Application.Json,

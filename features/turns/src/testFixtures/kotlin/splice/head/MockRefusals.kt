@@ -3,7 +3,8 @@
 package splice.head
 
 import com.sun.net.httpserver.HttpExchange
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 
 internal const val HTTP_OK = 200
 internal const val HTTP_BAD_REQUEST = 400
@@ -78,7 +79,7 @@ internal class MockRefusals(private val bodies: List<Pair<String, String>>) {
             ex.responseBody.write("data: {\"type\":\"resp".toByteArray())
             ex.responseBody.flush()
         }
-        Cancellables.discard(torn, "tear: drop mid-frame")
+        HandledFailures.recordResult(torn, "mock_refusals.tear", LogSink {})
         ex.close()
     }
 

@@ -7,6 +7,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.sessions.peer.PeerWebhook
 import java.io.IOException
@@ -62,7 +63,10 @@ internal class WebhookSender(
     private fun request(uri: URI, credentials: Credentials, seq: Long, body: ByteArray): Plan =
         Cancellables.runCatchingCancellable { build(uri, credentials, seq, body) }.fold(
             onSuccess = { Plan.Ready(it, listOf(webhook.url, credentials.secret, credentials.bearer)) },
-            onFailure = { Plan.Refused("the webhook request could not be built from the URL and the bearer") },
+            onFailure = { failure ->
+                HandledFailures.record("webhook_sender.build_request", failure)
+                Plan.Refused("the webhook request could not be built from the URL and the bearer")
+            },
         )
 
     private fun build(uri: URI, credentials: Credentials, seq: Long, body: ByteArray): HttpRequest {
@@ -98,7 +102,8 @@ internal class WebhookSender(
 
     private fun read(name: String): String? = try {
         Files.readString(peerDir.resolve(name)).trim().takeIf { it.isNotEmpty() }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("webhook_sender.read_secret", failure)
         null
     }
 }

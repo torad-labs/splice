@@ -3,6 +3,7 @@ package splice.accounts.order
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -31,10 +32,15 @@ public class AccountOrderStore(private val file: Path) {
         require(labels.none(String::isBlank) && labels.distinct().size == labels.size)
         val document = read()
         val next = document.copy(orders = document.orders + (head to labels.toList()))
-        val previous = try {
-            Files.readString(file)
-        } catch (_: NoSuchFileException) {
+        val previous = if (!Files.exists(file)) {
             null
+        } else {
+            try {
+                Files.readString(file)
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("account_order.read_previous", failure)
+                null
+            }
         }
         if (previous != null) {
             SecureFile.writeAtomic0600(
@@ -45,9 +51,13 @@ public class AccountOrderStore(private val file: Path) {
         SecureFile.writeAtomic0600(file, json.encodeToString(next))
     }
 
-    private fun read(): OrderDocument = try {
-        json.decodeFromString(Files.readString(file))
-    } catch (_: NoSuchFileException) {
-        OrderDocument()
+    private fun read(): OrderDocument {
+        if (!Files.exists(file)) return OrderDocument()
+        return try {
+            json.decodeFromString(Files.readString(file))
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("account_order.read", failure)
+            OrderDocument()
+        }
     }
 }

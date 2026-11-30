@@ -4,6 +4,7 @@ package splice.server.backup
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -35,9 +36,11 @@ internal class FolderSnapshotTarget(
     private fun checkDirectory(): SnapshotRead.Failed? = try {
         Files.newDirectoryStream(dir).use { }
         null
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("folder_snapshot_target.dir_absent", failure)
         SnapshotRead.Failed("backup directory does not exist: $dir")
-    } catch (_: NotDirectoryException) {
+    } catch (failure: NotDirectoryException) {
+        HandledFailures.record("folder_snapshot_target.not_directory", failure)
         SnapshotRead.Failed("backup path is not a directory: $dir")
     } catch (e: IOException) {
         SnapshotRead.Failed("could not inspect backup directory $dir: ${SafeFailureText.render(e)}")
@@ -45,7 +48,8 @@ internal class FolderSnapshotTarget(
 
     private fun readBytes(file: Path): SnapshotRead = try {
         SnapshotRead.Found(Files.readAllBytes(file))
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("folder_snapshot_target.read_absent", failure)
         if (Files.isSymbolicLink(file)) {
             SnapshotRead.Failed("backup snapshot symlink target is missing: $file")
         } else {

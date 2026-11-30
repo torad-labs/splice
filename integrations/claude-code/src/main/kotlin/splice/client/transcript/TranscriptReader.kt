@@ -74,6 +74,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
 import splice.core.util.FileStat
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.sessions.transcript.MAX_TRANSCRIPT_PAGE
 import splice.sessions.transcript.SentTexts
@@ -124,7 +125,8 @@ public class TranscriptReader(
         // A removed or unreadable transcript has no title; the registry row still exists independently.
         return try {
             titles.read(file)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("transcript_reader.read_title", failure)
             null
         }
     }
@@ -137,7 +139,8 @@ public class TranscriptReader(
         return try {
             file?.let { FileStat(it, "size,lastModifiedTime") }
                 ?.let { stat -> "$file ${stat.identity} ${stat["size"]} ${stat["lastModifiedTime"]}" }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("transcript_reader.read_stamp", failure)
             null
         }
     }
@@ -148,7 +151,8 @@ public class TranscriptReader(
         // A removed or unreadable transcript has no available activity; the registry row still exists independently.
         return try {
             tail.read(file)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("transcript_reader.read_tail", failure)
             null
         }
     }
@@ -294,7 +298,8 @@ public class TranscriptReader(
         // lose the session.
         try {
             json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("transcript_reader.parse_line", failure)
             null
         }
 }

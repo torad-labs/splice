@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.http.ARRIVAL_SECONDS
@@ -73,6 +74,7 @@ internal class ManagerLaunch(private val ports: ManagerDrive, private val lookup
             return ManagerUp.Up(copy)
         }
         val asked = Cancellables.runCatchingCleanup { choices.on(driving.terminal.screen(pane)).offering }
+            .onFailure { HandledFailures.record("manager_launch.probe_screen", it) }
         return if (asked.getOrDefault(false)) ManagerUp.Asked(session) else null
     }
 

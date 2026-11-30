@@ -11,6 +11,7 @@ package splice.sessions.peer.helper
 import kotlinx.serialization.json.Json
 import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -50,7 +51,10 @@ public class PeerRegistryFiles(internal val directories: List<Path>) {
                 obj == null || JsonScalars.str(obj, "kind") != PEER_KIND ||
                     JsonScalars.str(obj, "sessionId") != sessionId
             },
-            onFailure = { true },
+            onFailure = { failure ->
+                HandledFailures.record("peer_registry_files.read_foreign", failure)
+                true
+            },
         )
     }
 

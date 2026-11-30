@@ -6,6 +6,7 @@ package splice.harness.wire
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.io.InputStream
@@ -18,8 +19,9 @@ internal class McpReplies {
         try {
             val text = body.readAllBytes().toString(StandardCharsets.UTF_8).trim()
             JsonScalars.objectOrNull(lenientJson, text)?.let { into.trySend(it) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // an answer that broke off has no message
+            HandledFailures.record("mcp_replies.read_whole", failure)
         } finally {
             into.close()
         }
@@ -38,8 +40,9 @@ internal class McpReplies {
                     data.setLength(0)
                 }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // a stream that broke off ends with what it carried
+            HandledFailures.record("mcp_replies.read_events", failure)
         } finally {
             into.close()
         }

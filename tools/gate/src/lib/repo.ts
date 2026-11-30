@@ -7,6 +7,7 @@
 // OWNS settings.gradle.kts, found by looking.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 
 export interface Layout {
   /** the repository working tree root (the directory holding `.git`) */
@@ -54,7 +55,8 @@ function dirsAtDepth(root: string, depth: number): string[] {
     let entries: string[];
     try {
       entries = readdirSync(dir);
-    } catch {
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "EACCES", "ENOTDIR")) recordHandledError("repo.readDir", err);
       return [];
     }
     return entries
@@ -63,8 +65,9 @@ function dirsAtDepth(root: string, depth: number): string[] {
       .filter((p) => {
         try {
           return statSync(p).isDirectory();
-        } catch {
-          return false;
+        } catch (err) {
+          if (isErrno(err, "ENOENT", "EACCES", "ENOTDIR", "ELOOP")) return false;
+          throw err;
         }
       });
   });

@@ -9,6 +9,7 @@ import splice.core.perf.LivenessProbe
 import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfTurnIds
 import splice.core.turn.TurnAgent
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.usage.perf.PerfHeldLink
 import splice.usage.perf.PerfRow
@@ -121,7 +122,10 @@ internal class PerfLineDecoder(
                 probe = false,
             )
         },
-        onFailure = { decodeTree(line) },
+        onFailure = { failure ->
+            HandledFailures.record("perf_line_decoder.stream_fallback", failure)
+            decodeTree(line)
+        },
     )
 
     private fun decodeTree(line: String): PerfCachedLine {

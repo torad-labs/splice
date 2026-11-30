@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.ClaudeModelLists
 import splice.client.HeadFolderLayout
 import splice.client.LaidKind
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -89,9 +90,11 @@ internal class HeadBackup(private val root: Path) {
     /** The manifest of the backup at [dir], or null when it cannot be read. */
     fun manifest(dir: Path): BackupManifest? = try {
         json.decodeFromString(BackupManifest.serializer(), Files.readString(dir.resolve(BACKUP_MANIFEST)))
-    } catch (_: java.io.IOException) {
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("retire.head_backup.read_manifest", failure)
         null
-    } catch (_: kotlinx.serialization.SerializationException) {
+    } catch (failure: kotlinx.serialization.SerializationException) {
+        HandledFailures.record("retire.head_backup.parse_manifest", failure)
         null
     }
 
@@ -158,7 +161,8 @@ internal class HeadBackup(private val root: Path) {
         val path = Path.of(entry.path)
         if (edited != null) SecureFile.writeAtomic0600(path, edited) else Files.deleteIfExists(path)
         true
-    } catch (_: java.io.IOException) {
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("retire.head_backup.remove_entry", failure)
         false
     }
 

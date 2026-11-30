@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import splice.core.util.HandledFailures
 
 /** Words the provider said about a failure, cut to what a person may read. */
 @JvmInline
@@ -100,7 +101,8 @@ public object ProviderWordsFilter {
      *  a single word (a refusal's category given alone) is read as a sentence unless it is one of JSON's own values. */
     private fun json(text: String): JsonElement? = try {
         Json.parseToJsonElement(text).takeUnless { it is JsonPrimitive && bareWord(it) }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("provider_words.parse_json_probe", failure)
         null
     }
 

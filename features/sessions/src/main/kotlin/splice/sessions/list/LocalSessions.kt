@@ -12,6 +12,7 @@ import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
@@ -86,9 +87,11 @@ public class LocalSessions(private val errors: TerminalOutput, private val verb:
             TopologyLoader.parse(Files.readString(path))
         } catch (unreadable: IOException) {
             unattributed(SafeFailureText.render(unreadable))
-        } catch (ignored: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("local_sessions.parse_topology", failure)
             unattributed("malformed topology")
-        } catch (ignored: IllegalStateException) {
+        } catch (failure: IllegalStateException) {
+            HandledFailures.record("local_sessions.parse_topology", failure)
             unattributed("malformed topology")
         }
     }

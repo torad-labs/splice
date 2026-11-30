@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.URI
 
@@ -43,7 +44,8 @@ internal object CallSummary {
         // A malformed url has no host to name; the card says nothing for it.
         return try {
             URI(url).host
-        } catch (_: java.net.URISyntaxException) {
+        } catch (failure: java.net.URISyntaxException) {
+            HandledFailures.record("call_summary.parse_url", failure)
             null
         }
     }

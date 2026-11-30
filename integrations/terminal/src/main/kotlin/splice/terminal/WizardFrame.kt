@@ -7,6 +7,7 @@ import splice.core.terminal.DIM
 import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.YELLOW
+import splice.core.util.HandledFailures
 import java.io.IOException
 
 /** Asks a y/n question and returns the answer. */
@@ -26,7 +27,8 @@ public class ConsoleConfirm(
         // A failed TTY read and an empty line both mean [default], which the `null, "" -> default` arm below says out loud.
         val line = try {
             readlnOrNull()?.trim()?.lowercase()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("terminal.consoleConfirm.readLine", failure)
             null
         }
         return when (line) {

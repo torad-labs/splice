@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
@@ -112,7 +113,8 @@ public object ReasoningReplay {
     private fun parseEnvelope(data: String?): JsonObject? = data?.takeIf { it.isNotEmpty() }?.let { encoded ->
         try {
             JsonScalars.objectOrNull(lenient, Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8))
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("reasoning_replay.decode_base64", failure, LogSink {})
             null
         }
     }

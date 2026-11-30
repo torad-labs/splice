@@ -13,6 +13,7 @@ import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpRegistryRecord
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import java.io.File
@@ -141,7 +142,8 @@ internal class McpHarnessDiscovery(
         if (!Files.isRegularFile(file)) return emptyList()
         val text = try {
             Files.readString(file)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_harness_discovery.read_codex_config", failure)
             return emptyList()
         }
         return codexToml.parse(text).entries.mapNotNull { (name, entry) ->
@@ -157,7 +159,8 @@ internal class McpHarnessDiscovery(
         if (!Files.isRegularFile(file)) return null
         return try {
             JsonScalars.objectOrNull(json, Files.readString(file))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_harness_discovery.read_json_config", failure)
             null
         }
     }

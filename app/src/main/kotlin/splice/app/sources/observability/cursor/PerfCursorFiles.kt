@@ -4,6 +4,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.app.sources.observability.PerfEvidenceSeen
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
 import splice.core.util.SecureFile
@@ -84,7 +85,8 @@ internal class PerfCursorFiles(private val directory: Path) {
         return Cancellables.withCleanup({ if (!locked) channel.close() }) {
             locked = try {
                 channel.tryLock() != null
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("perf_cursor_files.lock_overlap", failure)
                 false
             }
             if (!locked) throw PerfReadRefusal(PerfReadIssue.CURSOR_BUSY)
@@ -124,10 +126,14 @@ internal object PerfCursorPruning {
         }
     }
 
-    private fun open(directory: Path): CursorPruneSweep? = try {
-        CursorPruneSweep(Files.newDirectoryStream(directory))
-    } catch (_: NoSuchFileException) {
-        null
+    private fun open(directory: Path): CursorPruneSweep? {
+        if (!Files.exists(directory)) return null
+        return try {
+            CursorPruneSweep(Files.newDirectoryStream(directory))
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_cursor_pruning.open_missing", failure)
+            null
+        }
     }
 
     private fun retain(key: Path, sweep: CursorPruneSweep) {
@@ -201,8 +207,9 @@ private class CursorPruneSweep(private val stream: DirectoryStream<Path>) : Auto
         } else {
             Files.size(path)
         }
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
         // Another cooperating process may have expired this entry between bounded passes.
+        HandledFailures.record("perf_cursor_pruning.entry_expired", failure)
         null
     }
 

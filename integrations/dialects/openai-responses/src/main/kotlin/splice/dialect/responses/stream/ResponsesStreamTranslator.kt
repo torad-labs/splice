@@ -130,43 +130,25 @@ internal class ResponsesStreamTranslator(
         val cleanup = ResponsesRoundCleanup(state, replay, bufferBudget, reasoningFold)
         // Stream read errors surface via the terminal decision, never a crash; only a genuine
         // cancellation (no watchdog fire) is allowed to propagate.
-        try {
-            upstream
-                .takeWhile {
-                    bufferBudget.within(state, reasoningFold.pendingChars)
-                }
-                .firstOrNull { evt ->
-                    reducer.onEvent(evt, orderedSink)
-                    // Protocol completion releases callbacks and usage without awaiting transport EOF.
-                    state.finalResponse != null
-                }
+        val streamAttempt = try {
+            Cancellables.runCatchingBestEffort {
+                upstream
+                    .takeWhile {
+                        bufferBudget.within(state, reasoningFold.pendingChars)
+                    }
+                    .firstOrNull { evt ->
+                        reducer.onEvent(evt, orderedSink)
+                        // Protocol completion releases callbacks and usage without awaiting transport EOF.
+                        state.finalResponse != null
+                    }
+            }
         } catch (e: CancellationException) {
             if (cancellationMustEscape(state)) throw e
-        } catch (torn: IOException) {
-            // upstream read error: fall through to the honest terminal decision, which names it
-            tear = torn
-        } catch (ignored: RuntimeException) {
-            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
-            // The named arms above are a classifier with only KNOWN cells; SerializationException
-            // and IllegalArgumentException both extend RuntimeException, so one arm covers them plus
-            // every failure class this dialect has never seen. An unrecognised throwable used to
-            // ESCAPE, reaching the turn boundary with no partial — the same unrecoverable shape as
-            // the stall scar, for a class nobody had enumerated. Once content is on the wire the
-            // salvage is the only thing that makes a round resumable, so this arm keeps the collect
-            // loop's failure INSIDE the round and lets the same terminal decision judge it.
-            // AND IT ONLY APPLIES MID-STREAM. Before the client has seen content there is nothing
-            // to salvage, and an escaping throwable already gets MORE retry than this arm can give
-            // it: the G5 reissue budget, the WS overlay's NeedsSse fallback and the connect-phase
-            // budgets all live above this seam and key off the exception class. Swallowing a
-            // pre-content throw would starve every one of them, and would also lose the
-            // conn-reset provenance SseRoundDriver.tearOutcome and TurnConnEnd exist to carry —
-            // which is what a first pass at this arm did, and what its tests caught.
-            // Completed encrypted items are recoverable progress even when the model supplied no display text.
-            if (!hasRecoverableProgress(state)) throw ignored
-            unexpected = ignored
+            Result.success(null)
         } finally {
             cleanup.close(itemFold, sink, terminalSeen(state))
         }
+        streamAttempt.exceptionOrNull()?.let { recordStreamFailure(state, it) }
 
         // The cleanup's harvest has read the final snapshot: its text past the stream is read on from what the cut
         // holds, so a stop split between the two is found, and what is held with no stop after it is the answer's end.
@@ -188,8 +170,14 @@ internal class ResponsesStreamTranslator(
     private fun terminalSeen(state: ResponsesTurnState): Boolean =
         state.finalResponse != null || state.upstreamFailure != null
 
-    private fun hasRecoverableProgress(state: ResponsesTurnState): Boolean =
-        clientSawContent(state) || state.reasoningEnvelopes.isNotEmpty()
+    private fun recordStreamFailure(state: ResponsesTurnState, failure: Throwable) {
+        val recoverable = clientSawContent(state) || state.reasoningEnvelopes.isNotEmpty()
+        when {
+            failure is IOException -> tear = failure
+            failure is RuntimeException && recoverable -> unexpected = failure
+            else -> throw failure
+        }
+    }
 
     private fun cancellationMustEscape(state: ResponsesTurnState): Boolean =
         ctx.signals.watchdogFired() == null && !terminalSeen(state)

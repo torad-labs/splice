@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
@@ -470,8 +471,8 @@ internal class SessionLifecycleGate(
         if (Thread.currentThread() === owner) return
         try {
             settled.await(settleMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        } catch (failure: InterruptedException) {
+            HandledFailures.record("antigravity.desktop_session.settle_interrupted", failure)
         }
     }
 

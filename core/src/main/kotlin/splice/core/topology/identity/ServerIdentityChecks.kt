@@ -6,6 +6,7 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.topology.ServerKeyFormat
 import splice.core.topology.TopologyFinding
+import splice.core.util.HandledFailures
 import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
 import java.net.URISyntaxException
@@ -62,7 +63,8 @@ internal class ServerIdentityChecks(private val server: ServerConfig) {
     private fun httpsOrigin(text: String): Boolean {
         val uri = try {
             URI(text)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("server_identity.parse_browser_origin", failure)
             return false
         }
         val https = uri.scheme == "https" && uri.host != null && uri.userInfo == null

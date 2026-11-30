@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import java.nio.charset.CharacterCodingException
 
 private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
@@ -16,7 +17,8 @@ internal class StrictJson {
     /** The compact bytes, or null when a token or an unpaired surrogate cannot be written without changing [value]. */
     fun bytes(value: JsonElement): ByteArray? = try {
         text(value)?.encodeToByteArray(throwOnInvalidSequence = true)
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("modes.visual.strictJson.encodeUtf8", failure)
         null
     }
 

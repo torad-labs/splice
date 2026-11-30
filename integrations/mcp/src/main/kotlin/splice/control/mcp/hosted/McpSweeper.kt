@@ -1,6 +1,7 @@
 package splice.control.mcp.hosted
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -25,7 +26,12 @@ internal class McpSweeper(private val sweep: McpIdleSweep) {
             }
         }
         exec.scheduleAtFixedRate(
-            { Cancellables.runCatchingCancellable { sweep.run() } },
+            {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCancellable { sweep.run() },
+                    "mcp.sweeper.idle_sweep",
+                )
+            },
             SWEEP_PERIOD_S,
             SWEEP_PERIOD_S,
             TimeUnit.SECONDS,

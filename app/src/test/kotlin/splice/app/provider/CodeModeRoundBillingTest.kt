@@ -44,6 +44,7 @@ import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.WatchdogBudget
+import splice.core.util.HandledFailures
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.websocket.WsConnector
 import splice.dialect.responses.websocket.WsUpstream
@@ -249,7 +250,8 @@ class CodeModeFirstStepBillingTest {
             val first = async {
                 try {
                     send(client, url, listOf(message("user", JsonPrimitive("read the synthetic fixture"))))
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
+                    HandledFailures.record("test.codemode_billing.send_aborted", failure)
                     ""
                 }
             }

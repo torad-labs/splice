@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import splice.core.auth.BearerScheme
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.sessions.peer.PeerConfig
@@ -375,7 +376,7 @@ internal class PeerFolder(val root: Path) {
         if (!Files.isRegularFile(path)) return null
         val parsed = Cancellables.runCatchingBestEffort {
             json.decodeFromString(PeerFileLabel.serializer(), Files.readString(path))
-        }.getOrNull() ?: return null
+        }.onFailure { HandledFailures.record("peer_store.read_label", it) }.getOrNull() ?: return null
         return PeerLabel(parsed.displayName, parsed.seat).takeIf { it.displayName != null || it.seat != null }
     }
 
@@ -402,7 +403,7 @@ internal class PeerFolder(val root: Path) {
         if (!Files.isRegularFile(path)) return null
         return Cancellables.runCatchingBestEffort {
             json.decodeFromString(PeerFile.serializer(), Files.readString(path))
-        }.getOrNull()?.takeIf { it.name == name }
+        }.onFailure { HandledFailures.record("peer_store.read", it) }.getOrNull()?.takeIf { it.name == name }
     }
 
     /** Every readable peer.json under `peers/`; a missing folder is no peers, and an unreadable one sets [loadFailure]. */

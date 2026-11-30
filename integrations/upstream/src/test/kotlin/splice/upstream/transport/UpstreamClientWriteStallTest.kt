@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.RetryNotice
 import splice.upstream.failure.Replies
@@ -365,14 +366,24 @@ private class Upstream(private val first: List<Serving>, private val then: Servi
     init {
         val _ = thread(isDaemon = true, name = "v4272-upstream") {
             while (true) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                val socket = runCatching { server.accept() }.getOrElse { failure ->
+                    HandledFailures.record("test.write_stall.accept", failure)
+                    null
+                } ?: break
                 val connection = accepted.getAndIncrement()
                 val serving = first.getOrElse(connection) { then }
                 sockets += socket
-                val dispatched = runCatching { pool.execute { val _ = runCatching { serve(socket, serving) } } }
+                val dispatched = runCatching {
+                    pool.execute {
+                        HandledFailures.recordResult(
+                            runCatching { serve(socket, serving) },
+                            "test.write_stall.serve_connection",
+                        )
+                    }
+                }
                 dispatched.exceptionOrNull()?.let { why ->
                     faults += "connection $connection refused: $why"
-                    val _ = runCatching { socket.close() }
+                    HandledFailures.recordResult(runCatching { socket.close() }, "test.write_stall.close_rejected")
                 }
             }
         }
@@ -415,7 +426,9 @@ private class Upstream(private val first: List<Serving>, private val then: Servi
 
     override fun close() {
         server.close()
-        sockets.forEach { val _ = runCatching { it.close() } }
+        sockets.forEach { socket ->
+            HandledFailures.recordResult(runCatching { socket.close() }, "test.write_stall.close_socket")
+        }
         val _ = pool.shutdownNow()
         check(faults.isEmpty()) { "the upstream could not serve every connection: $faults" }
     }

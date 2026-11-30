@@ -1,5 +1,6 @@
 package splice.lifecycle.seatd
 
+import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.ReleaseOrder
 import java.io.IOException
@@ -38,17 +39,21 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
 
     fun hasInstallation(): Boolean = try {
         !Files.isSymbolicLink(root) && ReleaseDirectories.children(root).any(::hasAnyInstall)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_versions.has_installation", failure)
         false
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("seatd_versions.has_installation_iter", failure)
         false
     }
 
     fun prune(current: SeatdInstaller.Location): String? = try {
         if (discardOld(current)) null else cleanupNotice()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_versions.prune", failure)
         cleanupNotice()
-    } catch (_: UncheckedIOException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("seatd_versions.prune_iter", failure)
         cleanupNotice()
     }
 
@@ -61,7 +66,8 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
             Files.isRegularFile(pipe, LinkOption.NOFOLLOW_LINKS) -> Files.isExecutable(pipe)
             else -> false
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_versions.has_pipe_entry", failure)
         false
     }
 

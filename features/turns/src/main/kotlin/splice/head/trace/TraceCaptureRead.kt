@@ -12,6 +12,7 @@ import splice.core.memory.HeapText
 import splice.core.storage.DayLine
 import splice.core.storage.LineVisit
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodyReaders
 import java.io.IOException
@@ -83,7 +84,8 @@ internal class TraceCaptureRead(
             verify(input)
             true
         } ?: false
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("trace_capture_read.verify", failure)
         false // A corrupt or evicted attempt is not an available client body, as in the full-record reader.
     }
 

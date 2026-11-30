@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.storage.DAY_BODY_SUFFIX
 import splice.core.storage.DAY_BODY_V2_SUFFIX
 import splice.core.storage.DayGenerations
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -99,7 +100,8 @@ internal enum class TracePackFormat(
         V1 -> stored.takeIf { it.size == raw }
         V2 -> try {
             Zstd.decompress(stored, raw).takeIf { it.size == raw }
-        } catch (_: ZstdException) {
+        } catch (failure: ZstdException) {
+            HandledFailures.record("trace_pack.zstd_decompress", failure)
             null
         }
     }

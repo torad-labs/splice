@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.sessions.transcript.ModelMove
@@ -93,7 +94,8 @@ public class ModelMoves(private val dir: Path) {
         if (!sessionIdShape.matches(sessionId)) return emptyList()
         val text = try {
             Files.readString(dir.resolve("$sessionId$TRIED_SUFFIX"))
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("model_moves.tried_at_absent", failure)
             return emptyList()
         } catch (failure: IOException) {
             throw IOException("cannot read the moves of $sessionId: ${SafeFailureText.render(failure)}", failure)
@@ -126,7 +128,8 @@ public class ModelMoves(private val dir: Path) {
         if (!sessionIdShape.matches(sessionId) || !Files.exists(file)) return emptyList()
         val text = try {
             Files.readString(file)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("model_moves.of_absent", failure)
             return emptyList()
         } catch (failure: IOException) {
             throw IOException("cannot read the model moves of $sessionId: ${SafeFailureText.render(failure)}", failure)

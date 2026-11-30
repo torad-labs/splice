@@ -35,6 +35,7 @@ import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.nio.file.Files
 import java.nio.file.Path
@@ -231,7 +232,8 @@ class ConsoleSignInTest {
     private suspend fun field(reply: HttpResponse, name: String): String? {
         val body = try {
             Json.parseToJsonElement(reply.bodyAsText()) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("test.console_sign_in.parse_json", failure)
             null
         }
         return (body?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }

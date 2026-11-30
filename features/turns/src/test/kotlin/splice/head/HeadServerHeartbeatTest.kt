@@ -24,6 +24,8 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -120,7 +122,12 @@ class HeadServerHeartbeatTest {
     private fun drain(input: InputStream, into: StringBuilder) = thread(isDaemon = true) {
         val buf = ByteArray(8192)
         while (true) {
-            val n = try { input.read(buf) } catch (_: IOException) { -1 }
+            val n = try {
+                input.read(buf)
+            } catch (failure: IOException) {
+                HandledFailures.record("heartbeat_test.drain", failure, LogSink {})
+                -1
+            }
             if (n < 0) break
             synchronized(into) { into.append(String(buf, 0, n, Charsets.UTF_8)) }
         }

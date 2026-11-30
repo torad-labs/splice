@@ -2,6 +2,7 @@ import { readFile, readdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hash, type Manifest } from './manifest';
 import { sleep } from './fixture';
+import { isErrno, recordHandledError } from '../gate/src/lib/handled-error';
 
 export interface ArtifactIdentity {
   artifact_path: string; source_commit: string; artifact_sha256: string; artifact_receipt_sha256: string; process_build: string;
@@ -34,9 +35,9 @@ export async function startTicks(pid: number): Promise<string> {
   try {
     const raw = await readFile(`/proc/${pid}/stat`, 'utf8'); const fields = raw.slice(raw.lastIndexOf(')') + 2).split(' ');
     const ticks = fields[19];
-    if (!ticks || !/^\d+$/.test(ticks) || ['Z', 'X'].includes(fields[0] ?? '')) throw new Error();
+    if (!ticks || !/^\d+$/.test(ticks) || ['Z', 'X'].includes(fields[0] ?? '')) throw new Error('process_stat_invalid');
     return ticks;
-  } catch { throw new Error('process_identity_unavailable'); }
+  } catch (err) { throw new Error('process_identity_unavailable', { cause: err }); }
 }
 async function listeners(pid: number, ports: number[], expectedStart: string): Promise<ListenerIdentity[] | null> {
   if (await startTicks(pid) !== expectedStart) throw new Error('process_identity_changed');
@@ -44,8 +45,8 @@ async function listeners(pid: number, ports: number[], expectedStart: string): P
   try {
     tables = await Promise.all(['tcp', 'tcp6'].map(name => readFile(`/proc/${pid}/net/${name}`, 'utf8')));
     descriptors = await readdir(`/proc/${pid}/fd`);
-  } catch { throw new Error('process_socket_identity_unavailable'); }
-  const links = await Promise.all(descriptors.map(async fd => { try { return await readlink(`/proc/${pid}/fd/${fd}`); } catch { return ''; } }));
+  } catch (err) { throw new Error('process_socket_identity_unavailable', { cause: err }); }
+  const links = await Promise.all(descriptors.map(async fd => { try { return await readlink(`/proc/${pid}/fd/${fd}`); } catch (err) { if (isErrno(err, 'ENOENT')) return ''; recordHandledError('bench.identity.readlink-fd', err); return ''; } }));
   const owned = new Set(links.flatMap(link => { const match = /^socket:\[(\d+)\]$/.exec(link); return match?.[1] ? [match[1]] : []; }));
   const found = new Map<number, ListenerIdentity>();
   for (const table of tables) for (const row of table.trim().split('\n').slice(1)) {
@@ -69,7 +70,7 @@ export async function assertProcessIdentity(identity: ProcessIdentity, alive: ()
 }
 export async function assertProcessArtifact(pid: number, artifact: string) {
   let args: string[];
-  try { args = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0'); } catch { throw new Error('process_artifact_unavailable'); }
+  try { args = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0'); } catch (err) { throw new Error('process_artifact_unavailable', { cause: err }); }
   const jar = args[args.indexOf('-jar') + 1];
   if (!args.includes('-jar') || !jar || await realpath(jar) !== artifact) throw new Error('process_artifact_mismatch');
 }
@@ -82,7 +83,7 @@ export async function waitForOwnedHealth(pid: number, headPort: number, controlP
       const identity: ProcessIdentity = { pid, start_ticks: start, listeners: owned, verification: 'linux-proc-listen-inodes', verified_at: new Date().toISOString() };
       let healthy = false;
       // No HTTP request, including /health, is sent until both sockets are proven to belong to this child.
-      try { const response = await fetch(`http://127.0.0.1:${headPort}/health`, { signal: AbortSignal.timeout(250), redirect: 'error' }); healthy = response.ok; await response.body?.cancel(); } catch {}
+      try { const response = await fetch(`http://127.0.0.1:${headPort}/health`, { signal: AbortSignal.timeout(250), redirect: 'error' }); healthy = response.ok; await response.body?.cancel(); } catch (err) { recordHandledError('bench.identity.health-probe', err); }
       await assertProcessIdentity(identity, alive);
       if (healthy) return identity;
     }

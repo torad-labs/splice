@@ -2,6 +2,7 @@ package splice.app.mcp
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -46,9 +47,11 @@ internal class NativeCodexBridgeCommand {
         endpoint: NativeCodexSocketEndpoint,
     ): NativeCodexMcpRpc.LaunchContext? = try {
         command(server, bridge, endpoint)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("native_codex_bridge_command.invalid_path", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_bridge_command.security", failure)
         null
     }
 

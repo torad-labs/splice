@@ -52,6 +52,7 @@ import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.WatchdogBudget
 import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LocalTimeText
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -746,16 +747,16 @@ private class FailoverRig(
             try {
                 out.write(body, body.size / 2, body.size - body.size / 2)
                 out.flush()
-            } catch (expected: SocketException) {
-                // The door answered at the headers and closed before the body's end, so the rest had nowhere to go.
+            } catch (failure: SocketException) {
+                HandledFailures.record("pool_failover_test.write_rest", failure, LogSink {})
             }
             socket.soTimeout = ANSWER_TIMEOUT_MS
             val answer = socket.getInputStream().bufferedReader()
             val status = answer.readLine().orEmpty()
             try {
                 answer.forEachLine { } // to the close: the turn is over before the next case begins
-            } catch (expected: SocketException) {
-                // A head that closed with the body's rest unread resets the connection after its answer.
+            } catch (failure: SocketException) {
+                HandledFailures.record("pool_failover_test.drain_answer", failure, LogSink {})
             }
             // A turn the door refused reads the pool no more, and its [between] must not run at the next turn's door.
             atNextRead.set(null)

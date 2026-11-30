@@ -8,6 +8,7 @@ import splice.core.budget.NoHeadBudget
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfSnapshot
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.head.perf.RetiredRows
 
 /** The two places a served turn's spend is told: the hourly quota rollup and the head's daily budget. */
@@ -37,9 +38,9 @@ internal class TurnSpend(
         outcome: String,
     ) {
         if (retired?.isRetired == true) return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { budget.spentOn(account, rowTs, model, counters, outcome) },
-            "telemetry is best-effort; a turn must never fail on its budget",
+            "turn_spend.budget",
         )
     }
 
@@ -66,7 +67,7 @@ internal class TurnSpend(
 
     private fun rollup(turn: TurnEconomics, account: String?, outcome: String, atMs: Long?) {
         val store = economics ?: return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 if (price == null) {
                     store.record(turn, account, outcome, atMs)
@@ -74,7 +75,7 @@ internal class TurnSpend(
                     store.record(turn, account, outcome, atMs, price)
                 }
             },
-            "telemetry is best-effort; a turn must never fail on the quota rollup",
+            "turn_spend.economics_rollup",
         )
     }
 }

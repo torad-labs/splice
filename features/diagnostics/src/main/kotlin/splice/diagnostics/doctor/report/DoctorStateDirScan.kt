@@ -11,6 +11,7 @@
 // empty answer.
 package splice.diagnostics.doctor.report
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -35,11 +36,13 @@ internal class DoctorStateDirScan(private val root: Path) {
     fun scan(nowMs: Long): StateDirUsage {
         val real = try {
             root.toRealPath()
-        } catch (ignored: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("doctor_state_dir_scan.root_absent", failure)
             return StateDirUsage(sizeBytes = 0L, fileCount = 0, oldest = null, unreadable = 0)
-        } catch (ignored: IOException) {
+        } catch (failure: IOException) {
             // The root exists but cannot be resolved (a parent without search permission): one
             // unreadable entry, never the empty footprint an absent dir reports.
+            HandledFailures.record("doctor_state_dir_scan.root_unreadable", failure)
             return StateDirUsage(sizeBytes = 0L, fileCount = 0, oldest = null, unreadable = 1)
         }
         val tally = Tally(real, nowMs)

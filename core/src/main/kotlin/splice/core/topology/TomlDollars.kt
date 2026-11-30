@@ -10,14 +10,16 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import splice.core.util.HandledFailures
 
 internal object TomlDollars : KSerializer<Double> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("splice.TomlDollars", PrimitiveKind.DOUBLE)
 
     override fun deserialize(decoder: Decoder): Double = try {
         decoder.decodeDouble()
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
         // A whole number: ktoml reads the same key again as the integer it is.
+        HandledFailures.record("toml_dollars.decode_double_fallback_long", failure)
         decoder.decodeLong().toDouble()
     }
 

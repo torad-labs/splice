@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import splice.core.client.SESSION_HEADER
 import splice.core.memory.HeapLease
 import splice.core.perf.OutcomeTag
+import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.head.CompactionPreflight
 import splice.head.GatewayBody
 import splice.head.HeadDeps
@@ -124,11 +126,13 @@ internal class AdmissionGate(
         } else {
             answered(call, declared ?: cap.toLong(), how, block)
         }
-    } catch (_: TimeoutCancellationException) {
+    } catch (timeout: TimeoutCancellationException) {
+        log("[${provider.key}] request body read timed out (${SafeFailureText.render(timeout)})\n")
         how.refused()
         responses.respondReadTimeout(call)
         null
-    } catch (_: SseSpuriousWakeupException) {
+    } catch (torn: SseSpuriousWakeupException) {
+        HandledFailures.record("admission_gate.read_body_torn", torn, log)
         how.refused()
         // 408, not 400 (DR-20): a torn client body is a connection event the client may retry;
         // BadRequest told Claude Code the request itself was malformed — a non-retryable class.

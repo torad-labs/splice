@@ -13,6 +13,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.provider.antigravity.peer.DesktopPeerMessage
@@ -89,16 +90,22 @@ internal class DesktopPeerConnection(
 
     private fun sameUser(): Boolean {
         val peer = Cancellables.runCatchingCancellable { channel.getOption(ExtendedSocketOptions.SO_PEERCRED) }
-        peer.exceptionOrNull()?.let {
-            context.log("[antigravity] peer credentials check failed (${SafeFailureText.render(it)})\n")
-        }
-        return peer.fold(onSuccess = { it.user().name == context.user }, onFailure = { false })
+        return peer.fold(
+            onSuccess = { it.user().name == context.user },
+            onFailure = { failure ->
+                context.log("[antigravity] peer credentials check failed (${SafeFailureText.render(failure)})\n")
+                false
+            },
+        )
     }
 
     private suspend fun read(chunk: ByteBuffer): Boolean {
         val read = withTimeoutOrNull(ACP_PEER_IDLE_MS) {
             val attempt = Cancellables.runCatchingCancellable { runInterruptible(context.io) { channel.read(chunk) } }
-            attempt.getOrElse { -1 }
+            attempt.getOrElse { failure ->
+                HandledFailures.record("desktop.peer.read", failure, context.log)
+                -1
+            }
         }
         return read != null && read >= 0
     }
@@ -197,7 +204,13 @@ internal class DesktopPeerConnection(
         val id = frame.msgId ?: return
         val sent = Cancellables.runCatchingCancellable {
             context.outbox.receipt(to, id, status, detail, context.sender)
-        }.fold(onSuccess = { it }, onFailure = { false })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("desktop.peer.send_receipt", failure, context.log)
+                false
+            },
+        )
         if (!sent) context.log("[antigravity] peer receipt ${status.wire} could not be sent\n")
     }
 }

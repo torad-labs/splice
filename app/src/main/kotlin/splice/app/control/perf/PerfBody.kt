@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.PerfWorkBudget
 
@@ -50,7 +51,8 @@ internal object PerfBody {
         val text = bytes.decodeToString(0, size, throwOnInvalidSequence = true)
         JsonWire.requireRequestNesting(text)
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("control.perf_body.parse_json", failure)
         null
     }
 }

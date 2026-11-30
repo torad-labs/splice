@@ -20,6 +20,7 @@ import splice.client.mcp.HUB_PLUGIN_FLAG
 import splice.client.mcp.MCP_CONFIG_FLAG
 import splice.client.mcp.OWN_MCP_FILE_PREFIX
 import splice.client.mcp.PEER_MCP_SERVER
+import splice.core.util.HandledFailures
 import splice.sessions.registry.LaunchMarker
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -87,8 +88,9 @@ public object LaunchRecipeArgs {
     private fun peerOnly(json: String): Boolean = try {
         val servers = Json.parseToJsonElement(json).jsonObject[RELAUNCH_SERVERS_KEY] as? JsonObject
         servers?.keys == setOf(PEER_MCP_SERVER)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // not JSON, or not an object: kotlinx's SerializationException is one
+        HandledFailures.record("launch_recipe_args.parse_peer_mcp", failure)
         false
     }
 
@@ -96,7 +98,8 @@ public object LaunchRecipeArgs {
     private fun inState(value: String?, state: Path): Boolean = try {
         val under = state.toAbsolutePath().normalize()
         value != null && Path.of(value).let { it.isAbsolute && it.normalize().startsWith(under) }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("launch_recipe_args.parse_state_path", failure)
         false
     }
 }

@@ -2,6 +2,7 @@
 // TranscriptHistoryIndex.kt: what is in each folder, which files are trusted, and what each one holds.
 package splice.client.transcript
 
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.sessions.transcript.SessionHistoryRoot
 import java.io.IOException
@@ -36,8 +37,9 @@ internal class TranscriptTreeReader(
             Files.newDirectoryStream(projects).use { folders ->
                 folders.forEach { inspectFolder(it, canonical, root.head) }
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // An uncreated projects tree is no evidence of a lost history file.
+            HandledFailures.record("transcript_tree_reader.projects_absent", failure)
         } catch (error: IOException) {
             state.errors += "$projects: ${SafeFailureText.render(error)}"
         }
@@ -49,8 +51,9 @@ internal class TranscriptTreeReader(
             Files.newDirectoryStream(folder).use { entries ->
                 entries.forEach { inspectFile(it, projects, head) }
             }
-        } catch (_: NotDirectoryException) {
+        } catch (failure: NotDirectoryException) {
             // A file at the top of projects is no project folder.
+            HandledFailures.record("transcript_tree_reader.not_directory", failure)
         } catch (error: IOException) {
             state.errors += "$folder: ${SafeFailureText.render(error)}"
         }

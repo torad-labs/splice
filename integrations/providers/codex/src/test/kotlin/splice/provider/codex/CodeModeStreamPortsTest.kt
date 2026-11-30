@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.index.WireBlockIndex
 import splice.core.reasoning.ReasoningReplay
+import splice.core.util.HandledFailures
 import splice.provider.codex.stream.CodeModeSourceBuffer
 import splice.provider.codex.stream.CodeModeSwitchingSink
 import splice.upstream.codemode.CodeModeLimits
@@ -115,7 +116,8 @@ class CodeModeStreamPortsTest : CodeModeBridgeTestSupport() {
         while (frames++ <= CodeModeLimits.MAX_FRAME_BYTES / 20) {
             try {
                 sink.thinkingDelta(index, "")
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("test.stream_ports.zero_byte_bound", failure)
                 bounded = true
                 break
             }

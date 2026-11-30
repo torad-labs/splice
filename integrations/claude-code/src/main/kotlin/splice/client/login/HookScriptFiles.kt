@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -82,7 +83,12 @@ internal object HookScriptFiles {
         } catch (e: SecurityException) {
             e
         } finally {
-            probe?.let { p -> Cancellables.runCatchingCancellable { Files.deleteIfExists(p) } }
+            probe?.let { p ->
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCleanup { Files.deleteIfExists(p) },
+                    "hook_script_files.cleanup_exec_probe",
+                )
+            }
         }
     }
 
@@ -144,7 +150,12 @@ internal object HookScriptFiles {
             moved = true
             return script
         } finally {
-            if (!moved) Cancellables.runCatchingCancellable { Files.deleteIfExists(staged) }
+            if (!moved) {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
+                    "hook_script_files.cleanup_staged_script",
+                )
+            }
         }
     }
 

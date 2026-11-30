@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import splice.core.auth.Pkce
+import splice.core.util.HandledFailures
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
@@ -40,9 +41,11 @@ internal class BrowserAuthCookies(private val clock: Clock, random: SecureRandom
         return try {
             val text = Base64.getUrlDecoder().decode(encoded).toString(Charsets.UTF_8)
             Json.decodeFromString(BrowserFlow.serializer(), text)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("browser_auth_cookies.decode_flow", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("browser_auth_cookies.decode_flow_base64", failure)
             null
         }
     }

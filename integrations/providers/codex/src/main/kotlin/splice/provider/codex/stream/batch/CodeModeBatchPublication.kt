@@ -1,6 +1,7 @@
 package splice.provider.codex.stream.batch
 
 import splice.core.turn.GatewayCustomCall
+import splice.core.util.HandledFailures
 import splice.provider.codex.CodeModeContinuity
 import splice.provider.codex.CodeModePhase
 import splice.provider.codex.CodeModeRecord
@@ -48,7 +49,8 @@ internal class CodeModeBatchPublication(private val registry: CodexCodeModeRegis
                     if (!nextMember.dispatched) record.phase = CodeModePhase.STARTING
                 }
             }
-        } catch (_: SourceAdmissionDeclined) {
+        } catch (failure: SourceAdmissionDeclined) {
+            HandledFailures.record("codex.batch_publication.admission_declined", failure)
             before?.restore()
             return false
         }

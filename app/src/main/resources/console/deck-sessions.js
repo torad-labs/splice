@@ -64,10 +64,10 @@
   }
   const askKey = a => a.question + '|' + a.choices.join('|');
   const isTyping = () => /INPUT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName);
-  const names = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem(NAMES_KEY) || '{}'))); } catch { return new Map(); } })();
+  const names = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem(NAMES_KEY) || '{}'))); } catch (err) { API.recordError('sessions.loadNames', err); return new Map(); } })();
   function keepName(id, name) {
     if (name) names.set(id, name); else names.delete(id);
-    try { localStorage.setItem(NAMES_KEY, JSON.stringify(Object.fromEntries(names))); } catch { /* storage off: the name lasts until the tab closes */ }
+    try { localStorage.setItem(NAMES_KEY, JSON.stringify(Object.fromEntries(names))); } catch (err) { API.recordError('sessions.saveNames', err); }
   }
   /** what the daemon answered, in the kit's words: the refusal's own reason, or that splice did not answer */
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
@@ -110,7 +110,7 @@
     const offered = screen && Array.isArray(screen.choices) ? screen.choices : [];
     const call = row.last && row.last.tool ? row.last : null;
     let what = '';
-    if (call) { try { const o = JSON.parse(call.text || ''); what = o.command || o.file_path || o.description || ''; } catch { what = call.text || ''; } }
+    if (call) { try { const o = JSON.parse(call.text || ''); what = o.command || o.file_path || o.description || ''; } catch (err) { if (!(err instanceof SyntaxError)) throw err; what = call.text || ''; } }
     return {
       kind: 'dialog', tool: call ? call.tool : undefined, what: what || undefined,
       question: (screen && screen.asked) || row.waiting_for, choices: offered.map(c => c.label), picks: offered.map(c => c.choice),
@@ -227,7 +227,7 @@
 
   /* ---------- teams: splice's own, each slot bound to a session ---------- */
   let teams = [];
-  const order = (() => { try { return JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); } catch { return []; } })();
+  const order = (() => { try { return JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); } catch (err) { API.recordError('sessions.loadTeamOrder', err); return []; } })();
   function syncTeams() {
     const byId = new Map(teamRows.map(t => [t.id, t]));
     const ids = [...order.filter(id => byId.has(id)), ...teamRows.map(t => t.id).filter(id => !order.includes(id))];
@@ -347,10 +347,10 @@
     try {
       const raw = JSON.parse(localStorage.getItem(FOLDED_KEY) || '{}');
       return raw && typeof raw === 'object' ? new Map(Object.entries(raw).filter(([, v]) => typeof v === 'boolean')) : new Map();
-    } catch { return new Map(); }
+    } catch (err) { API.recordError('sessions.loadFoldedCols', err); return new Map(); }
   })();
   function saveFolded() {
-    try { localStorage.setItem(FOLDED_KEY, JSON.stringify(Object.fromEntries(foldedCols))); } catch { /* storage off */ }
+    try { localStorage.setItem(FOLDED_KEY, JSON.stringify(Object.fromEntries(foldedCols))); } catch (err) { API.recordError('sessions.saveFoldedCols', err); }
   }
   function isColFolded(id, quiet) {
     return foldedCols.has(id) ? foldedCols.get(id) : quiet;
@@ -388,12 +388,12 @@
     try {
       const raw = JSON.parse(localStorage.getItem(EXPANDED_KEY) || '{}');
       return { all: !!raw.all, ids: Array.isArray(raw.ids) ? raw.ids.filter(x => typeof x === 'string') : [] };
-    } catch { return { all: false, ids: [] }; }
+    } catch (err) { API.recordError('sessions.loadExpanded', err); return { all: false, ids: [] }; }
   })();
   let expandAll = expandedSaved.all;
   const expandedIds = new Set(expandedSaved.ids);
   function saveExpanded() {
-    try { localStorage.setItem(EXPANDED_KEY, JSON.stringify({ all: expandAll, ids: [...expandedIds] })); } catch { /* storage off */ }
+    try { localStorage.setItem(EXPANDED_KEY, JSON.stringify({ all: expandAll, ids: [...expandedIds] })); } catch (err) { API.recordError('sessions.saveExpanded', err); }
   }
   const isExpanded = id => expandAll || expandedIds.has(id);
   function allLiveExpanded() {
@@ -517,7 +517,7 @@
     ids.splice(idx, 0, id);
     if (ids.join() === teams.filter(t => !inferred(t)).map(t => t.id).join()) return;
     order.splice(0, order.length, ...ids);
-    try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch { /* storage off: the order lasts until the tab closes */ }
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(order)); } catch (err) { API.recordError('sessions.saveTeamOrder', err); }
     syncTeams();
     renderBoard();
     paint();

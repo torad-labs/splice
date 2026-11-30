@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.daemonclient.MgmtKeyFile
@@ -80,7 +81,10 @@ internal class JdkUpgradeInflight(
                 .build()
             val status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
             if (status == HTTP_OK) null else "the daemon answered HTTP $status"
-        }.getOrElse { "the daemon did not answer" }
+        }.getOrElse { failure ->
+            HandledFailures.record("upgrade_inflight.hold_compactions", failure)
+            "the daemon did not answer"
+        }
     }
 
     override fun invoke(): InflightRead {
@@ -96,7 +100,10 @@ internal class JdkUpgradeInflight(
             val reply = client.send(request, HttpResponse.BodyHandlers.ofString())
             val status = reply.statusCode()
             if (status != HTTP_OK) InflightRead.Unknown("/api/heads answered HTTP $status") else counted(reply.body())
-        }.getOrElse { InflightRead.Unknown("/api/heads did not answer") }
+        }.getOrElse { failure ->
+            HandledFailures.record("upgrade_inflight.read_heads", failure)
+            InflightRead.Unknown("/api/heads did not answer")
+        }
     }
 
     /** POSITIVE absence evidence only: a refused connect on the control port proves nothing listens.
@@ -105,7 +112,8 @@ internal class JdkUpgradeInflight(
     private fun absent(): InflightRead? = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), connectTimeoutMs) }
         null
-    } catch (ignored: ConnectException) {
+    } catch (failure: ConnectException) {
+        HandledFailures.record("upgrade_inflight.connect_refused", failure)
         InflightRead.NoDaemon
     } catch (e: IOException) {
         InflightRead.Unknown("the control port did not answer (${SafeFailureText.render(e)})")

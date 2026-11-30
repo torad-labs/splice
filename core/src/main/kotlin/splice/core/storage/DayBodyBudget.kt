@@ -11,6 +11,7 @@ package splice.core.storage
 
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlForce
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
@@ -218,9 +219,10 @@ public class DayBodyBudget(
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             FileChannel.open(path.parent, StandardOpenOption.READ).use { force.force(path.parent, it) }
         } finally {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(temporary) },
-                "eviction marker temp cleanup is best-effort; a failed force keeps the body pack",
+                "day_body_budget.delete_eviction_marker_temp",
+                log,
             )
         }
     }
@@ -237,7 +239,8 @@ public class DayBodyBudget(
         val date = DAY_DATE.matchEntire(DayGenerations.base(name))?.groupValues?.get(1) ?: return null
         return try {
             LocalDate.parse(date)
-        } catch (_: java.time.format.DateTimeParseException) {
+        } catch (failure: java.time.format.DateTimeParseException) {
+            HandledFailures.record("day_body_budget.parse_day_date", failure, log)
             null
         }
     }
@@ -260,7 +263,8 @@ public class DayBodyBudget(
 
         private fun sameDirectory(other: Path): Boolean = try {
             Files.isDirectory(other) && Files.isSameFile(other, dir)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("day_body_budget.same_directory_check", failure, log)
             false
         }
 

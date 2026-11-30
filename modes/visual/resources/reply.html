@@ -225,6 +225,7 @@
       const feed = block ? JSON.parse(block.text) : null;
       return feed && feed.found === true ? { raw: block.text, data: feed.data, updated: new Date(feed.updated) } : null;
     } catch (error) {
+      console.error("splice-visual: feed fetch failed", error);
       return null;
     }
   }
@@ -270,7 +271,7 @@
     if (href.startsWith("#")) return;
     event.preventDefault();
     let url;
-    try { url = new URL(href, "https://invalid.example/"); } catch (error) { return; }
+    try { url = new URL(href, "https://invalid.example/"); } catch (error) { console.error("splice-visual: invalid link href", error); return; }
     if (/^https?:$/.test(url.protocol) && url.host !== "invalid.example") window.openLink(url.href);
   });
 
@@ -326,7 +327,7 @@
       lastHeight = 0;
       measure();
     })
-    .catch(() => wait(["This app couldn't open the visual."]));
+    .catch((error) => { console.error("splice-visual: ui/initialize failed", error); wait(["This app couldn't open the visual."]); });
 })();
 </script>
 </body>

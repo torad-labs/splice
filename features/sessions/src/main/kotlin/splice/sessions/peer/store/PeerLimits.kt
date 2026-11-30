@@ -9,6 +9,7 @@ package splice.sessions.peer.store
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -71,6 +72,7 @@ public class PeerLimits(private val store: PeerStore) {
         if (!Files.isRegularFile(file)) return null
         return Cancellables.runCatchingBestEffort {
             json.decodeFromString(PeerLimit.serializer(), Files.readString(file))
-        }.getOrNull()?.takeIf { it.refusal() == null }
+        }.onFailure { HandledFailures.record("peer_limits.read", it) }
+            .getOrNull()?.takeIf { it.refusal() == null }
     }
 }

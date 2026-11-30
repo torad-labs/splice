@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.KeptHistory
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import splice.launch.ModsOff
@@ -101,7 +102,10 @@ internal class ModSessionLedger(
                 val entry = pending.entry ?: return@runCatchingCancellable
                 check(SecureFile.ownerOnlyDirectory(dir) == null) { "mod session directory is not owner-only" }
                 SecureFile.writeAtomic0600(path(entry.pair), Json.encodeToString(entry))
-            }.onFailure { log("[mods] could not write session history\n") }
+            }.onFailure { failure ->
+                HandledFailures.record("mods.session_ledger.save", failure, log)
+                log("[mods] could not write session history\n")
+            }
         }
     }
 
@@ -109,9 +113,11 @@ internal class ModSessionLedger(
         Json.decodeFromString<ModSessionEntry>(Files.readString(file)).takeIf {
             valid(it.pair.id) && (it.pair.owner == null || ownerId.matches(it.pair.owner)) && path(it.pair) == file
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mods.session_ledger.read_io", failure, log)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mods.session_ledger.read_decode", failure, log)
         null
     }
 
@@ -126,7 +132,8 @@ internal class ModSessionLedger(
                     each(file)
                 }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mods.session_ledger.visit", failure, log)
             log("[mods] could not read session history\n")
         }
     }

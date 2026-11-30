@@ -16,6 +16,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.topology.OtlpIdentityAttributes
 import splice.core.topology.PersonEmails
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
 /** The relay's resource attributes in either encoding. A null lane value still reserves the key. */
@@ -59,7 +60,8 @@ internal class JsonStamp {
 
     private fun parsed(body: ByteArray): JsonObject? = try {
         JsonScalars.strictObjectOrNull(Json, body.decodeToString(throwOnInvalidSequence = true))
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("resource_stamp.decode_utf8", failure)
         null
     }
 

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
@@ -110,8 +111,9 @@ public class SessionSpeeds(
             }
         } catch (e: IOException) {
             log(unreadable(path, SafeFailureText.render(e)))
-        } catch (_: SerializationException) {
-            log(unreadable(path, "it is not valid JSON"))
+        } catch (e: SerializationException) {
+            HandledFailures.record("session_speeds.load_parse", e, LogSink {})
+            log(unreadable(path, "it is not valid JSON (${SafeFailureText.render(e)})"))
         } catch (e: IllegalArgumentException) {
             // A well-formed JSON document of the wrong shape (an array, a bare value).
             log(unreadable(path, SafeFailureText.render(e)))

@@ -14,6 +14,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { ARM_NAMES, HEAP_CEILING_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
 import { shimMarkers, shimPath } from "../src/lib/shim.ts";
@@ -43,7 +44,8 @@ function userScopes(): boolean {
   try {
     const probe = Bun.spawnSync(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=8G", "--", "sh", "-c", memoryMax]);
     return probe.exitCode === 0 && probe.stdout.toString().trim() === String(8 * 1024 * 1024 * 1024);
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) recordHandledError("release.launcher-test.probeUserScopes", err);
     return false;
   }
 }

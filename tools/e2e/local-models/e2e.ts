@@ -63,6 +63,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { isErrno } from "../../gate/src/lib/handled-error.ts";
 import { dumps, dumpsIndent, loads, obj, isPyNum, isPyObj, type PyValue } from "../src/compat/python-json.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -410,8 +411,8 @@ class Daemon {
       if (pid === undefined) return;
       try {
         process.kill(-pid, sig);
-      } catch {
-        /* already gone */
+      } catch (err) {
+        if (!isErrno(err, "ESRCH")) throw err;
       }
     };
     killpg("SIGTERM");

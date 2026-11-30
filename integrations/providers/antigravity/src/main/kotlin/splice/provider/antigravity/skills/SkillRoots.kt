@@ -2,6 +2,7 @@ package splice.provider.antigravity.skills
 
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -58,10 +59,14 @@ internal object SkillPaths {
 
     fun file(path: Path): Path? = real(path)?.takeIf { Files.isRegularFile(it) }
 
-    fun real(path: Path): Path? = try {
-        path.toRealPath()
-    } catch (_: IOException) {
-        null
+    fun real(path: Path): Path? {
+        if (!Files.exists(path)) return null
+        return try {
+            path.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("antigravity.skill_paths.real", failure)
+            null
+        }
     }
 }
 

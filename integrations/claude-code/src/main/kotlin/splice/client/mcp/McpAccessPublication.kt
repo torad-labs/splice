@@ -1,5 +1,6 @@
 package splice.client.mcp
 
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
@@ -47,8 +48,9 @@ internal class McpAccessPublication(stateDir: Path) {
             if (before["isDirectory"] != true || before["owner"] != owner) {
                 throw IOException("MCP key directory is not owner-held")
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             // SecureFile creates the new directory owner-only, before publishing any bearer.
+            HandledFailures.record("mcp_access_publication.dir_absent", failure)
         }
         SecureFile.ownerOnlyDirectory(dir)?.let { throw IOException("MCP key directory is not owner-only: $it") }
     }
@@ -56,7 +58,8 @@ internal class McpAccessPublication(stateDir: Path) {
     fun present(): Boolean = try {
         attributes(file)
         true
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("mcp_access_publication.key_absent", failure)
         false
     }
 
@@ -67,7 +70,8 @@ internal class McpAccessPublication(stateDir: Path) {
             try {
                 attributes(fence)
                 true
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
+                HandledFailures.record("mcp_access_publication.fence_absent", failure)
                 false
             }
         }
@@ -79,7 +83,8 @@ internal class McpAccessPublication(stateDir: Path) {
     fun create(key: String, bound: String) {
         try {
             SecureFile.createNew0600(file, (key + "\n").toByteArray(Charsets.UTF_8))
-        } catch (_: FileAlreadyExistsException) {
+        } catch (failure: FileAlreadyExistsException) {
+            HandledFailures.record("mcp_access_publication.create_race", failure)
             return
         }
         bind(bound)

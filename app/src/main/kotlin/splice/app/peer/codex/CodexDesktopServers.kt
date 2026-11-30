@@ -6,6 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.mcp.NativeCodexSocketPath
+import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.CodexBinding
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -53,7 +54,8 @@ internal class CodexDesktopServers(private val io: CoroutineDispatcher) {
                 }
             }
             return connected
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer.codex_desktop.connect", failure)
             return null
         } finally {
             if (connected == null) channel?.close()
@@ -61,19 +63,23 @@ internal class CodexDesktopServers(private val io: CoroutineDispatcher) {
     }
 
     private fun secure(path: Path): Boolean {
+        if (!NativeCodexSocketPath().present(path)) return false
         return try {
             val userName = System.getProperty("user.name") ?: return false
             val owner = FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(userName)
-            NativeCodexSocketPath().present(path) && listOf(path, path.parent).all { file ->
+            listOf(path, path.parent).all { file ->
                 val mode = Files.getAttribute(file, "unix:mode", LinkOption.NOFOLLOW_LINKS) as? Int
                 Files.getOwner(file, LinkOption.NOFOLLOW_LINKS) == owner && mode != null &&
                     mode and OTHER_ACCESS_BITS == 0
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer.codex_desktop.secure_io", failure)
             false
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("peer.codex_desktop.secure_security", failure)
             false
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("peer.codex_desktop.secure_unsupported", failure)
             false
         }
     }

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.modes.api.ModeStore
 
@@ -60,9 +61,11 @@ internal class GatherRecords {
         val raw = store.read(key) ?: return null
         return try {
             Json.parseToJsonElement(raw) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("modes.gather.record.parseJson", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("modes.gather.record.jsonArgument", failure)
             null
         }
     }

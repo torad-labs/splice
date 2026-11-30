@@ -2,6 +2,7 @@
 // on hook payload reading and exit-code policy).
 package splice.app.cli.hook
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,12 +32,18 @@ internal class StreamDevice(fd: Int = STDIN_FD) : StreamTerminal {
     private val stream = Path.of("/proc/self/fd/$fd")
 
     override fun isTerminal(): Boolean {
-        val link = try {
-            Files.readSymbolicLink(stream).toString()
-        } catch (_: IOException) {
+        val link = if (!Files.isSymbolicLink(stream)) {
             null
-        } catch (_: UnsupportedOperationException) {
-            null
+        } else {
+            try {
+                Files.readSymbolicLink(stream).toString()
+            } catch (failure: IOException) {
+                HandledFailures.record("cli.stream_device.read_fd_link", failure)
+                null
+            } catch (failure: UnsupportedOperationException) {
+                HandledFailures.record("cli.stream_device.read_fd_link", failure)
+                null
+            }
         }
         return if (link == null) System.console() != null else StdinKind.terminal(link)
     }

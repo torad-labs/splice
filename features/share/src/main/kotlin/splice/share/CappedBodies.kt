@@ -7,8 +7,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveChannel
 import io.ktor.utils.io.readBuffer
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import splice.core.wire.HttpStatus
 
@@ -17,20 +16,23 @@ public class CappedBodies(private val voice: RefusalVoice) {
      *  still arriving after [readTimeoutMs]. */
     public suspend fun read(call: ApplicationCall, cap: Int, readTimeoutMs: Long): ByteArray? {
         val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0L }
-        val read = if (declared != null && declared > cap) {
-            null
-        } else {
-            try {
-                // One byte past the cap is enough to know the body is too large; no more is ever held.
-                withTimeout(readTimeoutMs) { call.receiveChannel().readBuffer(cap + 1L).readByteArray() }
-            } catch (_: TimeoutCancellationException) {
+        if (declared != null && declared > cap) {
+            voice.refuse(call, HttpStatus.CONTENT_TOO_LARGE, "request body exceeds $cap bytes")
+            return null
+        }
+        // One byte past the cap is enough to know the body is too large; no more is ever held.
+        val read = withTimeoutOrNull(readTimeoutMs) { call.receiveChannel().readBuffer(cap + 1L).readByteArray() }
+        return when {
+            read == null -> {
                 val why = "the request body was still arriving after ${readTimeoutMs}ms"
                 voice.refuse(call, HttpStatus.REQUEST_TIMEOUT, why)
-                return null
+                null
             }
+            read.size > cap -> {
+                voice.refuse(call, HttpStatus.CONTENT_TOO_LARGE, "request body exceeds $cap bytes")
+                null
+            }
+            else -> read
         }
-        if (read != null && read.size <= cap) return read
-        voice.refuse(call, HttpStatus.CONTENT_TOO_LARGE, "request body exceeds $cap bytes")
-        return null
     }
 }

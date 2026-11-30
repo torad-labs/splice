@@ -35,6 +35,7 @@
 // are untouched.
 package splice.control.mcp
 
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import java.io.IOException
@@ -133,7 +134,8 @@ internal class SystemdSliceCap : SliceMemoryCap {
             return null
         }
         process.inputStream.bufferedReader().use { it.readText() }.trim().takeIf { process.exitValue() == 0 }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.containment.slice_cap", failure)
         null
     }
 }
@@ -147,10 +149,9 @@ internal class ProcOomScoreAdj(private val procRoot: Path = Path.of("/proc")) : 
         // failure.
         return try {
             Files.writeString(file, value.toString())
-            Files.readString(file).trim().toInt()
-        } catch (_: IOException) {
-            null
-        } catch (_: NumberFormatException) {
+            Files.readString(file).trim().toIntOrNull()
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.containment.oom_score_adj", failure)
             null
         }
     }

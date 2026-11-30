@@ -4,6 +4,8 @@
 // classpath, and the daemon reads it once at boot from its jar.
 package splice.modes.api
 
+import splice.core.util.DaemonLog
+import splice.core.util.SafeFailureText
 import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
 
@@ -52,9 +54,19 @@ public class ModeCatalogReader(
                 } else {
                     false
                 }
-            } catch (_: ServiceConfigurationError) {
+            } catch (failure: ServiceConfigurationError) {
+                // ServiceConfigurationError is a java.lang.Error (rethrown by HandledFailures.record),
+                // so log safely here while keeping catalog loading resilient to broken third-party archives.
+                DaemonLog.write(
+                    "[modes] mode service provider configuration failed: " +
+                        "${SafeFailureText.render(failure)}${SafeFailureText.site(failure)}",
+                )
                 ++failures < MAX_LOAD_FAILURES
-            } catch (_: LinkageError) {
+            } catch (failure: LinkageError) {
+                DaemonLog.write(
+                    "[modes] mode service provider linkage failed: " +
+                        "${SafeFailureText.render(failure)}${SafeFailureText.site(failure)}",
+                )
                 ++failures < MAX_LOAD_FAILURES
             }
         }

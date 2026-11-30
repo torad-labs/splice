@@ -12,7 +12,7 @@ export async function resolveEvidenceDirectory(explicit: string | undefined, pro
   }
   let progress: any;
   try { progress = JSON.parse(raw); }
-  catch { throw new Error("malformed qualification progress; use explicit --evidence to choose a receipt"); }
+  catch (err) { throw new Error("malformed qualification progress; use explicit --evidence to choose a receipt", { cause: err }); }
   if (!progress || typeof progress !== "object" || Array.isArray(progress) || progress.schema !== 1 ||
     !Object.hasOwn(progress, "receiptPath")) throw new Error("malformed qualification progress receipt pointer");
   if (progress.receiptPath === null) return resolve(fallback);

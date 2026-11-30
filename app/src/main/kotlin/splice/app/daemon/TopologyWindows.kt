@@ -40,6 +40,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
@@ -179,7 +180,8 @@ internal class TopologyWindows(
         // editor's rename-save in flight) keeps the windows in force, so null IS the whole reading.
         try {
             Stamp(Files.getLastModifiedTime(file), Files.size(file))
-        } catch (_: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("topology_windows.stat", failure, log)
             null
         }
 
@@ -210,11 +212,11 @@ internal class TopologyWindows(
         share = declared.daemon.mcpShare
         // A table that breaks a rule leaves the rules in force and says why.
         compaction?.let { rules ->
-            Cancellables.discard(
-                Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
-                    .onFailure { log("[topology] [compaction] unchanged: ${SafeFailureText.render(it)}\n") },
-                "a rejected table is logged here, and the rules in force keep serving",
-            )
+            val reloaded = Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
+            reloaded.exceptionOrNull()?.let { failure ->
+                HandledFailures.record("topology_windows.compaction_reload", failure, log)
+                log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")
+            }
         }
         apply(stamp, digest, declared)
     }

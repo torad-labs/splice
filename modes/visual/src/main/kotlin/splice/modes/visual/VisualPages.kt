@@ -11,6 +11,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.modes.api.ModeRequest
 import splice.modes.api.ModeResponse
@@ -105,7 +106,8 @@ internal class VisualPages(private val random: SecureRandom = SecureRandom()) {
     private fun <T> decode(text: String?, serializer: KSerializer<T>): T? = text?.let {
         try {
             json.decodeFromString(serializer, it)
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("modes.visual.pages.decode", failure)
             null
         }
     }

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions.fail
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
 import splice.head.scripted.ClientAnswer
@@ -179,7 +180,9 @@ internal class CodeModeConversation(
             val blocks = sortedMapOf<Int, MutableMap<String, JsonElement>>()
             val inputs = HashMap<Int, StringBuilder>()
             answer.events.mapNotNull { event ->
-                runCatching { Json.parseToJsonElement(event.data).jsonObject }.getOrNull()
+                runCatching { Json.parseToJsonElement(event.data).jsonObject }
+                    .onFailure { HandledFailures.record("test.codemode.parse_sse_event", it) }
+                    .getOrNull()
             }.forEach { data ->
                 val index = JsonScalars.int(data, "index")
                 if (index != null) assemble(blocks, inputs, data, index)
@@ -192,6 +195,7 @@ internal class CodeModeConversation(
 
         private fun body(answer: ClientAnswer): JsonArray =
             runCatching { Json.parseToJsonElement(answer.body).jsonObject["content"]?.jsonArray }
+                .onFailure { HandledFailures.record("test.codemode.parse_body_content", it) }
                 .getOrNull() ?: JsonArray(emptyList())
 
         /** One stream event folded into the block it names: a start opens it, a delta grows its text or its input. */

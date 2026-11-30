@@ -33,6 +33,7 @@ import splice.codemode.nativehost.grpc.NativeGrpcSessions
 import splice.codemode.nativehost.grpc.NativeGrpcWaits
 import splice.codemode.nativehost.grpc.NativeGrpcWire
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.codemode.CodeModeResult
 import java.io.IOException
 import java.math.BigInteger
@@ -159,9 +160,10 @@ public object ClientCandidate {
                             callbacks[key] = scope.launch { delegate(cell, id, request) }
                         }
                     }
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
                     // The typed operation below records session/process failure; the callback stream has no value
                     // to fabricate.
+                    HandledFailures.record("codemode.parityClient.pump", failure)
                 }
             }
         }
@@ -371,7 +373,9 @@ public object ClientCandidate {
                     withTimeout(SHUTDOWN_TIMEOUT_MS) {
                         result(connection.operation(NativeRequests.session("session/shutdown", session)))
                     }
-                } catch (_: IOException) { }
+                } catch (failure: IOException) {
+                    HandledFailures.record("codemode.parityClient.shutdown", failure)
+                }
             }
             return obj("steps" to JsonArray(steps), "events" to JsonArray(synchronized(events) { events.toList() }))
         }

@@ -1,12 +1,13 @@
 // NEW: opens and native closes cannot consume the control lanes; lifecycle failures always return bounded diagnostics.
 package splice.codemode.host
 
-import kotlinx.coroutines.CancellationException
 import splice.codemode.CodeModeFatalFrame
 import splice.codemode.CodeModeHeap
 import splice.codemode.CodeModeWire
 import splice.codemode.HostFrame
 import splice.codemode.HostProtocol
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.failure.CodeModeInfrastructureCategory
 import splice.upstream.failure.CodeModeInfrastructureClass
 import java.io.DataOutputStream
@@ -33,15 +34,18 @@ internal class HostWorkerControls(
             else -> controls
         }
         lane.execute {
+            var replied = false
             try {
-                command.run()
-            } catch (error: CancellationException) {
-                failure(frame, CodeModeInfrastructureClass.RUNTIME)
-                throw error
-            } catch (_: IOException) {
-                failure(frame, CodeModeInfrastructureClass.IO)
-            } catch (_: RuntimeException) {
-                failure(frame, CodeModeInfrastructureClass.RUNTIME)
+                Cancellables.runCatchingBestEffort {
+                    command.run()
+                    replied = true
+                }.onFailure { error ->
+                    HandledFailures.record("codemode.hostWorkerControls.execute", error)
+                    failed(frame, error)
+                    replied = true
+                }
+            } finally {
+                if (!replied) failure(frame, CodeModeInfrastructureClass.RUNTIME)
             }
         }
     }

@@ -10,6 +10,7 @@ package splice.core.topology
 
 import kotlinx.serialization.Serializable
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -70,11 +71,15 @@ public object RemoteAddresses {
 
     public fun read(text: String): RemoteAddressRead {
         // URI.create, not the constructor: its parse failure is an IllegalArgumentException, which is caught here.
-        val uri = Cancellables.runCatchingCancellable { URI.create(text.trim()) }
-            .getOrElse { return refused("it is not an address") }
+        val uri = Cancellables.runCatchingCancellable { URI.create(text.trim()) }.getOrElse { failure ->
+            HandledFailures.record("remote_addresses.parse_uri", failure)
+            return refused("it is not an address")
+        }
         // A % that starts no escape (IllegalArgumentException, URLDecoder's own) is refused as that.
-        val params = Cancellables.runCatchingCancellable { query(uri.rawQuery.orEmpty()) }
-            .getOrElse { return refused("its query has a % that starts no escape") }
+        val params = Cancellables.runCatchingCancellable { query(uri.rawQuery.orEmpty()) }.getOrElse { failure ->
+            HandledFailures.record("remote_addresses.decode_query", failure)
+            return refused("its query has a % that starts no escape")
+        }
         val why = serverProblem(uri) ?: pathProblem(uri) ?: queryProblem(params)
         return if (why != null) refused(why) else RemoteAddressRead.Read(address(uri, params))
     }

@@ -1,5 +1,7 @@
 package splice.app.mcp
 
+import splice.core.util.HandledFailures
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -15,11 +17,14 @@ internal class NativeCodexSocketPath {
     fun present(path: Path): Boolean = try {
         val mode = Files.getAttribute(path, "unix:mode", LinkOption.NOFOLLOW_LINKS) as? Int
         mode != null && mode and UNIX_MODE_TYPE_MASK == UNIX_MODE_SOCKET_TYPE
-    } catch (_: java.io.IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_socket_path.stat_io", failure)
         false
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_socket_path.stat_security", failure)
         false
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("native_codex_socket_path.stat_unsupported", failure)
         false
     }
 }

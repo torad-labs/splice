@@ -28,6 +28,8 @@
 // server copy (McpHubWiring), as it reads /proc/<pid>/environ on Linux.
 package splice.sessions.registry
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -106,7 +108,8 @@ public class DarwinPs(
         val exited = process.waitFor(PS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         if (!exited) process.destroyForcibly()
         out.decodeToString().takeIf { exited && process.exitValue() == 0 }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("darwin_ps.exec", failure, LogSink {})
         null
     }
 

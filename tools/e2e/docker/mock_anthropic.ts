@@ -21,6 +21,7 @@
  */
 import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 
 export const RESUMED_TEXT = "resumed after the reset";
 const POOLED = process.env["MOCK_ANTHROPIC_POOLED"] === "1";
@@ -128,8 +129,13 @@ const server = Bun.serve({
     // A body that is not JSON is splice sending something the API would refuse: it is answered and recorded as the
     // 400 the API gives, so the run's log shows it instead of a normal 429 or 200 that hides it.
     const body = (() => {
-      try { return JSON.parse(bodyText) as { stream?: boolean; model?: string }; }
-      catch { return null; }
+      try {
+        return JSON.parse(bodyText) as { stream?: boolean; model?: string };
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+        recordHandledError("e2e.mock-anthropic.request-json", err);
+        return null;
+      }
     })();
     if (body === null) {
       record({ path, status: 400, malformed: true, request_sha256: requestSha256 });

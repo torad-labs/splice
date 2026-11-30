@@ -28,6 +28,7 @@
 //
 // Pure: the caller reads the catalog before and after the push and the build texts, and nothing here starts a process.
 
+import { recordHandledError } from "./handled-error.ts";
 import { catalogRule, fullRule, type ScopeRules } from "./scope.ts";
 
 export type CatalogSection = "versions" | "libraries" | "plugins" | "bundles";
@@ -69,7 +70,8 @@ export function parseCatalog(text: string): Catalog | undefined {
   let parsed: unknown;
   try {
     parsed = Bun.TOML.parse(text);
-  } catch {
+  } catch (err) {
+    recordHandledError("catalog-scope.parseToml", err);
     return undefined;
   }
   if (parsed === null || typeof parsed !== "object") return undefined;

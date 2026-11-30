@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -24,7 +25,10 @@ class KeyCaptureNoRestartTest {
 
     private fun bashAvailable(): Boolean = runCatching {
         ProcessBuilder("bash", "-c", "exit 0").start().waitFor(10, TimeUnit.SECONDS)
-    }.getOrDefault(false)
+    }.getOrElse { failure ->
+        HandledFailures.record("key_capture_no_restart_test.bash_available", failure)
+        false
+    }
 
     /** A `splice` that drains stdin for `--stdin` and appends its arguments, one call per line. */
     private fun fakeSplice(bin: Path, calls: Path) {

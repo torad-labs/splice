@@ -11,6 +11,7 @@ import splice.configuration.add.WINDOW_ATTEMPTS
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.SelectOption
 
@@ -75,7 +76,13 @@ internal class SetupHeadChoices(
                 ?: topology.providers[head.provider]?.models?.firstOrNull()?.id
                 ?: return@forEach
             val result = Cancellables.runCatchingBestEffort { liveTurn(head.claude.command ?: key, model, env) }
-            val said = result.fold({ it.detail }, { "the check could not run" })
+            val said = result.fold(
+                onSuccess = { it.detail },
+                onFailure = { failure ->
+                    HandledFailures.record("cli.setup_head_choices.live_turn", failure)
+                    "the check could not run"
+                },
+            )
             val ok = result.getOrNull()?.ok == true
             prompts.frame.step("${if (ok) "✓" else "✗"} live turn $key: $said")
         }

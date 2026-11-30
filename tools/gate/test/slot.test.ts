@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isoSeconds, liveHolder, lockPath, NO_TASKS_EXIT, runUnderSlot, SLOT_TIMEOUT_EXIT } from "../src/lib/slot.ts";
 import { takeExclusive } from "../src/lib/flock.ts";
+import { isErrno } from "../src/lib/handled-error.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const real = layout();
@@ -508,8 +509,10 @@ try {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
       const state = stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/, 1)[0];
       return state !== "Z" && state !== "X";
-    } catch {
-      return false;
+    } catch (err) {
+      if (isErrno(err, "ESRCH", "ENOENT")) return false;
+      if (isErrno(err, "EPERM")) return true;
+      throw err;
     }
   };
 

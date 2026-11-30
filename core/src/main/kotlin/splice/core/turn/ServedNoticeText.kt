@@ -5,6 +5,7 @@
 package splice.core.turn
 
 import splice.core.util.FormEncoding
+import splice.core.util.HandledFailures
 import java.net.URLDecoder
 
 public class ServedNoticeText {
@@ -17,7 +18,8 @@ public class ServedNoticeText {
         if (!value.startsWith(NOTICE_ENCODED_PREFIX, ignoreCase = true)) return value
         return try {
             URLDecoder.decode(value.substring(NOTICE_ENCODED_PREFIX.length), Charsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("served_notice.decode_percent", failure)
             null
         }
     }

@@ -11,6 +11,7 @@ package splice.sessions.registry
 
 import kotlinx.serialization.json.Json
 import splice.core.topology.DOOR_SEGMENT
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -210,20 +211,25 @@ public class SessionRegistry(
 
     /** The registration files, and the failure that listing them met. Only a missing directory reads as empty with no
      *  failure; any other one becomes the listing's error. */
-    private fun registrations(): Pair<List<Path>, Throwable?> = try {
-        Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
-    } catch (_: NoSuchFileException) {
-        emptyList<Path>() to null
-    } catch (failure: IOException) {
-        emptyList<Path>() to failure
-    } catch (failure: DirectoryIteratorException) {
-        emptyList<Path>() to failure.cause
+    private fun registrations(): Pair<List<Path>, Throwable?> {
+        if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
+        return try {
+            Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("session_registry.list_dir", failure)
+            emptyList<Path>() to null
+        } catch (failure: IOException) {
+            emptyList<Path>() to failure
+        } catch (failure: DirectoryIteratorException) {
+            emptyList<Path>() to failure.cause
+        }
     }
 
     /** True when [file] is past the record cap, or its size cannot be read: either way it is no registration. */
     private fun oversized(file: Path): Boolean = try {
         Files.size(file) > MAX_RECORD_BYTES
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("session_registry.size", failure)
         true
     }
 

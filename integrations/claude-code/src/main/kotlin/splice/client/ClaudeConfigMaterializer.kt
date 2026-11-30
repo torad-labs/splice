@@ -49,6 +49,7 @@ import splice.client.wrap.ProjectsLink
 import splice.core.model.ServiceTier
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -217,7 +218,8 @@ public class ClaudeConfigMaterializer(
         val parent = path.parent ?: return path
         return try {
             path.toRealPath()
-        } catch (ignored: java.nio.file.NoSuchFileException) {
+        } catch (failure: java.nio.file.NoSuchFileException) {
+            HandledFailures.record("claude_config_materializer.real_path_absent", failure)
             realOf(parent).resolve(path.fileName)
         }
     }
@@ -317,9 +319,9 @@ public class ClaudeConfigMaterializer(
             // DR-104: the staged leftover is a courtesy — a cleanup throw must never REPLACE the
             // in-flight outcome (the decline log would name the wrong cause, and a success would
             // read as failed). Same rule as LoginInterception's writeHookScript teardown.
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
-                "staged-link cleanup: the move outcome must stand",
+                "claude_config_materializer.staged_link_cleanup",
             )
         }
     }

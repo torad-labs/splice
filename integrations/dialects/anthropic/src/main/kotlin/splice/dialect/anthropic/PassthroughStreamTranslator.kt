@@ -34,6 +34,8 @@ import splice.core.failure.Tear
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
 import splice.upstream.failure.TerminalStates
@@ -66,63 +68,49 @@ public class PassthroughStreamTranslator(
     override fun prepareSink(sink: WireSink): Unit = sink.deferMessageStart()
 
     override suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome {
-        try {
-            upstream
-                // NF-06: the shared runaway valve Chat already had. takeWhile (not a skip inside
-                // collect) so the first breach CANCELS collection and Flow unwinds the upstream —
-                // otherwise a still-streaming upstream keeps the turn slot and quota live until it
-                // chooses to close, with every later event consumed and thrown away. Count the block
-                // registry and tool arguments too — neither lives in the prose buffers.
-                .takeWhile {
-                    val withinCapacity = !BufferCapacity.over(
-                        channels.textBuf.length,
-                        channels.thinkingBuf.length,
-                        toolIndexCount = blocks.trackedBlockCount,
-                        pendingArgsLen = blocks.bufferedToolArgsChars,
-                    )
-                    if (!withinCapacity) terminal.latchRunawayGuard()
-                    withinCapacity
-                }
-                .collect { evt -> router.onEvent(evt, sink) }
+        val streamAttempt = try {
+            Cancellables.runCatchingBestEffort {
+                upstream
+                    // NF-06: the shared runaway valve Chat already had. takeWhile (not a skip inside
+                    // collect) so the first breach CANCELS collection and Flow unwinds the upstream —
+                    // otherwise a still-streaming upstream keeps the turn slot and quota live until it
+                    // chooses to close, with every later event consumed and thrown away. Count the block
+                    // registry and tool arguments too — neither lives in the prose buffers.
+                    .takeWhile {
+                        val withinCapacity = !BufferCapacity.over(
+                            channels.textBuf.length,
+                            channels.thinkingBuf.length,
+                            toolIndexCount = blocks.trackedBlockCount,
+                            pendingArgsLen = blocks.bufferedToolArgsChars,
+                        )
+                        if (!withinCapacity) terminal.latchRunawayGuard()
+                        withinCapacity
+                    }
+                    .collect { evt -> router.onEvent(evt, sink) }
+            }
         } catch (e: CancellationException) {
             // Only a watchdog fire may swallow cancellation; a real cancel propagates.
             if (ctx.watchdogFired() == null) throw e
-        } catch (ignored: IOException) {
-            // stream read error: surface via the honest terminal decision, never a crash
-        } catch (ignored: RuntimeException) {
-            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
-            //
-            // The arms above are a classifier with only KNOWN cells, and two of the cells it did
-            // name are gone because they were never cells of their own: SerializationException and
-            // IllegalArgumentException both extend RuntimeException, so one arm covers them plus
-            // every engine, codec or vendor failure this dialect has not seen. An unknown failure
-            // is not a reason to stop retrying — we cannot enumerate the upstreams, so the default
-            // has to be total.
-            //
-            // MEASURED, and this is what the arm replaces: an unrecognised throwable ESCAPED the
-            // translator, so it reached the turn boundary with no partial at all — the same
-            // unrecoverable shape as the stall scar, for a failure class nobody had enumerated.
-            // Once content is on the wire the salvage is the only thing that makes the turn
-            // resumable, so it rides the outcome regardless of which class threw.
-            //
-            // Nothing is MISLABELLED by swallowing it: the message names the throwable's own class
-            // and text (the Throwable.toString() idiom TurnEnding already uses for exactly this
-            // reason), so an unknown upstream failure stays tellable from a bug of ours, and
-            // providerReported keeps its default false — the same local attribution this failure
-            // had when it escaped.
-            //
-            // AND IT ONLY APPLIES MID-STREAM. Before the client has seen content there is nothing
-            // to salvage, and an escaping throwable already gets MORE retry than this arm can give
-            // it: the G5 reissue budget, the WS overlay's NeedsSse fallback and the connect-phase
-            // budgets all live above this seam and key off the exception class. Swallowing a
-            // pre-content throw would starve every one of them, and would also lose the
-            // conn-reset provenance SseRoundDriver.tearOutcome and TurnConnEnd exist to carry —
-            // which is what a first pass at this arm did, and what its tests caught.
-            if (!clientSawContent()) throw ignored
-            unexpected = ignored
+            Result.success(Unit)
         }
+        streamAttempt.exceptionOrNull()?.let(::handleStreamFailure)
         sink.closeAll()
         return terminalOutcome()
+    }
+
+    private fun handleStreamFailure(failure: Throwable) {
+        when (failure) {
+            // stream read error: surface via the honest terminal decision, never a crash
+            is IOException -> HandledFailures.record("passthrough.stream_read_io", failure)
+            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
+            // Mid-stream runtime failures keep the round inside the translator so partial salvage survives;
+            // pre-content failures escape so upstream retry budgets and conn-reset provenance stay intact.
+            is RuntimeException -> {
+                if (!clientSawContent()) throw failure
+                unexpected = failure
+            }
+            else -> throw failure
+        }
     }
 
     // Ordering enforced by the shared spi.terminalPrecedence (a FINISHED turn beats a late

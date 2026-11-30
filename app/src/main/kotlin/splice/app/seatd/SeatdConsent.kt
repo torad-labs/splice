@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.app.desktop.record.StateRecords
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.topology.TopologyStatePaths
 import java.io.IOException
@@ -27,7 +28,8 @@ internal class SeatdConsent(env: EnvReader) {
     fun save(choice: SeatdChoice): String? = try {
         record.update { SeatdDecision(choice) }
         null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd.consent.save", failure)
         "Could not save your seatd choice at $file. Make the state folder writable, then run " +
             "`splice setup --update` to record a choice if seatd is still missing."
     }

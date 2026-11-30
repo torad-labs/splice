@@ -1,0 +1,16 @@
+id: js-no-swallowed-catch
+valid:
+  - 'try { run(); } catch (error) { console.error(error); }'
+  - 'try { run(); } catch (err) { renderError(err); }'
+invalid:
+  - 'try { run(); } catch { return; }'
+  - 'try { run(); } catch { /* ignore */ }'
+  - 'try { run(); } catch (_) { return; }'
+  - 'try { run(); } catch (_err) { return; }'
+  - 'try { run(); } catch (ignored) { return; }'
+  - 'try { run(); } catch (expected) { return; }'
+  - 'try { run(); } catch (e) {}'
+  - 'try { run(); } catch (e) { /* comment only */ }'
+  - 'try { run(); } catch (e) { void e; }'
+  - 'try { run(); } catch (e) { const _ = e; }'
+  - 'try { run(); } catch (e) { let _ = e; }'

@@ -35,6 +35,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.client.SESSION_HEADER
 import splice.core.turn.SpliceNotice
+import splice.core.util.JsonScalars
 import java.util.UUID
 import kotlin.time.Duration
 
@@ -93,7 +94,7 @@ public enum class Family { R, P, T, H, L }
 
 /** The JSON reads an answer needs, each null where the shape is not there. */
 private object WireJson {
-    fun parse(text: String): JsonObject? = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+    fun parse(text: String): JsonObject? = JsonScalars.objectOrNull(Json, text)
 
     fun obj(json: JsonObject?, key: String): JsonObject? = json?.get(key) as? JsonObject
 

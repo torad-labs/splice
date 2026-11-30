@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.topology.ServerState
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import java.time.DateTimeException
 import java.time.Duration
@@ -52,7 +53,8 @@ public object UpstreamSignalParser {
             val message = string(fields, "message")?.takeUnless(String::isBlank)
             state(string(fields, "state"), until)?.let { UpstreamSignal(it, message) }
         }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream_signal.parse_json", failure)
         null
     }
 
@@ -72,7 +74,8 @@ public object UpstreamSignalParser {
     private fun instant(text: String): Instant? = if (rfc3339.matches(text)) {
         try {
             OffsetDateTime.parse(text).toInstant()
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("upstream_signal.parse_instant", failure)
             null
         }
     } else {

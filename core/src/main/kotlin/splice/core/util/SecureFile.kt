@@ -56,8 +56,9 @@ public object SecureFile {
     public fun set0600(file: Path): String? = try {
         Cancellables.runCatchingCancellable { Files.setPosixFilePermissions(file, OWNER_ONLY) }
             .exceptionOrNull()?.let { SafeFailureText.render(it) }
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
         // Passed through by runCatchingCancellable, so caught here by name (see ownerOnlyDirectory).
+        HandledFailures.record("secure_file.set0600_unsupported_posix", failure)
         "its filesystem keeps no POSIX modes"
     }
 
@@ -78,7 +79,8 @@ public object SecureFile {
     public fun ownerOnlyDirectory(dir: Path): String? {
         try {
             Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR))
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("secure_file.create_directories_unsupported_posix", failure)
             Files.createDirectories(dir)
         }
         val held = try {
@@ -86,10 +88,11 @@ public object SecureFile {
                 Files.setPosixFilePermissions(dir, OWNER_ONLY_DIR)
                 Files.getPosixFilePermissions(dir)
             }
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
             // No POSIX modes on this filesystem: nothing to hold. Caught here, by name —
             // runCatchingCancellable passes it through, so a branch for it in getOrElse never ran
             // and the "null" this KDoc promises was a throw (v0.4.0 review round 2).
+            HandledFailures.record("secure_file.owner_only_directory_unsupported_posix", failure)
             return null
         }
         return held.fold(
@@ -112,8 +115,9 @@ public object SecureFile {
     public fun ownerOnlyFile(file: Path): FileTightening {
         val read = try {
             Cancellables.runCatchingCancellable { Files.getPosixFilePermissions(file) }
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
             // Passed through by runCatchingCancellable, so caught here by name (see ownerOnlyDirectory).
+            HandledFailures.record("secure_file.owner_only_file_unsupported_posix", failure)
             return FileTightening.Open("its filesystem keeps no POSIX modes")
         }
         return read.fold(
@@ -177,21 +181,21 @@ public object SecureFile {
                 writeAll(channel, content)
                 channel.force(true)
             }
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(tmp, mode) },
-                "POSIX perms unsupported on this filesystem → the staged file has none to take",
+                "secure_file.stage_posix_perms",
             )
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }.onFailure {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { Files.deleteIfExists(tmp) },
-                "tmp cleanup is best-effort; the write failure rethrows",
+                "secure_file.delete_temp_after_write_failure",
             )
             throw it
         }
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(path, mode) },
-            "POSIX perms unsupported on this filesystem → keep the completed write",
+            "secure_file.target_posix_perms",
         )
     }
 
@@ -217,9 +221,9 @@ public object SecureFile {
             }
             linkOrWrite(path, temp, bytes)
         } finally {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { Files.deleteIfExists(temp) },
-                "the sibling is only a staging name; the created file is the link or the in-place write",
+                "secure_file.delete_staging_temp",
             )
         }
     }
@@ -227,11 +231,13 @@ public object SecureFile {
     private fun linkOrWrite(path: Path, temp: Path, bytes: ByteArray) {
         try {
             Files.createLink(path, temp)
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("secure_file.create_link_unsupported", failure)
             createInPlace(path, bytes)
-        } catch (_: FileSystemException) {
+        } catch (failure: FileSystemException) {
             // The name is taken, or the filesystem refuses link(2) (EPERM on vfat and some mounts). The in-place write
             // answers both: CREATE_NEW refuses a taken name with FileAlreadyExistsException before writing a byte.
+            HandledFailures.record("secure_file.create_link_fallback", failure)
             createInPlace(path, bytes)
         }
     }
@@ -240,7 +246,8 @@ public object SecureFile {
         val options = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
         val channel = try {
             Files.newByteChannel(path, options, PosixFilePermissions.asFileAttribute(OWNER_ONLY))
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("secure_file.create_in_place_unsupported_posix", failure)
             Files.newByteChannel(path, options)
         }
         Channels.newOutputStream(channel).use { it.write(bytes) }
@@ -259,15 +266,16 @@ public object SecureFile {
     private fun ownerOnlyTemp(parent: Path): Path =
         try {
             Files.createTempFile(parent, ".secure", ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY))
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
             // IO-004: no POSIX attribute support at creation — the file briefly exists at default
             // (often world-readable) perms. Close the window before any content is written: set
             // owner-only perms first, best-effort (a non-POSIX filesystem has no perms to set, and
             // the atomic move afterward still holds), THEN write the content.
+            HandledFailures.record("secure_file.owner_only_temp_unsupported_posix", failure)
             val fallback = Files.createTempFile(parent, ".secure", ".tmp")
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(fallback, OWNER_ONLY) },
-                "POSIX perms unsupported on this filesystem, so there is nothing to lock down",
+                "secure_file.temp_posix_perms",
             )
             fallback
         }

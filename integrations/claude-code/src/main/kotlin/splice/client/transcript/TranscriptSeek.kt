@@ -10,6 +10,7 @@ package splice.client.transcript
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import splice.core.util.HandledFailures
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -102,9 +103,11 @@ internal class TranscriptSeek(private val opener: TranscriptOpener) {
         return try {
             val value = json.parseToJsonElement(text).jsonObject["timestamp"]?.jsonPrimitive?.content
             value?.let { Instant.parse(it).toEpochMilli() }
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("transcript_seek.parse_json", failure)
             null
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("transcript_seek.parse_timestamp", failure)
             null
         }
     }

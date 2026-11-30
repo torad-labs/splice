@@ -12,6 +12,7 @@ import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadNextTarget
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.FIX_RESTART
@@ -30,7 +31,8 @@ internal class AccountRosterProjection {
     private val refusals = RosterRefusals()
 
     fun read(body: String): AccountPoolsRead = Cancellables.runCatchingCancellable { parse(body) }
-        .getOrElse {
+        .getOrElse { failure ->
+            HandledFailures.record("account_roster_projection.parse", failure)
             AccountPoolsRead.Unread(
                 "the daemon's /api/accounts answered, but not with the account projection this build reads",
                 FIX_RESTART,

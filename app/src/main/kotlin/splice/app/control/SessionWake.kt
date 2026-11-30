@@ -116,7 +116,10 @@ internal class SessionWake(
         val stamp = head to ending.atMs
         if (released.put(id, stamp) == stamp) return
         val holder = Cancellables.runCatchingCancellable { policy.held(record, ending, note, head) }
-            .onFailure { released.remove(id, stamp) }.getOrThrow()
+            .getOrElse { failure ->
+                released.remove(id, stamp)
+                throw failure
+            }
         if (holder == null) {
             send(head, record, note, stamp)
         } else {

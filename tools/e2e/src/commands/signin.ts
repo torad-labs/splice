@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import {
   formatFailure,
@@ -193,7 +194,10 @@ async function bootDaemon(jar: string, profile: ProviderProfile, standIn: StandI
       if (proc.exitCode !== null) {
         throw new FatalCheckError(`daemon exited early (${proc.exitCode}): ${logs.slice(-1500)}`);
       }
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`).catch(() => null);
+      const res = await fetch(`http://127.0.0.1:${controlPort}/health`).catch((err) => {
+        recordHandledError("e2e.signin.daemon-health-poll", err);
+        return null;
+      });
       return res?.ok ?? false;
     },
     45_000,
@@ -274,14 +278,20 @@ async function mintConsoleKey(daemon: PrivateDaemon): Promise<string> {
     method: "POST",
     headers: { Authorization: `Bearer ${daemon.mgmtKey}`, "Content-Type": "application/json" },
     body: "{}",
-  }).catch(() => null);
+  }).catch((err) => {
+    recordHandledError("e2e.signin.mint-console-code", err);
+    return null;
+  });
   const code = codeRes?.ok ? ((await codeRes.json()) as { code?: string }).code : undefined;
   if (code) {
     const keyRes = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/console/key`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
-    }).catch(() => null);
+    }).catch((err) => {
+      recordHandledError("e2e.signin.mint-console-key", err);
+      return null;
+    });
     if (keyRes?.ok) {
       const body = (await keyRes.json()) as { key?: string };
       if (body.key) return body.key;
@@ -293,7 +303,10 @@ async function mintConsoleKey(daemon: PrivateDaemon): Promise<string> {
 async function cancelOpenLogins(daemon: PrivateDaemon, head: string): Promise<void> {
   const res = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/auth/logins`, {
     headers: { Authorization: `Bearer ${daemon.mgmtKey}` },
-  }).catch(() => null);
+  }).catch((err) => {
+    recordHandledError("e2e.signin.list-open-logins", err);
+    return null;
+  });
   if (!res?.ok) return;
   const body = (await res.json()) as { logins?: { id?: string; head?: string }[] };
   for (const item of body.logins ?? []) {
@@ -302,7 +315,9 @@ async function cancelOpenLogins(daemon: PrivateDaemon, head: string): Promise<vo
     await fetch(
       `http://127.0.0.1:${daemon.controlPort}/api/auth/${encodeURIComponent(h)}/login/${encodeURIComponent(item.id)}`,
       { method: "DELETE", headers: { Authorization: `Bearer ${daemon.mgmtKey}` } },
-    ).catch(() => {});
+    ).catch((err) => {
+      recordHandledError("e2e.signin.cancel-open-login", err);
+    });
   }
 }
 
@@ -310,7 +325,10 @@ async function removeHeadLogin(daemon: PrivateDaemon, profile: ProviderProfile, 
   const labels = new Set<string>();
   const accountsRes = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/accounts`, {
     headers: { Authorization: `Bearer ${daemon.mgmtKey}` },
-  }).catch(() => null);
+  }).catch((err) => {
+    recordHandledError("e2e.signin.list-accounts", err);
+    return null;
+  });
   if (accountsRes?.ok) {
     const accountsJson = (await accountsRes.json()) as {
       accounts?: {
@@ -338,7 +356,9 @@ async function removeHeadLogin(daemon: PrivateDaemon, profile: ProviderProfile, 
     await fetch(
       `http://127.0.0.1:${daemon.controlPort}/api/auth/${encodeURIComponent(profile.head)}/accounts/${encodeURIComponent(lbl)}${query}`,
       { method: "DELETE", headers: { Authorization: `Bearer ${daemon.mgmtKey}` } },
-    ).catch(() => {});
+    ).catch((err) => {
+      recordHandledError("e2e.signin.remove-head-account", err);
+    });
   }
 }
 
@@ -385,7 +405,9 @@ async function sendDoorTurn(
       .map((b) => b.text)
       .join("");
     return { ok: true, reply: text, raw };
-  } catch {
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    recordHandledError("e2e.signin.door-turn-json", err);
     return { ok: false, reply: "", raw };
   }
 }
@@ -504,7 +526,15 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     if (profile.flow === "device") {
       const urlCode = new URL(consoleTab).searchParams.get("user_code") ?? "";
       const cardCode =
-        (await glass.locator(".sign-code").textContent({ timeout: 2_000 }).catch(() => ""))?.trim() ||
+        (
+          await glass
+            .locator(".sign-code")
+            .textContent({ timeout: 2_000 })
+            .catch((err) => {
+              recordHandledError("e2e.signin.read-sign-code", err);
+              return "";
+            })
+        )?.trim() ||
         urlCode ||
         lastPageCode;
       step1Seen.card_code = cardCode;
@@ -536,7 +566,17 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     const firstCard = await until(
       "Signed in feedback on glass",
       async () => {
-        const txt = (await glass.locator(".sign-word").first().textContent().catch(() => "")) ?? "";
+        const txt =
+          (
+            await glass
+              .locator(".sign-word")
+              .first()
+              .textContent()
+              .catch((err) => {
+                recordHandledError("e2e.signin.read-sign-word", err);
+                return "";
+              })
+          ) ?? "";
         return /^Signed in(?:\s+as\s+\S+)?$/i.test(txt.trim()) ? txt.trim() : "";
       },
       25_000,
@@ -544,7 +584,9 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     );
     const firstLabel = /^Signed in as\s+(.+)$/i.exec(firstCard)?.[1]?.trim() || "primary";
     const reloaded = mainLoads > 0;
-    await tab.close().catch(() => {});
+    await tab.close().catch((err) => {
+      recordHandledError("e2e.signin.close-first-tab", err);
+    });
 
     // Remove the first login via management API, mint a second credential, and sign in again
     await removeHeadLogin(daemon, profile, firstLabel);
@@ -566,14 +608,26 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     const againCard = await until(
       "second Signed in feedback",
       async () => {
-        const txt = (await glass2.locator(".sign-word").first().textContent().catch(() => "")) ?? "";
+        const txt =
+          (
+            await glass2
+              .locator(".sign-word")
+              .first()
+              .textContent()
+              .catch((err) => {
+                recordHandledError("e2e.signin.read-again-sign-word", err);
+                return "";
+              })
+          ) ?? "";
         return /^Signed in(?:\s+as\s+\S+)?$/i.test(txt.trim()) ? txt.trim() : "";
       },
       25_000,
       200,
     );
     const againLabel = /^Signed in as\s+(.+)$/i.exec(againCard)?.[1]?.trim() || "primary";
-    await againTab.close().catch(() => {});
+    await againTab.close().catch((err) => {
+      recordHandledError("e2e.signin.close-again-tab", err);
+    });
 
     steps[1] = {
       step: 2,
@@ -635,13 +689,25 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     const refCard = await until(
       "refusal failure on card",
       async () => {
-        const word = (await gRef.locator(".sign-word").first().textContent().catch(() => ""))?.trim() ?? "";
+        const word =
+          (
+            await gRef
+              .locator(".sign-word")
+              .first()
+              .textContent()
+              .catch((err) => {
+                recordHandledError("e2e.signin.read-refusal-word", err);
+                return "";
+              })
+          )?.trim() ?? "";
         if (!word || /^Signed in/i.test(word)) return "";
         return ((await gRef.textContent()) ?? "").trim();
       },
       20_000,
     );
-    await refTab.close().catch(() => {});
+    await refTab.close().catch((err) => {
+      recordHandledError("e2e.signin.close-refusal-tab", err);
+    });
 
     // Page closed before completion
     standIn.setMode("approve");
@@ -663,7 +729,13 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     // Expired code
     standIn.setMode("expire");
     if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), "expire");
-    await gRef.getByRole("button", { name: /Cancel/i }).first().click().catch(() => {});
+    await gRef
+      .getByRole("button", { name: /Cancel/i })
+      .first()
+      .click()
+      .catch((err) => {
+        recordHandledError("e2e.signin.click-cancel", err);
+      });
     await cancelOpenLogins(daemon, profile.head);
     const expTabP = context.waitForEvent("page", { timeout: 15_000 });
     await gRef.getByRole("button", { name: /Sign in|Try again/i }).first().click();
@@ -673,13 +745,25 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     const expCard = await until(
       "expired failure on card",
       async () => {
-        const word = (await gRef.locator(".sign-word").first().textContent().catch(() => ""))?.trim() ?? "";
+        const word =
+          (
+            await gRef
+              .locator(".sign-word")
+              .first()
+              .textContent()
+              .catch((err) => {
+                recordHandledError("e2e.signin.read-expired-word", err);
+                return "";
+              })
+          )?.trim() ?? "";
         if (!word || /^Signed in/i.test(word)) return "";
         return ((await gRef.textContent()) ?? "").trim();
       },
       25_000,
     );
-    await expTab.close().catch(() => {});
+    await expTab.close().catch((err) => {
+      recordHandledError("e2e.signin.close-expired-tab", err);
+    });
 
     // Unnamed (fails before naming a URL -> empty tab is closed)
     standIn.setMode("unnamed");
@@ -687,7 +771,12 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     let releasePort: (() => Promise<void>) | null = null;
     if (profile.flow === "loopback" && profile.callbackUrl) {
       const cbPort = Number(new URL(profile.callbackUrl).port);
-      if (cbPort > 0) releasePort = await occupyPort(cbPort).catch(() => null);
+      if (cbPort > 0) {
+        releasePort = await occupyPort(cbPort).catch((err) => {
+          recordHandledError("e2e.signin.occupy-callback-port", err);
+          return null;
+        });
+      }
     }
     let unTabClosed = false;
     let unCard = "";
@@ -695,16 +784,36 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
       const unTabP = context.waitForEvent("page", { timeout: 15_000 });
       await gRef.getByRole("button", { name: /Try again|Sign in/i }).first().click();
       const unTab = await unTabP;
-      unTabClosed = await until("unnamed empty tab closed", () => unTab.isClosed(), 15_000, 100).catch(() => false);
+      unTabClosed = await until("unnamed empty tab closed", () => unTab.isClosed(), 15_000, 100).catch((err) => {
+        recordHandledError("e2e.signin.wait-unnamed-tab-closed", err);
+        return false;
+      });
       unCard = await until(
         "unnamed failure text on card",
         async () => {
-          const word = (await gRef.locator(".sign-word").first().textContent().catch(() => ""))?.trim() ?? "";
+          const word =
+            (
+              await gRef
+                .locator(".sign-word")
+                .first()
+                .textContent()
+                .catch((err) => {
+                  recordHandledError("e2e.signin.read-unnamed-word", err);
+                  return "";
+                })
+            )?.trim() ?? "";
           if (!word || /^Signed in/i.test(word)) return "";
           return ((await gRef.textContent()) ?? "").trim();
         },
         15_000,
-      ).catch(async () => ((await gRef.textContent().catch(() => "")) ?? "").trim());
+      ).catch(async (err) => {
+        recordHandledError("e2e.signin.wait-unnamed-card", err);
+        const fallback = await gRef.textContent().catch((textErr) => {
+          recordHandledError("e2e.signin.read-unnamed-fallback-text", textErr);
+          return "";
+        });
+        return (fallback ?? "").trim();
+      });
     } finally {
       if (releasePort) await releasePort();
     }
@@ -734,8 +843,12 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
     firstPending.said = String(e);
     return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: false, steps };
   } finally {
-    await browser?.close().catch(() => {});
-    await daemon?.stop().catch(() => {});
+    await browser?.close().catch((err) => {
+      recordHandledError("e2e.signin.close-browser", err);
+    });
+    await daemon?.stop().catch((err) => {
+      recordHandledError("e2e.signin.stop-daemon", err);
+    });
     standIn.stop();
   }
 }

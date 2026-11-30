@@ -236,7 +236,8 @@ export function parseScan(status: number, stdout: string, stderr: string): Findi
   let parsed: unknown;
   try {
     parsed = text === "" ? undefined : JSON.parse(text);
-  } catch {
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
     parsed = undefined;
   }
   if (!Array.isArray(parsed)) throw new Error(`ast-grep exited ${status} without a match list: ${stderr.trim() || "no stderr"}`);
@@ -1075,8 +1076,8 @@ export function printableRemote(remote: string): string {
   try {
     const url = new URL(remote);
     if (url.host !== "") return `${url.protocol}//${url.host}${url.pathname}`;
-  } catch {
-    /* not an absolute URL: a name, a path, or scp-like user@host:path */
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
   }
   const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.*)$/.exec(remote);
   return scp ? `${scp[1]}:${scp[2]}` : remote;

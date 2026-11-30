@@ -21,6 +21,7 @@
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isErrno } from "./handled-error.ts";
 
 export type Jdk = { readonly javaHome: string; readonly source: string } | { readonly error: string };
 
@@ -56,16 +57,18 @@ function executable(path: string): boolean {
   try {
     accessSync(path, constants.X_OK);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "EACCES", "ENOTDIR", "EPERM")) return false;
+    throw err;
   }
 }
 
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
-  } catch {
-    return false;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) return false;
+    throw err;
   }
 }
 

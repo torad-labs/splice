@@ -11,6 +11,7 @@ package splice.upstream.credentials
 import splice.core.auth.CredentialFileDigest
 import splice.core.auth.CredentialFileIdentity
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -73,7 +74,10 @@ public class RetainedCredentialWrite(
         val stood = Cancellables.runCatchingCancellable { identity() }.fold(
             onSuccess = { it },
             // The file's state could not be read: unknown, so only its removal drops the document.
-            onFailure = { null },
+            onFailure = { failure ->
+                HandledFailures.record("upstream.retained_credential.read_stood_identity", failure)
+                null
+            },
         )
         return Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(path, document) }.fold(
             onSuccess = {

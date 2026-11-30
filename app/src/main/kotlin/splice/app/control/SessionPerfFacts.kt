@@ -9,6 +9,7 @@ import splice.app.sources.PerfStatsSource
 import splice.client.resume.ModelMoves
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.sessions.http.SessionAccountOf
 import splice.sessions.http.SessionEnding
@@ -135,7 +136,12 @@ internal class SessionPerfFacts(
             .filter { it.model != null }
             .maxByOrNull { it.ts }
         // an unreadable moves file leaves what splice served standing; the transcript route reports that file's failure
-        val made = try { moves.of(id) } catch (_: IOException) { emptyList() }
+        val made = try {
+            moves.of(id)
+        } catch (failure: IOException) {
+            HandledFailures.record("control.session_perf_facts.read_model_moves", failure)
+            emptyList()
+        }
         val moved = made.filter { it.model.isNotBlank() }.maxByOrNull { it.movedAt }
         if (moved != null && moved.movedAt > (served?.ts ?: Long.MIN_VALUE)) moved.model else served?.model
     }

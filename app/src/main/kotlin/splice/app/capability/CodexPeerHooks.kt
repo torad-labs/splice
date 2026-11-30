@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import splice.core.util.SecureFile
@@ -142,7 +143,8 @@ internal class CodexPeerHooks {
         if (!Files.isSymbolicLink(file)) return file
         return try {
             file.toRealPath()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("capability.codex_hooks.resolve_symlink", failure)
             val linkTarget = Files.readSymbolicLink(file)
             if (linkTarget.isAbsolute) linkTarget else file.toAbsolutePath().parent.resolve(linkTarget).normalize()
         }
@@ -238,7 +240,8 @@ internal class CodexPeerHooks {
 
     private fun readRoot(file: Path): JsonObject? = try {
         JsonScalars.objectOrNull(readJson, Files.readString(file))
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("capability.codex_hooks.read_root", failure)
         null
     }
 

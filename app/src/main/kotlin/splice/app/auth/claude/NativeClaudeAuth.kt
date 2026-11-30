@@ -8,6 +8,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessTicker
 import java.io.Closeable
@@ -193,10 +194,12 @@ internal class NativeClaudeAuthRun(
         return try {
             val target = URI(URLDecoder.decode(redirect, Charsets.UTF_8))
             target.scheme == "http" && (target.host == "localhost" || target.host == "127.0.0.1")
-        } catch (_: IllegalArgumentException) {
-            false // A redirect that does not decode is not a link back to this machine.
-        } catch (_: java.net.URISyntaxException) {
-            false // Likewise one that does not parse.
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("auth.native_claude.decode_redirect", failure)
+            false
+        } catch (failure: java.net.URISyntaxException) {
+            HandledFailures.record("auth.native_claude.parse_redirect_uri", failure)
+            false
         }
     }
 
@@ -246,8 +249,9 @@ internal class NativeClaudeAuthRun(
         URI(candidate).takeIf { url ->
             AUTHORIZE_PATHS[url.host] == url.path && url.scheme == "https" && url.userInfo == null && url.port == -1
         }
-    } catch (_: java.net.URISyntaxException) {
-        null // Malformed child text is classified as not an authorization announcement.
+    } catch (failure: java.net.URISyntaxException) {
+        HandledFailures.record("auth.native_claude.parse_auth_uri", failure)
+        null
     }
 
     private fun indexOfFirstFrom(text: String, start: Int): Int {
@@ -256,9 +260,9 @@ internal class NativeClaudeAuthRun(
     }
 
     private fun stopQuietly() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort { process.destroyForcibly() },
-            "the cancellation callback cannot throw; lifecycle close retries and verifies child exit",
+            "auth.native_claude.stop_child",
         )
     }
 

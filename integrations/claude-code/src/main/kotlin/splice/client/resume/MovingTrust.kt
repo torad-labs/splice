@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -60,7 +61,8 @@ public class MovingTrust(private val dir: Path) {
     public fun sweep(): Int {
         val left = try {
             dir.listDirectoryEntries("*$MOVING_SUFFIX")
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("moving_trust.sweep_dir_absent", failure)
             return 0
         } catch (failure: IOException) {
             throw IOException("cannot read the moves in flight: ${SafeFailureText.render(failure)}", failure)
@@ -73,7 +75,8 @@ public class MovingTrust(private val dir: Path) {
     private fun read(file: Path): JsonObject? {
         val text = try {
             Files.readString(file)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("moving_trust.read_absent", failure)
             return null
         } catch (failure: IOException) {
             throw IOException("cannot read the move in flight: ${SafeFailureText.render(failure)}", failure)

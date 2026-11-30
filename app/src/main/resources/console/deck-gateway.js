@@ -163,7 +163,7 @@
     copyBtn.setAttribute('aria-label', 'Copy door endpoint');
     copyBtn.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(d.door_url || ''); copyFeedback = 'Copied'; }
-      catch { copyFeedback = 'Copy failed'; }
+      catch (err) { API.recordError('gateway.copyDoorUrl', err); copyFeedback = 'Copy failed'; }
       drawIfChanged();
       setTimeout(() => { copyFeedback = ''; drawIfChanged(); }, 1800);
     });

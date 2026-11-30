@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.io.IOException
@@ -124,7 +125,8 @@ internal class CodexRpc(private val socket: CodexSocket, private val io: Corouti
 
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("peer.codex_rpc.parse_json", failure)
         null
     }
 

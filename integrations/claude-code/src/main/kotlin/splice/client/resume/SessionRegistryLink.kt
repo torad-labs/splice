@@ -16,6 +16,7 @@ package splice.client.resume
 
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -90,9 +91,9 @@ internal class SessionRegistryLink(
             // in-flight outcome: after a successful migration it converted success into the
             // caller's "sessions registry NOT linked", and after a move failure it renamed the
             // cause. Same rule as LoginInterception's writeHookScript teardown.
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
-                "staged-link cleanup: the link outcome must stand",
+                "session_registry_link.staged_link_cleanup",
             )
         }
     }
@@ -161,7 +162,7 @@ internal class SessionRegistryLink(
     }
 
     private fun rollback(dst: Path, moved: List<Pair<Path, Path>>) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 if (!Files.exists(dst, NOFOLLOW_LINKS)) Files.createDirectories(dst)
                 moved.asReversed().forEach { (source, target) ->
@@ -170,7 +171,7 @@ internal class SessionRegistryLink(
                     }
                 }
             },
-            "best-effort rollback after a failed session-registry migration",
+            "session_registry_link.rollback",
         )
     }
 }

@@ -33,7 +33,8 @@ public object LoopbackOverride {
     public fun isLoopback(url: String): Boolean {
         val host = try {
             URI(url).host
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("loopback_override.parse_url", failure)
             null
         }
         return host?.lowercase() in loopbackHosts
@@ -42,14 +43,15 @@ public object LoopbackOverride {
     /** [url] as a place to name in a log: its scheme, host and port, and nothing else. A URL splice
      *  falls back to is DERIVED from an operator-supplied issuer (CodexAuthFile.tokenUrl builds
      *  "${issuer}/oauth/token"), and a loopback issuer may carry userinfo —
-     *  `http://user:private-token@127.0.0.1:1456` is accepted, so its password would otherwise reach the
+     *  `http://user:<token>@127.0.0.1:1456` is accepted, so its password would otherwise reach the
      *  refusal line for a sibling variable (review of adf35c39e, finding 1). The path, query and
      *  fragment go too: none of them identifies the endpoint for a reader, and each can carry a token. A
      *  value that does not parse is named as the variable's own default, never echoed. */
     private fun place(url: String): String {
         val parsed = try {
             URI(url)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("loopback_override.parse_default_url", failure)
             return "its default endpoint"
         }
         val host = parsed.host ?: return "its default endpoint"

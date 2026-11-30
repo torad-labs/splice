@@ -4,6 +4,7 @@ import splice.control.mcp.McpResult
 import splice.control.mcp.hub.records.HubHolderOwner
 import splice.control.mcp.hub.records.HubHolderRecord
 import splice.control.mcp.hub.records.HubRecords
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -83,8 +84,9 @@ internal class HubHolderStops(
     private fun removeSocket(socket: Path) {
         try {
             Files.deleteIfExists(socket)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // The exact scope and record already prove retirement. A stale socket is not an owner.
+            HandledFailures.record("mcp.hub_holder_stops.remove_socket", failure)
         }
     }
 }

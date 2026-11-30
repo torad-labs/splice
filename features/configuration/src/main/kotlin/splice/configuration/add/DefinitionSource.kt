@@ -6,6 +6,7 @@ package splice.configuration.add
 
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.wire.HTTPS_SCHEME
 import splice.core.wire.HTTP_SCHEME
@@ -29,7 +30,13 @@ internal sealed class DefinitionRead {
 /** Reads the definition [source] names, a path or an http(s) address. */
 internal class DefinitionSource(private val source: String) {
     fun read(): DefinitionRead {
-        val uri = Cancellables.runCatchingCancellable { URI(source) }.fold(onSuccess = { it }, onFailure = { null })
+        val uri = Cancellables.runCatchingCancellable { URI(source) }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("definition_source.parse_uri", failure)
+                null
+            },
+        )
         return when (uri?.scheme?.lowercase()) {
             HTTPS_SCHEME -> fetched(uri)
             HTTP_SCHEME -> if (loopback(uri.host.orEmpty())) fetched(uri) else DefinitionRead.Refused(PLAIN_HTTP)

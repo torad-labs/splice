@@ -13,6 +13,7 @@ package splice.core.config
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -314,7 +315,8 @@ public class KeyStore(
         while (true) {
             val lock = try {
                 channel.tryLock()
-            } catch (ignored: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("key_store.overlapping_lock", failure, log)
                 null // held by this JVM via another channel — same contention, same poll
             }
             if (lock != null) return lock

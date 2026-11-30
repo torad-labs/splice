@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.PerfWorkBudget
@@ -99,9 +100,11 @@ internal class PerfConfigHistory(private val path: Path) : PerfConfigProvenance,
             val saved = Json.parseToJsonElement(text) as? JsonArray ?: return
             require(saved.size <= MAX_CONFIG_INTERVALS) { "configuration_interval_limit" }
             values += saved.mapNotNull { (it as? JsonObject)?.let(::interval) }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf.config_history.restore_io", failure)
             values.clear()
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf.config_history.restore_parse", failure)
             values.clear()
         }
     }

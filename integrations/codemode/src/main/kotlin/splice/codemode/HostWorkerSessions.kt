@@ -9,7 +9,7 @@ import splice.codemode.engine.NativeHostEngines
 import splice.codemode.engine.WorkerSession
 import splice.codemode.host.HostSessionSlot
 import splice.codemode.host.HostSessionSlots
-import java.io.IOException
+import splice.core.util.Cancellables
 import java.util.concurrent.CompletableFuture
 
 internal class HostWorkerSessions(private val factory: HostEngineFactory = NativeHostEngines) : AutoCloseable {
@@ -23,23 +23,23 @@ internal class HostWorkerSessions(private val factory: HostEngineFactory = Nativ
 
     private fun populate(id: Long, slot: HostSessionSlot): Boolean {
         var created: HostWorkerSession? = null
-        try {
-            val installed = if (slot.closing) {
-                false
-            } else {
-                val session = HostWorkerSession(factory.create(), factory)
-                created = session
-                WorkerSession(session.engine).use { }
-                slots.publish(slot, session).also { if (!it) session.close() }
+        return try {
+            Cancellables.runCatchingBestEffort {
+                val installed = if (slot.closing) {
+                    false
+                } else {
+                    val session = HostWorkerSession(factory.create(), factory)
+                    created = session
+                    WorkerSession(session.engine).use { }
+                    slots.publish(slot, session).also { if (!it) session.close() }
+                }
+                finishOpening(id, slot, created, installed)
+                installed
+            }.getOrElse { error ->
+                failed(id, slot, created, error)
             }
-            finishOpening(id, slot, created, installed)
-            return installed
         } catch (error: CancellationException) {
             failed(id, slot, created, error)
-        } catch (error: IOException) {
-            failed(id, slot, created, error)
-        } catch (ignored: RuntimeException) {
-            failed(id, slot, created, ignored)
         }
     }
 
@@ -48,16 +48,16 @@ internal class HostWorkerSessions(private val factory: HostEngineFactory = Nativ
         slot.opened.complete(if (installed) created else null)
     }
 
-    private fun failed(id: Long, slot: HostSessionSlot, created: HostWorkerSession?, error: Exception): Nothing {
+    private fun failed(id: Long, slot: HostSessionSlot, created: HostWorkerSession?, error: Throwable): Nothing {
         try {
-            created?.close()
+            Cancellables.runCatchingBestEffort {
+                created?.close()
+            }.onFailure { closing ->
+                error.addSuppressed(closing)
+            }
         } catch (closing: CancellationException) {
             slot.opened.completeExceptionally(closing)
             throw closing
-        } catch (closing: IOException) {
-            error.addSuppressed(closing)
-        } catch (ignored: RuntimeException) {
-            error.addSuppressed(ignored)
         } finally {
             if (created == null || created.engineGone) slots.gone(id, slot)
             slot.opened.completeExceptionally(error)

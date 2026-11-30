@@ -3,6 +3,7 @@ package splice.client.mcp
 
 import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -84,7 +85,8 @@ public class McpAccessKey(
         val presented = BearerScheme.bearerToken(header)?.toByteArray(UTF_8) ?: return false
         val current = try {
             invoke()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_access_key.matches_bearer", failure)
             return false
         }
         val expected = current.toByteArray(UTF_8)
@@ -146,7 +148,8 @@ public class McpAccessKey(
         val minted = managementFile ?: return false
         return try {
             Files.getLastModifiedTime(held.file, NOFOLLOW_LINKS) >= Files.getLastModifiedTime(minted, NOFOLLOW_LINKS)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_access_key.check_mtime", failure)
             false
         }
     }

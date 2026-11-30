@@ -26,8 +26,8 @@ internal class PerfWholeRows(
                 val spot = spots[index]
                 if (spot != null && row in asked) found[row] = read(channels, spot, row)
             }
-        } catch (_: IOException) {
-            throw PerfProjectionChanged()
+        } catch (failure: IOException) {
+            throw PerfProjectionChanged(failure)
         } finally {
             channels.values.forEach(FileChannel::close)
         }

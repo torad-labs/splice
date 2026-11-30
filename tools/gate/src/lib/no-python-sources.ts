@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import ts from "typescript";
 import { astGrepBin } from "./astgrep.ts";
+import { errorMessage } from "./handled-error.ts";
 import type { ShellWord } from "./no-python-shell.ts";
 
 export interface SourceFacts {
@@ -149,8 +150,8 @@ export function sourceFactsTs(path: string, text: string): SourceFacts {
     if (!trimmed.startsWith("{") || !trimmed.includes("command")) return;
     try {
       for (const command of commandsIn(JSON.parse(trimmed))) out.argv.push(argvOf([command]));
-    } catch {
-      // not JSON: prose that happens to start with a brace
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
     }
   };
 
@@ -276,8 +277,8 @@ export function sourceFactsJvm(repoRoot: string, files: readonly { path: string;
       let hits: { file: string; ruleId: string; text: string; metaVariables: { single: Record<string, { text: string }>; multi: Record<string, { text: string }[]> } }[];
       try {
         hits = JSON.parse(r.stdout.toString() || "[]");
-      } catch {
-        throw new Error(`no-python: ast-grep returned unreadable output for the ${language} batch (exit ${r.exitCode}): ${r.stderr.toString().trim()}`);
+      } catch (err) {
+        throw new Error(`no-python: ast-grep returned unreadable output for the ${language} batch (exit ${r.exitCode}): ${r.stderr.toString().trim() || errorMessage(err)}`, { cause: err });
       }
       for (const h of hits) {
         const path = mine[names.indexOf(basename(h.file))]!.path;
@@ -288,8 +289,8 @@ export function sourceFactsJvm(repoRoot: string, files: readonly { path: string;
           if (body.startsWith("{") && body.includes("command")) {
             try {
               for (const command of commandsIn(JSON.parse(body))) facts.argv.push(argvOf([command]));
-            } catch {
-              // prose that happens to start with a brace
+            } catch (err) {
+              if (!(err instanceof SyntaxError)) throw err;
             }
           }
           continue;

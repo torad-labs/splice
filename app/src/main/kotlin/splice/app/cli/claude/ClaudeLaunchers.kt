@@ -8,6 +8,7 @@ package splice.app.cli.claude
 import splice.client.ClaudeLauncherText
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import java.io.IOException
 import java.nio.file.Files
@@ -55,13 +56,15 @@ internal class ClaudeLaunchers(private val env: EnvReader, private val bin: Path
         val head = Files.newInputStream(file).use { it.readNBytes(2) }
         val script = Files.size(file) <= LIST_MAX_BYTES && head.contentEquals(SHEBANG)
         if (script) Files.readString(file) else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.claude_launchers.read_script", failure)
         null
     }
 
     private fun listed(folder: Path): List<Path> = try {
         Files.newDirectoryStream(folder).use { stream -> stream.sortedBy { it.fileName.toString() } }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.claude_launchers.list_folder", failure)
         emptyList()
     }
 
@@ -75,13 +78,15 @@ internal class ClaudeLaunchers(private val env: EnvReader, private val bin: Path
 
     private fun real(path: Path): Path = try {
         path.toRealPath()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.claude_launchers.real_path", failure)
         PathProbe.linkTarget(path) ?: path.toAbsolutePath().normalize()
     }
 
     private fun pathOrNull(raw: String): Path? = try {
         Paths.get(raw)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("cli.claude_launchers.parse_path", failure)
         null
     }
 }

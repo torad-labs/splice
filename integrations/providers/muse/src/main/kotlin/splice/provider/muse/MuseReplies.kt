@@ -10,6 +10,7 @@ import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.LiftSource
 import splice.core.failure.LoginOwner
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
@@ -81,7 +82,8 @@ public object MuseReplies : ProviderDeviation {
     /** [text] as an instant. A malformed one is Muse's slip, not splice's failure: it reads as no reset stated. */
     private fun instantOrNull(text: String): Instant? = try {
         Instant.parse(text)
-    } catch (_: DateTimeParseException) {
+    } catch (failure: DateTimeParseException) {
+        HandledFailures.record("muse.replies.parse_reset_instant", failure)
         null
     }
 

@@ -3,6 +3,7 @@ package splice.server.ledger
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,8 +36,9 @@ internal class MeterIntervals(private val file: Path) {
         Json.decodeFromString<MeterInterval>(line).takeIf {
             it.from < it.to && it.hourlyUsd.isFinite() && it.hourlyUsd >= 0
         }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // A torn line is not a confirmed interval. Later complete intervals still count.
+        HandledFailures.record("meter_intervals.parse_line", failure)
         null
     }
 

@@ -10,6 +10,7 @@ import splice.core.failure.Position
 import splice.core.perf.PerfKeys
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
+import splice.core.util.Cancellables
 import splice.provider.codex.CODE_MODE_WAIT_TOOL_NAME
 import splice.provider.codex.CodeModeBridgeConfig
 import splice.provider.codex.CodeModePhase
@@ -178,14 +179,15 @@ internal class CodeModeRuntimeStarter(
         return machine.interrupt(record, detail)
     }
 
-    private fun runtime(): CodeModeRuntime = try {
+    private fun runtime(): CodeModeRuntime = Cancellables.runCatchingBestEffort {
         run.runtime()
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: IOException) {
-        throw CodeModeStartException(error)
-    } catch (_: RuntimeException) {
-        throw CodeModeStartException(IllegalStateException("code-mode host could not be opened"))
+    }.getOrElse { failure ->
+        when (failure) {
+            is IOException -> throw CodeModeStartException(failure)
+            is RuntimeException ->
+                throw CodeModeStartException(IllegalStateException("code-mode host could not be opened", failure))
+            else -> throw failure
+        }
     }
 }
 

@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.LruSizing
@@ -94,8 +95,9 @@ public class ClientWindows(
             }
         } catch (e: IOException) {
             log(unreadable(path, SafeFailureText.render(e)))
-        } catch (_: SerializationException) {
-            log(unreadable(path, "store is not valid JSON"))
+        } catch (e: SerializationException) {
+            HandledFailures.record("client_windows.load_parse", e, LogSink {})
+            log(unreadable(path, "store is not valid JSON (${SafeFailureText.render(e)})"))
         } catch (e: IllegalArgumentException) {
             // A well-formed JSON document of the wrong shape (an array, a nested object).
             log(unreadable(path, SafeFailureText.render(e)))

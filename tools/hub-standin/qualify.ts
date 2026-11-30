@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { failureCode, Probe, type Sample } from "./probe";
 import { CaptureFailure, CaptureProbe, type ReaderMode } from "./capture";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 const OLD_HASHES = {
   front: "52c4b8c308fb1268e0e16fcf995396997056f9b9f87c1a3757a8e555025988af",
@@ -133,7 +134,8 @@ async function stopDaemon(child: ChildProcess): Promise<void> {
   await signal("SIGTERM");
   try {
     await waitFor(async () => child.exitCode !== null || child.signalCode !== null, "owned daemon termination", 10_000);
-  } catch {
+  } catch (err) {
+    recordHandledError("hub-standin.qualify.stop-daemon.sigterm-timeout", err);
     await signal("SIGKILL");
     await waitFor(async () => child.exitCode !== null || child.signalCode !== null, "owned daemon kill", 5000);
   }
@@ -230,7 +232,8 @@ async function main(): Promise<void> {
       }
       if (child.exitCode !== null || child.signalCode !== null) throw new QualificationFailure("The isolated daemon exited before readiness");
       if (!daemonPids.has(child)) return false;
-      try { const response = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1500) }); return response.ok; } catch { return false; }
+      try { const response = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1500) }); return response.ok; }
+      catch (err) { recordHandledError("hub-standin.qualify.health-probe", err); return false; }
     }, "isolated daemon readiness");
     const namespace = `/proc/${daemonPids.get(child)}/ns/user`;
     if (retainedNamespace) {
@@ -269,7 +272,7 @@ async function main(): Promise<void> {
   await probe.initialize();
   await probe.openStream();
   let probeFailed = false;
-  probeWork = probe.run().catch(() => { probeFailed = true; });
+  probeWork = probe.run().catch((err) => { recordHandledError("hub-standin.qualify.probe-run", err); probeFailed = true; });
   await waitFor(async () => probe!.samples.filter((sample) => sample.ok).length >= 20, "warm counter calls");
   const step = async (name: string, transition: () => Promise<void>): Promise<void> => {
     phase = name;
@@ -375,13 +378,13 @@ try {
   if (interrupted) { receipt.status = "FAIL"; receipt.failedStep = phase; receipt.failure ??= "The stand-in was interrupted"; }
   probe?.stop();
   capture?.stop();
-  try { await capture?.retainDebugEvidence(); } catch { receipt.debugEvidence = "incomplete"; }
-  if (probeWork) await probeWork.catch(() => { cleanupOk = false; });
+  try { await capture?.retainDebugEvidence(); } catch (err) { recordHandledError("hub-standin.qualify.retain-debug-evidence", err); receipt.debugEvidence = "incomplete"; }
+  if (probeWork) await probeWork.catch((err) => { recordHandledError("hub-standin.qualify.probe-cleanup", err); cleanupOk = false; });
   for (const name of units.reverse()) {
-    try { await command("systemctl", ["--user", "stop", `${name}.socket`, `${name}.service`]); } catch { cleanupOk = false; }
+    try { await command("systemctl", ["--user", "stop", `${name}.socket`, `${name}.service`]); } catch (err) { recordHandledError("hub-standin.qualify.stop-unit", err); cleanupOk = false; }
   }
   for (const daemon of daemons) {
-    try { await stopDaemon(daemon); } catch { cleanupOk = false; }
+    try { await stopDaemon(daemon); } catch (err) { recordHandledError("hub-standin.qualify.stop-daemon", err); cleanupOk = false; }
   }
   // A failed launch can outlive its daemon. Only a recorded PID whose argv is this desk's exact holder may be stopped.
   if (desk) {
@@ -401,12 +404,12 @@ try {
           if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
         }
       }
-    } catch { cleanupOk = false; }
+    } catch (err) { recordHandledError("hub-standin.qualify.cleanup-holders", err); cleanupOk = false; }
   }
   for (const slice of [`${unit}-mcp.slice`, `${unit}.slice`, `splice-hub-standin-${process.pid}.slice`]) {
-    try { await command("systemctl", ["--user", "stop", slice]); } catch { cleanupOk = false; }
+    try { await command("systemctl", ["--user", "stop", slice]); } catch (err) { recordHandledError("hub-standin.qualify.stop-slice", err); cleanupOk = false; }
   }
-  try { await daemonNamespace?.close(); } catch { cleanupOk = false; }
+  try { await daemonNamespace?.close(); } catch (err) { recordHandledError("hub-standin.qualify.close-userns", err); cleanupOk = false; }
   if (desk && cleanupOk) {
     try {
       await rm(desk, { recursive: true, force: true });

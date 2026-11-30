@@ -1,5 +1,7 @@
 package splice.sessions.peer.owner
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.registry.PidIdentity
 import splice.sessions.registry.ProcPidIdentity
@@ -85,7 +87,8 @@ public class PeerOwnerProcesses(
         if (!Files.isRegularFile(statFile)) return false
         val raw = try {
             Files.readString(statFile)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owner_processes.read_stat", failure, LogSink {})
             return true
         }
         val close = raw.lastIndexOf(')')
@@ -104,7 +107,8 @@ public class PeerOwnerProcesses(
         if (!Files.isRegularFile(comm)) return null
         return try {
             Files.readString(comm).trim().takeIf(String::isNotEmpty)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owner_processes.read_comm", failure, LogSink {})
             null
         }
     }
@@ -124,9 +128,11 @@ public class PeerOwnerProcesses(
     private fun executablePath(pid: Long): Path? = if (Files.isDirectory(proc)) {
         try {
             Files.readSymbolicLink(proc.resolve(pid.toString()).resolve("exe"))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owner_processes.read_exe", failure, LogSink {})
             null
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("peer_owner_processes.read_exe_security", failure, LogSink {})
             null
         }
     } else {

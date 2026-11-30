@@ -10,6 +10,17 @@
 
 const API = (() => {
   const STORE = "splice-console-access-key";
+  const handledErrors = [];
+  function recordError(operation, err) {
+    const message = err instanceof Error ? (err.message || err.name) : String(err);
+    const entry = { operation, message, at: Date.now() };
+    if (handledErrors.length >= 128) handledErrors.shift();
+    handledErrors.push(entry);
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn("[splice] %s: %s", operation, message, err);
+    }
+    return entry;
+  }
   localStorage.removeItem("splice-console-key"); // where a page before Oct 26 kept the management key itself
   const handed = /^#([ck])=([^&/]*)$/.exec(location.hash);
   if (handed) history.replaceState(history.state, "", `${location.pathname}${location.search}`); // not left in view or history
@@ -22,8 +33,9 @@ const API = (() => {
       });
       const key = res.ok ? (await res.json())?.key : null;
       if (typeof key === "string" && key) localStorage.setItem(STORE, key);
-    } catch {
+    } catch (err) {
       // A daemon that did not answer signs nothing in, as a refused code does: the key this browser held stays.
+      recordError("api.tradeConsoleKey", err);
     }
   }
   // A 401 means this browser holds no key splice takes: every page is locked the same way, its body set aside for the
@@ -60,7 +72,7 @@ const API = (() => {
       said.className = "lock-said";
       said.textContent = "Copied";
       // one phrase for a copy that did not land, the one the request pane uses
-      try { await navigator.clipboard.writeText("splice console"); } catch { said.textContent = "Could not copy"; said.dataset.tone = "bad"; }
+      try { await navigator.clipboard.writeText("splice console"); } catch (err) { recordError("api.copyCommand", err); said.textContent = "Could not copy"; said.dataset.tone = "bad"; }
       way.querySelector(".lock-said")?.remove();
       way.append(said);
       setTimeout(() => said.remove(), 1600);
@@ -201,7 +213,7 @@ const API = (() => {
       const res = await fetch(listing && goneMark ? `${SESSIONS}?gone=${goneMark}` : path, init);
       const text = await res.text();
       let parsed = null;
-      try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+      try { parsed = text ? JSON.parse(text) : null; } catch (err) { if (!(err instanceof SyntaxError)) throw err; parsed = null; }
       if (listing && res.ok) {
         const whole = wholeSessions(parsed);
         // The daemon left out rows this page no longer holds: ask once more with no mark, which sends them all.
@@ -212,7 +224,8 @@ const API = (() => {
       const answer = { ok: res.ok, status: res.status, body: parsed };
       if (method === "GET") hear(path, answer);
       return answer;
-    } catch {
+    } catch (err) {
+      recordError(`api.${method}.${path}`, err);
       return { ok: false, status: 0, body: null };
     } finally {
       if (counted) pending--;
@@ -234,7 +247,7 @@ const API = (() => {
       for (const item of pending) {
         if (!canStart()) break;
         let answer;
-        try { answer = await resend(item, retryClient, canStart); } catch { break; }
+        try { answer = await resend(item, retryClient, canStart); } catch (err) { recordError("api.retryCapacity", err); break; }
         if (!current() || inheritedSignal?.aborted || parentSignal?.aborted) break;
         if (!Number.isInteger(answer?.status) || answer.status <= 0) break;
         completed.push({ item, answer });
@@ -259,7 +272,7 @@ const API = (() => {
       }
       const reason = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)))?.reason;
       return typeof reason === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(reason) && allowed.slice(0, 16).includes(reason) ? { reason } : null;
-    } catch { return null; }
+    } catch (err) { recordError("api.blobRefusal", err); return null; }
     finally { reader.releaseLock(); }
   }
   const client = (signal, maySend = () => true) => ({
@@ -274,7 +287,7 @@ const API = (() => {
         const res = await fetch(path, { signal, headers: { Authorization: `Bearer ${localStorage.getItem(STORE) || ""}` } });
         if (res.status === 401 && !signal?.aborted) lock();
         return { ok: res.ok, status: res.status, body: res.ok ? await res.blob() : await blobRefusal(res, options) };
-      } catch { return { ok: false, status: 0, body: null }; }
+      } catch (err) { recordError(`api.blob.${path}`, err); return { ok: false, status: 0, body: null }; }
       finally { pending--; }
     },
     // a read that answers at once with what is ready, marking what splice is still reading, rather than waiting on it
@@ -291,6 +304,8 @@ const API = (() => {
     scoped: (nextSignal) => client(signal ? AbortSignal.any([signal, nextSignal]) : nextSignal, maySend),
     retryCapacity: (refusals, current, resend, parentSignal, phase) => retryCapacity(refusals, current, resend, parentSignal, signal, phase),
     recent,
+    recordError,
+    handledErrors,
   });
   return client();
 })();
@@ -375,12 +390,12 @@ const SIGNIN = (() => {
   }
   function opened(s, on) {
     if (!s.tab || s.tab.closed || !s.url || s.tabAt === s.url) return;
-    try { s.tab.location.href = s.url; s.tabAt = s.url; s.tabClosed = false; watchTab(s, on); } catch { s.tab = null; }
+    try { s.tab.location.href = s.url; s.tabAt = s.url; s.tabClosed = false; watchTab(s, on); } catch (err) { API.recordError("signin.navigateTab", err); s.tab = null; }
   }
   function reopen(s, on) {
     if (!s.url || s.state !== "wait") return;
     let tab = null;
-    try { tab = window.open(s.url, "_blank"); if (tab) tab.opener = null; } catch { tab = null; }
+    try { tab = window.open(s.url, "_blank"); if (tab) tab.opener = null; } catch (err) { API.recordError("signin.reopenTab", err); tab = null; }
     if (tab) { s.tab = tab; s.tabAt = s.url; s.tabClosed = false; watchTab(s, on); }
     if (on.held()) on.draw();
   }
@@ -394,7 +409,7 @@ const SIGNIN = (() => {
     quiet(s);
     unopened(s);
     let tab = null;
-    try { tab = window.open("about:blank", "_blank"); if (tab) tab.opener = null; } catch { tab = null; }
+    try { tab = window.open("about:blank", "_blank"); if (tab) tab.opener = null; } catch (err) { API.recordError("signin.openTab", err); tab = null; }
     Object.assign(s, { state: "wait", by: "browser", code: null, url: null, id: null, label: null, fail: null, why: "", back: null, down: 0, gen: (s.gen || 0) + 1, tab, tabAt: null, tabClosed: false, tabTimer: null });
     on.draw();
     const gen = s.gen, res = await API.post(s.how.start, s.how.body || {});

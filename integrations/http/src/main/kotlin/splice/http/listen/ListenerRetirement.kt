@@ -1,6 +1,7 @@
 package splice.http.listen
 
 import io.netty.channel.ChannelFuture
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -53,7 +54,8 @@ internal class ListenerRetirement(private val listeners: Map<String, Int>) {
 
     private fun isEventPoll(descriptor: Path): Boolean = try {
         Files.readSymbolicLink(descriptor).toString() == "anon_inode:[eventpoll]"
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("http.listenerRetirement.readEventPollLink", failure)
         false
     }
 }

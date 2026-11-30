@@ -9,6 +9,7 @@ import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.PluginFlagVerdicts
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -62,7 +63,8 @@ internal class DoctorClientVersion {
     private fun frontAnswers(): Boolean = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", HUB_FRONT_PORT), HUB_FRONT_CONNECT_MS) }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("doctor_client_version.front_probe", failure)
         false
     }
 

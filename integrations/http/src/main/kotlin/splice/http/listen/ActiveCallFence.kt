@@ -5,6 +5,7 @@ package splice.http.listen
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import splice.core.util.HandledFailures
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -50,8 +51,8 @@ public class ActiveCallFence {
         }
         try {
             done.await(unwindMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        } catch (interrupted: InterruptedException) {
+            HandledFailures.record("http.activeCallFence.await", interrupted)
         }
     }
 }

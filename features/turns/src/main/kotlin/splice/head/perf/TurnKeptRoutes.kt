@@ -10,6 +10,7 @@ import splice.core.perf.PerfFiles
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -116,9 +117,11 @@ public class TurnKeptRoutes(
 
     private fun entries(dir: Path): List<Path> {
         if (Files.isSymbolicLink(dir)) throw IOException("turn statistics directory is a symlink: $dir")
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         return try {
             Files.newDirectoryStream(dir).use { it.toList() }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("turn_kept_routes.list_dir", failure, log)
             emptyList()
         }
     }

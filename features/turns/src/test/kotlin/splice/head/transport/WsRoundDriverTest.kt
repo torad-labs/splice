@@ -589,10 +589,11 @@ class WatchdogProgressRoundTest {
         val reading = async { consumeProgress(inputs, provider, channel.takeIf { feeder != null }) }
         val cap = dog.launchTotalCap(this, reading)
         var outcome: TurnOutcome? = null
+        var cancelled: CancellationException? = null
         try {
             outcome = reading.await()
-        } catch (_: CancellationException) {
-            // A fired deadline cancels its owner; the assertions distinguish it from clean completion.
+        } catch (e: CancellationException) {
+            cancelled = e
         } finally {
             cap.cancel()
             feeder?.cancel()
@@ -602,8 +603,9 @@ class WatchdogProgressRoundTest {
         }
         if (!scenario.endsWith("reasoning") && !scenario.endsWith("text")) {
             assertTrue(dog.fired is splice.upstream.retry.WatchdogFired.TotalCap)
-            assertFalse(outcome is TurnOutcome.Success, "keepalives cannot buy another progress budget")
+            assertFalse(outcome is TurnOutcome.Success, "keepalives cannot buy another progress budget ($cancelled)")
         } else {
+            assertNull(cancelled, "active $scenario was cancelled unexpectedly: $cancelled")
             assertNull(dog.fired, "active $scenario was cut solely for elapsed wall time")
             assertTrue(outcome is TurnOutcome.Success, "the actual translator must consume completion: $outcome")
             assertTrue(testScheduler.currentTime > 600, "the stream really crossed its old cap")

@@ -3,6 +3,7 @@ package splice.codemode
 
 import splice.core.process.LaunchProcess
 import splice.core.process.LaunchProcessIdentity
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.io.InputStream
@@ -79,10 +80,12 @@ internal class WorkerArtifactPins(
         val linked = try {
             val candidate = link.invoke(pinned, original)
             Files.isRegularFile(candidate, NOFOLLOW_LINKS) && hash(candidate) == digest
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Cross-device links and a source pathname removed during install both require a copy.
+            HandledFailures.record("codemode.workerArtifactPins.linkIo", failure)
             false
-        } catch (_: UnsupportedOperationException) {
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("codemode.workerArtifactPins.linkUnsupported", failure)
             false
         }
         if (!linked) copyOpened(opened, pinned, digest)

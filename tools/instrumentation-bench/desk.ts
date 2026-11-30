@@ -6,6 +6,7 @@ import { hash, loopback, type Manifest } from './manifest';
 import { verifyArtifact, assertProcessArtifact, assertProcessIdentity, waitForOwnedHealth, type DeskIdentity } from './identity';
 import { installHistory } from './history';
 import { boundedBody } from './control';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 export interface JavaRuntime { executable: string; sha256: string; version: string }
 type DeskProcess = Pick<ReturnType<typeof Bun.spawn>, 'exitCode' | 'signalCode' | 'exited' | 'kill' | 'unref'>;
 async function executableHash(path: string) {
@@ -103,13 +104,13 @@ export async function resource(pid: number | null, state: string) {
     const ticks = Number(Bun.spawnSync(['getconf', 'CLK_TCK']).stdout.toString().trim());
     cpuMs = (Number(fields[11]) + Number(fields[12])) * 1000 / ticks;
     const status = await readFile(`/proc/${pid}/status`, 'utf8'); const rss = status.match(/^VmRSS:\s+(\d+)\s+kB/m); rssBytes = rss ? Number(rss[1]) * 1024 : null;
-  } catch {}
+  } catch (err) { recordHandledError('bench.desk.read-proc-resource', err); }
   let files = 0;
   const size = async (path: string): Promise<number> => {
     if (++files > 20000) throw new Error('resource_scan_limit');
     const info = await stat(path); if (!info.isDirectory()) return info.size;
     let bytes = 0; for (const name of await readdir(path)) bytes += await size(join(path, name)); return bytes;
   };
-  let diskBytes: number | null = null; try { diskBytes = await size(state); } catch {}
+  let diskBytes: number | null = null; try { diskBytes = await size(state); } catch (err) { recordHandledError('bench.desk.measure-state-disk', err); }
   return { cpu_ms: cpuMs, rss_bytes: rssBytes, disk_bytes: diskBytes };
 }

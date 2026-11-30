@@ -17,6 +17,7 @@ import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
@@ -92,9 +93,11 @@ public class PerfCommand(
             TopologyLoader.parse(Files.readString(path)).heads.keys
         } catch (unreadable: IOException) {
             noTopology("no topology at $path (${SafeFailureText.render(unreadable)}); run splice init or splice add")
-        } catch (ignored: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_command.parse_topology", failure)
             noTopology("the topology at $path does not parse; run splice doctor")
-        } catch (ignored: IllegalStateException) {
+        } catch (failure: IllegalStateException) {
+            HandledFailures.record("perf_command.parse_topology", failure)
             noTopology("the topology at $path does not parse; run splice doctor")
         }
     }

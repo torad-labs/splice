@@ -28,7 +28,7 @@ export function stub(answers: Record<string, Answer>): Stub {
       if (path.startsWith("/api/")) {
         const text = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
         let body: unknown = text;
-        try { body = text ? JSON.parse(text) : null; } catch { /* kept as text */ }
+        try { body = text ? JSON.parse(text) : null; } catch (err) { if (!(err instanceof SyntaxError)) throw err; }
         calls.push({ method: req.method, path, query: url.searchParams, body });
         const a = s.answers[`${req.method} ${path}`] ?? s.answers[path];
         const out = typeof a === "function" ? await (a as (u: URL, b: unknown, r: Request) => unknown)(url, body, req) : a;

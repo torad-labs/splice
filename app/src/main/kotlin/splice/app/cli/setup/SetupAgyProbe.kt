@@ -3,6 +3,7 @@ package splice.app.cli.setup
 
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
@@ -54,10 +55,11 @@ internal object AgyProbeDefaults {
 
     fun runLogin(agy: Path): Boolean = try {
         ProcessBuilder(agy.toString(), "acp", "--login").inheritIO().start().waitFor() == 0
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.setup_agy_probe.run_login", failure)
         false
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("cli.setup_agy_probe.run_login", failure)
         false
     }
 }

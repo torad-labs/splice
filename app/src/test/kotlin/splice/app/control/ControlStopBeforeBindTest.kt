@@ -15,6 +15,7 @@ import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.lifecycle.restart.ShutdownDaemon
 import java.net.InetSocketAddress
@@ -88,7 +89,8 @@ class ControlStopBeforeBindTest {
     private fun listens(port: Int): Boolean = try {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS) }
         true
-    } catch (_: java.io.IOException) {
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("test.control_stop.probe_port", failure)
         false
     }
 }

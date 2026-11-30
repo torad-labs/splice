@@ -6,6 +6,7 @@ package splice.app.peer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -34,36 +35,60 @@ internal class PeerHostFiles(stateDir: Path) {
 
     /** The names asked of [build], each taken once: its request is deleted as it is read. */
     fun take(build: String): List<String> {
+        if (!Files.exists(requests)) return emptyList()
         val asked = try {
             Files.list(requests).use { files -> files.toList() }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("peer.host_files.list_requests_vanished", failure)
             emptyList()
         }
         return asked.filter { it.fileName.toString().none { c -> c == '.' } }.mapNotNull { file ->
             val read = Cancellables.runCatchingCancellable { Files.readString(file) }
-                .fold(onSuccess = { it }, onFailure = { null })
+                .fold(
+                    onSuccess = { it },
+                    onFailure = { failure ->
+                        HandledFailures.record("peer.host_files.read_request", failure)
+                        null
+                    },
+                )
             if (read != build) return@mapNotNull null
             if (Files.deleteIfExists(file)) file.fileName.toString() else null
         }
     }
 
     /** Whether a request waits for [build]. */
-    fun waiting(build: String): Boolean = try {
-        Files.list(requests).use { files ->
-            files.anyMatch { file ->
-                Cancellables.runCatchingCancellable { Files.readString(file) }
-                    .fold(onSuccess = { it == build }, onFailure = { false })
+    fun waiting(build: String): Boolean {
+        if (!Files.exists(requests)) return false
+        return try {
+            Files.list(requests).use { files ->
+                files.anyMatch { file ->
+                    Cancellables.runCatchingCancellable { Files.readString(file) }
+                        .fold(
+                            onSuccess = { it == build },
+                            onFailure = { failure ->
+                                HandledFailures.record("peer.host_files.read_waiting", failure)
+                                false
+                            },
+                        )
+                }
             }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("peer.host_files.waiting_vanished", failure)
+            false
         }
-    } catch (_: NoSuchFileException) {
-        false
     }
 
     fun host(): HostFile? {
         if (!Files.isRegularFile(hostJson)) return null
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(HostFile.serializer(), Files.readString(hostJson))
-        }.fold(onSuccess = { it }, onFailure = { null })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("peer.host_files.read_host", failure)
+                null
+            },
+        )
     }
 
     fun write(host: HostFile) {

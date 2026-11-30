@@ -21,7 +21,9 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.AsyncFileIo
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.wire.ClientInbound
 import splice.head.wire.TraceKinds
@@ -227,7 +229,8 @@ class TraceCensusTest {
         DayFiles(dir, HEAD).lines().forEach { line ->
             val stamp = try {
                 json.decodeFromString(FullStamp.serializer(), line)
-            } catch (_: IllegalArgumentException) {
+            } catch (failure: IllegalArgumentException) {
+                HandledFailures.record("trace_census_test.decode_stamp", failure, LogSink {})
                 null
             }
             val kind = JsonScalars.str(stamp?.kind)

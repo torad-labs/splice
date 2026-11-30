@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.head.turn.fallback.SessionFallbacks
@@ -48,14 +49,18 @@ internal class SessionFallbackStore(private val file: Path) : SessionFallbacks {
         if (model == null) sessions.remove(session) else sessions[session] = model
     }
 
-    private fun read(): Map<String, String> = try {
-        json.decodeFromString<FallbacksDocument>(Files.readString(file)).sessions
-    } catch (_: NoSuchFileException) {
-        emptyMap()
-    } catch (e: IOException) {
-        unread(e)
-    } catch (e: SerializationException) {
-        unread(e)
+    private fun read(): Map<String, String> {
+        if (!Files.exists(file)) return emptyMap()
+        return try {
+            json.decodeFromString<FallbacksDocument>(Files.readString(file)).sessions
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("session_fallback.read_vanished", failure)
+            emptyMap()
+        } catch (e: IOException) {
+            unread(e)
+        } catch (e: SerializationException) {
+            unread(e)
+        }
     }
 
     private fun unread(e: Exception): Map<String, String> {

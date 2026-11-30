@@ -18,7 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
 import splice.app.StopControl
 import splice.core.head.TurnRouteLifetime
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.concurrent.TimeUnit
@@ -63,13 +63,13 @@ internal class HeadShutdown(
             // (2026-10-10: ports 3101/3102 refused from the stop's first second, while the control port
             // and the busy heads stayed bound to the end). A head that is up answers; it never refuses.
             withTimeoutOrNull(budgetMs) {
-                eachHead(heads, stopFailureHandler, "drain", HeadStopStep { it.drain() })
+                eachHead(heads, stopFailureHandler, log, "drain", HeadStopStep { it.drain() })
             }
             // PHASE 2: now that no head can still be serving, close the ports and settle the books. The
             // drain above is already spent, so this converges without waiting out a second budget.
             val drainedMs = elapsedMs()
             withTimeoutOrNull(CLOSE_BUDGET_MS) {
-                eachHead(heads, stopFailureHandler, "stop", HeadStopStep { it.stop() })
+                eachHead(heads, stopFailureHandler, log, "stop", HeadStopStep { it.stop() })
             }
             // Where a stop spent its time, so an overrun names its phase in the journal (Oct 19: the halt cut every
             // planned restart at 57s, and no line said which phase held it).
@@ -103,7 +103,7 @@ internal class HeadShutdown(
                 // (Daemon.retire).
                 val control = async { leaveControl() }
                 withTimeoutOrNull(budgetMs) {
-                    eachHead(heads, failureHandler(log), "retire", HeadStopStep { kept.addAndGet(it.retire()) })
+                    eachHead(heads, failureHandler(log), log, "retire", HeadStopStep { kept.addAndGet(it.retire()) })
                 }
                 // A control server that failed to leave is thrown here, once the heads have retired.
                 control.await()
@@ -125,7 +125,7 @@ internal class HeadShutdown(
         val began = System.nanoTime()
         val elapsedMs = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) }
         withContext(stopDispatcher) {
-            eachHead(heads, failureHandler(log), "finish", HeadStopStep { it.finish(withinMs) })
+            eachHead(heads, failureHandler(log), log, "finish", HeadStopStep { it.finish(withinMs) })
             stopControl()
             log("[daemon] retire: control closed ${elapsedMs()}ms after the lock was freed\n")
         }
@@ -139,15 +139,17 @@ internal class HeadShutdown(
     private suspend fun eachHead(
         heads: Collection<TurnRouteLifetime>,
         onFailure: CoroutineExceptionHandler,
+        log: LogSink,
         phase: String,
         step: HeadStopStep,
     ) {
         supervisorScope {
             heads.forEach { head ->
                 launch(onFailure) {
-                    Cancellables.discard(
+                    HandledFailures.recordResult(
                         boundary.runCatchingDaemonBoundary { step(head) },
-                        "shutdown: one head failing to $phase must not block the rest",
+                        "head_shutdown.$phase",
+                        log,
                     )
                 }
             }

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
+import splice.core.util.HandledFailures
 
 /** Tokenizes wire JSON without recursive descent or a settings-file nesting policy. */
 internal object WireJson {
@@ -40,7 +41,8 @@ internal object WireJson {
         decoder.createParser(document).use { parser ->
             if (parser.nextToken() == null) null else readValue(parser).takeIf { parser.nextToken() == null }
         }
-    } catch (_: JsonProcessingException) {
+    } catch (failure: JsonProcessingException) {
+        HandledFailures.record("wire_json.read", failure)
         null
     }
 
@@ -49,7 +51,8 @@ internal object WireJson {
         inspection.createParser(document).use { parser ->
             if (parser.nextToken() != JsonToken.START_OBJECT) null else readFields(parser, names)
         }
-    } catch (_: JsonProcessingException) {
+    } catch (failure: JsonProcessingException) {
+        HandledFailures.record("wire_json.fields", failure)
         null
     }
 

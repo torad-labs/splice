@@ -8,6 +8,7 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.InvalidGrantLatch
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -99,7 +100,8 @@ internal class MuseCredentialStore(
         }
         return decoded.fold(
             onSuccess = { fields -> stableSnapshot(before.identity, fields) },
-            onFailure = {
+            onFailure = { failure ->
+                HandledFailures.record("muse.credential_store.read", failure)
                 log("[muse-auth] credential file read failed; no credentials served")
                 null
             },

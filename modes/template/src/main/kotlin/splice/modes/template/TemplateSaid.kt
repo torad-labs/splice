@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.modes.api.ModeStore
 
 /** Reads and appends to a session's `said` list. A store text that is not that shape reads as an empty list. */
@@ -23,7 +24,8 @@ internal class TemplateSaid {
 
     private fun parsed(text: String?): JsonElement? = try {
         text?.let(Json::parseToJsonElement)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("modes.template.said.parse", failure)
         null
     }
 }

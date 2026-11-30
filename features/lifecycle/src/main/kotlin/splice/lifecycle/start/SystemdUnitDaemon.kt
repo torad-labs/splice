@@ -7,6 +7,7 @@ import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonSettings
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -69,7 +70,10 @@ internal class SystemdUnitDaemon(
         val env = EnvReader { manager[it] }
         // No HOME in the block would let UserHome fall back to THIS JVM's, and the answer would be ours.
         val home = UserHome.environmentHome(env) ?: return null
-        val topology = topologyAt(TopologyLoader.configPath(env)).getOrElse { return null }
+        val topology = topologyAt(TopologyLoader.configPath(env)).getOrElse { failure ->
+            HandledFailures.record("systemd_unit_daemon.read_topology", failure)
+            return null
+        }
         return UnitDaemon(Path.of(home), settings.controlPort(topology, env))
     }
 

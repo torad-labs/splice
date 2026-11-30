@@ -4,6 +4,7 @@
 package splice.diagnostics.logs
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import splice.core.util.SafeFailureText
 import splice.core.util.TailAt
@@ -72,7 +73,10 @@ public class LogFileSource(
      *  baseline never advances past unprinted bytes. Read failures return the quiet zero delta:
      *  the follow loop's own polledSize warning owns the unreadable-episode surface (DR-68). */
     internal fun readFrom(fromOffset: Long): LogDelta =
-        Cancellables.runCatchingCancellable { readDelta(fromOffset) }.getOrElse { LogDelta("", 0L) }
+        Cancellables.runCatchingCancellable { readDelta(fromOffset) }.getOrElse { failure ->
+            HandledFailures.record("log_file_source.read_delta", failure)
+            LogDelta("", 0L)
+        }
 
     private fun readDelta(fromOffset: Long): LogDelta =
         java.nio.channels.FileChannel.open(logFile, java.nio.file.StandardOpenOption.READ).use { ch ->

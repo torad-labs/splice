@@ -14,6 +14,7 @@ import splice.app.mcp.stdio.McpStdioTargets
 import splice.app.mcp.stdio.McpStreamableHttp
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
@@ -64,7 +65,8 @@ internal class McpStdioCommand(
         val input = InputStreamReader(pipes.input, Charsets.UTF_8.newDecoder()).buffered()
         val reached = try {
             McpStdioBridge(name, transport, io, err).run(input, pipes.output)
-        } catch (_: CharacterCodingException) {
+        } catch (failure: CharacterCodingException) {
+            HandledFailures.record("cli.mcp_stdio.decode_input", failure)
             err.line("splice mcp stdio: the input is not valid UTF-8 JSON")
             false
         }

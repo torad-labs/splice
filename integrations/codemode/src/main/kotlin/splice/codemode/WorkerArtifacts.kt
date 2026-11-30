@@ -3,6 +3,7 @@ package splice.codemode
 
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.util.HandledFailures
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -51,8 +52,9 @@ public object WorkerArtifacts {
 
     private fun ownsWorker(path: Path): Boolean = try {
         JarFile(path.toFile()).use { it.getJarEntry(WORKER_CLASS_RESOURCE) != null }
-    } catch (_: ZipException) {
+    } catch (failure: ZipException) {
         // Java ignores non-archive files on a classpath too, regardless of their filename suffix.
+        HandledFailures.record("codemode.workerArtifacts.inspectJar", failure)
         false
     }
 

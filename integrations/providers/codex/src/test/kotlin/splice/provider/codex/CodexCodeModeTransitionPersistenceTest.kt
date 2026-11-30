@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.TurnOutcome
+import splice.core.util.HandledFailures
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.save.CodeModeStateWrite
 import splice.upstream.RoundResult
@@ -198,7 +199,8 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         var failed = false
         try {
             machine.emit(record, record.visiblePending(), RecordingSink())
-        } catch (_: CodeModePersistenceException) {
+        } catch (failure: CodeModePersistenceException) {
+            HandledFailures.record("test.transition_persistence.expected_save_failure", failure)
             failed = true
         } finally {
             stateFiles.unblock()

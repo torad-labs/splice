@@ -1,6 +1,7 @@
 package splice.provider.codex.state.heap
 
 import splice.core.memory.HeapJson
+import splice.core.util.HandledFailures
 import java.lang.management.ManagementFactory
 import javax.management.JMException
 import javax.management.ObjectName
@@ -44,7 +45,8 @@ private object CodeModeTextLayout {
     private fun option(name: String): String? = try {
         val option = server.invoke(diagnostic, "getVMOption", arrayOf(name), arrayOf("java.lang.String"))
         (option as? CompositeData)?.get("value") as? String
-    } catch (_: JMException) {
+    } catch (failure: JMException) {
+        HandledFailures.record("codex.stored_text.vm_option", failure)
         null
     }
 }

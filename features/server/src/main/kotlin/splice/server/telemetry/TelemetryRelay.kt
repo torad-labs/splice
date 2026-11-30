@@ -18,6 +18,7 @@ import io.ktor.server.response.respondBytes
 import kotlinx.coroutines.future.await
 import splice.core.topology.ServerTelemetry
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
@@ -116,7 +117,8 @@ internal class TelemetryRelay(
     /** [raw] gunzipped, one byte past the cap at most; null when it is not gzip. */
     private fun inflated(raw: ByteArray): ByteArray? = try {
         GZIPInputStream(raw.inputStream()).use { it.readNBytes(MAX_RELAY_BODY_BYTES + 1) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("telemetry_relay.gunzip", failure, log)
         null
     }
 

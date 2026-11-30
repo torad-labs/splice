@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.wire.WireJson
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.http.JsonReply
 import splice.modes.api.ModeRequest
@@ -28,7 +29,8 @@ internal class ModeRouteCall(private val mode: String, private val route: ModeRo
         val strict = VisualFeedWire.isPut(mode, route)
         val text = try {
             if (strict) call.receive<ByteArray>().decodeToString(throwOnInvalidSequence = true) else call.receiveText()
-        } catch (_: CharacterCodingException) {
+        } catch (failure: CharacterCodingException) {
+            HandledFailures.record("modes.route.decode_utf8", failure)
             JsonReply(HttpStatusCode.BadRequest, error("the body is not valid UTF-8 JSON")).send(call)
             return
         }
@@ -49,7 +51,8 @@ internal class ModeRouteCall(private val mode: String, private val route: ModeRo
 
     private fun json(text: String, strict: Boolean): JsonElement? = try {
         if (strict) WireJson.read(text) else Json.parseToJsonElement(text)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("modes.route.parse_json", failure)
         null
     }
 

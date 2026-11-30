@@ -8,6 +8,7 @@ import splice.app.provider.local.LocalProbeInputs
 import splice.app.server.HealthHttp
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.upstream.transport.LocalHttp
 import java.net.URI
 import java.net.URISyntaxException
@@ -27,7 +28,8 @@ internal class LocalRuntimeReach(
      *  Malformed URLs are treated as non-loopback rather than crashing the watch loop. */
     fun isLoopback(baseUrl: String): Boolean = try {
         URI(baseUrl).host?.lowercase() in LOOPBACK
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("cli.local_runtime_reach.parse_base_url", failure)
         false
     }
 

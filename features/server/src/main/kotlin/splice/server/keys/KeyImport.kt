@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.topology.ServerKeyFormat
 import splice.core.topology.identity.ServerOwnerIds
+import splice.core.util.HandledFailures
 import splice.server.IMPORT_SOURCE
 import splice.server.ServerKey
 import java.time.Instant
@@ -49,7 +50,8 @@ internal object KeyImportReader {
 
     private fun decode(body: JsonObject): Wire? = try {
         Json.decodeFromJsonElement(Wire.serializer(), body)
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("key_import.decode_wire", failure)
         null
     }
 
@@ -88,9 +90,11 @@ internal object KeyImportReader {
                 labels,
                 mappedFrom = person.takeIf { target != null },
             )
-        } catch (_: DateTimeParseException) {
+        } catch (failure: DateTimeParseException) {
+            HandledFailures.record("key_import.parse_timestamp", failure)
             null
-        } catch (_: ArithmeticException) {
+        } catch (failure: ArithmeticException) {
+            HandledFailures.record("key_import.timestamp_overflow", failure)
             null
         }
     }

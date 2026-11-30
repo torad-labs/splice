@@ -2,6 +2,7 @@
 // restore in finally AND a shutdown hook; no-op when System.console is null.
 package splice.terminal
 
+import splice.core.util.HandledFailures
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -55,10 +56,12 @@ public class TerminalMode(
             } finally {
                 try {
                     removeHook(hook)
-                } catch (_: IllegalStateException) {
+                } catch (failure: IllegalStateException) {
                     // VM already shutting down — the hook itself is the restore.
-                } catch (_: IllegalArgumentException) {
+                    HandledFailures.record("terminal.removeShutdownHook.shuttingDown", failure)
+                } catch (failure: IllegalArgumentException) {
                     // Hook was not registered or already removed.
+                    HandledFailures.record("terminal.removeShutdownHook.missing", failure)
                 }
             }
         }

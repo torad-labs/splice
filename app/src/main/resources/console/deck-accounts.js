@@ -39,11 +39,11 @@
       if (!raw || raw === 'all') return null;
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length) return new Set(arr.filter(x => typeof x === 'string' && x));
-    } catch { /* storage off or malformed: show all */ }
+    } catch (err) { API.recordError('accounts.loadTimelineFilter', err); }
     return null;
   }
   function saveFilter(set) {
-    try { localStorage.setItem(TIMELINE_KEY, set && set.size ? JSON.stringify([...set]) : 'all'); } catch { /* ignore */ }
+    try { localStorage.setItem(TIMELINE_KEY, set && set.size ? JSON.stringify([...set]) : 'all'); } catch (err) { API.recordError('accounts.saveTimelineFilter', err); }
   }
   let timelineFilter = loadFilter();
 

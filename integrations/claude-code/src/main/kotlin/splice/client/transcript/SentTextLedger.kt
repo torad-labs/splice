@@ -9,6 +9,7 @@ package splice.client.transcript
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.util.FileIdentity
 import splice.core.util.FileStat
+import splice.core.util.HandledFailures
 import splice.sessions.transcript.SentTexts
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -50,8 +51,9 @@ internal class SentTextLedger(
             if (left.isEmpty()) break
             try {
                 found.putAll(read(agent, left).texts)
-            } catch (_: NoSuchFileException) {
+            } catch (failure: NoSuchFileException) {
                 // removed between the listing and the read: it has no texts left to give
+                HandledFailures.record("sent_text_ledger.subagent_absent", failure)
             }
         }
         return SentTexts(own.path, found, ids - found.keys)
@@ -65,7 +67,8 @@ internal class SentTextLedger(
             Files.newDirectoryStream(dir, "*$TRANSCRIPT_SUFFIX").use { entries ->
                 entries.filter(Files::isRegularFile).sorted()
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("sent_text_ledger.subagents_dir_absent", failure)
             emptyList()
         }
     }

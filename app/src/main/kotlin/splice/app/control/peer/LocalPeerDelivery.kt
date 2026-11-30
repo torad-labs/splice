@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.harness.HarnessPeerProtocol
 import splice.core.process.ProcessTree
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.PeerSubmission
@@ -79,7 +80,8 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
             .redirectError(ProcessBuilder.Redirect.DISCARD)
         builder.environment().clear()
         runCommand(builder.start(), framed, id)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("control.local_peer_delivery.start_command", failure)
         SendOutcome.Failed("the peer delivery command could not start")
     }
 
@@ -89,7 +91,8 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
             try {
                 process.outputStream.use { it.write(framed.encodeToByteArray()) }
                 true
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("control.local_peer_delivery.write_stdin", failure)
                 false
             }
         }
@@ -103,7 +106,8 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
                     SendOutcome.Submitted(id, PeerSubmission.DELIVERED)
                 else -> SendOutcome.Failed("the peer delivery command did not accept the message")
             }
-        } catch (_: TimeoutException) {
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("control.local_peer_delivery.command_timeout", failure)
             SendOutcome.Failed("the peer delivery command timed out")
         } finally {
             if (process.isAlive) ProcessTree(process).kill()
@@ -126,9 +130,11 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
             in HttpStatus.OK..HttpStatus.MAX_SUCCESS -> SendOutcome.Submitted(id, PeerSubmission.DELIVERED)
             else -> SendOutcome.Failed("the peer webhook refused the message (HTTP ${response.statusCode()})")
         }
-    } catch (_: HttpTimeoutException) {
+    } catch (failure: HttpTimeoutException) {
+        HandledFailures.record("control.local_peer_delivery.webhook_timeout", failure)
         SendOutcome.Failed("the peer webhook timed out")
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("control.local_peer_delivery.webhook_send", failure)
         SendOutcome.Failed("the peer webhook could not be reached")
     }
 

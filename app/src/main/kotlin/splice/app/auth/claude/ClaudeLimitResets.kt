@@ -38,6 +38,7 @@ import splice.accounts.pool.LoginResetSpend
 import splice.accounts.pool.LoginResets
 import splice.accounts.pool.RESET_UNCONFIRMED
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -241,7 +242,8 @@ internal class ClaudeLimitResets(
     private fun spendAnswer(body: String): SpendAnswer {
         val answer = try {
             json.parseToJsonElement(body) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("auth.claude_limit_resets.parse_spend", failure, log)
             null
         } ?: return SpendAnswer()
         val text = { element: JsonElement? -> (element as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }

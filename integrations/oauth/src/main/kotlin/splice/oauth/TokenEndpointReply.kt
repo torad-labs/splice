@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.RefreshAttempt
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 
@@ -34,7 +35,10 @@ internal class TokenEndpointReply(private val json: Json) {
         val parsed = Cancellables.runCatchingCancellable { json.parseToJsonElement(body) as? JsonObject }
         return parsed.fold(
             onSuccess = { JsonScalars.str(it, "error") == "invalid_grant" },
-            onFailure = { false },
+            onFailure = { failure ->
+                HandledFailures.record("oauth.token_endpoint.parse_invalid_grant", failure)
+                false
+            },
         )
     }
 }

@@ -4,6 +4,7 @@
 package splice.app.provider.local
 
 import splice.app.server.HealthHttp
+import splice.core.util.HandledFailures
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.io.IOException
@@ -38,14 +39,17 @@ internal class JdkLocalHttp(
     // failure, a URL no request can be built for, or an interrupt. Anything else propagates.
     override fun invoke(method: String, url: String, body: String?): LocalHttpReply? = try {
         send(method, url, body)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("provider.local_http.send", failure)
         null
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("provider.local_http.parse_url", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("provider.local_http.build_request", failure)
         null
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("provider.local_http.interrupted", failure)
         null
     }
 

@@ -16,6 +16,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
@@ -168,7 +169,10 @@ internal class SetupCommand(
 
     private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan) {
         if (plan.extras.enableDesktop) {
-            val enabled = Cancellables.runCatchingBestEffort { effects.desktop.on() }.getOrDefault(false)
+            val enabled = Cancellables.runCatchingBestEffort { effects.desktop.on() }.getOrElse { failure ->
+                HandledFailures.record("cli.setup.enable_desktop", failure)
+                false
+            }
             if (enabled) {
                 managedPolicy.offer()
             } else {
@@ -187,7 +191,7 @@ internal class SetupCommand(
         val said = mutableListOf<String>()
         prompts.spinner.start("Installing")
         val result = Cancellables.runCatchingBestEffort { runInstall(TerminalOutput { said += it }) }
-        val installed = result.fold(onSuccess = { it is InstallResult.Linked }, onFailure = { false })
+        val installed = result.getOrNull() is InstallResult.Linked
         if (installed) prompts.spinner.stop("Installed wrappers") else prompts.spinner.fail("Install failed")
         said.forEach { frame.step(it.removePrefix("splice: ")) }
         result.getOrNull()?.let { if (it is InstallResult.Refused) System.err.println("splice: ${it.sentence}") }

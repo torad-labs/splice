@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.hub.HubFields
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SecureFile
@@ -79,7 +80,8 @@ internal class HubHolderExitEvidence(
     ): Boolean = try {
         Files.createDirectories(exits)
         write(file(socket, claim.generation), receipt(socket, claim, childPid, tuple, confirmedAt))
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_exit_evidence.persist", failure)
         false
     }
 
@@ -106,7 +108,8 @@ internal class HubHolderExitEvidence(
 
     private fun read(path: Path): JsonObject? = try {
         path.takeIf(Files::isRegularFile)?.let { JsonRpcCodec().parse(Files.readString(it)) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_exit_evidence.read", failure)
         null
     }
 
@@ -126,7 +129,8 @@ internal class HubHolderExitEvidence(
     private fun write(path: Path, body: JsonObject): Boolean = try {
         SecureFile.writeAtomic0600(path, JsonWire.string(body))
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_exit_evidence.write", failure)
         false
     }
 }

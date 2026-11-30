@@ -7,6 +7,7 @@
 package splice.lifecycle.start
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -31,13 +32,17 @@ internal class SystemctlText(private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS)
             UserManagerBus.supply(ProcessBuilder(listOf("systemctl", "--user") + args))
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
-        }.getOrElse { return null }
+        }.getOrElse { failure ->
+            HandledFailures.record("unit_active_state.systemctl_start", failure)
+            return null
+        }
         return try {
             val bytes = CompletableFuture.supplyAsync { process.inputStream.readAllBytes() }
                 .get(timeoutMs, TimeUnit.MILLISECONDS)
             val answered = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) && process.exitValue() == 0
             bytes.toString(Charsets.UTF_8).takeIf { answered }
-        } catch (_: TimeoutException) {
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("unit_active_state.systemctl_timeout", failure)
             null
         } finally {
             process.destroyForcibly()

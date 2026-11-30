@@ -8,6 +8,7 @@ package splice.provider.antigravity
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -97,11 +98,15 @@ internal class ClaudeSessionRecord(
 
     /** This process's start in clock ticks since boot (/proc/<pid>/stat field 22), as Claude Code writes it on Linux;
      *  null where there is no /proc. */
-    private fun procStart(): String? = try {
-        Files.readString(Path.of(PROC, facts.pid.toString(), "stat")).substringAfterLast(')').trim().split(' ')
-            .getOrNull(START_TIME_AFTER_COMM)
-    } catch (_: IOException) {
-        null
+    private fun procStart(): String? {
+        val stat = Path.of(PROC, facts.pid.toString(), "stat")
+        if (!Files.exists(stat)) return null
+        return try {
+            Files.readString(stat).substringAfterLast(')').trim().split(' ').getOrNull(START_TIME_AFTER_COMM)
+        } catch (failure: IOException) {
+            HandledFailures.record("antigravity.session_record.proc_start", failure)
+            null
+        }
     }
 }
 

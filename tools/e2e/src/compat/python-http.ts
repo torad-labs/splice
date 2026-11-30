@@ -13,6 +13,7 @@
  */
 import { connect as netConnect, createServer as netCreateServer, type Server, type Socket } from "node:net";
 import { request as httpsRequest } from "node:https";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import {
   BadStatusLine, BrokenPipeError, IncompleteRead, OSError, osError, pyRepr,
   RemoteDisconnected, TimeoutError,
@@ -609,7 +610,9 @@ export function httpsConnection(host: string, timeoutS: number): UpstreamConnect
         req.end(body);
       });
       // A request that fails before getresponse() is awaited must not become an unhandled rejection.
-      pending.catch(() => {});
+      pending.catch((err) => {
+        recordHandledError("e2e.python-http.pending-rejection", err);
+      });
     },
     getresponse() {
       if (pending === null) throw new OSError("request() was not called");

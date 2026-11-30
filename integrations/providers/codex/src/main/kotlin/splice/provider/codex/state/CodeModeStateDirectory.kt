@@ -5,6 +5,7 @@ package splice.provider.codex.state
 import kotlinx.serialization.json.Json
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.provider.codex.CodeModeExpiredSnapshot
@@ -162,8 +163,9 @@ internal class CodeModeStateDirectory(
             waiting.forEach { pending ->
                 try {
                     pending.read.get()
-                } catch (_: ExecutionException) {
+                } catch (failure: ExecutionException) {
                     // Its own turn meets it again.
+                    HandledFailures.record("codex.state_directory.parallel_read_retry", failure)
                 }
             }
             return paths.filter(Files::exists).mapNotNull(::read)
@@ -171,7 +173,8 @@ internal class CodeModeStateDirectory(
 
         private fun sizeOf(file: Path): Long = try {
             Files.size(file)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("codex.state_directory.file_size", failure)
             0L
         }
     }
@@ -249,7 +252,8 @@ internal class CodeModeStateDirectory(
             try {
                 Files.deleteIfExists(lock)
                 false
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("codex.state_directory.drop_orphan_lock", failure)
                 true
             }
         }
@@ -281,7 +285,8 @@ internal class CodeModeStateDirectory(
                     "(${SafeFailureText.render(failure)}): it stays",
             )
             return null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("codex.state_directory.decode_conversation", failure)
             "it is not code-mode state"
         }
         log("[code-mode] conversation file ${file.fileName} unreadable ($why): removed, so its scripts are dropped")

@@ -3,6 +3,7 @@ package splice.app.sources.observability.cursor
 import splice.app.sources.observability.PerfSourceCosts
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -56,13 +57,16 @@ internal class PerfCommittedCursors(
             lease.retain(page, reader.retainedBytes)
             retained = true
             page
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_committed_cursors.execute_missing", failure)
             failure(request, "expired", "cursor_snapshot_expired")
         } catch (failure: PerfReadRefusal) {
             failed(request, failure.issue)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_committed_cursors.execute_io", failure)
             failure(request, "expired", "cursor_read_error")
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_committed_cursors.execute_malformed", failure)
             failure(request, "invalid", "cursor_malformed")
         } finally {
             if (!retained) lease.close()

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import splice.core.memory.HeapReservations
 import splice.core.util.Cancellables
 import splice.core.util.FileTightening
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlForce
 import splice.core.util.JsonlSink
 import splice.core.util.SecureFile
@@ -109,9 +110,9 @@ internal object CodeModeStateJournal {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 FileChannel.open(parent, StandardOpenOption.READ).use { force.force(parent, it) }
             } finally {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingBestEffort { Files.deleteIfExists(temporary) },
-                    "checkpoint temp cleanup is best-effort",
+                    "codex.state_journal.delete_checkpoint_temp",
                 )
             }
         }
@@ -152,7 +153,8 @@ internal object CodeModeStateJournal {
     fun outgrown(path: Path, liveBytes: Long): Boolean {
         val size = try {
             Files.size(path)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("codex.state_journal.size_vanished", failure)
             return false
         }
         return size > COMPACT_FLOOR_BYTES && size > liveBytes * COMPACT_RATIO

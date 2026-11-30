@@ -11,6 +11,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
 import splice.core.config.StatePaths
 import splice.core.mcp.McpUserRegistry
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -92,7 +93,8 @@ public class HostedMcpOverlay(
     private fun servers(): JsonObject? = try {
         Json.parseToJsonElement(Files.readString(home.resolve(Keys.CLAUDE_JSON))).jsonObject[Keys.MCP_SERVERS]
             as? JsonObject
-    } catch (ignored: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("hosted_mcp_overlay.claude_json_absent", failure)
         null
     } catch (unreadable: IOException) {
         log("[mcp] ~/.claude.json unreadable, plain claude runs its own: ${SafeFailureText.render(unreadable)}\n")

@@ -20,6 +20,7 @@
 package splice.upstream.transport
 
 import io.ktor.utils.io.ClosedByteChannelException
+import splice.core.util.HandledFailures
 import splice.upstream.retry.MS_PER_S
 import java.io.EOFException
 import java.io.IOException
@@ -137,7 +138,8 @@ public object TransportFaultLine {
     private fun endpoint(url: String?): String {
         val parsed = try {
             url?.let(::URI)
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("upstream.transport_fault_line.parse_uri", failure)
             null
         }
         val host = parsed?.host ?: return "the upstream"

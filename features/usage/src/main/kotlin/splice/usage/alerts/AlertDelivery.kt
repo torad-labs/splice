@@ -30,6 +30,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -130,7 +131,10 @@ internal class WebhookFailure(private val url: String) {
 
     private fun host(): String = Cancellables.runCatchingCancellable { URI.create(url).host }.fold(
         onSuccess = { it ?: UNNAMED_HOST },
-        onFailure = { UNNAMED_HOST },
+        onFailure = { failure ->
+            HandledFailures.record("webhook_failure.parse_host", failure)
+            UNNAMED_HOST
+        },
     )
 }
 

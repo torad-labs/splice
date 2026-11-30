@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.upstream.codemode.json.CodeModeJson
 import splice.upstream.codemode.json.CodeModeJsonException
@@ -43,7 +44,8 @@ public object CodeModeMcpRpcErrors {
         val value = error["data"]?.takeUnless { it is JsonNull } ?: return ""
         return try {
             "(${JsonWire.string(CodeModeJson.normalize(value))})"
-        } catch (_: CodeModeJsonException) {
+        } catch (failure: CodeModeJsonException) {
+            HandledFailures.record("codex.mcp_rpc_errors.normalize_data", failure)
             null
         }
     }

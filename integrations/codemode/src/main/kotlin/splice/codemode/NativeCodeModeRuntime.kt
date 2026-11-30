@@ -27,6 +27,7 @@ import splice.codemode.nativehost.trace.NativeTracing
 import splice.codemode.nativehost.trace.NativeTracingProvider
 import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.CodeModeCell
@@ -174,9 +175,12 @@ public class NativeCodeModeRuntime(
     override fun closeSession(sessionKey: String) {
         val session = sessions.remove(sessionKey) ?: return
         scope.launch {
-            Cancellables.runCatchingBestEffort {
-                session.host.operation(NativeRequests.session("session/shutdown", session.id)).response.await()
-            }
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort {
+                    session.host.operation(NativeRequests.session("session/shutdown", session.id)).response.await()
+                },
+                "codemode.nativeRuntime.closeSession",
+            )
         }
     }
 

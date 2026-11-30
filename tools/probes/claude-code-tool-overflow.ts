@@ -7,6 +7,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 const limitChars = 20_000;
 const windowTokens = 272_000;
@@ -53,7 +54,11 @@ async function port(): Promise<number> {
 async function ready(head: number, child: ReturnType<typeof spawn>, log: () => string): Promise<void> {
   for (let i = 0; i < 120; i++) {
     if (child.exitCode !== null) throw new Error("daemon exited: " + log().slice(-300));
-    try { if ((await fetch("http://127.0.0.1:" + head + "/health")).ok) return; } catch {}
+    try {
+      if ((await fetch("http://127.0.0.1:" + head + "/health")).ok) return;
+    } catch (err) {
+      recordHandledError("probe.tool-overflow.health-poll", err);
+    }
     await Bun.sleep(250);
   }
   throw new Error("daemon did not open head: " + log().slice(-300));
@@ -207,7 +212,10 @@ async function inside(client: string, jar: string, delayMs: number, profile: Pro
                 if (bill) recorded.usage = { ...recorded.usage, ...Object.fromEntries(
                   Object.entries(bill).filter((entry): entry is [string, number] => typeof entry[1] === "number"),
                 ) };
-              } catch { /* Comments and non-JSON SSE data carry no evidence fields. */ }
+              } catch (err) {
+                if (!(err instanceof SyntaxError)) throw err;
+                recordHandledError("probe.tool-overflow.sse-json", err);
+              }
             }
             wire = (wire + part.toString()).slice(-2000);
             if (recorded.progressAtMs === undefined && wire.includes("[splice] holding this turn open")) {
@@ -264,7 +272,10 @@ async function inside(client: string, jar: string, delayMs: number, profile: Pro
             resultText = String(event.result ?? "").slice(0, 160);
             child.stdin.end();
           }
-        } catch {}
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err;
+          recordHandledError("probe.tool-overflow.stdout-json", err);
+        }
       }
     });
     const timer = setTimeout(() => child.kill("SIGTERM"), measuredWindow ? 450_000 : Math.max(100_000, delayMs + 80_000));

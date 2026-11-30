@@ -63,10 +63,14 @@ public object JsonlAppendProof {
         )
     }
 
-    internal fun before(file: Path): JsonlFileVersion? = try {
-        version(file)
-    } catch (_: NoSuchFileException) {
-        null
+    internal fun before(file: Path): JsonlFileVersion? {
+        if (!Files.exists(file)) return null
+        return try {
+            version(file)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("jsonl_append_proof.stat_vanished", failure, LogSink {})
+            null
+        }
     }
 
     @Synchronized

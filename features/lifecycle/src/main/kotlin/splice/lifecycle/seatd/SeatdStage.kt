@@ -1,5 +1,6 @@
 package splice.lifecycle.seatd
 
+import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.seatd.SeatdInstaller.Location
 import splice.lifecycle.seatd.SeatdInstaller.Result
@@ -47,11 +48,14 @@ internal class SeatdStage(
             Downloaded.Absent -> messages.absent()
             is Downloaded.Mismatch -> messages.mismatch()
         }
-    } catch (_: UpgradeFetchFailed) {
+    } catch (failure: UpgradeFetchFailed) {
+        HandledFailures.record("seatd_stage.download", failure)
         messages.download()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_stage.install_io", failure)
         messages.notWritable(versions.root)
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("seatd_stage.install_unsupported", failure)
         messages.notWritable(versions.root)
     }
 
@@ -91,15 +95,17 @@ internal class SeatdStage(
     private fun restoreQuietly(replaced: Path, targetDir: Path) {
         try {
             moveAtomic(replaced, targetDir)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Best-effort rollback of the displaced directory; the original IOException is rethrown.
+            HandledFailures.record("seatd_stage.rollback_restore", failure)
         }
     }
 
     private fun cleanup(work: Path): String? = try {
         ReleaseDirectories.discard(work)
         null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("seatd_stage.cleanup_staging", failure)
         "The temporary seatd download could not be removed from $work."
     }
 }
@@ -117,8 +123,9 @@ internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Pa
                     linkOne(normalizedBin.resolve(name), target)
                 }
             }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Linking into binDir is best-effort; the versioned install under seatdRoot is already live.
+            HandledFailures.record("seatd_bin_links.link", failure)
         }
     }
 
@@ -133,7 +140,8 @@ internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Pa
         Files.deleteIfExists(link)
         try {
             createLink(link, target)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_bin_links.relink", failure)
             restoreLink(link, existing)
         }
     }
@@ -144,7 +152,8 @@ internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Pa
         if (isChild(resolved, normalizedRoot)) return true
         val realRoot = try {
             normalizedRoot.toRealPath()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_bin_links.resolve_root", failure)
             return false
         }
         return isChild(resolved, realRoot)
@@ -159,8 +168,9 @@ internal class SeatdBinLinks(private val seatdRoot: Path, private val binDir: Pa
     private fun restoreLink(link: Path, target: Path) {
         try {
             createLink(link, target)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Best-effort restore of the previous Splice-owned symlink.
+            HandledFailures.record("seatd_bin_links.restore_link", failure)
         }
     }
 }

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.save.CodeModeStateWrite
@@ -236,7 +237,8 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
             val returnedEarly = try {
                 newer.get(1, TimeUnit.SECONDS)
                 true
-            } catch (_: java.util.concurrent.TimeoutException) {
+            } catch (failure: java.util.concurrent.TimeoutException) {
+                HandledFailures.record("test.conversation_files.await_durability", failure)
                 false
             }
             release.countDown()

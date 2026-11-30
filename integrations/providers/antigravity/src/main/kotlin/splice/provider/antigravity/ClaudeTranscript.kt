@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.client.ClaudeProjectFolder
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.JsonlSink
@@ -85,7 +86,8 @@ internal class ClaudeTranscript(config: Path, private val owner: TranscriptOwner
         if (!foldersMade) makeFolders()
         try {
             JsonlSink.appendLine(file, bytes, Long.MAX_VALUE, JsonlSink.NO_ARCHIVE, JsonlSink.PAGE_CACHE_FORCE)
-        } catch (ignored: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("antigravity.claude_transcript.missing_folder", failure)
             foldersMade = false
             makeFolders()
             JsonlSink.appendLine(file, bytes, Long.MAX_VALUE, JsonlSink.NO_ARCHIVE, JsonlSink.PAGE_CACHE_FORCE)

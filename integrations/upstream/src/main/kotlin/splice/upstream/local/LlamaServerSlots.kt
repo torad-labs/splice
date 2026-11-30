@@ -14,6 +14,7 @@ package splice.upstream.local
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.transport.LocalHttp
 
@@ -43,7 +44,8 @@ public class LlamaServerSlots(baseUrl: String, private val http: LocalHttp) {
     // A /props body that is not a JSON object carries no slot count; read() reports that absence with the reply's status.
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("upstream.llama_slots.parse_json", failure)
         null
     }
 }

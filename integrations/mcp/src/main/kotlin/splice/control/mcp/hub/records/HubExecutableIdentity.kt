@@ -1,5 +1,6 @@
 package splice.control.mcp.hub.records
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,11 +13,14 @@ internal class HubExecutableIdentity {
             val inode = attributes["ino"]
             if (device == null || inode == null) null else "$device:$inode"
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_executable_identity.io", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("mcp.hub_executable_identity.security", failure)
         null
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("mcp.hub_executable_identity.unsupported", failure)
         null
     }
 }

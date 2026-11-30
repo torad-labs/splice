@@ -1,5 +1,6 @@
 package splice.app.sources.observability
 
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -45,7 +46,8 @@ internal class PerfHistoryWriter(private val directory: Path) : AutoCloseable {
 
     private fun lock(channel: FileChannel): Boolean = try {
         channel.tryLock() != null
-    } catch (_: OverlappingFileLockException) {
+    } catch (failure: OverlappingFileLockException) {
+        HandledFailures.record("perf_history_writer.lock_overlap", failure)
         false
     }
 

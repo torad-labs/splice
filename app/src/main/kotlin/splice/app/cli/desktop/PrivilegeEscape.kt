@@ -15,6 +15,7 @@ package splice.app.cli.desktop
 
 import splice.app.desktop.setup.PROC_STATUS
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import java.io.IOException
 import java.nio.file.Files
@@ -52,10 +53,14 @@ internal class PrivilegeEscape(
     }
 
     /** Whether [status] says `NoNewPrivs: 1`. */
-    private fun noNewPrivs(): Boolean = try {
-        Files.readAllLines(status).any { it.startsWith(NO_NEW_PRIVS) && it.substringAfter(':').trim() == "1" }
-    } catch (_: IOException) {
-        false
+    private fun noNewPrivs(): Boolean {
+        if (!Files.exists(status)) return false
+        return try {
+            Files.readAllLines(status).any { it.startsWith(NO_NEW_PRIVS) && it.substringAfter(':').trim() == "1" }
+        } catch (failure: IOException) {
+            HandledFailures.record("cli.privilege_escape.read_proc_status", failure)
+            false
+        }
     }
 }
 

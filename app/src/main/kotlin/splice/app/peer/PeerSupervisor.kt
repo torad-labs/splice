@@ -23,6 +23,7 @@ import splice.app.peer.codex.CodexEnds
 import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -233,7 +234,8 @@ internal class PeerSupervisor(
         try {
             process.onExit().get(waitMs, TimeUnit.MILLISECONDS)
             true
-        } catch (_: TimeoutException) {
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("peer.supervisor.exit_timeout", failure, log)
             !process.isAlive
         }
     }

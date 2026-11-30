@@ -4,6 +4,7 @@ package splice.provider.codex
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.turn.GatewayCustomCall
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.provider.codex.callbacks.mcp.CodeModeMcpOwner
 import splice.provider.codex.callbacks.mcp.CodeModeMcpReceipts
@@ -176,7 +177,8 @@ internal class CodexCodeModeValidation(private val config: CodeModeBridgeConfig)
         return try {
             CodeModeProtocol.resultChunks(results, CodeModeLimits.MAX_RESULTS_PER_FRAME)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("codex.code_mode_validation.result_frame_size", failure)
             "code-mode result frame exceeds the size limit"
         }
     }

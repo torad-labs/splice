@@ -4,6 +4,7 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.mods.ModJar
 import splice.core.topology.mods.ModsConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.TopologyRefusal
@@ -102,8 +103,10 @@ internal class LoadedMods(
 
     fun persist() {
         val failures = downloads.distinctBy { it.second.path }.mapNotNull { (mod, artifact) ->
-            Cancellables.runCatchingCancellable { artifact.cache() }.exceptionOrNull()
-                ?.let { mod.finding("could not write the verified JAR to the state cache", "url") }
+            Cancellables.runCatchingCancellable { artifact.cache() }.exceptionOrNull()?.let { failure ->
+                HandledFailures.record("modes.external.persist_cache", failure)
+                mod.finding("could not write the verified JAR to the state cache", "url")
+            }
         }
         downloads.clear()
         if (failures.isNotEmpty()) throw TopologyRefusal(failures)

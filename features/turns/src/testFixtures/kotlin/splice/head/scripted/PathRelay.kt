@@ -4,6 +4,8 @@
 // answers a connect (Watchdog.kt launchIn, PathLiveness.agrees, UpstreamTransport.reachabilityProbe).
 package splice.head.scripted
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -85,7 +87,8 @@ public class PathRelay(private val targetPort: Int) : AutoCloseable {
             try {
                 copy(from.getInputStream(), to.getOutputStream())
                 to.shutdownOutput()
-            } catch (ignored: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("path_relay.pump", failure, LogSink {})
                 // One side reset or closed: end both, as a dropped connection ends for whoever is still reading.
                 from.close()
                 to.close()

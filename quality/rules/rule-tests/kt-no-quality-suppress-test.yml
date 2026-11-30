@@ -7,5 +7,8 @@ invalid:
   - '@Suppress("TooManyFunctions") class HeadServer'
   - '@Suppress("LongMethod") fun drive() {}'
   - '@Suppress("TooGenericExceptionCaught") fun f() {}'
+  - '@Suppress("SwallowedException") fun f() {}'
+  - '@Suppress("EmptyCatchBlock") fun f() {}'
+  - '@file:Suppress("EmptyCatchBlock")'
   - '@file:Suppress("LongMethod", "TooManyFunctions")'
   - '@kotlin.Suppress("LongMethod") class Foo'

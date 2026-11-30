@@ -23,9 +23,9 @@ valid:
     try { flush() } catch (e: IOException) { gone() } catch (e: kotlin.IllegalStateException) { gone() }
   # remedy 2 — no catch_block at all: satisfied by construction, not by exemption
   - |
-    Cancellables.discard(
+    HandledFailures.recordResult(
         Cancellables.runCatchingCleanup { coalesced.flush() },
-        "turn-finally flush on a possibly-dead socket",
+        "wire.turn_finally_flush",
     )
   # a broad catch is a DIFFERENT wall's business (kt-catch-swallows-cancellation), not this one
   - |

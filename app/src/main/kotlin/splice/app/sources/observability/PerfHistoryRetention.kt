@@ -1,6 +1,7 @@
 package splice.app.sources.observability
 
 import splice.core.perf.observation.PerfIssue
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,10 +40,12 @@ internal class PerfHistoryRetention(private val files: PerfHistoryFiles) {
                 files.write(fold.result())
             }
             minutes.forEach(files::remove)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_history_retention.compact_io", failure)
             unfolded += hour
             issues += PerfIssue("hour_compaction_deferred", HISTORY_SINK)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_history_retention.compact_malformed", failure)
             unfolded += hour
             issues += PerfIssue("hour_compaction_malformed", HISTORY_SINK)
         }

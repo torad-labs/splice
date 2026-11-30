@@ -68,6 +68,7 @@ import splice.core.topology.toml.TomlTextPatch
 import splice.core.util.Cancellables
 import splice.core.util.DirectoryListing
 import splice.core.util.FilesListing
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -156,7 +157,13 @@ public object TopologyFileLock {
         // A link that no longer resolves still gets a lock, beside the path the operator gave, so the save
         // goes on to the re-read that refuses it instead of failing here first.
         val target = Cancellables.runCatchingCancellable { TopologyFileTarget.of(configured) }
-            .fold(onSuccess = { it }, onFailure = { configured })
+            .fold(
+                onSuccess = { it },
+                onFailure = { failure ->
+                    HandledFailures.record("topology_writer.resolve_lock_target", failure)
+                    configured
+                },
+            )
             .toAbsolutePath()
         val lock = target.resolveSibling(".${target.fileName}.lock")
         return FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
@@ -335,9 +342,9 @@ public class TopologyWriter(
             if (made) SecureFile.writeAtomic0600(backup, existing)
             Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, composed) }.onFailure {
                 if (made) {
-                    Cancellables.discard(
+                    HandledFailures.recordResult(
                         Cancellables.runCatchingCancellable { Files.deleteIfExists(backup) },
-                        "the write's own failure is what the caller hears; this backup then goes at a later cap",
+                        "topology_writer.cleanup_backup_after_write_failure",
                     )
                 }
                 throw it
@@ -364,17 +371,14 @@ public class TopologyWriter(
         val listed = Cancellables.runCatchingCancellable {
             listing.list(backups).filter { it.fileName != kept.fileName && TopologyBackupName.isBackupOf(path, it) }
         }
-        val others = listed.getOrElse {
-            Cancellables.discard(
-                listed,
-                "a directory that cannot be listed now keeps its backups until a later edit lists it",
-            )
+        val others = listed.getOrElse { failure ->
+            HandledFailures.record("topology_writer.list_backups", failure)
             return
         }
         others.sortedByDescending { it.fileName.toString() }.drop(BACKUPS_KEPT - 1).forEach { old ->
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable { Files.deleteIfExists(old) },
-                "an old backup that cannot be deleted now is dropped at a later edit",
+                "topology_writer.delete_old_backup",
             )
         }
     }

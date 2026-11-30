@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.auth.CredentialKey
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
@@ -80,16 +81,22 @@ internal object HeadLogin {
 internal class LoginStore(private val dir: Path) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun labels(): List<String> = Cancellables.runCatchingCancellable {
-        Files.list(dir).use { entries ->
-            entries
-                .map { it.fileName.toString() }
-                .filter { it.endsWith(CREDENTIALS_FILE) }
-                .map { it.removeSuffix(CREDENTIALS_FILE) }
-                .sorted()
-                .toList()
+    fun labels(): List<String> {
+        if (!Files.exists(dir)) return emptyList()
+        return Cancellables.runCatchingCancellable {
+            Files.list(dir).use { entries ->
+                entries
+                    .map { it.fileName.toString() }
+                    .filter { it.endsWith(CREDENTIALS_FILE) }
+                    .map { it.removeSuffix(CREDENTIALS_FILE) }
+                    .sorted()
+                    .toList()
+            }
+        }.getOrElse { failure ->
+            HandledFailures.record("claude_login_files.list_labels", failure)
+            emptyList()
         }
-    }.getOrElse { emptyList() }
+    }
 
     fun selected(): String? {
         val file = dir.resolve(SELECTED_FILE)
@@ -111,8 +118,8 @@ internal class LoginStore(private val dir: Path) {
             val fields = json.parseToJsonElement(Files.readString(record(label))).jsonObject
             HeadLogin.account(fields)?.let { Record(it, stale = JsonScalars.str(fields, STALE) == "true") }
         }
-        val account = read.getOrElse {
-            Cancellables.discard(read, "an unreadable record is a legacy copy, which is never put back")
+        val account = read.getOrElse { failure ->
+            HandledFailures.record("claude_login_files.read_account_record", failure)
             null
         }
         account?.let { label to it }

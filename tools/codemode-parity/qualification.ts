@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readdir, readFile, realpath, stat, writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve, relative } from "node:path";
 import { verifiers } from "./verifiers";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 export const requiredCaseIds = [
   "runtime.module-semantics", "runtime.item-boundary", "runtime.sequential-callbacks",
@@ -43,7 +44,7 @@ export async function rawArtifactFindings(receipt: Pick<Receipt, "cases">): Prom
     try {
       const found = await artifact(entry.path);
       if (found.sha256 !== entry.sha256 || found.bytes !== entry.bytes) findings.push(`${item.id}: raw artifact changed`);
-    } catch { findings.push(`${item.id}: raw artifact is unavailable`); }
+    } catch (err) { recordHandledError("parity.qualification.verify-raw-artifact", err); findings.push(`${item.id}: raw artifact is unavailable`); }
   }
   return findings;
 }

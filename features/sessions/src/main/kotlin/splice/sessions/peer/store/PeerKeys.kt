@@ -1,5 +1,6 @@
 package splice.sessions.peer.store
 
+import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.NativeProcess
 import java.io.IOException
 import java.nio.file.Files
@@ -20,11 +21,17 @@ internal const val KEY_PREFIX = "splp_"
 public class PeerOwnedKeys internal constructor(private val folder: PeerFolder, private val keys: PeerKeys) {
     /** Read the key first, then verify the same registration still owns its hash. */
     public fun read(name: String, sessionId: String, owner: NativeProcess): String? {
-        val key = try {
-            Files.readString(folder.keyFile(name)).trim()
-        } catch (_: IOException) {
-            return null
-        }
+        val keyFile = folder.keyFile(name)
+        val key = if (!Files.exists(keyFile)) {
+            null
+        } else {
+            try {
+                Files.readString(keyFile).trim()
+            } catch (failure: IOException) {
+                HandledFailures.record("peer_owned_keys.read", failure)
+                null
+            }
+        } ?: return null
         val file = folder.read(name) ?: return null
         val recorded = file.owner ?: file.codex?.owner
         val registeredOwner = recorded?.let { NativeProcess(it.pid, it.procStart, it.pidDomain) }

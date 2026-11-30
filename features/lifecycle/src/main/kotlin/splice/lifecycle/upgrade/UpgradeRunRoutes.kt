@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 
@@ -70,8 +71,13 @@ public class UpgradeRunRoutes(private val runs: UpgradeRunsSource, private val l
         val text = call.receiveText()
         if (text.isBlank()) return JsonObject(emptyMap())
         // A body that is not JSON is the caller's, and the 400 the caller gets says so.
-        return Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) }
-            .fold(onSuccess = { it as? JsonObject }, onFailure = { null })
+        return Cancellables.runCatchingCancellable { Json.parseToJsonElement(text) }.fold(
+            onSuccess = { it as? JsonObject },
+            onFailure = { failure ->
+                HandledFailures.record("upgrade_run_routes.parse_body", failure, log)
+                null
+            },
+        )
     }
 
     /** Null for a body that is not an object or whose fields are the wrong type: `to` a string,

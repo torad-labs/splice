@@ -8,6 +8,7 @@ package splice.share
 
 import splice.core.topology.ShareConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.net.Inet4Address
@@ -19,7 +20,7 @@ import java.net.UnknownHostException
  *  same port by each of its LAN IPv4 addresses. */
 public data class ShareReach(val server: String?, val addresses: List<String>)
 
-public class ShareAddresses(private val share: ShareConfig, private val machine: String, log: LogSink) {
+public class ShareAddresses(private val share: ShareConfig, private val machine: String, private val log: LogSink) {
     private val prefixes = HostPrefixes(log)
 
     // The domains a house router, mDNS or a home DNS puts a machine's short name under, in the order a house most
@@ -49,7 +50,8 @@ public class ShareAddresses(private val share: ShareConfig, private val machine:
 
     private fun resolved(name: String): List<InetAddress> = try {
         InetAddress.getAllByName(name).toList()
-    } catch (_: UnknownHostException) {
+    } catch (failure: UnknownHostException) {
+        HandledFailures.record("share_addresses.resolve_host", failure, log)
         emptyList()
     }
 }

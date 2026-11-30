@@ -18,6 +18,7 @@ import splice.core.auth.Credentials
 import splice.core.auth.REFUSAL_FIELD
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.upstream.credentials.AccountCredentialIdentitySource
@@ -160,12 +161,15 @@ private class NativeCredentialFile(
     }
 
     /** The file's identity, size and modification time, or null when it cannot be read, so nothing is reused. */
-    private fun stampOf(): List<Any?>? = try {
-        val attributes = Files.readAttributes(path, "fileKey,size,lastModifiedTime")
-        listOf(attributes["fileKey"], attributes["size"], attributes["lastModifiedTime"])
-    } catch (_: IOException) {
-        // The parse that follows names the failure; an unstamped file is simply read again.
-        null
+    private fun stampOf(): List<Any?>? {
+        if (!Files.exists(path)) return null
+        return try {
+            val attributes = Files.readAttributes(path, "fileKey,size,lastModifiedTime")
+            listOf(attributes["fileKey"], attributes["size"], attributes["lastModifiedTime"])
+        } catch (failure: IOException) {
+            HandledFailures.record("auth.claude_native_auth.read_attributes", failure, log)
+            null
+        }
     }
 
     private fun parse(): NativeAccessToken? = Cancellables.runCatchingCancellable {

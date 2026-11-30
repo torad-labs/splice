@@ -4,6 +4,7 @@ package splice.app.cli.status
 
 import splice.core.model.PublishedRates
 import splice.core.model.RateRefresh
+import splice.core.util.HandledFailures
 import splice.lifecycle.prices.PRICE_REFRESH_HOST
 import java.io.IOException
 import java.nio.file.Files
@@ -40,7 +41,8 @@ internal class PriceTableLine(
         return try {
             Files.readString(copy).takeIf { PublishedRates.take(it) is RateRefresh.Taken }
                 ?.let { Files.getLastModifiedTime(copy).toInstant() }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("cli.price_table_line.read_copy", failure)
             null
         }
     }

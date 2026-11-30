@@ -37,6 +37,7 @@ import kotlinx.serialization.json.putJsonArray
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.SpeedCounters
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHead
@@ -167,7 +168,8 @@ public class PerfRoutes(
         val zoneText = call.request.queryParameters["time_zone"] ?: "UTC"
         val zone = try {
             ZoneId.of(zoneText)
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("perf_routes.parse_time_zone", failure)
             refuse(call, "unknown time_zone: $zoneText", HttpStatusCode.BadRequest)
             return null
         }

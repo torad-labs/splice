@@ -26,6 +26,7 @@ import kotlinx.serialization.json.put
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.registry.SessionAvailability
@@ -203,7 +204,7 @@ internal class MoveArrival(
                     attempt.pane
                 }
             }
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("move_arrival.reopen", it) }.getOrNull()
 
     /** The bottom of the attempt's screen: the question a first-run prompt holds on is the last thing on it. A screen
      *  that could not be read says so in its place, as a team start's does (TeamStart), never as no screen at all. A

@@ -10,6 +10,7 @@ package splice.provider.kimi
 
 import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -48,7 +49,7 @@ public class KimiDeviceIdentity(
             }
         }
         // Non-absence failures threw above, so a failure here is proven absence.
-        val existing = read.getOrElse { null }
+        val existing = if (failure == null) read.getOrThrow() else null
         if (!existing.isNullOrEmpty()) return existing
         val id = UUID.randomUUID().toString()
         writeSecure(deviceIdPath, id)
@@ -83,8 +84,9 @@ private class KimiHostname {
     fun defaultHostname(): String =
         try {
             InetAddress.getLocalHost().hostName
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Hostname is cosmetic header data; "unknown" is the designed fallback.
+            HandledFailures.record("kimi.device_identity.hostname", failure)
             "unknown"
         }
 }

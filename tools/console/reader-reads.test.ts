@@ -41,7 +41,7 @@ afterAll(async () => {
  *  background behind it, composited from the page's ground up. */
 async function reads(path: string, root: string, theme: "night" | "day"): Promise<Record<string, number>> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript((t) => { try { localStorage.setItem("splice-console-theme", t); } catch { /* storage off */ } }, theme);
+  await ctx.addInitScript((t) => { try { localStorage.setItem("splice-console-theme", t); } catch (err) { console.warn("[reader-reads] localStorage.setItem failed", err); } }, theme);
   const page = await ctx.newPage();
   try {
     await page.goto(`${s.url}/${path}`);

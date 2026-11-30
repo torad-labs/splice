@@ -8,6 +8,7 @@
 package splice.upstream.transport
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.FilterOutputStream
@@ -64,13 +65,13 @@ internal class CountedSocket(private val ledger: SocketLedger) : Socket() {
         key?.let(ledger::remove)
         try {
             if (isConnected && !isClosed) {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCancellable { if (!isInputShutdown) shutdownInput() },
-                    "a connection the peer already reset has no input left to shut; the close below still runs",
+                    "upstream.send_queues.shutdown_input",
                 )
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCancellable { if (!isOutputShutdown) shutdownOutput() },
-                    "a connection the peer already reset has no output left to shut; the close below still runs",
+                    "upstream.send_queues.shutdown_output",
                 )
             }
         } finally {

@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.net.URI
 import java.net.URISyntaxException
@@ -71,7 +72,8 @@ public class ServerLogins(
     public fun origin(server: String): String? {
         val uri = try {
             URI(server.trim().trimEnd('/'))
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("server_logins.parse_origin", failure)
             null
         }
         val scheme = uri?.scheme?.lowercase()?.takeIf { it == "http" || it == "https" }
@@ -85,9 +87,11 @@ public class ServerLogins(
      *  bearer. */
     public fun of(server: String): String? {
         val file = files(server)?.key ?: return null
+        if (!Files.exists(file)) return null
         return try {
             Files.readString(file).trim().takeIf(String::isNotEmpty)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("server_logins.read_key_absent", failure)
             null
         }
     }

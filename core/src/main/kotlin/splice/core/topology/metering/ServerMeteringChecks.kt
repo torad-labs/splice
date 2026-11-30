@@ -4,6 +4,7 @@ import splice.core.topology.ServerCostMeter
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.validPortRange
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.InvalidPathException
@@ -64,7 +65,8 @@ internal class ServerMeteringChecks(private val topology: Topology) {
 
     private fun validFile(text: String): Boolean = try {
         Path.of(text).toString().isNotBlank()
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("server_metering.parse_file_path", failure)
         false
     }
 
@@ -72,7 +74,8 @@ internal class ServerMeteringChecks(private val topology: Topology) {
         val uri = URI(text)
         uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null && uri.fragment == null &&
             (uri.port == -1 || uri.port in validPortRange)
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("server_metering.parse_url", failure)
         false
     }
 }

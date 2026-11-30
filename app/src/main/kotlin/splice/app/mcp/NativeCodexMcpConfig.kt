@@ -142,10 +142,10 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
             )
         } catch (cancelled: CancellationException) {
             rethrow(cancelled)
-        } catch (_: NativeCodexMcpRpcFailure) {
-            fail(CODEX_CONFIG_WRITE_REASON)
-        } catch (_: IOException) {
-            fail(CODEX_CONFIG_WRITE_REASON)
+        } catch (failure: NativeCodexMcpRpcFailure) {
+            fail(CODEX_CONFIG_WRITE_REASON, failure)
+        } catch (failure: IOException) {
+            fail(CODEX_CONFIG_WRITE_REASON, failure)
         }
     }
 
@@ -154,19 +154,20 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
             session.request("config/mcpServer/reload")
         } catch (cancelled: CancellationException) {
             rethrow(cancelled)
-        } catch (_: NativeCodexMcpRpcFailure) {
-            fail(CODEX_CONFIG_RELOAD_REASON)
-        } catch (_: IOException) {
-            fail(CODEX_CONFIG_RELOAD_REASON)
+        } catch (failure: NativeCodexMcpRpcFailure) {
+            fail(CODEX_CONFIG_RELOAD_REASON, failure)
+        } catch (failure: IOException) {
+            fail(CODEX_CONFIG_RELOAD_REASON, failure)
         }
     }
 
     private fun rethrow(cancelled: CancellationException): Nothing = throw cancelled
 
-    private fun fail(reason: String): Nothing = throw NativeCodexMcpConfigFailure(reason)
+    private fun fail(reason: String, cause: Throwable? = null): Nothing =
+        throw NativeCodexMcpConfigFailure(reason, cause)
 }
 
-internal class NativeCodexMcpConfigFailure(val reason: String) : Exception(reason)
+internal class NativeCodexMcpConfigFailure(val reason: String, cause: Throwable? = null) : Exception(reason, cause)
 
 /** Decides whether an incoming Codex MCP server entry may keep inherited env-based auth from an existing entry. */
 internal class CodexMcpAuthPolicy {

@@ -50,6 +50,8 @@ import splice.core.failure.PersistedCause
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.HeadDeps
@@ -186,14 +188,14 @@ private class TearingAnthropicUpstream {
                 val dispatched = runCatching { pool.execute { serveRecorded(socket, connection) } }
                 dispatched.exceptionOrNull()?.let { why ->
                     currentScenario.faults.add("connection $connection refused: $why")
-                    val _ = runCatching { socket.close() }
+                    HandledFailures.recordResult(runCatching { socket.close() }, "tear_test.close_refused", LogSink {})
                 }
             }
         }.apply { isDaemon = true }.start()
     }
 
     fun stop() {
-        val _ = runCatching { server.close() }
+        HandledFailures.recordResult(runCatching { server.close() }, "tear_test.close_server", LogSink {})
         val _ = pool.shutdownNow()
     }
 
@@ -225,7 +227,7 @@ private class TearingAnthropicUpstream {
         val act = scenario.nextAct()
         val out = socket.getOutputStream()
         // A client that hung up mid-response is the case under test; the socket closes regardless.
-        val _ = runCatching { respond(socket, out, act) }
+        HandledFailures.recordResult(runCatching { respond(socket, out, act) }, "tear_test.respond", LogSink {})
     }
 
     private fun respond(socket: Socket, out: OutputStream, act: Act) {
@@ -475,7 +477,9 @@ class MidStreamTearContinuesTest {
         val buffer = ByteArray(8 * 1024)
         val seen = StringBuilder()
         while (true) {
-            val n = runCatching { socket.getInputStream().read(buffer) }.getOrDefault(-1)
+            val n = runCatching { socket.getInputStream().read(buffer) }
+                .onFailure { HandledFailures.record("tear_test.drain", it, LogSink {}) }
+                .getOrDefault(-1)
             if (n < 0) break
             seen.append(String(buffer, 0, n, Charsets.UTF_8))
         }

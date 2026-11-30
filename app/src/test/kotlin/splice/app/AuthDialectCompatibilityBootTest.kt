@@ -26,7 +26,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.RefreshAttempt
 import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -54,8 +54,8 @@ private class TinyAnthropicUpstream {
                 """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
                 """{"type":"message_stop"}""",
             ).forEach { ex.responseBody.write("data: $it\n\n".toByteArray()) }
-            Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-            Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+            HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.anthropic_upstream.close_body")
+            HandledFailures.recordResult(runCatching { ex.close() }, "test.anthropic_upstream.close_exchange")
         }
         server.start()
     }

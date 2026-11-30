@@ -4,6 +4,7 @@
 // one test; the probe that talks to the runtime lives in the chat dialect.
 package splice.core.topology
 
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -19,7 +20,8 @@ internal class LocalProviderRule {
 
     private fun host(baseUrl: String): String? = try {
         URI(baseUrl).host
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("local_provider_rule.parse_base_url", failure)
         null
     }
 }

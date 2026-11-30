@@ -20,6 +20,7 @@
 package splice.app.daemon
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -66,8 +67,9 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
                     held = path
                     won = true
                 }
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
                 // An overlapping holder in this JVM is not a successor.
+                HandledFailures.record("daemon_lock.overlapping", failure)
             } finally {
                 if (!won) ch.close()
             }
@@ -80,13 +82,13 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
     }
 
     override fun close() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { lock?.release() },
-            "process-exit cleanup; the OS reclaims the lock regardless",
+            "daemon_lock.release",
         )
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { channel?.close() },
-            "process-exit cleanup; the OS reclaims the fd regardless",
+            "daemon_lock.close_channel",
         )
         // After the descriptor is gone the path is genuinely free again, so the reservation must go
         // with it — a stale entry would refuse every later acquire in this process.

@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import splice.core.config.StatePaths
 import splice.core.topology.TopologyFileTarget
 import splice.core.util.FileTightening
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import splice.upstream.codemode.ProcessDispatchers
@@ -30,12 +31,12 @@ internal class NativeCodexMcpFiles(paths: StatePaths) {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
-            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.")
-        } catch (_: SecurityException) {
-            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.")
-        } catch (_: InvalidPathException) {
-            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.")
+        } catch (failure: IOException) {
+            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.", failure)
+        } catch (failure: SecurityException) {
+            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.", failure)
+        } catch (failure: InvalidPathException) {
+            throw NativeCodexMcpConfigFailure("Could not read the Codex user configuration layer.", failure)
         }
 
     suspend fun prepareWrite(target: Path, secure: Boolean): Boolean =
@@ -48,9 +49,11 @@ internal class NativeCodexMcpFiles(paths: StatePaths) {
     private fun backupIfPresent(target: Path): Boolean =
         try {
             !Files.exists(target) || createBackup(target)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_files.backup_io", failure)
             false
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_files.backup_security", failure)
             false
         }
 
@@ -77,18 +80,22 @@ internal class NativeCodexMcpFiles(paths: StatePaths) {
         try {
             SecureFile.writeAtomic0600(target, "")
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_files.create_secure_io", failure)
             false
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_files.create_secure_security", failure)
             false
         }
 
     private fun tightenOnIo(target: Path): Boolean =
         try {
             SecureFile.ownerOnlyFile(target) !is FileTightening.Open
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_files.tighten_io", failure)
             false
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_files.tighten_security", failure)
             false
         }
 }
@@ -98,7 +105,8 @@ internal class NativeCodexMcpOwnedProcess(private val log: LogSink) {
         try {
             process.destroyForcibly()
             true
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_process.terminate", failure)
             report("terminate")
             false
         }
@@ -115,10 +123,12 @@ internal class NativeCodexMcpOwnedProcess(private val log: LogSink) {
         try {
             stream.close()
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("native_codex_mcp_process.close_${name}_io", failure)
             report(name)
             false
-        } catch (_: SecurityException) {
+        } catch (failure: SecurityException) {
+            HandledFailures.record("native_codex_mcp_process.close_${name}_security", failure)
             report(name)
             false
         }

@@ -86,8 +86,8 @@ class CodeModeNativeInterruptTest {
         try {
             interrupted(cells, "owned", "client")
             fail<Unit>("Native cancellation must propagate")
-        } catch (expected: CancellationException) {
-            assertEquals("actual cancellation", expected.message)
+        } catch (cancelled: CancellationException) {
+            assertEquals("actual cancellation", cancelled.message)
         }
         cancelled.cancellation = null
         assertTrue(interrupted(cells, "owned", "client").single().terminated)

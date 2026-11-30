@@ -2,6 +2,7 @@
 // two values the caller maps on purpose, not one null (kt-no-silent-result-collapse).
 package splice.daemonclient
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 
 /** What one control-plane call came to: an answer, a connection that never answered, or an unreadable answer. */
@@ -27,9 +28,11 @@ internal object Unanswered {
      *  failure and a malformed address or body are readings; anything else is a defect and propagates. */
     inline fun <T> read(block: () -> T): Reading<T> = try {
         Reading.Answered(block())
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("daemonClient.unanswered.io", failure)
         Reading.Refused
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("daemonClient.unanswered.malformed", failure)
         Reading.Malformed
     }
 }

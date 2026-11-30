@@ -105,13 +105,10 @@ class RequestBodyReaderTest {
                 -1
             },
         )
-        var timedOut = false
-        try {
+        val failure = runCatching {
             reader.receiveBodyBounded(ByteReadChannel(ByteArray(0)), null, 1_000)
-        } catch (_: TimeoutCancellationException) {
-            timedOut = true
-        }
-        assertTrue(timedOut)
+        }.exceptionOrNull()
+        assertTrue(failure is TimeoutCancellationException, "expected TimeoutCancellationException, got $failure")
     }
 
     @Test
@@ -127,13 +124,10 @@ class RequestBodyReaderTest {
                 -1
             },
         )
-        var cutAtTheNarrowCeiling = false
-        try {
+        val failure = runCatching {
             reader.receiveBodyBounded(ByteReadChannel(ByteArray(0)), null, 1_000)
-        } catch (_: TimeoutCancellationException) {
-            cutAtTheNarrowCeiling = true
-        }
-        assertTrue(cutAtTheNarrowCeiling, "the 1ms ceiling did not cut a 50ms read")
+        }.exceptionOrNull()
+        assertTrue(failure is TimeoutCancellationException, "the 1ms ceiling did not cut a 50ms read: $failure")
 
         ceilingMs = 10_000L
         val read = reader.receiveBodyBounded(ByteReadChannel(ByteArray(0)), null, 1_000).received()

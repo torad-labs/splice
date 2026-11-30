@@ -10,6 +10,7 @@ import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import java.io.IOException
@@ -81,7 +82,8 @@ internal class ClaudeMcpFiles(
         if (!Files.isRegularFile(path)) return null
         return try {
             JsonScalars.objectOrNull(LENIENT_JSON, Files.readString(path))
-        } catch (ignored: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("antigravity.claude_mcp.read_file", failure)
             log("[antigravity] could not read ${path.fileName}\n")
             null
         }

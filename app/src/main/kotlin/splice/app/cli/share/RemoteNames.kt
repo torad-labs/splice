@@ -12,6 +12,7 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
+import splice.core.util.HandledFailures
 import splice.share.Asked
 import splice.share.ServerProfile
 import java.net.URI
@@ -83,7 +84,8 @@ internal class RemoteNames(
         val uri = URI.create(server)
         val bare = uri.scheme == "http" && uri.port == -1
         uri.rawAuthority?.takeIf { bare }?.let { "http://$it:${ShareConfig().port}" } ?: server
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("cli.remote_names.parse_share_url", failure)
         server
     }
 
@@ -97,7 +99,8 @@ internal class RemoteNames(
         address.trimEnd('/').takeIf {
             uri.rawPath.orEmpty().trim('/').isEmpty() && uri.rawQuery == null && uri.rawFragment == null
         }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("cli.remote_names.parse_server_url", failure)
         null
     }
 

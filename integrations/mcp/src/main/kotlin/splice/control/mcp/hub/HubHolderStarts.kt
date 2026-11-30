@@ -11,6 +11,7 @@ import splice.control.mcp.hub.records.HubHolderLaunch
 import splice.control.mcp.hub.records.HubHolderRecord
 import splice.control.mcp.hub.records.HubHolderScopeClaim
 import splice.control.mcp.hub.records.KEY_HEX
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -250,7 +251,8 @@ internal class HubHolderStarts(
             channel.connect(UnixDomainSocketAddress.of(socket))
         }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_starts.accepts_socket", failure)
         false
     }
 }
@@ -265,8 +267,9 @@ private class HubHolderLaunchCleanup {
             try {
                 joined = process.waitFor(LAUNCHER_STOP_WAIT_MS, TimeUnit.MILLISECONDS)
                 if (!joined) process.destroyForcibly()
-            } catch (_: InterruptedException) {
-                interrupted = true
+            } catch (failure: InterruptedException) {
+                HandledFailures.record("mcp.hub_holder_starts.stop_interrupted", failure)
+                interrupted = Thread.interrupted() || interrupted
                 process.destroyForcibly()
             }
         }

@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,7 +39,13 @@ public class CommandRetirements(stateDir: Path) {
         // A record that cannot be read retires nothing: every command launches and installs as before.
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(ListSerializer(CommandRetirement.serializer()), Files.readString(file))
-        }.fold(onSuccess = { it }, onFailure = { emptyList() })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("command_retirements.read", failure)
+                emptyList()
+            },
+        )
     }
 
     /** The retirement of the head keyed or commanded [name], or null when it is not retired. */

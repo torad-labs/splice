@@ -17,6 +17,7 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapText
 import splice.core.storage.DayLine
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.wire.TraceKinds
 import splice.upstream.memory.JvmHeap
@@ -68,7 +69,8 @@ internal class TraceStamps(private val json: Json, private val heap: HeapReserva
                 // A torn or foreign line is counted as skipped, while capacity propagates before parsing.
                 try {
                     json.decodeFromString(TraceStamp.serializer(), staged.text)
-                } catch (_: IllegalArgumentException) {
+                } catch (failure: IllegalArgumentException) {
+                    HandledFailures.record("trace_stamps.decode", failure)
                     null
                 }?.also(staged::retain)
             }

@@ -17,7 +17,6 @@ import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 // why: register waits up to 10 s for the helper's record (spec 3.2), and revoke up to 5 s before SIGKILL; a webhook
@@ -113,19 +112,22 @@ internal class PeerCall(
     private fun peerKeyPath(name: String): Path =
         settingsDir().resolve("peers").resolve(name).resolve("peer.key")
 
-    private fun readKeyFile(path: Path, fromEnvKeyFile: Boolean): String? = try {
-        Files.readString(path).trim().takeIf { it.isNotEmpty() } ?: fail("the peer key file $path is empty")
-    } catch (_: NoSuchFileException) {
-        fail(
-            if (!fromEnvKeyFile) {
-                "${path.parent?.fileName} is not a registered peer: there is no key file at $path " +
-                    "(splice peer list shows them)"
-            } else {
-                "no registered peer has the key file $path: it was never registered, or it was revoked"
-            },
-        )
-    } catch (unreadable: IOException) {
-        fail("cannot read the peer key file $path: ${SafeFailureText.render(unreadable)}")
+    private fun readKeyFile(path: Path, fromEnvKeyFile: Boolean): String? {
+        if (!Files.exists(path)) {
+            return fail(
+                if (!fromEnvKeyFile) {
+                    "${path.parent?.fileName} is not a registered peer: there is no key file at $path " +
+                        "(splice peer list shows them)"
+                } else {
+                    "no registered peer has the key file $path: it was never registered, or it was revoked"
+                },
+            )
+        }
+        return try {
+            Files.readString(path).trim().takeIf { it.isNotEmpty() } ?: fail("the peer key file $path is empty")
+        } catch (unreadable: IOException) {
+            fail("cannot read the peer key file $path: ${SafeFailureText.render(unreadable)}")
+        }
     }
 
     /** The single peer owned by the nearest matching ancestor process in `<settings dir>/peers/`, or null. */

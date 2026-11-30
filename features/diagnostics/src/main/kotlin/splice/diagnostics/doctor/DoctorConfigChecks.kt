@@ -12,6 +12,7 @@ import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe
 import splice.topology.TopologyStatePaths
 import java.nio.file.InvalidPathException
@@ -135,7 +136,8 @@ internal class DoctorConfigChecks(
         val resolvable = try {
             Paths.get(declared)
             true
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("doctor_config_checks.state_dir_path", failure)
             false
         }
         if (resolvable) return emptyList()

@@ -6,6 +6,7 @@ package splice.core.topology
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -46,7 +47,8 @@ internal object UpstreamRules {
 
     private fun parseUri(url: String): URI? = try {
         URI(url)
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("upstream_config.parse_url", failure)
         null
     }
 

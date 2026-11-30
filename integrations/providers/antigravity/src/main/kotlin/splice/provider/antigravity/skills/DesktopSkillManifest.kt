@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import java.io.IOException
@@ -29,7 +30,8 @@ internal class DesktopSkillManifest(private val log: LogSink) {
             val bytes = Files.newInputStream(real).use { it.readNBytes(DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1) }
             bytes.takeIf { it.size <= DESKTOP_SKILL_MANIFEST_MAX_BYTES }?.decodeToString(throwOnInvalidSequence = true)
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("antigravity.skill_manifest.read", failure)
         null
     }
 

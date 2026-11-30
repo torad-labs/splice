@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -98,7 +99,8 @@ public class McpRegistryNames {
             } else {
                 fallbackRedact(raw)
             }
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("mcp_registry.redact_url_parse", failure)
             fallbackRedact(raw)
         }
     }
@@ -146,7 +148,8 @@ public class McpUserRegistry(private val paths: StatePaths) {
 
     private fun readTextOrNull(): String? = try {
         if (Files.isRegularFile(file)) Files.readString(file) else null
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_registry.read", failure)
         null
     }
 
@@ -158,7 +161,8 @@ public class McpUserRegistry(private val paths: StatePaths) {
         val rendered = json.encodeToString(JsonObject.serializer(), encode(snapshot)) + "\n"
         val current = try {
             if (Files.isRegularFile(file)) Files.readString(file) else null
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_registry.read_before_save", failure)
             null
         }
         if (current == rendered) return

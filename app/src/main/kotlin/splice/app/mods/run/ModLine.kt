@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.launch.ModsOff
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -49,7 +50,8 @@ internal object ModLine {
     /** A null decode is counted by the transport, just like a non-object or oversized line. */
     fun decode(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("mods.line.decode", failure)
         null
     }
 

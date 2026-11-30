@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import splice.core.util.Cancellables
+import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -33,9 +35,6 @@ private const val COLD_READS_AT_ONCE = 3
 // why: the hours an hour-old read left unsettled grow with every turn since, and a heap left idle is paged out, so the
 // first open after hours paid 6 to 15 s (measured live, Oct 12); a read every few minutes keeps both small and hot.
 private const val KEEP_WARM_MS = 300_000L
-
-// why: a failed refresh costs only the next open its own read, which is what it would have done anyway.
-private const val KEEP_WARM_BEST_EFFORT = "the next economics read does the work this refresh would have"
 
 // why: the console never asks further back on its own. Usage's week starts at local midnight six days back (usage.js
 // slices()), which a fall-back day pushes to 7 days 59 minutes (23:59 on Nov 7, 2026 in Chicago), and two hours cover
@@ -78,7 +77,11 @@ internal class UsageReadWarmup(
         if (synchronized(state) { !state.economicsReady }) return
         admission.withPermit {
             val read = Cancellables.runCatchingBestEffort { head.sinks.economics?.read() }
-            Cancellables.discard(read, KEEP_WARM_BEST_EFFORT)
+            HandledFailures.recordResult(
+                read,
+                "control.usage_read_warmup.keep_warm",
+                log ?: LogSink(DaemonLog::write),
+            )
         }
     }
 

@@ -565,6 +565,37 @@ class SetupCommandTest {
         }
 
         @Test
+        fun `an upgraded file whose grok head runs on another provider shows grok installed, not offered`(
+            @TempDir home: Path,
+        ) {
+            val offered = mutableListOf<String>()
+            val chrome = StringBuilder()
+            withHome(home) {
+                seedShim(home)
+                seedGrokHeadOnXai(home)
+                runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(
+                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                            pickHeads = HeadPicker { options, _ ->
+                                offered += options.map { it.value }
+                                MultiSelectOutcome.Chosen(emptyList())
+                            },
+                        ),
+                        loginHead = NO_REAL_LOGIN,
+                        detect = { emptyFacts() },
+                        effects = SetupEffects(
+                            EnvReader(System::getenv),
+                            add = ProfileAdd { error("empty tick must not add") },
+                        ),
+                    ).setup()
+                }
+            }
+            assertFalse("grok" in offered, offered.toString())
+            assertTrue("already installed: grok" in chrome.toString(), chrome.toString())
+        }
+
+        @Test
         fun `console preticks profiles whose credential is already on disk`(@TempDir home: Path) {
             var initial = emptySet<String>()
             val prompts = SetupPrompts(
@@ -682,6 +713,28 @@ class SetupCommandTest {
             dialect = "openai-responses"
             base_url = "https://x"
             auth = { kind = "grok-oauth" }
+            """.trimIndent() + "\n",
+        )
+    }
+
+    /** A file an older splice wrote: the grok plan's head keyed `grok`, on a provider keyed `xai`. */
+    private fun seedGrokHeadOnXai(home: Path) {
+        val cfg = home.resolve(".config").resolve("splice")
+        Files.createDirectories(cfg)
+        Files.writeString(
+            cfg.resolve("splice.toml"),
+            """
+            [daemon]
+            control_port = 3096
+            [providers.xai]
+            dialect = "openai-responses"
+            base_url = "https://x"
+            auth = { kind = "grok-oauth" }
+            [heads.grok]
+            provider = "xai"
+            port = 3101
+            discovery_prefix = "claude-grok--"
+            pinned_model = "grok-4.7"
             """.trimIndent() + "\n",
         )
     }

@@ -106,9 +106,11 @@ internal class SetupHeads(
         rows.forEach { frame.step("  $it") }
     }
 
-    /** The providers splice.toml holds: a plan is installed when its provider is there, with or without a head. */
+    /** The keys splice.toml already holds, providers and heads both: a plan is installed when its provider is there,
+     *  or when an upgraded file keeps a head of its name on another provider (`[heads.grok]` on `[providers.xai]`),
+     *  since `splice add` refuses that taken name and the plan would read as failed. */
     private fun installedKeys(path: Path): Set<String> = if (Files.exists(path)) {
-        TopologyLoader.parse(Files.readString(path)).providers.keys
+        TopologyLoader.parse(Files.readString(path)).let { it.providers.keys + it.heads.keys }
     } else {
         emptySet()
     }

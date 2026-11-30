@@ -437,15 +437,13 @@ context_window = 256000
 # unless discovery sets local = false; exclude = ["*"] stops discovery. Within pinned_model and model_slots
 # only, "@first" selects the first current published model after discovery filters and any head model
 # allowlist. Use it on the provider or head; no live row means no dynamic default, not a literal model.
+# To follow the live list, set discovery = { local = true } and pinned_model = "@first" on the provider.
+# To point tiers at it too, set model_slots = { opus = "@first", sonnet = "@first" } on the provider.
 # A legacy head's own pin is separate: change its pinned_model below to "@first" if wanted.
 # [providers.ollama]
 # dialect = "openai-chat"
 # base_url = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1, vLLM: :8000/v1
 # auth = { kind = "api-key", env = "OLLAMA_API_KEY" }
-# # Optional: follow the live list by setting these on the provider:
-# # discovery = { local = true }
-# # pinned_model = "@first"
-# # model_slots = { opus = "@first", sonnet = "@first" }
 # [[providers.ollama.models]]
 # id = "qwen3:4b"                          # exactly as `ollama list` / /v1/models spells it
 # label = "Qwen3 4B (local)"

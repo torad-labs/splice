@@ -1,8 +1,11 @@
 // server-keys: an operator issues, lists and revokes per-person keys from the CLI, the control plane, or (as an
 // admin) over the server listener; only a hash of each key is kept.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { json } from "./lib/harness.ts";
 import { Server, type Minted } from "./lib/server.ts";
+
+// Let real JVM CLI calls finish; Bun's test deadline can reap the daemon shared by all cases.
+setDefaultTimeout(0);
 
 let srv: Server;
 beforeAll(async () => {
@@ -61,7 +64,7 @@ test("only a hash is kept: no file in the server's home holds a key or its secre
   const secret = k.key.split("_")[2]!;
   const holding = srv.s.files().filter((f) => f.bytes.includes(secret) || f.bytes.includes(k.key)).map((f) => f.path);
   expect(holding).toEqual([]);
-}, 60_000);
+});
 
 test("a key that authenticates a turn records when it was last used", async () => {
   const k = srv.mint("uma@example.com");
@@ -70,7 +73,7 @@ test("a key that authenticates a turn records when it was last used", async () =
   const used = rowOf(k.prefix)!.last_used_at;
   expect(used).not.toBeNull();
   expect(Math.abs(Date.parse(used!) - Date.now())).toBeLessThan(120_000);
-}, 60_000);
+});
 
 test("revoke-person revokes every key of that person on the next request, and no one else's", async () => {
   const a1 = srv.mint("olga@example.com");
@@ -85,7 +88,7 @@ test("revoke-person revokes every key of that person on the next request, and no
   expect((await srv.turn(b.key)).status).toBe(200);
   for (const k of [a1, a2]) expect(rowOf(k.prefix)!.revoked_at).not.toBeNull();
   expect(rowOf(b.prefix)!.revoked_at).toBeNull();
-}, 90_000);
+});
 
 test("a key made to expire works until it expires, then is refused saying it expired", async () => {
   const k = srv.mint("ezra@example.com", ["--expires", "6s"]);
@@ -95,7 +98,7 @@ test("a key made to expire works until it expires, then is refused saying it exp
   const t = await srv.turn(k.key);
   expect(t.status).toBe(401);
   expect(t.error?.message.toLowerCase()).toContain("expired");
-}, 60_000);
+});
 
 test("a plain owner can mint, list and use a key without an email", async () => {
   const k = srv.mint("CI-Worker");
@@ -103,7 +106,7 @@ test("a plain owner can mint, list and use a key without an email", async () => 
   const rows = list(["--person", "CI-Worker"]).rows.map(({ prefix, person }) => ({ prefix, person }));
   expect(rows).toEqual([{ prefix: k.prefix, person: "ci-worker" }]);
   expect((await srv.turn(k.key)).status).toBe(200);
-}, 60_000);
+});
 
 test("an owner containing a slash is refused", () => {
   const r = srv.cli(["server", "key", "create", "--person", "ci/ops", "--json"]);
@@ -128,7 +131,7 @@ test("the control plane issues, lists and revokes keys with the management key, 
   expect((await srv.turn(c2.key)).status).toBe(401);
   const anon = await fetch(`http://127.0.0.1:${srv.s.controlPort}/api/server/keys`);
   expect(anon.status).toBe(401);
-}, 90_000);
+});
 
 test("an admin's key manages keys over the server listener; another person's key is refused 403", async () => {
   const ops = srv.mint("ops@example.com");
@@ -146,4 +149,4 @@ test("an admin's key manages keys over the server listener; another person's key
   const gone = await fetch(`${srv.base}/server/api/keys/${nina.prefix}`, { method: "DELETE", headers: auth(ops.key) });
   expect(gone.status).toBeLessThan(300);
   expect((await srv.turn(nina.key)).status).toBe(401);
-}, 90_000);
+});

@@ -17,7 +17,7 @@ setDefaultTimeout(120_000);
 
 const ASTRA_BIG = "claude-astra--astra-large";
 const DOOR_FIRST = "splice claude door";
-const BACK = "splice claude head";
+const BACK = "splice console";
 
 let anthropic: Provider;
 let astra: Upstream;
@@ -93,26 +93,12 @@ describe("adds-says", () => {
     expect(r.out + r.err).not.toMatch(/deprecated/i);
   });
 
-  test("splice claude door moves claude and says Claude's models stop running in it until splice claude head", async () => {
+  test("splice claude door moves claude and says Claude's models stop running in it until a Claude account is added", async () => {
     const said = toDoor(s);
     expect(lane(s).lane).toBe("door");
     expect(said).toMatch(/Claude/);
     expect(said).toContain(BACK);
     // on the door lane too, a launch of claude carries no notice
     expect(await notice(s, "claude")).toBe("");
-  });
-
-  test("splice claude head brings claude back to its head, and says nothing of heads going away", () => {
-    const r = s.cli(["claude", "head"]);
-    expect(r.code).toBe(0);
-    expect(lane(s).lane).toBe("head");
-    expect(r.out + r.err).not.toMatch(/deprecated|going away/i);
-  });
-
-  test("with no claude head, splice claude head refuses and changes nothing", () => {
-    const before = lane(bare).lane;
-    const r = bare.cli(["claude", "head"]);
-    expect(r.code).not.toBe(0);
-    expect(lane(bare).lane).toBe(before);
   });
 });

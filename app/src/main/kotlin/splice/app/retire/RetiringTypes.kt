@@ -1,5 +1,5 @@
-// NEW: head-catalog (gw-retire). What retiring reads of a head and of the lane `claude` is on, kept apart from
-// HeadRetirement so the types it is built from and the work it does are read on their own.
+// NEW: head-catalog (gw-retire). What retiring reads of an old command (a head) and of the lane `claude` is on, kept
+// apart from HeadRetirement so the types it is built from and the work it does are read on their own.
 package splice.app.retire
 
 import java.nio.file.Path
@@ -27,9 +27,6 @@ internal interface RetiringLane {
 
     /** `claude` put on the Splice gateway as `splice claude door` puts it, said. */
     suspend fun toGateway(): String
-
-    /** `claude` put back on its head as `splice claude head` puts it, said. */
-    suspend fun toHead(): String
 
     /** The selectors [key]'s models run as in `claude`'s list, as `splice claude --json` lists them. */
     suspend fun selectors(key: String): List<String>

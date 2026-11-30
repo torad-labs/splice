@@ -11,7 +11,7 @@ splice runs as one JVM process, the daemon (`splice daemon`; `splice start` star
 | Listener | Address | Configured by | What it serves |
 | --- | --- | --- | --- |
 | Control port | `127.0.0.1:3096` | `control_port` under `[daemon]`; the `SPLICE_CONTROL_PORT` variable wins over it | The control API (`/api/...`), the console, and the **door** at `/door` (the older `/desktop` path reaches the same routes). |
-| Head listeners (legacy) | `127.0.0.1:<port>` for each head | the required `port` on each `[heads.<key>]` | One provider and one model list per head command, such as `claudex` or `claude-grok`. Deprecated: see [Retire custom heads](#retire-custom-heads). |
+| Head listeners (legacy) | `127.0.0.1:<port>` for each head | the required `port` on each `[heads.<key>]` | One provider and one model list per head command, such as `claudex` or `claude-grok`. Deprecated: see [Retire custom heads](#clear-old-commands). |
 | Share listener | `0.0.0.0:3097` | `[share]` (`enabled`, `port`), written by `splice share on` | The door only, to your LAN; see [Use one machine's door from another](#use-one-machines-door-from-another). |
 | Team server | the `listen` address | `[server]`; off without `listen` | A keyed door for other people; see [Team server mode](team-server-mode.md). |
 
@@ -31,9 +31,8 @@ The **door** is the gateway on the local control port (default `http://127.0.0.1
 
 | Command | What it does |
 | --- | --- |
-| `splice claude` or `splice claude --json` | Show the lane, door address, starting model and why it was chosen, the model picker, and omitted providers or heads with reasons. `splice status` and `splice doctor` also show the lane. |
+| `splice claude` or `splice claude --json` | Show the lane, door address, starting model and why it was chosen, the model picker, and omitted providers with reasons. `splice status` and `splice doctor` also show the lane. |
 | `splice claude door [--model <selector>]` | Link plain `claude` to splice if needed and put new sessions on the gateway. An explicit starting selector must be served by the door. With no `claude` in `~/.local/bin`, the Claude Code your shell's PATH runs (npm, Homebrew, a version manager) is linked there. It refuses, changing nothing, when there is no Claude Code on PATH or your shell would not reach `~/.local/bin/claude` (another `claude` earlier on PATH, or `~/.local/bin` not on PATH), and says what to change. |
-| `splice claude head` | Return new `claude` sessions to the configured head whose command is `claude`, if there is one. Clears the saved door model and removes splice's own `/login` file. Existing door sessions keep running. |
 | `splice claude check [--json]` | Check whether plain `claude` on the gateway is the one way Claude Code starts through splice, and whether those launches see one model list. Exits 0 only when both checks pass. |
 
 The selected lane and starting model are saved in `~/.splice/state/claude-lane.json` by default and survive restarts and upgrades. Without an explicit lane, a configured local head or remote command named `claude` takes precedence; otherwise a splice-linked `claude` uses the door. **New in 0.7.0:** `splice setup` no longer wraps plain `claude`; it offers a side-by-side launcher instead. An existing wrap is not removed on upgrade. To unwrap plain `claude` and use Anthropic directly again, turn off **Send the claude command through splice** under **Providers → Anthropic** in the console. Switching to the head lane is not the same as unwrapping.
@@ -319,18 +318,18 @@ Put each `drop_blocks` marker on its own line. For `drop_blocks = ["team-notes"]
 
 Splice removes one `--profile <name>` or `--profile=<name>` before handing arguments to Claude Code; a `--` ends splice option parsing. A missing name, duplicate flag or unknown profile is an error. Before each launch, splice rebuilds its owned profile folder and sets `CLAUDE_CONFIG_DIR` to that folder for the child process. The source override applies only to `.claude.json`: settings and tools still come from `~/.claude`, and the project and session folders still link there so resume works. Splice strips Claude login and model-picker state and rebuilds MCP configuration from the selected source and its registry. It does not rewrite the source or take over a nonempty folder that it doesn't own.
 
-## Retire custom heads
+## Clear old commands
 
-**Custom heads are deprecated and will be removed in a coming release.** Commands such as `claudex`, `claude-grok`, `claude-kimi`, `claude-muse` and other head commands linked by `splice add` still work in this release. Each uses its own Claude folder and prints a warning with the replacement to type. Most run through the same gateway and model list; a head that forwards your own Claude login still runs on that login. To replace a head, start `claude` on the gateway and choose its current selector with `/model`, for example `/model claude-codex--gpt-6.2-sol`. Existing selectors keep working.
+Heads are no longer supported: type `claude` and choose a model with `/model`, for example `/model claude-codex--gpt-6.2-sol`, and every provider you connected is there. A command an earlier release linked, such as `claudex`, `claude-grok`, `claude-kimi` or `claude-muse`, is an old command. Splice makes no new one, and the `claude` lane has no head to switch to. Existing selectors keep working. These commands clear the old ones and check the machine:
 
 | Command | Effect |
 | --- | --- |
-| `splice claude retire <command-or-key>...` | Move the named heads' splice-owned launch links and settings into a dated backup. |
-| `splice claude retire --all` | Retire all eligible custom heads; upgrades do not retire them for you. |
+| `splice claude retire <command-or-key>...` | Move the named old commands' splice-owned links and settings into a dated backup. |
+| `splice claude retire --all` | Clear every old command; upgrades do not clear them for you. |
 | `splice claude restore <command-or-key>...` or `splice claude restore --all` | Restore from the latest matching backup, preserving backed-up files byte for byte. |
 | `splice claude check [--json]` | Check the resulting launch paths and picker; neither form changes settings. |
 
-Retirement leaves the head's `splice.toml` entry and provider credentials in place, so its models stay on the gateway. If you retire the head plain `claude` uses, splice puts new `claude` sessions on the gateway.
+Clearing an old command leaves its provider's `splice.toml` entry and credentials in place, so its models stay on the gateway. If you clear the command plain `claude` used, splice puts new `claude` sessions on the gateway.
 
 ## Use one machine's door from another
 

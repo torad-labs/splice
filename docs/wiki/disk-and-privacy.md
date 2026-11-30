@@ -556,16 +556,16 @@ Changed in Settings or with `PATCH /api/config`, `historyRetentionDays`, `activi
 
 ## Clean uninstall
 
-`splice uninstall` (the same as `splice uninstall --all`) removes what makes Splice run, and leaves your data:
+`splice uninstall` (`--all` reads the same) removes what makes Splice run, and leaves your data:
 
 | Removed | Left on disk |
 | --- | --- |
-| every head command, `splice` and `claude-splice` in `~/.local/bin` (your own `claude` stays) | the jar and shim in `~/.local/share/splice/` |
+| `splice`, `claude-splice` and every old command an earlier release linked in `~/.local/bin` (your own `claude` stays) | the jar and shim in `~/.local/share/splice/` |
 | on Linux, the systemd user units and sockets Splice laid (stopped, disabled, removed) | `~/.config/splice/` (topology, keys, sign-ins) |
 | Splice's `/login` command in `~/.claude` (one you wrote stays) | `~/.splice/state/` and `~/.splice/logs/` |
 | Claude Desktop's Splice configuration, put back as before `splice desktop on`, and the `Claude (Splice)` app launcher | each head's `~/.claude-<head>/` folder |
 
-`splice uninstall <head>` removes one head's command and leaves the units, since `splice.toml` still names that head.  If `claude` itself is wrapped, uninstall leaves it and says how to unwrap it (`POST /api/claude-head/unwrap` on the control plane).
+If `claude` itself is wrapped, uninstall leaves it and says how to unwrap it (`POST /api/claude-head/unwrap` on the control plane).
 
 The full uninstall also removes the bundled Splice plugin and skills it laid (`~/.claude/skills/splice/` and the `splice`, `splice-peer`, `splice-mods` and `splice-desktop-policy` skills under `~/.agents/skills/`, only where splice's marker is present). Where one of the systemd units is overridden by a unit of the same name in `~/.config/systemd/user`, that one is yours: uninstall says so and leaves it running. `splice uninstall --all` refuses to remove the head commands, and says so, when `splice.toml` cannot be read, so fix or delete the file and run it again.
 

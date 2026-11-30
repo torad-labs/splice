@@ -13,14 +13,14 @@
   runs on it with. An address naming one command, or picking a login or models, is refused: the door serves every model
   the machine has. A `[remote.<command>]` left from the per-command days still loads, and its launch prints the door's
   add.
-- **Custom heads are deprecated and will be removed in a coming release.** One Claude Code replaces them: `claude`
-  through the Splice gateway, in Claude Code's gateway mode, whose `/model` is the gateway's one list (its
-  `/v1/models`, which Claude Code discovers), the same in every session. Type `claude` and `/model <selector>` for a
-  head's model: every model name of today keeps working. Until they go, every head's command starts Claude Code
-  through the Splice gateway with no model list of its own, and says when it starts that it is going and what to type.
-  `splice claude retire --all` (or `retire <command>`) retires heads now, with a dated backup; `splice claude
-  restore` brings one back exactly as it was; `splice claude check` says whether `claude` on the Splice gateway is the
-  one way Claude Code starts here, with the one list.
+- **Heads are no longer supported: everything runs through `claude` on the gateway.** Type `claude` and
+  `/model <selector>` for any provider's model, and every model name of today keeps working. Nothing makes a new
+  command of its own: `splice install` links `splice` alone, `splice claude head` and `POST /api/claude/head` are gone, and the `head`,
+  `heads` and `command` aliases of `splice desktop --json`, `splice claude --json` and `splice sessions --json` are
+  gone (read `provider` and `providers`; `splice desktop --json`'s `last_turn` names its `provider`). `splice claude
+  retire --all` (or `retire <command>`) clears the old commands an earlier release linked, such as `claudex`, with a
+  dated backup; `splice claude restore` brings one back exactly as it was; `splice claude check` says whether
+  `claude` on the Splice gateway is the one way Claude Code starts here, with the one list. A `[heads.*]` block in an old `splice.toml` still loads.
 - **A provider is served with no head.** Every provider in `splice.toml` is assembled for the gateway from its own
   table, so the door, the door on your network, a team's door, `splice status` and `splice doctor` all read
   providers, and a `splice.toml` with no `[heads.*]` block serves all three provider formats. A provider carries

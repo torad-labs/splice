@@ -1,7 +1,6 @@
 // NEW: door-default (docs/specs/door-default.md, decision 1); gateway-no-heads. The door's providers, and those left out
 // of it, as `splice desktop --json` and `splice claude --json` give them. The models they give are the model catalog's
-// (DoorCatalog). `head` and `command` are what a head was named and run as; a provider has neither, so both carry its
-// key, for a script that reads them.
+// (DoorCatalog).
 package splice.app.desktop.catalog
 
 import kotlinx.serialization.json.JsonArray
@@ -19,14 +18,14 @@ internal class LineupJson {
     fun providers(lineup: DesktopLineup): JsonArray = buildJsonArray {
         lineup.providers.forEach { provider ->
             addJsonObject {
-                named(this, provider.key)
+                put("provider", provider.key)
                 put("listed", true)
                 status(this, provider.key)
             }
         }
         lineup.leftOut.forEach { out ->
             addJsonObject {
-                named(this, out.provider)
+                put("provider", out.provider)
                 put("listed", false)
                 put("reason", out.reason)
                 status(this, out.provider)
@@ -38,16 +37,10 @@ internal class LineupJson {
     fun leftOut(leftOut: List<LeftOut>): JsonArray = buildJsonArray {
         leftOut.forEach { out ->
             addJsonObject {
-                named(this, out.provider)
+                put("provider", out.provider)
                 put("reason", out.reason)
             }
         }
-    }
-
-    private fun named(into: JsonObjectBuilder, provider: String) {
-        into.put("provider", provider)
-        into.put("head", provider)
-        into.put("command", provider)
     }
 
     /** What [provider] says of itself now: the state of its command credential, for a provider on `auth.kind =

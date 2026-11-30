@@ -104,7 +104,7 @@ internal class UninstallCommand(
         val reason = attempt.exceptionOrNull()?.let { splice.core.util.SafeFailureText.render(it) } ?: "unknown"
         errors.line(
             "splice uninstall --all: $configPath unreadable ($reason). " +
-                "Head wrappers NOT removed; fix or delete the config and re-run",
+                "Old command links NOT removed; fix or delete the config and re-run",
         )
         return null
     }

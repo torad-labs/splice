@@ -7,7 +7,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -38,7 +37,7 @@ internal class DesktopService(
     private val lineupJson = LineupJson()
     private val catalogJson = Json { explicitNulls = false }
 
-    /** What `splice desktop --json` says: whether Desktop is on, the door, the default model, the lineup, each head
+    /** What `splice desktop --json` says: whether Desktop is on, the door, the default model, the lineup, each provider
      *  left out with the reason, each of Desktop's features in each mode, and the last turn through the door. */
     suspend fun state(): JsonObject {
         val lineup = providers.lineup()
@@ -57,7 +56,7 @@ internal class DesktopService(
             put("default_model", default)
             put("models", catalog.desktopJson())
             // What Desktop's picker holds, and whether it is still what the door would list now: Desktop discovers
-            // models only at launch, so a sign-in or an added head reaches it at the next one.
+            // models only at launch, so a sign-in or an added provider reaches it at the next one.
             val picker = catalog.desktopRead(default)
             put("picker", pickerJson(picker))
             put("picker_current", record.pickerRead?.rows?.let { it == picker }?.takeIf { mode == DesktopMode.APP })
@@ -71,7 +70,7 @@ internal class DesktopService(
                 putJsonObject("last_turn") {
                     put("at", last.at)
                     put("session_id", last.sessionId)
-                    put("head", last.head)
+                    put("provider", last.head)
                     put("model_asked", last.modelAsked)
                     put("model", last.model)
                 }
@@ -80,9 +79,9 @@ internal class DesktopService(
     }
 
     /** What `splice claude --json` says: the lane, the Splice gateway's address and the window every session on it
-     *  holds (head-catalog: every head's command starts on it, on either lane), and on the door the model a session
-     *  starts on and why, the gateway's models and the providers left out with the reason. On its head: the gateway's
-     *  models and the providers left out, less `claude`'s, whose models are Claude's. */
+     *  holds (head-catalog: every old command of an earlier release starts on it, on either lane), and on the door the
+     *  model a session starts on and why, the gateway's models and the providers left out with the reason. Off the
+     *  door: the gateway's models and the providers left out, less `claude`'s, whose models are Claude's. */
     suspend fun claudeState(): JsonObject {
         val lane = claude.lane()
         val lineup = providers.lineup()
@@ -93,7 +92,7 @@ internal class DesktopService(
                 put("window", claude.window(lineup))
                 put("models", DoorCatalog(lineup).pickerJson())
                 put("left_out", lineupJson.leftOut(lineup.leftOut.filterNot { it.forwardsClientAuth }))
-                providersJson(this, lineup)
+                put("providers", lineupJson.providers(lineup))
             }
         }
         val (starting, why) = claude.starting(lineup)
@@ -105,7 +104,7 @@ internal class DesktopService(
             put("default_from", why)
             put("models", DoorCatalog(lineup).pickerJson())
             put("left_out", lineupJson.leftOut(lineup.leftOut))
-            providersJson(this, lineup)
+            put("providers", lineupJson.providers(lineup))
             claude.login.theirs()?.let { put("own_login", it.toString()) }
         }
     }
@@ -119,14 +118,6 @@ internal class DesktopService(
 
     /** Current persisted Desktop state record. */
     fun desktopRecord(): splice.app.desktop.record.DesktopRecord = records.get()
-
-    /** [lineup]'s providers as `providers`, and again as `heads`, the name a script read them by when heads ran
-     *  them. */
-    private fun providersJson(into: JsonObjectBuilder, lineup: DesktopLineup) {
-        val listed = lineupJson.providers(lineup)
-        into.put("providers", listed)
-        into.put("heads", listed)
-    }
 
     /** Desktop's picker rows, each `{id, label}`, in order. */
     private fun pickerJson(rows: List<DesktopPickerRow>): JsonArray = buildJsonArray {

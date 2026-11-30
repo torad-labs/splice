@@ -51,7 +51,7 @@ curl -fsSL https://splice.torad.ai/download/v0.7.0/install.sh \
 3. **Download and verify.** It downloads the release's `sha256sums.txt`, then this platform's jar, checks its SHA-256 and attestation, then `splice-launch` with the same two checks ([Verification](#verification)). On Linux x86-64 it also downloads the MCP hub pair, `splice-mcp-holder` and `splice-mcp-front`, when the release lists both, and verifies them the same way. The hub needs `systemd --user`; with no pair, the daemon runs MCP servers in its own process.
 4. **Validate before anything goes live.** The candidate jar must answer `version` with `splice <version>`, and the jar and `splice-launch` must agree on both the shim generation and the release. A pair that does not match is refused with the launcher it needs.
 5. **Replace atomically.** The previous jar, shim and hub pair are copied aside, then the new files move into place. If any later step fails, the installer puts the previous files back and says `previous installation restored`. When even that fails it keeps the copies and prints the exact `mv` commands that finish the restore by hand.
-6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install --all` (links `splice` and every command your topology names into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
+6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install` (links `splice` into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
 7. **Record the release.** It writes `~/.local/share/splice/managed-install` (the marker that lets auto-update replace this install) and keeps a pristine copy of this release under `~/.local/share/splice/releases/<version>/`, with `releases/current` pointing at it and the release that was current becoming `releases/previous`. That is what [`splice upgrade --rollback`](upgrading-to-0.7.0.md#roll-back-to-064) goes back to.
 8. **Check and offer.** It runs `splice doctor` (its findings are next steps with their fixes, never an installer failure), offers `seatd`, and offers the daemon restart.
 
@@ -343,21 +343,20 @@ After any of these, `splice doctor` shows what is still open, with the fix under
 
 `splice upgrade` fetches, verifies and activates the latest release, then restarts the daemon. Its options, waits and rollback are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md).
 
-## Retire custom heads
+## Clear old commands
 
-Custom head commands such as `claudex` are deprecated: each still works, and each now starts Claude Code through the Splice gateway. Three commands move you off them, with a backup and a way back. The details, including what is backed up, are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md#the-gateway-is-one-model-list-custom-heads-are-deprecated) and [Door and launchers](door-and-launchers.md#retire-custom-heads).
+Heads are no longer supported: type `claude` and choose a model with `/model`. A command an earlier release linked, such as `claudex`, is an old command. Three commands clear it, with a backup and a way back. The details, including what is backed up, are in [Upgrading to 0.7.0](upgrading-to-0.7.0.md#the-gateway-is-one-model-list-heads-are-no-longer-supported) and [Door and launchers](door-and-launchers.md#clear-old-commands).
 
 ```bash
 splice claude check               # how Claude Code starts here, and which model lists it finds
-splice claude retire claudex      # one head's command, or: splice claude retire --all
+splice claude retire claudex      # one old command, or: splice claude retire --all
 splice claude restore claudex     # put it back exactly as it was, or: splice claude restore --all
 ```
 
 ## Uninstall and reinstall
 
 ```bash
-splice uninstall          # same as splice uninstall --all
-splice uninstall claudex  # one head's command only
+splice uninstall          # splice, claude-splice and every old command an earlier release linked
 ```
 
 `splice uninstall` removes every command link Splice made in `~/.local/bin` (your own `claude` stays), and on Linux stops, disables and removes Splice's systemd user units. It also takes Splice's `/login` out of `~/.claude`, removes the bundled plugin and skill files it laid, puts Claude Desktop back as it was before `splice desktop on`, and removes the `Claude (Splice)` app launcher. It leaves the jar, your topology, keys, sign-ins and state on disk, so you can run the install one-liner again. To re-link a default install still on disk without downloading it again, run:

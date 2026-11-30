@@ -23,7 +23,6 @@
 //   POST /api/claude/door                               {"model"?, "path"?}: `splice claude door [--model]`,
 //                                                       linking `claude` to splice where it is not yet, for the
 //                                                       shell whose PATH `path` is (ClaudeLink)
-//   POST /api/claude/head                               `splice claude head`
 //
 // The door is on the control port, whose number splice.toml fixes, so its address is the same at every start. The
 // desktop key and the terminal's key each open only the door's routes, and the management and turn keys do not open
@@ -97,7 +96,6 @@ internal class DesktopRoutes(
         route.patch("/api/desktop/harnesses") { guard.guarded(call) { harnesses.patch(call) } }
         route.get("/api/claude") { guard.guarded(call) { claudeState(call) } }
         route.post("/api/claude/door") { guard.guarded(call) { toDoor(call) } }
-        route.post("/api/claude/head") { guard.guarded(call) { act(call, CLAUDE) { it.claude.toHead() } } }
     }
 
     private suspend fun state(call: ApplicationCall) {
@@ -200,8 +198,8 @@ internal fun interface DesktopDoing {
     suspend operator fun invoke(desktop: DesktopService): DesktopAct
 }
 
-// What the routes answer before the daemon has opened the door: its heads are still starting.
-private const val NOT_OPEN = "splice desktop: the door opens once the daemon's heads are up"
+// What the routes answer before the daemon has opened the door: it is still starting.
+private const val NOT_OPEN = "splice desktop: the door opens once the daemon has finished starting"
 
 // What a caller at a door that is not there is told, after the door's own prefix.
 private const val NO_DOOR = "no door is open here; `splice desktop` says whether Desktop is on"

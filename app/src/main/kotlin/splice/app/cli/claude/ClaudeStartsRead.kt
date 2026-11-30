@@ -1,9 +1,9 @@
 // NEW: head-catalog (gw-check), split from ClaudeStarts so each file holds one job: how `splice claude check`
-// gathers what it reports. `claude` and the heads come from the daemon, which says how each command launches now
-// without launching it (HeadRetirement.launchFacts); a head's command counts while splice's link for it is in the
-// install's bin folder. The launchers on PATH and the model lists are read from the files: a head's folder (splice's,
-// which retiring removes), the person's own ~/.claude settings, every CLAUDE_CONFIG_DIR a launcher names, and the
-// managed settings, which are reported and never edited.
+// gathers what it reports. `claude` and the old commands come from the daemon, which says how each command
+// launches now without launching it (HeadRetirement.launchFacts); an old command counts while splice's link for it
+// is in the install's bin folder. The launchers on PATH and the model lists are read from the files: an old
+// command's folder (splice's, which retiring removes), the person's own ~/.claude settings, every
+// CLAUDE_CONFIG_DIR a launcher names, and the managed settings, which are reported and never edited.
 package splice.app.cli.claude
 
 import kotlinx.serialization.json.JsonArray
@@ -43,7 +43,7 @@ internal class ClaudeStartsRead(
         val lists = (headLists + own + launcherLists + managed).distinctBy { it.path.toAbsolutePath().normalize() }
         val listed = lists.map { it.path.parent.toAbsolutePath().normalize() }.toSet()
         return ClaudeStarts(
-            listOf(claude(JsonScalars.str(facts, "lane"))) + heads.mapNotNull(::head) +
+            listOf(claude(JsonScalars.str(facts, "lane"))) + heads.mapNotNull(::oldCommand) +
                 found.map { launcher(it, it.configDir?.toAbsolutePath()?.normalize() in listed) },
             lists,
         )
@@ -51,17 +51,17 @@ internal class ClaudeStartsRead(
 
     private fun claude(lane: String?): ClaudeStart {
         val on = lane == DOOR_LANE
-        val why = if (on) null else "on its head, on your own Claude login"
+        val why = if (on) null else "on your own Claude login, not the Splice gateway"
         return ClaudeStart(CLAUDE_COMMAND, CLAUDE_KIND, launchers.claude?.toString(), on, on, why)
     }
 
-    /** A head of splice.toml whose command link of splice's is still in the install's bin folder. */
-    private fun head(fact: JsonObject): ClaudeStart? {
+    /** An old command of an earlier release whose link of splice's is still in the install's bin folder. */
+    private fun oldCommand(fact: JsonObject): ClaudeStart? {
         val command = JsonScalars.str(fact, "command") ?: return null
         val link = links.own(command)?.takeIf { command != CLAUDE_COMMAND } ?: return null
         val gateway = JsonScalars.str(fact, "gateway") == "true"
         val why = if (gateway) null else "forwards your own Claude login, which the Splice gateway never carries"
-        return ClaudeStart(command, HEAD, link.toString(), gateway, gateway, why)
+        return ClaudeStart(command, OLD_COMMAND, link.toString(), gateway, gateway, why)
     }
 
     private fun launcher(found: Launcher, ownList: Boolean): ClaudeStart {

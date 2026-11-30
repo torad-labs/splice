@@ -8,7 +8,7 @@
 // splice did not start, which is accepted and said, and the hook is handed the bare command by 2.1.326.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clientHead } from "../desktop/lib/desktop.ts";
@@ -146,21 +146,6 @@ describe("door-login", () => {
     const command = slash(await session(s), "login");
     expect(command).not.toBeNull();
     expect(command!.meta.description ?? "").toMatch(/account/i);
-  });
-
-  test("splice claude head takes splice's /login out of the person's folder, and leaves one they wrote", async () => {
-    const file = join(s.home, ".claude", SPLICE_LOGIN);
-    await session(s);
-    expect(existsSync(file)).toBe(true);
-    expect(s.cli(["claude", "head"]).code).toBe(0);
-    expect(existsSync(file)).toBe(false);
-
-    const theirs = "---\ndescription: My own login\n---\nDo my own thing.\n";
-    mkdirSync(join(s.home, ".claude", "commands"), { recursive: true });
-    writeFileSync(file, theirs);
-    toDoor(s);
-    expect(s.cli(["claude", "head"]).code).toBe(0);
-    expect(readFileSync(file, "utf8")).toBe(theirs);
   });
 
   test("with no head in the door, claude still starts, and a turn is refused with a message that names /login", async () => {

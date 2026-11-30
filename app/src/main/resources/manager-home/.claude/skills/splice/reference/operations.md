@@ -334,7 +334,6 @@ What happens when they do:
 - Between two heads, that resume makes a copy of the conversation under a new session id, with its rows moved
   onto the new head's model. The original stays as the old head wrote it. The person reads one conversation
   before and after. Moved assistant rows lose their thinking blocks and name the new model; nothing else changes.
-- If you are not running, the new head is stored, and the next start resumes you on it.
 - The move is refused while you wait on an answer, when the head is the one you already run on (the manager's move
   picks no other model), or when the new head's command is not linked or cannot start. Continue on's own refusals pass
   through as they are, such as your prompt holding unsent words. A failed move puts you back where you were.
@@ -358,8 +357,7 @@ your next message, a model change can give you a different window (the context b
 this way is saved by Claude Code as the head's default, which splice's next launch of that head writes over.
 
 Source: features/sessions/src/main/kotlin/splice/sessions/http/SessionContinue.kt (lines 1-30, 56, 107, 130-131);
-TranscriptModelRewrite.kt (lines 14-20, 104); docs/specs/v0.4.0.md section 15; features/sessions/src/main/kotlin/splice/sessions/manager/ManagerMove.kt
-(the manager's own head route, `POST /api/manager/head`, read on 2026-11-10: the refusals and the keep-for-next-start path above).
+TranscriptModelRewrite.kt (lines 14-20, 104); docs/specs/v0.4.0.md section 15.
 
 ## 10. When a session is stuck
 

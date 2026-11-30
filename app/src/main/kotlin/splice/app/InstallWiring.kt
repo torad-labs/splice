@@ -32,11 +32,10 @@ internal object InstallWiring {
     /** The install verbs against the operator's terminal: stdout for progress, stderr for refusals. */
     fun command(): InstallCommand = InstallCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
 
-    /** After `splice install --all` on Linux: splice's own systemd user units, laid where systemd looks for a user's
+    /** After `splice install` on Linux: splice's own systemd user units, laid where systemd looks for a user's
      *  installed units (SpliceUnits). The daemon's runs the `splice` link this install made on the JDK it ran on, and
      *  the MCP hub's are laid when its front is installed beside the jar. */
-    fun layUnits(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    fun layUnits(env: EnvReader) {
         if (!linux()) return
         val output = TerminalOutput(::println)
         val folder = unitFolder(env, output)
@@ -50,20 +49,18 @@ internal object InstallWiring {
         folder.lay(if (unit == null) hub else hub + (DAEMON_UNIT_NAME to unit))
     }
 
-    /** After `splice uninstall --all` on Linux: the units splice laid are stopped, disabled and removed (UninstallUnits),
-     *  so neither the daemon nor the MCP hub starts again from the jar left on disk, and no socket holds splice's ports.
-     *  Uninstalling one head's command leaves them, since splice.toml still names that head. */
-    fun retireUnits(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    /** After `splice uninstall` on Linux: the units splice laid are stopped, disabled and removed (UninstallUnits),
+     *  so neither the daemon nor the MCP hub starts again from the jar left on disk, and no socket holds splice's
+     *  ports. */
+    fun retireUnits(env: EnvReader) {
         if (!linux()) return
         val output = TerminalOutput(::println)
         UninstallUnits(unitFolder(env, output), output).retire()
     }
 
-    /** After `splice uninstall --all`: splice's /login taken out of the person's Claude folder, and only splice's
+    /** After `splice uninstall`: splice's /login taken out of the person's Claude folder, and only splice's
      *  (docs/specs/door-default.md, decision 5). A /login they wrote stays. */
-    fun retireLogin(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    fun retireLogin(env: EnvReader) {
         val login = DoorLogin(UserHome.claudeDir(env), StatePaths(envReader = env).doorLoginDir)
         val output = TerminalOutput(::println)
         Cancellables.runCatchingCancellable { login.remove() }.fold(
@@ -72,10 +69,9 @@ internal object InstallWiring {
         )
     }
 
-    /** After `splice uninstall --all`: Claude Desktop put back as it was before `splice desktop on` (DesktopRetire),
+    /** After `splice uninstall`: Claude Desktop put back as it was before `splice desktop on` (DesktopRetire),
      *  and only what splice changed there. The daemon is stopped by then, so this needs none. */
-    fun retireDesktop(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    fun retireDesktop(env: EnvReader) {
         val out = TerminalOutput(::println)
         DesktopRetire(env, out).retire()
         val launchers = SideBySideLaunchers(env)
@@ -93,7 +89,7 @@ internal object InstallWiring {
     }
 
     /** An upgrade's aftercare, on Linux with the hub's front installed: the hub's units laid again where splice's own
-     *  differ from this release's, and `mcp-front.env` written again, as `splice install --all` and `splice init` lay
+     *  differ from this release's, and `mcp-front.env` written again, as `splice install` and `splice init` lay
      *  them. Nothing is enabled, started or restarted. Answers a line per thing that changed. */
     fun refreshHub(env: EnvReader): List<String> {
         if (!linux() || !frontInstalled(env)) return emptyList()
@@ -164,6 +160,3 @@ internal object InstallWiring {
         }
     }
 }
-
-// The target `splice install` and `uninstall` take for the whole of splice, not one head's command.
-internal const val ALL_OF_SPLICE = "--all"

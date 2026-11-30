@@ -81,9 +81,9 @@ private const val VERBS_USAGE =
         "  session <list|read|screen|stop|resume>|sessions [relaunch|--json]|perf|usage --json|\n" +
         "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +
-        "  claude [door|head]|restart [--now]|console [<action>]|\n" +
-        "  trace <head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
-        "  login [--no-browser | <head> [--label <name> [--discard]]]|\n" +
+        "  claude [door]|restart [--now]|console [<action>]|\n" +
+        "  trace <provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
+        "  login [--no-browser | <provider> [--label <name> [--discard]]]|\n" +
         "  key <set|list|unset>|rotate-key|logs [--provider <key>] [--tail N] [--follow]|\n" +
         "  install|uninstall|init|plugin <install|uninstall|status|show>|\n" +
         "  doctor [--json [--with-logs] [--out FILE]]|daemon|version]"
@@ -94,7 +94,7 @@ private val START_WORDS = setOf("--help", "-h", "help")
 /** The start screen: what splice is in a line, then the four commands a person begins with. */
 private const val START =
     "splice runs Claude Code on the plans you already pay for.\n\n" +
-        "  splice setup      connect a plan and install its command\n" +
+        "  splice setup      connect a provider, then run `claude`\n" +
         "  splice status     see what's running\n" +
         "  splice console    accounts, models and usage, in a browser\n" +
         "  splice doctor     anything wrong prints its fix"

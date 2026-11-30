@@ -1,15 +1,13 @@
 // NEW: door-default (docs/specs/door-default.md, decisions 1, 3 and 4). The lane the terminal's `claude` runs on, and
-// what `splice claude`, `splice claude door` and `splice claude head` do to it.
+// what `splice claude` and `splice claude door` do to it.
 //
 // With no choice made the lane is the door when splice.toml has no head whose command is `claude`, and the head when
 // it has one, so an upgrade changes no lane. A choice is kept in the lane's record. `door` refuses a `--model` the door
-// does not serve and `head` refuses with no head to go back to, each changing nothing. `head` retires the terminal's
-// key, so a session started on the door is refused from then on. The model a session starts on is Desktop's chain with
-// the picker's step (StartingModel): the `--model` named now, or the one chosen the last time, or the pinned model of
-// the first provider in the picker (a signed-in account's), or the pinned model of the first provider in the door.
-// Decision 9:
-// on its head `claude` carries the door's models, so neither move says heads are going away, and `door` on a machine
-// with a head says that Claude's models stop running in `claude` until `head`.
+// does not serve, changing nothing. The model a session starts on is Desktop's chain with the picker's step
+// (StartingModel): the `--model` named now, or the one chosen the last time, or the pinned model of the first provider
+// in the picker (a signed-in account's), or the pinned model of the first provider in the door.
+// Decision 9: `door` on a machine whose `claude` still runs on an old head says that Claude's models stop running in
+// `claude` until a Claude account is added to splice.
 package splice.app.desktop.lane
 
 import kotlinx.coroutines.sync.Mutex
@@ -34,7 +32,7 @@ internal class ClaudeLane(
     /** The door's address, the one Desktop's Code tab is given too. */
     val door: String,
     private val headHere: ClaudeHeadHere,
-    /** splice's /login in the person's Claude folder, which `door` lays and `head` takes out. */
+    /** splice's /login in the person's Claude folder, which `door` lays. */
     val login: ClaudeLogin,
 ) {
     private val lock = Mutex()
@@ -90,26 +88,6 @@ internal class ClaudeLane(
         DesktopAct.Done(moved.joinToString("; "), chosen?.let { "$it ($why)" } ?: why)
     }
 
-    /** `splice claude head`: a new `claude` session starts on its head, and one already on the door keeps running
-     *  there. Until Nov 18, 2026 the move retired the terminal's key, so every session already on the door was refused
-     *  from its next turn, mid-work. */
-    suspend fun toHead(): DesktopAct = lock.withLock {
-        if (!headHere()) {
-            return@withLock DesktopAct.Refused(
-                HttpStatus.CONFLICT,
-                "splice.toml has no head whose command is claude, so there is no head to go back to " +
-                    "(`splice add claude` adds one)",
-            )
-        }
-        // The move back takes the door's starting model with it: kept, a model named with `door --model` came back
-        // with the next `splice claude door`. On Nov 17, 2026 a Grok named at 9:33 AM, moved back from a minute later,
-        // came back that evening, and every `claude` session started or restarted with no model named ran on Grok.
-        records.update { it.copy(lane = HEAD_LANE, defaultModel = null) }
-        val moved = "claude is on its head, on your own Claude login with Claude Code's own models: a new " +
-            "`claude` session starts there, and sessions already on the Splice gateway keep running on it"
-        DesktopAct.Done(listOfNotNull(moved, login.removed()).joinToString("; "))
-    }
-
     /** Updates or clears the terminal `claude` starting model without switching lanes. */
     suspend fun setDefaultModel(model: String?): DesktopAct = lock.withLock {
         if (model == null) {
@@ -126,10 +104,9 @@ internal class ClaudeLane(
     }
 }
 
-/** What `splice claude door` adds on a machine whose `claude` has a head to run Claude's models on (decision 9). */
+/** What `splice claude door` adds on a machine whose `claude` still runs Claude's models on an old head (decision 9). */
 private const val CLAUDE_LEFT_BEHIND = "Claude's models no longer run in claude, since the door sends no Claude " +
-    "login and no Claude account is added to splice; add one with `splice console`, or `splice claude head` " +
-    "brings them back on your own login"
+    "login and no Claude account is added to splice; add one with `splice console`"
 
 /** The window a session declares with no provider in the door: Claude Code's own, until one is there to name it. */
 private const val NO_HEAD_WINDOW = 200_000L

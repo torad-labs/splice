@@ -333,7 +333,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 
 ## Legacy heads and Claude sharing
 
-`[heads.<key>]` ([HeadConfig.kt](../../core/src/main/kotlin/splice/core/topology/HeadConfig.kt), `HeadModels.kt`, `TopologySchema.kt`). Custom heads still work but are deprecated: the gateway serves providers on the door without them (see [Retire custom heads](door-and-launchers.md#retire-custom-heads)). The schema requires a port per head and assigns none; the example file uses 3099 for `claudex` and 3100 for `claude-grok`.
+`[heads.<key>]` ([HeadConfig.kt](../../core/src/main/kotlin/splice/core/topology/HeadConfig.kt), `HeadModels.kt`, `TopologySchema.kt`). Custom heads still work but are deprecated: the gateway serves providers on the door without them (see [Retire custom heads](door-and-launchers.md#clear-old-commands)). The schema requires a port per head and assigns none; the example file uses 3099 for `claudex` and 3100 for `claude-grok`.
 
 | Key | TOML type | Default | Meaning |
 |---|---|---|---|

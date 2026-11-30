@@ -5,9 +5,9 @@
 // back. The head stays in splice.toml: its provider and login keep serving the Splice gateway, and its models stay in
 // `claude`'s list under the same selectors. A head a live session runs on is refused, the sessions named, and nothing
 // is stopped. The head `claude` runs on has no link or folder of its own: retiring it puts `claude` on the Splice
-// gateway the way `splice claude door` does, and its backup records the lane it was on. Restoring puts back every
-// entry exactly as it was, and refuses a head where a path changed since, naming it. Not HeadRemoval, which drops a
-// head from splice.toml.
+// gateway the way `splice claude door` does. Restoring puts back every entry exactly as it was, and refuses a head
+// where a path changed since, naming it; it moves no lane, as `claude` has the gateway alone to run on. Not
+// HeadRemoval, which drops a head from splice.toml.
 package splice.app.retire
 
 import kotlinx.coroutines.sync.Mutex
@@ -53,7 +53,7 @@ internal class HeadRetirement(
             names.map { it to find(known, it) }
         }
         val said = mutableListOf<String>()
-        if (chosen.isEmpty()) said.add("no custom head is left to retire: `claude` on the Splice gateway is the way")
+        if (chosen.isEmpty()) said.add("no old command is left to retire: `claude` on the Splice gateway is the way")
         val ok = chosen.map { (name, head) -> retireOne(name, head, said) }.all { it }
         answer(ok, said)
     }
@@ -63,12 +63,12 @@ internal class HeadRetirement(
         val known = heads()
         val chosen = if (all) records.all().map { it.command to it } else names.map { it to records.of(it) }
         val said = mutableListOf<String>()
-        if (chosen.isEmpty()) said.add("no head is retired")
+        if (chosen.isEmpty()) said.add("no old command is retired")
         val ok = chosen.map { (name, record) ->
             when {
                 record != null -> restoreOne(record, said)
                 find(known, name) != null -> true.also { said.add("`$name` is not retired: nothing to restore") }
-                else -> false.also { said.add("no head named `$name`") }
+                else -> false.also { said.add("no old command named `$name`") }
             }
         }.all { it }
         answer(ok, said)
@@ -94,7 +94,7 @@ internal class HeadRetirement(
     private suspend fun retireOne(name: String, head: RetiringHead?, said: MutableList<String>): Boolean {
         val live = head?.let { facts.runningOn(it.key) }.orEmpty()
         return when {
-            head == null -> false.also { said.add("no head named `$name`") }
+            head == null -> false.also { said.add("no old command named `$name`") }
             records.of(head.key) != null -> true.also { said.add("`${head.command}` is already retired") }
             live.isNotEmpty() -> false.also { said.add(liveRefusal(head, live)) }
             else -> retired(head, said)
@@ -132,7 +132,7 @@ internal class HeadRetirement(
         val selectors = lane.selectors(head.key)
         val pick = head.selector?.let { "/model $it" } ?: "/model"
         return if (selectors.isEmpty()) {
-            "`${head.command}`'s models stay with its head on the Splice gateway: run `claude` and type `$pick`"
+            "`${head.command}`'s models stay on the Splice gateway: run `claude` and type `$pick`"
         } else {
             "`${head.command}`'s models stay in `claude`'s list on the Splice gateway as " +
                 "${selectors.joinToString(", ")}: run `claude` and type `$pick`"
@@ -172,7 +172,6 @@ internal class HeadRetirement(
             return false
         }
         records.restored(record.key)
-        if (manifest.lane == HEAD_LANE) said.add(lane.toHead())
         said.add("restored `${record.command}` from its backup at $dir, which stays where it is")
         return true
     }

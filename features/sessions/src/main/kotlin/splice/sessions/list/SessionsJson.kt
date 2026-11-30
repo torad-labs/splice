@@ -2,9 +2,9 @@
 // program can list the sessions it can message from here instead of keeping its own reader of Claude Code's
 // registry. One
 // document on one line: every readable registration with its identity (session id, name, pid and kernel start, socket),
-// its state as Claude Code wrote it, and how Splice judged it (live, stale or gone, and the head it talks to). Registry
-// text is passed through as written, since JSON carries it safely; a program decides what to show. A door session's
-// route is `door`, with its `door` object (command, address and machine), door-sessions, Nov 20, 2026.
+// its state as Claude Code wrote it, and how Splice judged it (live, stale or gone, and the route it talks through).
+// Registry text is passed through as written, since JSON carries it safely; a program decides what to show. A door
+// session's route is `door`, with its `door` object (command, address and machine), door-sessions, Nov 20, 2026.
 package splice.sessions.list
 
 import kotlinx.serialization.json.JsonObject
@@ -48,8 +48,7 @@ public class SessionsJson(private val output: TerminalOutput) {
         put("waitingFor", session.status.waitingFor)
         put("availability", session.availability.name.lowercase())
         put("route", SessionRouteWire.name(session.route))
-        put("head", session.head)
-        // a door row's door, left off every other row; its head stays null, as for every row that is no head's
+        // a door row's door, left off every other row
         (session.route as? SessionRoute.Door)?.let { put("door", SessionRouteWire.door(it.door)) }
         put("address", session.address)
         put("socket", process.messagingSocketPath)

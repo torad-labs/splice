@@ -76,7 +76,6 @@ describe("gw-heads", () => {
     toDoor(s);
     const door = mustGateway(await launchOf(s, "claude"));
     expect((await modelsOf(door.base, door.key)).rows.map((r) => r.id)).toEqual(fromHead);
-    expect(s.cli(["claude", "head"]).code).toBe(0);
   });
 
   test("another login's model, picked in a head's session, runs on that login alone", async () => {

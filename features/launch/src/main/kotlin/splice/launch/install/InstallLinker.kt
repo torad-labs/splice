@@ -73,7 +73,7 @@ internal class InstallLinker(
         shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
         val bin = layout.localBin(env)
         Files.createDirectories(bin)
-        val refusal = linkOne(bin, command, command, launchShim)
+        val refusal = linkOne(bin, command, launchShim)
         return if (refusal == null) InstallResult.Linked else InstallResult.Refused(refusal)
     }
 
@@ -135,8 +135,8 @@ internal class InstallLinker(
     private fun linkRefusal(bin: Path, requested: List<Pair<String, String>>, launchShim: Path): String? {
         val commands = requested.map { it.second } + SELF_COMMAND
         return commands.firstNotNullOfOrNull { command -> replaceableRefusal(bin, command) }
-            ?: requested.firstNotNullOfOrNull { (key, command) -> linkOne(bin, key, command, launchShim) }
-            ?: linkOne(bin, SELF_COMMAND, SELF_COMMAND, launchShim)
+            ?: requested.firstNotNullOfOrNull { (_, command) -> linkOne(bin, command, launchShim) }
+            ?: linkOne(bin, SELF_COMMAND, launchShim)
     }
 
     /** DR-169: [InstallLayout.wrapperLinkOrNull]'s refusal as the sentence install already uses for a bad
@@ -152,7 +152,7 @@ internal class InstallLinker(
         if (Files.exists(link, NOFOLLOW_LINKS) && !link.isSymbolicLink()) "$link exists and is not a symlink" else null
 
     /** Links one wrapper; the sentence for why it could not be, or null when it is linked. */
-    private fun linkOne(bin: Path, headKey: String, command: String, launchShim: Path): String? {
+    private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
         val link = layout.wrapperLinkOrNull(bin, command)
             ?: return "wrapper command '$command' must be a bare name directly under $bin"
         notSymlinkRefusal(link)?.let { return it }
@@ -168,7 +168,7 @@ internal class InstallLinker(
             // `splice` itself is relinked beside every wrapper, so it is announced when its link is made or changed
             // and not each time: a setup that added three commands said "installed 'splice'" five times.
             if (command != SELF_COMMAND || previous != launchShim) {
-                output.line("splice: installed '$command' -> $launchShim (head=$headKey)")
+                output.line("splice: installed '$command' -> $launchShim")
             }
             null
         } catch (e: java.io.IOException) {

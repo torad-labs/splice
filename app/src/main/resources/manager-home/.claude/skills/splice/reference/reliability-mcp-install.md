@@ -469,7 +469,7 @@ Source: `install.sh` lines 7-16, 93-147, 273-352, 397-417, 488-521, 569-592.
 | verb | does |
 |---|---|
 | `splice init` | writes the starter `splice.toml` only if absent, on Linux writes `mcp-front.env`, and places the manager's folder (`CLAUDE.md`, `.claude/settings.json`, the skill) in `manager/` beside `splice.toml`. A file the person edited is kept as they left it. The daemon does the same at every start, because auto-update swaps the jar and never reruns init |
-| `splice install [<head>\|--all]` | links the wrapper symlinks in `~/.local/bin`, and with `--all` or no word on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
+| `splice install` | links `splice` into `~/.local/bin`, and on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
 | `splice setup` | guided, needs a terminal: which plans to connect (ticking Claude wraps plain `claude`), MCP sharing. Writes nothing until confirmed |
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | seven sections: prerequisites, installation, configuration, daemon, auth, accounts, runtime. Every failing check prints its fix. `--live` sends one tiny tool call per local-runtime row and nothing else. `--json` is a redacted, shareable report |
 | `splice check-config` | the boot findings pass, no daemon. Exit 0 clean, exit 3 on any finding, all listed |
@@ -523,8 +523,8 @@ Source: `install.sh` 422-470, 529-569; `docs/wiki/upgrading-to-0.7.0.md#roll-bac
 
 ### 5.5 Uninstall
 
-`splice uninstall [<head>|--all]` removes the wrapper symlinks. `--all` includes `splice` itself. It refuses
-a name that is not a bare link under `~/.local/bin`. On Linux, `--all` (or no argument) also stops, disables and
+`splice uninstall` removes `splice` and the old command symlinks an earlier release linked. It refuses
+a name that is not a bare link under `~/.local/bin`. On Linux it also stops, disables and
 removes every systemd user unit splice laid in `~/.local/share/systemd/user`, each one known by its
 `# splice-owned unit` first line: the daemon's, the MCP hub's and the listener sockets, sockets first so no request
 starts the daemon again. That stops the daemon. A unit of the same name in `~/.config/systemd/user` is the person's

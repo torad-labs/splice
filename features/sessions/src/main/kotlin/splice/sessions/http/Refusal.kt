@@ -51,12 +51,6 @@ internal enum class Refusal(val key: String) {
     /** The manager's folder could not be made ready. */
     FOLDER_MISSING("folder_missing"),
 
-    /** The manager already runs on the head asked for. */
-    SAME_HEAD("same_head"),
-
-    /** The manager waits on an answer, which a move would type `/exit` into. */
-    WAITING("waiting"),
-
     /** It holds a feedback draft the person has not sent, which its `/exit` would ask them to send or discard: theirs
      *  to do, so nothing is typed into it (Oct 27, 2026). */
     FEEDBACK("feedback"),

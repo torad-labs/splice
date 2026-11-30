@@ -489,6 +489,6 @@ Source: `docs/specs/v0.4.0.md` section 15, `docs/wiki/console-and-sessions.md` "
 
 ## Claims not verified
 
-- The refusal reasons `waiting`, `draft` and `same_head` were checked against `Refusal.kt` and `ManagerMove.kt` on 2026-11-10, and the card's
+- The refusal reasons `waiting`, `draft` and `same_head` were checked against `Refusal.kt` on 2026-11-10, and the card's
   words against `composer.js`; the other manager route reasons were not re-read.
 - Models and Settings control labels were read by a helper from the page JS; the daemon behaviour behind each label was not traced.

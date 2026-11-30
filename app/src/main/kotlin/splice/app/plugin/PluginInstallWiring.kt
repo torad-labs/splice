@@ -1,13 +1,11 @@
-// Best-effort install and uninstall hooks for the bundled Splice plugin (`splice install --all`, `uninstall --all`).
+// Best-effort install and uninstall hooks for the bundled Splice plugin (`splice install`, `splice uninstall`).
 package splice.app.plugin
 
-import splice.app.ALL_OF_SPLICE
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 
 internal class PluginInstallWiring(private val output: TerminalOutput) {
-    fun lay(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    fun lay(env: EnvReader) {
         SplicePlugin().layDefaults(env).all().forEach { result ->
             when (result) {
                 is PluginLayResult.Written -> output.line("splice: installed Splice plugin files at ${result.dir}")
@@ -18,8 +16,7 @@ internal class PluginInstallWiring(private val output: TerminalOutput) {
         }
     }
 
-    fun retire(target: String?, env: EnvReader) {
-        if (target != null && target != ALL_OF_SPLICE) return
+    fun retire(env: EnvReader) {
         SplicePlugin().retireDefaults(env).all().forEach { result ->
             when (result) {
                 is PluginRetireResult.Removed -> output.line("splice: removed Splice plugin files from ${result.dir}")

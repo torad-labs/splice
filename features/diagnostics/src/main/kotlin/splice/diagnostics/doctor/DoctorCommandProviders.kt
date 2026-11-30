@@ -33,7 +33,7 @@ internal class DoctorCommandProviders(private val env: EnvReader) {
         }
     }
 
-    /** The `heads` of `splice claude --json`, as the daemon answers them; empty when it does not answer. */
+    /** The `providers` of `splice claude --json`, as the daemon answers them; empty when it does not answer. */
     fun heads(port: Int): List<JsonObject> {
         val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key ?: return emptyList()
         val reply = ControlPlaneClient.send("http://127.0.0.1:$port/api/claude", "GET", key) ?: return emptyList()
@@ -45,7 +45,7 @@ internal class DoctorCommandProviders(private val env: EnvReader) {
                     null
                 },
             )
-        return (state?.get("heads") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        return (state?.get("providers") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
     }
 
     private fun check(provider: String, head: String, own: List<JsonObject>): List<DoctorCheck> {

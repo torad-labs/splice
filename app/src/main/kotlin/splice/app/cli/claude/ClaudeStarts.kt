@@ -1,10 +1,10 @@
 // NEW: head-catalog (gw-check). What `splice claude check` finds: every way Claude Code starts on this machine and
-// whether each goes through the Splice gateway and gets its list, and every model list that would change a session's
-// list. `claude` and the heads are read from the daemon, which says how each command launches now without launching
-// it (HeadRetirement.launchFacts); a head's command counts while splice's link for it is in the install's bin folder.
-// The launchers on PATH and the model lists are read from the files: a head's folder (splice's, which retiring
-// removes), the person's own ~/.claude settings, every CLAUDE_CONFIG_DIR a launcher names, and the managed settings,
-// which are reported and never edited.
+// whether each goes through the Splice gateway and gets its list, and every model list that would change a
+// session's list. `claude` and the old commands are read from the daemon, which says how each command launches now
+// without launching it (HeadRetirement.launchFacts); an old command counts while splice's link for it is in the
+// install's bin folder. The launchers on PATH and the model lists are read from the files: an old command's folder
+// (splice's, which retiring removes), the person's own ~/.claude settings, every CLAUDE_CONFIG_DIR a launcher
+// names, and the managed settings, which are reported and never edited.
 package splice.app.cli.claude
 
 import kotlinx.serialization.json.JsonObject
@@ -15,8 +15,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 
-/** One way Claude Code starts: [kind] `claude`, `head` or `launcher`, where it is ([path]), whether it goes through
- *  the Splice [gateway], whether its session's list is the gateway's ([gatewayList]), and [why] when it is not. */
+/** One way Claude Code starts: [kind] `claude`, `old_command` or `launcher`, where it is ([path]), whether it goes
+ *  through the Splice [gateway], whether its session's list is the gateway's
+ *  ([gatewayList]), and [why] when it is not. */
 internal data class ClaudeStart(
     val command: String,
     val kind: String,
@@ -33,9 +34,9 @@ internal class ClaudeStarts(
     val starts: List<ClaudeStart>,
     val lists: List<FoundList>,
 ) {
-    /** Every start that is not `claude` is gone or goes through the gateway, `claude` is on it, and no head of
+    /** Every start that is not `claude` is gone or goes through the gateway, `claude` is on it, and no old command of
      *  splice's is left. */
-    val oneWay: Boolean get() = starts.all { it.gateway } && starts.none { it.kind == HEAD }
+    val oneWay: Boolean get() = starts.all { it.gateway } && starts.none { it.kind == OLD_COMMAND }
 
     /** Every start's list is the gateway's, and no model list is found. */
     val oneList: Boolean get() = starts.all { it.gatewayList } && lists.isEmpty()
@@ -72,7 +73,7 @@ internal class ClaudeStarts(
         starts.forEach { add("  ${startSaid(it)}") }
         if (lists.isNotEmpty()) add("model lists that change a session's list:")
         lists.forEach { found ->
-            val whose = if (found.splice) "splice's: retiring its head removes it" else "yours: reported, never edited"
+            val whose = if (found.splice) "splice's: retiring it removes it" else "yours: reported, never edited"
             add("  ${found.path}: ${found.keys.joinToString(", ")} ($whose)")
         }
         add(verdict())
@@ -94,11 +95,11 @@ internal class ClaudeStarts(
 
     /** What stands between this machine and one way, one list. */
     private fun inTheWay(): String {
-        val heads = named { it.kind == HEAD }
-        val past = named { !it.gateway && it.kind != HEAD }
+        val old = named { it.kind == OLD_COMMAND }
+        val past = named { !it.gateway && it.kind != OLD_COMMAND }
         val own = named { it.gateway && !it.gatewayList }
         return listOfNotNull(
-            heads?.let { "custom head commands $it (deprecated: `splice claude retire --all` retires them)" },
+            old?.let { "old commands of an earlier release  (`splice claude retire --all` retires them)" },
             past?.let { "$it past the Splice gateway" },
             own?.let { "$it with a list of its own" },
             "${lists.size} model list(s) beside the Splice gateway's".takeIf { lists.isNotEmpty() },
@@ -117,7 +118,7 @@ internal fun interface StartPick {
 
 // What a start is called plainly, and the kinds `splice claude check` reports.
 internal const val CLAUDE_KIND = "claude"
-internal const val HEAD = "head"
+internal const val OLD_COMMAND = "old_command"
 internal const val LAUNCHER_KIND = "launcher"
 
 // Claude Code's own state file, which caches what discovery found.

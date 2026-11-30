@@ -169,9 +169,6 @@ internal class DoorCatalog(
                 put("model", row.model)
                 put("label", row.label)
                 put("provider", row.provider)
-                // What a head was named and run as, kept for a script that reads them: the provider's key now.
-                put("head", row.provider)
-                put("command", row.provider)
             }
         }
     }

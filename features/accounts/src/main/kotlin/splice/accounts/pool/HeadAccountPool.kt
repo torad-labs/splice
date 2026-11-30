@@ -176,3 +176,11 @@ public data class HeadAccountSwitchView(
     val reason: String,
     val atEpochMillis: Long,
 )
+
+/** The shared gateway's view of one provider's pool, independent of which legacy heads (if any) use its credentials. */
+public data class GatewayRoster(
+    val provider: String,
+    val pool: HeadAccountPoolView,
+    val descriptions: Map<String, AuthDescription>,
+    val singleLogin: Boolean,
+)

@@ -8,9 +8,9 @@ import splice.accounts.signin.LoginStatus
 import splice.app.cli.auth.LoginCommand
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
-import splice.core.topology.BooksKeys
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.oauth.OAuthAccountFiles

@@ -124,7 +124,7 @@ class CommandParserTest {
         assertEquals(Command.Restart(now = true), parser.parse(arrayOf("restart", "--now")))
         assertEquals(Command.Install, parser.parse(arrayOf("install")))
         assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall")))
-        assertNull(parser.parse(arrayOf("install", "codex")), "install links splice alone")
+        assertNull(parser.parse(arrayOf("install", "codex")), "install takes no command")
         assertEquals(Command.Install, parser.parse(arrayOf("install", "--all")), "--all is the old spelling of bare")
         assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall", "--all")))
         assertNull(parser.parse(arrayOf("uninstall", "claudex")), "uninstall takes no command")

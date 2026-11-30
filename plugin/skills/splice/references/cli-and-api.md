@@ -11,7 +11,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice version` / `splice shim-version` | Print installed JAR version or expected launch shim version. |
 | `splice init` | Write starter `splice.toml` if absent, refresh `manager/`, and lay Linux MCP front env file. |
 | `splice setup [--update]` | Interactive setup (`--update` offers only features added since your last setup). |
-| `splice install` | Link `splice` and lay the bundled Splice plugin and, on Linux, the systemd user units. It makes no command of its own for a provider. |
+| `splice install` | Link `splice` and every command `splice.toml` names (door, remote, old commands not retired), and lay the bundled Splice plugin and, on Linux, the systemd user units. A provider gets no command of its own. |
 | `splice uninstall` | Unlink `splice` and every old command an earlier release linked (also retires systemd units, Splice's `/login`, managed plugin files, and Desktop 3P config; leaves jar, `splice.toml`, and state). |
 | `splice check-config [--fix]` | Run boot validation against `splice.toml` without starting the daemon (`--fix` opens an interactive fix session). |
 | `splice restart [--wait\|--now]` | Restart daemon (under systemd, hands over active streams with zero-cut drain; `--wait` waits for compactions; `--now` skips compaction waits). |

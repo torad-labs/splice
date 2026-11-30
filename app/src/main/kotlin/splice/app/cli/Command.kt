@@ -135,7 +135,7 @@ public sealed class Command {
     public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
-            val result = InstallWiring.command().installSplice(env)
+            val result = InstallWiring.command().install(null, env)
             if (result == InstallResult.Linked) {
                 InstallWiring.layUnits(env)
                 splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)

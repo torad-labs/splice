@@ -20,26 +20,17 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
     private val linker = InstallLinker(output, heads = heads)
     private val uninstaller = UninstallCommand(output, errors, heads = heads)
 
-    /** The commands [headArg] names, or every command for the whole install (`--all` or none), and the Antigravity
-     *  shim. `splice setup` and `splice add` link commands with this; `splice install` links `splice` alone
-     *  ([installSplice]). */
-    public fun install(headArg: String?, env: EnvReader): InstallResult = linker.install(headArg, env).also {
-        if (it is InstallResult.Linked && headArg in WHOLE_INSTALL) layShim(env)
-    }
-
-    /** `splice install`: the `splice` command linked to the launch shim, and the Antigravity shim install.sh lays
+    /** The wrappers [headArg] names; for the whole install (`--all` or none) also the Antigravity shim install.sh lays
      *  (GeminiShim), so an install from before it, or one whose bin folder moved, gets it. A shim that cannot be laid
      *  is said, as install.sh says it, and fails nothing. */
-    public fun installSplice(env: EnvReader): InstallResult = linker.installShortcut(SELF_COMMAND, env).also {
-        if (it is InstallResult.Linked) layShim(env)
-    }
-
-    private fun layShim(env: EnvReader) {
-        (GeminiShim(env).lay() as? GeminiShimLaid.Failed)?.let { failed ->
-            output.line(
-                "splice: warning: could not lay the Antigravity shim (${failed.why}); " +
-                    "Claude Desktop can't run Antigravity models",
-            )
+    public fun install(headArg: String?, env: EnvReader): InstallResult = linker.install(headArg, env).also {
+        if (it is InstallResult.Linked && headArg in WHOLE_INSTALL) {
+            (GeminiShim(env).lay() as? GeminiShimLaid.Failed)?.let { failed ->
+                output.line(
+                    "splice: warning: could not lay the Antigravity shim (${failed.why}); " +
+                        "Claude Desktop can't run Antigravity models",
+                )
+            }
         }
     }
 
@@ -48,8 +39,6 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
     /** Links a standalone side-by-side command (such as `claude-splice`) directly to the launch shim. */
     public fun installShortcut(command: String, env: EnvReader): InstallResult = linker.installShortcut(command, env)
 
-    /** `splice uninstall` passes none: every command splice linked, the `splice` command included. A name removes that
-     *  one command, as `splice remote remove` needs. */
     public fun uninstall(headArg: String?, env: EnvReader): Boolean = uninstaller.uninstall(headArg, env)
 
     /** TRUE when [command]'s link here runs splice's launch shim, so the command asks splice where to run. */

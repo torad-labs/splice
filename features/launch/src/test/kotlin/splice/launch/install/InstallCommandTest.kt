@@ -81,18 +81,6 @@ class InstallCommandTest {
     }
 
     @Test
-    fun `splice install links splice alone and no command of the topology`(@TempDir home: Path) {
-        withHome(home) {
-            seedTopology(home)
-            assertTrue(installCommand().installSplice(env = noEnv) is InstallResult.Linked)
-            val bin = home.resolve(".local").resolve("bin")
-            assertTrue(bin.resolve("splice").isSymbolicLink())
-            assertFalse(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS))
-            assertFalse(Files.exists(bin.resolve("grok"), NOFOLLOW_LINKS))
-        }
-    }
-
-    @Test
     fun `install a single head only`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)

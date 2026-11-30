@@ -422,8 +422,8 @@ splice install
 splice uninstall
 ```
 
-`install` links the `splice` command into `~/.local/bin`, pointing at the shared launch shim. It makes no command of
-its own for a provider: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
+`install` links the `splice` command and every command your `splice.toml` names (a door command, a remote command, and an old command an earlier release linked that is not retired) into `~/.local/bin`, pointing at the shared launch
+shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
 holds and says which. On Linux it also lays splice's own systemd user units in
 `$XDG_DATA_HOME/systemd/user` (`~/.local/share/systemd/user` by default): `splice.service`, the daemon's unit, which
 runs the `splice` link this install made on the JDK it ran on (when the JDK or link path holds a character a unit

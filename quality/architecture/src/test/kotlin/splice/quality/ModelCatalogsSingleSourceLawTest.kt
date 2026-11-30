@@ -878,7 +878,7 @@ class ModelCatalogsSingleSourceLawTest {
         }
         assertEquals(1, unmirrored.size, "only the catalog mirrors the example: $unmirrored")
 
-        val marker = "# No provider or head is selected on first run. Connect a plan with `splice setup`, or add a"
+        val marker = "# No provider is connected on first run. Connect a plan with `splice setup`, or add a"
         val slipped = starter.replace(
             marker,
             "$marker\n[providers.xai]\nbase_url = \"https://api.x.ai/v1\"\n" +

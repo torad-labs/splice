@@ -25,7 +25,7 @@ class DoctorTraceCheckTest {
         assertTrue(row.detail.contains("kept 3 day(s)"), row.detail)
         assertTrue(row.detail.contains("splice trace one"), row.detail)
         val fix = requireNotNull(row.fix)
-        assertTrue(fix.contains("remove overrides.trace = false from [heads.one]"), fix)
+        assertTrue(fix.contains("remove overrides.trace = \"false\" from [heads.one]"), fix)
         assertTrue(fix.contains("splice trace one --purge"), fix)
     }
 

@@ -812,7 +812,7 @@ mcp_share = true
 # say yes. An install made before this line existed keeps the 90 days it already had.
 historyRetentionDays = "35"
 
-# No provider or head is selected on first run. Connect a plan with `splice setup`, or add a
+# No provider is connected on first run. Connect a plan with `splice setup`, or add a
 # specific profile with `splice add <profile>`. The ChatGPT, Grok, Kimi and Muse sign-in examples
 # are in splice.example.toml.
 """.trimIndent() + "\n"

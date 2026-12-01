@@ -13,7 +13,7 @@ internal class ModSecretSources(
     @Volatile var providers: Map<String, ProviderConfig> = emptyMap()
 
     private val environmentNames = (names + setOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
-        .filter { HeaderRedaction.isSecret(it) || "LOGIN" in it }
+        .filter { !it.startsWith("XDG_SESSION_") && (HeaderRedaction.isSecret(it) || "LOGIN" in it) }
     private val stored = StoredCredential()
 
     fun read(): Set<String> = buildSet {

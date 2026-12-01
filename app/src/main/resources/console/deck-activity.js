@@ -127,9 +127,21 @@
     readOk = perf.some(r => r.ok) || ec.ok;
     if (lv.some(r => r.ok)) running = lv.reduce((n, r) => n + ((r.ok && r.body && r.body.turns) || []).filter(t => !t.stopped).length, 0);
     const econ = Object.fromEntries(((ec.ok && ec.body && ec.body.heads) || []).map(x => [x.key, x]));
-    // /api/economics keeps hours only under a legacy head's key; a provider it has none for draws its hours from its
-    // newest requests (up to 2000 in the window), and the strip says so when they do not reach back to its start
-    const byRows = await Promise.all(heads.map(p => (econ[p.key] ? null
+    const econPending = ((ec.ok && ec.body && ec.body.heads) || []).some(x => x && x.read_pending);
+    const perfPending = perf.some((r, i) => i % 2 === 0 && r.ok && r.body && (r.body.heads || []).some(x => x && x.read_pending));
+    if (econPending || perfPending) schedulePendingRetry();
+    // /api/economics keeps unfiltered hourly totals; fall back to the newest rows (up to 2000) when a filter is active,
+    // when economics has no row or is still warming, or when folded totals have turns the hourly rollup has not filled yet
+    const filtered = Object.keys(narrow).length > 0;
+    const econUsable = (key, totRes) => {
+      if (filtered) return false;
+      const e = econ[key];
+      if (!e || e.read_pending) return false;
+      if ((e.buckets || []).some(b => b.hour >= since && num(b.turns) > 0)) return true;
+      const hd = totRes.ok && totRes.body && (totRes.body.heads || [])[0];
+      return !(hd && hd.usage && hd.usage.totals && num(hd.usage.totals.requests) > 0);
+    };
+    const byRows = await Promise.all(heads.map((p, i) => (econUsable(p.key, perf[2 * i]) ? null
       : API.perfRequest('perf:activity:hours:' + p.key, 'GET', q(p.key, { n: '2000', usage: '0', ...narrow })).then(r => (r && r.ok && r.body && (r.body.heads || [])[0]) || null))));
     let partHours = false;
     const sess = new Map(((ss.ok && ss.body && ss.body.sessions) || []).map(s => [s.session_id, s]));
@@ -161,7 +173,7 @@
           hours[k]++; if (isFailed(r.outcome)) hfail[k]++; hval[k] += num(r.plan_value_usd) + num(r.cost_usd);
         }
       }
-      if (e) {
+      if (e && !hr) {
         eReq = eFail = eLim = eVal = ePaid = 0;
         for (const b of e.buckets || []) {
           if (b.hour < since) continue;
@@ -589,7 +601,11 @@
   }
   const tick = () => { $('#acClock').textContent = Deck.clock(); };
   tick(); setInterval(tick, 30000);
-  let reading = false, first = true, again = false;
+  let reading = false, first = true, again = false, pendingTimer = null;
+  const schedulePendingRetry = () => {
+    if (pendingTimer) return;
+    pendingTimer = setTimeout(() => { pendingTimer = null; readNow(); }, 2000);
+  };
   const readNow = async () => {
     if (reading) { again = true; return; }           // a change made while a read is out is read once it lands
     if (document.hidden || document.body.classList.contains('locked')) return;

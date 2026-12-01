@@ -69,12 +69,24 @@ window.DESKTOP_POLICY = (() => {
     return { state: 'applied', word: reset ? 'Default' : res.body.restart_required ? 'Saved · reopen Desktop' : 'Saved' };
   };
 
-  /** the part's figure on the field: how many keys the console sets, and whether Desktop must be reopened */
+  /** the part's figure on the field: defaults active when 0 overrides, otherwise how many overrides are set here */
   P.summary = () => {
     if (!P.data) return { fig: '—', cap: P.status === 503 ? 'Opens once the door is up' : 'Not read' };
     const set = keys().filter(k => k.overridden).length;
-    const cap = P.data.overrides_error ? 'Overrides file unreadable' : P.data.restart_required ? 'Reopen Claude Desktop to apply' : 'Claude Code Desktop Policy';
-    return { fig: String(set), unit: 'set here', cap, waiting: !!P.data.restart_required, changed: set > 0 };
+    const cap = P.data.overrides_error
+      ? 'Overrides file unreadable'
+      : P.data.restart_required
+        ? 'Reopen Claude Desktop to apply'
+        : set === 0
+          ? 'Policy active · 0 custom overrides'
+          : 'Policy active · overrides defaults';
+    return {
+      fig: set === 0 ? 'Defaults' : String(set),
+      unit: set === 0 ? '' : set === 1 ? 'override' : 'overrides',
+      cap,
+      waiting: !!P.data.restart_required,
+      changed: set > 0,
+    };
   };
 
   /* ---------- the glass ---------- */
@@ -85,6 +97,7 @@ window.DESKTOP_POLICY = (() => {
       const { r, sv } = line('desktopPolicy', 'Claude Code Desktop Policy', P.status === 503 ? 'Opens once the daemon\'s door is up' : 'Not read');
       sv.set('idle', ''); body.append(r); return;
     }
+    body.append(h('p', 'dp-intro faint small', 'Policy is active with built-in defaults for every parameter. Changes made here override those defaults.'));
     if (P.data.restart_required) body.append(note('dp-need', 'var(--ormolu)', 'Quit Claude Desktop and open it again', 'Desktop reads its policy only when it starts'));
     if (P.data.overrides_error) body.append(note('dp-bad', 'var(--vermilion)', 'Overrides not used', P.data.overrides_error));
     if ((P.data.ignored || []).length) body.append(note('dp-bad', 'var(--ink-faint)', 'Ignored in the overrides file', P.data.ignored.join(', ')));
@@ -126,7 +139,7 @@ window.DESKTOP_POLICY = (() => {
         if (res.state === 'applied') told.set(k.key, { state: 'applied', word: res.word, at: Date.now() });
         return res;
       }, revert).then(res => {
-        if (res.state !== 'refused') kit.reopen();
+        if (res.state !== 'refused') kit.reopen(true);
         return res;
       }).finally(() => { saving = false; live.forEach(x => { x.disabled = false; }); });
     };

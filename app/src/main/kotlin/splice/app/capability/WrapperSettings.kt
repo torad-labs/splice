@@ -33,6 +33,18 @@ internal class WrapperSettings(private val reading: ManagedReading, private val 
     /** Whether the files splice read, merged, name splice's launcher as their processWrapper. */
     val starts: Boolean get() = holds(PROCESS_WRAPPER_KEY)
 
+    /** The text value currently configured for processWrapper in the files splice read, or null when unset or non-text. */
+    val configuredWrapper: String? get() = (reading.held(PROCESS_WRAPPER_KEY)?.value as? ManagedValue.Text)?.text
+
+    /** Whether a managed settings file sets processWrapper to something other than splice's launcher. */
+    val hasOtherWrapper: Boolean get() = !starts && reading.held(PROCESS_WRAPPER_KEY) != null
+
+    /** Whether splice read at least one managed settings file (main file or drop-in). */
+    val hasManagedFile: Boolean get() = reading.read.isNotEmpty()
+
+    /** The absolute path of splice's Desktop launcher that processWrapper is expected to point at. */
+    val launcherPath: Path get() = launch
+
     /** Whether the files splice read, merged, give both keys as wanted. */
     val right: Boolean get() = values.keys.all(::holds)
 

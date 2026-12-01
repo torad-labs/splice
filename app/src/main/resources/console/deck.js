@@ -194,9 +194,12 @@ window.Deck = (() => {
     return {
       el,
       get open() { return forEl; },
-      /** fill(el) draws the content; [anchor] is the element it opened from, in [area]'s column */
-      openBeside(anchor, fill, area) {
-        if (forEl) { off && off(); }
+      /** fill(el) draws the content; [anchor] is the element it opened from, in [area]'s column.
+       *  Pass { quiet: true } to refresh an already-open lens in place without re-running its enter animation. */
+      openBeside(anchor, fill, area, opts) {
+        const quiet = !!(opts && opts.quiet && forEl && !el.hidden);
+        const sameAnchor = quiet && forEl === anchor;
+        if (forEl && !sameAnchor) { off && off(); }
         forEl = anchor; el.textContent = ''; fill(el); el.hidden = false;
         const host = el.offsetParent || document.body, f = host.getBoundingClientRect(), c = (area || host).getBoundingClientRect(), m = anchor.getBoundingClientRect();
         const lw = el.offsetWidth, lh = el.offsetHeight, gap = px('--gap');
@@ -205,8 +208,8 @@ window.Deck = (() => {
         let y = Math.max(m.top + m.height / 2 - lh / 2, c.top, navB);
         if (y + lh > innerHeight - gap) y = Math.max(navB, innerHeight - gap - lh);
         el.style.left = (x - f.left) + 'px'; el.style.top = (y - f.top) + 'px';
-        show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
-        off = layer(el, () => this.close(), [anchor]);
+        if (!quiet) show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
+        if (!sameAnchor) off = layer(el, () => this.close(), [anchor]);
       },
       close() { if (!forEl) return; const a = forEl; forEl = null; off && off(); off = null; hide(el).then(() => a.focus && a.focus({ preventScroll: true })); },
     };

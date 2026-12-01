@@ -93,7 +93,7 @@
 .rw .pt-go { position: static; }
 .rw-t { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); white-space: nowrap; }
 .rw-m { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rw-s { min-width: 0; display: grid; }
+.rw-s { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .rw-s span { font-size: var(--fs-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rw-s small { font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rw-n { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); text-align: right; white-space: nowrap; }

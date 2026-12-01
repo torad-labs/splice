@@ -46,8 +46,19 @@
   function policyBadge(status) {
     if (status === 'current') return { cls: 'is-ok', text: 'Policy current' };
     if (status === 'partial') return { cls: 'is-warn', text: 'Policy partial' };
+    if (status === 'other_wrapper') return { cls: 'is-warn', text: 'Other wrapper' };
     if (status === 'unreadable') return { cls: 'is-bad', text: 'Policy unreadable' };
     return { cls: 'is-warn', text: 'Policy missing' };
+  }
+  function seatdBadge(desk) {
+    if (!desk.seatd_installed) {
+      return { cls: 'is-warn', text: 'seatd missing', title: 'Run `splice setup --update` or `splice desktop on` to install seatd' };
+    }
+    const text = desk.seatd_version
+      ? `seatd ${desk.seatd_version}`
+      : desk.seatd_source === 'system' ? 'seatd on PATH' : 'seatd installed';
+    const title = desk.seatd_path ? `seatd at ${desk.seatd_path}` : '';
+    return { cls: 'is-ok', text, title };
   }
   function accountBadge(provider) {
     if (provider.account_status === 'ready') return { cls: 'is-ok', text: 'Ready' };
@@ -202,7 +213,10 @@
     const desk = d.desktop || {};
     const sDesk = h('div', 'gw-stat');
     const deskSub = h('div', 'gw-stat-sub');
-    deskSub.append(h('span', 'gw-pill ' + (desk.seatd_installed ? 'is-ok' : 'is-warn'), desk.seatd_installed ? `seatd ${desk.seatd_version || 'ok'}` : 'seatd missing'));
+    const sb = seatdBadge(desk);
+    const sPill = h('span', 'gw-pill ' + sb.cls, sb.text);
+    if (sb.title) sPill.title = sb.title;
+    deskSub.append(sPill);
     const pb = policyBadge(desk.managed_policy_status);
     const pPill = h('span', 'gw-pill ' + pb.cls, pb.text);
     if (desk.managed_policy_detail) pPill.title = desk.managed_policy_detail;

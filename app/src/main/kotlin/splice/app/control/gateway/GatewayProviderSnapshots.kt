@@ -16,6 +16,7 @@ import splice.app.desktop.catalog.ServedModel
 import splice.app.provider.ServedProvider
 import splice.core.model.ModelTierSuffix
 import splice.core.topology.ProviderFamilyRule
+import splice.core.topology.gateway.BooksKeys
 import splice.core.usage.QuotaFullWindow
 import splice.head.ProviderHealth
 
@@ -114,6 +115,7 @@ internal class GatewayProviderSnapshots {
             put("account_status", STATUS_NEEDS_SIGNIN)
             put("account_detail", leftOut.reason)
             put("desktop_only", false)
+            put("books_key", BooksKeys(daemon.topology).forProvider(leftOut.provider))
             put("mode", rule.mode.wire)
             put("total_count", 0)
             put("served_count", 0)

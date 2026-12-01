@@ -310,3 +310,89 @@ test("team cards carry deterministic project accents and Suggested teams propose
     sugStub.stop();
   }
 }, 40_000);
+
+test("long session/worktree names and subtitles stay clipped inside Suggested teams cards and loose-session chips with zero horizontal overflow or card overlap", async () => {
+  const sugNow = Date.now();
+  const mk = (id: string, name: string, repoRoot: string, projName: string, over: Record<string, unknown> = {}) => ({
+    session_id: id, name, head: "claude", route: "head", availability: "live", status: "working", cwd: repoRoot,
+    repo: { root: repoRoot }, project: { id: repoRoot, name: projName, label: projName },
+    status_updated_at: sugNow - MIN, updated_at: new Date(sugNow - MIN).toISOString(), ...over,
+  });
+  const longStub = stub({
+    "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }] },
+    ...servedFamilies([{ key: "claude", family: "anthropic", provider: "claude", models: [["made-up-opus", "Made Opus"]] }]),
+    "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }] }] },
+    "/api/projects": {
+      projects: [
+        { id: "/work/alpha-very-long-workspace-root", name: "alpha-very-long-workspace-root", label: "alpha-very-long-workspace-root", root: "/work/alpha-very-long-workspace-root" },
+        { id: "/work/beta-quant-research-suite", name: "beta-quant-research-suite", label: "beta-quant-research-suite", root: "/work/beta-quant-research-suite" },
+        { id: "/work/gamma-platform-orchestrator", name: "gamma-platform-orchestrator", label: "gamma-platform-orchestrator", root: "/work/gamma-platform-orchestrator" },
+      ],
+    },
+    "/api/sessions": {
+      reading: true,
+      sessions: [
+        mk("l-1", "desk-close-all-coordinator-extremely-long-session-name", "/work/alpha-very-long-workspace-root", "alpha-very-long-workspace-root", { repo: { root: "/work/alpha-very-long-workspace-root", worktree: "/work/alpha-very-long-workspace-root/repo-campaign-desk-close-all-worktree" } }),
+        mk("l-2", "Inkling 2: 3-bit Quant, GPTQ, Rotation & R1+R2 Distillation Pipeline Worker", "/work/alpha-very-long-workspace-root", "alpha-very-long-workspace-root", { repo: { root: "/work/alpha-very-long-workspace-root", worktree: "/work/alpha-very-long-workspace-root/feat-long-unbreakable-branch-name-without-spaces" } }),
+        mk("l-3", "unbreakable_identifier_with_zero_spaces_for_horizontal_overflow_regression_check_0001", "/work/beta-quant-research-suite", "beta-quant-research-suite", { repo: { root: "/work/beta-quant-research-suite", worktree: "/work/beta-quant-research-suite/wt-quant-distillation-v2-extra-long" } }),
+        mk("l-4", "secondary-worker-with-very-long-title-and-worktree-slug", "/work/beta-quant-research-suite", "beta-quant-research-suite", { repo: { root: "/work/beta-quant-research-suite", worktree: "/work/beta-quant-research-suite/wt-quant-eval-benchmark-runner" } }),
+        mk("l-5", "gamma-orchestrator-release-validation-session-one", "/work/gamma-platform-orchestrator", "gamma-platform-orchestrator", { repo: { root: "/work/gamma-platform-orchestrator", worktree: "/work/gamma-platform-orchestrator/wt-release-gate-hardening-check" } }),
+        mk("l-6", "gamma-orchestrator-release-validation-session-two", "/work/gamma-platform-orchestrator", "gamma-platform-orchestrator", { repo: { root: "/work/gamma-platform-orchestrator", worktree: "/work/gamma-platform-orchestrator/wt-release-docs-verification-pass" } }),
+      ],
+    },
+    "/api/teams": { teams: [] },
+    "/api/accounts": { accounts: [] },
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${longStub.url}/teams.html`);
+    await expect(page.locator("#suggested .sg-card")).toHaveCount(3, { timeout: 10_000 });
+    const checkLayout = async () => page.evaluate(() => {
+      const pageOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      const cards = [...document.querySelectorAll("#suggested .sg-card")];
+      const cardOverflows = cards.map((card) => {
+        const rect = card.getBoundingClientRect();
+        const children = [...card.querySelectorAll(".sg-proj, .sg-title, .sg-why, .sg-members, .sg-chip, .sg-chip-nm, .sg-acts")];
+        const maxChildRight = Math.max(...children.map((el) => el.getBoundingClientRect().right));
+        return {
+          scrollOverflow: card.scrollWidth - card.clientWidth,
+          childOverflow: Math.round((maxChildRight - rect.right) * 10) / 10,
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          top: Math.round(rect.top),
+        };
+      });
+      // Check no two cards on the same row overlap horizontally
+      let overlaps = 0;
+      for (let i = 0; i < cardOverflows.length; i++) {
+        for (let j = i + 1; j < cardOverflows.length; j++) {
+          const a = cardOverflows[i]!, b = cardOverflows[j]!;
+          if (Math.abs(a.top - b.top) < 10 && a.right > b.left + 1 && b.right > a.left + 1) overlaps++;
+        }
+      }
+      // Check loose-session chips inside .tm-more also stay clipped inside their card
+      const looseCard = document.querySelector('[data-open="loose"]');
+      const looseRect = looseCard?.getBoundingClientRect();
+      const looseChipOverflow = looseCard && looseRect
+        ? Math.max(0, ...[...looseCard.querySelectorAll(".chips > span")].map((el) => el.getBoundingClientRect().right - looseRect.right))
+        : 0;
+      return { pageOverflow, cardOverflows, overlaps, looseChipOverflow: Math.round(looseChipOverflow * 10) / 10 };
+    });
+
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: 1080 });
+      const res = await checkLayout();
+      bunExpect(res.pageOverflow).toBeLessThanOrEqual(1);
+      bunExpect(res.overlaps).toBe(0);
+      bunExpect(res.looseChipOverflow).toBeLessThanOrEqual(1);
+      for (const c of res.cardOverflows) {
+        bunExpect(c.scrollOverflow).toBeLessThanOrEqual(1);
+        bunExpect(c.childOverflow).toBeLessThanOrEqual(1);
+      }
+    }
+  } finally {
+    await context.close();
+    longStub.stop();
+  }
+}, 40_000);

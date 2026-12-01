@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
+import splice.app.capability.WrapperSettings
 import splice.app.control.ClaudeLink
 import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
@@ -58,6 +59,8 @@ import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
+import splice.client.ManagedFile
+import splice.client.ManagedReading
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
@@ -288,6 +291,85 @@ internal class GatewayMountTest {
         assertEquals("high", defaults.getValue("effort").jsonPrimitive.content)
         val restartRequired = body.getValue("restart_required").jsonArray.map { it.jsonPrimitive.content }
         assertTrue("effort" in restartRequired)
+    }
+
+    @Test
+    fun `resolveSeatd detects standalone symlinked seatd on PATH or binDir instead of reporting missing`(
+        @TempDir isolated: Path,
+    ) {
+        val home = Files.createDirectories(isolated.resolve("home"))
+        val libDir = Files.createDirectories(home.resolve(".local/lib/seatd"))
+        val binDir = Files.createDirectories(home.resolve(".local/bin"))
+        val env = EnvReader {
+            when (it) {
+                "HOME" -> home.toString()
+                "PATH" -> binDir.toString()
+                else -> null
+            }
+        }
+        val snapshot = GatewaySnapshot()
+
+        val absent = snapshot.resolveSeatd(env)
+        assertFalse(absent.installed)
+        assertEquals("missing", absent.source)
+
+        val realBin = libDir.resolve("seatd")
+        Files.writeString(realBin, "#!/bin/sh\nexit 0\n")
+        realBin.toFile().setExecutable(true)
+        val link = binDir.resolve("seatd")
+        Files.createSymbolicLink(link, realBin)
+
+        val standalone = snapshot.resolveSeatd(env)
+        assertTrue(standalone.installed)
+        assertEquals("system", standalone.source)
+        assertEquals(link.toString(), standalone.path)
+    }
+
+    @Test
+    fun `managedPolicySummary distinguishes other configured wrapper from missing policy`(
+        @TempDir isolated: Path,
+    ) {
+        val snapshot = GatewaySnapshot()
+        val file = isolated.resolve("managed-settings.json")
+        val launch = isolated.resolve("desktop-launch")
+
+        val otherJson = buildJsonObject {
+            put("processWrapper", "/home/example/.local/bin/claude-door-launcher")
+            put("parentSettingsBehavior", "merge")
+        }
+        val otherReading = ManagedReading(
+            file = file,
+            state = ManagedFile.Read(otherJson),
+            read = listOf(file to otherJson),
+            unread = emptyList(),
+        )
+        val (otherStatus, otherDetail) = snapshot.managedPolicySummary(WrapperSettings(otherReading, launch))
+        assertEquals("other_wrapper", otherStatus)
+        assertTrue("/home/example/.local/bin/claude-door-launcher" in otherDetail, otherDetail)
+        assertTrue("splice desktop wrapper --install" in otherDetail, otherDetail)
+
+        val missingReading = ManagedReading(
+            file = file,
+            state = ManagedFile.Absent,
+            read = emptyList(),
+            unread = emptyList(),
+        )
+        val (missingStatus, missingDetail) = snapshot.managedPolicySummary(WrapperSettings(missingReading, launch))
+        assertEquals("missing", missingStatus)
+        assertTrue("splice desktop wrapper --install" in missingDetail, missingDetail)
+
+        val currentJson = buildJsonObject {
+            put("processWrapper", launch.toString())
+            put("parentSettingsBehavior", "merge")
+        }
+        val currentReading = ManagedReading(
+            file = file,
+            state = ManagedFile.Read(currentJson),
+            read = listOf(file to currentJson),
+            unread = emptyList(),
+        )
+        val (currentStatus, _) = snapshot.managedPolicySummary(WrapperSettings(currentReading, launch))
+        assertEquals("current", currentStatus)
     }
 
     private suspend fun getGateway(): HttpResponse =

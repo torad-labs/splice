@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.client.mcp.McpServerInput
 import splice.client.mcp.TempleMcpEntry
 import splice.core.config.StatePaths
@@ -59,6 +60,7 @@ internal class McpHarnessAutoSync(
     private val io = ProcessDispatchers().io()
     private val registry = McpUserRegistry(paths)
     private val discovery = McpHarnessDiscovery(home, env, seams.osName)
+    private val agyEligibility = AgyAutoSyncEligibility(home, paths, env, seams.osName)
     private val snapshotReader = McpStrictSyncSnapshot(home, paths, env, registry)
     private val templeFile = TempleMcpEntry(home, env, paths).registrationFile
     private var lastStamps: List<FileStamp?> = emptyList()
@@ -81,7 +83,7 @@ internal class McpHarnessAutoSync(
     suspend fun syncOnStartup(): Boolean = syncLock.withLock {
         withContext(io) {
             val stamps = readStamps()
-            if (registry.read().harnesses.isEmpty()) {
+            if (agyEligibility.effectiveHarnesses(registry.read().harnesses).isEmpty()) {
                 resetSettled(stamps, fingerprint = null)
                 false
             } else {
@@ -99,7 +101,7 @@ internal class McpHarnessAutoSync(
         if (stampsMoved) timing.waiter.wait(MCP_WATCH_DEBOUNCE_MS)
         withContext(io) {
             val settled = if (stampsMoved) readStamps() else current
-            if (registry.read().harnesses.isEmpty()) {
+            if (agyEligibility.effectiveHarnesses(registry.read().harnesses).isEmpty()) {
                 resetSettled(settled, fingerprint = null)
                 false
             } else {
@@ -110,12 +112,13 @@ internal class McpHarnessAutoSync(
 
     private suspend fun attemptSync(stamps: List<FileStamp?>, reason: String, force: Boolean): Boolean {
         val snapshot = readSnapshotOrRecordFailure(stamps, reason) ?: return false
+        val effective = agyEligibility.effectiveHarnesses(snapshot.harnesses)
         val fingerprint = SyncFingerprint(
-            snapshot.harnesses,
+            effective,
             snapshot.inputs.sortedBy(McpServerInput::name).map { it.name to it.entry },
         )
         return when {
-            snapshot.harnesses.isEmpty() -> {
+            effective.isEmpty() -> {
                 resetSettled(stamps, fingerprint = null)
                 false
             }
@@ -123,7 +126,7 @@ internal class McpHarnessAutoSync(
                 lastStamps = stamps
                 false
             }
-            else -> runSync(snapshot, fingerprint, stamps, reason)
+            else -> runSync(snapshot.copy(harnesses = effective), fingerprint, stamps, reason)
         }
     }
 
@@ -182,7 +185,7 @@ internal class McpHarnessAutoSync(
     }
 
     private fun readStamps(): List<FileStamp?> =
-        listOf(discovery.claudeCodeFile(), registry.file, templeFile).map(::stampOf)
+        listOf(discovery.claudeCodeFile(), registry.file, templeFile, paths.desktopFile).map(::stampOf)
 
     private fun stampOf(path: Path): FileStamp? = try {
         if (!Files.isRegularFile(path)) {

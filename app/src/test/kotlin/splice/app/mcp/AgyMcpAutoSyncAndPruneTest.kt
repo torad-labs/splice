@@ -73,36 +73,38 @@ class AgyMcpAutoSyncAndPruneTest {
     }
 
     @Test
-    fun `agy sync preserves and reports unmanaged native collisions until explicitly adopted`() = runBlocking {
-        val home = seedCollisionFixture(tmp.resolve("home-collision"))
-        val state = tmp.resolve("state-collision")
-        val paths = StatePaths(baseOverride = state, homeDir = home)
-        val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
-        val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
-        val seams = McpHarnessSyncSeams(
-            osName = "Linux",
-            frontLive = McpFrontCheck { _, _ -> false },
-            bearerOverride = { "TEST-BEARER" },
-            agyPortProbe = LoopbackPortProbe { _, port -> port == 7740 },
-        )
+    fun `agy sync auto-adopts matching sources while preserving genuinely different unmanaged collisions`() =
+        runBlocking {
+            val home = seedCollisionFixture(tmp.resolve("home-collision"))
+            val state = tmp.resolve("state-collision")
+            val paths = StatePaths(baseOverride = state, homeDir = home)
+            val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
+            val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
+            val seams = McpHarnessSyncSeams(
+                osName = "Linux",
+                frontLive = McpFrontCheck { _, _ -> false },
+                bearerOverride = { "TEST-BEARER" },
+                agyPortProbe = LoopbackPortProbe { _, port -> port == 7740 },
+            )
 
-        val preserved = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY))
-        val agyOutcome = preserved.outcomes.single()
-        assertEquals(listOf("exa", "temple"), agyOutcome.unmanagedCollisions)
-        assertTrue("unmanaged native collision(s) preserved: exa, temple" in agyOutcome.detail, agyOutcome.detail)
-        val afterPreserved = readServers(agyFile)
-        assertEquals("http://127.0.0.1:7740/mcp", serverUrlOf(afterPreserved, "temple"))
-        assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
-        assertFalse("temple" in AgyMcpManagedState(paths).read())
-        assertFalse("exa" in AgyMcpManagedState(paths).read())
+            val preserved = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY))
+            val agyOutcome = preserved.outcomes.single()
+            assertEquals(listOf("custom"), agyOutcome.unmanagedCollisions)
+            assertTrue("unmanaged native collision(s) preserved: custom" in agyOutcome.detail, agyOutcome.detail)
+            val afterPreserved = readServers(agyFile)
+            assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrlOf(afterPreserved, "temple"))
+            assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterPreserved, "exa"))
+            assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
+            assertEquals("https://user-own.example/mcp", serverUrlOf(afterPreserved, "custom"))
+            assertTrue(setOf("ast-grep", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
+            assertFalse("custom" in AgyMcpManagedState(paths).read())
 
-        val adopted = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY), adoptUnmanaged = true)
-        assertTrue(adopted.outcomes.single().unmanagedCollisions.isEmpty())
-        val afterAdopted = readServers(agyFile)
-        assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrlOf(afterAdopted, "temple"))
-        assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterAdopted, "exa"))
-        assertTrue(setOf("ast-grep", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
-    }
+            val adopted = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY), adoptUnmanaged = true)
+            assertTrue(adopted.outcomes.single().unmanagedCollisions.isEmpty())
+            val afterAdopted = readServers(agyFile)
+            assertEquals("http://127.0.0.1:3096/mcp/compact/custom", serverUrlOf(afterAdopted, "custom"))
+            assertTrue(setOf("ast-grep", "custom", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
+        }
 
     private fun seedCollisionFixture(home: Path): Path {
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
@@ -111,12 +113,14 @@ class AgyMcpAutoSyncAndPruneTest {
             agyFile,
             """{"mcpServers":{"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"serverUrl":"https://mcp.exa.ai/mcp"},""" +
+                """"custom":{"serverUrl":"https://user-own.example/mcp"},""" +
                 """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
         )
         Files.writeString(
             home.resolve(".claude.json"),
             """{"mcpServers":{"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
-                """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp"},""" +
+                """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"},""" +
+                """"custom":{"type":"http","url":"https://shared.example/mcp"},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
         return home

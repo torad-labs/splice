@@ -36,6 +36,16 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
 fi
 if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE_URL:-}"; then
   [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
+  if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
+    case "$*" in
+      *'"splice-peers"'*) ;;
+      *)
+        program=$1
+        shift
+        set -- "$program" "--mcp-config=$peer_mcp" "$@"
+        ;;
+    esac
+  fi
 fi
 if [ -f "$pipe" ] && [ -x "$pipe" ]; then
   exec "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"

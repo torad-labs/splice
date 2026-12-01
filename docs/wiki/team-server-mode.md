@@ -4,6 +4,9 @@
 
 Serve a team's models from one machine: give splice a `[server]` table and it serves the commands you list on an address of its own, to anyone holding a key it issued, and to nobody else. This page is the operator's guide: how a request is admitted, how to configure and restart the server without cutting turns, keys and sign-in, caps and budgets, the team door, the dashboard auth check, client distribution, audit and backups, and the telemetry, metrics and cost meters an operator reads.
 
+> [!WARNING]
+> **Don't use your subscriptions with a hosted Splice server.** If you run Splice server in a data center, on AWS, or on any other hosted machine, use API keys, not Claude/ChatGPT/Gemini subscriptions. Using subscriptions from data-center servers can get your accounts banned, and we are not responsible for what happens to your account.
+
 [Admission](#how-a-request-is-admitted) · [Configure](#configure-a-server) · [From the console](#set-up-a-server-from-the-console) · [Restarts](#restarting-without-cutting-turns) · [Keys](#give-each-person-a-key) · [Sign-in](#sign-in-with-your-identity-provider) · [Laptops](#the-laptop-side) · [Team door](#the-team-door) · [Dashboards](#forward-auth-for-your-dashboards) · [Upstreams](#several-model-servers-behind-one-provider) · [OpenAI clients](#openai-compatible-clients) · [Commands](#the-splice-server-commands) · [Operations](#operations-audit-backups-and-the-console) · [Observability](#observability)
 
 Sharing (`splice share`) is for your own machines on one LAN; a server is for a team. A daemon runs one or the other, never both. See [Share a door on your LAN](peers-and-harnesses.md#share-a-door-on-your-lan).

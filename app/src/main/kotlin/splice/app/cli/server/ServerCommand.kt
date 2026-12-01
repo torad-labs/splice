@@ -20,6 +20,12 @@ internal const val SERVER_USAGE =
         "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N] [--monthly-usd N] " +
         "[--action block|warn] | budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"
 
+internal const val SERVER_HOSTED_SUBSCRIPTION_WARNING =
+    "WARNING: Don't use your subscriptions with a hosted Splice server. If you run Splice server in a data " +
+        "center, on AWS, or on any other hosted machine, use API keys, not Claude/ChatGPT/Gemini subscriptions. " +
+        "Using subscriptions from data-center servers can get your accounts banned, and we are not responsible " +
+        "for what happens to your account."
+
 /** One verb: its exit code for the words after its name, or null when they are no use of it. */
 internal fun interface ServerVerb {
     fun run(args: List<String>): Int?
@@ -62,7 +68,10 @@ internal class ServerCommand(
             "backup" -> backup.now(args.drop(1))
             else -> verbs[args.take(2).joinToString(" ")]?.run(args.drop(2))
         }
-        if (code == null) err.line("usage: splice server $SERVER_USAGE")
+        if (code == null) {
+            err.line("usage: splice server $SERVER_USAGE")
+            err.line(SERVER_HOSTED_SUBSCRIPTION_WARNING)
+        }
         return code ?: PeerExit.BAD_USAGE
     }
 }

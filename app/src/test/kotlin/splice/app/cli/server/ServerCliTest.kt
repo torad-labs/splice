@@ -276,6 +276,7 @@ class ServerCliTest {
             val ran = splice(server, *words.toTypedArray())
             assertEquals(2, ran.code, "$words: $ran")
             assertTrue(ran.err.startsWith("usage: splice server key create --person <owner-id>"), "$words: $ran")
+            assertTrue(ran.err.contains("use API keys, not Claude/ChatGPT/Gemini subscriptions"), "$words: $ran")
             assertEquals("", ran.out, "$words")
         }
     }

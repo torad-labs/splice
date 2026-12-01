@@ -198,10 +198,16 @@ async function at(): Promise<Page> {
 }
 const modal = (page: Page) => page.locator('.mods-modal[role="dialog"][aria-modal="true"]');
 const card = (page: Page, mode: string) => modal(page).locator(`[data-mod-card="${mode}"]`);
+const expand = async (page: Page, mode: string) => {
+  const c = card(page, mode);
+  if (!(await c.evaluate((el) => el.classList.contains("is-expanded")))) {
+    await c.locator(`[data-mod-toggle="${mode}"]`).click();
+  }
+};
 const cmdRow = (page: Page, mode: string, cmd: string) => card(page, mode).locator(`[data-mode="${mode}"][data-cmd="${cmd}"]`);
 const putsFor = (name: string) => s.calls.filter((c) => c.method === "PUT" && c.path === `/api/modes/${name}`).map((c) => c.body);
 
-test("Splice Mods tile counts real mods separately from templates and opens a full spacious modal with display names and split sections", async () => {
+test("Splice Mods tile counts real mods separately from templates and opens a full spacious modal with collapsible rows, display names, and split sections", async () => {
   const page = await at();
   try {
     const part = page.locator('[data-part="modes"]');
@@ -216,7 +222,7 @@ test("Splice Mods tile counts real mods separately from templates and opens a fu
     await expect(page.locator(".lens:not([hidden])")).toHaveCount(0);
     const box = await m.boundingBox();
     bunExpect(box).not.toBeNull();
-    bunExpect(box!.width).toBeGreaterThan(800);
+    bunExpect(box!.width).toBeGreaterThan(1100);
     await expect(m.locator("#modsModalTitle")).toHaveText("Splice Mods");
 
     // real Splice Mods section uses human-readable display names, never raw slugs as primary headings
@@ -233,13 +239,32 @@ test("Splice Mods tile counts real mods separately from templates and opens a fu
       "MCP App Mod Template",
     ]);
 
-    // badges & hook lifecycle details render properly, including hooks-only gather mod
+    // Cards start collapsed for fast scanning with badges, counts, and quick toggle visible
+    await expect(card(page, "tableapp").locator(".mod-card-body")).toBeHidden();
     await expect(card(page, "gather")).toContainText("Request Lifecycle");
     await expect(card(page, "gather")).toContainText("before_request");
+    await expect(card(page, "gather")).toContainText("1 hook");
     await expect(card(page, "tableapp")).toContainText("MCP App");
-    await expect(card(page, "tableapp")).toContainText("mcp__tableapp__render_table");
+    await expect(card(page, "tableapp")).toContainText("1 tool");
     await expect(card(page, "ccdsession")).toContainText("Door Tools");
+
+    // Expanding a card reveals its tools, descriptions, and caller notes
+    await expand(page, "tableapp");
+    await expect(card(page, "tableapp").locator(".mod-card-body")).toBeVisible();
+    await expect(card(page, "tableapp")).toContainText("mcp__tableapp__render_table");
+    await expand(page, "ccdsession");
     await expect(card(page, "ccdsession")).toContainText("Not offered to Claude Desktop's own sessions");
+
+    // Expand all / Collapse all toggles every visible card
+    await m.getByRole("button", { name: "Expand all" }).click();
+    await expect(m.locator(".mod-card.is-expanded")).toHaveCount(5);
+    await m.getByRole("button", { name: "Collapse all" }).click();
+    await expect(m.locator(".mod-card.is-expanded")).toHaveCount(0);
+
+    // Quick On/Off toggle in collapsed header works without expanding the card
+    await card(page, "tableapp").locator('[data-mod-quick="tableapp"]').getByRole("radio", { name: "On" }).click();
+    await expect.poll(() => putsFor("tableapp")).toEqual([{ on: true }]);
+    await expect(card(page, "tableapp").locator(".mod-card-body")).toBeHidden();
 
     // Escape closes the modal
     await page.keyboard.press("Escape");
@@ -339,6 +364,7 @@ test("a mod on for Claude Desktop alone says what Desktop and the terminal get, 
     const part = page.locator('[data-part="modes"]');
     await expect(part.locator(".pt-fig")).toHaveText("2 of 4 on");
     await part.click();
+    await expand(page, "visual");
     await expect(card(page, "visual").locator(".mod-name")).toHaveText("Visual Stage");
     await expect(every().getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true");
     await expect(now()).toContainText("Now on in Claude Desktop, off in claude in a terminal. Default: on in Claude Desktop only.");
@@ -367,6 +393,9 @@ test("per-provider switch saves at once, clears overrides back to default, marks
   const page = await at();
   try {
     await page.locator('[data-part="modes"]').click();
+    await expand(page, "ccdsession");
+    await expand(page, "tableapp");
+    await expand(page, "template");
     // beta is never offered ccdsession
     const beta = cmdRow(page, "ccdsession", "beta");
     await expect(beta).toContainText("Never offered on this provider");

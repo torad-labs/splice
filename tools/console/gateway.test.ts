@@ -247,3 +247,29 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     await page.close();
   }
 }, 40_000);
+
+test("gateway.html shows standalone PATH seatd and other_wrapper policy honestly without false missing badges", async () => {
+  const prevDesktop = { ...fixture.state.desktop };
+  Object.assign(fixture.state.desktop, {
+    seatd_installed: true,
+    seatd_version: null,
+    seatd_source: "system",
+    seatd_path: "/home/example/.local/bin/seatd",
+    managed_policy_status: "other_wrapper",
+    managed_policy_detail: "Managed settings at /etc/claude-code/managed-settings.json set processWrapper to \"/home/example/.local/bin/claude-door-launcher\"; run `splice desktop wrapper --install` to update",
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${s.url}/gateway.html`);
+    await expect(page.locator("h1")).toHaveText("Gateway", { timeout: 10_000 });
+    await expect(page.locator(".gw-summary")).toContainText("seatd on PATH");
+    await expect(page.locator(".gw-summary")).not.toContainText("seatd missing");
+    await expect(page.locator(".gw-summary")).toContainText("Other wrapper");
+    await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
+    const policyPill = page.locator(".gw-pill", { hasText: "Other wrapper" });
+    await expect(policyPill).toHaveAttribute("title", /splice desktop wrapper --install/);
+  } finally {
+    Object.assign(fixture.state.desktop, prevDesktop);
+    await page.close();
+  }
+}, 30_000);

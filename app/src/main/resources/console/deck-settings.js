@@ -188,6 +188,8 @@
   /* ---------- the lens & full modal: one part's controls, grown out of the part ---------- */
   let openPart = null, openAnchor = null, busy = 0;
   let modsOpen = false, modsOff = null, modsQuery = '', modsMasterError = null;
+  const modsExpanded = new Set();
+  const MOD_CHEV = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   const modsBackdrop = h('div', 'mods-backdrop');
   modsBackdrop.hidden = true;
   const modsModal = h('div', 'glass mods-modal');
@@ -200,12 +202,26 @@
   modsBackdrop.append(modsModal);
   document.body.append(modsBackdrop);
 
+  let openDigest = '';
+  function lensDigest(part, gate) {
+    if (!part) return '';
+    if (part === 'desktop') return JSON.stringify({ data: DP.data, status: DP.status });
+    if (part === 'harnesses') return JSON.stringify({ data: DH.data, status: DH.status });
+    if (part === 'modes') return JSON.stringify({ modes: S.modes, providers: SP.providers.map(p => [p.key, p.name]), error: modsMasterError });
+    return JSON.stringify({
+      part, gate: gate || null, configRead: S.configRead,
+      knobs: S.knobs, commands: S.commands, week: S.week, mcp: S.mcp, data: S.data,
+      projects: S.projects, alerts: S.alerts, version: S.version, running: S.running,
+      restartState: S.restartState, upgradeRun: S.upgradeRun, pending: S.pending(),
+    });
+  }
+
   function closeModsModal(refocus = true) {
     if (!modsOpen) return;
     const a = openPart === 'modes' ? openAnchor : null;
     modsOpen = false;
     modsMasterError = null;
-    if (openPart === 'modes') { openPart = null; openAnchor = null; }
+    if (openPart === 'modes') { openPart = null; openAnchor = null; openDigest = ''; }
     if (a) a.setAttribute('aria-expanded', 'false');
     modsOff && modsOff(); modsOff = null;
     Deck.hide(modsModal).then(() => {
@@ -221,6 +237,7 @@
     if (anchor) anchor.setAttribute('aria-expanded', 'true');
     const wasOpen = modsOpen;
     openPart = 'modes'; openAnchor = anchor; modsOpen = true;
+    openDigest = lensDigest('modes');
     paintModsModal();
     if (!wasOpen) {
       modsBackdrop.hidden = false;
@@ -230,13 +247,14 @@
     }
   }
 
-  function open(part, anchor, focusItem) {
+  function open(part, anchor, focusItem, quiet = false) {
     anchor = anchor || $(`[data-part="${part}"]`);
     if (part === 'modes') { openModsModal(anchor); return; }
     closeModsModal(false);
     $$('[aria-expanded="true"]').forEach(x => x.setAttribute('aria-expanded', 'false'));
     anchor.setAttribute('aria-expanded', 'true');
     openPart = part; openAnchor = anchor;
+    openDigest = lensDigest(part, anchor.dataset.gate);
     ins.openBeside(anchor, el => {
       el.classList.toggle('wide', ['watch', 'storage', 'gates', 'limits', 'reasoning', 'cc', 'internals', 'mcp', 'desktop', 'harnesses'].includes(part) || (!!anchor.dataset.gate && anchor.dataset.gate !== '*'));
       const hd = h('div', 'hd'), gate = anchor.dataset.gate;
@@ -246,15 +264,20 @@
       el.append(hd);
       const body = h('div'); el.append(body);
       if (gate) gateLens(body, gate); else lensFor(part, body);
-    }, mc);
+    }, mc, { quiet });
     if (focusItem) { const row = ins.el.querySelector(`[data-item="${CSS.escape(focusItem)}"]`); if (row) { row.classList.add('is-flash'); setTimeout(() => row.classList.remove('is-flash'), Deck.px('--dur') * 6); } }
   }
-  new MutationObserver(() => { if (ins.el.hidden && openAnchor && openPart !== 'modes') { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openPart = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(() => { if (ins.el.hidden && openAnchor && openPart !== 'modes') { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openPart = null; openDigest = ''; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
   const typing = () => ((!ins.el.hidden && ins.el.contains(document.activeElement)) || (modsOpen && modsModal.contains(document.activeElement))) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   /** an ask (a shorter keep, an upgrade) or an unsaved policy draft waits for its answer: a read never draws the glass again under it */
   const asking = () => !ins.el.hidden && (!!ins.el.querySelector('.lr-ask') || (openPart === 'desktop' && DP.editing && DP.editing()));
-  const reopen = () => {
-    if (!openPart || !openAnchor || busy || typing() || asking()) return;
+  const reopen = (force = false) => {
+    const forced = force === true;
+    if (!openPart || !openAnchor || busy || (!forced && (typing() || asking()))) return;
+    const gate = openAnchor.dataset.gate;
+    const nextDigest = lensDigest(openPart, gate);
+    if (!forced && nextDigest === openDigest) return;
+    openDigest = nextDigest;
     if (openPart === 'modes' && modsOpen) {
       const b = modsModal.querySelector('.mods-body');
       const sy = b ? b.scrollTop : 0;
@@ -263,10 +286,10 @@
       if (b2) b2.scrollTop = sy;
       return;
     }
-    const sy = ins.el.scrollTop, gate = openAnchor.dataset.gate;
+    const sy = ins.el.scrollTop;
     const a = gate ? $(`.gl[data-gate="${CSS.escape(gate)}"]`) : $(`[data-part="${openPart}"]`);
     if (!a) { ins.close(); return; }
-    open(openPart, a); ins.el.scrollTop = sy;
+    open(openPart, a, null, true); ins.el.scrollTop = sy;
   };
 
   /* Splice Mods (modes/README.md): full spacious modal grouped by mod, with human-readable display names, real mods
@@ -313,6 +336,8 @@
     }
     if (m.external) wrap.append(h('span', 'mod-badge is-external', 'External'));
     if (isTemplate) wrap.append(h('span', 'mod-badge is-template', 'Starter Template'));
+    if (tools.length) wrap.append(h('span', 'mod-badge is-subtle', Deck.count(tools.length, 'tool')));
+    if (hooks.length) wrap.append(h('span', 'mod-badge is-subtle', Deck.count(hooks.length, 'hook')));
     hooks.forEach(hk => wrap.append(h('span', 'mod-badge is-hook', hk.moment)));
     return wrap;
   }
@@ -327,7 +352,7 @@
     const held = x => (x.on && x.on.from === 'splice.toml' ? x.on.value : null);
     const opts = [{ v: null, label: 'Default' }, { v: true, label: 'On' }, { v: false, label: 'Off' }];
     const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v), () => c.set(held((S.modes || []).find(x => x.name === m.name) || m)))
-      .then(res => { if (res.state !== 'refused') reopen(); });
+      .then(res => { if (res.state !== 'refused') reopen(true); });
     let c; c = Deck.choice(opts, held(m), pick, { label: displayName + ' in every session' });
     if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const right = h('span', 'lr-acts'); right.append(sv);
@@ -352,7 +377,7 @@
     };
     const opts = [{ v: false, label: 'Off' }, { v: true, label: 'On' }];
     const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v, true), () => c.set(curVal()))
-      .then(res => { if (res.state !== 'refused') reopen(); });
+      .then(res => { if (res.state !== 'refused') reopen(true); });
     let c; c = Deck.choice(opts, curVal(), pick, { label: displayName + ' in all sessions' });
     if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const right = h('span', 'lr-acts'); right.append(sv);
@@ -360,24 +385,78 @@
     box.append(line);
     return box;
   }
-  /** one grouped card for a single Splice Mod */
-  function modCard(m, isTemplate) {
+  /** quick All-sessions On/Off toggle in the collapsed mod header row */
+  function modQuickToggle(m, displayName, blocked) {
+    const wrap = h('div', 'mod-quick');
+    wrap.dataset.modQuick = m.name;
+    wrap.addEventListener('click', e => e.stopPropagation());
+    const sv = Deck.saveState({ rest: () => '' });
+    const partly = (m.on_for || []).length > 0;
+    const curVal = () => {
+      const now = (S.modes || []).find(x => x.name === m.name) || m;
+      return S.isModeFullyOn(now) ? true : !S.isModeOn(now) ? false : null;
+    };
+    let c;
+    c = Deck.choice(
+      [{ v: false, label: 'Off' }, { v: true, label: 'On' }],
+      curVal(),
+      v => commit(wrap, sv, () => S.setModeEvery(m.name, v, !partly), () => c.set(curVal()))
+        .then(res => { if (res.state !== 'refused') reopen(true); }),
+      { label: `Quick toggle ${displayName}` },
+    );
+    if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    wrap.append(c);
+    return wrap;
+  }
+  /** one collapsible card for a single Splice Mod */
+  function modCard(m, isTemplate, onToggle) {
     const displayName = S.modeDisplayName(m);
     const blocked = S.modeBlockedReason(m);
     const stInfo = modStatus(m, blocked);
-    const card = h('article', 'mod-card' + (blocked ? ' is-blocked' : '') + (isTemplate ? ' is-template' : ''));
+    const isOpen = modsExpanded.has(m.name);
+    const card = h('article', 'mod-card' + (isOpen ? ' is-expanded' : '') + (blocked ? ' is-blocked' : '') + (isTemplate ? ' is-template' : ''));
     card.dataset.modCard = m.name;
 
     const hd = h('div', 'mod-card-hd');
+    const toggle = h('button', 'mod-toggle');
+    toggle.type = 'button';
+    toggle.dataset.modToggle = m.name;
+    toggle.setAttribute('aria-expanded', String(isOpen));
     const id = h('div', 'mod-card-id');
     const titleRow = h('div', 'mod-title-row');
     titleRow.append(Deck.lamp(stInfo.state, stInfo.color), h('h3', 'mod-name', displayName));
     id.append(titleRow, modBadges(m, isTemplate));
+    const previewText = blocked || m.summary || displayName;
+    const preview = h('div', 'mod-preview' + (blocked ? ' is-blocked' : ''), previewText);
+    toggle.append(id, preview);
+
+    const hdRight = h('div', 'mod-hd-right');
     const pill = h('span', 'mod-state ' + stInfo.cls, stInfo.word);
-    hd.append(id, pill);
-    card.append(hd);
+    const chev = h('button', 'mod-chev');
+    chev.type = 'button';
+    chev.setAttribute('aria-label', isOpen ? `Collapse ${displayName}` : `Expand ${displayName}`);
+    chev.setAttribute('aria-expanded', String(isOpen));
+    chev.innerHTML = MOD_CHEV;
 
     const body = h('div', 'mod-card-body');
+    body.hidden = !isOpen;
+    const flip = () => {
+      const next = !modsExpanded.has(m.name);
+      if (next) modsExpanded.add(m.name); else modsExpanded.delete(m.name);
+      card.classList.toggle('is-expanded', next);
+      body.hidden = !next;
+      toggle.setAttribute('aria-expanded', String(next));
+      chev.setAttribute('aria-expanded', String(next));
+      chev.setAttribute('aria-label', next ? `Collapse ${displayName}` : `Expand ${displayName}`);
+      if (onToggle) onToggle();
+    };
+    toggle.addEventListener('click', flip);
+    chev.addEventListener('click', flip);
+
+    hdRight.append(modQuickToggle(m, displayName, blocked), pill, chev);
+    hd.append(toggle, hdRight);
+    card.append(hd);
+
     const info = h('div', 'mod-info');
     info.append(h('p', 'mod-summary', m.summary || displayName));
     const metaParts = [MODE_KIND[m.kind] || m.kind, ...(m.callers_off || []).map(c => MODE_LEFT_OUT[c])].filter(Boolean);
@@ -435,7 +514,7 @@
           let c; c = Deck.choice(
             [{ v: true, label: 'On' }, { v: false, label: 'Off' }],
             !!st.on,
-            v => commit(line, sv, () => S.setMode(m.name, cmd, v), () => c.set(held())).then(res => { if (res.state !== 'refused') reopen(); }),
+            v => commit(line, sv, () => S.setMode(m.name, cmd, v), () => c.set(held())).then(res => { if (res.state !== 'refused') reopen(true); }),
             { label: displayName + ' on ' + provName(cmd) },
           );
           const right = h('span', 'lr-acts'); right.append(sv);
@@ -450,18 +529,26 @@
     card.append(body);
     return card;
   }
+  /** visible mods after applying modsQuery */
+  function visibleMods() {
+    const list = S.modes || [];
+    const q = modsQuery.trim().toLowerCase();
+    const byName = (a, b) => S.modeDisplayName(a).localeCompare(S.modeDisplayName(b));
+    return {
+      real: list.filter(m => !S.isTemplateMode(m) && modMatches(m, q)).sort(byName),
+      templates: list.filter(m => S.isTemplateMode(m) && modMatches(m, q)).sort(byName),
+    };
+  }
   /** render the scrollable mod groups inside [bodyEl], filtered by modsQuery */
-  function paintModsBody(bodyEl) {
+  function paintModsBody(bodyEl, syncExpandBtn) {
     bodyEl.replaceChildren();
     const list = S.modes;
     if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
     if (!list.length) { bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods')); return; }
-    const q = modsQuery.trim().toLowerCase();
-    const byName = (a, b) => S.modeDisplayName(a).localeCompare(S.modeDisplayName(b));
-    const real = list.filter(m => !S.isTemplateMode(m) && modMatches(m, q)).sort(byName);
-    const templates = list.filter(m => S.isTemplateMode(m) && modMatches(m, q)).sort(byName);
+    const { real, templates } = visibleMods();
     if (!real.length && !templates.length) {
       bodyEl.append(h('div', 'mods-empty faint', `No Splice Mods match "${modsQuery.trim()}"`));
+      if (syncExpandBtn) syncExpandBtn();
       return;
     }
     if (real.length) {
@@ -473,7 +560,7 @@
       shd.append(left, h('span', 'mods-count mono small', `${onCount} of ${real.length} on`));
       sec.append(shd);
       const grid = h('div', 'mods-list');
-      real.forEach(m => grid.append(modCard(m, false)));
+      real.forEach(m => grid.append(modCard(m, false, syncExpandBtn)));
       sec.append(grid);
       bodyEl.append(sec);
     }
@@ -485,12 +572,13 @@
       shd.append(left, h('span', 'mods-count mono small', Deck.count(templates.length, 'template')));
       sec.append(shd);
       const grid = h('div', 'mods-list');
-      templates.forEach(m => grid.append(modCard(m, true)));
+      templates.forEach(m => grid.append(modCard(m, true, syncExpandBtn)));
       sec.append(grid);
       bodyEl.append(sec);
     }
+    if (syncExpandBtn) syncExpandBtn();
   }
-  /** render the full Splice Mods modal: sticky header, Enable-all master bar, and grouped mod cards */
+  /** render the full Splice Mods modal: sticky header, Enable-all master bar, and collapsible mod cards */
   function paintModsModal() {
     const list = S.modes;
     const real = list ? list.filter(m => !S.isTemplateMode(m)) : [];
@@ -509,15 +597,33 @@
 
     const hdRight = h('div', 'mods-hd-r');
     const bodyEl = h('div', 'mods-body');
+    let expandBtn = null;
+    const syncExpandBtn = () => {
+      if (!expandBtn) return;
+      const { real: r, templates: t } = visibleMods();
+      const shown = [...r, ...t];
+      const allOpen = shown.length > 0 && shown.every(m => modsExpanded.has(m.name));
+      expandBtn.textContent = allOpen ? 'Collapse all' : 'Expand all';
+      expandBtn.disabled = !shown.length;
+    };
     if (list && list.length) {
       const search = h('input', 'lr-in mods-search');
       search.type = 'search';
       search.placeholder = 'Filter mods, tools, or hooks';
       search.setAttribute('aria-label', 'Filter Splice Mods');
       search.value = modsQuery;
-      search.addEventListener('input', () => { modsQuery = search.value; paintModsBody(bodyEl); });
+      search.addEventListener('input', () => { modsQuery = search.value; paintModsBody(bodyEl, syncExpandBtn); });
       search.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
-      hdRight.append(search);
+      expandBtn = h('button', 'btn quiet press mods-expand-all', 'Expand all');
+      expandBtn.type = 'button';
+      expandBtn.addEventListener('click', () => {
+        const { real: r, templates: t } = visibleMods();
+        const shown = [...r, ...t];
+        const allOpen = shown.length > 0 && shown.every(m => modsExpanded.has(m.name));
+        shown.forEach(m => { if (allOpen) modsExpanded.delete(m.name); else modsExpanded.add(m.name); });
+        paintModsBody(bodyEl, syncExpandBtn);
+      });
+      hdRight.append(search, expandBtn);
     }
     const closeBtn = Deck.iconBtn('close', 'Close');
     closeBtn.addEventListener('click', () => closeModsModal());
@@ -552,7 +658,7 @@
         buttons.forEach(b => { b.disabled = true; });
         return commit(master, mSv, () => S.setAllRealModes(v), () => c.set(masterVal)).then(res => {
           if (res.state === 'refused') modsMasterError = res.why || 'Not saved';
-          reopen();
+          reopen(true);
           return res;
         });
       };
@@ -564,14 +670,14 @@
       modsModal.append(master);
     }
 
-    paintModsBody(bodyEl);
+    paintModsBody(bodyEl, syncExpandBtn);
     modsModal.append(bodyEl);
   }
 
   function lensFor(part, body) {
     if (part === 'internals') return internalsLens(body);
-    if (part === 'desktop') return DP.lens(body, { commit, reopen });
-    if (part === 'harnesses') return DH.lens(body, { commit, reopen });
+    if (part === 'desktop') return DP.lens(body, { commit, reopen: () => reopen(true) });
+    if (part === 'harnesses') return DH.lens(body, { commit, reopen: () => reopen(true) });
     PARTS[part].map(S.item).filter(i => i && !i.adv).forEach(i => body.append(...render(i, 'main')));
   }
   function internalsLens(body) {
@@ -732,7 +838,7 @@
         let st = { state: 'applied' };
         for (const k of keys) if (cmd in S.knob(k).own) { const res = await S.save(k, null, cmd); if (res.state === 'refused') return res; if (res.state === 'restart') st = res; }
         return st;
-      }).then(reopen));
+      }).then(() => reopen(true)));
       const ctl = make(cmd, sv, box), right = h('span', 'lr-acts'); right.append(back, sv);
       line.append(nm, ctl, right); sub.append(line);
     });
@@ -760,7 +866,7 @@
     const say = lim => { cons.replaceChildren(h('span', '', lim ? `Limit ${lim}` : 'No limit'), h('span', '', lim && lim < r0.peak ? `Peak today: ${r0.peak}, so ${r0.peak - lim} would have queued` : `Peak today: ${r0.peak}, within the limit`)); };
     let c; c = notch(item.stops, S.valueOf('maxInflight', cmd), v => { say(v); commit(r, sv, () => S.save('maxInflight', v, cmd), () => { c.set(S.valueOf('maxInflight', cmd)); say(S.valueOf('maxInflight', cmd)); }); }, [{ at: r0.peak || 1, word: `Peak ${r0.peak}`, c: pc(cmd), show: true }]);
     ctl.append(c);
-    if (own) { const b = h('button', 'btn quiet press', 'Back to default'); b.type = 'button'; b.addEventListener('click', () => commit(r, sv, () => S.save('maxInflight', null, cmd)).then(reopen)); ctl.append(b); }
+    if (own) { const b = h('button', 'btn quiet press', 'Back to default'); b.type = 'button'; b.addEventListener('click', () => commit(r, sv, () => S.save('maxInflight', null, cmd)).then(() => reopen(true))); ctl.append(b); }
     r.append(cons); say(S.valueOf('maxInflight', cmd));
     body.append(r);
     // the rest of the gate: the settings every command shares
@@ -816,7 +922,7 @@
     const enabled = [...ins.el.querySelectorAll('.btn')].filter(b => !b.disabled);
     enabled.forEach(b => { b.disabled = true; });
     commit(targetRow, targetSv, run).then(res => {
-      if (res && res.state !== 'refused') reopen();
+      if (res && res.state !== 'refused') reopen(true);
       else enabled.forEach(b => { b.disabled = false; });
     });
   }
@@ -988,7 +1094,7 @@
     const K = item.keys, out = [];
     { const { r, sv, ctl } = row('otlp', item.label, null, K.endpoint);
       const i = h('input', 'lr-in'); i.placeholder = item.placeholder; i.value = S.valueOf(K.endpoint) || ''; i.spellcheck = false;
-      const go = () => { const v = i.value.trim(); if (v === (S.valueOf(K.endpoint) || '')) return; const before = S.valueOf(K.endpoint) || ''; commit(r, sv, () => S.save(K.endpoint, v), () => { i.value = before; }).then(reopen); };
+      const go = () => { const v = i.value.trim(); if (v === (S.valueOf(K.endpoint) || '')) return; const before = S.valueOf(K.endpoint) || ''; commit(r, sv, () => S.save(K.endpoint, v), () => { i.value = before; }).then(() => reopen(true)); };
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } e.stopPropagation(); }); i.addEventListener('change', go);
       ctl.append(i); out.push(r); }
     const on = !!S.valueOf(K.endpoint);

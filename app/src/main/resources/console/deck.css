@@ -847,7 +847,7 @@ body.no-comp .scroll-edge.bottom { height: var(--nocomp-edge-h); }
 
 /* a part: content on the field you press to grow its glass. It rests on a faint fill, lifts on hover, and carries an
    open mark (Deck.ICON.open) in its corner, so it reads as pressable before it is pressed. */
-.pt { position: relative; display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); box-shadow: inset 0 0 0 var(--hair) var(--pt-rim); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
+.pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); box-shadow: inset 0 0 0 var(--hair) var(--pt-rim); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
 .pt:hover, .pt[aria-expanded="true"] { background: var(--pt-hover); transform: translateY(var(--pt-lift)); box-shadow: inset 0 0 0 var(--hair) var(--pt-rim-on), var(--pt-shadow); }
 .pt:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
 .pt-name { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; }

@@ -39,7 +39,7 @@
 .srv-cap span { font-size: var(--fs-micro); color: var(--ink-faint); line-height: var(--lh); }
 
 .srv-ready-grid { display: grid; grid-template-columns: repeat(var(--srv-cols-2), minmax(0, 1fr)); gap: var(--srv-gap); }
-.srv-ready-card { display: grid; gap: var(--sp-3); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); align-content: start; min-width: 0; }
+.srv-ready-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); align-content: start; min-width: 0; }
 .srv-ready-title { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-micro); font-weight: var(--w-med); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }
 .srv-ready-body { font-size: var(--fs-small); color: var(--ink-quiet); line-height: var(--lh); margin: 0; }
 .srv-ready-body code { font-family: var(--font-data); font-size: var(--fs-micro); padding: 0 var(--sp-1); border-radius: var(--r-item); background: var(--fill); color: var(--ink); }
@@ -83,13 +83,13 @@
 
 .srv-onboard { display: grid; gap: var(--sp-3); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); }
 .srv-snip-grid { display: grid; grid-template-columns: repeat(var(--srv-cols-3), minmax(0, 1fr)); gap: var(--sp-3); }
-.srv-snip { display: grid; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--r-item); background: var(--fill); min-width: 0; }
+.srv-snip { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--r-item); background: var(--fill); min-width: 0; }
 .srv-snip-head { display: flex; justify-content: space-between; align-items: center; gap: var(--srv-copy-gap); }
 .srv-snip code { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink); background: var(--ground); padding: var(--sp-2); border-radius: var(--r-item); overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 
 /* ---------- Summary stats & 6-panel dashboard ---------- */
 .srv-summary { display: grid; grid-template-columns: repeat(var(--srv-cols-4), minmax(0, 1fr)); gap: var(--srv-fig-gap); }
-.srv-stat { display: grid; gap: var(--sp-1); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); }
+.srv-stat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); min-width: 0; }
 .srv-stat b { font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-figure); line-height: var(--lh-figure); color: var(--ink); }
 .srv-stat span { font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }
 
@@ -103,7 +103,7 @@
   .srv-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.srv-panel { display: grid; gap: var(--sp-4); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); min-width: 0; }
+.srv-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); min-width: 0; }
 .srv-panel-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .srv-panel-head h2 { margin: 0; font-family: var(--font-data); font-size: var(--fs-micro); font-weight: var(--w-med); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }
 

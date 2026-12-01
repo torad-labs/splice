@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.capability.WrapperSettings
+import splice.app.cli.session.DefaultSeatdLocator
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DesktopService
 import splice.app.desktop.GatewayModels
@@ -21,9 +22,15 @@ import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
 import splice.core.config.ConfigService
+import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.KnobWords
+import splice.core.util.EnvReader
+import splice.lifecycle.seatd.SEATD_PIPE_BINARY
 import splice.lifecycle.seatd.SeatdInstaller
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 
 internal class GatewaySnapshot {
     private val gatewayModels = GatewayModels()
@@ -94,7 +101,7 @@ internal class GatewaySnapshot {
         val startingId = startingSelector?.let { gatewayModels.idFor(lineup, it) }
         val startingLabel = startingSelector?.let { labelFor(catalog, it) }
         val env = daemon.statePaths.envReader
-        val seatd = SeatdInstaller(env).installed()
+        val seatd = resolveSeatd(env)
         val launch = DesktopPrograms(daemon.statePaths.stateDir, env).launch
         val wrapper = WrapperSettings(managedSettings.reading(env), launch)
         val (policyStatus, policyDetail) = managedPolicySummary(wrapper)
@@ -105,20 +112,76 @@ internal class GatewaySnapshot {
             put("starting_model", startingId)
             put("starting_model_selector", startingSelector)
             put("starting_model_label", startingLabel)
-            put("seatd_installed", seatd != null)
-            put("seatd_version", seatd?.version)
+            put("seatd_installed", seatd.installed)
+            put("seatd_version", seatd.version)
+            put("seatd_source", seatd.source)
+            put("seatd_path", seatd.path)
             put("managed_policy_status", policyStatus)
             put("managed_policy_detail", policyDetail)
             put("restart_pending", daemon.restartPending())
         }
     }
 
-    private fun managedPolicySummary(wrapper: WrapperSettings): Pair<String, String> = when {
+    internal fun resolveSeatd(env: EnvReader): SeatdPresence {
+        SeatdInstaller(env).installed()?.let { loc ->
+            return SeatdPresence(
+                installed = true,
+                version = loc.version,
+                source = SEATD_BUNDLED,
+                path = loc.path.toString(),
+            )
+        }
+        val paths = InstallPaths(envReader = env)
+        val found = DefaultSeatdLocator(env).find() ?: findPipeOnPath(env, paths)
+        if (found == null) {
+            return SeatdPresence(installed = false, version = null, source = SEATD_MISSING, path = null)
+        }
+        val root = paths.seatdRoot.toAbsolutePath().normalize()
+        val normalized = found.toAbsolutePath().normalize()
+        val managed = normalized.startsWith(root)
+        val version = if (managed) {
+            val rel = root.relativize(normalized)
+            rel.takeIf { it.nameCount >= 2 }?.getName(0)?.toString()
+        } else {
+            null
+        }
+        val source = if (managed) SEATD_MANAGED else SEATD_SYSTEM
+        return SeatdPresence(installed = true, version = version, source = source, path = found.toString())
+    }
+
+    private fun findPipeOnPath(env: EnvReader, paths: InstallPaths): Path? {
+        val pathDirs = env("PATH")?.split(File.pathSeparator)?.filter(String::isNotBlank)?.map(Path::of).orEmpty()
+        return (pathDirs + paths.binDir)
+            .map { it.resolve(SEATD_PIPE_BINARY) }
+            .firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
+    }
+
+    internal fun managedPolicySummary(wrapper: WrapperSettings): Pair<String, String> = when {
         wrapper.right -> POLICY_CURRENT to "Managed wrapper policy is current"
         wrapper.state == ManagedFile.Unreadable || wrapper.state is ManagedFile.Unlistable ->
             POLICY_UNREADABLE to "Managed settings could not be read"
-        wrapper.starts -> POLICY_PARTIAL to "Managed settings need merge policy update"
-        else -> POLICY_MISSING to "Managed wrapper policy not installed"
+        wrapper.starts ->
+            POLICY_PARTIAL to
+                "Managed settings point to Splice's launcher but need parentSettingsBehavior = \"merge\"; " +
+                "run `splice desktop wrapper --install` to update"
+        wrapper.hasOtherWrapper -> {
+            val held = wrapper.configuredWrapper
+            val detail = if (held != null) {
+                "Managed settings at ${wrapper.file} set processWrapper to \"$held\" " +
+                    "instead of \"${wrapper.launcherPath}\"; run `splice desktop wrapper --install` to update"
+            } else {
+                "Managed settings at ${wrapper.file} set processWrapper to a non-text value; " +
+                    "run `splice desktop wrapper --install` to update"
+            }
+            POLICY_OTHER_WRAPPER to detail
+        }
+        wrapper.hasManagedFile ->
+            POLICY_PARTIAL to
+                "Managed settings exist at ${wrapper.file} without Splice's processWrapper; " +
+                "run `splice desktop wrapper --install` to add it"
+        else ->
+            POLICY_MISSING to
+                "Managed wrapper policy not installed; run `splice desktop wrapper --install` to install it"
     }
 
     private fun defaultsJson(config: ConfigService): JsonObject {
@@ -156,7 +219,20 @@ internal class GatewaySnapshot {
             ?.label
 }
 
+internal data class SeatdPresence(
+    val installed: Boolean,
+    val version: String?,
+    val source: String,
+    val path: String?,
+)
+
+private const val SEATD_BUNDLED = "bundled"
+private const val SEATD_MANAGED = "managed"
+private const val SEATD_SYSTEM = "system"
+private const val SEATD_MISSING = "missing"
+
 private const val POLICY_CURRENT = "current"
 private const val POLICY_PARTIAL = "partial"
+private const val POLICY_OTHER_WRAPPER = "other_wrapper"
 private const val POLICY_MISSING = "missing"
 private const val POLICY_UNREADABLE = "unreadable"

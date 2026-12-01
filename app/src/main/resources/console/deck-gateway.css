@@ -37,7 +37,7 @@
 
 /* Overview Strip */
 .gw-summary { display: grid; grid-template-columns: repeat(var(--gw-cols-4), minmax(0, 1fr)); gap: var(--gw-stat-gap); }
-.gw-stat { display: grid; gap: var(--sp-2); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); align-content: start; min-width: 0; }
+.gw-stat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); align-content: start; min-width: 0; overflow: hidden; }
 .gw-stat-label { font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }
 .gw-stat-val { font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-figure); line-height: var(--lh-tight); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gw-stat-url { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
@@ -59,7 +59,7 @@
 .gw-pill.is-info { background: var(--gw-badge-bg-info); color: var(--prussian-text); }
 
 /* Section Panels */
-.gw-panel { display: grid; gap: var(--sp-4); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); min-width: 0; }
+.gw-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--pt-pad); border-radius: var(--r-inner); background: var(--pt-rest); min-width: 0; }
 .gw-panel-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .gw-panel-title { display: grid; gap: var(--sp-1); }
 .gw-panel-head h2 { margin: 0; font-family: var(--font-data); font-size: var(--fs-micro); font-weight: var(--w-med); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }
@@ -89,7 +89,7 @@
 
 /* Provider Cards */
 .gw-providers { display: grid; gap: var(--sp-4); }
-.gw-provider { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-item); background: var(--fill); min-width: 0; }
+.gw-provider { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-item); background: var(--fill); min-width: 0; }
 .gw-provider-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .gw-provider-id { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
 .gw-dot { width: var(--gw-dot-size); height: var(--gw-dot-size); border-radius: 50%; background: var(--pc, var(--ink-quiet)); flex-shrink: 0; }

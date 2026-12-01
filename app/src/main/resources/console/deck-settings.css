@@ -37,16 +37,18 @@
   --seg-d: 0.2;
   --wait-ring: 0.16rem;
   --mods-z: 45;
-  --mods-scrim: rgb(0 0 0 / 0.58);
-  --mods-modal-w: 68rem;
+  --mods-scrim: rgb(0 0 0 / 0.72);
+  --mods-modal-w: 112rem;
   --mods-modal-vw: 92vw;
-  --mods-modal-vh: 84vh;
-  --mods-modal-max-h: 56rem;
-  --mods-search-w: 18rem;
-  --mods-ctrl-w: 24rem;
-  --mods-ctrl-cmd-w: 7.5rem;
+  --mods-modal-vh: 90vh;
+  --mods-modal-max-h: 90vh;
+  --mods-search-w: 22rem;
+  --mods-ctrl-w: 30rem;
+  --mods-ctrl-cmd-w: 10.5rem;
   --mods-badge-h: 1.7rem;
   --mods-badge-pad: 0.55rem;
+  --mods-chev-s: 1.8rem;
+  --mods-chev-turn: 180deg;
   --mods-badge-bg-mcp: rgb(111 168 207 / 0.15);
   --mods-badge-bg-door: rgb(91 181 156 / 0.15);
   --mods-badge-bg-life: rgb(231 192 105 / 0.16);
@@ -72,7 +74,7 @@
 }
 
 /* a part: content on the field, a button you press to open its glass */
-.pt { position: relative; display: grid; align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast); }
+.pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast); }
 .pt { background: var(--pt-rest); transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
 .pt-changed { width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--ink-quiet); }
 .pt-wait { width: var(--lamp); height: var(--lamp); border-radius: 50%; box-shadow: inset 0 0 0 var(--wait-ring) var(--ormolu); }
@@ -167,8 +169,10 @@
   .mc-sys { padding-top: 0; border-top: 0; }
 }
 
-/* Claude Code Desktop Policy (deck-desktop-policy.js): a note over the rows when Desktop must be reopened or the
-   overrides file is unreadable, a whole number's field kept to a number's width, and a list with its add field */
+/* Claude Code Desktop Policy (deck-desktop-policy.js): an intro line clarifying defaults are active, a note over the
+   rows when Desktop must be reopened or the overrides file is unreadable, a whole number's field kept to a number's
+   width, and a list with its add field */
+.lens .dp-intro { margin: 0 0 var(--sp-2); line-height: var(--lh); }
 .lens .dp-note { padding: var(--sp-3); border-radius: var(--r-inner); background: var(--fill); }
 .lens .dp-note + .dp-note { border-top: 0; margin-top: var(--sp-2); }
 .lens .dp-note .lr-nm { display: block; }
@@ -231,25 +235,38 @@
 .mods-master-ctl { display: flex; align-items: center; gap: var(--sp-3); justify-self: end; }
 .mods-master .lr-why { grid-column: 1 / -1; margin: 0; }
 
-.mods-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-6) var(--sp-6); display: grid; align-content: start; gap: var(--sp-6); }
+.mods-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-6) var(--sp-6); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-5); }
 .mods-empty { padding: var(--sp-6) 0; text-align: center; }
 
-.mods-sec { display: grid; gap: var(--sp-4); }
+.mods-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); min-width: 0; }
 .mods-sec.is-templates { padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
 .mods-sec-hd { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); }
 .mods-sec-sub { margin: var(--sp-1) 0 0; font-size: var(--fs-small); color: var(--ink-quiet); }
 .mods-count { color: var(--ink-quiet); white-space: nowrap; }
-.mods-list { display: grid; gap: var(--sp-4); }
+.mods-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
 
-.mod-card { display: grid; gap: var(--sp-4); padding: var(--sp-5); border-radius: var(--r-card); background: var(--mods-card-bg); border: var(--hair) solid var(--hairline); }
+.mod-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: var(--r-inner); background: var(--mods-card-bg); border: var(--hair) solid var(--hairline); min-width: 0; transition: border-color var(--dur-fast), background var(--dur-fast); }
+.mod-card.is-expanded { border-radius: var(--r-card); }
 .mod-card.is-template { border-style: dashed; }
 .mod-card.is-blocked { border-color: var(--mods-badge-bg-warn); }
-.mod-card-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
-.mod-card-id { display: grid; gap: var(--sp-2); min-width: 0; }
-.mod-title-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.mod-name { margin: 0; font-size: var(--fs-name); font-weight: var(--w-med); line-height: var(--lh-tight); }
+.mod-card-hd { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); min-width: 0; }
+.mod-toggle { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
+.mod-toggle:focus-visible { text-decoration: underline; }
+.mod-card-id { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.mod-title-row { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.mod-name { margin: 0; font-size: var(--fs-body); font-weight: var(--w-med); line-height: var(--lh-tight); }
+.mod-card.is-expanded .mod-name { font-size: var(--fs-name); }
+.mod-preview { font-size: var(--fs-small); color: var(--ink-quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mod-card.is-blocked .mod-preview.is-blocked { color: var(--vermilion-text); }
+.mod-card.is-expanded .mod-preview { display: none; }
+.mod-hd-right { flex: none; display: flex; align-items: center; gap: var(--sp-3); }
+.mod-quick { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.mod-card.is-expanded .mod-quick { display: none; }
+.mod-chev { flex: none; display: grid; place-items: center; width: var(--mods-chev-s); height: var(--mods-chev-s); border: 0; border-radius: 50%; background: var(--fill); color: var(--ink-quiet); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast) var(--ease); }
+.mod-chev:hover { background: var(--fill-hover); color: var(--ink); }
+.mod-card.is-expanded .mod-chev { transform: rotate(var(--mods-chev-turn)); color: var(--ink); }
 
-.mod-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.mod-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .mod-badge { display: inline-flex; align-items: center; min-height: var(--mods-badge-h); padding: 0 var(--mods-badge-pad); border-radius: var(--r-btn); background: var(--fill); color: var(--ink-quiet); font-family: var(--font-data); font-size: var(--fs-micro); white-space: nowrap; }
 .mod-badge.is-mcp { background: var(--mods-badge-bg-mcp); color: var(--prussian-text); }
 .mod-badge.is-door { background: var(--mods-badge-bg-door); color: var(--verdigris-text); }
@@ -265,15 +282,16 @@
 .mod-state.is-off { background: var(--fill); color: var(--ink-faint); }
 .mod-state.is-blocked { background: var(--mods-badge-bg-warn); color: var(--vermilion-text); }
 
-.mod-card-body { display: grid; grid-template-columns: minmax(0, 1fr) var(--mods-ctrl-w); gap: var(--sp-5); align-items: start; }
-.mod-info { display: grid; gap: var(--sp-3); min-width: 0; align-content: start; }
+.mod-card-body { display: grid; grid-template-columns: minmax(0, 1fr) var(--mods-ctrl-w); gap: var(--sp-5); align-items: start; padding: var(--sp-4) var(--sp-5) var(--sp-5); border-top: var(--hair) solid var(--hairline); }
+.mod-card-body[hidden] { display: none; }
+.mod-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); min-width: 0; align-content: start; }
 .mod-summary { margin: 0; color: var(--ink); line-height: var(--lh); }
 .mod-meta { line-height: var(--lh); }
 .mod-callout { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--mods-badge-bg-warn); color: var(--vermilion-text); font-size: var(--fs-small); }
 
-.mod-detail-group { display: grid; gap: var(--sp-2); }
-.mod-tools, .mod-hooks { display: grid; gap: var(--sp-2); }
-.mod-tool { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--fill); }
+.mod-detail-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
+.mod-tools, .mod-hooks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
+.mod-tool { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--fill); min-width: 0; }
 .mod-tool-id { font-family: var(--font-data); font-size: var(--fs-small); font-weight: var(--w-med); color: var(--ink); overflow-wrap: anywhere; }
 .mod-tool-desc { font-size: var(--fs-small); color: var(--ink-quiet); line-height: var(--lh); }
 .mod-hook { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--fill); font-size: var(--fs-small); }
@@ -295,12 +313,13 @@
 
 @media (max-width: 56rem) {
   .mods-hd { flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); }
-  .mods-hd-r { width: 100%; justify-content: space-between; }
+  .mods-hd-r { width: 100%; justify-content: space-between; flex-wrap: wrap; }
   .mods-search { flex: 1 1 auto; width: auto; }
   .mods-master { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4) var(--sp-5); }
   .mods-master-ctl { justify-self: start; }
   .mods-body { padding: var(--sp-4) var(--sp-5) var(--sp-5); }
-  .mod-card-body { grid-template-columns: minmax(0, 1fr); }
+  .mod-card-hd { flex-wrap: wrap; }
+  .mod-card-body { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 }
 @media (prefers-reduced-motion: reduce) {
   .mods-modal, .mods-modal > * { transition: none; }

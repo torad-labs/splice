@@ -79,9 +79,11 @@ async function glass(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await page.goto(`${s.url}/settings.html`);
   await expect(page.locator('[data-part="desktop"] .pt-name')).toHaveText("Claude Code Desktop Policy", { timeout: 10_000 });
-  await expect(page.locator('[data-part="desktop"] .pt-fig')).toHaveText("0 set here", { timeout: 10_000 });
+  await expect(page.locator('[data-part="desktop"] .pt-fig')).toHaveText("Defaults", { timeout: 10_000 });
+  await expect(page.locator('[data-part="desktop"] .pt-cap')).toHaveText("Policy active · 0 custom overrides", { timeout: 10_000 });
   await page.locator('[data-part="desktop"]').click();
   await expect(page.locator(".lens:not([hidden]) h3")).toHaveText("Claude Code Desktop Policy");
+  await expect(page.locator(".lens:not([hidden]) .dp-intro")).toContainText("Policy is active with built-in defaults");
   return page;
 }
 const row = (page: Page, key: string) => page.locator(`.lens:not([hidden]) [data-item="dp:${key}"]`);
@@ -266,6 +268,40 @@ test("autoModeRules edits shell check, sections, $defaults toggles, enforces 16,
     await reloadedRow.locator("[data-amr-reset]").click();
     await expect(reloadedRow.locator('[data-amr-section="allow"] .kvs')).toContainText("No custom rules");
     bunExpect(patches()[1]!.body).toEqual({ autoModeRules: null });
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("background reads do not blink or rebuild an open Desktop Policy lens when data is unchanged, and update quietly when data changes", async () => {
+  const page = await glass();
+  try {
+    // Mark existing header node and observe any is-entering blink animation on .lens
+    await page.evaluate(() => {
+      const lens = document.querySelector(".lens:not([hidden])")!;
+      lens.querySelector(".hd")!.setAttribute("data-kept", "1");
+      (window as unknown as { __enters: number }).__enters = 0;
+      new MutationObserver(() => {
+        if (lens.classList.contains("is-entering")) (window as unknown as { __enters: number }).__enters++;
+      }).observe(lens, { attributes: true, attributeFilter: ["class"] });
+    });
+
+    // Trigger an unchanged background read -> zero DOM rebuild, zero enter animation
+    const beforeGets = s.calls.filter((c) => c.method === "GET" && c.path === "/api/desktop/policy").length;
+    await page.evaluate(() => dispatchEvent(new CustomEvent("splice:signed-in")));
+    await expect.poll(() => s.calls.filter((c) => c.method === "GET" && c.path === "/api/desktop/policy").length).toBeGreaterThan(beforeGets);
+    await page.waitForTimeout(300);
+    await expect(page.locator(".lens:not([hidden]) .hd[data-kept='1']")).toHaveCount(1);
+    bunExpect(await page.evaluate(() => (window as unknown as { __enters: number }).__enters)).toBe(0);
+
+    // Mutate server state and trigger another background read -> updates in place with zero blink animation
+    held.keepAwakeEnabled = false;
+    const beforeGets2 = s.calls.filter((c) => c.method === "GET" && c.path === "/api/desktop/policy").length;
+    await page.evaluate(() => dispatchEvent(new CustomEvent("splice:signed-in")));
+    await expect.poll(() => s.calls.filter((c) => c.method === "GET" && c.path === "/api/desktop/policy").length).toBeGreaterThan(beforeGets2);
+    await expect(page.locator('[data-part="desktop"] .pt-fig')).toHaveText("1 override");
+    await expect(row(page, "keepAwakeEnabled").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    bunExpect(await page.evaluate(() => (window as unknown as { __enters: number }).__enters)).toBe(0);
   } finally {
     await page.close();
   }

@@ -538,6 +538,7 @@
         const chip = h('span', 'sg-chip');
         const dot = h('i'); dot.style.setProperty('--pc', pc(m.head));
         const label = m.worktree && m.worktree !== sg.project ? `${m.name} · ${m.worktree}` : m.name;
+        chip.title = label;
         chip.append(dot, h('span', 'sg-chip-nm', label));
         membersEl.append(chip);
       });
@@ -570,7 +571,7 @@
   function more() {
     const loose = h('button', 'pt press'); loose.type = 'button'; loose.dataset.open = 'loose';
     const chips = h('div', 'chips');
-    T.loose.slice(0, 8).forEach(s => { const c = h('span'), i = h('i'); i.style.setProperty('--pc', pc(s.head)); c.append(i, s.name.length > 22 ? s.name.slice(0, 21) + '…' : s.name); chips.append(c); });
+    T.loose.slice(0, 8).forEach(s => { const c = h('span'), i = h('i'); i.style.setProperty('--pc', pc(s.head)); c.title = s.name; c.append(i, h('span', 'chip-nm', s.name.length > 22 ? s.name.slice(0, 21) + '…' : s.name)); chips.append(c); });
     if (T.loose.length > 8) chips.append(h('span', '', `+${T.loose.length - 8}`));
     const f1 = h('span', 'pt-fig', String(T.loose.length)); f1.append(' ', h('small', '', T.loose.length === 1 ? 'session' : 'sessions'));
     loose.append(goMark(), h('span', 'pt-name', 'Running, not on a team'), f1, chips);

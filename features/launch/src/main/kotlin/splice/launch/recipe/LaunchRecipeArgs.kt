@@ -43,15 +43,28 @@ public object LaunchRecipeArgs {
         val skip = launched.take(1).filter { it == DANGEROUSLY_SKIP }
         var at = skip.size
         val settings = launched.getOrNull(at + 1)
-        // the launch's own overlay: a wrapped launch's, whatever it holds, or the mark splice adds on macOS
-        val ours = settings != null && (wrapped || marked in settings)
-        if (launched.getOrNull(at) == LaunchMarker.SETTINGS_FLAG && ours) at += 2
+        val ownSettings = launched.getOrNull(at) == LaunchMarker.SETTINGS_FLAG &&
+            settings != null && (wrapped || marked in settings)
+        val preservedSettings = if (ownSettings) {
+            at += 2
+            preservedDoorSettings(settings, state)
+        } else {
+            emptyList()
+        }
         // each of the launch's own: the hub's file with its plugin folders, then the file of splice's own servers
         while (launched.getOrNull(at) == MCP_CONFIG_FLAG && inState(launched.getOrNull(at + 1), state)) {
             at += 2
             while (launched.getOrNull(at) == HUB_PLUGIN_FLAG && at + 1 < launched.size) at += 2
         }
-        return skip + withoutServers(launched.drop(at), state)
+        return skip + preservedSettings + withoutServers(launched.drop(at), state)
+    }
+
+    /** When [settings] is a merged door `--settings` file under [state], preserves its caller settings in a fresh
+     *  relaunch handoff file so caller hooks, permissions, statusLine, and env survive relaunch. */
+    private fun preservedDoorSettings(settings: String, state: Path): List<String> {
+        if (!inState(settings, state)) return emptyList()
+        val handoff = DoorSettingsFiles(state.resolve(DOOR_SETTINGS_DIR)).handoffForRelaunch(Path.of(settings))
+        return handoff?.let { listOf(LaunchMarker.SETTINGS_FLAG, it.toString()) }.orEmpty()
     }
 
     /** Whether [word] is one of the servers splice gives every launch as the one word `--mcp-config=<value>`, which a

@@ -41,12 +41,14 @@ public class DoorOverlayMerge(
     public sealed class Merged {
         /** [headers]: the ANTHROPIC_CUSTOM_HEADERS the person's `--settings` named, taken out of [overlay], where it
          *  would outrank the launch's own (its client wall), for the launch to set beside them (#791).
-         *  [hasCallerSettings]: true when the caller supplied at least one `--settings` option before `--`. */
+         *  [hasCallerSettings]: true when the caller supplied at least one `--settings` option before `--`.
+         *  [callerSettings]: the folded caller-only settings JSON (without splice's overlay), kept for relaunch. */
         public data class Ready(
             val overlay: String,
             val args: List<String>,
             val headers: String? = null,
             val hasCallerSettings: Boolean = false,
+            val callerSettings: String? = null,
         ) : Merged()
 
         public data class Refused(val reason: String) : Merged()
@@ -63,11 +65,13 @@ public class DoorOverlayMerge(
         val own = withHeld(Json.parseToJsonElement(overlay) as JsonObject)
         val person = theirs.fold(JsonObject(emptyMap())) { merged, next -> merged(merged, next) }
         val headers = JsonScalars.str(person[ENV_KEY] as? JsonObject, GATEWAY_HEADERS)
+        val hasCaller = given.values.isNotEmpty()
         return Merged.Ready(
             kept(own, merged(own, person)).toString(),
             given.rest,
             headers,
-            hasCallerSettings = given.values.isNotEmpty(),
+            hasCallerSettings = hasCaller,
+            callerSettings = if (hasCaller) person.toString() else null,
         )
     }
 
@@ -147,7 +151,11 @@ public class DoorOverlayMerge(
         val out = base.toMutableMap()
         for ((event, entries) in over) {
             val before = out[event]
-            out[event] = if (before is JsonArray && entries is JsonArray) JsonArray(before + entries) else entries
+            out[event] = if (before is JsonArray && entries is JsonArray) {
+                JsonArray(before + entries)
+            } else {
+                entries
+            }
         }
         return JsonObject(out)
     }

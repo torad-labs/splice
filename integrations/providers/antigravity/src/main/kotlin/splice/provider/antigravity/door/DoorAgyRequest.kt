@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.security.MessageDigest
@@ -58,7 +60,7 @@ internal object DoorAgyRequestParser {
         val last = messages.lastOrNull()
         val lastIsUser = JsonScalars.str(last, ASK_ROLE) == ASK_USER
         val trailingToolResults = if (lastIsUser) extractToolResults(last?.get(ASK_CONTENT)) else emptyList()
-        val latestUserContent = if (lastIsUser) stripToolResults(last?.get(ASK_CONTENT)) else null
+        val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT)) else null
         val conversationKey = deriveConversationKey(messages, sessionHint)
         return DoorAgyAsk(
             model = upstreamModel,
@@ -149,17 +151,36 @@ internal object DoorAgyRequestParser {
         is JsonObject -> JsonWire.string(content)
     }
 
-    private fun stripToolResults(content: JsonElement?): JsonElement? = when (content) {
+    /** Prepares the latest user message's [content] for a fresh ACP prompt (initial turn or post-eviction/restart),
+     *  rendering `tool_result` blocks as text in place so trailing tool results survive restart/eviction in exact
+     *  order beside any text or image blocks. */
+    private fun freshPromptContent(content: JsonElement?): JsonElement? = when (content) {
         null -> null
         is JsonPrimitive -> content
         is JsonArray -> {
-            val kept = content.filter { item ->
+            val mapped = content.map { item ->
                 val obj = item as? JsonObject
-                obj == null || JsonScalars.str(obj, ASK_TYPE) != BLOCK_TOOL_RESULT
+                if (obj != null && JsonScalars.str(obj, ASK_TYPE) == BLOCK_TOOL_RESULT) {
+                    buildJsonObject {
+                        put(ASK_TYPE, ASK_TEXT)
+                        put(ASK_TEXT, formatFreshToolResult(obj))
+                    }
+                } else {
+                    item
+                }
             }
-            if (kept.isEmpty()) null else buildJsonArray { kept.forEach(::add) }
+            if (mapped.isEmpty()) null else buildJsonArray { mapped.forEach(::add) }
         }
         is JsonObject -> content
+    }
+
+    private fun formatFreshToolResult(block: JsonObject): String {
+        val id = JsonScalars.str(block, "tool_use_id")
+        val isError = JsonScalars.str(block, "is_error") == "true"
+        val label = if (isError) "Tool error" else "Tool result"
+        val idSuffix = id?.let { " ($it)" }.orEmpty()
+        val text = flattenToolResultContent(block[ASK_CONTENT]).trim()
+        return if (text.isEmpty()) "[$label$idSuffix]" else "[$label$idSuffix: $text]"
     }
 
     private fun formatContent(content: JsonElement?): String = when (content) {

@@ -7,6 +7,8 @@
 package splice.app.control
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -15,6 +17,7 @@ import splice.core.config.TurnKey
 import splice.core.session.SessionPane
 import splice.core.topology.LaunchDoor
 import java.nio.file.Files
+import java.nio.file.Path
 
 /** Sessions started on a door: this machine's, and another machine's through `[remote.boxdoor]`. */
 private const val DOOR_HERE = "5e1a0009-0000-4000-8000-000000000009"
@@ -133,6 +136,64 @@ internal class DoorSessionRelaunchRouteTest : SessionRelaunchRig() {
             assertTrue(lines.none { "no running session" in it }, "door sessions are not passed over: $lines")
             assertEquals(1, exit, "a session left where it is fails the run, so it is run again: $lines")
         }
+    }
+
+    @Test
+    fun `a door session launched with caller --settings preserves them across relaunch`() {
+        serve { daemon ->
+            val pid = FIRST_PID + 12
+            val doorSettings = Files.createDirectories(paths.stateDir.resolve("door-settings"))
+            val mergedFile = doorSettings.resolve("merged-$pid.json")
+            val callerFile = doorSettings.resolve("caller-$pid.json")
+            val callerJson = """{"permissions":{"allow":["Bash"]},"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}"""
+            Files.writeString(mergedFile, """{"env":{"ANTHROPIC_MODEL":"old"},"permissions":{"allow":["Bash"]}}""")
+            Files.writeString(callerFile, callerJson)
+            startWithSettings(pid, mergedFile)
+
+            val reply = daemon.relaunch(DOOR_HERE)
+
+            assertEquals(HttpStatusCode.OK, reply.first, reply.second)
+            val restarted = terminal.restarted.single().command
+            val flagIdx = restarted.indexOf("--settings")
+            assertTrue(flagIdx > 0, "relaunch command must carry caller --settings: $restarted")
+            val handoffPath = Path.of(restarted[flagIdx + 1])
+            assertTrue(Files.isRegularFile(handoffPath), "handoff settings file must exist: $handoffPath")
+            assertEquals(
+                Json.parseToJsonElement(callerJson).jsonObject,
+                Json.parseToJsonElement(Files.readString(handoffPath)).jsonObject,
+            )
+            assertTrue("--agent" in restarted && "reviewer" in restarted, "other caller args stay: $restarted")
+        }
+    }
+
+    @Test
+    fun `unrecoverable caller settings refuse a relaunch before the live client exits`() {
+        serve { daemon ->
+            val pid = FIRST_PID + 12
+            val dir = Files.createDirectories(paths.stateDir.resolve("door-settings"))
+            val merged = Files.writeString(dir.resolve("merged-$pid.json"), """{"spliceLaunch":true}""")
+            val pane = startWithSettings(pid, merged)
+            // A current launch's merged file cannot replace its missing or corrupt caller-only settings.
+            repeat(2) {
+                val reply = daemon.relaunch(DOOR_HERE)
+                assertEquals(HttpStatusCode.Conflict, reply.first, reply.second)
+                assertTrue("--settings" in said(reply.second, "error").orEmpty())
+                assertTrue(terminal.sent.isEmpty() && terminal.restarted.isEmpty())
+                assertEquals(pane, panes.paneFor(DOOR_HERE))
+                Files.writeString(dir.resolve("caller-$pid.json"), "{not-json")
+            }
+        }
+    }
+
+    private fun startWithSettings(pid: Long, mergedFile: Path): SessionPane {
+        doorOf[DOOR_HERE] = LaunchDoor("claude", "http://127.0.0.1:3096/door", null)
+        return start(
+            DOOR_HERE,
+            pid,
+            listOf(realClaude.toString(), "--settings", mergedFile.toString(), "--agent", "reviewer"),
+            environ = listOf("SPLICE=1"),
+            transcripts = home.resolve(".claude"),
+        )
     }
 
     /** [session], plain `claude` started on [door] in his own ~/.claude: the launch's overlay, then his agent, and the

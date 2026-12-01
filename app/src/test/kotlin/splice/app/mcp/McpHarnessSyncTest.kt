@@ -402,9 +402,9 @@ class McpHarnessSyncTest {
         ).jsonObject.getValue("mcpServers").jsonObject
         assertTrue("ide-only" in agyDoc, "existing agy server preserved")
         val eliUrl = agyDoc.getValue("eli-brain").jsonObject.getValue("serverUrl").jsonPrimitive.content
-        assertEquals("https://mcp.torad.ai/mcp", eliUrl)
+        assertEquals("http://127.0.0.1:3096/mcp/compact/eli-brain", eliUrl)
         val astGrep = agyDoc.getValue("ast-grep").jsonObject
-        assertEquals("http://127.0.0.1:3096/mcp/ast-grep", astGrep.getValue("serverUrl").jsonPrimitive.content)
+        assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", astGrep.getValue("serverUrl").jsonPrimitive.content)
         val astAuth = astGrep.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content
         assertEquals("Bearer TEST-MCP-BEARER", astAuth)
         val agyPeers = agyDoc.getValue("splice-peers").jsonObject

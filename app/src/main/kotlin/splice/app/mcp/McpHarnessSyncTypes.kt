@@ -20,6 +20,7 @@ internal data class HarnessSyncOutcome(
     val serverCount: Int,
     val hostedCount: Int,
     val detail: String,
+    val unmanagedCollisions: List<String> = emptyList(),
 )
 
 /** Summary of a multi-harness sync pass. */

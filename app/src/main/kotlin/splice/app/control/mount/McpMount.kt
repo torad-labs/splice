@@ -84,6 +84,13 @@ internal class McpMount(
             route.post("/api/mcp/hub/replacement/rollback") { guard.guarded(call) { front.replacementRollback(call) } }
             route.post("/api/mcp/hub/replacement/exit") { guard.guarded(call) { front.replacementExit(call) } }
         }
+        registerMcpWire(route)
+    }
+
+    private fun registerMcpWire(route: Route) {
+        route.post("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactPost(call) } }
+        route.get("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactStream(call) } }
+        route.delete("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactDelete(call) } }
         route.post("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.post(call) } }
         route.get("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.stream(call) } }
         route.delete("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.delete(call) } }

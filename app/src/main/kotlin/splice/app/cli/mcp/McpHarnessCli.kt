@@ -114,7 +114,7 @@ internal class McpHarnessCli(
 
     private suspend fun runSync(args: List<String>): Int {
         val parsed = argParser.parseSync(args) ?: run {
-            err.line("usage: splice mcp sync [--to claude|agy|codex|all] [--import]")
+            err.line("usage: splice mcp sync [--to claude|agy|codex|all] [--import] [--adopt]")
             return 2
         }
         val home = resolveHome()
@@ -146,7 +146,7 @@ internal class McpHarnessCli(
             out.line("No target harnesses found. Pass --to claude,agy,codex to select harnesses explicitly.")
             return 0
         }
-        val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(targets)
+        val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(targets, parsed.adoptUnmanaged)
         out.line("Synced ${report.serverCount} MCP server(s) (${report.hostedCount} hosted via Splice MCP):")
         report.outcomes.forEach { outcome ->
             val mark = if (outcome.ok) "ok" else "failed"

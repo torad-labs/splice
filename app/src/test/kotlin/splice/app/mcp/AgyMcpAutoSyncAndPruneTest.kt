@@ -73,6 +73,59 @@ class AgyMcpAutoSyncAndPruneTest {
     }
 
     @Test
+    fun `agy sync preserves and reports unmanaged native collisions until explicitly adopted`() = runBlocking {
+        val home = seedCollisionFixture(tmp.resolve("home-collision"))
+        val state = tmp.resolve("state-collision")
+        val paths = StatePaths(baseOverride = state, homeDir = home)
+        val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
+        val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
+        val seams = McpHarnessSyncSeams(
+            osName = "Linux",
+            frontLive = McpFrontCheck { _, _ -> false },
+            bearerOverride = { "TEST-BEARER" },
+            agyPortProbe = LoopbackPortProbe { _, port -> port == 7740 },
+        )
+
+        val preserved = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY))
+        val agyOutcome = preserved.outcomes.single()
+        assertEquals(listOf("exa", "temple"), agyOutcome.unmanagedCollisions)
+        assertTrue("unmanaged native collision(s) preserved: exa, temple" in agyOutcome.detail, agyOutcome.detail)
+        val afterPreserved = readServers(agyFile)
+        assertEquals("http://127.0.0.1:7740/mcp", serverUrlOf(afterPreserved, "temple"))
+        assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
+        assertFalse("temple" in AgyMcpManagedState(paths).read())
+        assertFalse("exa" in AgyMcpManagedState(paths).read())
+
+        val adopted = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY), adoptUnmanaged = true)
+        assertTrue(adopted.outcomes.single().unmanagedCollisions.isEmpty())
+        val afterAdopted = readServers(agyFile)
+        assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrlOf(afterAdopted, "temple"))
+        assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterAdopted, "exa"))
+        assertTrue(setOf("ast-grep", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
+    }
+
+    private fun seedCollisionFixture(home: Path): Path {
+        val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
+        Files.createDirectories(agyFile.parent)
+        Files.writeString(
+            agyFile,
+            """{"mcpServers":{"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
+                """"exa":{"serverUrl":"https://mcp.exa.ai/mcp"},""" +
+                """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
+        )
+        Files.writeString(
+            home.resolve(".claude.json"),
+            """{"mcpServers":{"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
+                """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp"},""" +
+                """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
+        )
+        return home
+    }
+
+    private fun serverUrlOf(servers: JsonObject, name: String): String =
+        servers.getValue(name).jsonObject.getValue("serverUrl").jsonPrimitive.content
+
+    @Test
     fun `agy writer removes pre-existing splice loopback entries even before managed state existed`() {
         val paths = StatePaths(baseOverride = tmp.resolve("state-legacy"), homeDir = tmp)
         val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, _ -> false })
@@ -223,8 +276,10 @@ class AgyMcpAutoSyncAndPruneTest {
                 val afterStart = readServers(fixture.agyFile)
                 assertEquals(setOf("eli-brain", "exa", "splice-peers", "user-only"), afterStart.keys)
                 val exa = afterStart.getValue("exa").jsonObject
-                assertEquals("https://mcp.exa.ai/mcp", exa.getValue("serverUrl").jsonPrimitive.content)
-                assertEquals("test-key", exa.getValue("headers").jsonObject.getValue("x-api-key").jsonPrimitive.content)
+                assertEquals("http://127.0.0.1:3096/mcp/compact/exa", exa.getValue("serverUrl").jsonPrimitive.content)
+                val exaAuth = exa.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content
+                assertEquals("Bearer TEST-BEARER", exaAuth)
+                assertFalse("test-key" in Files.readString(fixture.agyFile))
 
                 val mtimeBefore = Files.getLastModifiedTime(fixture.agyFile)
                 fixture.writeClaude(2, both, 10)

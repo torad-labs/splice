@@ -9,11 +9,16 @@ private const val FLAG_FROM = "--from"
 private const val FLAG_TO = "--to"
 private const val FLAG_SERVER = "--server"
 private const val FLAG_IMPORT = "--import"
+private const val FLAG_ADOPT = "--adopt"
 private const val ALL_TOKEN = "all"
 
 internal data class McpImportArgs(val sources: List<McpImportSource>, val servers: Set<String>)
 
-internal data class McpSyncArgs(val harnesses: Set<McpHarness>, val importFirst: Boolean)
+internal data class McpSyncArgs(
+    val harnesses: Set<McpHarness>,
+    val importFirst: Boolean,
+    val adoptUnmanaged: Boolean = false,
+)
 
 /** Parses CLI flags for `splice mcp import` and `splice mcp sync`. */
 internal class McpHarnessCliArgs {
@@ -57,6 +62,7 @@ internal class McpHarnessCliArgs {
     fun parseSync(args: List<String>): McpSyncArgs? {
         val harnesses = mutableSetOf<McpHarness>()
         var importFirst = false
+        var adoptUnmanaged = false
         var valid = true
         var i = 0
         while (i < args.size && valid) {
@@ -70,10 +76,14 @@ internal class McpHarnessCliArgs {
                     importFirst = true
                     i += 1
                 }
+                FLAG_ADOPT -> {
+                    adoptUnmanaged = true
+                    i += 1
+                }
                 else -> valid = false
             }
         }
-        return if (!valid) null else McpSyncArgs(harnesses, importFirst)
+        return if (!valid) null else McpSyncArgs(harnesses, importFirst, adoptUnmanaged)
     }
 
     private fun parseSourceList(raw: String): List<McpImportSource>? {

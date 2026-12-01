@@ -89,7 +89,7 @@ function makeFixture() {
       seatd_installed: true,
       seatd_version: "0.1.0",
       managed_policy_status: "current",
-      managed_policy_detail: "Managed wrapper policy is current",
+      managed_policy_detail: "Code-tab wrapper is current",
       restart_pending: false,
     },
     defaults: {
@@ -199,7 +199,8 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     await expect(page.locator(".gw-summary")).toContainText("http://127.0.0.1:3096/door");
     await expect(page.locator(".gw-summary")).toContainText("3 / 5");
     await expect(page.locator(".gw-summary")).toContainText("seatd 0.1.0");
-    await expect(page.locator(".gw-summary")).toContainText("Policy current");
+    await expect(page.locator(".gw-summary")).toContainText("Wrapper current");
+    await expect(page.locator(".gw-pill", { hasText: "Wrapper current" })).toHaveAttribute("title", /Code-tab wrapper/);
 
     // Preview /door/v1/models shows only the 3 default latest models
     await page.getByRole("button", { name: "Preview /door/v1/models" }).click();
@@ -248,15 +249,16 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
   }
 }, 40_000);
 
-test("gateway.html shows standalone PATH seatd and other_wrapper policy honestly without false missing badges", async () => {
+test("gateway.html shows standalone PATH seatd and wrapper states accurately and hides wrapper pill when Desktop is Off", async () => {
   const prevDesktop = { ...fixture.state.desktop };
   Object.assign(fixture.state.desktop, {
+    enabled: true,
     seatd_installed: true,
     seatd_version: null,
     seatd_source: "system",
     seatd_path: "/home/example/.local/bin/seatd",
     managed_policy_status: "other_wrapper",
-    managed_policy_detail: "Managed settings at /etc/claude-code/managed-settings.json set processWrapper to \"/home/example/.local/bin/claude-door-launcher\"; run `splice desktop wrapper --install` to update",
+    managed_policy_detail: "Code-tab wrapper settings at /etc/claude-code/managed-settings.json set processWrapper to \"/home/example/.local/bin/claude-door-launcher\"; run `splice desktop wrapper --install` to update",
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
@@ -266,8 +268,33 @@ test("gateway.html shows standalone PATH seatd and other_wrapper policy honestly
     await expect(page.locator(".gw-summary")).not.toContainText("seatd missing");
     await expect(page.locator(".gw-summary")).toContainText("Other wrapper");
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
-    const policyPill = page.locator(".gw-pill", { hasText: "Other wrapper" });
-    await expect(policyPill).toHaveAttribute("title", /splice desktop wrapper --install/);
+    await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
+    const wrapperPill = page.locator(".gw-pill", { hasText: "Other wrapper" });
+    await expect(wrapperPill).toHaveAttribute("title", /Code-tab wrapper/);
+    await expect(wrapperPill).toHaveAttribute("title", /splice desktop wrapper --install/);
+
+    // Missing wrapper while Desktop is On shows "Wrapper not installed" (never "Policy missing").
+    Object.assign(fixture.state.desktop, {
+      enabled: true,
+      managed_policy_status: "missing",
+      managed_policy_detail: "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it",
+    });
+    await page.reload();
+    await expect(page.locator(".gw-summary")).toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
+    await expect(page.locator(".gw-pill", { hasText: "Wrapper not installed" })).toHaveAttribute("title", /Code-tab wrapper/);
+
+    // Desktop Off hides the wrapper pill completely so users are not warned about an unused wrapper.
+    Object.assign(fixture.state.desktop, {
+      enabled: false,
+      mode: "off",
+      managed_policy_status: "missing",
+      managed_policy_detail: "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it",
+    });
+    await page.reload();
+    await expect(page.locator(".gw-summary")).toContainText("Off");
+    await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
   } finally {
     Object.assign(fixture.state.desktop, prevDesktop);
     await page.close();

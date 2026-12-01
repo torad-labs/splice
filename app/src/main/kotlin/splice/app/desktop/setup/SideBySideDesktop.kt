@@ -95,7 +95,7 @@ internal class SideBySideDesktop(
         val door = "http://127.0.0.1:$port$DOOR_PATH"
         val profile = prepareProfile(door)
         publishBestEffort(port)
-        ui.offerManagedPolicy(DesktopPrograms(paths.stateDir, env).launch)
+        ui.ensureManagedPolicy(DesktopPrograms(paths.stateDir, env).launch)
         val command = if (mac) {
             listOf(executable.toString(), "--user-data-dir=${profile.resolve("Claude-3p")}") + extraArgs
         } else {

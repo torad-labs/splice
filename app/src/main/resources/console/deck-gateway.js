@@ -43,12 +43,12 @@
     if (kind.includes('oauth') || kind.includes('session')) return 'Subscription';
     return kind;
   }
-  function policyBadge(status) {
-    if (status === 'current') return { cls: 'is-ok', text: 'Policy current' };
-    if (status === 'partial') return { cls: 'is-warn', text: 'Policy partial' };
-    if (status === 'other_wrapper') return { cls: 'is-warn', text: 'Other wrapper' };
-    if (status === 'unreadable') return { cls: 'is-bad', text: 'Policy unreadable' };
-    return { cls: 'is-warn', text: 'Policy missing' };
+  function wrapperBadge(status) {
+    if (status === 'current') return { cls: 'is-ok', text: 'Wrapper current', fallbackTitle: 'Code-tab wrapper is current' };
+    if (status === 'partial') return { cls: 'is-warn', text: 'Wrapper partial', fallbackTitle: 'Code-tab wrapper needs updating (`splice desktop wrapper --install`)' };
+    if (status === 'other_wrapper') return { cls: 'is-warn', text: 'Other wrapper', fallbackTitle: 'Another Code-tab wrapper is configured (`splice desktop wrapper --install`)' };
+    if (status === 'unreadable') return { cls: 'is-bad', text: 'Wrapper unreadable', fallbackTitle: 'Code-tab wrapper settings could not be read' };
+    return { cls: 'is-warn', text: 'Wrapper not installed', fallbackTitle: 'Code-tab wrapper is not installed (`splice desktop wrapper --install`)' };
   }
   function seatdBadge(desk) {
     if (!desk.seatd_installed) {
@@ -217,10 +217,12 @@
     const sPill = h('span', 'gw-pill ' + sb.cls, sb.text);
     if (sb.title) sPill.title = sb.title;
     deskSub.append(sPill);
-    const pb = policyBadge(desk.managed_policy_status);
-    const pPill = h('span', 'gw-pill ' + pb.cls, pb.text);
-    if (desk.managed_policy_detail) pPill.title = desk.managed_policy_detail;
-    deskSub.append(pPill);
+    if (desk.enabled) {
+      const wb = wrapperBadge(desk.managed_policy_status);
+      const wPill = h('span', 'gw-pill ' + wb.cls, wb.text);
+      wPill.title = desk.managed_policy_detail || wb.fallbackTitle;
+      deskSub.append(wPill);
+    }
     sDesk.append(
       h('span', 'gw-stat-label', 'Claude Desktop'),
       h('div', 'gw-stat-val', desk.enabled ? 'On' : 'Off'),

@@ -40,9 +40,9 @@ internal data class DesktopCommandHooks(
         return recovery.choose(title, SEATD_RECOVERY_OPTIONS, defaultIndex = 0)
     }
 
-    /** Offers guided managed-policy install and checks agy readiness right after Desktop is enabled. */
-    suspend fun afterEnabled() {
-        managedPolicy.offer()
+    /** Installs or merges the Code-tab wrapper and checks agy readiness right after Desktop is enabled. */
+    suspend fun afterEnabled(allowSudo: Boolean = true) {
+        managedPolicy.install(allowSudo = allowSudo)
         agyCheck.check()
     }
 

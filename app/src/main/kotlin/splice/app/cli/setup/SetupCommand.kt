@@ -9,6 +9,7 @@ import splice.app.capability.DesktopFacts
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.LoginCommand
 import splice.app.cli.desktop.APP_COSTS
+import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonUpProbe
@@ -134,16 +135,15 @@ internal class SetupCommand(
         val eligible = prompts.hasConsole() &&
             desktop?.program != null &&
             (desktop.mode == DesktopMode.OFF || desktop.mode == DesktopMode.STANDARD)
-        val wantsDesktop = eligible && frame.confirm(
-            "Put all of Claude Desktop (Chat, Cowork, Code) on splice now (`splice desktop on`)?",
+        if (!eligible) return false
+        frame.step(DESKTOP_REASSURANCE)
+        val wantsDesktop = frame.confirm(
+            "Turn on Claude Desktop support now (`splice desktop on`)?",
             false,
         )
-        return if (!wantsDesktop) {
-            false
-        } else {
-            frame.step(APP_COSTS)
-            frame.confirm("Confirm putting Claude Desktop on splice?", true)
-        }
+        if (!wantsDesktop) return false
+        frame.step(APP_COSTS)
+        return frame.confirm("Confirm putting Claude Desktop on splice?", true)
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {
@@ -175,12 +175,12 @@ internal class SetupCommand(
                 false
             }
             if (enabled) {
-                managedPolicy.offer()
+                managedPolicy.install(allowSudo = prompts.hasConsole() && System.console() != null)
             } else {
                 frame.step("Could not enable Claude Desktop gateway now; run `splice desktop on` after setup.")
             }
         } else if (plan.launcherChoice.desktopApp && prompts.hasConsole()) {
-            managedPolicy.offer()
+            managedPolicy.install(allowSudo = System.console() != null)
         }
         if (plan.agyBinary != null) {
             agyCheck.check(plan.agyBinary)

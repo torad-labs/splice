@@ -162,6 +162,10 @@ internal class ServerLoad(
         phase = ServingPhase.Retiring
     }
 
+    fun retryReleasedPlaces() {
+        slots?.retryReleases()
+    }
+
     /** How many turns the server has in flight now. */
     fun inflight(): Int = held
 

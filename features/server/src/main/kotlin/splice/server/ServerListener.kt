@@ -87,6 +87,7 @@ internal class ServerListener(
             log("[server] stop: $left answer(s) still unwritten after the drain, $turns of them turns; they are cut\n")
         }
         engine.stop(SERVER_STOP_GRACE_MS, SERVER_STOP_TIMEOUT_MS)
+        load.retryReleasedPlaces()
         this.engine = null
     }
 }

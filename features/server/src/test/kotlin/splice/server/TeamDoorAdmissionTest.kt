@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.client.SPLICE_CLIENT_HEADER
+import splice.core.topology.ServerClient
 import splice.core.topology.ServerLimits
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -56,11 +58,14 @@ internal class TeamDoorAdmissionTest {
         rig.close()
     }
 
-    private fun request(key: String, body: String, target: String? = null): HttpRequest =
+    private fun request(key: String, body: String, target: String? = null, version: String? = null): HttpRequest =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/door/v1/messages"))
             .header("Content-Type", "application/json")
             .header("x-api-key", key)
-            .apply { target?.let { header(ON_BEHALF_OF_HEADER, it) } }
+            .apply {
+                target?.let { header(ON_BEHALF_OF_HEADER, it) }
+                version?.let { header(SPLICE_CLIENT_HEADER, it) }
+            }
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
 
@@ -139,6 +144,26 @@ internal class TeamDoorAdmissionTest {
         assertEquals("door", event["details"]?.jsonObject?.get("command")?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun `an outdated client receives its upgrade notice while the server is at capacity`() {
+        val config = rig.config.copy(limits = ServerLimits(inflightTotal = 1), client = ServerClient("1.2.0"))
+        rig.open(state, emptyList(), config)
+        val caller = rig.keyFor("caller")
+        val outdated = rig.keyFor("outdated")
+        val active = turnAsync(caller, HELD_BODY)
+        assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "first door turn never reached serve")
+
+        val request = request(outdated, VALID_BODY, version = "1.1.0")
+        val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+        assertEquals(HttpStatus.OK, response.statusCode(), response.body())
+        assertTrue("splice upgrade" in response.body(), response.body())
+        assertTrue("1.2.0" in response.body(), response.body())
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, turn(outdated).statusCode())
+
+        release.countDown()
+        assertEquals(HttpStatus.OK, active.get(10, TimeUnit.SECONDS).statusCode())
+    }
+
     private fun serviceKey(mode: ServerMode): String {
         val body = """{"person":"agent","kind":"service","allowed_targets":["target"]}"""
         val created = runBlocking { mode.keyApi.create(Json.parseToJsonElement(body).jsonObject) }
@@ -196,7 +221,7 @@ private class ParsingDoorStandIn(
                     held.release()
                     withContext(Dispatchers.IO) { release.await() }
                 }
-                call.respondText(DOOR_ANSWER, ContentType.Application.Json)
+                call.respondText(meta.notice ?: DOOR_ANSWER, ContentType.Application.Json)
             }
         }
     }

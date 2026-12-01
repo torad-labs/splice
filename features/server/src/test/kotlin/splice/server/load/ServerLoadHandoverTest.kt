@@ -6,6 +6,8 @@ package splice.server.load
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerLimits
@@ -15,6 +17,7 @@ import splice.server.LimitVerdict
 import splice.server.UpstreamApi
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 
 internal class ServerLoadHandoverTest {
     @TempDir
@@ -68,10 +71,9 @@ internal class ServerLoadHandoverTest {
     }
 
     @Test
-    fun `a successor retries a failed lease deletion and admits once the filesystem recovers`() {
+    fun `the owner retries when a release can neither be unlinked nor marked`() {
         val limits = ServerLimits(inflightTotal = 1)
         val predecessor = ServerLoad(limits, upstreams, folder)
-        val successor = ServerLoad(limits, upstreams, folder)
         val place = admit(predecessor)
         val lease = Files.newDirectoryStream(folder.resolve("inflight-slots"), "*.slot").use { it.single() }
         Files.delete(lease)
@@ -79,11 +81,40 @@ internal class ServerLoadHandoverTest {
         val obstruction = Files.createFile(lease.resolve("obstruction"))
 
         place.giveBack()
-        val refused = assertInstanceOf(LimitVerdict.Refused::class.java, successor.begin())
+        val refused = assertInstanceOf(LimitVerdict.Refused::class.java, predecessor.begin())
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, refused.status)
         Files.delete(obstruction)
 
-        admit(successor).giveBack()
+        admit(predecessor).giveBack()
+    }
+
+    @Test
+    fun `an independent successor ignores a release marked while unlink was unavailable`() {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView("posix"))
+        val owner = SharedInflightSlots(folder)
+        val successor = SharedInflightSlots(folder)
+        val lease = assertInstanceOf(SharedSlotAcquire.Admitted::class.java, owner.tryAcquire(1)).lease
+        try {
+            withUnlinkBlocked(lease.parent) { owner.release(lease) }
+
+            // The owner's process is still alive and it never retries. Only disk evidence can free this place.
+            val accepted = assertInstanceOf(SharedSlotAcquire.Admitted::class.java, successor.tryAcquire(1))
+            successor.release(accepted.lease)
+            assertTrue(Files.notExists(lease), "the successor left the retired lease behind")
+        } finally {
+            owner.release(lease)
+        }
+    }
+
+    private fun withUnlinkBlocked(directory: Path, work: () -> Unit) {
+        val permit = Files.getPosixFilePermissions(directory)
+        try {
+            Files.setPosixFilePermissions(directory, permit - PosixFilePermission.OWNER_WRITE)
+            assumeFalse(Files.isWritable(directory), "this account can unlink even without write permission")
+            work()
+        } finally {
+            Files.setPosixFilePermissions(directory, permit)
+        }
     }
 
     private fun admit(load: ServerLoad): ServerLoad.Place = when (val verdict = load.begin()) {

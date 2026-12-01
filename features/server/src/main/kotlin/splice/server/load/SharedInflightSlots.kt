@@ -7,6 +7,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
@@ -25,12 +26,13 @@ internal sealed class SharedSlotAcquire {
     data object Unavailable : SharedSlotAcquire()
 }
 
-/** A turn owns one empty file until it ends. Only admissions serialize: removals concurrent with a count can only
- *  make its verdict conservative. Atomic file creation means a dying writer cannot damage another worker's lease. */
+/** A turn owns one empty file until it ends. If unlink fails, writing one byte releases it for every worker.
+ *  Only admissions serialize; a release concurrent with a count can only make its verdict conservative. */
 internal class SharedInflightSlots(folder: Path) {
     private val directory = folder.toAbsolutePath().normalize().resolve("inflight-slots")
     private val owner = ProcessHandle.current()
     private val started = birth(owner)
+    private val failedReleases = ConcurrentHashMap.newKeySet<Path>()
     private val prepared by lazy {
         SecureFile.ownerOnlyDirectory(directory)?.let { throw IOException(it) }
         directory.resolve(ADMISSION_LOCK)
@@ -48,22 +50,33 @@ internal class SharedInflightSlots(folder: Path) {
     }
 
     fun release(lease: Path) {
-        try {
-            val _ = Files.deleteIfExists(lease)
-        } catch (failure: IOException) {
-            val _ = failedReleases.add(lease)
-            HandledFailures.record("server_load.shared_slots_release", failure)
-        }
+        val settled = sweep(lease) || markReleased(lease)
+        val _ = if (settled) failedReleases.remove(lease) else failedReleases.add(lease)
     }
 
-    /** Retry before counting leases. If cleanup is still impossible, refuse rather than accumulate abandoned files. */
-    private fun retryReleases() {
-        failedReleases.filter { it.parent == directory }.forEach(::retryRelease)
+    /** Retry unpublished releases at admission and when the listener stops, while this PID is still alive. */
+    fun retryReleases() {
+        failedReleases.forEach(::release)
     }
 
-    private fun retryRelease(lease: Path) {
+    private fun sweep(lease: Path): Boolean = try {
         val _ = Files.deleteIfExists(lease)
-        val _ = failedReleases.remove(lease)
+        true
+    } catch (failure: IOException) {
+        HandledFailures.record("server_load.shared_slots_release", failure)
+        false
+    }
+
+    private fun markReleased(lease: Path): Boolean = try {
+        // No CREATE: a concurrent sweep must not resurrect the lease.
+        Files.newOutputStream(lease, WRITE, NOFOLLOW_LINKS).use { it.write(1) }
+        true
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("server_load.shared_slot_already_gone", failure)
+        true
+    } catch (failure: IOException) {
+        HandledFailures.record("server_load.shared_slot_mark_release", failure)
+        false
     }
 
     private fun unavailable(failure: Exception): SharedSlotAcquire {
@@ -73,6 +86,7 @@ internal class SharedInflightSlots(folder: Path) {
 
     private fun acquire(limit: Int): SharedSlotAcquire {
         retryReleases()
+        if (failedReleases.isNotEmpty()) return SharedSlotAcquire.Unavailable
         val held = Files.newDirectoryStream(directory, "*.slot").use { entries -> entries.count(::keep) }
         if (limit > 0 && held >= limit) return SharedSlotAcquire.Full(held)
         val lease = directory.resolve("${owner.pid()}_${started ?: UNKNOWN_BIRTH}_${UUID.randomUUID()}.slot")
@@ -82,12 +96,21 @@ internal class SharedInflightSlots(folder: Path) {
     }
 
     private fun keep(lease: Path): Boolean {
-        val name = lease.fileName.toString()
+        val marked = try {
+            Files.size(lease) > 0L && Files.isRegularFile(lease, NOFOLLOW_LINKS)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("server_load.shared_slot_already_gone", failure)
+            return false
+        }
+        if (!marked && ownerIsLive(lease.fileName.toString())) return true
+        val _ = sweep(lease)
+        return false
+    }
+
+    private fun ownerIsLive(name: String): Boolean {
         val pid = name.substringBefore('_').toLongOrNull()?.takeIf { it > 0 } ?: return true
         val expected = name.substringAfter('_').substringBefore('_').toLongOrNull()
-        if (isLive(pid, expected)) return true
-        val _ = Files.deleteIfExists(lease)
-        return false
+        return isLive(pid, expected)
     }
 
     private fun isLive(pid: Long, expected: Long?): Boolean {
@@ -110,9 +133,6 @@ internal class SharedInflightSlots(folder: Path) {
 
 // The kernel lock excludes other processes; this lock serializes file-lock acquisitions within this JVM.
 private val admissionIo = ReentrantLock()
-
-// A successor in the same JVM must also be able to recover a retiring listener's failed releases.
-private val failedReleases = ConcurrentHashMap.newKeySet<Path>()
 
 private val lockOptions = setOf<OpenOption>(CREATE, WRITE, NOFOLLOW_LINKS)
 private const val ADMISSION_LOCK = "admission.lock"

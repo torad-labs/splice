@@ -575,6 +575,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/load/SharedInflightSlots.kt" to mapOf(
         "Files.createFile(" to 2,
         "FileChannel.open(" to 2,
+        "Files.newOutputStream(" to 1,
     ),
     // Confirmed external cost intervals, in the disk page's server/cost-meters.jsonl row.
     "features/server/src/main/kotlin/splice/server/ledger/MeterIntervals.kt" to mapOf("JsonlSink.appendLine(" to 1),

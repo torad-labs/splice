@@ -55,21 +55,16 @@ internal class TeamDoorRoute(
     }
 
     /** A turn: one of the person's slots, or refused before reading the body; an older laptop's is answered in the
-     *  conversation, or refused with `[server.client] outdated_status`, without spending a turn (F9). */
+     *  conversation, or refused with `[server.client] outdated_status`, without taking a slot (F9). */
     private suspend fun turn(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
         val person = TurnIdentity.of(call, key).person
         val notice = minimum.told(call, person)
-        val withheld = withheld(call)
+        if (notice != null) return upgradeNotice(call, key, gateway, notice)
         val held = admission.beforeDoor(call, key) ?: return
         try {
             val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
             val provider = ProviderCommand(routed.provider, routed.names)
-            if (notice != null) {
-                if (!refusesUpgrade(call, key, provider, notice)) {
-                    routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld))
-                }
-                return
-            }
+            val withheld = withheld(call)
             val relay = object : AdmittedRelay {
                 override val preHeld: HeldPlaces = held
 
@@ -86,6 +81,15 @@ internal class TeamDoorRoute(
             admission.served(call, key, provider, ROUTE_MESSAGES, relay)
         } finally {
             held.release()
+        }
+    }
+
+    private suspend fun upgradeNotice(call: ApplicationCall, key: ServerKey, gateway: TeamGateway, notice: String) {
+        val person = TurnIdentity.of(call, key).person
+        val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
+        val provider = ProviderCommand(routed.provider, routed.names)
+        if (!refusesUpgrade(call, key, provider, notice)) {
+            routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld(call)))
         }
     }
 

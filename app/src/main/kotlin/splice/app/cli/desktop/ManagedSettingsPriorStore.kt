@@ -25,6 +25,7 @@ internal data class ManagedSettingsPrior(
     val existed: Boolean,
     val settings: JsonObject,
     @SerialName("installed_wrapper") val installedWrapper: String? = null,
+    @SerialName("previous_wrapper") val previousWrapper: String? = null,
 ) {
     /** Whether reverting restores a prior key value rather than only stripping Splice's keys. */
     fun restoresValue(): Boolean = settings.isNotEmpty()
@@ -45,8 +46,8 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
     fun capture(target: Path, existing: JsonObject?, launch: Path): ManagedSettingsPrior {
         val held = find(target)
         val currentWrapper = existing?.let { JsonScalars.str(it, PROCESS_WRAPPER_KEY) }
-        if (held != null && sameWrapperPath(currentWrapper, held.installedWrapper)) {
-            return held.copy(installedWrapper = launch.toString())
+        if (held != null && recognizes(held, currentWrapper)) {
+            return held.copy(installedWrapper = launch.toString(), previousWrapper = currentWrapper)
         }
         val keys = existing.orEmpty().filterKeys { it == PROCESS_WRAPPER_KEY || it == PARENT_SETTINGS_KEY }
         return ManagedSettingsPrior(
@@ -77,6 +78,10 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
             }
         }
     }
+
+    /** The policy write may have stopped on either side of the last switch. Only those two paths are ours. */
+    fun recognizes(prior: ManagedSettingsPrior, path: String?): Boolean =
+        sameWrapperPath(path, prior.installedWrapper) || sameWrapperPath(path, prior.previousWrapper)
 
     fun sameWrapperPath(first: String?, second: String?): Boolean {
         if (first == null || second == null) return false

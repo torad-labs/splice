@@ -70,13 +70,11 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
     ): RevertPlan.Ready? {
         val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY) ?: return null
         if (!installer.priorStore.sameWrapperPath(current, launch.toString())) return null
-        val prior = installer.priorStore.find(target)?.takeIf {
-            installer.priorStore.sameWrapperPath(current, it.installedWrapper)
-        }
-        return if (prior != null) {
-            planFromPrior(target, existing, prior, dropIn)
-        } else {
-            planWithoutPrior(target, existing, dropIn)
+        val prior = installer.priorStore.find(target)
+        return when {
+            prior == null -> planWithoutPrior(target, existing, dropIn)
+            installer.priorStore.recognizes(prior, current) -> planFromPrior(target, existing, prior, dropIn)
+            else -> null
         }
     }
 

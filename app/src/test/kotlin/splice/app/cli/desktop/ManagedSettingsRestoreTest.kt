@@ -18,6 +18,7 @@ import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.util.EnvReader
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -113,6 +114,41 @@ class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
         assertTrue(denied.install(state.resolve("moved/desktop-launch")) is ManagedInstallResult.Failed)
         assertTrue(initial.uninstall(launch) is ManagedUninstallResult.Uninstalled)
         assertEquals(Json.parseToJsonElement(original), Json.parseToJsonElement(Files.readString(managedFile)))
+    }
+
+    @Test
+    fun `interrupted upgrade after the policy switches restores admin policy from the new launcher`() {
+        Files.createDirectories(platformDir)
+        val original = """{"processWrapper":"/opt/corp/wrapper","parentSettingsBehavior":null,"org":true}"""
+        Files.writeString(managedFile, original)
+        assertTrue(installer(directWritable = true).install(launch) is ManagedInstallResult.Installed)
+
+        val moved = state.resolve("moved/desktop-launch")
+        val lostResult = PrivilegeRunner { command ->
+            val staged = Path.of(command[command.indexOf("_") + 2])
+            Files.writeString(managedFile, Files.readString(staged))
+            throw IOException("lost sudo result after the policy write")
+        }
+        val interrupted = installer(directWritable = false, runner = lostResult)
+        assertTrue(interrupted.install(moved) is ManagedInstallResult.Failed)
+        assertTrue(installer(directWritable = true).uninstall(moved) is ManagedUninstallResult.Uninstalled)
+        assertEquals(Json.parseToJsonElement(original), Json.parseToJsonElement(Files.readString(managedFile)))
+    }
+
+    @Test
+    fun `an unrelated replacement is not owned by either side of a launcher move`() {
+        val inst = installer(directWritable = true)
+        val moved = state.resolve("moved/desktop-launch")
+        assertTrue(inst.install(launch) is ManagedInstallResult.Installed)
+        assertTrue(inst.install(moved) is ManagedInstallResult.Installed)
+        val third = "/opt/corp/new-wrapper"
+        val replacement = """{"processWrapper":"$third","parentSettingsBehavior":"merge","org":true}"""
+        Files.writeString(managedFile, replacement)
+
+        for (candidate in listOf(launch, moved, Path.of(third))) {
+            assertEquals(ManagedUninstallResult.NotInstalled, inst.uninstall(candidate))
+            assertEquals(replacement, Files.readString(managedFile))
+        }
     }
 
     @Test

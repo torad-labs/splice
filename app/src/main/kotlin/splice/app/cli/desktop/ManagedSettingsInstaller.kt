@@ -144,8 +144,8 @@ internal class ManagedSettingsInstaller(
     private fun writeDirectly(plan: WritePlan.Ready, launch: Path): ManagedInstallResult = try {
         val backup = plan.backup?.takeIf { Files.exists(plan.target) }
         if (backup != null) writeManagedFile(backup, Files.readString(plan.target))
-        writeManagedFile(plan.target, plan.json)
         priorStore.save(plan.target, plan.prior)
+        writeManagedFile(plan.target, plan.json)
         ManagedInstallResult.Installed(plan.target, backup, usedSudo = false, dropIn = plan.dropIn)
     } catch (failure: IOException) {
         ManagedInstallResult.Failed(plan.target, SafeFailureText.render(failure), manualCommands(launch))
@@ -157,9 +157,9 @@ internal class ManagedSettingsInstaller(
             writeManagedFile(staged, plan.json)
             val backup = plan.backup?.takeIf { Files.exists(plan.target) }
             val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, backup)
+            priorStore.save(plan.target, plan.prior)
             val exit = runner(command)
             if (exit.code == 0) {
-                priorStore.save(plan.target, plan.prior)
                 ManagedInstallResult.Installed(plan.target, backup, usedSudo = true, dropIn = plan.dropIn)
             } else {
                 val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }

@@ -27,7 +27,8 @@ internal class PeerOwnerWatch(
     internal suspend fun awaitExit(owner: NativeProcess, exit: CompletableFuture<ProcessHandle>) {
         val exited = CompletableDeferred<Unit>()
         val pending = AtomicReference<CompletableDeferred<Unit>?>(exited)
-        val observer = exit.whenComplete { _, _ -> pending.getAndSet(null)?.complete(Unit) }
+        // A failed notification says nothing about the owner; keep polling its process identity.
+        val observer = exit.thenRun { pending.getAndSet(null)?.complete(Unit) }
         try {
             while (!exited.isCompleted && processes.live(owner)) {
                 withTimeoutOrNull(pollIntervalMs) { exited.await() }

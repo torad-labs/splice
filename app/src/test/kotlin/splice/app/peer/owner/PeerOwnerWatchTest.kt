@@ -1,5 +1,6 @@
 package splice.app.peer.owner
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -168,12 +169,35 @@ class PeerOwnerWatchTest {
     }
 
     @Test
+    fun `failed exit notification leaves a live owner watched until a poll finds it gone`() = runTest {
+        LiveOwnerProcess().use { child ->
+            val owner = checkNotNull(PeerOwnerProcesses().capture(child.pid))
+            val exit = CompletableFuture<ProcessHandle>()
+            val watch = PeerOwnerWatch(pollIntervalMs = WATCH_POLL_MS)
+            val watching = launch(start = CoroutineStart.UNDISPATCHED) { watch.awaitExit(owner, exit) }
+
+            exit.completeExceptionally(IllegalStateException("exit notification unavailable"))
+            advanceTimeBy(WATCH_POLL_MS)
+            runCurrent()
+            assertTrue(watching.isActive, "notification failure is not evidence of owner exit")
+
+            child.process.outputStream.close()
+            assertTrue(child.process.waitFor(REAP_SECONDS, TimeUnit.SECONDS))
+            advanceTimeBy(WATCH_POLL_MS)
+            runCurrent()
+            assertTrue(watching.isCompleted)
+            assertFalse(watching.isCancelled)
+        }
+    }
+
+    @Test
     fun `real ProcessHandle await returns promptly when the owner process exits`() = runBlocking {
         LiveOwnerProcess().use { child ->
             val owner = checkNotNull(PeerOwnerProcesses().capture(child.pid))
             val watch = PeerOwnerWatch(pollIntervalMs = LONG_POLL_MS)
 
-            val watching = launch { watch.await(owner) }
+            val watching = launch(start = CoroutineStart.UNDISPATCHED) { watch.await(owner) }
+            assertTrue(watching.isActive, "the watcher must be waiting before the child exits")
             child.process.destroyForcibly()
             assertTrue(child.process.waitFor(REAP_SECONDS, TimeUnit.SECONDS))
 

@@ -93,7 +93,8 @@ class ModSecretsTest {
             "ANTHROPIC_API_KEY" to "fake-environment-key-3984",
             "MOD_TEST_PROVIDER_LOGIN" to "fake-provider-login-3984",
         )
-        withRecorder(env) { rig, client, daemon ->
+        val xdgSessionNoise = mapOf("XDG_SESSION_ID" to "10", "XDG_SESSION_TYPE" to "tty")
+        withRecorder(env + xdgSessionNoise) { rig, client, daemon ->
             val state = rig.runner.paths
             val mcp = McpAccessKey(state.stateDir, state.mgmtKeyFile, {}) { daemon.management }.invoke()
             val values = listOf(auth, api, cookie, daemon.management, daemon.turnKey, mcp, lateKey) +

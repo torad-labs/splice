@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.client.PARENT_SETTINGS_KEY
 import splice.client.PROCESS_WRAPPER_KEY
+import splice.core.topology.TopologyFileLock
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
@@ -56,19 +57,24 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
     }
 
     fun save(target: Path, prior: ManagedSettingsPrior) {
-        val next = readBook().entries + (keyOf(target) to prior)
-        writeBook(ManagedSettingsPriorBook(next))
+        update(target, prior)
     }
 
     fun remove(target: Path) {
-        val current = readBook().entries
-        val key = keyOf(target)
-        if (key !in current) return
-        val remaining = current - key
-        if (remaining.isEmpty()) {
-            Files.deleteIfExists(file)
-        } else {
-            writeBook(ManagedSettingsPriorBook(remaining))
+        update(target, null)
+    }
+
+    private fun update(target: Path, prior: ManagedSettingsPrior?) {
+        Files.createDirectories(file.toAbsolutePath().parent)
+        TopologyFileLock.held(file) {
+            val current = readBook().entries
+            val key = keyOf(target)
+            val next = if (prior == null) current - key else current + (key to prior)
+            when {
+                next == current -> Unit
+                next.isEmpty() -> Files.deleteIfExists(file)
+                else -> writeBook(ManagedSettingsPriorBook(next))
+            }
         }
     }
 

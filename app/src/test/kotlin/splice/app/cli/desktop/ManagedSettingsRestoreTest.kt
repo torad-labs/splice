@@ -1,6 +1,10 @@
 // Regression tests for preserving and restoring pre-existing managed-settings keys across install/uninstall.
 package splice.app.cli.desktop
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -98,6 +102,20 @@ class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `failed launcher upgrade still restores the original admin policy when uninstalling the old launcher`() {
+        Files.createDirectories(platformDir)
+        val original = """{"processWrapper":"/opt/corp/wrapper","parentSettingsBehavior":"first-wins","org":true}"""
+        Files.writeString(managedFile, original)
+        val initial = installer(directWritable = true)
+        assertTrue(initial.install(launch) is ManagedInstallResult.Installed)
+
+        val denied = installer(directWritable = false, runner = PrivilegeRunner { PrivilegeExit(1, "denied") })
+        assertTrue(denied.install(state.resolve("moved/desktop-launch")) is ManagedInstallResult.Failed)
+        assertTrue(initial.uninstall(launch) is ManagedUninstallResult.Uninstalled)
+        assertEquals(Json.parseToJsonElement(original), Json.parseToJsonElement(Files.readString(managedFile)))
+    }
+
+    @Test
     fun `revert on pre-existing file without processWrapper keeps org keys and removes Splice additions`() {
         Files.createDirectories(platformDir)
         Files.writeString(managedFile, """{"env":{"CORP":"yes"},"permissions":{"deny":["Bash(rm:*)"]}}""")
@@ -171,13 +189,34 @@ class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
         assertFalse("parentSettingsBehavior" in restored, restored.toString())
     }
 
+    @Test
+    fun `concurrent installs sharing one state directory can each restore their policy`() = runTest {
+        val targets = (1..8).map { n ->
+            val folder = Files.createDirectories(tmp.resolve("policy-$n"))
+            val file = folder.resolve("managed-settings.json")
+            val original = """{"processWrapper":"/org/$n","policy":$n}"""
+            Files.writeString(file, original)
+            Triple(installer(directWritable = true, folder = folder), file, Json.parseToJsonElement(original))
+        }
+        targets.map { (inst, _, _) -> async(Dispatchers.IO) { inst.install(launch) } }.awaitAll()
+            .forEach { assertTrue(it is ManagedInstallResult.Installed, it.toString()) }
+        targets.map { (inst, file, original) ->
+            async(Dispatchers.IO) {
+                assertTrue(inst.uninstall(launch) is ManagedUninstallResult.Uninstalled)
+                assertEquals(original, Json.parseToJsonElement(Files.readString(file)))
+            }
+        }.awaitAll()
+        assertFalse(Files.exists(state.resolve("managed-settings-prior.json")))
+    }
+
     private fun installer(
         directWritable: Boolean,
         runner: PrivilegeRunner = PrivilegeRunner { error("unexpected sudo call: $it") },
+        folder: Path = platformDir,
     ): ManagedSettingsInstaller = ManagedSettingsInstaller(
         env = env,
         osName = "Linux",
-        managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux")),
+        managed = ManagedSettings("Linux", platformDir = folder, policy = PlatformPolicy("Linux")),
         runner = runner,
         timestamp = BackupTimestamp { "20261129-050000" },
         directWritable = DirectWritableProbe { directWritable },

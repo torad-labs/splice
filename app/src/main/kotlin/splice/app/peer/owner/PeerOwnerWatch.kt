@@ -1,11 +1,13 @@
 package splice.app.peer.owner
 
-import kotlinx.coroutines.future.await
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessTicker
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 
 // why: periodic liveness probe catches zombie or orphaned helper processes even when onExit() has not fired yet.
 private const val OWNER_WATCH_POLL_MS = 2_000L
@@ -17,14 +19,23 @@ internal class PeerOwnerWatch(
 ) {
     suspend fun await(owner: NativeProcess) {
         val process = ProcessHandle.of(owner.pid).orElse(null) ?: return
-        val exit = process.onExit()
-        while (processes.live(owner)) {
-            if (exit.isDone) return
-            val done = withTimeoutOrNull(pollIntervalMs) {
-                exit.await()
-                true
+        if (!processes.live(owner)) return
+        awaitExit(owner, process.onExit())
+    }
+
+    /** Waits for [exit] or a failed liveness check without cancelling [exit] across poll timeouts. */
+    internal suspend fun awaitExit(owner: NativeProcess, exit: CompletableFuture<ProcessHandle>) {
+        val exited = CompletableDeferred<Unit>()
+        val pending = AtomicReference<CompletableDeferred<Unit>?>(exited)
+        val observer = exit.whenComplete { _, _ -> pending.getAndSet(null)?.complete(Unit) }
+        try {
+            while (!exited.isCompleted && processes.live(owner)) {
+                withTimeoutOrNull(pollIntervalMs) { exited.await() }
             }
-            if (done == true) return
+        } finally {
+            pending.set(null)
+            observer.cancel(false)
+            exited.cancel()
         }
     }
 

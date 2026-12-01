@@ -112,7 +112,7 @@ class RateLimitCooldownTest {
         assertTrue(notices.any { it.contains("arming 120000ms on this login") })
         assertEquals(MAX_RATE_LIMIT_COOLDOWN_MS, cooldown.remainingMs())
         assertEquals(MAX_RATE_LIMIT_COOLDOWN_MS, cooldown.unavailableForMs())
-        assertEquals(MAX_RATE_LIMIT_COOLDOWN_MS, cooldown.providerUnavailableForMs())
+        assertEquals(0L, cooldown.providerUnavailableForMs())
     }
 
     @Test

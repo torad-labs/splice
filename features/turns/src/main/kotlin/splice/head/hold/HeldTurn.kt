@@ -18,7 +18,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
-import splice.core.failure.FailureCause
 import splice.core.util.WallClock
 import splice.upstream.Waiter
 import splice.upstream.retry.HoldAsk
@@ -46,13 +45,9 @@ internal class HeldTurn(
     var login: String = ""
         private set
 
-    /** When this turn was first held, on the wall clock: its place among the login's held turns. */
-    var heldSinceMs: Long = 0L
-        private set
-
-    /** What the turn holds for. */
-    var cause: FailureCause? = null
-        private set
+    /** The current hold, published under the login registry lock. */
+    private var currentAsk: HoldAsk? = null
+    val ask: HoldAsk get() = checkNotNull(currentAsk)
 
     /** The order the registry first saw this turn in, which breaks a tie between turns held in the same millisecond. */
     var joinedAs: Long = 0L
@@ -76,7 +71,12 @@ internal class HeldTurn(
     }
 
     /** A fresh wake for the wait about to start. Called under the registry's lock. */
-    fun arm(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also {
+    fun arm(ask: HoldAsk) {
+        currentAsk = ask
+        arm()
+    }
+
+    private fun arm(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also {
         woken = it
         pending = null
         waiting = true
@@ -118,9 +118,7 @@ internal class HeldTurn(
     ): HoldEnd {
         if (login != ask.login) registry.leave(this)
         login = ask.login
-        heldSinceMs = ask.heldSinceMs
-        cause = ask.cause
-        registry.join(this)
+        registry.join(this, ask)
         listing.list()
         try {
             return waitOut(ask, wallEndMs, lost)
@@ -152,7 +150,7 @@ internal class HeldTurn(
         val resetAt = ask.until?.toEpochMilli()?.let {
             it + WAKE_STAGGER_MS + registry.rank(this) * WAKE_STAGGER_STEP_MS
         }
-        val probeAt = registry.nextProbeMs(this, ask)
+        val probeAt = registry.nextProbeMs(this)
         val roomAt = ask.moves.model?.let { now + MODEL_ROOM_CHECK_MS }
         val next = listOfNotNull(resetAt, probeAt, roomAt, wallEndMs, maxAt).min()
         return when (race(next - now, registry.waitFor(this), lost)) {
@@ -168,10 +166,7 @@ internal class HeldTurn(
         val at = wall()
         return when {
             resetAt != null && at >= resetAt -> resumed(at)
-            probeAt != null && at >= probeAt -> {
-                registry.probed(this, at)
-                HoldEnd.RESUME
-            }
+            probeAt != null && at >= probeAt && registry.claimProbe(this, at) -> HoldEnd.RESUME
             ask.moves.model?.invoke(ask.cause) == true -> {
                 registry.leave(this)
                 HoldEnd.MODEL_ROOM

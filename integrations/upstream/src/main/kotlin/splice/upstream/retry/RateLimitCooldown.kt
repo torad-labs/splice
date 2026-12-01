@@ -68,8 +68,8 @@ public class RateLimitCooldown public constructor(
     store: ProviderHoldStore? = null,
 ) {
     // Latest-max arming; the provider's distant reset never extends this bounded selection horizon.
-    private val rateLimitedUntilMs = AtomicLong(0L)
-    private val unavailableUntilMs = AtomicLong(0L)
+    private val rateLimited = LocalCooldown(clock)
+    private val selection = LocalCooldown(clock)
     private val providerUnavailableUntilMs = AtomicLong(0L)
 
     private val holds = ProviderHolds(store)
@@ -167,7 +167,7 @@ public class RateLimitCooldown public constructor(
      *  an unexpired reset. Startup cannot erase that refusal, and reads never extend the re-probe ceiling. */
     public fun clear(): Unit = synchronized(holds) {
         if (rateLimitReply == null) {
-            rateLimitedUntilMs.set(0L)
+            rateLimited.clear()
             terminalCause = null
         }
     }
@@ -175,7 +175,7 @@ public class RateLimitCooldown public constructor(
     /** Account-pool restart escape hatch; separate so NF-01's legacy [clear] wall stays exact. Clears
      *  the selection cooldown only: the provider's reset is a report, and outlives the restart (V4-412). */
     internal fun clearUnavailable() {
-        unavailableUntilMs.set(0L)
+        selection.clear()
     }
 
     /** Capture immediately before posting; invoke only on accepted headers. A newer refusal,
@@ -185,8 +185,8 @@ public class RateLimitCooldown public constructor(
         val posted = holds.posted()
         return StreamStart {
             holds.accepted(posted) {
-                rateLimitedUntilMs.set(0L)
-                unavailableUntilMs.set(0L)
+                rateLimited.clear()
+                selection.clear()
                 providerUnavailableUntilMs.set(0L)
                 holds.providerReset(null)
                 planHold.clear(model)
@@ -200,18 +200,16 @@ public class RateLimitCooldown public constructor(
     public fun markUnavailable(pushbackMs: Long): Unit = holds.refusing {
         val now = clock()
         val providerDelay = pushbackMs.coerceIn(0L, MAX_PROVIDER_RESET_MS)
-        val boundedDelay = minOf(providerDelay, MAX_RATE_LIMIT_COOLDOWN_MS)
         // The elapsed-clock seam may be near Long.MAX_VALUE even though the delay is capped.
         val providerDelayLimit = Long.MAX_VALUE - now
-        val boundedUntil = now + boundedDelay
         val providerUntil = now + minOf(providerDelay, providerDelayLimit)
-        unavailableUntilMs.accumulateAndGet(boundedUntil) { current, candidate -> maxOf(current, candidate) }
+        selection.arm(providerDelay)
         providerUnavailableUntilMs.accumulateAndGet(providerUntil) { current, candidate -> maxOf(current, candidate) }
         holds.providerReset(providerResetAt)
     }
 
     /** Remaining bounded account-selection cooldown (0 when the account may be selected). */
-    public fun unavailableForMs(): Long = maxOf(0L, unavailableUntilMs.get() - clock())
+    public fun unavailableForMs(): Long = selection.remainingMs()
 
     /** Provider reset for reporting, capped at seven days; never used to keep an account unavailable.
      *  PUBLIC since V4-50: the admission plane reads it to put a real deadline on the wire, which is
@@ -251,7 +249,7 @@ public class RateLimitCooldown public constructor(
 
     /** NF-01: remaining armed cooldown (0 when idle) — surfaced so doctor/status views can name
      *  WHY a login is marked limited (NF-10/JW-11 read this). */
-    public fun remainingMs(): Long = maxOf(0L, rateLimitedUntilMs.get() - clock())
+    public fun remainingMs(): Long = rateLimited.remainingMs()
 
     /** UP-001's arming site: a retryable status carrying an absurd Retry-After arms the same
      *  horizon a 429 does. Reads the clock at the call, exactly as the inline
@@ -259,8 +257,7 @@ public class RateLimitCooldown public constructor(
      *  full pushback rides in the upstream body the caller's GIVE_UP surfaces; only the
      *  horizon clamps, and the clamp and the latest-max accumulate live in this one place. */
     public fun arm(pushbackMs: Long): Unit = holds.refusing {
-        val until = clock() + minOf(pushbackMs, MAX_RATE_LIMIT_COOLDOWN_MS)
-        rateLimitedUntilMs.accumulateAndGet(until) { current, candidate -> maxOf(current, candidate) }
+        rateLimited.arm(pushbackMs)
     }
 
     /** A turn left this login on a limit: it moved to another login, or it ended or held (failure-handling slice 4,
@@ -292,15 +289,31 @@ public class RateLimitCooldown public constructor(
         val armed = minOf(pushback, MAX_RATE_LIMIT_COOLDOWN_MS)
         onRetry("429 rate limit: Retry-After header $header, arming ${armed}ms on this login")
         if (left.pooled && (left.pushbackMs ?: 0L) > HOLD_FLOOR_MS) {
-            markUnavailable(pushback)
-            onRetry("429 Retry-After exceeds the same-account wait ceiling; account unavailable for ${pushback}ms")
+            selection.arm(pushback)
+            onRetry("429 Retry-After exceeds the same-account wait ceiling; account unavailable for ${armed}ms")
         }
         arm(pushback)
         terminalCause = left.cause?.takeIf { it.isExhausted }
         // Later unrelated arms cannot resurrect this refusal once its own bounded horizon has expired.
-        terminalUntilMs = rateLimitedUntilMs.get()
+        terminalUntilMs = rateLimited.untilMs
         planned
     }
+}
+
+/** An in-memory steering deadline. Only provider facts belong in the durable hold store. */
+private class LocalCooldown(private val clock: ElapsedClock) {
+    private val until = AtomicLong(0L)
+    val untilMs: Long get() = until.get()
+
+    fun arm(pushbackMs: Long) {
+        val delay = pushbackMs.coerceIn(0L, MAX_RATE_LIMIT_COOLDOWN_MS)
+        val at = minOf(clock(), Long.MAX_VALUE - delay) + delay
+        until.accumulateAndGet(at) { current, candidate -> maxOf(current, candidate) }
+    }
+
+    fun clear() = until.set(0L)
+
+    fun remainingMs(): Long = maxOf(0L, untilMs - clock())
 }
 
 /** What a turn that left a login on a limit knew of it: the reset the provider stated ([lift]), the pushback its

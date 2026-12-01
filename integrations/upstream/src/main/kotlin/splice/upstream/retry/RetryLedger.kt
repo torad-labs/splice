@@ -56,14 +56,16 @@ public class RetryLedger {
     /** The provider fact behind the current stated hold, retained without turning a probe deadline into a reset. */
     public val heldCause: FailureCause? get() = heldFailure.takeIf { holding && heldUntil != null }
 
-    /** The stated reset retained while a held turn is interrupted, so restart recovery can wake its session. */
-    public val resumeAt: Instant? get() = heldUntil.takeIf { holding }
+    /** When an interrupted turn may try again, independently of the provider's deadline. */
+    public var resumeAt: Instant? = null
+        private set
 
     /** An accepted response proves the held cause lifted; a later restart must not wake the old reset. */
     public fun served() {
         holding = false
         heldUntil = null
         heldFailure = null
+        resumeAt = null
     }
 
     /** How many logins this turn left on a bare limit (FailureCause.Provider.Limited.isBare) since a send of it was
@@ -107,10 +109,15 @@ public class RetryLedger {
     /** True from a hold until the turn takes any other step. */
     private var holding = false
 
-    /** A hold until [until] began at [nowMs]. */
-    internal fun held(until: Instant?, nowMs: Long, cause: FailureCause? = null) {
+    /** Record the advertised deadline and the independent restart wake when this hold begins. */
+    internal fun held(step: RetryStep.Hold, nowMs: Long, cause: FailureCause) {
         if (heldSinceMs == null) heldSinceMs = nowMs
-        heldUntil = until
+        heldUntil = step.until
+        resumeAt = if (step.probes == Probes.RETRY_AFTER) {
+            Instant.ofEpochMilli(nowMs + ProbeSchedule.firstMs(step.probes))
+        } else {
+            step.until
+        }
         heldFailure = cause
         holding = true
     }
@@ -136,6 +143,7 @@ public class RetryLedger {
         holding = false
         heldUntil = null
         heldFailure = null
+        resumeAt = null
         val spend = RetryEngine.spendOf(step, cause, this)
         spent[spend.ordinal] += 1
         if (step is RetryStep.Again) waitedMs[spend.ordinal] += step.afterMs

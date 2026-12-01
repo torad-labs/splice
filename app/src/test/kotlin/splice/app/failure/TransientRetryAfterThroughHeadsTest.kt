@@ -54,6 +54,35 @@ internal class TransientRetryAfterThroughHeadsTest : HoldRouteFixtures() {
         }
 
     @Test
+    fun `a firm hold does not block a later turn's earlier recovery probe`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, VirtualTime()) {
+            val transient = reply {
+                status(503)
+                header("Retry-After", "61000")
+                openAiErrorBody("upstream_error", "Model temporarily off.", "")
+            }
+            provider.script(limitedFor(30.minutes), transient, transient, reply { chatAnswer("back") })
+            val head = chat()
+            val firm = head.client.open(launched(ClientRequest(text = "firm turn")))
+            eventually { head.heldTurns().size == 1 }
+            val later = head.client.open(launched(ClientRequest(text = "transient turn")))
+            eventually { head.heldTurns().size == 2 }
+
+            for (due in listOf(2.minutes, 4.minutes)) {
+                awaitParkedFor(due)
+                time.advanceBy(2.minutes)
+                eventually { provider.requests.last().at == due }
+                assertTrue("transient turn" in provider.requests.last().body)
+            }
+            awaitParkedFor(4.minutes + 1.seconds)
+            time.advanceBy(1.seconds)
+            assertEquals("back", later.finish().text)
+            assertEquals("back", firm.finish().text)
+            assertEquals(listOf(0, 0, 120, 240, 241).map { it.seconds }, provider.requests.map { it.at })
+        }
+    }
+
+    @Test
     fun `Retry-After cannot turn an exhausted token bucket into a transient probe`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(

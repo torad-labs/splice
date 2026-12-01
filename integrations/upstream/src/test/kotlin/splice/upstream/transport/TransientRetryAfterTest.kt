@@ -54,7 +54,8 @@ class TransientRetryAfterTest {
             assertEquals(Instant.ofEpochSecond(61_000), failure.cause.resumeAt)
             assertEquals(61_000_000L, failure.evidence.retryAfterMs)
             assertEquals(120_000L, cooldown.remainingMs())
-            assertEquals(if (status == 429) 120_000L else 0L, cooldown.providerUnavailableForMs())
+            assertEquals(if (status == 429) 120_000L else 0L, cooldown.unavailableForMs())
+            assertEquals(0L, cooldown.providerUnavailableForMs())
             now = 120_000L
             assertEquals(0L, cooldown.unavailableForMs())
             assertEquals(0L, cooldown.providerUnavailableForMs())

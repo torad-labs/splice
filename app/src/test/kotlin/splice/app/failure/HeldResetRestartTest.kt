@@ -27,13 +27,14 @@ class HeldResetRestartTest {
     @Test
     fun `a head restart retains retry timing on disk and a served retry clears it`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
-            val resumeAt = Instant.parse("2026-10-26T13:00:00Z")
+            val start = Instant.ofEpochMilli(time.wall())
+            val advertised = start.plusSeconds(61_000)
             provider.script(
                 reply {
                     status(429)
                     header(
                         "Retry-After",
-                        DateTimeFormatter.RFC_1123_DATE_TIME.format(resumeAt.atOffset(ZoneOffset.UTC)),
+                        DateTimeFormatter.RFC_1123_DATE_TIME.format(advertised.atOffset(ZoneOffset.UTC)),
                     )
                     openAiErrorBody("rate_limit_error", "Rate limit reached for this plan.", "rate_limit_exceeded")
                 },
@@ -53,7 +54,7 @@ class HeldResetRestartTest {
             AsyncFileIo.drain()
             val restored = PerfStats(head.perfFile).endings.endingFor(id)
             assertEquals(OutcomeTag.RESTARTED.wire, restored?.outcome)
-            assertEquals(resumeAt.epochSecond, restored?.resumeEpochSeconds)
+            assertEquals(start.plusSeconds(120).epochSecond, restored?.resumeEpochSeconds)
             assertNull(restored?.resetEpochSeconds, "Retry-After alone does not state a spent-window reset")
             assertEquals(1, provider.requests.size, "a restart does not send the held request again")
 

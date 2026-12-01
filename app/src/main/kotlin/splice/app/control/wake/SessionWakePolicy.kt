@@ -25,7 +25,7 @@ internal class SessionWakePolicy(
         if (ending.head != head || record.head != head) return false
         if (ending.atMs <= actedAt || !waiting(ending)) return false
         val reset = ending.resumeAtMs ?: ending.resetMs
-        return note != SessionNote.RESET || reset?.let { it <= clock() } == true
+        return note == SessionNote.NEW_LOGIN || reset?.let { it <= clock() } == true
     }
 
     fun held(record: SessionRecord, ending: SessionEnding, note: SessionNote, head: String): String? = when {
@@ -35,10 +35,11 @@ internal class SessionWakePolicy(
     }
 
     private fun waiting(ending: SessionEnding): Boolean =
-        ending.resetMs != null || ending.outcome in WAITING_ENDINGS
+        ending.resumeAtMs != null || ending.resetMs != null || ending.outcome in WAITING_ENDINGS
 
     private fun retryOwns(record: SessionRecord, note: SessionNote, head: String): Boolean =
         record.status.state in IN_ITS_RETRY && retryAtHead(note, head)
 
-    private fun retryAtHead(note: SessionNote, head: String): Boolean = note == SessionNote.RESET || pooled.pooled(head)
+    private fun retryAtHead(note: SessionNote, head: String): Boolean =
+        note != SessionNote.NEW_LOGIN || pooled.pooled(head)
 }

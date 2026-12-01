@@ -203,7 +203,8 @@ internal class RetrySteps(
             }
             HoldEnd.LOGIN_JOINED -> LoopStep.Done(UpstreamPost.Refused(endings.ended(asked.failed, null, state, ctx)))
             HoldEnd.WALL, HoldEnd.MODEL_ROOM, HoldEnd.MAX_HOLD -> {
-                val outlasted = FailureCause.Splice.HoldOutlasted(checkNotNull(end.outlast), asked.cause, step.until)
+                val reset = if (end == HoldEnd.WALL) step.handoffReset else step.until
+                val outlasted = FailureCause.Splice.HoldOutlasted(checkNotNull(end.outlast), asked.cause, reset)
                 endings.done(asked.failed, ctx.limits.ending(outlasted, asked.at), state, ctx)
             }
             HoldEnd.UNSUPPORTED, HoldEnd.CLIENT_GONE -> endings.done(asked.failed, null, state, ctx)

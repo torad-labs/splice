@@ -168,7 +168,7 @@ private fun expected(c: Case): FailureCause.Provider {
         c.status == 429 && c.names("insufficient_quota") ->
             FailureCause.Provider.NeedsPayment(Lift.Unstated, false, words)
         c.status == 429 ->
-            FailureCause.Provider.Limited(statedRetry(c) ?: statedReset(c) ?: Lift.Unstated, null, words)
+            FailureCause.Provider.Limited(limitLift(c), null, words)
         c.status >= 500 -> serverRow(c, words)
         else -> requestRow(c, words)
     }
@@ -223,6 +223,13 @@ private fun statedRetry(c: Case): Lift? =
         ?.let { Lift.At(c.answeredAt.plusMillis(it), true, LiftSource.RETRY_AFTER) }
 
 /** The reset of the buckets the reply says are spent, or of every bucket it states when it says none is. */
+private fun limitLift(c: Case): Lift =
+    if (c.pushback.resets.values.any { it.second }) {
+        requireNotNull(statedReset(c))
+    } else {
+        statedRetry(c) ?: statedReset(c) ?: Lift.Unstated
+    }
+
 private fun statedReset(c: Case): Lift? {
     val stated = c.pushback.resets.values
     val spent = stated.filter { it.second }.ifEmpty { stated }

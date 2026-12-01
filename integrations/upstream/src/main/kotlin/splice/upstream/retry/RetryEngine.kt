@@ -324,13 +324,14 @@ private object Holds {
             ledger.missedResets >= MAX_MISSED_RESETS ->
                 turn.outlasted(Outlast.MISSED_RESETS, hold.until)
             since != null && nowMs - since >= MAX_HOLD_MS -> turn.outlasted(Outlast.MAX_HOLD, hold.until)
-            endsInMs(turn, hold) > turn.facts.holdWallLeftMs -> turn.outlasted(Outlast.WALL, hold.until)
+            endsInMs(turn, hold) > turn.facts.holdWallLeftMs -> turn.outlasted(Outlast.WALL, hold.handoffReset)
             else -> hold
         }
     }
 
     /** How long from now the hold ends at the latest: its reset and the first stagger, or its first probe. */
     private fun endsInMs(turn: RetryTurn, hold: RetryStep.Hold): Long {
+        if (hold.probes == Probes.RETRY_AFTER) return ProbeSchedule.firstMs(hold.probes)
         val reset = hold.until?.let { it.toEpochMilli() - turn.now.toEpochMilli() + WAKE_STAGGER_MS }
         return reset ?: ProbeSchedule.firstMs(hold.probes)
     }
@@ -340,6 +341,7 @@ private object Holds {
  *  after the one before it, the first after the hold began. */
 public object ProbeSchedule {
     public fun gapMs(probes: Probes, n: Int): Long = when (probes) {
+        Probes.RETRY_AFTER -> MAX_RATE_LIMIT_COOLDOWN_MS
         Probes.FIRM -> FIRM_PROBE_MS
         Probes.CREDIT -> CREDIT_PROBE_MS
         Probes.SOFT_LIFT -> doubling(SOFT_LIFT_FIRST_PROBE_MS, SOFT_LIFT_LAST_DOUBLING_MS, n)

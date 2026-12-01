@@ -30,9 +30,6 @@ import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
 import java.nio.file.Path
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** The prefix every line a person reads opens with. */
 private const val PREFIX = "[splice] "
@@ -67,7 +64,7 @@ private const val MUSE_LIMIT_BODY =
     """{"error":{"code":"rate_limit_exceeded","message":"Subscription quota exhausted. Your usage window resets """ +
         """at 2026-10-26T05:25:35Z.","resets_at":1792992335}}"""
 
-/** The Retry-After that 429 carried, in seconds: 2 h 8 min 48 s, a firm wait to a head that reads only the header. */
+/** The Retry-After that 429 carried, in seconds: 2 h 8 min 48 s. */
 private const val MUSE_RETRY_AFTER_S = 7728L
 
 /** The reset that body names, as a line says it in Chicago. */
@@ -75,11 +72,6 @@ private const val MUSE_RESET_LINE = "Oct 26, 12:25 AM"
 
 /** Muse's own reset is 2 hours out, so the clock starts before it: the window of Oct 25. */
 private val MUSE_WINDOW_START: Instant = Instant.parse("2026-10-26T03:00:00Z")
-
-/** How a line says a time, without its zone's abbreviation: month, day and clock time in Chicago, every scripted
- *  head's zone (ScriptedHeads' LINE_ZONE). */
-private val LINE_TIME: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US).withZone(ZoneId.of("America/Chicago"))
 
 /** codex's spent weekly window: its 429 names the reset and the window's own length (V4-377). */
 private const val CODEX_WEEKLY_LIMIT =
@@ -206,11 +198,12 @@ class ReadOnceThroughHeadsTest {
             val answer = muse.client.send()
 
             assertLine(answer, MUSE_RESET_LINE)
-            // A standard head reads the same 429 as firm from its Retry-After: the reset is that long after the answer
-            // it ended on came, whatever the body says.
-            val sibling = responses().client.send()
-            val answered = MUSE_WINDOW_START.plusMillis(provider.requests.last().at.inWholeMilliseconds)
-            assertLine(sibling, LINE_TIME.format(answered.plusSeconds(MUSE_RETRY_AFTER_S)))
+            // Without a stated quota reset, the standard reader leaves the login eligible for a recovery probe.
+            provider.script(
+                reply { status(429); header("retry-after", "$MUSE_RETRY_AFTER_S"); body(MUSE_LIMIT_BODY) },
+                reply { responsesAnswer("already recovered") },
+            )
+            assertEquals("already recovered", responses().client.send().text)
         }
     }
 

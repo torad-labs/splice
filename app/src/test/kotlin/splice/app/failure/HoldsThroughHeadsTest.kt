@@ -55,8 +55,6 @@ import splice.head.turn.TurnState
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -187,7 +185,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     fun `another turn's answer on the same login wakes a held turn`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             provider.script(
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
+                limitedFor(3.hours),
                 reply { chatAnswer("the other turn") },
                 reply { chatAnswer("the held turn") },
             )
@@ -257,7 +255,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)), reply { chatAnswer("topped up") })
+            provider.script(limitedFor(3.hours), reply { chatAnswer("topped up") })
             val head = chat()
 
             val answer = head.client.send(launched())
@@ -272,7 +270,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
-            provider.script(limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)), reply { chatAnswer("tried now") })
+            provider.script(limitedFor(3.hours), reply { chatAnswer("tried now") })
             val head = chat()
 
             // The console's routes over this head's live turns: what /api/heads/chat/live and its try-now answer.
@@ -364,7 +362,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `closing the client during a hold ends it, and nothing more reaches the provider`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp, VirtualTime()) {
-                provider.script(limitedUntil(START.plusSeconds(1.hours.inWholeSeconds)), reply { chatAnswer("x") })
+                provider.script(limitedFor(1.hours), reply { chatAnswer("x") })
                 val head = chat()
 
                 val stream = head.client.open(launched())
@@ -381,7 +379,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `a held turn gives back its slot, so a new turn on a full head is admitted`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             provider.script(
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
+                limitedFor(3.hours),
                 reply { chatAnswer("admitted while the other held") },
                 reply { chatAnswer("the held turn") },
             )
@@ -400,7 +398,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     @Test
     fun `a hold longer than the whole-turn budget does not end as a turn cap`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(50.minutes.inWholeSeconds)), reply { chatAnswer("after") })
+            provider.script(limitedFor(50.minutes), reply { chatAnswer("after") })
             val head = chat(HeadShape(progressCap = 10.minutes))
 
             val answer = head.client.send(launched())
@@ -416,10 +414,10 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(
-                limitedUntil(START.plusSeconds(1.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(2.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(4.hours.inWholeSeconds)),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
                 reply { chatAnswer("not reached") },
             )
             val head = chat()
@@ -458,7 +456,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(8.days.inWholeSeconds)))
+            provider.script(limitedFor(8.days))
             val head = chat()
 
             val answer = head.client.send(launched())
@@ -476,7 +474,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     ) = runTest {
         withScriptedHeads(tmp) {
             val reset = START.plusSeconds(2.hours.inWholeSeconds)
-            provider.script(limitedUntil(reset))
+            provider.script(limitedFor((reset.epochSecond - START.epochSecond).seconds))
             val head = chat()
 
             val answer = head.client.send()
@@ -694,7 +692,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `status shows a held turn with its reset and its share of the heap`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             val reset = START.plusSeconds(3.hours.inWholeSeconds)
-            provider.script(limitedUntil(reset), reply { chatAnswer("x") })
+            provider.script(limitedFor((reset.epochSecond - START.epochSecond).seconds), reply { chatAnswer("x") })
             val head = chat()
 
             val stream = head.client.open(launched())
@@ -765,10 +763,11 @@ internal abstract class HoldReplyFixtures {
 
     protected fun museAnswer(text: String): ScriptedReply = reply { responsesAnswer(text) }
 
-    /** A 429 whose Retry-After names [resetsAt] in its date form (RFC 7231), which every reader reads. */
-    protected fun limitedUntil(resetsAt: Instant): ScriptedReply = reply {
+    /** A 429 naming the reset of its exhausted request bucket. */
+    protected fun limitedFor(period: Duration): ScriptedReply = reply {
         status(TOO_MANY_REQUESTS)
-        header("Retry-After", DateTimeFormatter.RFC_1123_DATE_TIME.format(resetsAt.atOffset(ZoneOffset.UTC)))
+        header("x-ratelimit-remaining-requests", "0")
+        header("x-ratelimit-reset-requests", "${period.inWholeSeconds}s")
         openAiErrorBody("rate_limit_error", "Rate limit reached for this plan.", "rate_limit_exceeded")
     }
 

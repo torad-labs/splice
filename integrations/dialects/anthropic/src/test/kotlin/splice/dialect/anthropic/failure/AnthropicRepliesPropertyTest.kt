@@ -172,7 +172,7 @@ private fun expected(c: Case): FailureCause.Provider {
         typeIn(c) == "billing_error" || c.status == 402 ->
             FailureCause.Provider.NeedsPayment(Lift.Unstated, false, words)
         c.status == 429 ->
-            FailureCause.Provider.Limited(retryAfter(c) ?: planReset(c) ?: Lift.Unstated, window(c), words)
+            FailureCause.Provider.Limited(planReset(c) ?: retryAfter(c) ?: Lift.Unstated, window(c), words)
         c.status < 500 -> requestRow(c, words)
         else -> serverRow(c, words)
     }

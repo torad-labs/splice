@@ -73,6 +73,7 @@ internal class HoldSentences(private val spoken: Spoken) {
 
     /** When a held turn continues: in a stretch it can say, or at the clock time it waits for. */
     private fun until(hold: Recovery.Hold, now: Instant): String {
+        if (hold.soft) return CONTINUES_AS_IT_LIFTS
         val at = hold.until ?: return CONTINUES_AS_IT_LIFTS
         val left = Duration.between(now, at)
         return if (left < SAID_AS_A_STRETCH) {
@@ -123,6 +124,9 @@ internal class HoldSentences(private val spoken: Spoken) {
      *  it retries at, a pool the 30 s in which it checks every login again. */
     private fun handedOver(cause: FailureCause.Splice.HoldOutlasted, facts: LineFacts): Said {
         val reset = cause.nextReset
+        if (reset == null && cause.held.resumeAt != null) {
+            return Said("${facts.head} asked this turn to retry later", next = Next.Resend(SEND_LATER))
+        }
         if (reset == null) {
             val held = cause.held
             return if (held is FailureCause.Provider.NeedsPayment) {

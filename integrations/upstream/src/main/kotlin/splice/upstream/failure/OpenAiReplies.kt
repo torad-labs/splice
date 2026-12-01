@@ -159,18 +159,18 @@ private class Stated(private val reply: FailedReply?) {
     private fun wholeSeconds(ms: Double): Long =
         Duration.ofSeconds(ceil(ms / Duration.ofSeconds(1).toMillis()).toLong()).toMillis()
 
-    /** When a rate limit lifts: the pushback, else the reset of each bucket OpenAI's x-ratelimit-reset-requests and
-     *  -tokens say is empty, or of both when they say neither is, since a request needs both. */
-    fun limitLift(): Lift = pushback() ?: resetLift() ?: Lift.Unstated
-
-    private fun resetLift(): Lift.At? {
-        val reply = reply ?: return null
+    /** An explicitly exhausted bucket has a quota reset, not just a suggested retry time. With no
+     *  exhausted bucket, prefer the pushback and use the bucket times only when it is absent. */
+    fun limitLift(): Lift {
+        val reply = reply ?: return Lift.Unstated
         val buckets = listOf("requests", "tokens").mapNotNull { bucket ->
             val resetMs = reply.header("x-ratelimit-reset-$bucket")?.let(::durationMs) ?: return@mapNotNull null
             resetMs to (reply.header("x-ratelimit-remaining-$bucket")?.trim() == "0")
         }
-        val spent = buckets.filter { it.second }.ifEmpty { buckets }
-        return spent.maxOfOrNull { it.first }?.let { ReplyFacts.liftAfter(reply, it, LiftSource.RESET_HEADER) }
+        val spent = buckets.filter { it.second }
+        if (spent.isEmpty()) pushback()?.let { return it }
+        return spent.ifEmpty { buckets }.maxOfOrNull { it.first }
+            ?.let { ReplyFacts.liftAfter(reply, it, LiftSource.RESET_HEADER) } ?: Lift.Unstated
     }
 
     /** A Go-style duration ("1h2m3.5s", "20ms") in milliseconds; null when [text] is not one. */

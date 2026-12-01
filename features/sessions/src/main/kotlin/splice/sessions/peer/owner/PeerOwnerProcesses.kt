@@ -24,6 +24,13 @@ private val ORPHAN_HELPER_PROGRAMS: Set<String> = setOf("cat", "sleep", "tail", 
 /** Linux `/proc/<pid>/stat` process state characters for dead or zombie processes. */
 private val ZOMBIE_STATES: Set<Char> = setOf('Z', 'X', 'x')
 
+/** Multi-call binaries whose symlink invocation name (`argv[0]` / `comm`) identifies the role.
+ *  Gated on the kernel-verified `exe` basename so untrusted binaries cannot spoof harness names and
+ *  a long-lived `seatd` daemon (invoked as `seatd`) is never mistaken for `seatd-pipe`. */
+private val MULTICALL_BINARIES: Map<String, Set<String>> = mapOf(
+    "seatd" to setOf("seatd-pipe"),
+)
+
 /** A matched harness ancestor: its normalized executable name and kernel-verified process identity. */
 public data class OwnedHarness(val program: String, val process: NativeProcess)
 
@@ -114,14 +121,20 @@ public class PeerOwnerProcesses(
     }
 
     /** The executable's name. Claude Code's native installer runs `.../claude/versions/<version>`, whose own name is a
-     *  version number, so that layout reads as `claude`; an update that replaced it leaves ` (deleted)` on the link. */
+     *  version number, so that layout reads as `claude`; an update that replaced it leaves ` (deleted)` on the link.
+     *  Multi-call symlinks in [MULTICALL_BINARIES] (e.g. `seatd-pipe -> seatd`) resolve `/proc/<pid>/exe` to the
+     *  target binary, so their verified target is disambiguated via `argv[0]` (falling back to `comm`). */
     private fun program(pid: Long): String? {
         val exe = executablePath(pid) ?: return null
         val versions = exe.parent
-        return if (versions?.fileName?.toString() == "versions" && versions.parent?.fileName?.toString() == "claude") {
-            "claude"
-        } else {
-            exe.fileName?.toString()?.removeSuffix(" (deleted)")
+        val exeName = exe.fileName?.toString()?.removeSuffix(" (deleted)")
+        val aliases = exeName?.let(MULTICALL_BINARIES::get)
+        return when {
+            versions?.fileName?.toString() == "versions" && versions.parent?.fileName?.toString() == "claude" ->
+                "claude"
+            aliases != null ->
+                ProcInvokedName(proc).read(pid)?.takeIf { it in aliases } ?: exeName
+            else -> exeName
         }
     }
 
@@ -145,5 +158,51 @@ public class PeerOwnerProcesses(
         if (start == null || domain == null) return null
         if (!process.isAlive) return null
         return NativeProcess(process.pid(), start, domain)
+    }
+}
+
+private class ProcInvokedName(private val proc: Path) {
+    fun read(pid: Long): String? = if (Files.isDirectory(proc)) {
+        cmdlineArg0(pid) ?: commName(pid)
+    } else {
+        ProcessHandle.of(pid).flatMap { it.info().commandLine() }.orElse(null)
+            ?.trim()
+            ?.substringBefore(' ')
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.takeIf(String::isNotEmpty)
+    }
+
+    private fun cmdlineArg0(pid: Long): String? {
+        val cmdline = proc.resolve(pid.toString()).resolve("cmdline")
+        val raw = if (Files.isRegularFile(cmdline)) {
+            try {
+                Files.readAllBytes(cmdline)
+            } catch (failure: IOException) {
+                HandledFailures.record("peer_owner_processes.read_cmdline", failure, LogSink {})
+                null
+            }
+        } else {
+            null
+        }
+        return raw?.takeIf { it.isNotEmpty() }?.let { bytes ->
+            val end = bytes.indexOf(0.toByte()).takeIf { it >= 0 } ?: bytes.size
+            bytes.decodeToString(0, end)
+                .trim()
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .takeIf(String::isNotEmpty)
+        }
+    }
+
+    private fun commName(pid: Long): String? {
+        val comm = proc.resolve(pid.toString()).resolve("comm")
+        if (!Files.isRegularFile(comm)) return null
+        return try {
+            Files.readString(comm).trim().takeIf(String::isNotEmpty)
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owner_processes.read_comm", failure, LogSink {})
+            null
+        }
     }
 }

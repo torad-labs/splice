@@ -22,13 +22,12 @@ internal object FailureFamilies {
         is FailureCause.Provider.AuthRejected ->
             if (cause.owner == LoginOwner.CLIENT) ClientWire.Family.CLIENT_LOGIN else ClientWire.Family.HELD_LOGIN
         is FailureCause.Provider.Forbidden, is FailureCause.Provider.Rejected, is FailureCause.Provider.ModelMissing,
-        is FailureCause.Provider.Refused,
+        is FailureCause.Provider.Refused, is FailureCause.Provider.NeedsPayment,
         -> ClientWire.Family.P
         is FailureCause.Provider.Unrecognized -> if (cause.clientError) ClientWire.Family.P else ClientWire.Family.R
         is FailureCause.Provider.Limited, is FailureCause.Provider.Empty -> again(heals(cause))
         is FailureCause.Provider.Overloaded, is FailureCause.Provider.ServerError,
-        is FailureCause.Provider.NeedsPayment, is FailureCause.Provider.ToolTear,
-        is FailureCause.Provider.ReasoningCut,
+        is FailureCause.Provider.ToolTear, is FailureCause.Provider.ReasoningCut,
         -> ClientWire.Family.R
     }
 

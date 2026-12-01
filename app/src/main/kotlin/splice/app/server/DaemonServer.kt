@@ -16,6 +16,7 @@ import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.server.UpstreamStateReading
+import splice.core.topology.ServerAddress
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -58,6 +59,10 @@ internal class DaemonServer(
     @Volatile
     private var attachments: ServerAttachments? = null
 
+    // Socket-activated listener captured at boot so live restarts on the same address reuse the inherited descriptor.
+    @Volatile
+    private var adoptedListener: AdoptedListener? = null
+
     @Volatile
     private var availabilityPoll: UpstreamStatePoll? = null
 
@@ -90,7 +95,8 @@ internal class DaemonServer(
     ) {
         val captured = ServerAttachments(heads, served, gateway, mods)
         attachments = captured
-        if (currentTopology.server.address == null) return
+        val address = currentTopology.server.address ?: return
+        if (adopted != null) adoptedListener = AdoptedListener(address, adopted)
         bind(currentTopology, captured, adopted)
     }
 
@@ -119,7 +125,8 @@ internal class DaemonServer(
                 closeLocked(drain = true)
                 currentTopology = topology
                 pools.capEach(topology.server.limits.inflightPerUpstream)
-                val failure = bind(topology, attached, adopted = null)
+                val inherited = adoptedListener?.takeIf { it.address == topology.server.address }?.bootstrap
+                val failure = bind(topology, attached, adopted = inherited)
                 ServerLifecycleOutcome(
                     started = failure == null,
                     running = running != null,
@@ -207,6 +214,8 @@ internal class DaemonServer(
         metricsExport = null
     }
 }
+
+private data class AdoptedListener(val address: ServerAddress, val bootstrap: AdoptedBootstrap)
 
 private const val NO_SERVER = "this daemon runs no server: splice.toml has no [server]"
 private const val STOPPED_REASON = "server mode is stopped"

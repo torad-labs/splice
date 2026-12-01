@@ -177,6 +177,7 @@ public class UpstreamApi(
     internal fun pool(command: ServedCommand): UpstreamPool? = when (command) {
         is HeadCommand -> upstreams.of(command.key)
         is ProviderCommand -> upstreams.ofProvider(command.key)
+        UnroutedDoor -> null
     }
 
     internal fun providerChat(provider: String): ProviderChat? = upstreams.providerChat(provider)
@@ -195,6 +196,7 @@ public class UpstreamApi(
     internal fun price(command: ServedCommand, model: String, tokens: ServedTokens): Double? = when (command) {
         is HeadCommand -> upstreams.price(command.key, model, tokens)
         is ProviderCommand -> upstreams.providerPrice(command.key, model, tokens)
+        UnroutedDoor -> null
     }
 
     /** Each provider paid for by the hour, with what it costs an hour in USD. */

@@ -113,7 +113,10 @@ internal class HoldSentences(private val spoken: Spoken) {
         val window = (cause.held as? FailureCause.Provider.Limited)?.window?.let(spoken::window)
         val what = window?.let { "Every ${facts.head} login reached $it" }
             ?: "No ${facts.head} login can serve this model"
-        return Said("$what, so this turn goes on under a model that has room", next = Next.Resend(SEND_LATER))
+        return Said(
+            what,
+            next = Next.Resend(SEND_LATER, onResend = ", so this turn goes on under a model that has room"),
+        )
     }
 
     /** A limit the session cannot wait out, told to Claude Code with its reset (family L): one login names the reset

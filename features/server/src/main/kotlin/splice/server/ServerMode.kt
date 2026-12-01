@@ -70,7 +70,7 @@ public class ServerMode(
 
     // Each person's caps, and the server's own beside them with its drain at stop (#791).
     private val limits =
-        PersonLimits(server.limits, people, server.teams, clock, ServerLoad(server.limits, upstreamApi))
+        PersonLimits(server.limits, people, server.teams, clock, ServerLoad(server.limits, upstreamApi, folder))
 
     /** Each person's settings, as the CLI and the control plane set them. */
     public val personApi: PersonApi = PersonApi(people, log, upstreamApi, server.commands, audit)

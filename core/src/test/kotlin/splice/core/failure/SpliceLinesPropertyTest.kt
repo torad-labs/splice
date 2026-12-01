@@ -306,7 +306,6 @@ private fun resendableLimit(cause: FailureCause.Provider.Limited): Boolean =
 
 private val RESENDABLE_PROVIDER: Set<KClass<out FailureCause>> = setOf(
     FailureCause.Provider.Limited::class,
-    FailureCause.Provider.NeedsPayment::class,
     FailureCause.Provider.Overloaded::class,
     FailureCause.Provider.ServerError::class,
     FailureCause.Provider.Empty::class,

@@ -26,11 +26,32 @@ internal class TurnSlot(
 ) {
     private val released = AtomicBoolean()
 
-    fun reserve(command: ServedCommand, model: PoolModelTurn?): LimitVerdict.Refused? = server.reserve(command, model)
+    fun reserve(command: ServedCommand, model: PoolModelTurn?, turn: String): LimitVerdict.Refused? =
+        server.reserve(command, model, turn)
 
     fun release() {
         if (released.compareAndSet(false, true)) {
             answered.complete()
+            person.ended()
+            server.giveBack()
+        }
+    }
+}
+
+/** Refundable concurrency places acquired before body parsing on routes whose target provider lives in the body. */
+internal class HeldPlaces(
+    private val person: PersonUse,
+    private val server: ServerLoad.Place,
+) {
+    private val claimed = AtomicBoolean()
+
+    fun intoSlot(answered: CompletableJob): TurnSlot {
+        check(claimed.compareAndSet(false, true)) { "held places were already claimed or released" }
+        return TurnSlot(person, server, answered)
+    }
+
+    fun release() {
+        if (claimed.compareAndSet(false, true)) {
             person.ended()
             server.giveBack()
         }

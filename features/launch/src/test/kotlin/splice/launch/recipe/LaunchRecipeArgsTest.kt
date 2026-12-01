@@ -4,9 +4,26 @@
 // a hub file named for the old launch's process is swept once that process is gone.
 package splice.launch.recipe
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.client.desktop.DoorSession
+import splice.client.wrap.ClaudeToRun
+import splice.client.wrap.WrapStateRead
+import splice.client.wrap.WrappedHead
+import splice.core.util.EnvReader
+import splice.launch.LaunchOutcome
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
 
@@ -143,5 +160,101 @@ class LaunchRecipeArgsTest {
             listOf("-n", "probe", "--mcp-config", "/home/p/a.json", "--mcp-config=$mine"),
             LaunchRecipeArgs.callerArgs(started, state, wrapped = true),
         )
+    }
+
+    @Test
+    fun `caller hooks and permissions in --settings survive door relaunch without duplicating splice overlay`() {
+        val callerHook = hookEntry("Bash", "guard.sh")
+        val spliceHook = hookEntry("/login", "splice login")
+        val callerFile = state.resolve("team-settings.json")
+        val secret = "caller-relaunch-secret-77"
+        Files.writeString(
+            callerFile,
+            """{"permissions":{"allow":["Bash(git status)"]},""" +
+                """"hooks":{"PreToolUse":[$callerHook],"UserPromptSubmit":[$callerHook]},""" +
+                """"env":{"TEAM_SECRET":"$secret","ANTHROPIC_CUSTOM_HEADERS":"x-team: alpha"}}""",
+        )
+        val inline = """{"statusLine":{"type":"command","command":"team-status"}}"""
+        val initialArgs = listOf("--settings=$callerFile", "--settings", inline, "--agent", "reviewer")
+        val recipe = doorRecipe()
+        val firstDoor = doorSpec("model-v1", mapOf("UserPromptSubmit" to listOf(spliceHook)))
+        val first = (
+            recipe.outcome(firstDoor, initialArgs, false, LaunchCaller(launch = "900001"), emptyList())
+                as LaunchOutcome.Ready
+            ).recipe
+
+        val relaunchArgs = LaunchRecipeArgs.callerArgs(first.argv.drop(1), state, wrapped = true)
+        assertTrue("--agent" in relaunchArgs && "reviewer" in relaunchArgs, "$relaunchArgs")
+        assertFalse(secret in relaunchArgs.joinToString(" "), "caller secrets must not appear in relaunch argv")
+
+        val secondDoor = doorSpec("model-v2", mapOf("UserPromptSubmit" to listOf(spliceHook)))
+        val second = (
+            recipe.outcome(secondDoor, relaunchArgs, false, LaunchCaller(launch = "900002"), emptyList())
+                as LaunchOutcome.Ready
+            ).recipe
+        val merged = readMergedOverlay(second.argv)
+
+        assertEquals(Json.parseToJsonElement("""{"allow":["Bash(git status)"]}"""), merged["permissions"])
+        assertEquals(Json.parseToJsonElement("""{"type":"command","command":"team-status"}"""), merged["statusLine"])
+        val env = merged.getValue("env").jsonObject
+        assertEquals("model-v2", env.getValue("ANTHROPIC_MODEL").jsonPrimitive.content, "splice overlay refreshed")
+        assertEquals(secret, env.getValue("TEAM_SECRET").jsonPrimitive.content)
+        assertTrue(second.env.getValue("ANTHROPIC_CUSTOM_HEADERS").contains("x-team: alpha"))
+        assertEquals(listOf(spliceHook, callerHook), merged.getValue("hooks").jsonObject["UserPromptSubmit"]?.jsonArray)
+        assertEquals(listOf(callerHook), merged.getValue("hooks").jsonObject["PreToolUse"]?.jsonArray)
+    }
+
+    @Test
+    fun `relaunch of legacy merged door settings file without companion caller file still preserves caller settings`() {
+        val doorDir = Files.createDirectories(state.resolve(DOOR_SETTINGS_DIR))
+        val legacyMerged = doorDir.resolve("launch-900010.json")
+        val retired = hookEntry("/old-login", state.resolve("door-login/splice-retired-hook.sh").toString())
+        val current = hookEntry("/login", state.resolve("door-login/splice-login-hook.sh").toString())
+        val callerHook = hookEntry("Edit", state.resolve("team/splice-retired-hook.sh").toString())
+        Files.writeString(
+            legacyMerged,
+            """{"spliceLaunch":true,"permissions":{"allow":["Read"]},""" +
+                """"hooks":{"UserPromptSubmit":[$retired,$callerHook,$callerHook]},"env":{"ANTHROPIC_MODEL":"old"}}""",
+        )
+
+        val relaunchArgs = LaunchRecipeArgs.callerArgs(
+            listOf("--settings", legacyMerged.toString(), "-n", "legacy"),
+            state,
+            wrapped = true,
+        )
+        val freshDoor = doorSpec("model-v3", mapOf("UserPromptSubmit" to listOf(current)))
+        val relaunched = (
+            doorRecipe().outcome(freshDoor, relaunchArgs, false, LaunchCaller(launch = "900011"), emptyList())
+                as LaunchOutcome.Ready
+            ).recipe
+        val merged = readMergedOverlay(relaunched.argv)
+
+        assertEquals(Json.parseToJsonElement("""{"allow":["Read"]}"""), merged["permissions"])
+        assertEquals("model-v3", merged.getValue("env").jsonObject.getValue("ANTHROPIC_MODEL").jsonPrimitive.content)
+        val submitHooks = merged.getValue("hooks").jsonObject.getValue("UserPromptSubmit").jsonArray
+        assertEquals(listOf(current, callerHook, callerHook), submitHooks, "only the retired door hook is removed")
+    }
+
+    private fun doorRecipe(): DoorRecipe = DoorRecipe(
+        wrap = WrappedHead(state),
+        wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
+        claudeBinary = "claude",
+        envReader = EnvReader { null },
+        settingsDir = state.resolve(DOOR_SETTINGS_DIR),
+        ownMcp = OwnMcpNow { null },
+    )
+
+    private fun hookEntry(matcher: String, command: String): JsonObject = buildJsonObject {
+        put("matcher", matcher)
+        put("hooks", JsonArray(listOf(buildJsonObject { put("type", "command"); put("command", command) })))
+    }
+
+    private fun readMergedOverlay(argv: List<String>): JsonObject =
+        Json.parseToJsonElement(Files.readString(Path.of(argv[argv.indexOf("--settings") + 1]))).jsonObject
+
+    private fun doorSpec(model: String, hooks: Map<String, List<JsonObject>>): DoorLaunchSpec {
+        val session = DoorSession("http://127.0.0.1:3096/door", "test-key", 200_000L, model)
+        val overlay = session.overlay(marked = false, markKey = "spliceLaunch", hooks = hooks)
+        return DoorLaunchSpec(session.env(), session.unset(), overlay, 200_000L, wallMs = 60_000L)
     }
 }

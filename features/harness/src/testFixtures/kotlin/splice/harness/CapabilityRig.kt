@@ -41,6 +41,8 @@ import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
+import splice.harness.agent.AgentToolPort
+import splice.harness.agent.NoAgentTools
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.head.HeadDeps
@@ -87,10 +89,12 @@ public data class WorkerReply(val lines: List<String>, val status: Int = 200, va
 /** What a worker was posted: the capability it was asked for, the session, and the fields it was sent. */
 public data class Asked(val capability: String, val session: String, val fields: JsonObject = JsonObject(emptyMap()))
 
-/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, and the modes' hooks. */
+/** What a rig head's turn reaches besides its capabilities: the MCP servers its sessions load, the modes' hooks, and
+ *  mode-offered agent tools/prompts. */
 public data class RigWorkers(
     public val mcpServers: WorkerMcpServers = WorkerMcpServers { _, _ -> emptyMap() },
     public val hooks: ModeHookPort = NoModeHooks,
+    public val tools: AgentToolPort = NoAgentTools,
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -166,8 +170,9 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             records,
             WorkerKeys { null },
             mcpServers = workers.mcpServers,
+            tools = workers.tools,
             hooks = workers.hooks,
-        ).takeIf { capabilities.isNotEmpty() || workers.hooks !== NoModeHooks }
+        ).takeIf { capabilities.isNotEmpty() || workers.hooks !== NoModeHooks || workers.tools !== NoAgentTools }
             ?.let { HeadHarness().of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
         val server = HeadServer(
             provider = dialect(tuning()),

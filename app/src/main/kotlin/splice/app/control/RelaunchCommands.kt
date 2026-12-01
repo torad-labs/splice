@@ -27,6 +27,8 @@ import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoor
+import splice.core.util.HandledFailures
+import splice.launch.recipe.CallerSettingsUnavailable
 import splice.launch.recipe.LaunchRecipeArgs
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.http.MovingSessionModel
@@ -67,14 +69,22 @@ internal class RelaunchCommands(
     override fun command(record: SessionRecord, model: String?): StartCommand {
         val session = record.sessionId ?: return StartCommand.Refused(UNREAD)
         val started = startedIn(record)
-        return when (val route = record.route) {
+        return try {
+            fromRoute(record.route, started, session, model)
+        } catch (failure: CallerSettingsUnavailable) {
+            HandledFailures.record("relaunch_commands.settings", failure)
+            StartCommand.Refused("splice could not preserve the session’s --settings; nothing was ended")
+        }
+    }
+
+    private fun fromRoute(route: SessionRoute, started: Started?, session: String, model: String?): StartCommand =
+        when (route) {
             is SessionRoute.Door -> onDoor(doorProgram(route.door), started, session, model)
             is SessionRoute.Head -> started?.let { startedWith(route.key, it, session, model) }
                 ?: StartCommand.Refused(UNREAD)
             // splice launched it on neither, and SessionContinue refuses such a session before it asks
             SessionRoute.Direct, SessionRoute.Unknown -> StartCommand.Refused(UNREAD)
         }
-    }
 
     /** The config folder [record]'s process runs in and the words it was given, or null when either cannot be read. */
     private fun startedIn(record: SessionRecord): Started? {

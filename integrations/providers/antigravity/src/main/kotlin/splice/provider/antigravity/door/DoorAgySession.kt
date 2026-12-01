@@ -286,25 +286,8 @@ private class PromptDriver(
             handleAgentMessage(method, msg)
             return null
         }
-        return if (JsonScalars.long(msg, "id") == promptId) finishPromptResult(msg) else null
-    }
-
-    private fun finishPromptResult(msg: JsonObject): DoorAgyTurnResult {
-        val error = msg["error"] as? JsonObject
-        if (error != null) {
-            return DoorAgyTurnResult.Failed(JsonScalars.str(error, "message") ?: "agy prompt failed")
-        }
-        val result = msg["result"] as? JsonObject
-        val stop = JsonScalars.str(result, "stopReason")
-        val usage = result?.get("usage") as? JsonObject
-        val input = JsonScalars.long(usage, "inputTokens") ?: counts.input
-        val output = JsonScalars.long(usage, "outputTokens") ?: counts.output
-        return DoorAgyTurnResult.Completed(
-            hasToolUse = false,
-            incomplete = stop == "max_tokens",
-            inputTokens = input,
-            outputTokens = output,
-        )
+        if (JsonScalars.long(msg, "id") != promptId) return null
+        return DoorPromptReply.read(msg, counts.input, counts.output)
     }
 
     private suspend fun handleAgentMessage(method: String, msg: JsonObject) {

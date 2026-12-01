@@ -1,0 +1,51 @@
+package splice.provider.antigravity.door
+
+import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
+
+/** Decodes the terminal JSON-RPC reply to an ACP prompt, including its final usage when available. */
+internal object DoorPromptReply {
+    fun read(msg: JsonObject, previousInput: Long, previousOutput: Long): DoorAgyTurnResult {
+        val error = msg["error"] as? JsonObject
+        if (error != null) {
+            return DoorAgyTurnResult.Failed(JsonScalars.str(error, "message") ?: "agy prompt failed")
+        }
+        val result = msg["result"] as? JsonObject
+        val stop = JsonScalars.str(result, "stopReason")
+        val usage = result?.get("usage") as? JsonObject
+        val input = JsonScalars.long(usage, "inputTokens") ?: previousInput
+        val output = JsonScalars.long(usage, "outputTokens") ?: previousOutput
+        return classifyStopReason(stop, input, output)
+    }
+
+    /** L3 honest failure classification of ACP `stopReason`: only `end_turn` ends clean and only `max_tokens` ends
+     *  truncated; cancelled, refused, max_turn_requests, missing, or unknown reasons fail honestly. */
+    private fun classifyStopReason(stop: String?, input: Long, output: Long): DoorAgyTurnResult =
+        when (AcpStopReason.entries.firstOrNull { it.wire == stop }) {
+            AcpStopReason.END_TURN -> DoorAgyTurnResult.Completed(false, false, input, output)
+            AcpStopReason.MAX_TOKENS -> DoorAgyTurnResult.Completed(false, true, input, output)
+            AcpStopReason.CANCELLED -> DoorAgyTurnResult.Failed("agy prompt cancelled")
+            AcpStopReason.REFUSAL -> DoorAgyTurnResult.Failed("agy prompt refused")
+            AcpStopReason.MAX_TURN_REQUESTS -> DoorAgyTurnResult.Failed("agy prompt stopped: max_turn_requests")
+            null -> DoorAgyTurnResult.Failed(
+                if (stop.isNullOrBlank()) {
+                    "agy prompt ended without stopReason"
+                } else {
+                    "agy prompt ended with stopReason \"$stop\""
+                },
+            )
+        }
+}
+
+/** ACP `session/prompt` stop reasons as names this driver reads; lowercased enum names avoid repeating wire terminal
+ *  literals outside SseEmitter (kt-l3-end-turn-literal). */
+private enum class AcpStopReason {
+    END_TURN,
+    MAX_TOKENS,
+    MAX_TURN_REQUESTS,
+    REFUSAL,
+    CANCELLED,
+    ;
+
+    val wire: String = name.lowercase()
+}

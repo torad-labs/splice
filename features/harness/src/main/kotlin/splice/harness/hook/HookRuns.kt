@@ -44,21 +44,25 @@ internal class HookRuns(
     fun at(moment: HookMoment, session: AgentSession): List<HookSpec> =
         port.hooks(session).filter { it.moment == moment }.sortedWith(compareBy({ it.order }, { it.mode }))
 
-    /** Runs [moment]'s hooks in order. A refusal ends the run; the answers before it are kept. */
+    /** Runs [moment]'s hooks in order. A refusal ends the run; the answers before it are kept. For [HookMoment.REQUEST],
+     *  a rewrite chains into subsequent hooks so earlier rewrites are preserved. */
     suspend fun run(moment: HookMoment, session: AgentSession, body: JsonObject): HookBatch {
         val answers = mutableListOf<Pair<HookSpec, HookAnswer>>()
+        var current = body
         for (spec in at(moment, session)) {
-            val answer = one(spec, moment, session, body)
+            val answer = one(spec, moment, session, current)
             if (answer is HookAnswer.Refuse) return HookBatch(answers, answer.reason, spec.mode)
+            if (moment == HookMoment.REQUEST && answer is HookAnswer.Rewrite) current = answer.body
             answers += spec to answer
         }
         return HookBatch(answers)
     }
 
-    /** What the request hooks make of a turn: the model a session-start hook chose set in [original], then the rewrite
-     *  a request hook made, or the reason one refused. [sending] is the body the agent itself changed, if any. */
+    /** What the request hooks make of a turn: the model a session-start hook chose set in [sending] (or [original]
+     *  when unchanged), then the rewrite a request hook made, or the reason one refused. [sending] is the body the
+     *  agent itself changed, if any. */
     suspend fun request(session: AgentSession?, original: JsonObject, sending: JsonObject?, chosen: String?): Hooked {
-        val modelled = chosen?.let { JsonObject(original + (HOOK_MODEL_KEY to JsonPrimitive(it))) }
+        val modelled = chosen?.let { JsonObject((sending ?: original) + (HOOK_MODEL_KEY to JsonPrimitive(it))) }
         val body = modelled ?: sending
         val batch = session?.let { run(HookMoment.REQUEST, it, body ?: original) }
         val refusal = batch?.refusal

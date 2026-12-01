@@ -99,7 +99,7 @@ internal class DoorRecipe(
     }
 
     private fun settingsArg(merged: DoorOverlayMerge.Merged.Ready, launchId: String?): String =
-        if (merged.hasCallerSettings) settingsFiles.write(launchId, merged.overlay).toString() else merged.overlay
+        merged.callerSettings?.let { settingsFiles.write(launchId, merged.overlay, it).toString() } ?: merged.overlay
 
     /** What [door]'s launch plants beside what it carries, each in the process environment and in the overlay's `env`:
      *  the client's timers for the longest wall of its providers and heads, the door's window as the context and
@@ -119,7 +119,6 @@ internal class DoorRecipe(
 
 /** Claude Code's variable for the model a session starts on, which its `--model` outranks. */
 private const val STARTING_MODEL = "ANTHROPIC_MODEL"
-private const val DOOR_SETTINGS_DIR = "door-settings"
 
 /** What a launch with `--dangerously-skip-permissions` is told, after where it runs. */
 internal const val DANGER = "Claude Code runs with --dangerously-skip-permissions (no permission prompts)."

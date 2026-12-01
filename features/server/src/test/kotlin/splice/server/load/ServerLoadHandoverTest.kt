@@ -97,12 +97,46 @@ internal class ServerLoadHandoverTest {
         try {
             withUnlinkBlocked(lease.parent) { owner.release(lease) }
 
-            // The owner's process is still alive and it never retries. Only disk evidence can free this place.
+            // Another process cannot see our JVM's registry and needs proof of release on disk.
+            assertTrue(Files.size(lease) > 0L, "release must be recoverable without this JVM's registry")
             val accepted = assertInstanceOf(SharedSlotAcquire.Admitted::class.java, successor.tryAcquire(1))
             successor.release(accepted.lease)
             assertTrue(Files.notExists(lease), "the successor left the retired lease behind")
         } finally {
             owner.release(lease)
+        }
+    }
+
+    @Test
+    fun `a replacement listener reclaims a same-process lease that could not be released during shutdown`() {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView("posix"))
+        val limits = ServerLimits(inflightTotal = 1)
+        val owner = ServerLoad(limits, upstreams, folder)
+        val place = admit(owner)
+        val directory = folder.resolve("inflight-slots")
+        val lease = Files.newDirectoryStream(directory, "*.slot").use { it.single() }
+
+        val permit = Files.getPosixFilePermissions(lease)
+        try {
+            Files.setPosixFilePermissions(lease, permit - PosixFilePermission.OWNER_WRITE)
+            assumeFalse(Files.isWritable(lease), "this account can mark a read-only lease")
+            withUnlinkBlocked(directory) {
+                owner.retire()
+                place.giveBack()
+                owner.retryReleasedPlaces()
+                assertEquals(0L, Files.size(lease), "the retiring listener must be unable to publish the release")
+            }
+        } finally {
+            Files.setPosixFilePermissions(lease, permit)
+        }
+
+        val successor = ServerLoad(limits, upstreams, folder)
+        val accepted = admit(successor)
+        try {
+            assertTrue(Files.notExists(lease), "the replacement listener did not sweep the stranded lease")
+            assertInstanceOf(LimitVerdict.Refused::class.java, successor.begin())
+        } finally {
+            accepted.giveBack()
         }
     }
 

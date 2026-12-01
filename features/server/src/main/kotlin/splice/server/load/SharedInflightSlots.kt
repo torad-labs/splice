@@ -41,7 +41,11 @@ internal class SharedInflightSlots(folder: Path) {
     /** An uncapped worker still publishes its turns: the successor may start with a cap. */
     fun tryAcquire(limit: Int): SharedSlotAcquire = try {
         admissionIo.withLock {
-            open(prepared).use { channel -> channel.lock().use { acquire(limit) } }
+            val result = open(prepared).use { channel -> channel.lock().use { acquire(limit) } }
+            if (result is SharedSlotAcquire.Admitted) {
+                val _ = activeLeases.add(result.lease)
+            }
+            result
         }
     } catch (failure: DirectoryIteratorException) {
         unavailable(failure)
@@ -50,6 +54,7 @@ internal class SharedInflightSlots(folder: Path) {
     }
 
     fun release(lease: Path) {
+        val _ = activeLeases.remove(lease)
         val settled = sweep(lease) || markReleased(lease)
         val _ = if (settled) failedReleases.remove(lease) else failedReleases.add(lease)
     }
@@ -102,21 +107,18 @@ internal class SharedInflightSlots(folder: Path) {
             HandledFailures.record("server_load.shared_slot_already_gone", failure)
             return false
         }
-        if (!marked && ownerIsLive(lease.fileName.toString())) return true
+        if (!marked && ownerIsLive(lease)) return true
         val _ = sweep(lease)
         return false
     }
 
-    private fun ownerIsLive(name: String): Boolean {
+    private fun ownerIsLive(lease: Path): Boolean {
+        val name = lease.fileName.toString()
         val pid = name.substringBefore('_').toLongOrNull()?.takeIf { it > 0 } ?: return true
+        if (pid == owner.pid()) return lease in activeLeases
         val expected = name.substringAfter('_').substringBefore('_').toLongOrNull()
-        return isLive(pid, expected)
-    }
-
-    private fun isLive(pid: Long, expected: Long?): Boolean {
-        if (pid == owner.pid()) return sameBirth(expected, started)
-        val process = ProcessHandle.of(pid).orElse(null) ?: return false
-        return process.isAlive && sameBirth(expected, birth(process))
+        val process = ProcessHandle.of(pid).orElse(null)
+        return process != null && process.isAlive && sameBirth(expected, birth(process))
     }
 
     private fun sameBirth(expected: Long?, actual: Long?): Boolean =
@@ -133,6 +135,9 @@ internal class SharedInflightSlots(folder: Path) {
 
 // The kernel lock excludes other processes; this lock serializes file-lock acquisitions within this JVM.
 private val admissionIo = ReentrantLock()
+
+// A live PID alone does not identify a live lease after a listener restarts inside this JVM.
+private val activeLeases = ConcurrentHashMap.newKeySet<Path>()
 
 private val lockOptions = setOf<OpenOption>(CREATE, WRITE, NOFOLLOW_LINKS)
 private const val ADMISSION_LOCK = "admission.lock"

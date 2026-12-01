@@ -3,6 +3,20 @@
 ## splice v0.7.0: a provider is served with no head, Claude Desktop sets itself up, and one model catalog - 2026-11-30
 
 ### Highlights
+- **Always-on budgeted MCP projection (`/mcp/compact/{name}`) and collision-safe `agy` sync (#945).** Splice now serves
+  a budgeted compact MCP projection for hosted stdio and HTTP MCP servers (folding large catalogs behind `call_tool` and
+  `describe_tool` while keeping upstream credentials out of client files). `splice mcp sync --to agy` routes Splice-owned
+  servers through `/mcp/compact/{name}`, preserves unmanaged native entries by default, reports collisions, and supports
+  explicit `--adopt`.
+- **Multi-call `seatd-pipe` symlink recognition for `splice-peers` (#944).** `splice peer attach --hook` and
+  `PeerMcpStdio` recognize the multi-call `seatd-pipe -> seatd` symlink cleanly so `agy` Desktop sessions register as
+  live peers and `splice-peers` tools succeed end-to-end.
+- **No hardcoded context-window guesses or legacy `client_model` scaling (#946).** Removed the hardcoded model-name 1M
+  regex, `200,000` fallback divisors, unconfigured `[desktop]` `200,000` defaults, and `client_model = "claude-sonnet-4-6"`
+  stamping on local runtimes so models respect their declared `context_window` in `splice.toml` and report exact `1:1`
+  upstream token counts unless explicit config or live session evidence states otherwise.
+- **Console polish (#943).** Fixed Teams page overflow, gateway status badge alignment, policy lens blink, and Mods modal
+  layout.
 - **Gateway launches default Claude Code prompt caching to 1h (#938).** `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` is now set in
   the launch environment for gateway-mode terminal and Desktop sessions (preserving any caller override), preventing
   Claude Code's silent 5-minute TTL fallback when running through a gateway instead of direct Claude.ai OAuth.

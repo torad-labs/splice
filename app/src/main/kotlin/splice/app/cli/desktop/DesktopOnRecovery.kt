@@ -8,9 +8,22 @@ import splice.app.cli.setup.SetupCommand
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
 import splice.app.desktop.setup.SideBySideDesktop
+import splice.app.mcp.McpHarnessDiscovery
+import splice.app.mcp.McpHarnessSync
+import splice.core.config.UserHome
+import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.lifecycle.seatd.SeatdCompanion
+import splice.topology.TopologyStatePaths
+
+/** Syncs Antigravity (`agy`) MCP servers right after Claude Desktop is enabled when `agy` is installed. */
+internal fun interface AgyMcpSyncHook {
+    fun sync()
+}
 
 /** Launches isolated side-by-side Claude (Splice) when org MDM blocks full Desktop mode. */
 internal fun interface SideBySideFallback {
@@ -29,6 +42,7 @@ internal data class DesktopCommandHooks(
     val agyCheck: SetupAgyCheck,
     val sideBySide: SideBySideFallback,
     val setup: SetupFallback,
+    val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
 ) {
     /** Prompts on a terminal after seatd is declined or fails to install: 0 retry, 1 continue, else cancel. */
     fun chooseCompanionRecovery(failedMessage: String?): Int? {
@@ -40,10 +54,11 @@ internal data class DesktopCommandHooks(
         return recovery.choose(title, SEATD_RECOVERY_OPTIONS, defaultIndex = 0)
     }
 
-    /** Installs or merges the Code-tab wrapper and checks agy readiness right after Desktop is enabled. */
+    /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
     suspend fun afterEnabled(allowSudo: Boolean = true) {
         managedPolicy.install(allowSudo = allowSudo)
         agyCheck.check()
+        agyMcpSync.sync()
     }
 
     /** Reverts Splice's managed wrapper right after Desktop is disabled; never blocks `desktop off`. */
@@ -104,7 +119,27 @@ internal object DefaultDesktopHooks {
             agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd),
             sideBySide = SideBySideFallback { SideBySideDesktop(env, out, err).launch(emptyList()) },
             setup = SetupFallback { SetupCommand(env = env).setup() },
+            agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
         )
+    }
+
+    internal fun syncAgyMcpIfInstalled(env: EnvReader, out: TerminalOutput) {
+        val home = UserHome.dir(env)
+        if (McpHarness.AGY !in McpHarnessDiscovery(home, env).detectedHarnesses()) return
+        val paths = TopologyStatePaths(env).current()
+        Cancellables.runCatchingBestEffort { McpHarnessSync(home, paths, env).syncAgyNow() }
+            .onSuccess { outcome ->
+                when {
+                    outcome.ok && outcome.changed ->
+                        out.line("Synced Antigravity (agy) MCP servers (${outcome.detail}).")
+                    !outcome.ok ->
+                        out.line("Note: could not sync Antigravity (agy) MCP servers (${outcome.detail}).")
+                }
+            }
+            .onFailure { failure ->
+                HandledFailures.record("desktop.on.agy_mcp_sync", failure)
+                out.line("Note: could not sync Antigravity (agy) MCP servers (${SafeFailureText.render(failure)}).")
+            }
     }
 
     fun confirmAnswer(question: String): Boolean {

@@ -16,7 +16,9 @@ import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpUserRegistry
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import java.io.IOException
@@ -102,6 +104,18 @@ internal class McpHarnessSync(
         )
     }
 
+    /** Synchronous Antigravity-only sync for non-suspending lifecycle hooks (desktop enable, upgrade aftercare). */
+    fun syncAgyNow(adoptUnmanaged: Boolean = false): HarnessSyncOutcome {
+        val inputs = snapshotReader.read().inputs
+        val sharing = sharingFactory.planner(sharingFactory.endpointPrefix())
+        val outcome = syncAgy(inputs, sharing, adoptUnmanaged)
+        if (outcome.ok) {
+            Cancellables.runCatchingBestEffort { registry.rememberHarnesses(setOf(McpHarness.AGY)) }
+                .onFailure { HandledFailures.record("mcp_harness_sync.remember_agy", it, log) }
+        }
+        return outcome
+    }
+
     private fun syncAgy(
         inputs: List<McpServerInput>,
         sharing: McpSharing,
@@ -109,9 +123,15 @@ internal class McpHarnessSync(
     ): HarnessSyncOutcome {
         val plan = sharing.plan(inputs, McpHarness.AGY.wire)
         val entries = buildAgyEntries(plan, sharing)
+        val sourceEntries = buildAgySourceEntries(inputs)
         val target = discovery.agyConfigFile()
         return try {
-            val result = agyWriter.syncDetailed(target, entries, adoptUnmanaged = adoptUnmanaged)
+            val result = agyWriter.syncDetailed(
+                target,
+                entries,
+                adoptUnmanaged = adoptUnmanaged,
+                sourceEntries = sourceEntries,
+            )
             val verb = if (result.changed) "updated" else UP_TO_DATE
             val detail = agyOutcomeDetail(target, verb, result.unmanagedCollisions)
             HarnessSyncOutcome(
@@ -126,6 +146,13 @@ internal class McpHarnessSync(
         } catch (failure: IOException) {
             val detail = "could not write $target (${failure::class.simpleName})"
             HarnessSyncOutcome(McpHarness.AGY, false, false, entries.size, plan.hosted.size, detail)
+        }
+    }
+
+    private fun buildAgySourceEntries(inputs: List<McpServerInput>): Map<String, JsonObject> = buildMap {
+        inputs.forEach { input -> (input.entry as? JsonObject)?.let { put(input.name, it) } }
+        if (McpHarness.AGY.definition.peer?.autoSubscribe == true) {
+            put(PEER_MCP_SERVER, PeerMcpLaunch(env).entry())
         }
     }
 

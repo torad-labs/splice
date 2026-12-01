@@ -12,6 +12,7 @@
 // the files. Each `on` and daemon restart refreshes them while Desktop is on the gateway.
 package splice.app.desktop.setup
 
+import splice.app.cli.peer.PeerMcpLaunch
 import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.StatePaths
@@ -25,7 +26,7 @@ import java.nio.file.attribute.PosixFilePermission
 
 internal class DesktopPrograms(
     private val stateDir: Path,
-    env: EnvReader = EnvReader(System::getenv),
+    private val env: EnvReader = EnvReader(System::getenv),
     private val pipe: Path? = InstallPaths(envReader = env).desktopPipe,
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
@@ -66,6 +67,7 @@ internal class DesktopPrograms(
                     "pipe" to pipe?.toString().orEmpty(),
                     "harness_map" to paths.desktopHarnessesFile.toString(),
                     "hooks" to hooks.file.toString(),
+                    "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
             ),

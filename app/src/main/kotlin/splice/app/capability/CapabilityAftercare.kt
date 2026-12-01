@@ -3,16 +3,21 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
+import splice.app.mcp.McpHarnessSync
+import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.app.plugin.PluginLayResult
 import splice.app.plugin.SplicePlugin
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
 import splice.app.seatd.SeatdConsent
+import splice.core.config.UserHome
+import splice.core.mcp.McpUserRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.launch.install.InstallCommand
@@ -21,6 +26,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.upgrade.aftercare.AftercareGaps
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import splice.topology.TopologyStatePaths
 
 /** [hub] lays the MCP hub's units and `mcp-front.env` again where they differ (InstallWiring.refreshHub), handed in by
  *  the wiring that owns the units. */
@@ -33,7 +39,13 @@ internal class CapabilityAftercare(
 
     fun aftercare(output: TerminalOutput): UpgradeAftercare = UpgradeAftercare(
         output,
-        listOf(AftercareStep(::refreshSeatd), AftercareStep { shim() }, AftercareStep { plugin() }, hub),
+        listOf(
+            AftercareStep(::refreshSeatd),
+            AftercareStep { shim() },
+            AftercareStep { plugin() },
+            AftercareStep(::syncAgyMcp),
+            hub,
+        ),
         AftercareGaps { gaps().afterUpgrade().map { it.text } },
     )
 
@@ -61,6 +73,29 @@ internal class CapabilityAftercare(
             is PluginLayResult.Written -> "installed Splice plugin files at ${laid.dir}"
             is PluginLayResult.Failed -> "could not install Splice plugin files at ${laid.dir} (${laid.why})"
             is PluginLayResult.Current, is PluginLayResult.SkippedUserOwned -> null
+        }
+    }
+
+    /** Syncs Antigravity (`agy`) MCP servers when `agy` is installed and implicitly or explicitly connected. */
+    private fun syncAgyMcp(auto: Boolean): List<String> {
+        val home = UserHome.dir(env)
+        val paths = TopologyStatePaths(env).current()
+        val registered = McpUserRegistry(paths).read().harnesses
+        if (!AgyAutoSyncEligibility(home, paths, env).shouldSyncAgy(registered)) return emptyList()
+        val result = Cancellables.runCatchingBestEffort { McpHarnessSync(home, paths, env).syncAgyNow() }
+        val outcome = result.getOrElse { failure ->
+            HandledFailures.record("capability.aftercare.agy_mcp_sync", failure)
+            return if (auto) {
+                emptyList()
+            } else {
+                listOf("could not sync Antigravity (agy) MCP servers (${SafeFailureText.render(failure)})")
+            }
+        }
+        return when {
+            auto -> emptyList()
+            outcome.ok && outcome.changed -> listOf("synced Antigravity (agy) MCP servers (${outcome.detail})")
+            !outcome.ok -> listOf("could not sync Antigravity (agy) MCP servers (${outcome.detail})")
+            else -> emptyList()
         }
     }
 

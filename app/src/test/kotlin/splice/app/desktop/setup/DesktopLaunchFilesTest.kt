@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
@@ -29,6 +30,12 @@ class DesktopLaunchFilesTest {
             "--extra-settings",
             "${f.state}/desktop-hooks.json",
         )
+        val doorUrls = setOf(
+            "http://localhost:4567/door",
+            "http://[::1]:4567/desktop/",
+            "http://127.0.0.1:4567/door/",
+            "http://127.0.0.1:4567/door",
+        )
         fun checkDoor(url: String, managed: String = "1", selector: String = "", token: String = "", api: String = "") {
             val vars = mapOf(
                 "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to managed,
@@ -36,7 +43,7 @@ class DesktopLaunchFilesTest {
                 "CLAUDE_CODE_HOST_AUTH_ENV_VAR" to selector,
             )
             f.run(vars)
-            assertEquals(prefix + f.words, f.args())
+            assertEquals(prefix + if (url in doorUrls) f.wordsWithPeer else f.words, f.args())
             assertEquals(token, f.env("ANTHROPIC_AUTH_TOKEN"))
             assertEquals(api, f.env("ANTHROPIC_API_KEY"))
         }
@@ -98,12 +105,29 @@ class DesktopLaunchFilesTest {
                 "CLAUDE_CONFIG_DIR" to "sessions",
             )
             f.run(profile + door)
-            assertEquals(f.words.drop(1), f.args())
+            assertEquals(f.wordsWithPeer.drop(1), f.args())
             assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
             assertEquals("sessions", f.env("CLAUDE_CONFIG_DIR"))
             for (name in profile.keys) assertEquals("", f.env(name))
             assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
         }
+
+    @Test
+    fun `door launches inject splice-peers mcp-config once and omit it off the door`() = UserHome.within(home) {
+        val f = DesktopFileRig(home)
+        f.putIn(4567)
+        val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
+        f.run(door)
+        assertEquals(1, f.args().count { it.startsWith("--mcp-config=") && "\"splice-peers\"" in it })
+
+        val existing = """--mcp-config={"mcpServers":{"splice-peers":{"command":"existing"}}}"""
+        f.run(door, extraWords = listOf(existing))
+        assertEquals(1, f.args().count { "\"splice-peers\"" in it })
+        assertTrue(existing in f.args())
+
+        f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+        assertEquals(0, f.args().count { "\"splice-peers\"" in it })
+    }
 
     @Test
     fun `desktop launcher defaults prompt cache TTL to 1h on the door only and preserves caller overrides`() =
@@ -138,6 +162,8 @@ internal class DesktopFileRig(private val home: Path) {
         "SPLICE_STATE_DIR" to state.toString(),
     )
     private val env = EnvReader { vars[it] }
+    val wordsWithPeer: List<String> =
+        listOf(claude.toString(), "--mcp-config=${PeerMcpLaunch(env).inlineConfig()}") + words.drop(1)
 
     private fun standIns() {
         for (program in listOf(pipe, claude)) {
@@ -169,8 +195,8 @@ internal class DesktopFileRig(private val home: Path) {
         assertFalse(Files.readString(launch).contains("desktop launch"))
     }
 
-    fun run(extra: Map<String, String>) {
-        val process = ProcessBuilder(listOf(launch.toString()) + words).directory(home.toFile())
+    fun run(extra: Map<String, String>, extraWords: List<String> = emptyList()) {
+        val process = ProcessBuilder(listOf(launch.toString()) + words + extraWords).directory(home.toFile())
             .redirectErrorStream(true).apply {
                 environment().clear()
                 environment().putAll(vars + ("PATH" to "/usr/bin:/bin") + extra)

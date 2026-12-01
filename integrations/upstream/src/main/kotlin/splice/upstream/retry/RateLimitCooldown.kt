@@ -287,13 +287,13 @@ public class RateLimitCooldown public constructor(
         captureProviderReset(left.lift)
         rateLimitReply = left.native
         val planned = left.planLimit?.let { planHold.hold(it, onRetry) }
-        val pushback = planned ?: left.pushbackMs ?: DEFAULT_RATE_LIMIT_COOLDOWN_MS
+        val pushback = planned ?: left.loginPushbackMs ?: DEFAULT_RATE_LIMIT_COOLDOWN_MS
         val header = left.pushbackMs?.let { "${it}ms" } ?: "ABSENT"
         val armed = minOf(pushback, MAX_RATE_LIMIT_COOLDOWN_MS)
         onRetry("429 rate limit: Retry-After header $header, arming ${armed}ms on this login")
         if (left.pooled && (left.pushbackMs ?: 0L) > HOLD_FLOOR_MS) {
             markUnavailable(pushback)
-            onRetry("429 Retry-After ${pushback}ms exceeds the same-account wait ceiling; account unavailable")
+            onRetry("429 Retry-After exceeds the same-account wait ceiling; account unavailable for ${pushback}ms")
         }
         arm(pushback)
         terminalCause = left.cause?.takeIf { it.isExhausted }
@@ -312,7 +312,10 @@ internal data class LimitLeft(
     val native: NativeReply?,
     val pooled: Boolean,
     val cause: FailureCause.Provider.Limited? = null,
-)
+) {
+    val loginPushbackMs: Long?
+        get() = pushbackMs?.let { if (cause?.window == null) minOf(it, MAX_RATE_LIMIT_COOLDOWN_MS) else it }
+}
 
 // How long a 429 that carries no Retry-After (the ChatGPT backend's bare
 // {"detail":"Rate limit exceeded"}) marks its login limited for steering and status. Short

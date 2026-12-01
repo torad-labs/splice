@@ -38,6 +38,7 @@ import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ForeignCredential
 import splice.upstream.failure.ReplyFacts
+import splice.upstream.retry.TransientRetryAfter
 import java.time.Instant
 
 internal class UpstreamRequest(
@@ -186,9 +187,10 @@ internal class UpstreamRequest(
         wire: AttemptWire,
     ): RetryOutcome.Failed {
         val cause = ctx.replies.http(reply)
+        val plan = ctx.replies.planLimit(reply)
         val rawMessage = ErrorMessage.of(reply.body)
         return RetryOutcome.Failed(
-            cause = cause,
+            cause = TransientRetryAfter.bounded(cause, plan, reply.answeredAt, ctx.onRetry),
             evidence = FailureEvidence(
                 // The provider's own message for the journal, with any echoed sent credential masked out.
                 message = reply.sent.mask(rawMessage ?: reply.body),
@@ -200,7 +202,7 @@ internal class UpstreamRequest(
                 // Read against the instant the answer came, as the reply's reader reads it.
                 retryAfterMs = ReplyFacts.retryAfterMs(reply),
             ),
-            planLimit = ctx.replies.planLimit(reply),
+            planLimit = plan,
             deadCredential = ctx.replies.deadCredential(reply),
         )
     }

@@ -27,12 +27,25 @@ import java.util.HexFormat
 private const val AGY_BACKUP_DIR = "mcp-sync-backups"
 private const val AGY_SERVERS_KEY = "mcpServers"
 
+/** Result of syncing Splice MCP entries into Antigravity's `mcp_config.json`. */
+internal data class AgySyncResult(
+    val changed: Boolean,
+    val unmanagedCollisions: List<String> = emptyList(),
+)
+
 /** Syncs Splice MCP entries into Antigravity's `mcp_config.json` in agy's native `serverUrl`/`headers` shape. */
 internal class AgyMcpConfigWriter(
     private val paths: StatePaths,
     private val staleEntries: AgyMcpStaleEntries = AgyMcpStaleEntries(),
     private val log: LogSink = LogSink {},
 ) {
+    private data class MergeOutcome(
+        val merged: Map<String, JsonElement>,
+        val changed: Boolean,
+        val managedAfter: Set<String>,
+        val unmanagedCollisions: List<String>,
+    )
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -43,29 +56,38 @@ internal class AgyMcpConfigWriter(
     private val normalizer = McpEntryNormalizer()
 
     /** Writes [entries] (canonical Splice-planned JSON entries) into [configFile]. Returns true when modified. */
-    fun sync(configFile: Path, entries: Map<String, JsonObject>, pruneStale: Boolean = true): Boolean {
+    fun sync(configFile: Path, entries: Map<String, JsonObject>, pruneStale: Boolean = true): Boolean =
+        syncDetailed(configFile, entries, pruneStale, adoptUnmanaged = false).changed
+
+    /** Writes owned [entries] into [configFile], preserving pre-existing unmanaged collisions unless [adoptUnmanaged]
+     *  is true, and reports any preserved collision names in [AgySyncResult.unmanagedCollisions]. */
+    fun syncDetailed(
+        configFile: Path,
+        entries: Map<String, JsonObject>,
+        pruneStale: Boolean = true,
+        adoptUnmanaged: Boolean = false,
+    ): AgySyncResult {
         val encodedEntries = encodeAll(entries)
         val previouslyManaged = managedState.read()
         val target = TopologyFileTarget.of(configFile)
         val existingText = readExisting(target)
         if (existingText == null && encodedEntries.isEmpty()) {
             if (previouslyManaged.isNotEmpty()) managedState.write(emptySet())
-            return false
+            return AgySyncResult(changed = false)
         }
         val root = parseExisting(existingText)
         val currentServers = (root[AGY_SERVERS_KEY] as? JsonObject).orEmpty()
-        val (mergedServers, changed) = mergeEntries(currentServers, encodedEntries, previouslyManaged, pruneStale)
-        val nextManaged = encodedEntries.keys
-        if (!changed && existingText != null) {
-            if (nextManaged != previouslyManaged) managedState.write(nextManaged)
-            return false
+        val outcome = mergeEntries(currentServers, encodedEntries, previouslyManaged, pruneStale, adoptUnmanaged)
+        if (!outcome.changed && existingText != null) {
+            if (outcome.managedAfter != previouslyManaged) managedState.write(outcome.managedAfter)
+            return AgySyncResult(changed = false, unmanagedCollisions = outcome.unmanagedCollisions)
         }
-        val updatedRoot = buildUpdatedRoot(root, mergedServers)
+        val updatedRoot = buildUpdatedRoot(root, outcome.merged)
         val rendered = json.encodeToString(JsonObject.serializer(), updatedRoot) + "\n"
         if (existingText != null) backup(existingText)
         SecureFile.writeAtomic0600(target, rendered)
-        managedState.write(nextManaged)
-        return true
+        managedState.write(outcome.managedAfter)
+        return AgySyncResult(changed = true, unmanagedCollisions = outcome.unmanagedCollisions)
     }
 
     private fun encodeAll(entries: Map<String, JsonObject>): Map<String, JsonObject> {
@@ -87,11 +109,31 @@ internal class AgyMcpConfigWriter(
         encodedEntries: Map<String, JsonObject>,
         previouslyManaged: Set<String>,
         pruneStale: Boolean,
-    ): Pair<Map<String, JsonElement>, Boolean> {
+        adoptUnmanaged: Boolean,
+    ): MergeOutcome {
         val merged = LinkedHashMap<String, JsonElement>(currentServers)
         val removed = pruneUnwanted(merged, encodedEntries.keys, previouslyManaged, pruneStale)
-        val upserted = upsertEntries(merged, encodedEntries)
-        return merged to (removed || upserted)
+        val managedAfter = LinkedHashSet<String>()
+        val collisions = mutableListOf<String>()
+        var upserted = false
+        encodedEntries.forEach { (name, encoded) ->
+            val existing = merged[name] as? JsonObject
+            val owned = existing == null || name in previouslyManaged || normalizer.isSpliceLoopbackEntry(existing)
+            if (!owned && !adoptUnmanaged) {
+                collisions += name
+            } else {
+                managedAfter += name
+                if (merged[name] != encoded) {
+                    merged[name] = encoded
+                    upserted = true
+                }
+            }
+        }
+        val sortedCollisions = collisions.sorted()
+        if (sortedCollisions.isNotEmpty()) {
+            log("[mcp-sync] agy: preserved unmanaged native collision(s): ${sortedCollisions.joinToString(", ")}\n")
+        }
+        return MergeOutcome(merged, removed || upserted, managedAfter, sortedCollisions)
     }
 
     private fun pruneUnwanted(
@@ -130,20 +172,6 @@ internal class AgyMcpConfigWriter(
             pruneStale && obj != null && staleEntries.isDead(name, obj) -> true
             else -> null
         }
-    }
-
-    private fun upsertEntries(
-        merged: MutableMap<String, JsonElement>,
-        encodedEntries: Map<String, JsonObject>,
-    ): Boolean {
-        var changed = false
-        encodedEntries.forEach { (name, encoded) ->
-            if (merged[name] != encoded) {
-                merged[name] = encoded
-                changed = true
-            }
-        }
-        return changed
     }
 
     private fun buildUpdatedRoot(root: JsonObject, mergedServers: Map<String, JsonElement>): JsonObject =

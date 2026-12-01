@@ -22,6 +22,7 @@ import splice.client.mcp.McpInventory
 import splice.client.mcp.McpServerInput
 import splice.client.mcp.McpSharing
 import splice.control.mcp.catalog.McpSearchCatalogs
+import splice.control.mcp.compact.McpCompactHost
 import splice.control.mcp.hosted.McpPostHandler
 import splice.control.mcp.hosted.McpSweeper
 import splice.control.mcp.hub.McpHubCalls
@@ -96,6 +97,9 @@ public class McpHost(
 
     /** Shared catalog observations have their own current-configuration and source-identity boundary. */
     public val catalogs: McpSearchCatalogs = McpSearchCatalogs(sharing, global, servers.catalogs, hub)
+
+    /** Always-on budgeted MCP projection (`/mcp/compact/{name}`) for tool-budget-constrained harnesses. */
+    public val compact: McpCompactHost by lazy { McpCompactHost(this, global, log) }
 
     private val sweeper = McpSweeper { sweep() }
 

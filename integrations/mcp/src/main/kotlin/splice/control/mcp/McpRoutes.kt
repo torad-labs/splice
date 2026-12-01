@@ -115,6 +115,43 @@ public class McpRoutes(private val host: McpHost) {
         call.respond(if (ended) HttpStatusCode.OK else HttpStatusCode.NotFound)
     }
 
+    /** Always-on budgeted projection POST (`/mcp/compact/{name}`). */
+    public suspend fun compactPost(call: ApplicationCall) {
+        val name = call.parameters["name"].orEmpty()
+        val headers = call.request.headers
+        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER])
+        val body = try {
+            document(call, name, entry)
+        } catch (failure: CharacterCodingException) {
+            HandledFailures.record("mcp.routes.compact_decode_utf8_body", failure)
+            call.respondText(
+                """{"jsonrpc":"2.0","id":0,"error":{"code":-32600,"message":"the body is not valid UTF-8 JSON"}}""",
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest,
+            )
+            return
+        }
+        val reply = host.compact.post(name, headers[SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
+        reply.sessionId?.let { call.response.header(SESSION_HEADER, it) }
+        val answer = reply.body
+        if (answer == null) {
+            call.respond(HttpStatusCode.fromValue(reply.status))
+        } else {
+            call.respondText(answer, ContentType.Application.Json, HttpStatusCode.fromValue(reply.status))
+        }
+    }
+
+    /** Compact projection is request-response only; MCP's answer for no server-push SSE stream is 405. */
+    public suspend fun compactStream(call: ApplicationCall) {
+        call.respond(HttpStatusCode.MethodNotAllowed)
+    }
+
+    public suspend fun compactDelete(call: ApplicationCall) {
+        val name = call.parameters["name"].orEmpty()
+        host.compact.endSession(name, call.request.headers[SESSION_HEADER])
+        call.respond(HttpStatusCode.OK)
+    }
+
     /** Whether [name] is a server the daemon answers itself for this client, by the head and caller its entry names. */
     private fun answeredHere(call: ApplicationCall, name: String): Boolean =
         host.answeredHere(name, call.request.headers[MCP_HEAD_HEADER], call.request.headers[MCP_CALLER_HEADER])

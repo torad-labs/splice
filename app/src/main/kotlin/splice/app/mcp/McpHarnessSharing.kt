@@ -46,6 +46,10 @@ internal class McpHarnessSharing(
      *  modes), as a launch is given them: the hub's front serves only the servers it starts. */
     fun controlPrefix(): String = "http://127.0.0.1:${seams.controlPortOverride ?: AdminSupport.controlPort(env)}/mcp/"
 
+    /** Always-on budgeted compact projection prefix served by the daemon for tool-budget-constrained harnesses. */
+    fun compactEndpoint(): splice.client.mcp.McpEndpoint =
+        splice.client.mcp.McpEndpoint("${controlPrefix()}compact/", seams.bearerOverride ?: defaultBearer())
+
     fun planner(endpointPrefix: String): McpSharing {
         val daemon = readDaemonConfig()
         val enabled = daemon?.mcpHosting ?: true

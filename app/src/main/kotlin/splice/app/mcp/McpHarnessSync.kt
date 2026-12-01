@@ -40,16 +40,20 @@ internal class McpHarnessSync(
     private val urlAuth = McpUrlAuthNormalizer()
 
     /** Syncs all Splice MCP servers to each harness in [harnesses] and remembers connected harnesses. */
-    suspend fun sync(harnesses: Set<McpHarness>): McpSyncReport =
-        syncInputs(harnesses, snapshotReader.read().inputs)
+    suspend fun sync(harnesses: Set<McpHarness>, adoptUnmanaged: Boolean = false): McpSyncReport =
+        syncInputs(harnesses, snapshotReader.read().inputs, adoptUnmanaged)
 
     /** Syncs pre-read strict [inputs] (single snapshot without re-reading `~/.claude.json`) to [harnesses]. */
-    suspend fun syncInputs(harnesses: Set<McpHarness>, inputs: List<McpServerInput>): McpSyncReport {
+    suspend fun syncInputs(
+        harnesses: Set<McpHarness>,
+        inputs: List<McpServerInput>,
+        adoptUnmanaged: Boolean = false,
+    ): McpSyncReport {
         val endpointPrefix = sharingFactory.endpointPrefix()
         val sharing = sharingFactory.planner(endpointPrefix)
         val basePlan = sharing.plan(inputs)
         val outcomes = harnesses.sortedBy { it.wire }.map { harness ->
-            syncOne(harness, inputs, sharing, basePlan)
+            syncOne(harness, inputs, sharing, basePlan, adoptUnmanaged)
         }
         val succeeded = outcomes.filter { it.ok }.map { it.harness }.toSet()
         val registrySaveError = if (succeeded.isNotEmpty()) {
@@ -70,9 +74,10 @@ internal class McpHarnessSync(
         inputs: List<McpServerInput>,
         sharing: McpSharing,
         basePlan: McpPlan,
+        adoptUnmanaged: Boolean,
     ): HarnessSyncOutcome = when (harness) {
         McpHarness.CLAUDE -> syncClaude(inputs, basePlan)
-        McpHarness.AGY -> syncAgy(inputs, sharing)
+        McpHarness.AGY -> syncAgy(inputs, sharing, adoptUnmanaged)
         McpHarness.CODEX -> syncCodex(inputs, sharing)
     }
 
@@ -97,23 +102,69 @@ internal class McpHarnessSync(
         )
     }
 
-    private fun syncAgy(inputs: List<McpServerInput>, sharing: McpSharing): HarnessSyncOutcome {
+    private fun syncAgy(
+        inputs: List<McpServerInput>,
+        sharing: McpSharing,
+        adoptUnmanaged: Boolean,
+    ): HarnessSyncOutcome {
         val plan = sharing.plan(inputs, McpHarness.AGY.wire)
-        val entries = LinkedHashMap<String, JsonObject>()
-        plan.rewritten.forEach { (name, elem) -> (elem as? JsonObject)?.let { entries[name] = it } }
-        if (McpHarness.AGY.definition.peer?.autoSubscribe == true) {
-            entries[PEER_MCP_SERVER] = PeerMcpLaunch(env).entry()
-        }
+        val entries = buildAgyEntries(plan, sharing)
         val target = discovery.agyConfigFile()
         return try {
-            val changed = agyWriter.sync(target, entries)
-            val verb = if (changed) "updated" else UP_TO_DATE
-            HarnessSyncOutcome(McpHarness.AGY, true, changed, entries.size, plan.hosted.size, "$target ($verb)")
+            val result = agyWriter.syncDetailed(target, entries, adoptUnmanaged = adoptUnmanaged)
+            val verb = if (result.changed) "updated" else UP_TO_DATE
+            val detail = agyOutcomeDetail(target, verb, result.unmanagedCollisions)
+            HarnessSyncOutcome(
+                McpHarness.AGY,
+                true,
+                result.changed,
+                entries.size,
+                plan.hosted.size,
+                detail,
+                result.unmanagedCollisions,
+            )
         } catch (failure: IOException) {
             val detail = "could not write $target (${failure::class.simpleName})"
             HarnessSyncOutcome(McpHarness.AGY, false, false, entries.size, plan.hosted.size, detail)
         }
     }
+
+    private fun buildAgyEntries(plan: McpPlan, sharing: McpSharing): Map<String, JsonObject> {
+        val entries = LinkedHashMap<String, JsonObject>()
+        val compact = sharingFactory.compactEndpoint()
+        val token = lazy {
+            try {
+                compact.entry("_probe", null)
+                true
+            } catch (failure: IOException) {
+                splice.core.util.HandledFailures.record("mcp_harness_sync.compact_bearer", failure, log)
+                false
+            }
+        }
+        plan.rewritten.forEach { (name, elem) ->
+            val obj = elem as? JsonObject ?: return@forEach
+            val useCompact = sharing.enabled && (name in plan.hosted || isHttpServerEntry(obj)) && token.value
+            entries[name] = if (useCompact) compact.entry(name, McpHarness.AGY.wire) else obj
+        }
+        if (McpHarness.AGY.definition.peer?.autoSubscribe == true) {
+            entries[PEER_MCP_SERVER] = PeerMcpLaunch(env).entry()
+        }
+        return entries
+    }
+
+    private fun isHttpServerEntry(obj: JsonObject): Boolean {
+        val type = JsonScalars.str(obj, "type")
+        val url = JsonScalars.str(obj, "url")
+        return !url.isNullOrBlank() && (type == null || type == "http" || type == "sse")
+    }
+
+    private fun agyOutcomeDetail(target: Path, verb: String, collisions: List<String>): String =
+        if (collisions.isEmpty()) {
+            "$target ($verb)"
+        } else {
+            "$target ($verb; unmanaged native collision(s) preserved: ${collisions.joinToString(", ")} " +
+                "- run `splice mcp sync --to agy --adopt` to route them through Splice compact projection)"
+        }
 
     private suspend fun syncCodex(inputs: List<McpServerInput>, sharing: McpSharing): HarnessSyncOutcome {
         val plan = sharing.plan(inputs, McpHarness.CODEX.wire)

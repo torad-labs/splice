@@ -23,6 +23,7 @@ import splice.core.server.UpstreamRefusal
 import splice.core.wire.HttpStatus
 import splice.server.caller.TurnIdentity
 import splice.server.ledger.LedgerTurn
+import splice.server.ledger.ROUTE_MESSAGES
 import splice.server.pool.PoolModelTurn
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
@@ -55,7 +56,7 @@ internal class TurnAdmission(
     }
 
     private suspend fun authorized(call: ApplicationCall, turn: LedgerTurn): Boolean {
-        if (refusesPerson(call, turn.person, turn.command)) return false
+        if (turn.command != UnroutedDoor && refusesPerson(call, turn.person, turn.command)) return false
         if (parts.books.turns.recordDelegation(turn)) return true
         turn.failedOwn = true
         voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, "the delegated turn cannot be audited")
@@ -87,10 +88,17 @@ internal class TurnAdmission(
 
     private suspend fun serve(call: ApplicationCall, turn: LedgerTurn, relay: AdmittedRelay) {
         if (refusesLimit(call, overTokens(turn.person))) return
-        val slot = places(call, turn) ?: return
+        val held = relay.preHeld ?: when (val asked = takePlaces(turn.person)) {
+            is LimitVerdict.Admitted -> asked.place
+            is LimitVerdict.Refused -> {
+                refusesLimit(call, asked)
+                return
+            }
+        }
+        val slot = held.intoSlot(turn.answered)
         try {
             val prepared = relay.prepare() ?: return
-            val refused = slot.reserve(turn.command, prepared.model) ?: parts.limits.charge(turn.person)
+            val refused = slot.reserve(turn.command, prepared.model, turn.id) ?: parts.limits.charge(turn.person)
             if (!refusesLimit(call, refused)) {
                 turn.gone = watched.turn(call, slot) { relay.relay(turn) }
             }
@@ -99,21 +107,34 @@ internal class TurnAdmission(
         }
     }
 
-    /** Both places are held before preparation. If the person is capped, return the server place before answering. */
-    private suspend fun places(call: ApplicationCall, turn: LedgerTurn): TurnSlot? {
-        val server = when (val shared = parts.limits.load.begin(turn.id)) {
-            is LimitVerdict.Admitted -> shared.place
+    /** A pre-parse refusal belongs to the authenticated person and the door, not to an unread model or provider. */
+    suspend fun beforeDoor(call: ApplicationCall, key: ServerKey): HeldPlaces? {
+        val principal = TurnIdentity.of(call, key)
+        return when (val asked = takePlaces(principal.person)) {
+            is LimitVerdict.Admitted -> asked.place
             is LimitVerdict.Refused -> {
-                refusesLimit(call, shared)
-                return null
+                val turn = parts.books.turns.arrived(principal, UnroutedDoor, ROUTE_MESSAGES)
+                try {
+                    if (authorized(call, turn)) refusesLimit(call, asked)
+                } finally {
+                    parts.books.turns.ended(call, turn)
+                }
+                null
             }
         }
-        return when (val own = parts.limits.hold(turn.person)) {
-            is LimitVerdict.Admitted -> TurnSlot(own.place, server, turn.answered)
+    }
+
+    /** Holds refundable places; returns the server place if the person is capped. */
+    private fun takePlaces(person: String): LimitVerdict<HeldPlaces> {
+        val server = when (val shared = parts.limits.load.begin()) {
+            is LimitVerdict.Admitted -> shared.place
+            is LimitVerdict.Refused -> return shared
+        }
+        return when (val own = parts.limits.hold(person)) {
+            is LimitVerdict.Admitted -> LimitVerdict.Admitted(HeldPlaces(own.place, server))
             is LimitVerdict.Refused -> {
                 server.giveBack()
-                refusesLimit(call, own)
-                null
+                own
             }
         }
     }
@@ -173,6 +194,9 @@ internal fun interface AdmittedRelay {
 
     /** Reads a body only if needed for placement, while holding refundable places. Null has refused the turn. */
     suspend fun prepare(): TurnPreparation? = ordinaryPreparation
+
+    /** Refundable concurrency places already acquired before body parsing on routes whose target is inside the body. */
+    val preHeld: HeldPlaces? get() = null
 }
 
 internal data class TurnPreparation(val model: PoolModelTurn?)

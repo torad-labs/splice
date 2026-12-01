@@ -128,12 +128,18 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
         if (resend != null && stopsForGood(facts, answer)) {
             return fit("${said.what} $AFTER_RESEND", null, resend.otherwise)
         }
-        val next = when (val then = said.next) {
-            is Next.Resend -> if (answer.clientResends) RESENDS else then.otherwise
-            is Next.Then -> then.text
-            Next.None -> null
-        }
-        return whole(cause, said, next, facts) ?: fit(said.what, said.quote, next)
+        val what = whatFor(said, resend, answer)
+        val next = nextFor(said.next, answer)
+        return whole(cause, said.copy(what = what), next, facts) ?: fit(what, said.quote, next)
+    }
+
+    private fun whatFor(said: Said, resend: Next.Resend?, answer: WireAnswer): String =
+        if (answer.clientResends && resend?.onResend != null) "${said.what}${resend.onResend}" else said.what
+
+    private fun nextFor(then: Next, answer: WireAnswer): String? = when (then) {
+        is Next.Resend -> if (answer.clientResends) RESENDS else then.otherwise
+        is Next.Then -> then.text
+        Next.None -> null
     }
 
     /** A line said whole, however long: one its sentence asks for whole, or (custom-provider, cp-errors) one whose
@@ -233,9 +239,9 @@ internal data class Said(
 
 /** What a line says after what happened. */
 internal sealed class Next {
-    /** The client may send the turn again itself: the line says so when its answer is one the client re-sends, and
-     *  says [otherwise] when it is not. */
-    data class Resend(val otherwise: String) : Next()
+    /** The client may send the turn again itself: the line says so when its answer is one the client re-sends (adding
+     *  [onResend] to what happened when set), and says [otherwise] when it is not. */
+    data class Resend(val otherwise: String, val onResend: String? = null) : Next()
 
     /** A fixed sentence: what the person does, or a fact they need. */
     data class Then(val text: String) : Next()

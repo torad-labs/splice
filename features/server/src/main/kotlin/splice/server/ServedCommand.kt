@@ -4,6 +4,7 @@
 // neither a head's port and launch nor a stand-in for them.
 package splice.server
 
+import splice.core.topology.DOOR_SEGMENT
 import splice.share.SharedHead
 
 internal sealed class ServedCommand {
@@ -17,6 +18,15 @@ internal sealed class ServedCommand {
     abstract val callableAs: Set<String>
 
     abstract fun running(): Boolean
+}
+
+/** Ledger attribution for a door request refused before its body can identify a provider. */
+internal data object UnroutedDoor : ServedCommand() {
+    override val key: String get() = DOOR_SEGMENT
+    override val name: String get() = DOOR_SEGMENT
+    override val callableAs: Set<String> get() = emptySet()
+
+    override fun running(): Boolean = false
 }
 
 /** A served head, as a command: called by its command or its key. */

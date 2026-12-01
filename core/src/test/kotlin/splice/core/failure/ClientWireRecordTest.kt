@@ -119,12 +119,12 @@ private object Section11 {
         is FailureCause.Provider.TooLong -> Fam.T
         is FailureCause.Provider.AuthRejected -> Fam.LOGIN
         is FailureCause.Provider.Forbidden, is FailureCause.Provider.Rejected, is FailureCause.Provider.ModelMissing,
-        is FailureCause.Provider.Refused,
+        is FailureCause.Provider.Refused, is FailureCause.Provider.NeedsPayment,
         -> Fam.P
         is FailureCause.Provider.Unrecognized -> permanent(cause.clientError)
         is FailureCause.Provider.ReasoningCut -> null
         is FailureCause.Provider.Limited -> limited(cause)
-        is FailureCause.Provider.NeedsPayment, is FailureCause.Provider.Overloaded,
+        is FailureCause.Provider.Overloaded,
         is FailureCause.Provider.ServerError, is FailureCause.Provider.Empty, is FailureCause.Provider.ToolTear,
         -> Fam.R
     }

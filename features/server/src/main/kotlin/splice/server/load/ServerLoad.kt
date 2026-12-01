@@ -21,15 +21,22 @@ import splice.server.LimitVerdict
 import splice.server.ServedCommand
 import splice.server.UpstreamApi
 import splice.server.pool.PoolModelTurn
+import java.nio.file.Path
 
 private enum class ServingPhase { Serving, Draining, Retiring }
 
-internal class ServerLoad(private val limits: ServerLimits, private val upstreams: UpstreamApi) {
+internal class ServerLoad(
+    private val limits: ServerLimits,
+    private val upstreams: UpstreamApi,
+    slotsDir: Path? = null,
+) {
     /** The listener's answers on the wire: what a stop's drain waits for, and what gives a turn's place back as the
      *  last part of its answer goes out. */
     val answers = AnswersInFlight()
 
-    // Every occupied server-wide place, including turns still reading the model they need.
+    private val slots: SharedInflightSlots? = slotsDir?.let(::SharedInflightSlots)
+
+    // Every occupied server-wide place in this worker, including turns still reading the model they need.
     @Volatile
     private var held = 0
 
@@ -43,26 +50,46 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
     val retiring: Boolean get() = phase == ServingPhase.Retiring
 
     /** Holds a server-wide place before a route may have to read a body to choose an upstream. */
+    fun begin(): LimitVerdict<Place> {
+        drainRefusal()?.let { return it }
+        val shared = slots ?: return register(null)
+        return when (val result = shared.tryAcquire(limits.inflightTotal)) {
+            is SharedSlotAcquire.Full -> overTotal(result.held)
+            is SharedSlotAcquire.Admitted -> register(result.lease).also {
+                if (it is LimitVerdict.Refused) shared.release(result.lease)
+            }
+            SharedSlotAcquire.Unavailable -> LimitVerdict.Refused(
+                "this server cannot check its turn capacity; try again later",
+                limits.busyRetryAfter.toLong(),
+                HttpStatus.SERVICE_UNAVAILABLE,
+            )
+        }
+    }
+
     @Synchronized
-    fun begin(turn: String): LimitVerdict<Place> {
-        val refused = drainRefusal() ?: overTotal()
-        if (refused != null) return refused
-        held += 1
-        return LimitVerdict.Admitted(Place(turn))
+    private fun register(lease: Path?): LimitVerdict<Place> {
+        drainRefusal()?.let { return it }
+        val capped = limits.inflightTotal > 0 && held >= limits.inflightTotal
+        if (lease == null && capped) return overTotal(held)
+        held++
+        return LimitVerdict.Admitted(Place(lease))
     }
 
     /** A place in the server, with an upstream reservation only once the route knows where it can go. */
-    inner class Place(private val turn: String) {
+    inner class Place(private val lease: Path?) {
         private var pool: UpstreamPool? = null
+        private var reservedTurn: String? = null
         private var model: PoolModelTurn? = null
+        private var returned = false
 
-        fun reserve(command: ServedCommand, requested: PoolModelTurn?): LimitVerdict.Refused? =
+        fun reserve(command: ServedCommand, requested: PoolModelTurn?, turn: String): LimitVerdict.Refused? =
             synchronized(this@ServerLoad) {
                 val target = if (requested == null && limits.inflightPerUpstream > 0) upstreams.pool(command) else null
                 // The body read may have suspended while a drain began. Do not commit a placement after that.
                 val refused = drainRefusal() ?: overUpstream(target, turn, requested)
                 if (refused == null) {
                     pool = target
+                    reservedTurn = turn.takeIf { target != null }
                     model = requested
                 }
                 refused
@@ -70,10 +97,13 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
 
         fun giveBack() {
             synchronized(this@ServerLoad) {
+                if (returned) return
+                returned = true
                 held -= 1
-                pool?.unreserve(turn)
+                reservedTurn?.let { pool?.unreserve(it) }
                 model?.release()
             }
+            if (lease != null) slots?.release(lease)
         }
     }
 
@@ -90,12 +120,11 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
         }
     }
 
-    /** Why the next turn is past `inflight_total`; null while it is under it, or nothing caps it. */
-    private fun overTotal(): LimitVerdict.Refused? {
+    /** Why the next turn is past the server-wide cap. */
+    private fun overTotal(active: Int): LimitVerdict.Refused {
         val total = limits.inflightTotal
-        if (total <= 0 || held < total) return null
         return busy(
-            "this server already has $held turns in flight, the most it takes at once " +
+            "this server already has $active turns in flight, the most it takes at once " +
                 "(inflight_total = $total); the next can start when one of them ends",
         )
     }
@@ -131,6 +160,10 @@ internal class ServerLoad(private val limits: ServerLimits, private val upstream
     @Synchronized
     fun retire() {
         phase = ServingPhase.Retiring
+    }
+
+    fun retryReleasedPlaces() {
+        slots?.retryReleases()
     }
 
     /** How many turns the server has in flight now. */

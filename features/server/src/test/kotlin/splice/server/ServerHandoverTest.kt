@@ -33,6 +33,7 @@ import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
+import splice.core.topology.ServerLimits
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
@@ -216,6 +217,57 @@ internal class ServerHandoverTest {
 
     @Test
     fun `systemd handover closes the revocation feed and keeps the in-flight turn whole`() = handOver(checked = false)
+
+    @Test
+    fun `handover enforces inflight_total across retiring predecessor and active successor`() {
+        assertTrue(Epoll.isAvailable(), "epoll unavailable: ${Epoll.unavailabilityCause()}")
+        val (loops, channel) = openManager()
+        val (port, adopted) = adoptServer(channel)
+        val config = config(port).copy(limits = ServerLimits(inflightTotal = 1))
+        val oldMode = openMode(config, port, adopted)
+        var newMode: ServerMode? = null
+        try {
+            val created = runBlocking { oldMode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
+            val createdBody = assertInstanceOf(ServerAnswer.Done::class.java, created).body
+            val key = createdBody.getValue("key").jsonPrimitive.content
+            val inFlight = HttpClient.newHttpClient()
+                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofInputStream())
+            assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
+            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
+            assertEquals(200, oldAnswer.statusCode())
+            val stream = oldAnswer.body().bufferedReader()
+            assertEquals("event: message_start", stream.readLine())
+
+            assertTrue(runBlocking { oldMode.retire() })
+            newMode = openMode(config, port, adopted)
+
+            val overCap = HttpClient.newHttpClient()
+                .send(turnRequest(port, key, "over-cap"), HttpResponse.BodyHandlers.ofString())
+            assertEquals(
+                429,
+                overCap.statusCode(),
+                "successor exceeded inflight_total during handover: ${overCap.body()}",
+            )
+            assertTrue("inflight_total = 1" in overCap.body(), overCap.body())
+
+            val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
+            release.countDown()
+            val oldTail = stream.use { it.readText() }
+            assertTrue("finished-on-old" in oldTail, oldTail)
+            finishing.get(10, TimeUnit.SECONDS)
+
+            val afterDrain = HttpClient.newHttpClient()
+                .send(turnRequest(port, key, "after-drain"), HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, afterDrain.statusCode(), afterDrain.body())
+        } finally {
+            runBlocking {
+                newMode?.close(drain = false)
+                oldMode.close(drain = false)
+            }
+            channel.close().sync()
+            loops.shutdownGracefully()
+        }
+    }
 
     private fun config(port: Int): ServerConfig = ServerConfig(
         listen = "0.0.0.0:$port",

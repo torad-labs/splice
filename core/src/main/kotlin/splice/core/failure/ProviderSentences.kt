@@ -79,12 +79,12 @@ internal class ProviderSentences(private val spoken: Spoken) {
         val whose = facts.providerName?.let { "${facts.head}'s $it" } ?: "${facts.head}'s"
         val with = facts.providerName?.let { " with $it" }.orEmpty()
         return if (cause.subscription) {
-            Said("$whose subscription is not active", next = Next.Resend("Renew it$with, then send the message again."))
+            Said("$whose subscription is not active", next = Next.Then("Renew it$with, then send the message again."))
         } else {
             Said(
                 "$whose account cannot pay for this turn",
                 cause.said,
-                Next.Resend("Add credit$with, then send the message again."),
+                Next.Then("Add credit$with, then send the message again."),
             )
         }
     }

@@ -78,7 +78,7 @@ public object ClientWire {
     private val HELD_LOGIN_REFUSED = WireAnswer(HttpStatus.FORBIDDEN, ErrorType.PERMISSION, false)
 
     /** R's status: Claude Code sends a 529 again, streamed or not, without end (http-529-stream,
-     *  http-529-non-stream). A limit and a spent account keep today's 429, which it sends again too. */
+     *  http-529-non-stream). A limit keeps today's 429, which it sends again too. */
     private val RESEND = WireAnswer(HttpStatus.OVERLOADED, ErrorType.OVERLOADED, null)
     private val RESEND_LIMITED = WireAnswer(HttpStatus.TOO_MANY_REQUESTS, ErrorType.RATE_LIMIT, null)
 

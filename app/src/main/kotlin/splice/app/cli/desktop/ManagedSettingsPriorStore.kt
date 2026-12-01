@@ -1,0 +1,118 @@
+// NEW: preserves pre-existing managed-settings keys (`processWrapper`, `parentSettingsBehavior`) before Splice
+// overwrites them so `splice desktop off` / `ManagedSettingsUninstaller` restores them verbatim instead of
+// stripping an administrator's wrapper or deleting a pre-existing file.
+package splice.app.cli.desktop
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import splice.client.PARENT_SETTINGS_KEY
+import splice.client.PROCESS_WRAPPER_KEY
+import splice.core.topology.TopologyFileLock
+import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
+import splice.core.util.SecureFile
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+
+/** What a managed settings file held before Splice installed its wrapper there. */
+@Serializable
+internal data class ManagedSettingsPrior(
+    val existed: Boolean,
+    val settings: JsonObject,
+    @SerialName("installed_wrapper") val installedWrapper: String? = null,
+    @SerialName("previous_wrapper") val previousWrapper: String? = null,
+) {
+    /** Whether reverting restores a prior key value rather than only stripping Splice's keys. */
+    fun restoresValue(): Boolean = settings.isNotEmpty()
+}
+
+@Serializable
+internal data class ManagedSettingsPriorBook(
+    val entries: Map<String, ManagedSettingsPrior> = emptyMap(),
+)
+
+internal class ManagedSettingsPriorStore(stateDir: Path) {
+    private val file: Path = stateDir.resolve(MANAGED_PRIOR_FILE)
+
+    fun find(target: Path): ManagedSettingsPrior? = readBook().entries[keyOf(target)]
+
+    /** Captures the pre-install state of [target], preserving an earlier recorded prior when Splice is only
+     *  re-writing its own previously installed wrapper. */
+    fun capture(target: Path, existing: JsonObject?, launch: Path): ManagedSettingsPrior {
+        val held = find(target)
+        val currentWrapper = existing?.let { JsonScalars.str(it, PROCESS_WRAPPER_KEY) }
+        if (held != null && recognizes(held, currentWrapper)) {
+            return held.copy(installedWrapper = launch.toString(), previousWrapper = currentWrapper)
+        }
+        val keys = existing.orEmpty().filterKeys { it == PROCESS_WRAPPER_KEY || it == PARENT_SETTINGS_KEY }
+        return ManagedSettingsPrior(
+            existed = existing != null,
+            settings = JsonObject(keys),
+            installedWrapper = launch.toString(),
+        )
+    }
+
+    fun save(target: Path, prior: ManagedSettingsPrior) {
+        update(target, prior)
+    }
+
+    fun remove(target: Path) {
+        update(target, null)
+    }
+
+    private fun update(target: Path, prior: ManagedSettingsPrior?) {
+        Files.createDirectories(file.toAbsolutePath().parent)
+        TopologyFileLock.held(file) {
+            val current = readBook().entries
+            val key = keyOf(target)
+            val next = if (prior == null) current - key else current + (key to prior)
+            when {
+                next == current -> Unit
+                next.isEmpty() -> Files.deleteIfExists(file)
+                else -> writeBook(ManagedSettingsPriorBook(next))
+            }
+        }
+    }
+
+    /** The policy write may have stopped on either side of the last switch. Only those two paths are ours. */
+    fun recognizes(prior: ManagedSettingsPrior, path: String?): Boolean =
+        sameWrapperPath(path, prior.installedWrapper) || sameWrapperPath(path, prior.previousWrapper)
+
+    fun sameWrapperPath(first: String?, second: String?): Boolean {
+        if (first == null || second == null) return false
+        if (first == second) return true
+        return try {
+            Path.of(first).toAbsolutePath().normalize() == Path.of(second).toAbsolutePath().normalize()
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("cli.managed_settings_prior.parse_path", failure)
+            false
+        }
+    }
+
+    private fun keyOf(target: Path): String = target.toAbsolutePath().normalize().toString()
+
+    private fun readBook(): ManagedSettingsPriorBook {
+        if (Files.notExists(file)) return ManagedSettingsPriorBook()
+        return try {
+            PRIOR_JSON.decodeFromString(ManagedSettingsPriorBook.serializer(), Files.readString(file))
+        } catch (failure: SerializationException) {
+            throw IOException("Cannot restore settings from $file: invalid record", failure)
+        }
+    }
+
+    private fun writeBook(book: ManagedSettingsPriorBook) {
+        SecureFile.writeAtomic0600(file, PRIOR_JSON.encodeToString(ManagedSettingsPriorBook.serializer(), book))
+    }
+}
+
+private val PRIOR_JSON = Json {
+    prettyPrint = true
+    ignoreUnknownKeys = true
+    explicitNulls = false
+}
+private const val MANAGED_PRIOR_FILE = "managed-settings-prior.json"

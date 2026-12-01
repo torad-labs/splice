@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.COMMAND_STATE_FAILED
 import splice.core.auth.COMMAND_STATE_HELD
+import splice.core.auth.COMMAND_STATE_NONE
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -58,6 +59,7 @@ internal class DoctorCommandProviders(private val env: EnvReader) {
                 "$provider: ${lines.signedIn(JsonScalars.str(credential, "expires_at"))}",
                 null,
             )
+            COMMAND_STATE_NONE -> Triple(CheckStatus.INFO, "$provider: credential command has not run yet", null)
             COMMAND_STATE_FAILED -> Triple(
                 CheckStatus.FAIL,
                 "$provider: ${JsonScalars.str(credential, "error").orEmpty()}",

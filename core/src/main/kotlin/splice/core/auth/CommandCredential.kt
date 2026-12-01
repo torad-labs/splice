@@ -106,11 +106,15 @@ public class CommandCredential(
         return last
     }
 
-    override suspend fun describe(): AuthDescription = AuthDescription(
-        present = held?.let(::fresh) == true,
-        kind = COMMAND_KIND,
-        fields = last.fields(),
-    )
+    override suspend fun describe(): AuthDescription {
+        val snapshot = last
+        return AuthDescription(
+            present = snapshot is CommandCredentialState.Held && freshUntil(snapshot.expiresAt),
+            kind = COMMAND_KIND,
+            fields = snapshot.fields(),
+            canFetch = snapshot !is CommandCredentialState.Failed,
+        )
+    }
 
     private suspend fun usable(): HeldKey? {
         held?.takeIf(::fresh)?.let { return it }
@@ -118,7 +122,11 @@ public class CommandCredential(
     }
 
     private fun fresh(key: HeldKey): Boolean {
-        val expires = key.expiresAt ?: return true
+        return freshUntil(key.expiresAt)
+    }
+
+    private fun freshUntil(expires: Instant?): Boolean {
+        if (expires == null) return true
         return expires.toEpochMilli() - clock() > RENEW_BEFORE_MS
     }
 
@@ -150,7 +158,7 @@ public class CommandCredential(
 /** The `state` field [CommandCredential.describe] names its state by, and the three words that field carries. */
 internal const val COMMAND_STATE_FIELD: String = "state"
 public const val COMMAND_STATE_HELD: String = "held"
-internal const val COMMAND_STATE_NONE: String = "none"
+public const val COMMAND_STATE_NONE: String = "none"
 public const val COMMAND_STATE_FAILED: String = "failed"
 
 private const val COMMAND_KIND = COMMAND_AUTH_WIRE

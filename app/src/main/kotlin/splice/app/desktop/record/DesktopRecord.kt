@@ -72,4 +72,4 @@ internal data class DesktopAppRecord(
 
 /** Desktop's record, in splice's state folder. */
 internal class DesktopRecords(file: Path, log: LogSink) :
-    StateRecords<DesktopRecord>(file, DesktopRecord.serializer(), DesktopRecord(), "desktop", log)
+    StateRecords<DesktopRecord>(file, DesktopRecord.serializer(), DesktopRecord(), "desktop", log, shared = true)

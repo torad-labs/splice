@@ -5,6 +5,7 @@ package splice.diagnostics.doctor
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.COMMAND_STATE_FAILED
 import splice.core.auth.COMMAND_STATE_HELD
+import splice.core.auth.COMMAND_STATE_NONE
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -28,6 +29,7 @@ internal class HeadLines {
     /** What `splice claude` says of a command credential: signed in, the command's own words, or not signed in. */
     public fun credential(credential: JsonObject): String = when (JsonScalars.str(credential, "state")) {
         COMMAND_STATE_HELD -> signedIn(JsonScalars.str(credential, "expires_at"))
+        COMMAND_STATE_NONE -> "credential command has not run yet"
         COMMAND_STATE_FAILED -> JsonScalars.str(credential, "error").orEmpty()
         else -> UNSIGNED
     }

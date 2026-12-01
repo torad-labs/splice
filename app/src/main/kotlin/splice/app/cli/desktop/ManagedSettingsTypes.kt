@@ -62,6 +62,7 @@ internal sealed class ManagedUninstallResult {
         val removedFile: Boolean,
         val usedSudo: Boolean,
         val dropIn: Boolean,
+        val restoredPrior: Boolean = false,
     ) : ManagedUninstallResult()
 
     data class ManualRequired(

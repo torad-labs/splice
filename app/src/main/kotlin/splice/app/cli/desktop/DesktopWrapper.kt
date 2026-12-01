@@ -67,7 +67,11 @@ internal class DesktopWrapper(
     private fun printUninstalled(result: ManagedUninstallResult.Uninstalled): Int {
         val mode = if (result.usedSudo) "using sudo" else "directly"
         val kind = if (result.dropIn) "drop-in " else ""
-        val verb = if (result.removedFile) "removed" else "stripped Splice keys from"
+        val verb = when {
+            result.removedFile -> "removed"
+            result.restoredPrior -> "restored previous"
+            else -> "stripped Splice keys from"
+        }
         out.line("splice: $verb managed settings ${kind}at ${result.file} ($mode).")
         result.backup?.let { out.line("splice: backed up previous managed settings to $it.") }
         out.line("splice: $AFTER_CHANGE.")

@@ -80,7 +80,11 @@ internal class DesktopRetire(
     private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
         val how = if (result.usedSudo) "using sudo" else "directly"
         val kind = if (result.dropIn) "drop-in " else ""
-        val verb = if (result.removedFile) "removed" else "stripped Splice keys from"
+        val verb = when {
+            result.removedFile -> "removed"
+            result.restoredPrior -> "restored previous"
+            else -> "stripped Splice keys from"
+        }
         output.line("splice: $verb managed settings ${kind}at ${result.file} ($how).")
         result.backup?.let { output.line("splice: backed up previous managed settings to $it.") }
         output.line("splice: $AFTER_CHANGE.")

@@ -15,9 +15,14 @@ internal class DoctorAuthVerdict {
             when {
                 auth.present && auth.observed.lastRefusal != null ->
                     AccountHealthChecks.refusal(auth.key, auth.observed.lastRefusal)
+                auth.scheme == DoctorAuthScheme.COMMAND -> if (auth.present) {
+                    DoctorCheck(auth.key, CheckStatus.INFO, "credential command configured")
+                } else {
+                    DoctorCheck(auth.key, missingStatus, "no credential command configured")
+                }
                 auth.present -> DoctorCheck(auth.key, CheckStatus.OK, credentialLabel(auth))
                 // V4-220 item 6b: the caller's own login, rejected upstream; only the client can sign in again.
-                auth.selfManaged -> DoctorCheck(
+                auth.scheme == DoctorAuthScheme.CLIENT -> DoctorCheck(
                     auth.key,
                     missingStatus,
                     "upstream rejected the forwarded Claude login${at(auth.observed.daemonVerdict)}",
@@ -26,7 +31,7 @@ internal class DoctorAuthVerdict {
                 )
                 // Only genuine OAuth heads have a `<command> login` flow; api-key heads (env var known)
                 // must never be sent to that dead end, so the guard is isOAuth, not envVar == null.
-                auth.isOAuth -> DoctorCheck(
+                auth.scheme == DoctorAuthScheme.OAUTH -> DoctorCheck(
                     auth.key,
                     missingStatus,
                     "not signed in",
@@ -57,7 +62,7 @@ internal class DoctorAuthVerdict {
     // an api-key provider plus the mgmt-key door. Naming the declaration is the honest form.
     // V4-220 item 6b: with the daemon read, the line says what upstream last answered instead.
     private fun credentialLabel(auth: DoctorHeadAuth): String = when {
-        auth.selfManaged -> when (val verdict = auth.observed.daemonVerdict) {
+        auth.scheme == DoctorAuthScheme.CLIENT -> when (val verdict = auth.observed.daemonVerdict) {
             is CredentialVerdict.Accepted -> "client-native: upstream accepted a login for this head${at(verdict)}"
             CredentialVerdict.Unverified ->
                 "client-native: no successful turn answered on this head since the daemon started, " +

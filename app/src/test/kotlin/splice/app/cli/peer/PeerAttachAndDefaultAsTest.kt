@@ -10,14 +10,19 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.daemonclient.ControlReply
+import splice.daemonclient.PostReading
+import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -210,6 +215,96 @@ class PeerAttachAndDefaultAsTest {
                 spoof.err,
             spoof.err,
         )
+    }
+
+    @Test
+    fun `multi-call seatd-pipe symlink attaches agy hook and resolves through PeerMcpStdio`(@TempDir dir: Path) {
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val processes = multiCallSeatdPipeProcesses(dir, parentPid)
+        val capture = RequestCapture()
+        val reply = """{"name":"seatd-pipe-ab12cd34","sessionId":"s-agy",""" +
+            """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
+        val code = attachHookWithProcesses(dir, processes, reply, capture)
+        assertEquals(PeerExit.DONE, code.code, code.err)
+        assertEquals("", code.out)
+
+        val body = Json.parseToJsonElement(capture.body).jsonObject
+        val ownerJson = checkNotNull(body["owner"]?.jsonObject)
+        assertEquals("seatd-pipe-ab12cd34", JsonScalars.str(body, "name"))
+        assertEquals("antigravity", JsonScalars.str(body, "harness"))
+        assertEquals("true", JsonScalars.str(body, "nativeInbox"))
+        assertEquals(parentPid.toString(), JsonScalars.str(ownerJson, "pid"))
+
+        val owner = NativeProcess(
+            pid = parentPid,
+            procStart = checkNotNull(JsonScalars.str(ownerJson, "procStart")),
+            pidDomain = checkNotNull(JsonScalars.str(ownerJson, "pidDomain")),
+        )
+        val store = PeerStore(dir)
+        val registered = runBlocking {
+            val req = PeerRequest(
+                name = "seatd-pipe-ab12cd34",
+                cwd = dir.toAbsolutePath().toString(),
+                sendTo = listOf("*"),
+                owner = owner,
+                harness = "antigravity",
+            )
+            store.register(req, emptySet()) as PeerRegistration.Registered
+        }
+        val peerKey = Files.readString(registered.keyFile).trim()
+        assertMcpListPeersResolves(dir, processes, peerKey)
+    }
+
+    private fun multiCallSeatdPipeProcesses(dir: Path, parentPid: Long): PeerOwnerProcesses {
+        val proc = Files.createDirectories(dir.resolve("proc"))
+        val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
+        Files.createSymbolicLink(parentDir.resolve("exe"), Path.of("/home/someone/.local/lib/seatd/seatd"))
+        Files.write(parentDir.resolve("cmdline"), "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000".toByteArray())
+        Files.writeString(parentDir.resolve("comm"), "seatd-pipe\n")
+        return PeerOwnerProcesses(proc = proc)
+    }
+
+    private fun attachHookWithProcesses(
+        dir: Path,
+        processes: PeerOwnerProcesses,
+        reply: String,
+        capture: RequestCapture,
+    ): PeerRun {
+        val session = "ab12cd34-1111-2222-3333-444444444444"
+        val hookPayload = """{"hook_event_name":"SessionStart","session_id":"$session",""" +
+            """"cwd":"${dir.toAbsolutePath()}"}"""
+        val out = StringBuilder()
+        val err = StringBuilder()
+        return withServer(dir, StubReply(201, reply), capture) { base ->
+            val envReader = EnvReader { base[it] }
+            val errOut = TerminalOutput { err.appendLine(it) }
+            val hooks = HarnessHook({ hookPayload }, StreamTerminal { false }, errOut)
+            val result = PeerAttachVerb(
+                PeerCall(envReader, errOut),
+                TerminalOutput { out.appendLine(it) },
+                errOut,
+                envReader,
+                hooks,
+                processes,
+            ).run(listOf("--hook"))
+            PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
+        }
+    }
+
+    private fun assertMcpListPeersResolves(dir: Path, processes: PeerOwnerProcesses, expectedKey: String) {
+        var seenBearer = ""
+        val okReply = """{"jsonrpc":"2.0","id":1,"result":{"isError":false,"content":[{"type":"text","text":"[]"}]}}"""
+        val stdio = PeerMcpStdio(
+            env = EnvReader { if (it == "SPLICE_CONFIG") dir.resolve("splice.toml").toString() else null },
+            processes = LivePeerStdioProcesses(processes),
+            post = { _, bearer, _, _ ->
+                seenBearer = bearer
+                PostReading.Answered(ControlReply(HttpURLConnection.HTTP_OK, okReply))
+            },
+        )
+        val toolCall = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_peers"}}"""
+        assertEquals(okReply, runBlocking { stdio.answer(toolCall) })
+        assertEquals(expectedKey, seenBearer)
     }
 
     private fun runPeer(

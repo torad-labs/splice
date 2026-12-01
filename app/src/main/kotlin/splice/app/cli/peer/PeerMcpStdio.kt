@@ -38,7 +38,7 @@ internal fun interface PeerMcpPost {
     operator fun invoke(endpoint: String, bearer: String, body: String, timeoutMs: Int): PostReading
 }
 
-private class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
+internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
     PeerStdioProcesses {
     override fun ancestors(): List<NativeProcess> = processes.ancestors()
 

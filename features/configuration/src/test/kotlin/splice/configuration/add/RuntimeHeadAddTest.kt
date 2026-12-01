@@ -93,7 +93,7 @@ class RuntimeHeadAddTest {
         assertEquals("bonsai-2-27b", model.id)
         assertEquals("Bonsai 2 27B", model.label)
         assertEquals(245_760L, model.contextWindow)
-        assertEquals("claude-sonnet-4-6", model.clientModel, "presented to the client as a Claude model it knows")
+        assertNull(model.clientModel, "no hardcoded Claude client_model stamped onto local runtimes")
         assertEquals("bonsai-2-27b", provider.pinnedModel)
         assertTrue(topology.heads.isEmpty(), "no head is written")
         assertFalse("[heads." in text, text)

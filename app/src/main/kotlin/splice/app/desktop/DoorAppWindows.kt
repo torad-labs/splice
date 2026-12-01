@@ -20,8 +20,10 @@ internal class DoorAppWindows(desktop: DesktopConfig) {
         val beta = headers.getAll(ANTHROPIC_BETA_HEADER).orEmpty().joinToString(",")
         val id = ModelTierSuffix.strip(route.upstream)
         val published = lineup.catalog.models.firstOrNull { it.provider == route.provider.key && it.id == id }
-        val capacity = published?.contextWindow ?: ModelServeWindows.forRow(route.provider.catalog, route.upstream)
-        val window = windows.of(headers[APP_MODE_HEADER], beta, ask.model, capacity, published?.runtimeWindow)
+        val served = ModelServeWindows.forRow(route.provider.catalog, route.upstream)
+            .takeIf { it > 0 } ?: published?.contextWindow ?: 0L
+        val advertised = published?.runtimeWindow ?: published?.contextWindow
+        val window = windows.of(headers[APP_MODE_HEADER], beta, ask.model, served, advertised)
         return ask.copy(appWindow = window)
     }
 }

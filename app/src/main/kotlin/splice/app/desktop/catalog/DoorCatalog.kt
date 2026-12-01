@@ -92,7 +92,7 @@ internal class DoorCatalog(
             .filter { it.provider == fact.provider && ModelTierSuffix.strip(it.upstream) == id }
         lineup.desktopOnly.firstOrNull { it.key == fact.provider }
             ?.takeIf { rows.isNotEmpty() }
-            ?.let { ServedModel(fact, it, rows, null, codeWindows.codeWindow1m) }
+            ?.let { ServedModel(fact, it, rows, null, codeWindows.millionVariantBar) }
     }
 
     /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. Unconfigured
@@ -180,7 +180,7 @@ internal class DoorCatalog(
             provider.key == fact.provider && picker.any { it.provider == provider.key }
         } ?: return null
         val rows = picker.filter { it.provider == provider.key }
-        return ServedModel(fact, provider, rows, tiers.modelOf(id), codeWindows.codeWindow1m)
+        return ServedModel(fact, provider, rows, tiers.modelOf(id), codeWindows.millionVariantBar)
     }
 
     /** [row]'s name: its provider's name for the model, with the window its hint names when the model has a row

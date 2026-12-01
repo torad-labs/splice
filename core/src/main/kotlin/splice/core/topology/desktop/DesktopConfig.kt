@@ -18,20 +18,22 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import splice.core.capability.TomlValueRead
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
-import splice.core.model.CLIENT_TABLE_WINDOW
 import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 
-/** `[desktop]`: the Code-tab windows splice scales Claude Desktop's app-mode counts to. */
+/** `[desktop]`: optional explicit Code-tab windows in splice.toml. When unset, splice makes no hardcoded
+ *  client-window assumption and reports real upstream token counts unless the request/session proves otherwise. */
 public data class DesktopConfig(
-    /** The window for a model picked as itself. Desktop's shipped value when the table is absent. */
-    val codeWindow: Long = CLIENT_TABLE_WINDOW,
-    /** The window for a model picked as its 1M variant; never below [codeWindow]. Desktop also takes this
-     *  value as the bar a provider's real window must reach before splice advertises a 1M variant for it:
-     *  the variant is a promise the model can fill the big window splice scales to. */
-    val codeWindow1m: Long = CLAUDE_CODE_ONE_MILLION,
-)
+    /** Explicit `[desktop] code_window` for a model picked as itself, or null when unconfigured. */
+    val codeWindow: Long? = null,
+    /** Explicit `[desktop] code_window_1m` for a model picked as its 1M variant, or null when unconfigured. */
+    val codeWindow1m: Long? = null,
+) {
+    /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
+    public val millionVariantBar: Long
+        get() = codeWindow1m ?: maxOf(CLAUDE_CODE_ONE_MILLION, codeWindow ?: 0L)
+}
 
 /** The `[desktop]` table read out of splice.toml: the windows it states (Desktop's shipped ones where it is
  *  silent or wrong) and a finding for each fault, at its key path and line, never quoting a value. */
@@ -119,11 +121,10 @@ private class DesktopTableCheck {
         keys.keys.filter { it !in WINDOW_KEYS }.forEach { name ->
             fault(listOf(name), NOT_A_SETTING, lines[name] ?: tableLine)
         }
-        val standard = window(CODE_WINDOW_KEY, CLIENT_TABLE_WINDOW)
-        val million = window(CODE_WINDOW_1M_KEY, CLAUDE_CODE_ONE_MILLION)
-        // The pair as it would run, absent keys filled by their defaults, so a lone `code_window` past the
-        // shipped 1M window refuses too; a value already refused as not positive draws no second finding.
-        if (standard > 0 && million in 1 until standard) {
+        val standard = window(CODE_WINDOW_KEY)
+        val million = window(CODE_WINDOW_1M_KEY)
+        // Only reject when both explicit windows are present and code_window_1m < code_window.
+        if (isSmallerMillion(standard, million)) {
             findings += TopologyFinding(
                 "$DESKTOP_TABLE.$CODE_WINDOW_1M_KEY",
                 AT_LEAST_STANDARD,
@@ -133,14 +134,19 @@ private class DesktopTableCheck {
         return DesktopRead(DesktopConfig(standard, million), findings)
     }
 
-    /** The window [name] states: [shipped] when the table is silent or the value is no whole number, else the
+    private fun isSmallerMillion(standard: Long?, million: Long?): Boolean {
+        if (standard == null || million == null) return false
+        return standard > 0 && million in 1 until standard
+    }
+
+    /** The window [name] states: null when the table is silent or the value is no whole number, else the
      *  value as written, with its finding when it cannot run. */
-    private fun window(name: String, shipped: Long): Long {
-        val value = keys[name] ?: return shipped
+    private fun window(name: String): Long? {
+        val value = keys[name] ?: return null
         val number = (value as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
         if (number == null) {
             fault(listOf(name), WHOLE_NUMBER, lines[name])
-            return shipped
+            return null
         }
         if (number <= 0) fault(listOf(name), POSITIVE, lines[name])
         return number

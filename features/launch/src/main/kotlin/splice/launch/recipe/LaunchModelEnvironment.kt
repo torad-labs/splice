@@ -68,7 +68,6 @@ internal object LaunchModelEnvironment {
         val compactWindow = maxOf(
             AUTO_COMPACT_FLOOR,
             spec.models.contextWindow,
-            spec.models.tiers.presentedWindow,
             spec.models.tiers.spelledWindow,
         )
         return mapOf(MAX_CONTEXT to spec.models.contextWindow.toString(), AUTO_COMPACT to compactWindow.toString())

@@ -522,30 +522,31 @@ class UsageScalingTest {
                 },
             ),
         )
-        // C=200k gives T=153k. W=272k minus luna's clean growth p99 7830 and generation
-        // p99 31791 leaves 232379: 20000*T/232379 truncates to 13168, not the old 13192.
+        // With an explicit 200k client window: C=200k gives T=153k. W=272k minus luna's clean growth p99 7830
+        // and generation p99 31791 leaves 232379. Without client-window evidence, no hardcoded 200k is assumed.
         val factor = 153_000.0 / (272_000 - 39_621)
         val model = codex.wrap("gpt-5.6-luna")
-        val p = wiring.usagePayloadBuilder(model, WindowUsage(codex).of(model, ClientWindow.Hint()))(
+        val p = wiring.usagePayloadBuilder(model, WindowUsage(codex).of(model, ClientWindow.Stated(200_000)))(
             Usage(inputTokens = 100_000, outputTokens = 7, cachedTokens = 60_000, cacheWrite = CacheWrite(20_000)),
         )
         assertEquals((20_000 * factor).toLong(), p["input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals((20_000 * factor).toLong(), p["cache_creation_input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals((60_000 * factor).toLong(), p["cache_read_input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals(7, p["output_tokens"]?.jsonPrimitive?.content?.toLong())
+        assertEquals(272_000L, WindowUsage(codex).of(model, ClientWindow.Hint()).contextWindow)
     }
 
     @Test
-    fun `a native million presentation doubles the counts on a 500k row`() {
+    fun `a legacy client_model never fabricates a hardcoded 1M or 200k window`() {
         val model = "presented"
-        for (presentedAs in listOf("claude-opus-5-5", "claude-mythos-preview")) {
+        for (presentedAs in listOf("claude-opus-5-5", "claude-mythos-preview", "claude-sonnet-4-6")) {
             val catalog = xai.copy(
                 models = listOf(ModelEntry(model, contextWindow = 500_000, clientModel = presentedAs)),
             )
             val sizing = WindowUsage(catalog).of(model, ClientWindow.Hint())
             val payload = wiring.usagePayloadBuilder(model, sizing)(Usage(100_000, 7, 0))
-            assertEquals(200_000L, payload["input_tokens"]?.jsonPrimitive?.content?.toLong(), presentedAs)
-            assertEquals(1_000_000L, payload["context_window_size"]?.jsonPrimitive?.content?.toLong(), presentedAs)
+            assertEquals(100_000L, payload["input_tokens"]?.jsonPrimitive?.content?.toLong(), presentedAs)
+            assertEquals(500_000L, payload["context_window_size"]?.jsonPrimitive?.content?.toLong(), presentedAs)
         }
     }
 

@@ -80,20 +80,20 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a presented runtime under 200k compacts near its own ceiling, not at a sixth of it`() {
+    fun `a legacy client_model runtime under 200k keeps its declared ceiling without hardcoded 200k scaling`() {
         assertEquals(32_768.0, realCeiling(catalog(32_768L)), 1e-6)
     }
 
     @Test
-    fun `a presented runtime over 200k compacts at its own ceiling too`() {
+    fun `a legacy client_model runtime over 200k keeps its declared ceiling without hardcoded 200k scaling`() {
         assertEquals(245_760.0, realCeiling(catalog(245_760L)), 1e-6)
     }
 
     @Test
-    fun `the launch leaves room for a presented native million window`() {
+    fun `a legacy client_model name never fabricates a hardcoded 1M auto-compact window`() {
         val cat = catalog(500_000, clientModel = "claude-opus-5-5")
         val env = service.launch(spec(cat), emptyList(), dangerouslySkipPermissions = false).env
-        assertEquals("1000000", env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
+        assertEquals("500000", env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
     }
 
     @Test

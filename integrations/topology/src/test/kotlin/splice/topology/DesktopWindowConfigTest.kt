@@ -18,9 +18,9 @@ class DesktopWindowConfigTest {
         assertInstanceOf(ConfigRead.Refused::class.java, read(toml)).findings.map { it.path }.sorted()
 
     @Test
-    fun `no desktop table reads as Desktop's shipped windows`() {
+    fun `no desktop table reads with unset optional windows instead of hardcoded defaults`() {
         val ready = assertInstanceOf(ConfigRead.Ready::class.java, read("[daemon]\ncontrol_port = 3096\n"))
-        assertEquals(DesktopConfig(codeWindow = 200_000, codeWindow1m = 1_000_000), ready.topology.desktop)
+        assertEquals(DesktopConfig(codeWindow = null, codeWindow1m = null), ready.topology.desktop)
     }
 
     @Test
@@ -31,7 +31,7 @@ class DesktopWindowConfigTest {
         )
         assertEquals(DesktopConfig(codeWindow = 320_000, codeWindow1m = 640_000), both.topology.desktop)
         val bigOnly = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\ncode_window_1m = 640000\n"))
-        assertEquals(DesktopConfig(codeWindow = 200_000, codeWindow1m = 640_000), bigOnly.topology.desktop)
+        assertEquals(DesktopConfig(codeWindow = null, codeWindow1m = 640_000), bigOnly.topology.desktop)
         // The same reading the loader's plain parse gives, which other readers boot from.
         assertEquals(640_000L, TopologyLoader.parse("[desktop]\ncode_window_1m = 640000\n").desktop.codeWindow1m)
     }
@@ -44,13 +44,14 @@ class DesktopWindowConfigTest {
     }
 
     @Test
-    fun `a big window below the standard one refuses boot, defaults filling the silent key`() {
+    fun `a big window below the explicit standard window refuses boot`() {
         assertEquals(
             listOf("desktop.code_window_1m"),
             refusedAt("[desktop]\ncode_window = 500000\ncode_window_1m = 400000\n"),
         )
-        assertEquals(listOf("desktop.code_window_1m"), refusedAt("[desktop]\ncode_window = 2000000\n"))
-        assertEquals(listOf("desktop.code_window_1m"), refusedAt("[desktop]\ncode_window_1m = 100000\n"))
+        val largeSingle = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\ncode_window = 2000000\n"))
+        assertEquals(DesktopConfig(codeWindow = 2_000_000, codeWindow1m = null), largeSingle.topology.desktop)
+        assertEquals(2_000_000L, largeSingle.topology.desktop.millionVariantBar)
     }
 
     @Test

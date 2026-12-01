@@ -147,21 +147,22 @@ class DesktopDoorWindowTest {
     }
 
     @Test
-    fun `a native million model on a narrow row cannot undercount without a beta`(@TempDir tmp: Path) = runTest {
+    fun `an unconfigured app request reports exact real counts and honors explicit desktop config`(
+        @TempDir tmp: Path,
+    ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatAnswer("answered") })
-            val model = "claude-fable-5-2"
-            val runtime = headless.chat(HeadShape(model = model)).runtime
-            val app = Ask(model, listOf("x-splice-desktop" to "app"))
-            assertEquals(60L, reportedInput(asked(tmp, runtime, DesktopConfig(), TURN, app)))
-            val stream = asked(tmp, runtime, DesktopConfig(), TURN, app.copy(stream = true))
-            assertEquals(60L, reportedInput(streamUsage(stream)))
-            val count = countOf(asked(tmp, runtime, DesktopConfig(), COUNT, app))
-            val standard = DesktopConfig(codeWindow = 200_000, codeWindow1m = 200_000)
-            val optIn = app.copy(headers = app.headers + ("anthropic-beta" to "context-1m-2025-08-07"))
-            assertEquals(countOf(asked(tmp, runtime, standard, COUNT, optIn)) * 5, count)
-            val legacy = app.copy(headers = emptyList())
-            assertEquals(60L, reportedInput(asked(tmp, runtime, DesktopConfig(), TURN, legacy)))
+            val model = "local-tpu-model"
+            val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(294_912)).runtime
+            val app = Ask(model, listOf("x-splice-desktop" to "app"), model = "$prefix$model", window = 294_912)
+            // With no `[desktop]` table in splice.toml, counts stay 1:1 (never scaled down by a hardcoded 200k).
+            assertEquals(12L, reportedInput(asked(tmp.resolve("raw"), runtime, DesktopConfig(), TURN, app)))
+            val stream = asked(tmp.resolve("stream"), runtime, DesktopConfig(), TURN, app.copy(stream = true))
+            assertEquals(12L, reportedInput(streamUsage(stream)))
+            // When `[desktop] code_window = 500000` is explicitly configured in splice.toml, counts scale up so
+            // Desktop auto-compacts before hitting 294,912.
+            val configured = DesktopConfig(codeWindow = 500_000)
+            assertEquals(20L, reportedInput(asked(tmp.resolve("cfg"), runtime, configured, TURN, app)))
         }
     }
 

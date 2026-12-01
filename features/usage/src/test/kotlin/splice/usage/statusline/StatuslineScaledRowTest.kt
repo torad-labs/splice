@@ -86,6 +86,6 @@ class StatuslineScaledRowTest {
             clientWindows = presentedWindows,
         )
         render(presentedRenderer, post("claude-sonnet-5", 200_000))
-        assertNull(presentedWindows.windowFor("s-old"))
+        assertEquals(200_000L, presentedWindows.windowFor("s-old"))
     }
 }

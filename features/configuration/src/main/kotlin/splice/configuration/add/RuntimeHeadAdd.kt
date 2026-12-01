@@ -28,12 +28,6 @@ import java.nio.file.Files
  *  why a key with no secret in it is there. */
 internal const val RUNTIME_KEY_PLACEHOLDER = "local-runtime-no-auth"
 
-/** V4-232: the Claude model a runtime row is presented to the client as (ModelEntry.clientModel), so a
- *  fresh runtime head prints no `[claude-code:unrecognized_model]` line. This one because the request it
- *  makes Claude Code 2.1.283 send is the one an unknown id already got: adaptive thinking, effort high,
- *  32000 max_tokens. The window it brings is the client's 200k, carried to the row's own by usage scaling. */
-private const val RUNTIME_CLIENT_MODEL = "claude-sonnet-4-6"
-
 /**
  * A model a local runtime serves on this machine, as the runtime DESCRIBED it — the only facts the
  * row needs. The runtime owns every value here but [key]; an openai-chat endpoint by contract (the
@@ -125,7 +119,7 @@ internal class RuntimeHeadAdd(
         labels = AddLabels(summary = head.describedBy, origin = "splice setup"),
         policy = AddModelPolicy(listAuthoritative = !head.anyModelId),
         models = listOf(
-            AddModel(head.model.id, head.model.label, head.model.contextWindow, clientModel = RUNTIME_CLIENT_MODEL),
+            AddModel(head.model.id, head.model.label, head.model.contextWindow),
         ),
     )
 }

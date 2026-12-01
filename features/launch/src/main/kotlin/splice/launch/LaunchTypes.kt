@@ -16,8 +16,6 @@ import splice.client.login.TokenCaptureSpec
 import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.config.TurnKey
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
-import splice.core.model.CLIENT_TABLE_WINDOW
-import splice.core.model.ClaudeCodeNativeWindow
 import splice.core.model.ClientSpelling
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
@@ -67,13 +65,8 @@ public data class ModelTiers(
      *  client-auth one. */
     val spelled: Map<String, String> = emptyMap(),
 ) {
-    /** Keep the process-wide compaction cap at or above each presented model's own client window. */
-    val presentedWindow: Long
-        get() = modelOverrides.keys.maxOfOrNull { ClaudeCodeNativeWindow.of(it) ?: CLIENT_TABLE_WINDOW } ?: 0
-
-    /** V4-358: the client's window for the spelled rows, 1e6, or 0 when there are none: the same cap on
-     *  the auto-compact env as [presentedWindow], for the same reason. Without it a row spelled 1M on an
-     *  872k head would compact at min(1e6, 872k) reported tokens, 13% early once scaled. */
+    /** V4-358: the client's window for the spelled rows, 1e6, or 0 when there are none: caps the auto-compact env
+     *  so a row spelled 1M on an 872k head does not compact early once scaled. */
     val spelledWindow: Long get() = if (spelled.isEmpty()) 0L else CLAUDE_CODE_ONE_MILLION
 
     /** The id the client is handed for row [id]. */

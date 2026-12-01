@@ -3,7 +3,6 @@ package splice.head
 import io.ktor.server.application.ApplicationCall
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.model.CLIENT_WINDOW_HEADER
-import splice.core.model.ClaudeCodeNativeWindow
 import splice.core.model.ClientWindow
 import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
@@ -25,7 +24,7 @@ internal class ClientWindowWitness(private val posted: ClientWindows? = null) {
         val lane = turn?.clientWindow ?: headLaunch(catalog, model, turn)
         val session = maxOf(learned ?: 0, lane)
         val asked = turn?.asked ?: model
-        val bound = (request as? ClientWindow.Bound)?.tokens ?: ClaudeCodeNativeWindow.of(asked)
+        val bound = (request as? ClientWindow.Bound)?.tokens
         val launch = launched(call, catalog, model)
         val stated = (request as? ClientWindow.Stated)?.tokens?.takeIf { it > 0 }
             ?: oneMillion(call, asked)

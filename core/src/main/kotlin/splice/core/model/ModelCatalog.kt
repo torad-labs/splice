@@ -18,13 +18,8 @@ import kotlinx.serialization.Transient
 public const val CLAUDE_CODE_ONE_MILLION: Long = 1_000_000L
 
 /** Claude Code honors CLAUDE_CODE_MAX_CONTEXT_TOKENS only for an active id NOT starting with this
- *  (cli 2.1.257 `kL`: `!id.startsWith("claude-") && !knownAlias(id)`); any other id resolves to
- *  the client's built-in table or its 200k default, and nothing we launch with can move it. */
+ *  (cli 2.1.257 `kL`: `!id.startsWith("claude-") && !knownAlias(id)`). */
 internal const val CLIENT_OWN_ID_PREFIX = "claude-"
-
-/** The ordinary client-table window. Native-million IDs can instead hold 1M behind the same gateway
- *  ([ClaudeCodeNativeWindow]); a presented row follows the model it is presented as. */
-public const val CLIENT_TABLE_WINDOW: Long = 200_000L
 
 @Serializable
 public data class ModelEntry(
@@ -339,17 +334,9 @@ public data class CatalogWindows(
 /** The window the client holds for a row of [catalog] with no reading off the request, in the order terminal turns keep
  *  ([ModelCatalog.clientContextWindowFor] puts a request's own reading ahead of it). */
 internal class SelectorWindow(private val catalog: ModelCatalog) {
-    fun selected(id: String): WindowDivisor? {
+    fun selected(id: String): WindowDivisor? =
         if (ModelTierSuffix.isOneMillion(catalog.unwrap(id))) {
-            return WindowDivisor(CLAUDE_CODE_ONE_MILLION, WindowSource.REQUEST)
-        }
-        return catalog.presented.divisor(id) ?: wrapped(id)
-    }
-
-    // A direct calibrated wrapper isn't in the client's native table.
-    private fun wrapped(id: String): WindowDivisor? =
-        if (catalog.windows.compactionReserveDefaults != null && id.startsWith(catalog.discoveryPrefix)) {
-            WindowDivisor(CLIENT_TABLE_WINDOW, WindowSource.REQUEST)
+            WindowDivisor(CLAUDE_CODE_ONE_MILLION, WindowSource.REQUEST)
         } else {
             null
         }
@@ -364,11 +351,9 @@ internal class SelectorWindow(private val catalog: ModelCatalog) {
     }
 }
 
-/** V4-232: a catalog's rows the CLIENT resolves as a Claude model it knows ([ModelEntry.clientModel]),
- *  through the head's settings.json `modelOverrides`. Keyed the way [ModelCatalog.contextWindowFor]
- *  reads a window: a row's own raw id answers first and then its upstream id, so two rows over one
- *  upstream id keep their own answers and an undeclared tier takes its upstream id's row's. The ids
- *  normalize as [ModelCatalog.unwrap] and [ModelCatalog.stripSuffixes] do, on the same prefix. */
+/** A catalog's rows carrying legacy `client_model` declarations ([ModelEntry.clientModel]).
+ *  Parsed and kept for backwards compatibility with existing splice.toml files; never guesses or overrides
+ *  context windows. */
 public class PresentedRows internal constructor(models: List<ModelEntry>, private val discoveryPrefix: String) {
     /** settings.json `modelOverrides`: each presented Claude model -> the row id the client then sends. */
     public val overrides: Map<String, String> = models.mapNotNull { e -> e.clientModel?.let { it to e.id } }.toMap()
@@ -389,20 +374,10 @@ public class PresentedRows internal constructor(models: List<ModelEntry>, privat
     /** Whether the client resolves [id] as the Claude model its row names. */
     public fun covers(id: String): Boolean = modelFor(id) != null
 
-    internal fun divisor(id: String): WindowDivisor? = modelFor(id)?.let { presented ->
-        // The native window is plausible even without a beta, but the client can disable it.
-        val native = ClaudeCodeNativeWindow.of(presented)
-        if (native != null) {
-            WindowDivisor(native, WindowSource.HINT)
-        } else {
-            WindowDivisor(CLIENT_TABLE_WINDOW, WindowSource.REQUEST)
-        }
-    }
-
     private fun modelFor(id: String): String? = (byId[raw(id)] ?: byId[upstream(id)])?.clientModel
 
-    /** Selector-owned windows cannot teach a session's otherwise unknown process divisor. */
-    public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(raw(id)) || covers(id)
+    /** Selector-owned `[1m]` rows cannot teach a session's otherwise unknown process divisor. */
+    public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(raw(id))
 
     private fun raw(id: String): String = id.removePrefix(discoveryPrefix)
 

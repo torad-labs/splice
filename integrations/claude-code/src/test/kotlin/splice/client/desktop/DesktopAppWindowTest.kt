@@ -1,5 +1,6 @@
-// The window the door scales a Desktop app-mode turn's counts to (DesktopAppWindow): Desktop's shipped pair
-// by default, and splice.toml's `[desktop]` pair where the table states this install's windows.
+// Desktop app-mode window resolution (DesktopAppWindow): no hardcoded 200k or model-name 1M assumptions when
+// `[desktop]` is absent; explicit `[desktop]` values, `[1m]`/`context-1m-` opt-in, and larger advertised runtime
+// windows are honored cleanly.
 package splice.client.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,12 +13,17 @@ class DesktopAppWindowTest {
     private val app = "app"
 
     @Test
-    fun `an app-mode request holds Desktop's shipped windows by default`() {
+    fun `an unconfigured app-mode request makes no hardcoded 200k assumption and honors explicit 1m opt-in`() {
         val windows = DesktopAppWindow()
         val million = ClientWindow.Stated(1_000_000)
-        assertEquals(ClientWindow.Stated(200_000), windows.of(app, null, "gateway-row"))
+        assertNull(windows.of(app, null, "gateway-row"))
+        assertEquals(ClientWindow.Bound(294_912), windows.of(app, null, "gateway-row", publishedWindow = 294_912))
         assertEquals(million, windows.of(app, "context-1m-2025-08-07", "claude-opus-5-5"))
         assertEquals(million, windows.of(app, null, "gpt-6-sol[1m]"))
+        assertEquals(
+            ClientWindow.Bound(2_000_000),
+            windows.of(app, null, "gateway-row", publishedWindow = 1_000_000, runtimeWindow = 2_000_000),
+        )
     }
 
     @Test
@@ -31,11 +37,11 @@ class DesktopAppWindowTest {
     }
 
     @Test
-    fun `a native million window remains plausible when the configured large window is smaller`() {
+    fun `no hardcoded model-name 1m regex overrides an explicit desktop config`() {
         val windows = DesktopAppWindow(DesktopConfig(codeWindow = 320_000, codeWindow1m = 640_000))
-        val native = windows.of(app, null, "claude-fable-5-2", publishedWindow = 200_000)
-        assertEquals(ClientWindow.Bound(1_000_000), native)
+        assertEquals(ClientWindow.Stated(320_000), windows.of(app, null, "claude-fable-5-2", publishedWindow = 200_000))
         assertEquals(ClientWindow.Stated(320_000), windows.of(app, null, "claude-haiku-4-5", publishedWindow = 200_000))
+        assertEquals(ClientWindow.Bound(640_000), windows.of(app, null, "gateway-row", publishedWindow = 640_000))
     }
 
     @Test

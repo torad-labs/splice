@@ -27,6 +27,31 @@
 
 .srv-body { display: grid; gap: var(--sp-5); min-width: 0; }
 
+/* ---------- Hosted server account warning ---------- */
+.srv-warning {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: var(--r-inner);
+  background: var(--tint-out);
+  border: var(--srv-border-w) solid var(--vermilion);
+  border-left-width: var(--sp-1);
+}
+.srv-warning-title {
+  font-family: var(--font-data);
+  font-size: var(--fs-small);
+  font-weight: var(--w-med);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--vermilion-text);
+}
+.srv-warning p {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--ink);
+  line-height: var(--lh);
+}
+
 /* ---------- Setup / off-state experience ---------- */
 .srv-hero { display: grid; gap: var(--sp-4); padding: var(--sp-5); border-radius: var(--r-inner); background: var(--pt-rest); }
 .srv-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-4); flex-wrap: wrap; }

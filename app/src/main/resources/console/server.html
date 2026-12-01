@@ -21,6 +21,14 @@
       </div>
       <div class="status" id="srvStatus"></div>
     </header>
+    <aside class="srv-warning" role="alert" aria-label="Hosted Splice server warning">
+      <div class="srv-warning-title">Warning: don't use subscriptions with a hosted Splice server</div>
+      <p>
+        If you run Splice server in a data center, on AWS, or on any other hosted machine, use API keys,
+        not Claude/ChatGPT/Gemini subscriptions. Using subscriptions from data-center servers can get your
+        accounts banned, and we are not responsible for what happens to your account.
+      </p>
+    </aside>
     <div class="srv-body" id="srvBody"></div>
   </div>
   </section>

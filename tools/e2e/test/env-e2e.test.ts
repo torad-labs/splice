@@ -157,12 +157,12 @@ describe("Tier 1 Environment E2E Matrix", () => {
       steps: [
         { match: "Install seatd? [Y/n] ", reply: "y\n" },
         { match: "Put Claude Desktop on splice? [y/N] ", reply: "y\n" },
-        { match: "Choose [1-3] (default 1): ", reply: "1\n" },
       ],
       timeoutMs: 45_000,
     });
 
     expect(run.code, run.text).toBe(0);
+    expect(run.text).not.toContain("Skip for now");
     expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
     assertSeatdBundleInstalled(sb);
 
@@ -359,13 +359,13 @@ describe("Tier 1 Environment E2E Matrix", () => {
           },
           reply: "1\n",
         },
-        { match: "Choose [1-3] (default 1): ", reply: "3\n", optional: true },
       ],
       timeoutMs: 45_000,
     });
 
     expect(healed.code, healed.text).toBe(0);
     assertSeatdBundleInstalled(sb);
+    expect(existsSync(sb.managedFile), `missing ${sb.managedFile}`).toBe(true);
   }, 60_000);
 
   // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks full Desktop -> recovery menu ─

@@ -343,6 +343,22 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
         assertTrue(failErr.any { "failed to revert managed settings" in it }, failErr.toString())
     }
 
+    @Test
+    fun `install with allowSudo false writes directly when writable and requires manual steps otherwise`() {
+        val blocked = installer(directWritable = false).install(launch, allowSudo = false)
+        assertTrue(blocked is ManagedInstallResult.ManualRequired, blocked.toString())
+        blocked as ManagedInstallResult.ManualRequired
+        assertTrue("administrator privileges" in blocked.reason, blocked.reason)
+        assertTrue(blocked.commands.any { "splice desktop wrapper --install" in it }, blocked.commands.toString())
+        assertFalse(Files.exists(managedFile))
+
+        val direct = installer(directWritable = true).install(launch, allowSudo = false)
+        assertTrue(direct is ManagedInstallResult.Installed, direct.toString())
+        direct as ManagedInstallResult.Installed
+        assertFalse(direct.usedSudo)
+        assertTrue(Files.isRegularFile(managedFile))
+    }
+
     private fun installer(
         directWritable: Boolean,
         runner: PrivilegeRunner = PrivilegeRunner { error("unexpected sudo call: $it") },

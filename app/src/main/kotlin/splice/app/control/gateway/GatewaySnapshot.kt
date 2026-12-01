@@ -157,31 +157,31 @@ internal class GatewaySnapshot {
     }
 
     internal fun managedPolicySummary(wrapper: WrapperSettings): Pair<String, String> = when {
-        wrapper.right -> POLICY_CURRENT to "Managed wrapper policy is current"
+        wrapper.right -> POLICY_CURRENT to "Code-tab wrapper is current"
         wrapper.state == ManagedFile.Unreadable || wrapper.state is ManagedFile.Unlistable ->
-            POLICY_UNREADABLE to "Managed settings could not be read"
+            POLICY_UNREADABLE to "Code-tab wrapper settings at ${wrapper.file} could not be read"
         wrapper.starts ->
             POLICY_PARTIAL to
-                "Managed settings point to Splice's launcher but need parentSettingsBehavior = \"merge\"; " +
-                "run `splice desktop wrapper --install` to update"
+                "Code-tab wrapper at ${wrapper.file} points to Splice's launcher but needs " +
+                "parentSettingsBehavior = \"merge\"; run `splice desktop wrapper --install` to update"
         wrapper.hasOtherWrapper -> {
             val held = wrapper.configuredWrapper
             val detail = if (held != null) {
-                "Managed settings at ${wrapper.file} set processWrapper to \"$held\" " +
+                "Code-tab wrapper settings at ${wrapper.file} set processWrapper to \"$held\" " +
                     "instead of \"${wrapper.launcherPath}\"; run `splice desktop wrapper --install` to update"
             } else {
-                "Managed settings at ${wrapper.file} set processWrapper to a non-text value; " +
+                "Code-tab wrapper settings at ${wrapper.file} set processWrapper to a non-text value; " +
                     "run `splice desktop wrapper --install` to update"
             }
             POLICY_OTHER_WRAPPER to detail
         }
         wrapper.hasManagedFile ->
             POLICY_PARTIAL to
-                "Managed settings exist at ${wrapper.file} without Splice's processWrapper; " +
+                "Code-tab wrapper settings at ${wrapper.file} do not set Splice's processWrapper; " +
                 "run `splice desktop wrapper --install` to add it"
         else ->
             POLICY_MISSING to
-                "Managed wrapper policy not installed; run `splice desktop wrapper --install` to install it"
+                "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it"
     }
 
     private fun defaultsJson(config: ConfigService): JsonObject {

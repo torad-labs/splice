@@ -36,6 +36,19 @@ internal class SetupManagedPolicy(
         launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
     ): Boolean = WrapperSettings(managed.reading(env), launch).right
 
+    /** Installs or merges Splice's Code-tab wrapper automatically without a separate opt-in menu.
+     *  Writes directly when writable, uses `sudo` when [allowSudo] is true, and prints exact manual commands
+     *  only when privileges are unavailable or installation fails. */
+    fun install(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+        allowSudo: Boolean = true,
+        knownSettings: WrapperSettings? = null,
+    ): ManagedPolicyOutcome {
+        val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
+        if (current.right) return ManagedPolicyOutcome.ALREADY_SET
+        return installNow(launch, allowSudo = allowSudo)
+    }
+
     /** Checks managed settings for [launch] and guides the user to install, view manual commands, or skip. */
     fun offer(
         launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
@@ -61,25 +74,26 @@ internal class SetupManagedPolicy(
         }
     }
 
-    private fun installNow(launch: Path): ManagedPolicyOutcome = when (val result = installer.install(launch)) {
-        is ManagedInstallResult.AlreadyCurrent -> {
-            out.line("Managed settings at ${result.file} already hold both Splice keys.")
-            ManagedPolicyOutcome.ALREADY_SET
+    private fun installNow(launch: Path, allowSudo: Boolean = true): ManagedPolicyOutcome =
+        when (val result = installer.install(launch, allowSudo = allowSudo)) {
+            is ManagedInstallResult.AlreadyCurrent -> {
+                out.line("Managed settings at ${result.file} already hold both Splice keys.")
+                ManagedPolicyOutcome.ALREADY_SET
+            }
+            is ManagedInstallResult.Installed -> reportInstalled(result)
+            is ManagedInstallResult.ManualRequired -> reportFallback(
+                "Automatic merge was skipped: ${result.reason}.",
+                result.commands,
+                ManagedPolicyOutcome.MANUAL_SHOWN,
+                mentionRestart = true,
+            )
+            is ManagedInstallResult.Failed -> reportFallback(
+                "Could not install managed settings (${result.reason}).",
+                result.commands,
+                ManagedPolicyOutcome.FAILED,
+                mentionRestart = false,
+            )
         }
-        is ManagedInstallResult.Installed -> reportInstalled(result)
-        is ManagedInstallResult.ManualRequired -> reportFallback(
-            "Automatic merge was skipped: ${result.reason}.",
-            result.commands,
-            ManagedPolicyOutcome.MANUAL_SHOWN,
-            mentionRestart = true,
-        )
-        is ManagedInstallResult.Failed -> reportFallback(
-            "Could not install managed settings (${result.reason}).",
-            result.commands,
-            ManagedPolicyOutcome.FAILED,
-            mentionRestart = false,
-        )
-    }
 
     private fun reportInstalled(result: ManagedInstallResult.Installed): ManagedPolicyOutcome {
         val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT

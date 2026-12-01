@@ -379,6 +379,14 @@ class SetupCommandTest {
                             EnvReader(System::getenv),
                             add = ProfileAdd { error("nothing is ticked") },
                             launchers = SetupLaunchers(EnvReader { null }, osName = "Linux"),
+                            desktop = DesktopEffects(
+                                on = DesktopOn { false },
+                                managed = splice.client.ManagedSettings(
+                                    "Linux",
+                                    platformDir = home.resolve("etc/claude-code"),
+                                    policy = splice.client.PlatformPolicy("Linux"),
+                                ),
+                            ),
                         ),
                     ).setup()
                 }

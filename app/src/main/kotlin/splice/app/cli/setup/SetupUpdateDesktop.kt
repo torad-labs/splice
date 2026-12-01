@@ -6,6 +6,7 @@ import splice.app.capability.Gap
 import splice.app.capability.GapKind
 import splice.app.capability.WrapperSettings
 import splice.app.cli.desktop.APP_COSTS
+import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.cli.desktop.DesktopCommand
 import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdChoice
@@ -70,10 +71,11 @@ internal class SetupUpdateDesktop(
      *  opt in to install seatd and enable Desktop right here. */
     suspend fun desktop(desktop: DesktopFacts?): SetupUpdate.Outcome {
         val mode = desktop?.takeIf { it.program != null }?.mode
+        if (mode !in INSTALLABLE_DESKTOP_MODES) return SetupUpdate.Outcome(SetupOffer.NOTHING)
         val older = mode == DesktopMode.STANDARD
         val question = DESKTOP_QUESTIONS.getValue(older)
+        frame.step(DESKTOP_REASSURANCE)
         return when {
-            mode !in INSTALLABLE_DESKTOP_MODES -> SetupUpdate.Outcome(SetupOffer.NOTHING)
             !seatd.installed() -> desktopNeedingSeatd()
             !frame.confirm(question, older) || !confirmDesktopCosts() -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->

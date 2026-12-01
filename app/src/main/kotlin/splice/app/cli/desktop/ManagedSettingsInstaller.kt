@@ -38,13 +38,13 @@ internal class ManagedSettingsInstaller(
     internal val windows: Boolean = osName.lowercase().startsWith("windows")
 
     /** Installs or merges `processWrapper` and `parentSettingsBehavior: "merge"` for [launch]. */
-    fun install(launch: Path): ManagedInstallResult {
+    fun install(launch: Path, allowSudo: Boolean = true): ManagedInstallResult {
         val reading = managed.reading(env)
         val wrapper = WrapperSettings(reading, launch)
         if (wrapper.right) return ManagedInstallResult.AlreadyCurrent(managed.file)
         return when (val plan = buildPlan(reading, wrapper, launch)) {
             is WritePlan.Manual -> ManagedInstallResult.ManualRequired(plan.file, plan.reason, manualCommands(launch))
-            is WritePlan.Ready -> applyPlan(plan, launch)
+            is WritePlan.Ready -> applyPlan(plan, launch, allowSudo)
         }
     }
 
@@ -116,11 +116,16 @@ internal class ManagedSettingsInstaller(
         }
     }
 
-    private fun applyPlan(plan: WritePlan.Ready, launch: Path): ManagedInstallResult = when {
+    private fun applyPlan(plan: WritePlan.Ready, launch: Path, allowSudo: Boolean): ManagedInstallResult = when {
         directWritable(plan.target) -> writeDirectly(plan, launch)
         windows -> ManagedInstallResult.ManualRequired(
             plan.target,
             "writing ${plan.target} requires administrator privileges on Windows",
+            manualCommands(launch),
+        )
+        !allowSudo -> ManagedInstallResult.ManualRequired(
+            plan.target,
+            "writing ${plan.target} requires administrator privileges",
             manualCommands(launch),
         )
         else -> writeWithSudo(plan, launch)

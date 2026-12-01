@@ -132,6 +132,9 @@ public sealed class Command {
     public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().run(showOnly)
     }
+    public data class OfferDesktop(val showOnly: Boolean) : Command() {
+        override suspend fun run(): Int = splice.app.cli.setup.DesktopOfferCommand().run(showOnly)
+    }
     public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
@@ -217,7 +220,12 @@ public sealed class Command {
 
     /** v0.4.0 (FEATURES.md §5): `splice upgrade [--to vX] [--now] [--rollback]`. */
     public data class Upgrade(val args: List<String>) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
+        override suspend fun run(): Int {
+            if (args == listOf("--aftercare")) {
+                splice.app.cli.setup.DesktopOfferCommand().run(showOnly = false, quietWhenUnattended = true)
+            }
+            return outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
+        }
     }
 
     /** `splice accounts [--available] [--json]`: live availability of logged-in providers and ready models. */

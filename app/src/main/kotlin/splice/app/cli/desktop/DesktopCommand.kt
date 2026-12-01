@@ -129,6 +129,7 @@ internal class DesktopCommand(
 
     private suspend fun confirmAndEnable(open: List<String>, skipPrompt: Boolean, allowWithoutSeatd: Boolean): Int {
         if (!skipPrompt) {
+            out.line("splice: $DESKTOP_REASSURANCE")
             out.line("splice: $APP_COSTS")
             if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_TO_ASK)
             if (!confirm.yes(DESKTOP_QUESTION)) {
@@ -151,7 +152,7 @@ internal class DesktopCommand(
         JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
         JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
         said.acted(state)
-        hooks.afterEnabled()
+        hooks.afterEnabled(allowSudo = stdin.isTerminal())
         return 0
     }
 
@@ -161,6 +162,14 @@ internal class DesktopCommand(
         data class Stop(val exitCode: Int) : CompanionGate()
     }
 }
+
+// Reassurance shown up front whenever Splice offers to turn on Claude Desktop support.
+internal const val DESKTOP_REASSURANCE: String =
+    "Turning on Claude Desktop support won't mess up your default setup: your existing conversations, settings, " +
+        "and Claude installation stay intact, Splice backs up managed settings before installing the Code-tab " +
+        "wrapper and seatd automatically, and `splice desktop off` reverts everything cleanly in one command. " +
+        "If you prefer keeping both separate, `splice launch claude-desktop` (Claude (Splice)) leaves your " +
+        "default Claude Desktop completely untouched."
 
 // What putting Desktop on splice costs, said before it changes anything (desktop-full, outcome 1).
 internal const val APP_COSTS: String =

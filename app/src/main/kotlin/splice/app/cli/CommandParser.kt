@@ -111,6 +111,16 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
+    "offer-desktop" to CommandRegistration(
+        "[--show]",
+        CommandFactory { a ->
+            when (a.drop(1)) {
+                emptyList<String>() -> Command.OfferDesktop(showOnly = false)
+                listOf("--show") -> Command.OfferDesktop(showOnly = true)
+                else -> null
+            }
+        },
+    ),
     "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
     "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
     // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`

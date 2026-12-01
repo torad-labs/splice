@@ -199,6 +199,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             }
             assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(postedBodies.single().contains("\"allow_without_seatd\":true"), postedBodies.toString())
+            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
         }
     }
 

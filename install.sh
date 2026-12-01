@@ -895,6 +895,16 @@ if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
   fi
 fi
 
+# Offer Claude Desktop support when Desktop is detected and not already on Splice (with upfront reassurance).
+# Piped/non-interactive installs pass --show so they never block on stdin.
+desktop_offer=(offer-desktop)
+if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+  desktop_offer+=(--show)
+fi
+if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${desktop_offer[@]}"; then
+  echo "splice: to turn on Claude Desktop support later, run: splice desktop on"
+fi
+
 # A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
 # only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
 # told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).

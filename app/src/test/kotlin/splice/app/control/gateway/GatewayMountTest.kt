@@ -345,6 +345,7 @@ internal class GatewayMountTest {
         )
         val (otherStatus, otherDetail) = snapshot.managedPolicySummary(WrapperSettings(otherReading, launch))
         assertEquals("other_wrapper", otherStatus)
+        assertTrue("Code-tab wrapper" in otherDetail, otherDetail)
         assertTrue("/home/example/.local/bin/claude-door-launcher" in otherDetail, otherDetail)
         assertTrue("splice desktop wrapper --install" in otherDetail, otherDetail)
 
@@ -356,6 +357,7 @@ internal class GatewayMountTest {
         )
         val (missingStatus, missingDetail) = snapshot.managedPolicySummary(WrapperSettings(missingReading, launch))
         assertEquals("missing", missingStatus)
+        assertTrue("Code-tab wrapper" in missingDetail, missingDetail)
         assertTrue("splice desktop wrapper --install" in missingDetail, missingDetail)
 
         val currentJson = buildJsonObject {
@@ -368,8 +370,9 @@ internal class GatewayMountTest {
             read = listOf(file to currentJson),
             unread = emptyList(),
         )
-        val (currentStatus, _) = snapshot.managedPolicySummary(WrapperSettings(currentReading, launch))
+        val (currentStatus, currentDetail) = snapshot.managedPolicySummary(WrapperSettings(currentReading, launch))
         assertEquals("current", currentStatus)
+        assertTrue("Code-tab wrapper" in currentDetail, currentDetail)
     }
 
     private suspend fun getGateway(): HttpResponse =

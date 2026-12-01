@@ -95,9 +95,9 @@ internal data class SideBySideUi(
         }
     }
 
-    /** Offers guided managed-policy install on an interactive terminal right before launching Desktop. */
-    fun offerManagedPolicy(launch: Path) {
-        if (stdin.isTerminal()) managedPolicy.offer(launch)
+    /** Installs or merges the Code-tab wrapper automatically right before launching Desktop. */
+    fun ensureManagedPolicy(launch: Path) {
+        managedPolicy.install(launch, allowSudo = stdin.isTerminal())
     }
 
     private fun installSeatdWithRecovery(env: EnvReader, out: TerminalOutput): Boolean {

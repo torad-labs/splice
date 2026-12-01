@@ -63,7 +63,7 @@ internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins(
     }
 
     /** A login that is there and has not expired: an access token that no refresh can renew any more is gone. */
-    private fun signedIn(auth: AuthDescription): Boolean = auth.present && EXPIRED_FIELD !in auth.fields
+    private fun signedIn(auth: AuthDescription): Boolean = auth.canSupply && EXPIRED_FIELD !in auth.fields
 }
 
 // Why a provider that forwards the caller's own Claude login has none while no account is added to it.

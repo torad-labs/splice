@@ -7,14 +7,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.desktop.DaemonUp
+import splice.app.desktop.DesktopCaller
+import splice.app.desktop.record.DesktopKey
+import splice.app.desktop.record.DesktopRecords
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.LogSink
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class SideBySideLaunchersTest {
@@ -162,6 +167,73 @@ class SideBySideLaunchersTest {
             }
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun `launch enables desktop json before starting a cold daemon`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val binDir = Files.createDirectories(tmp.resolve("bin"))
+        val claudeBin = binDir.resolve("claude-desktop").also { Files.writeString(it, "#!/bin/sh\n") }
+        assertTrue(claudeBin.toFile().setExecutable(true))
+        val stateDir = tmp.resolve("state")
+        val vars = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to Files.createDirectories(tmp.resolve("config")).toString(),
+            "SPLICE_STATE_DIR" to stateDir.toString(),
+            "PATH" to binDir.toString(),
+        )
+        val env = EnvReader { vars[it] }
+        UserHome.within(home) {
+            val onWhenDaemonStarted = AtomicBoolean(false)
+            val keyExistsWhenDaemonStarted = AtomicBoolean(false)
+            val desktop = SideBySideDesktop(
+                env = env,
+                out = TerminalOutput {},
+                err = TerminalOutput {},
+                daemon = DaemonUp {
+                    val paths = StatePaths(baseOverride = stateDir, envReader = env)
+                    onWhenDaemonStarted.set(DesktopRecords(paths.desktopFile, LogSink {}).get().on)
+                    keyExistsWhenDaemonStarted.set(Files.isRegularFile(paths.desktopKeyFile))
+                    true
+                },
+                osName = "Linux",
+                starter = DesktopProcessStarter { _, _ -> 0 },
+            )
+            assertEquals(0, desktop.launch(emptyList()))
+            assertTrue(onWhenDaemonStarted.get(), "desktop.json must have on=true before daemon starts")
+            assertTrue(keyExistsWhenDaemonStarted.get(), "desktop-key must exist before daemon starts")
+        }
+    }
+
+    @Test
+    fun `DesktopCaller reloads external desktop json changes without restarting the daemon`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = tmp.resolve("state")
+        val vars = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to Files.createDirectories(tmp.resolve("config")).toString(),
+            "SPLICE_STATE_DIR" to stateDir.toString(),
+        )
+        val env = EnvReader { vars[it] }
+        UserHome.within(home) {
+            val paths = StatePaths(baseOverride = stateDir, envReader = env)
+            val daemonRecords = DesktopRecords(paths.desktopFile, LogSink {})
+            val caller = DesktopCaller(DesktopKey(paths.desktopKeyFile, LogSink {}), daemonRecords, LogSink {})
+            assertTrue(caller.closed() != null, "door starts off before desktop.json exists")
+
+            SideBySideDesktop(env = env, out = TerminalOutput {}, err = TerminalOutput {}, osName = "Linux")
+                .prepareProfile("http://127.0.0.1:3096/door")
+            assertEquals(null, caller.closed(), "external prepareProfile must open the door on a running daemon")
+
+            // A subsequent in-daemon update must build on the reloaded record rather than clobbering on=true.
+            val updated = daemonRecords.update { it.copy(defaultModel = "claude-codex--gpt-5.6-sol") }
+            assertTrue(updated.on)
+            assertEquals("claude-codex--gpt-5.6-sol", updated.defaultModel)
+
+            // An external turn-off is also observed immediately.
+            DesktopRecords(paths.desktopFile, LogSink {}).update { it.copy(on = false) }
+            assertTrue(caller.closed() != null, "external on=false must close the door immediately")
         }
     }
 }

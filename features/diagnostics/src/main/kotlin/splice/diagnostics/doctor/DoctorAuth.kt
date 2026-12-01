@@ -54,7 +54,7 @@ internal class DoctorAuth(output: TerminalOutput) {
      *  presence, and a login upstream rejected is missing, not client-native. */
     private fun seenBy(head: DoctorHeadAuth, daemon: DaemonAuthSeen): DoctorHeadAuth {
         val verdict = (daemon as? DaemonAuthSeen.Seen)?.heads?.get(head.key)?.verdict
-        if (!head.selfManaged || verdict == null) return head
+        if (head.scheme != DoctorAuthScheme.CLIENT || verdict == null) return head
         return head.copy(
             present = verdict !is CredentialVerdict.Rejected,
             observed = head.observed.copy(daemonVerdict = verdict),
@@ -107,23 +107,22 @@ internal class DoctorAuth(output: TerminalOutput) {
         provider: ProviderConfig,
         envReader: EnvReader,
     ): DoctorHeadAuth {
-        val isOAuth = AuthKindRegistry.isOAuth(provider.auth.kind)
         // A client-auth head keeps a NULL env var like an OAuth head: it has no api key, and the
         // derived default would be nonsense — `effectiveApiKeyEnv("claude-splice", …)` is
         // "CLAUDE-MAX_API_KEY", a name `export` cannot even accept, offered as the fix for a head
         // that works.
-        val selfManaged = AuthKindRegistry.from(provider.auth.kind) == AuthKind.Client
-        val envVar = when {
-            isOAuth || selfManaged -> provider.auth.env
-            else -> provider.auth.effectiveApiKeyEnv(key)
+        val scheme = when {
+            provider.auth.isCommand -> DoctorAuthScheme.COMMAND
+            AuthKindRegistry.isOAuth(provider.auth.kind) -> DoctorAuthScheme.OAUTH
+            AuthKindRegistry.from(provider.auth.kind) == AuthKind.Client -> DoctorAuthScheme.CLIENT
+            else -> DoctorAuthScheme.API_KEY
         }
         return DoctorHeadAuth(
             key,
             command,
-            envVar,
-            isOAuth,
-            selfManaged || presence.configured(key, provider, envReader),
-            selfManaged,
+            if (scheme == DoctorAuthScheme.API_KEY) provider.auth.effectiveApiKeyEnv(key) else provider.auth.env,
+            scheme,
+            scheme == DoctorAuthScheme.CLIENT || presence.configured(key, provider, envReader),
         )
     }
 }

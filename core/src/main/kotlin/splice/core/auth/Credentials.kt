@@ -45,7 +45,11 @@ public data class AuthDescription(
     val kind: String,
     val fields: Map<String, String> = emptyMap(),
     val verdict: CredentialVerdict = CredentialVerdict.Held,
-)
+    /** A configured helper may fetch the first key or renew an expired one when a turn arrives. */
+    val canFetch: Boolean = false,
+) {
+    public val canSupply: Boolean get() = present || canFetch
+}
 
 /** The key an account's refusal sentence rides under in [AuthDescription.fields] (V4-410: a credential splice
  *  will not load). The head's account pools write it, /api/accounts and the switch route (V4-423) read it: one

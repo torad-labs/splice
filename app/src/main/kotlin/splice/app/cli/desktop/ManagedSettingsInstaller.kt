@@ -36,15 +36,21 @@ internal class ManagedSettingsInstaller(
     internal val stateDir: Path = TopologyStatePaths(env).current().stateDir,
 ) {
     internal val windows: Boolean = osName.lowercase().startsWith("windows")
+    internal val priorStore: ManagedSettingsPriorStore = ManagedSettingsPriorStore(stateDir)
 
     /** Installs or merges `processWrapper` and `parentSettingsBehavior: "merge"` for [launch]. */
     fun install(launch: Path, allowSudo: Boolean = true): ManagedInstallResult {
         val reading = managed.reading(env)
         val wrapper = WrapperSettings(reading, launch)
         if (wrapper.right) return ManagedInstallResult.AlreadyCurrent(managed.file)
-        return when (val plan = buildPlan(reading, wrapper, launch)) {
-            is WritePlan.Manual -> ManagedInstallResult.ManualRequired(plan.file, plan.reason, manualCommands(launch))
-            is WritePlan.Ready -> applyPlan(plan, launch, allowSudo)
+        return try {
+            when (val plan = buildPlan(reading, wrapper, launch)) {
+                is WritePlan.Manual ->
+                    ManagedInstallResult.ManualRequired(plan.file, plan.reason, manualCommands(launch))
+                is WritePlan.Ready -> applyPlan(plan, launch, allowSudo)
+            }
+        } catch (failure: IOException) {
+            ManagedInstallResult.Failed(managed.file, SafeFailureText.render(failure), manualCommands(launch))
         }
     }
 
@@ -87,11 +93,13 @@ internal class ManagedSettingsInstaller(
             mainBlocked || dropInConflict -> dropInPlan(launch, mainBlocked)
             state is ManagedFile.Read -> {
                 val merged = mergeJson(state.settings, launch)
-                WritePlan.Ready(managed.file, backupFor(managed.file), merged, dropIn = false)
+                val prior = priorStore.capture(managed.file, state.settings, launch)
+                WritePlan.Ready(managed.file, backupFor(managed.file), merged, dropIn = false, prior = prior)
             }
             else -> {
                 val merged = INSTALL_JSON.encodeToString(JsonObject.serializer(), wrapper.wanted()) + "\n"
-                WritePlan.Ready(managed.file, backup = null, json = merged, dropIn = false)
+                val prior = priorStore.capture(managed.file, existing = null, launch = launch)
+                WritePlan.Ready(managed.file, backup = null, json = merged, dropIn = false, prior = prior)
             }
         }
     }
@@ -107,12 +115,14 @@ internal class ManagedSettingsInstaller(
             return WritePlan.Manual(managed.file, why)
         }
         val target = dropInDir.resolve(MANAGED_SPLICE_DROP_IN)
-        val existing = if (Files.exists(target)) readJsonObject(target) else EMPTY_OBJECT
+        val existed = Files.exists(target)
+        val existing = if (existed) readJsonObject(target) else EMPTY_OBJECT
         return if (existing == null) {
             WritePlan.Manual(target, "$target exists but could not be parsed as a JSON object")
         } else {
-            val backup = if (Files.exists(target)) backupFor(target) else null
-            WritePlan.Ready(target, backup, mergeJson(existing, launch), dropIn = true)
+            val backup = if (existed) backupFor(target) else null
+            val prior = priorStore.capture(target, existing.takeIf { existed }, launch)
+            WritePlan.Ready(target, backup, mergeJson(existing, launch), dropIn = true, prior = prior)
         }
     }
 
@@ -134,6 +144,7 @@ internal class ManagedSettingsInstaller(
     private fun writeDirectly(plan: WritePlan.Ready, launch: Path): ManagedInstallResult = try {
         val backup = plan.backup?.takeIf { Files.exists(plan.target) }
         if (backup != null) writeManagedFile(backup, Files.readString(plan.target))
+        priorStore.save(plan.target, plan.prior)
         writeManagedFile(plan.target, plan.json)
         ManagedInstallResult.Installed(plan.target, backup, usedSudo = false, dropIn = plan.dropIn)
     } catch (failure: IOException) {
@@ -146,6 +157,7 @@ internal class ManagedSettingsInstaller(
             writeManagedFile(staged, plan.json)
             val backup = plan.backup?.takeIf { Files.exists(plan.target) }
             val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, backup)
+            priorStore.save(plan.target, plan.prior)
             val exit = runner(command)
             if (exit.code == 0) {
                 ManagedInstallResult.Installed(plan.target, backup, usedSudo = true, dropIn = plan.dropIn)
@@ -194,6 +206,7 @@ internal class ManagedSettingsInstaller(
             val backup: Path?,
             val json: String,
             val dropIn: Boolean,
+            val prior: ManagedSettingsPrior,
         ) : WritePlan()
 
         data class Manual(val file: Path, val reason: String) : WritePlan()

@@ -188,7 +188,7 @@ class DesktopSetupDaemonTest {
             "PATH" to binDir.toString(),
         )
         val fixtureEnv = EnvReader { fixture[it] }
-        withDaemon(tmp, home, fixtureEnv) { _, _ ->
+        withDaemon(tmp, home, fixtureEnv) { statePaths, _ ->
             val errLines = mutableListOf<String>()
             val launched = mutableListOf<List<String>>()
             val sideBySide = SideBySideDesktop(
@@ -208,6 +208,13 @@ class DesktopSetupDaemonTest {
             val written = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             val models = written.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
             assertEquals(listOf("claude-opus-5-5"), models)
+
+            val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
+            val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
+                header("x-api-key", desktopKey)
+                header("x-splice-desktop", "app")
+            }
+            assertEquals(200, listed.status.value, listed.bodyAsText())
         }
     }
 

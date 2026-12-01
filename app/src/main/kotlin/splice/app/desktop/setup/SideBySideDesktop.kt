@@ -58,7 +58,7 @@ internal class SideBySideDesktop(
         val log = LogSink { err.line(it.trimEnd()) }
         val _ = DesktopKey(paths.desktopKeyFile, log).get()
         val records = DesktopRecords(paths.desktopFile, log)
-        if (!records.get().on) records.update { it.copy(on = true) }
+        records.update { it.copy(on = true) }
         val helper = DesktopPrograms(paths.stateDir, env).lay(door)
         val config = DesktopAppConfig(env = env, osName = osName, baseDir = profile)
         val overrides = DesktopPolicyOverrides(paths.desktopPolicyOverridesFile)
@@ -78,13 +78,12 @@ internal class SideBySideDesktop(
         return profile
     }
 
-    /** Checks seatd, ensures daemon + Desktop binary (with recovery menus), prepares profile, checks managed policy,
-     *  and launches Claude Desktop side-by-side. */
+    /** Checks seatd, resolves the Desktop binary, prepares the isolated profile (enabling `desktop.json` before
+     *  starting a cold daemon), ensures the daemon is ready, checks managed policy, and launches Claude Desktop
+     *  side-by-side. */
     fun launch(extraArgs: List<String>): Int {
         if (!ui.ensureSeatdBeforeLaunch(env, out)) return 0
         val port = AdminSupport.controlPort(env)
-        val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
-        if (daemonOutcome != null) return daemonOutcome
         return when (val resolved = resolveDesktopBinary()) {
             is BinaryResolution.Stop -> resolved.exitCode
             is BinaryResolution.Found -> startDesktop(resolved.path, port, extraArgs)
@@ -94,6 +93,8 @@ internal class SideBySideDesktop(
     private fun startDesktop(executable: Path, port: Int, extraArgs: List<String>): Int {
         val door = "http://127.0.0.1:$port$DOOR_PATH"
         val profile = prepareProfile(door)
+        val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
+        if (daemonOutcome != null) return daemonOutcome
         publishBestEffort(port)
         ui.ensureManagedPolicy(DesktopPrograms(paths.stateDir, env).launch)
         val command = if (mac) {

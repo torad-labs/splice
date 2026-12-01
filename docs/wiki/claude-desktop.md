@@ -66,7 +66,7 @@ flowchart LR
 
 The gateway accepts the Desktop key as a bearer or as `x-api-key`; the management and turn keys cannot stand in for it. `splice rotate-key` leaves the Desktop key alone, and the Desktop rotation doesn't touch the terminal's key. Each Desktop door turn appears on `/api/perf/turns` with the model that ran and `door: "desktop"`.
 
-`splice desktop off` and `splice uninstall --all` remove the 3P configuration installed by `on`, its library entry and helpers, and an empty library folder created by splice. The previously applied configuration is restored unless you applied another in the meantime, in which case that one stays. These commands don't erase your conversations or the side-by-side profile, and they don't edit the [managed Claude Code settings](#remove-the-launcher). A managed Desktop configuration takes precedence over the local library, so `on` refuses if one exists: on Linux that's `/etc/claude-desktop/managed-settings.json`, and on macOS it is `com.anthropic.claudefordesktop.plist` under `/Library/Managed Preferences/` (machine-wide or in your user's folder there). For this check splice tests for the managed file's presence, not its contents. It doesn't read or write Desktop's keyring or encrypted stores.
+`splice desktop off` and `splice uninstall --all` remove the 3P configuration installed by `on`, its library entry and helpers, and an empty library folder created by splice. The previously applied configuration is restored unless you applied another in the meantime, in which case that one stays. These commands don't erase your conversations or the side-by-side profile, and they revert the [managed Code-tab launcher](#remove-the-launcher) if it still points to Splice. A managed Desktop configuration takes precedence over the local library, so `on` refuses if one exists: on Linux that's `/etc/claude-desktop/managed-settings.json`, and on macOS it is `com.anthropic.claudefordesktop.plist` under `/Library/Managed Preferences/` (machine-wide or in your user's folder there). For this check splice tests for the managed file's presence, not its contents. It doesn't read or write Desktop's keyring or encrypted stores.
 
 ### Quit and reopen Desktop after every change
 
@@ -328,7 +328,7 @@ Splice offers the install, never does it silently. The offer is a numbered menu:
 
 ### Remove the launcher
 
-`splice desktop off` and `splice uninstall` don't edit managed settings. If you stop using the wrapper, have the administrator remove the `processWrapper` entry, and `parentSettingsBehavior` if nothing else needs it, editing the file in place (`sudoedit /etc/claude-code/managed-settings.json` on Linux). If `--install` wrote `managed-settings.d/99-splice.json`, removing that file removes both keys. To go back to the file as it was before `--install`, copy its `.splice-backup-…` file back over it. Then quit and reopen Desktop.
+Run `splice desktop wrapper --uninstall` to remove just the launcher. `splice desktop off` and `splice uninstall` also revert it if the wrapper still points to Splice. They restore the previous wrapper and parent setting recorded at installation, leaving unrelated settings and later administrator changes in place. If installation predated the rollback record, the timestamped backup beside the policy file contains its original values. Quit and reopen Desktop after changing policy.
 
 ### Internal entry points
 

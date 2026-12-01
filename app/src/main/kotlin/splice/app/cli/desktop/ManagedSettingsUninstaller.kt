@@ -13,12 +13,11 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 internal class ManagedSettingsUninstaller(private val installer: ManagedSettingsInstaller) {
     /** Reverts Splice's managed wrapper in drop-in `99-splice.json` and/or main `managed-settings.json`. */
-    fun uninstall(launch: Path, allowSudo: Boolean = true): ManagedUninstallResult =
+    fun uninstall(launch: Path, allowSudo: Boolean = true): ManagedUninstallResult = try {
         when (val dropInPlan = planDropIn(launch)) {
             is RevertPlan.Manual -> ManagedUninstallResult.ManualRequired(
                 dropInPlan.file,
@@ -28,6 +27,9 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             is RevertPlan.Ready -> applyPlans(listOfNotNull(dropInPlan, planMain(launch)), allowSudo)
             null -> applyPlans(listOfNotNull(planMain(launch)), allowSudo)
         }
+    } catch (failure: IOException) {
+        ManagedUninstallResult.Failed(installer.managed.file, SafeFailureText.render(failure), listOf(RETRY_UNINSTALL))
+    }
 
     private fun applyPlans(plans: List<RevertPlan.Ready>, allowSudo: Boolean): ManagedUninstallResult {
         var last: ManagedUninstallResult = ManagedUninstallResult.NotInstalled
@@ -67,7 +69,43 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         dropIn: Boolean,
     ): RevertPlan.Ready? {
         val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY) ?: return null
-        if (!matchesLaunch(current, launch)) return null
+        if (!installer.priorStore.sameWrapperPath(current, launch.toString())) return null
+        val prior = installer.priorStore.find(target)?.takeIf {
+            installer.priorStore.sameWrapperPath(current, it.installedWrapper)
+        }
+        return if (prior != null) {
+            planFromPrior(target, existing, prior, dropIn)
+        } else {
+            planWithoutPrior(target, existing, dropIn)
+        }
+    }
+
+    private fun planFromPrior(
+        target: Path,
+        existing: JsonObject,
+        prior: ManagedSettingsPrior,
+        dropIn: Boolean,
+    ): RevertPlan.Ready {
+        val remaining = LinkedHashMap<String, JsonElement>(existing)
+        remaining.remove(PROCESS_WRAPPER_KEY)
+        prior.settings[PROCESS_WRAPPER_KEY]?.let { remaining[PROCESS_WRAPPER_KEY] = it }
+        if (JsonScalars.str(existing, PARENT_SETTINGS_KEY) == PARENT_SETTINGS_MERGE) {
+            remaining.remove(PARENT_SETTINGS_KEY)
+            prior.settings[PARENT_SETTINGS_KEY]?.let { remaining[PARENT_SETTINGS_KEY] = it }
+        }
+        val removeFile = !prior.existed && remaining.isEmpty()
+        val json = if (removeFile) null else installer.formatJson(JsonObject(remaining))
+        return RevertPlan.Ready(
+            target = target,
+            backup = installer.backupFor(target),
+            json = json,
+            removeFile = removeFile,
+            dropIn = dropIn,
+            restoredPrior = prior.restoresValue(),
+        )
+    }
+
+    private fun planWithoutPrior(target: Path, existing: JsonObject, dropIn: Boolean): RevertPlan.Ready {
         val remaining = LinkedHashMap<String, JsonElement>(existing)
         remaining.remove(PROCESS_WRAPPER_KEY)
         val remainingObj = JsonObject(remaining)
@@ -82,6 +120,7 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             json = json,
             removeFile = spliceOnly,
             dropIn = dropIn,
+            restoredPrior = false,
         )
     }
 
@@ -108,12 +147,14 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             val content = plan.json ?: error("non-removal revert plan must carry rewritten JSON")
             installer.writeManagedFile(plan.target, content)
         }
+        installer.priorStore.remove(plan.target)
         ManagedUninstallResult.Uninstalled(
             file = plan.target,
             backup = plan.backup,
             removedFile = plan.removeFile,
             usedSudo = false,
             dropIn = plan.dropIn,
+            restoredPrior = plan.restoredPrior,
         )
     } catch (failure: IOException) {
         ManagedUninstallResult.Failed(
@@ -133,12 +174,14 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
         val command = ManagedSettingsOs.buildSudoRemoveCommand(plan.target, plan.backup)
         val exit = installer.runner(command)
         return if (exit.code == 0) {
+            installer.priorStore.remove(plan.target)
             ManagedUninstallResult.Uninstalled(
                 file = plan.target,
                 backup = plan.backup,
                 removedFile = true,
                 usedSudo = true,
                 dropIn = plan.dropIn,
+                restoredPrior = plan.restoredPrior,
             )
         } else {
             val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }
@@ -158,12 +201,14 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, plan.backup)
             val exit = installer.runner(command)
             if (exit.code == 0) {
+                installer.priorStore.remove(plan.target)
                 ManagedUninstallResult.Uninstalled(
                     file = plan.target,
                     backup = plan.backup,
                     removedFile = false,
                     usedSudo = true,
                     dropIn = plan.dropIn,
+                    restoredPrior = plan.restoredPrior,
                 )
             } else {
                 val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }
@@ -194,29 +239,19 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             "Copy-Item '$target' '$backup'; Remove-Item '$target'",
         )
         installer.windows -> listOf(
-            "Run as Administrator in PowerShell to remove \"$PROCESS_WRAPPER_KEY\" from '$target' " +
+            "As administrator, restore both prior managed keys from the installation backup in '$target' " +
                 "(preserving all other keys).",
         )
         removeFile -> listOf(
-            "splice desktop wrapper --uninstall",
+            RETRY_UNINSTALL,
             "Or back up and remove '$target' manually:",
             "sudo cp -p '$target' '$backup' && sudo rm -f '$target'",
         )
         else -> listOf(
-            "splice desktop wrapper --uninstall",
-            "Or remove \"$PROCESS_WRAPPER_KEY\" from '$target' (preserving all other keys):",
+            RETRY_UNINSTALL,
+            "Or restore the prior wrapper and parent policy from the installation backup in '$target':",
             "sudo cp -p '$target' '$backup' && sudoedit '$target'",
         )
-    }
-
-    private fun matchesLaunch(raw: String, launch: Path): Boolean {
-        if (raw == launch.toString()) return true
-        return try {
-            Path.of(raw).toAbsolutePath().normalize() == launch.toAbsolutePath().normalize()
-        } catch (failure: InvalidPathException) {
-            HandledFailures.record("cli.managed_settings_uninstaller.parse_launch_path", failure)
-            false
-        }
     }
 
     private sealed class RevertPlan {
@@ -226,8 +261,11 @@ internal class ManagedSettingsUninstaller(private val installer: ManagedSettings
             val json: String?,
             val removeFile: Boolean,
             val dropIn: Boolean,
+            val restoredPrior: Boolean,
         ) : RevertPlan()
 
         data class Manual(val file: Path, val reason: String) : RevertPlan()
     }
 }
+
+private const val RETRY_UNINSTALL = "splice desktop wrapper --uninstall"

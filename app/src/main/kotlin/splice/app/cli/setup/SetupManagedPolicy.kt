@@ -147,7 +147,11 @@ internal class SetupManagedPolicy(
     private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
         val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT
         val kind = if (result.dropIn) KIND_DROP_IN else ""
-        val verb = if (result.removedFile) "Removed" else "Stripped Splice keys from"
+        val verb = when {
+            result.removedFile -> "Removed"
+            result.restoredPrior -> "Restored previous"
+            else -> "Stripped Splice keys from"
+        }
         out.line("$verb managed settings ${kind}at ${result.file} ($how).")
         result.backup?.let { out.line("Backed up previous managed settings to $it.") }
         out.line(AFTER_CHANGE_SENTENCE)

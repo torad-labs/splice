@@ -4,6 +4,9 @@ package splice.app.cli.desktop
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -84,6 +87,31 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
             assertEquals(0, cmd.run(listOf("off")), out.toString())
             assertTrue(out.any { "Could not automatically revert managed settings" in it }, out.toString())
             assertTrue(out.any { "splice desktop wrapper --uninstall" in it }, out.toString())
+        }
+    }
+
+    @Test
+    fun `desktop off restores pre-existing admin processWrapper and org policy instead of stripping it`() = inHome {
+        Files.createDirectories(platformDir)
+        val managedFile = platformDir.resolve("managed-settings.json")
+        Files.writeString(
+            managedFile,
+            """{"processWrapper":"/opt/corp/wrapper","parentSettingsBehavior":"first-wins","env":{"CORP":"1"}}""",
+        )
+        val launch = DesktopPrograms(state).launch
+        val direct = policyInstaller(env, directWritable = true)
+        assertTrue(direct.install(launch) is ManagedInstallResult.Installed)
+
+        withMockOffServer { portEnv ->
+            val out = mutableListOf<String>()
+            val cmd = offCommand(portEnv, out, direct, isTerminal = false)
+            assertEquals(0, cmd.run(listOf("off")), out.toString())
+            assertTrue(Files.exists(managedFile))
+            val restored = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
+            assertEquals("/opt/corp/wrapper", restored.getValue("processWrapper").jsonPrimitive.content)
+            assertEquals("first-wins", restored.getValue("parentSettingsBehavior").jsonPrimitive.content)
+            assertEquals("1", restored.getValue("env").jsonObject.getValue("CORP").jsonPrimitive.content)
+            assertTrue(out.any { "Restored previous managed settings" in it }, out.toString())
         }
     }
 

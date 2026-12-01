@@ -324,8 +324,8 @@ class ReadOnceThroughHeadsTest {
 
     // Muse mints a key from the login before each turn, and a mint that grants nothing is the login's own refusal, with
     // the reason it gave (MuseMintVerdict): the person reads that reason instead of being told to sign in, which is
-    // what a signed-in person was told until slice 3 (final-design.md section 12, defect 24). Until slice 5's credit
-    // hold, whose line says to renew with Muse, the line ends as today's retry does (the interim credit line).
+    // what a signed-in person was told until slice 3 (final-design.md section 12, defect 24). NeedsPayment is permanent
+    // (Family.P), so the line tells the person to renew with Muse rather than promising an automatic resend.
     @Test
     fun `an inactive Muse subscription says so and never names the login command`(
         @TempDir tmp: Path,
@@ -336,8 +336,9 @@ class ReadOnceThroughHeadsTest {
             val answer = muse.client.send()
 
             assertLine(answer, "$MUSE_NAME subscription is not active")
-            assertLine(answer, RESENDS)
+            assertLine(answer, "Renew it with $MUSE_NAME, then send the message again.")
             val line = lineOf(answer)
+            assertFalse(RESENDS in line, "a permanent subscription refusal must not promise a resend: $line")
             assertFalse(MUSE_LOGIN in line, "a signed-in person is never told to sign in again: $line")
             assertEquals(0, provider.requests.size, "a login its own mint refused sends no request")
         }

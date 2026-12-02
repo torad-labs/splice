@@ -119,7 +119,7 @@ internal class SetupSignIn(
         // screen and `splice status` all left a person to find `splice console` in the usage line.
         verbs(
             LAUNCH_CLAUDE to "Claude Code on Splice (leaves default claude untouched)",
-            "splice launch claude-desktop" to "Claude Desktop side-by-side on Splice",
+            "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
             "splice console" to "accounts, models and usage, in a browser",
             "splice status" to "see what's running",
             "splice doctor" to "anything wrong prints its fix",

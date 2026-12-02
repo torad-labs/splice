@@ -125,7 +125,7 @@ class SetupCommandTest {
             SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(Topology())
         }
         val rows = listOf(
-            "splice launch claude-desktop" to "Claude Desktop side-by-side on Splice",
+            "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
             "splice console" to "accounts, models and usage, in a browser",
             "splice doctor" to "anything wrong prints its fix",
         )

@@ -35,8 +35,9 @@ bunx wrangler@4 deploy --config tools/release/downloads/wrangler.jsonc
   words, one `<p class="pg-line">` and the band's drawing `<div class="pg-art">`; the band's one component is its sibling.
 - `.pg-split` puts the head on 4 columns and the component on 8 from 2,200 px, and stacks the head row over the component
   below that. The side follows the band's place on the page in CSS (no per-band class), so a new band keeps the rhythm.
-- Every class the band adds starts with its prefix: commands `cm-`, same-setup `ss-`, accounts `ac-`, resume `rs-`,
-  team `tm-`, dashboard `db-`, more `mo-`, setup `su-`, questions `qa-`; the page's own parts use `fr-` and `pg-`.
+- Every class the band adds starts with its prefix: why `wy-`, same-setup `ss-`, dashboard `db-`, team `tm-`, seats
+  `se-`, first-turn `ft1-`, resume `rs-`, accounts `ac-`, desktop `dk-`, setup `su-`, share `sh-`, server `sv-`, apps
+  `ap-`, trust `tr-`, fit `ft-`, more `mo-`, questions `qa-`; the page's own parts use `fr-` and `pg-`.
   The console's stylesheet already styles common names (`.bar`, `.sr`, `.row`, `.card` and more), so an unprefixed
   class is a console class, used as the console uses it.
 - Product parts are copied from the console's markup and keep its classes. A band names the console page stylesheets
@@ -66,7 +67,8 @@ bunx wrangler@4 deploy --config tools/release/downloads/wrangler.jsonc
 - The frame (`fr-`) owns what stands outside `<main>`: the fixed header and its menu (`[data-menu]`, opened by `page.js`),
   the footer and the film window (`<dialog id="fr-film">`, opened by `[data-film]` links). Those answer to the viewport
   (`@media`), not to `@container pg`, and take the container as `.fr-wrap` (the same widths as `.pg-in`). Its anchors
-  `#commands`, `#teams`, `#console`, `#questions` and `#setup-install` are the ids bands give their sections. `main` and the
+  `#console`, `#teams`, `#desktop`, `#server`, `#trust`, `#questions` and `#setup-install` are the ids bands give
+  their sections. `main` and the
   footer sit at `z-index: 1`, above the console's wall (body's grain and light shaft).
 - Names and figures are made up. No real address, key, token or machine path goes on the page; the tests check.
 - A fact about splice itself is not made up: the page states what the release does. Where splice's source defines the

@@ -30,6 +30,7 @@ import splice.app.cli.desktop.DaemonUp
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.desktop.setup.DesktopProcessStarter
+import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
@@ -125,7 +126,7 @@ class DesktopSetupDaemonTest {
                 err = TerminalOutput {},
             )
             val profile = sideBySide.prepareProfile(door)
-            val configFile = profile.resolve("Claude-3p/configLibrary/splice-side-by-side.json")
+            val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val before = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             assertFalse("inferenceModels" in before, before.toString())
 
@@ -155,7 +156,7 @@ class DesktopSetupDaemonTest {
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
             val answer = patch(mgmt, "/api/desktop/policy", """{"desktopHome":"simple"}""")
             assertEquals("true", answer.str("restart_required"), answer.toString())
-            val configFile = profile.resolve("Claude-3p/configLibrary/splice-side-by-side.json")
+            val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             assertEquals("simple", json.parseToJsonElement(Files.readString(configFile)).jsonObject.str("desktopHome"))
             assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "it stays until a reopen")
 
@@ -204,7 +205,7 @@ class DesktopSetupDaemonTest {
             assertEquals(0, sideBySide.launch(emptyList()))
             assertTrue(errLines.isEmpty(), errLines.toString())
             assertEquals(1, launched.size)
-            val configFile = sideBySide.profileDir().resolve("Claude-3p/configLibrary/splice-side-by-side.json")
+            val configFile = sideBySide.profileDir().resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val written = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             val models = written.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
             assertEquals(listOf("claude-opus-5-5"), models)

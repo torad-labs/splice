@@ -163,13 +163,16 @@ internal class DesktopCommand(
     }
 }
 
-// Reassurance shown up front whenever Splice offers to turn on Claude Desktop support.
+// The two ways to run Claude Desktop on Splice, said up front whenever Splice offers to turn on Claude Desktop
+// support, the separate app first: a person who is offered `splice desktop on` has to know there is a way that
+// leaves their own Claude Desktop alone, and what each of the two changes.
 internal const val DESKTOP_REASSURANCE: String =
-    "Turning on Claude Desktop support won't mess up your default setup: your existing conversations, settings, " +
-        "and Claude installation stay intact, Splice backs up managed settings before installing the Code-tab " +
-        "wrapper and seatd automatically, and `splice desktop off` reverts everything cleanly in one command. " +
-        "If you prefer keeping both separate, `splice launch claude-desktop` (Claude (Splice)) leaves your " +
-        "default Claude Desktop completely untouched."
+    "There are two ways to run Claude Desktop on Splice. `splice launch claude-desktop` opens Claude (Splice), a " +
+        "separate Claude Desktop on Splice's gateway with its own conversations; your own Claude Desktop and its " +
+        "claude.ai sign-in stay exactly as they are. `splice desktop on` puts your own Claude Desktop on the " +
+        "gateway instead, and `splice desktop off` puts it back in one command. Either way your existing " +
+        "conversations and settings are kept, and Splice backs up managed settings before it installs the " +
+        "Code-tab wrapper and seatd."
 
 // What putting Desktop on splice costs, said before it changes anything (desktop-full, outcome 1).
 internal const val APP_COSTS: String =

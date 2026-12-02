@@ -87,7 +87,6 @@
 .tm-ctxs { align-self: stretch; display: flex; flex-direction: column; gap: var(--pg-sp-3); min-width: 0; }
 .tm-ctxp { display: flex; flex-direction: column; gap: var(--pg-sp-2); min-width: 0; }
 .tm-ctxh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pg-sp-2); }
-.tm-ctxp .meterline { flex-wrap: nowrap; }
 /* the two tools that carry a message, drawn as the console draws a tool call */
 /* a tool call's box is one step taller than a chip, so it stands one step above the drawing's top: its first line of text then starts
    where the first chip of the cells beside it does */
@@ -97,12 +96,10 @@
 .tm-calls .tool .tsum { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 #teams .tm-calls .tool { padding: var(--pg-sp-2) var(--pg-sp-3); line-height: 1.3; }
 #teams .tm-calls .tool :is(.tname, .tsum) { line-height: 1.3; }
-.tm-pair, .tm-line2 { display: flex; align-items: center; gap: var(--pg-sp-3); flex-wrap: wrap; }
-.tm-pair { justify-content: flex-start; }
+.tm-line2 { display: flex; align-items: center; gap: var(--pg-sp-3); flex-wrap: wrap; }
 .tm-leads { display: flex; flex-direction: column; gap: var(--pg-sp-2); }
 .tm-note { color: var(--text-mute); font-family: var(--font-name); }
 .tm-roles { display: flex; flex-wrap: wrap; gap: var(--pg-sp-2); }
-.tm-plain { --c: var(--text-mute); }
 .tm-cell .tabs { display: flex; flex-wrap: wrap; gap: var(--pg-sp-2); min-width: 0; }
 .tm-cell .tab { height: auto; min-width: 0; max-width: 100%; padding: var(--pg-sp-2) var(--pg-sp-3); text-align: left; line-height: 1.35; align-items: center; }
 .tm-cell .tab .tname { min-width: 0; text-align: left; line-height: 1.35; overflow-wrap: anywhere; }

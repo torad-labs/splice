@@ -1,49 +1,12 @@
-<!-- console: sessions.css -->
-<section class="pg-band db-band" id="console" aria-labelledby="db-h" data-reveal>
-  <div class="pg-in pg-split">
-    <div class="db-head pg-head">
-      <h2 class="pg-h2 db-ev" id="db-h"><span id="dashboard"></span>The Night Deck console</h2>
-      <p class="pg-line db-ev">Run <code>splice dashboard</code> to supervise sessions, account rotation, provider throughput, and multi-agent teams from one local view.</p>
-    </div>
-    <div class="db-win db-deck db-ev">
-      <input class="db-r db-r1" type="radio" name="db-tab" id="db-tab-1" aria-label="Sessions" checked>
-      <input class="db-r db-r2" type="radio" name="db-tab" id="db-tab-2" aria-label="Accounts">
-      <input class="db-r db-r3" type="radio" name="db-tab" id="db-tab-3" aria-label="Providers">
-      <input class="db-r db-r4" type="radio" name="db-tab" id="db-tab-4" aria-label="Teams">
-      <div class="db-bar">
-        <span class="db-brand">SPLICE <i></i><small>CONSOLE</small></span>
-        <nav class="db-tabs" aria-label="Console views">
-          <label class="db-tab db-t1" for="db-tab-1">Sessions</label>
-          <label class="db-tab db-t2" for="db-tab-2">Accounts</label>
-          <label class="db-tab db-t3" for="db-tab-3">Providers</label>
-          <label class="db-tab db-t4" for="db-tab-4">Teams</label>
-        </nav>
-        <span class="db-badge">Night Deck</span>
-      </div>
-      <section class="db-panel db-p1">
-        <figure class="db-shot">
-          <img src="/console/previews/console-sessions.webp" alt="Splice Night Deck console Sessions view showing live sessions needing attention, activity sparklines, and fleet state" width="1440" height="900" loading="lazy">
-          <figcaption>See every running, stalled, and waiting session across repositories, answer permission prompts, and message any agent or team directly.</figcaption>
-        </figure>
-      </section>
-      <section class="db-panel db-p2">
-        <figure class="db-shot">
-          <img src="/console/previews/console-accounts.webp" alt="Splice Night Deck console Accounts view showing multi-account quota timeline, reset windows, and automatic failover order" width="1440" height="900" loading="lazy">
-          <figcaption>Track weekly and five-hour usage windows across logins, drag lanes to set failover priority, and see exactly when each account resets.</figcaption>
-        </figure>
-      </section>
-      <section class="db-panel db-p3">
-        <figure class="db-shot">
-          <img src="/console/previews/console-providers.webp" alt="Splice Night Deck console Providers view showing 7-day request share, failure rates, median latency, and API price equivalence" width="1440" height="900" loading="lazy">
-          <figcaption>Compare throughput, median latency, failure rates, and estimated API cost across Claude, ChatGPT, Muse, Grok, Kimi, and DeepSeek.</figcaption>
-        </figure>
-      </section>
-      <section class="db-panel db-p4">
-        <figure class="db-shot">
-          <img src="/console/previews/console-teams.webp" alt="Splice Night Deck console Teams view showing lead, builder, and reviewer seats wired together with live handoff counts" width="1440" height="900" loading="lazy">
-          <figcaption>Follow multi-agent teams as a live graph of leads, builders, and reviewers, with message counts and status on every seat.</figcaption>
-        </figure>
-      </section>
-    </div>
-  </div>
+<section class="pg-band" id="console" aria-labelledby="db-h">
+<div class="pg-in pg-split pg-words" data-reveal>
+<div class="pg-head"><h2 class="pg-h2" id="db-h"><span id="dashboard"></span>See and steer every session</h2><p class="pg-line">One page in your browser shows every running session, on every plan, grouped by team or project. You check on them and steer them there instead of going terminal by terminal.</p></div>
+<ul class="pg-cards" data-cols="4">
+<li class="pg-card" style="--c:var(--claude)"><h3>Which ones need you</h3><p>The page counts the sessions waiting on you and shows each one's question on its row. Pick an answer there and splice presses that key in the session's terminal.</p></li>
+<li class="pg-card" style="--c:var(--gpt)"><h3>Redirect or stop a session</h3><p>Send a session a message, stop its turn and tell it what to do instead, move it to another login on its plan, or stop it and keep the conversation.</p></li>
+<li class="pg-card" style="--c:var(--grok)"><h3>How much of each plan is left</h3><p>Each login's use against its limits, and when it resets, as the provider reports it.</p></li>
+<li class="pg-card" style="--c:var(--muse)"><h3>What the work would cost on a key</h3><p>Each session's use priced at the provider's API rates. It's an estimate, not a bill.</p></li>
+</ul>
+<p class="pg-note">You can answer, message and stop the sessions you start through splice. For any other session, the page shows what it's doing and points you to its own terminal.</p>
+</div>
 </section>

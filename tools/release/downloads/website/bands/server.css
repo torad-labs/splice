@@ -1,0 +1,7 @@
+/* ===== server band (class prefix sv-): the product's own warning about subscriptions on a hosted server, set above the
+   band's cards so a visitor reads it before the features. It uses the console's limit colour, the one the page already
+   gives a login at its limit. ===== */
+.sv-warn { margin: 0 0 var(--pg-sp-6); padding: var(--pg-sp-4) var(--pg-sp-5); max-width: 60em; border: 1px solid var(--limit); border-left-width: 4px; border-radius: 6px; background: color-mix(in srgb, var(--limit) 9%, transparent); }
+.sv-warn p { margin: 0; font: 400 var(--pg-t-3)/1.55 var(--font-name); color: var(--text-body); text-wrap: pretty; }
+.sv-warn .sv-warn-h { margin: 0 0 var(--pg-sp-1); font: 600 var(--pg-t-4)/1.3 var(--font-lead); color: var(--text); }
+@container pg (max-width: 640px) { .sv-warn { padding: var(--pg-sp-3) var(--pg-sp-4); } }

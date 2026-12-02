@@ -10,6 +10,7 @@ import splice.app.cli.desktop.DaemonUp
 import splice.app.desktop.DesktopCaller
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
+import splice.client.desktop.DesktopAppConfig
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
@@ -101,7 +102,7 @@ class SideBySideLaunchersTest {
             assertFalse(Files.exists(defaultClaudeDir), "default Claude Desktop config must stay untouched")
             val isolatedLib = profile.resolve("Claude-3p/configLibrary")
             assertTrue(Files.isRegularFile(isolatedLib.resolve("_meta.json")))
-            val configFile = isolatedLib.resolve("splice-side-by-side.json")
+            val configFile = isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")
             val configText = Files.readString(configFile)
             assertTrue(configText.contains(door), configText)
             assertTrue(configText.contains("\"projectsEnabled\": true"), configText)
@@ -119,6 +120,38 @@ class SideBySideLaunchersTest {
             val refreshed = Files.readString(configFile)
             assertTrue(refreshed.contains("\"projectsEnabled\": true"), refreshed)
             assertTrue(refreshed.contains("\"defaultModelEffort\": \"low\""), refreshed)
+        }
+    }
+
+    @Test
+    fun `prepareProfile applies a configuration Desktop reads, also over the one 0_7_0 left that it never read`(
+        @TempDir home: Path,
+    ) {
+        val env = EnvReader { null }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val library = Files.createDirectories(home.resolve(".config/claude-splice/Claude-3p/configLibrary"))
+            // What `splice launch claude-desktop` 0.7.0 left: Desktop opened this profile on the claude.ai sign-in.
+            Files.writeString(
+                library.resolve("splice-side-by-side.json"),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
+            )
+            Files.writeString(
+                library.resolve("_meta.json"),
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"splice"}]}""",
+            )
+
+            SideBySideDesktop(env = env, out = TerminalOutput {}, err = TerminalOutput {}, osName = "Linux")
+                .prepareProfile(door)
+
+            val config = DesktopAppConfig(env = env, osName = "Linux", baseDir = library.parent.parent)
+            val meta = DesktopLibraryFiles().read(config.meta)!!
+            val applied = config.applied(meta)!!
+            // Desktop opens an applied configuration only when its id is 36 characters of lowercase hex and dashes.
+            assertTrue(Regex("[a-f0-9-]{36}").matches(applied), "Desktop must read the applied configuration: $meta")
+            assertTrue(Files.readString(config.file(applied)).contains(door))
+            assertFalse(Files.exists(library.resolve("splice-side-by-side.json")), "the unread one is taken out")
+            assertFalse(meta.toString().contains("splice-side-by-side"), meta.toString())
         }
     }
 

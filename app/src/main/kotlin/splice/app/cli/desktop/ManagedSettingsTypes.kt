@@ -91,6 +91,7 @@ internal object ManagedSettingsOs {
     }
 
     fun runPrivileged(command: List<String>): PrivilegeExit = try {
+        System.err.println(SUDO_WHY)
         val process = ProcessBuilder(command).inheritIO().start()
         val code = process.waitFor()
         PrivilegeExit(code, "")
@@ -145,3 +146,10 @@ private const val SUDO_INSTALL_ONLY = "mkdir -p \"\$1\" && install -m 0644 \"\$2
 private const val SUDO_BACKUP_AND_INSTALL =
     "mkdir -p \"\$1\" && cp -p \"\$3\" \"\$4\" && install -m 0644 \"\$2\" \"\$3\""
 private const val SUDO_BACKUP_AND_REMOVE = "cp -p \"\$1\" \"\$2\" && rm -f \"\$1\""
+
+// Said before sudo runs, on install and on removal alike: sudo's own prompt is a bare "Password:", and a person who
+// is asked for their computer's password with no reason given has no way to tell what it is for.
+private const val SUDO_WHY =
+    "splice: sudo may ask for this computer's password next. Splice uses it once, to change Claude Code's " +
+        "administrator settings file, where the wrapper that lets Claude Desktop's Code tab run on Splice is set. " +
+        "A settings file already there is backed up first."

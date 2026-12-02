@@ -51,7 +51,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("setup not needed when providers exist") },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("won't mess up your default setup" in said, said.toString())
+        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
         assertTrue("splice desktop off" in said, said.toString())
         assertTrue("splice launch claude-desktop" in said, said.toString())
         assertTrue(seatd.installed() != null, said.toString())
@@ -76,7 +76,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("unused") },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("won't mess up your default setup" in said, said.toString())
+        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
         assertTrue("Left Claude Desktop unchanged" in said, said.toString())
         assertFalse(desktopEnabled)
         assertEquals(null, seatd.installed())
@@ -95,7 +95,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("must not run non-interactively") },
         )
         assertEquals(0, cmd.run(showOnly = true))
-        assertTrue("won't mess up your default setup" in said, said.toString())
+        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
         assertTrue("splice desktop on" in said, said.toString())
 
         said.clear()
@@ -148,7 +148,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("won't mess up your default setup" in said, said.toString())
+        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
         assertTrue(setupRan)
     }
 

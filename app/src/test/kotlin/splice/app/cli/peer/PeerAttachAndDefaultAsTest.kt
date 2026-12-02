@@ -290,6 +290,45 @@ class PeerAttachAndDefaultAsTest {
         assertMcpListPeersResolves(dir, processes, Files.readString(registered.keyFile).trim())
     }
 
+    @Test
+    fun `repeated attach beneath Desktop JVM preserves its native agy peer and key`(@TempDir dir: Path) {
+        val proc = Files.createDirectory(dir.resolve("proc"))
+        val agy = ProcessHandle.current()
+        val launcher = agy.parent().orElseThrow()
+        for ((process, binary) in listOf(agy to "agy", launcher to "java")) {
+            val pidDir = Files.createDirectory(proc.resolve(process.pid().toString()))
+            Files.createSymbolicLink(pidDir.resolve("exe"), Path.of("/bin", binary))
+        }
+        val caller = ProcessBuilder("/bin/sh", "-c", "read _").start()
+        try {
+            val processes = PeerOwnerProcesses(proc = proc, caller = caller.toHandle())
+            val owner = checkNotNull(processes.capture(launcher.pid()))
+            val store = PeerStore(dir)
+            val request = PeerRequest("desktop", dir.toString(), listOf("*"), owner, true, "antigravity")
+            val peer = runBlocking { store.register(request, emptySet()) as PeerRegistration.Registered }
+            val key = Files.readAllBytes(peer.keyFile)
+            DesktopPeerAttachServer(dir, store).use { server ->
+                val base = envOf(dir, server.port)
+                for (env in listOf(base + (PEER_NAME_ENV to "desktop"), base)) {
+                    val result = runAttach(processes, env, listOf("--json"))
+                    assertEquals(PeerExit.DONE, result.code, result.err)
+                    val reply = Json.parseToJsonElement(result.out).jsonObject
+                    assertEquals("desktop", JsonScalars.str(reply, "name"))
+                    assertEquals(peer.config.sessionId, JsonScalars.str(reply, "sessionId"))
+                    assertEquals(peer.keyFile.toString(), JsonScalars.str(reply, "keyFile"))
+                    val current = PeerStore(dir)
+                    assertEquals(listOf("desktop"), current.list().map { it.name })
+                    assertEquals(setOf("desktop"), current.nativeInboxes)
+                    assertEquals(owner, current.nativeOwners["desktop"])
+                    val unchanged = key.contentEquals(Files.readAllBytes(peer.keyFile))
+                    assertTrue(unchanged, "attach rotated the native peer key")
+                }
+            }
+        } finally {
+            caller.destroyForcibly().waitFor()
+        }
+    }
+
     private fun multiCallSeatdPipeProcesses(dir: Path, parentPid: Long): PeerOwnerProcesses {
         val proc = Files.createDirectories(dir.resolve("proc"))
         val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
@@ -309,22 +348,31 @@ class PeerAttachAndDefaultAsTest {
         val session = "ab12cd34-1111-2222-3333-444444444444"
         val hookPayload = """{"hook_event_name":"SessionStart","session_id":"$session",""" +
             """"cwd":"${dir.toAbsolutePath()}"}"""
+        return withServer(dir, StubReply(201, reply), capture) { base ->
+            runAttach(processes, base, if (hook) listOf("--hook") else emptyList(), if (hook) hookPayload else "")
+        }
+    }
+
+    private fun runAttach(
+        processes: PeerOwnerProcesses,
+        env: Map<String, String>,
+        args: List<String>,
+        payload: String = "",
+    ): PeerRun {
         val out = StringBuilder()
         val err = StringBuilder()
-        return withServer(dir, StubReply(201, reply), capture) { base ->
-            val envReader = EnvReader { base[it] }
-            val errOut = TerminalOutput { err.appendLine(it) }
-            val hooks = HarnessHook({ if (hook) hookPayload else "" }, StreamTerminal { !hook }, errOut)
-            val result = PeerAttachVerb(
-                PeerCall(envReader, errOut),
-                TerminalOutput { out.appendLine(it) },
-                errOut,
-                envReader,
-                hooks,
-                processes,
-            ).run(if (hook) listOf("--hook") else emptyList())
-            PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
-        }
+        val reader = EnvReader { env[it] }
+        val errOut = TerminalOutput { err.appendLine(it) }
+        val hooks = HarnessHook({ payload }, StreamTerminal { payload.isEmpty() }, errOut)
+        val result = PeerAttachVerb(
+            PeerCall(reader, errOut),
+            TerminalOutput { out.appendLine(it) },
+            errOut,
+            reader,
+            hooks,
+            processes,
+        ).run(args)
+        return PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
     }
 
     private fun assertMcpListPeersResolves(dir: Path, processes: PeerOwnerProcesses, expectedKey: String) {

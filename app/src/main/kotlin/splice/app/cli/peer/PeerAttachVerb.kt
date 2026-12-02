@@ -13,6 +13,7 @@ import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerStore
 import java.nio.file.Path
 
 private const val ENV_SWITCH = "--env"
@@ -65,22 +66,18 @@ internal class PeerAttachVerb(
             )
         }
         val extra = PeerRegistrationBody.extraPrograms(env, processes) + listOfNotNull(harness)
-        val resolved = resolveOwner(parsed.values["--owner"], extra)
+        val pid = parsed.values["--owner"]
+        val resolved = resolveOwner(pid, extra) ?: return AttachPlan.Refused("--owner $pid is not a running process")
         val explicitName = explicitName(parsed)
-        return when {
-            resolved == null -> AttachPlan.Refused("--owner ${parsed.values["--owner"]} is not a running process")
-            resolved.process == null && explicitName == null ->
-                AttachPlan.Refused("no recognized harness process found; pass --owner <pid> or --name <name>")
-            else -> AttachPlan.Ready(
-                name = deriveName(explicitName, harness, resolved, look),
-                cwd = resolveCwd(parsed, look),
-                owner = resolved.process,
-                harness = McpHarness.AGY.definition.wire.takeIf {
-                    resolved.program == McpHarness.AGY.wire || resolved.program == DESKTOP_PEER_BRIDGE
-                },
-                nativeInbox = resolved.program == DESKTOP_PEER_BRIDGE,
-            )
-        }
+        return resolved.refusal(explicitName) ?: AttachPlan.Ready(
+            name = resolved.desktop?.owned?.name ?: deriveName(explicitName, harness, resolved, look),
+            cwd = resolveCwd(parsed, look),
+            owner = resolved.process,
+            harness = McpHarness.AGY.definition.wire.takeIf {
+                resolved.program == McpHarness.AGY.wire || resolved.program == DESKTOP_PEER_BRIDGE
+            },
+            nativeInbox = resolved.program == DESKTOP_PEER_BRIDGE,
+        )
     }
 
     private fun explicitName(parsed: PeerArgs): String? =
@@ -113,7 +110,14 @@ internal class PeerAttachVerb(
             return ResolvedOwner(program = null, process = captured)
         }
         val ancestor = processes.harnessAncestor(extra, agyBridgeOwner)
-        return ResolvedOwner(program = ancestor?.program, process = ancestor?.process)
+        val desktop = ancestor?.takeIf { it.launcher != null || it.program == DESKTOP_PEER_BRIDGE }
+            ?.let { AgyDesktopInbox.find(PeerStore(call.settingsDir()), it) }
+        val native = desktop?.owned
+        return ResolvedOwner(
+            program = if (native == null) ancestor?.program else DESKTOP_PEER_BRIDGE,
+            process = native?.owner ?: ancestor?.process,
+            desktop = desktop,
+        )
     }
 
     private fun refuse(message: String, look: HookLook): Int {
@@ -157,7 +161,21 @@ internal class PeerAttachVerb(
     }
 }
 
-private data class ResolvedOwner(val program: String?, val process: NativeProcess?)
+private data class ResolvedOwner(
+    val program: String?,
+    val process: NativeProcess?,
+    val desktop: ResolvedPeer? = null,
+) {
+    fun refusal(explicitName: String?): AttachPlan.Refused? = when {
+        desktop != null && desktop.owned == null ->
+            AttachPlan.Refused("multiple native peers match the Desktop launcher")
+        desktop?.owned != null && explicitName != null && explicitName != desktop.owned.name ->
+            AttachPlan.Refused("the Desktop launcher already owns a different peer")
+        process == null && explicitName == null ->
+            AttachPlan.Refused("no recognized harness process found; pass --owner <pid> or --name <name>")
+        else -> null
+    }
+}
 
 private sealed class AttachPlan {
     data class Refused(val reason: String) : AttachPlan()

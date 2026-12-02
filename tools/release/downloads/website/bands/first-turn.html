@@ -1,12 +1,12 @@
 <section class="pg-band" id="first-turn" aria-labelledby="ft1-h">
 <div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="ft1-h">Let a fast model read the project first</h2><p class="pg-line">Before the main model sees your first message, a fast model like Haiku looks through the project and hands over what it found. The main model never knows the fast one ran. It starts with the files in hand, so it makes its first edit sooner and uses fewer tokens.</p></div>
+<div class="pg-head"><h2 class="pg-h2" id="ft1-h">Let a fast model read the project first</h2><p class="pg-line">Before the main model sees your first message, a fast model like Haiku looks through the project and hands over what it found. It starts with the files in hand, so it makes its first edit sooner and uses fewer tokens.</p></div>
 <dl class="pg-rows">
 <div><dt>Fixing a bug across several files</dt><dd>Opus 5.5 made its first edit in about 5 minutes instead of 19.5, and used 87% fewer thinking tokens.</dd></div>
 <div><dt>Finding a bug's cause from its symptom</dt><dd>Opus 5.5 finished in 12 minutes instead of 27, with 66% fewer thinking tokens. The work cost $2.96 at API prices instead of $5.25, including the $0.13 the fast model cost.</dd></div>
 </dl>
 <ul class="pg-cards" data-cols="4">
-<li class="pg-card" style="--c:var(--claude)"><h3>The Context Getter</h3><p>It finds the files that matter, the entry points, how the project builds and runs its tests, and what its instructions say. While it works, the session's status line says it's exploring files. What it found arrives with your first message. Turn it on once, and every new session gets it.</p></li>
+<li class="pg-card" style="--c:var(--claude)"><h3>What it finds</h3><p>It finds the files that matter, the entry points, how the project builds and runs its tests, and what its instructions say. While it works, the session's status line says it's exploring files. What it found arrives with your first message. Turn it on once, and every new session gets it.</p></li>
 <li class="pg-card" style="--c:var(--gpt)"><h3>Your own step before the first turn</h3><p>Plug in your own service, or a tool from one of your MCP servers, to check a request or gather context before the session starts. Its answer goes into the first message, or it can stop the turn.</p></li>
 <li class="pg-card" style="--c:var(--grok)"><h3>Mods that change a turn</h3><p>A mod can add context, pick the model, rewrite a request or a reply, or stop a turn, whichever plan answers it. Turn mods on in the console, under Splice Mods.</p></li>
 <li class="pg-card" style="--c:var(--muse)"><h3>Mods that watch</h3><p>A mod can see when sessions start and stop, which models they use and how many tokens, but never what's said. Mods run as you, so install only ones you trust.</p></li>

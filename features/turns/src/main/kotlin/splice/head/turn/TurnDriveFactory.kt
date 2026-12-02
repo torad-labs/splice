@@ -154,7 +154,7 @@ internal class TurnDriveFactory(
             holdWall,
             deps.traffic.upstream.retryWall,
         ) { built.requestBody.toString().length.toLong() }
-        val ledger = RetryLedger()
+        val ledger = RetryLedger(deps.traffic.liveTurns.holds)
         drive.retry = TurnRetry(ledger, TurnWaitsAtHead(waiter, emitter, hold, inputs.noHold))
         drive.holdServed = Runnable {
             deps.traffic.liveTurns.holds.served(ledger.login)

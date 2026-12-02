@@ -16,11 +16,12 @@ import splice.core.failure.FailureCause
 import splice.upstream.retry.HoldAsk
 import splice.upstream.retry.HoldWake
 import splice.upstream.retry.HoldWakes
+import splice.upstream.retry.LoginProbeClock
 import splice.upstream.retry.ProbeSchedule
 import splice.upstream.retry.Probes
 
 /** The held turns of one head, and the signals that wake them. */
-public class HoldRegistry : HoldWakes {
+public class HoldRegistry : HoldWakes, LoginProbeClock {
     /** One login's held turns, oldest first, and its one probe schedule: [probes] sent so far, the last at [lastProbeMs]
      *  on the wall clock. */
     private class LoginHolds {
@@ -98,7 +99,7 @@ public class HoldRegistry : HoldWakes {
     }
 
     /** How many times a login has joined the head so far: where a new turn starts counting from. */
-    internal fun loginsJoined(): Long = synchronized(lock) { logins }
+    internal val loginsJoined: Long get() = synchronized(lock) { logins }
 
     /** A request on [login] was answered 2xx: the turns sending on it are no longer held, and the ones still waiting go
      *  on, a second apart. */
@@ -152,6 +153,8 @@ public class HoldRegistry : HoldWakes {
     internal fun rank(turn: HeldTurn): Int = synchronized(lock) {
         byLogin[turn.login]?.turns?.indexOf(turn)?.coerceAtLeast(0) ?: 0
     }
+
+    override fun lastSendMs(login: String): Long? = synchronized(lock) { byLogin[login]?.lastProbeMs }
 
     /** One timer per login, owned by the earliest eligible turn (oldest first for ties). */
     internal fun nextProbeMs(turn: HeldTurn): Long? = synchronized(lock) {

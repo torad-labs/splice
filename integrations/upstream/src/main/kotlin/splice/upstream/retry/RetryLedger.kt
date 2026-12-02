@@ -16,8 +16,13 @@ internal enum class Spend {
     UNRECOGNIZED, CODE_MODE, FOLD, UNREACHABLE, WARM, ROTATION, NONE,
 }
 
+/** Last send on the held login's shared probe schedule, on the wall clock. */
+public fun interface LoginProbeClock {
+    public fun lastSendMs(login: String): Long?
+}
+
 /** What one turn has spent on its failures. Not thread-safe: a turn's posts and rounds run one at a time. */
-public class RetryLedger {
+public class RetryLedger(private val probes: LoginProbeClock? = null) {
     private val spent = IntArray(Spend.entries.size)
     private val waitedMs = LongArray(Spend.entries.size)
     private val exchanges = mutableMapOf<String, Int>()
@@ -56,16 +61,22 @@ public class RetryLedger {
     /** The provider fact behind the current stated hold, retained without turning a probe deadline into a reset. */
     public val heldCause: FailureCause? get() = heldFailure.takeIf { holding && heldUntil != null }
 
-    /** When an interrupted turn may try again, independently of the provider's deadline. */
-    public var resumeAt: Instant? = null
-        private set
+    private var transientSinceMs: Long? = null
+
+    /** Read the login clock at interruption: a peer may have probed since this turn last entered the hold. */
+    public val resumeAt: Instant?
+        get() {
+            if (!holding) return null
+            val since = transientSinceMs ?: return heldUntil
+            val lastSend = probes?.lastSendMs(login) ?: since
+            return Instant.ofEpochMilli(lastSend + ProbeSchedule.firstMs(Probes.RETRY_AFTER))
+        }
 
     /** An accepted response proves the held cause lifted; a later restart must not wake the old reset. */
     public fun served() {
         holding = false
         heldUntil = null
         heldFailure = null
-        resumeAt = null
     }
 
     /** How many logins this turn left on a bare limit (FailureCause.Provider.Limited.isBare) since a send of it was
@@ -113,11 +124,7 @@ public class RetryLedger {
     internal fun held(step: RetryStep.Hold, nowMs: Long, cause: FailureCause) {
         if (heldSinceMs == null) heldSinceMs = nowMs
         heldUntil = step.until
-        resumeAt = if (step.probes == Probes.RETRY_AFTER) {
-            Instant.ofEpochMilli(nowMs + ProbeSchedule.firstMs(step.probes))
-        } else {
-            step.until
-        }
+        transientSinceMs = nowMs.takeIf { step.probes == Probes.RETRY_AFTER }
         heldFailure = cause
         holding = true
     }
@@ -143,7 +150,6 @@ public class RetryLedger {
         holding = false
         heldUntil = null
         heldFailure = null
-        resumeAt = null
         val spend = RetryEngine.spendOf(step, cause, this)
         spent[spend.ordinal] += 1
         if (step is RetryStep.Again) waitedMs[spend.ordinal] += step.afterMs

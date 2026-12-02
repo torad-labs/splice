@@ -26,9 +26,6 @@
 .qa-pk-days i{width:6px;height:16px;border-radius:2px;background-image:linear-gradient(var(--text),var(--text));opacity:calc(var(--o) * .55)}
 .qa-pk-dots{gap:var(--pg-sp-1)}
 .qa-pk-dots i{width:10px;height:10px;border-radius:50%;background-image:linear-gradient(var(--c),var(--c))}
-.qa-mini{display:inline-flex;width:84px;height:.4rem;border-radius:.2rem;overflow:hidden;background:color-mix(in oklab,var(--text) 10%,transparent)}
-.qa-mini b{width:99.14%;background:color-mix(in oklab,var(--text) 66%,transparent)}
-.qa-mini i{width:max(.86%,3px);background:var(--limit)}
 
 
 /* the open: the answer comes down in place over --t-snap (240 ms) on --e-out, height, fade and a .4rem drop together; the chevron turns over the
@@ -37,8 +34,6 @@
 @media (prefers-reduced-motion:no-preference){
   .qa-q::details-content{block-size:0;opacity:0;transform:translateY(-.4rem);overflow:clip;transition:block-size var(--t-snap) var(--e-out),opacity var(--t-snap) var(--e-out),transform var(--t-snap) var(--e-out),content-visibility var(--t-snap) allow-discrete}
   .qa-q[open]::details-content{block-size:auto;opacity:1;transform:none}
-  .qa-q[open] .qa-run .pd-bar.grow{animation:qa-wipe var(--t-snap) var(--e-out) both}
-  .qa-q[open] .qa-run .pd-bar.grow>.pd-seg{animation:none}
 }
 
 .qa-ans{padding:var(--pg-sp-1) 0 var(--pg-sp-3)}
@@ -127,17 +122,6 @@
 .qa-arrow::after{content:"";position:absolute;right:-1px;top:50%;width:.6rem;height:.6rem;border-top:.2rem solid var(--text-mute);border-right:.2rem solid var(--text-mute);transform:translateY(-50%) rotate(45deg);opacity:.9}
 
 /* run: the console's stacked outcome bar, twice, the second on its own scale */
-.qa-run{gap:var(--pg-sp-3)!important}
-.qa-run .pd-top .pd-rate{font-size:var(--pg-t-4);line-height:1.3}
-.qa-run .cap{font-size:var(--pg-t-2);align-items:center;gap:var(--pg-sp-2)}
-.qa-run .pd-bar{--bh:calc(var(--pg-t-1) * 1.3 + var(--pg-sp-3))}
-.qa-run .pd-seg,.qa-run .pd-seg b{font-size:var(--pg-t-1)}
-.qa-run .pd-lb,.qa-run .pd-lb b{font-size:var(--pg-t-1)}
-.qa-run .pd-legend{margin-top:0}
-.qa-leg{gap:var(--pg-sp-1) var(--pg-sp-4)!important}
-.qa-zoom{position:relative;height:calc(var(--pg-t-1) * 1.3 + var(--pg-sp-4));margin:calc(-1 * var(--pg-sp-1)) 0}
-.qa-zoom::before{content:"";position:absolute;inset:0;background:color-mix(in oklab,var(--limit) 20%,transparent);clip-path:polygon(99.137% 0,100% 0,100% 100%,0 100%)}
-.qa-zoom span{position:absolute;right:var(--pg-sp-3);bottom:var(--pg-sp-1);font:500 var(--pg-t-1)/1.3 var(--font-name);color:var(--text-body)}
 
 /* replace */
 .qa-chain{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(1.6rem,.35fr) minmax(0,.7fr) minmax(1.6rem,.35fr) minmax(0,1.35fr);align-items:stretch;column-gap:0}
@@ -211,7 +195,6 @@
 .qa-bx{padding:var(--pg-sp-2) var(--pg-sp-3);background:var(--obj-sunk);border:var(--ink-w) solid var(--ink);border-radius:var(--r-in);font:500 var(--pg-t-2)/1.3 var(--font-name);color:var(--text-body);min-width:0}
 
 /* the outcome bar's long label: in the bar when it fits, in the legend under it when it does not */
-.qa-leg-f0{display:none!important}
 /* OpenRouter: the path a turn takes. Four boxes of one width on one row, a fixed wire between them, and a dashed lane under them that leaves
    Claude Code and skips splice. Claude Code's box is as tall as both lanes. Every kicker sits a gap above its first row. */
 .qa-route{--qa-rw:clamp(40px,4.4cqw,72px);display:grid;grid-template-columns:minmax(0,1fr) var(--qa-rw) minmax(0,1fr) var(--qa-rw) minmax(0,1fr) var(--qa-rw) minmax(0,1fr);grid-template-areas:"cc w1 sp w2 or w3 md" "cc wl ll ll ll ll ll";row-gap:var(--pg-sp-4)}
@@ -294,13 +277,7 @@
 
 /* Q9: the second bar's grey parts (cancelled, empty from the model, no outcome) are the console's quiet outcome; neighbours of one
    grey are divided by the page's own line, as the console divides two parts of one colour */
-.qa-run .pd-seg.nt + .pd-seg.nt{box-shadow:inset .16rem 0 0 var(--ink)}
 /* the parts of one bar are one drawing, so each part is painted as an image of the console's own colour, not a box of its own */
-.qa-run .pd-seg{--sg:var(--text-mute);background:transparent;background-image:linear-gradient(var(--sg),var(--sg))}
-.qa-run .pd-seg.ok{--sg:color-mix(in oklab,var(--text) 66%,transparent)}
-.qa-run .pd-seg.nt{--sg:color-mix(in oklab,var(--text) 52%,transparent)}
-.qa-run .pd-seg.f0{--sg:var(--limit)}
-.qa-run .pd-seg.f1{--sg:color-mix(in oklab,var(--limit) 80%,transparent)}
 
 /* motion off: the row opens and the chevron turns with no transition */
 @media (prefers-reduced-motion:reduce){
@@ -326,8 +303,6 @@
   .qa-peek{grid-column:2;grid-row:2;justify-content:flex-start;margin-top:var(--pg-sp-1);block-size:auto;transition:opacity var(--t-hover) var(--e-out),block-size var(--t-hover) var(--e-out),margin var(--t-hover) var(--e-out)}
   .qa-q[open] .qa-peek{block-size:0;margin-top:0;overflow:hidden}
   .qa-q[open]>summary{min-height:0}
-  .qa-run .qa-bar2 .pd-seg.f0>span{display:none}
-  .qa-leg-f0{display:inline-flex!important}
   .qa-cols{row-gap:var(--pg-sp-3)}
   .qa-plate{grid-template-columns:minmax(0,1fr);row-gap:var(--pg-sp-4);padding:var(--pg-sp-4) var(--pg-sp-2)}
   .qa-chain{grid-template-columns:minmax(0,1fr);row-gap:0}

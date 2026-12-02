@@ -3,8 +3,8 @@
 <div class="pg-in pg-split sh-in">
 
 <div class="pg-head sh-head" data-reveal>
-  <h2 class="pg-h2" id="sh-h">Your plans on another computer</h2>
-  <p class="pg-line">Any computer on the tower's network can use its plans.</p>
+  <h2 class="pg-h2" id="sh-h">Use your plans from your laptop</h2>
+  <p class="pg-line">Sign in once on the desktop that holds your plans. Your laptop on the same home or office network runs <code>claude</code> on them after one command, and no sign-in or key is stored on the laptop. Any device on that network can use them, so turn it on only on a network you trust.</p>
   <div class="sh-term sh-one" role="group" aria-label="On the MacBook">
     <div class="sh-bar">
       <span class="sh-who"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2.5 19.2h19"/></svg>MacBook</span>
@@ -12,9 +12,9 @@
     </div>
     <p class="sh-cmd"><span class="sh-ps" aria-hidden="true">$</span><code><span class="sh-ty sh-ty-a">splice remote add</span> <span class="sh-ty sh-ty-b">http://tower.lan:{{share-port}}</span></code></p>
     <ul class="sh-done" aria-label="Printed">
-      <li style="--c:var(--gpt);--k:0"><i aria-hidden="true">✓</i><b>claude</b> runs on tower's door</li>
+      <li style="--c:var(--gpt);--k:0"><i aria-hidden="true">✓</i><b>claude</b> runs through tower</li>
       <li style="--c:var(--claude);--k:1"><i aria-hidden="true">✓</i><b>every model</b> tower serves, in /model</li>
-      <li style="--c:var(--grok);--k:2"><i aria-hidden="true">✓</i><b>no keys</b> or tokens on the MacBook</li>
+      <li style="--c:var(--grok);--k:2"><i aria-hidden="true">✓</i><b>no keys</b> or sign-ins on the MacBook</li>
       <li style="--c:var(--kimi);--k:3"><i aria-hidden="true">✓</i><b>one line</b> in splice.toml</li>
     </ul>
     <div class="sh-pick"><code>/model</code><span class="chip quiet sh-mchip" style="--c:var(--gpt)"><i aria-hidden="true"></i>gpt-6-sol</span><span class="chip quiet sh-mchip" style="--c:var(--gpt)"><i aria-hidden="true"></i>gpt-6-mini</span></div>
@@ -23,7 +23,7 @@
     <div class="sh-kh"><span class="sh-k">The MacBook keeps</span><span class="sh-file">splice.toml</span></div>
     <pre class="sh-toml"><code>[remote.claude]
 url = "http://tower.lan:{{share-port}}/door"</code></pre>
-    <p class="sh-none">No keys or tokens are stored on the MacBook.</p>
+    <p class="sh-none">No keys or sign-ins are stored on the MacBook.</p>
   </div>
   <div class="pg-art sh-art" aria-hidden="true"><svg viewBox="0 0 480 120" aria-hidden="true" focusable="false"><path class="pg-cab" d="M76 62C170 62 262 62 352 62"/><path class="pg-flow" pathLength="100" style="--c:var(--gpt);--d:0s;--t:9s" d="M76 62C170 62 262 62 352 62"/><use href="#pg-m-tower" x="24" y="14" width="56" height="80"/><use href="#pg-m-laptop" x="340" y="33" width="112" height="76"/><circle class="pg-lamp" style="--c:var(--gpt);--d:0s" cx="39" cy="23" r="1.9"/><circle class="pg-lamp" style="--c:var(--claude);--d:1.1s" cx="46.5" cy="23" r="1.9"/><circle class="pg-lamp" style="--c:var(--grok);--d:2.2s" cx="54" cy="23" r="1.9"/><rect class="pg-caret" x="381" y="55" width="5.4" height="10"/></svg></div>
 </div>
@@ -82,7 +82,7 @@ url = "http://tower.lan:{{share-port}}/door"</code></pre>
   <div class="sh-panes">
 
     <div class="sh-pane sh-p1">
-      <div class="sh-opt"><span class="sh-k">The door</span><code class="sh-ex"><span class="sh-nb">http://tower.lan:{{share-port}}/door</span></code></div>
+      <div class="sh-opt"><span class="sh-k">The address</span><code class="sh-ex"><span class="sh-nb">http://tower.lan:{{share-port}}/door</span></code></div>
       <div class="sh-opt"><span class="sh-k">Every model</span><code class="sh-ex">/model lists every model tower serves</code></div>
       <div class="sh-opt"><span class="sh-k">One line here</span><code class="sh-q">[remote.claude]</code><code class="sh-ex"><span class="sh-nb">url = "http://tower.lan:{{share-port}}/door"</span></code></div>
     </div>
@@ -91,7 +91,7 @@ url = "http://tower.lan:{{share-port}}/door"</code></pre>
       <div class="sh-list">
         <div class="sh-cl"><span class="sh-ps" aria-hidden="true">$</span><code>splice remote</code></div>
         <ul class="sh-ready">
-          <li style="--c:var(--gpt)"><i class="sh-rdot" aria-hidden="true">✓</i><b>claude</b><span class="chip quiet sh-rc">ready on tower's door, 4 models</span></li>
+          <li style="--c:var(--gpt)"><i class="sh-rdot" aria-hidden="true">✓</i><b>claude</b><span class="chip quiet sh-rc">ready through tower, 4 models</span></li>
         </ul>
       </div>
       <div class="sh-opts">

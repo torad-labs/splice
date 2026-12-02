@@ -19,6 +19,7 @@ import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.owner.PeerOwnerProcesses
 
 /** Owner ancestry and liveness source for [PeerMcpStdio]. */
@@ -27,7 +28,7 @@ internal interface PeerStdioProcesses {
 
     fun live(owner: NativeProcess): Boolean
 
-    fun standaloneAgyAncestor(): NativeProcess? = null
+    fun agyHarness(): OwnedHarness? = null
 }
 
 /** Control-plane POST transport for [PeerMcpStdio]. */
@@ -41,9 +42,9 @@ internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses 
 
     override fun live(owner: NativeProcess): Boolean = processes.live(owner)
 
-    override fun standaloneAgyAncestor(): NativeProcess? =
+    override fun agyHarness(): OwnedHarness? =
         processes.harnessAncestor(enclosingOwners = agyBridgeOwner)
-            ?.takeIf { it.program == McpHarness.AGY.wire }?.process
+            ?.takeIf { it.program == McpHarness.AGY.wire || it.program == DESKTOP_PEER_BRIDGE }
 }
 
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */

@@ -12,6 +12,9 @@ package splice.usage.quota
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -162,7 +165,14 @@ public class QuotaPoller(
 
     private suspend fun attempt(): Boolean {
         val quietForMs = lastProbeAtMs?.let { clocks.elapsedSince(it) }
-        val result = Cancellables.runCatchingBestEffort { probe.probe() }
+        // A timeout the probe raised itself is a failed read; the same exception from a cancelled poller is not.
+        val result = try {
+            Cancellables.runCatchingBestEffort { probe.probe() }
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Result.failure<QuotaSnapshot?>(timeout)
+        }
+        result
             .onSuccess { snapshot -> snapshot?.let(::accept) }
             .onFailure { failure ->
                 if (failureLogged.compareAndSet(false, true)) {

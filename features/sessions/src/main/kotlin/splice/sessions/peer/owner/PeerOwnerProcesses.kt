@@ -32,12 +32,13 @@ private val MULTICALL_BINARIES: Map<String, Set<String>> = mapOf(
 )
 
 /** A matched harness ancestor: its normalized executable name and kernel-verified process identity. */
-public data class OwnedHarness(val program: String, val process: NativeProcess)
+public data class OwnedHarness(val program: String, val process: NativeProcess, val launcher: NativeProcess? = null)
 
 /** Native ancestry and kernel identity, independent of the detached helper or the daemon that starts it. */
 public class PeerOwnerProcesses(
     private val identity: PidIdentity = ProcPidIdentity(),
     private val proc: Path = Path.of("/proc"),
+    private val caller: ProcessHandle = ProcessHandle.current(),
 ) {
     /** Built-in harness binary names (`claude`, `codex`, `agy`) plus non-shell [extra] binary names. */
     public fun harnessPrograms(extra: Set<String> = emptySet()): Set<String> =
@@ -49,34 +50,47 @@ public class PeerOwnerProcesses(
         return base in PLAIN_SHELL_PROGRAMS
     }
 
-    /** Nearest harness process, unless its [enclosingOwners] entry names an ancestor that owns its session. */
+    /** Nearest harness process, unless its [enclosingOwners] entry names the process that launched it. */
     public fun harnessAncestor(
         extra: Set<String> = emptySet(),
         enclosingOwners: Map<String, String> = emptyMap(),
     ): OwnedHarness? {
         val programs = harnessPrograms(extra) + enclosingOwners.values
-        val ancestors = generateSequence(ProcessHandle.current().parent().orElse(null)) { it.parent().orElse(null) }
+        return generateSequence(caller.parent().orElse(null)) { it.parent().orElse(null) }
             .take(PEER_OWNER_ANCESTORS)
-            .mapNotNull { handle ->
-                val name = program(handle.pid())?.takeIf { it in programs } ?: return@mapNotNull null
-                capture(handle)?.let { OwnedHarness(name, it) }
-            }.iterator()
-        if (!ancestors.hasNext()) return null
-        val nearest = ancestors.next()
-        val enclosing = enclosingOwners[nearest.program] ?: return nearest
-        return ancestors.asSequence().firstOrNull { it.program == enclosing } ?: nearest
+            .firstNotNullOfOrNull { handle ->
+                val name = program(handle.pid())?.takeIf { it in programs } ?: return@firstNotNullOfOrNull null
+                val owner = capture(handle) ?: return@firstNotNullOfOrNull null
+                val nearest = OwnedHarness(name, owner)
+                enclosingOwners[name]?.let { bridge -> enclosing(handle, nearest, bridge, programs) } ?: nearest
+            }
+    }
+
+    private fun enclosing(
+        handle: ProcessHandle,
+        nearest: OwnedHarness,
+        bridge: String,
+        programs: Set<String>,
+    ): OwnedHarness {
+        val parent = handle.parent().orElse(null) ?: return nearest
+        val launcher = capture(parent) ?: return nearest
+        return when (program(parent.pid())) {
+            bridge -> OwnedHarness(bridge, launcher)
+            in programs -> nearest
+            else -> nearest.copy(launcher = launcher)
+        }
     }
 
     /** The nearest actual ancestor with a recognized executable; an unknown shell remains an unowned registration. */
     public fun ancestor(programs: Set<String>): NativeProcess? =
-        generateSequence(ProcessHandle.current().parent().orElse(null)) { it.parent().orElse(null) }
+        generateSequence(caller.parent().orElse(null)) { it.parent().orElse(null) }
             .take(PEER_OWNER_ANCESTORS)
             .firstOrNull { program(it.pid()) in programs }
             ?.let(::capture)
 
     /** Live kernel identities of ancestor processes, nearest first (bounded by [PEER_OWNER_ANCESTORS]). */
     public fun ancestors(): List<NativeProcess> =
-        generateSequence(ProcessHandle.current().parent().orElse(null)) { it.parent().orElse(null) }
+        generateSequence(caller.parent().orElse(null)) { it.parent().orElse(null) }
             .take(PEER_OWNER_ANCESTORS)
             .mapNotNull(::capture)
             .toList()
@@ -112,19 +126,8 @@ public class PeerOwnerProcesses(
 
     /** True when [pid] executes an orphaned pipe/helper utility (`cat`, `sleep`, `tail`, `tee`). */
     internal fun isOrphanHelper(pid: Long): Boolean {
-        val name = (program(pid) ?: commName(pid))?.lowercase() ?: return false
+        val name = (program(pid) ?: ProcInvokedName(proc).commName(pid))?.lowercase() ?: return false
         return name in ORPHAN_HELPER_PROGRAMS
-    }
-
-    private fun commName(pid: Long): String? {
-        val comm = proc.resolve(pid.toString()).resolve("comm")
-        if (!Files.isRegularFile(comm)) return null
-        return try {
-            Files.readString(comm).trim().takeIf(String::isNotEmpty)
-        } catch (failure: IOException) {
-            HandledFailures.record("peer_owner_processes.read_comm", failure, LogSink {})
-            null
-        }
     }
 
     /** The executable's name. Claude Code's native installer runs `.../claude/versions/<version>`, whose own name is a
@@ -202,7 +205,7 @@ private class ProcInvokedName(private val proc: Path) {
         }
     }
 
-    private fun commName(pid: Long): String? {
+    fun commName(pid: Long): String? {
         val comm = proc.resolve(pid.toString()).resolve("comm")
         if (!Files.isRegularFile(comm)) return null
         return try {

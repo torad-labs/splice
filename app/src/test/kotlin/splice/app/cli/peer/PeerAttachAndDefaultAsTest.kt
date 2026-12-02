@@ -247,6 +247,7 @@ class PeerAttachAndDefaultAsTest {
                 cwd = dir.toAbsolutePath().toString(),
                 sendTo = listOf("*"),
                 owner = owner,
+                nativeInbox = true,
                 harness = "antigravity",
             )
             store.register(req, emptySet()) as PeerRegistration.Registered

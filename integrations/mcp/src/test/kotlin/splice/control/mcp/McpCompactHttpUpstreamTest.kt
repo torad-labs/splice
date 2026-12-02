@@ -2,8 +2,11 @@ package splice.control.mcp
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -79,7 +82,7 @@ private class FakeUpstream(
     private val sessionId: (Int) -> String = { "up-$it" },
     private val rejection: (JsonElement?) -> CompactHttpReply = SESSION_LOST_ONCE.getValue("http 404"),
     private val rejectLive: Boolean = false,
-    private val ackStatus: Int = HttpStatus.ACCEPTED,
+    var ackStatus: Int = HttpStatus.ACCEPTED,
     private val hook: suspend FakeUpstream.(Call) -> Unit = {},
 ) : CompactHttpExchange {
     val calls = CopyOnWriteArrayList<Call>()
@@ -232,6 +235,92 @@ class McpCompactHttpUpstreamTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, reply.status, "${reply.body}")
         assertEquals(1, upstream.count("tools/call"), "nothing is sent on a session the upstream never acknowledged")
         assertEquals("DELETE:up-2", upstream.calls.last().label)
+    }
+
+    @Test
+    fun `callers rejected on one generation share a failed re-initialization and a later call starts afresh`() =
+        runBlocking {
+            val upstream = FakeUpstream(
+                ackStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+                hook = bothFirstToolCallsTogether(),
+            )
+            val compact = compactHost(upstream)
+            val sid = open(compact)
+            upstream.restart()
+
+            val replies = concurrentCalls(compact, sid)
+
+            assertEquals(listOf(503, 503), replies.map { it.status }, "$replies")
+            assertEquals(2, upstream.count("initialize"), "one failed attempt, shared by both callers")
+            assertEquals(2, upstream.count("tools/call"), "no retry on a session the upstream never acknowledged")
+            assertEquals(listOf("DELETE:up-2"), upstream.calls.filter { it.verb == "DELETE" }.map(Call::label))
+
+            upstream.ackStatus = HttpStatus.ACCEPTED
+            val later = call(compact, sid, 12)
+
+            assertTrue("ok:up-3:$TOOL" in later.body.orEmpty(), "${later.body}")
+            assertEquals(3, upstream.count("initialize"))
+        }
+
+    @Test
+    fun `a delayed caller rejected on a failed generation shares its failure past a later independent session`() =
+        runBlocking {
+            val delayedHeld = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val upstream = FakeUpstream(
+                ackStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+                hook = { c ->
+                    if (c.method == "tools/call" && count("tools/call") == 1) {
+                        delayedHeld.complete(Unit)
+                        release.await()
+                    }
+                },
+            )
+            val compact = compactHost(upstream)
+            val sid = open(compact)
+            upstream.restart()
+            val delayed = async { call(compact, sid, 10, "op_delayed") }
+            delayedHeld.await()
+
+            val failed = call(compact, sid, 11, "op_failed")
+            upstream.ackStatus = HttpStatus.ACCEPTED
+            val independent = call(compact, sid, 12, "op_independent")
+            release.complete(Unit)
+            val late = delayed.await()
+
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, failed.status, "${failed.body}")
+            assertTrue("ok:up-3:op_independent" in independent.body.orEmpty(), "${independent.body}")
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE, late.status, "the delayed caller shares the failed attempt")
+            assertEquals(3, upstream.count("initialize"), "open, the failed attempt, the independent session")
+            assertEquals(3, upstream.count("tools/call"), "the delayed caller does not retry")
+            assertTrue("ok:up-3:$TOOL" in call(compact, sid, 13).body.orEmpty(), "its session was left alone")
+        }
+
+    @Test
+    fun `cancelling a caller during the initialized notification closes the half-open session`() = runBlocking {
+        val acknowledging = CompletableDeferred<Unit>()
+        val upstream = FakeUpstream(
+            hook = { c ->
+                if (c.verb == "DELETE") yield()
+                if (c.method == "notifications/initialized" && count("initialize") == 2) {
+                    acknowledging.complete(Unit)
+                    awaitCancellation()
+                }
+            },
+        )
+        val compact = compactHost(upstream)
+        val sid = open(compact)
+        upstream.restart()
+
+        val pending = async { call(compact, sid, 1) }
+        acknowledging.await()
+        pending.cancelAndJoin()
+
+        assertTrue(pending.isCancelled)
+        assertEquals("DELETE:up-2", upstream.calls.last().label)
+        assertFalse("up-2" in upstream.live)
+        val later = call(compact, sid, 2)
+        assertTrue("ok:up-3:$TOOL" in later.body.orEmpty(), "the cancelled caller left no lock or session behind")
     }
 
     @Test

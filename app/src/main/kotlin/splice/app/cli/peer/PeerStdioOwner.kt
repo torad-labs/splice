@@ -23,13 +23,32 @@ internal class PeerStdioOwner(
     fun resolve(): ResolvedPeer {
         // Reopen the store so discovery can see registrations made after stdio was launched.
         val store = PeerStore(settings)
-        val agy = processes.standaloneAgyAncestor()
-        val ancestors = agy?.let(::listOf) ?: processes.ancestors()
-        val existing = resolveExisting(store, ancestors)
+        val agy = processes.agyHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
+        val owner = agy.process
+        val bridge = if (agy.program == DESKTOP_PEER_BRIDGE) owner else agy.launcher
+        return desktopInbox(store, bridge) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
+            ResolvedPeer(null)
+        } else {
+            standalone(store, owner)
+        }
+    }
+
+    private fun desktopInbox(store: PeerStore, bridge: NativeProcess?): ResolvedPeer? {
+        if (bridge == null) return null
+        val inboxes = store.nativeInboxes.filter { name ->
+            store.nativeOwners[name] == bridge && store.harnesses[name] == McpHarness.AGY.definition.wire
+        }
+        if (inboxes.isEmpty()) return null
+        val peer = inboxes.singleOrNull()?.let(store::get)
+        return ResolvedPeer(peer?.let { OwnedPeer(it.name, it.sessionId, bridge, store) })
+    }
+
+    private fun standalone(store: PeerStore, owner: NativeProcess): ResolvedPeer {
+        val existing = resolveExisting(store, listOf(owner))
         return when {
             existing != null -> ResolvedPeer(existing)
-            agy == null || !processes.live(agy) -> ResolvedPeer(null)
-            else -> autoAttachStandaloneAgy(store, agy)
+            !processes.live(owner) -> ResolvedPeer(null)
+            else -> autoAttachStandaloneAgy(store, owner)
         }
     }
 

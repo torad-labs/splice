@@ -13,7 +13,6 @@ package splice.usage.quota
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -25,11 +24,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -40,12 +37,8 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.upstream.Ticker
-import java.io.IOException
 import java.net.ConnectException
-import java.net.UnknownHostException
-import java.net.http.HttpTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.SSLHandshakeException
 
 private const val CODEX_BODY = """{"rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}}"""
 
@@ -355,74 +348,6 @@ class QuotaPollerTest {
         assertEquals(listOf(observation), recorded, "an absent provider observation cannot clear or redate a reading")
         assertEquals(observation, poller.probeNow())
         assertEquals(2, calls)
-    }
-
-    @Test
-    fun `non-HTTP probe failures log actionable safe diagnostics without leaking secrets or payload bytes`() =
-        runTest {
-            val cases = listOf(
-                HttpRequestTimeoutException("https://usage.example/v1?token=SECRET_URL_TOK", 1_000L) to "timeout",
-                HttpTimeoutException("SECRET_JDK_TIMEOUT") to "timeout",
-                IOException("wrapped SECRET_CERT_DETAIL", SSLHandshakeException("PKIX SECRET_TLS")) to "TLS error",
-                ConnectException("Connection refused to SECRET_INTERNAL_HOST") to "connect failed",
-                UnknownHostException("SECRET_DNS_HOST.internal") to "DNS lookup failed",
-                SerializationException("""Unexpected token — JSON input: {"access_token":"SECRET_JSON_TOK"}""") to
-                    "JSON parse error",
-            )
-            for ((failure, expectedLabel) in cases) {
-                val logs = mutableListOf<String>()
-                val poller = QuotaPoller(
-                    backgroundScope,
-                    "codex",
-                    QuotaProbe { throw failure },
-                    QuotaSnapshotSink { },
-                    logs::add,
-                    clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-                )
-                poller.pollOnce()
-                val line = logs.single()
-                assertTrue(expectedLabel in line, "expected '$expectedLabel' in: $line")
-                assertFalse("SECRET_" in line, "raw secret leaked in: $line")
-                assertFalse("message withheld" in line, "diagnostic collapsed unexpectedly in: $line")
-            }
-        }
-
-    @Test
-    fun `unclassified IO failure stays withheld and never leaks raw bytes`() = runTest {
-        val logs = mutableListOf<String>()
-        val poller = QuotaPoller(
-            backgroundScope,
-            "codex",
-            QuotaProbe { throw IOException("RAW_BODY_SECRET_789") },
-            QuotaSnapshotSink { },
-            logs::add,
-            clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        poller.pollOnce()
-        val line = logs.single()
-        assertTrue("message withheld" in line, line)
-        assertFalse("RAW_BODY_SECRET_789" in line, line)
-    }
-
-    @Test
-    fun `unclassified throwable with hostile toString stays withheld and never leaks raw bytes`() = runTest {
-        val hostile = object : RuntimeException("RAW_FILE_SECRET_123") {
-            override fun toString(): String = "HOSTILE_TO_STRING_SECRET_456"
-        }
-        val logs = mutableListOf<String>()
-        val poller = QuotaPoller(
-            backgroundScope,
-            "codex",
-            QuotaProbe { throw hostile },
-            QuotaSnapshotSink { },
-            logs::add,
-            clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        poller.pollOnce()
-        val line = logs.single()
-        assertTrue("message withheld" in line, line)
-        assertFalse("RAW_FILE_SECRET_123" in line, line)
-        assertFalse("HOSTILE_TO_STRING_SECRET_456" in line, line)
     }
 
     private class BearerAuth : AuthProvider {

@@ -19,6 +19,7 @@ import splice.core.util.LogSink
 import splice.daemonclient.ControlReply
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
@@ -248,8 +249,8 @@ class PeerMcpStdioTest {
         val agyProc = Files.createDirectories(dir.resolve("proc-agy"))
         val agyParent = Files.createDirectories(agyProc.resolve(parent.toString()))
         Files.createSymbolicLink(agyParent.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
-        val standalone = LivePeerStdioProcesses(PeerOwnerProcesses(proc = agyProc)).standaloneAgyAncestor()
-        assertEquals(parent, standalone?.pid)
+        val standalone = LivePeerStdioProcesses(PeerOwnerProcesses(proc = agyProc)).agyHarness()
+        assertEquals(parent, standalone?.process?.pid)
 
         if (grandparent != null) {
             val desktopProc = Files.createDirectories(dir.resolve("proc-desktop"))
@@ -258,8 +259,9 @@ class PeerMcpStdioTest {
             Files.write(gpDir.resolve("cmdline"), "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000".toByteArray())
             val pDir = Files.createDirectories(desktopProc.resolve(parent.toString()))
             Files.createSymbolicLink(pDir.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
-            assertNull(
-                LivePeerStdioProcesses(PeerOwnerProcesses(proc = desktopProc)).standaloneAgyAncestor(),
+            assertEquals(
+                grandparent,
+                LivePeerStdioProcesses(PeerOwnerProcesses(proc = desktopProc)).agyHarness()?.process?.pid,
                 "Desktop seatd-pipe sessions must not auto-attach as standalone agy",
             )
 
@@ -269,10 +271,65 @@ class PeerMcpStdioTest {
             val claudeP = Files.createDirectories(nestedClaudeProc.resolve(parent.toString()))
             Files.createSymbolicLink(claudeP.resolve("exe"), Path.of("/usr/local/bin/claude"))
             assertNull(
-                LivePeerStdioProcesses(PeerOwnerProcesses(proc = nestedClaudeProc)).standaloneAgyAncestor(),
+                LivePeerStdioProcesses(PeerOwnerProcesses(proc = nestedClaudeProc)).agyHarness(),
                 "a closer claude ancestor must not be hijacked as standalone agy",
             )
         }
+    }
+
+    @Test
+    fun `Desktop JVM launcher supplies its native agy peer without creating a helper peer`() =
+        checkAgyTree(nested = false)
+
+    @Test
+    fun `nested agy opens its own peer instead of using the outer session's seatd-pipe inbox`() =
+        checkAgyTree(nested = true)
+
+    private fun checkAgyTree(nested: Boolean) = runBlocking {
+        val state = Files.createDirectories(dir.resolve("state"))
+        Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
+        val store = PeerStore(dir)
+        val proc = Files.createDirectories(dir.resolve("proc"))
+        val inner = ProcessHandle.current()
+        val parent = inner.parent().orElseThrow()
+        val bridge = if (nested) parent.parent().orElseThrow() else parent
+        nameProcess(proc, inner, "agy")
+        if (nested) nameProcess(proc, parent, "agy")
+        nameProcess(proc, bridge, if (nested) "seatd-pipe" else "java")
+
+        val caller = ProcessBuilder("/bin/sh", "-c", "read _").start()
+        try {
+            val owners = PeerOwnerProcesses(proc = proc, caller = caller.toHandle())
+            val native = PeerRequest(
+                "desktop",
+                dir.toString(),
+                listOf("*"),
+                checkNotNull(owners.capture(bridge.pid())),
+                nativeInbox = true,
+                harness = McpHarness.AGY.definition.wire,
+            )
+            val desktop = store.register(native, emptySet()) as PeerRegistration.Registered
+            val bearers = mutableListOf<String>()
+            val innerOwner = checkNotNull(owners.capture(inner.pid()))
+            val stdio = PeerMcpStdio(
+                agyEnv(state),
+                LivePeerStdioProcesses(owners),
+                agyAttachPost(store, innerOwner, mutableListOf(), bearers),
+            )
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            val name = "agy-${inner.pid()}"
+            val expectedKey = if (nested) store.keyFile(name) else desktop.keyFile
+            assertEquals(listOf(Files.readString(expectedKey).trim()), bearers)
+            val names = store.list().map { it.name }.toSet()
+            assertEquals(if (nested) setOf("desktop", name) else setOf("desktop"), names)
+        } finally {
+            caller.destroyForcibly().waitFor()
+        }
+    }
+
+    private fun nameProcess(proc: Path, process: ProcessHandle, name: String) {
+        val pidDir = Files.createDirectories(proc.resolve(process.pid().toString()))
+        Files.createSymbolicLink(pidDir.resolve("exe"), Path.of("/bin", name))
     }
 
     private suspend fun registerKey(store: PeerStore, name: String, owner: NativeProcess): String {
@@ -290,7 +347,7 @@ class PeerMcpStdioTest {
 
         override fun live(owner: NativeProcess): Boolean = live.invoke(owner)
 
-        override fun standaloneAgyAncestor(): NativeProcess? = standaloneAgy.invoke()
+        override fun agyHarness(): OwnedHarness? = standaloneAgy.invoke()?.let { OwnedHarness("agy", it) }
     }
 }
 

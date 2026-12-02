@@ -19,7 +19,7 @@ private const val ENV_SWITCH = "--env"
 private const val HARNESS_FLAG = "--harness"
 private const val ATTACH_NAME_FLAG = "--name"
 private const val DEFAULT_ATTACH_PREFIX = "peer"
-private const val DESKTOP_PEER_BRIDGE = "seatd-pipe"
+internal const val DESKTOP_PEER_BRIDGE = "seatd-pipe"
 internal val agyBridgeOwner: Map<String, String> = mapOf(McpHarness.AGY.wire to DESKTOP_PEER_BRIDGE)
 
 // why: peer names follow PEER_NAME_PATTERN (1 letter + up to 31 alnum/dash = 32 chars total).

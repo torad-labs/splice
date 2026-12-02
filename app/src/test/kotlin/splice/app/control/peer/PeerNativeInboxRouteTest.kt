@@ -92,45 +92,6 @@ import splice.sessions.peer.helper.RunningHelper as BoundHelper
 private const val RECEIPT_POLL_MS = 10L
 
 class PeerNativeInboxRouteTest {
-    private val log = LogSink { }
-
-    private class RecordingHelpers(private val socket: String? = null) : PeerHelpers {
-        val started = mutableListOf<String>()
-
-        override suspend fun start(name: String): Long? {
-            started += name
-            return 999L
-        }
-
-        override suspend fun stop(name: String) = Unit
-
-        override fun reload(name: String) = Unit
-
-        override fun running(name: String): RunningHelper? = socket?.let { RunningHelper(999L, it) }
-    }
-
-    private class RecordingOutbox : PeerOutbox {
-        val sent = mutableListOf<Pair<SessionRecord, PeerSender>>()
-
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome {
-            sent += target to sender
-            return SendOutcome.Submitted(msgId ?: "msg-1")
-        }
-
-        override suspend fun receipt(
-            toAddress: String,
-            origMsgId: String,
-            status: DeliveryStatus,
-            detail: String?,
-            sender: PeerSender,
-        ): Boolean = false
-    }
-
     @Test
     fun `nativeInbox requires a live owner, skips helper start, and sends via owner session socket`(
         @TempDir dir: Path,
@@ -497,30 +458,6 @@ class PeerNativeInboxRouteTest {
         return ToolFixture(PeersMount(parts, guard(key, store)), store, key, dir, owner, name, fallbackOwner)
     }
 
-    private fun rpc(method: String, params: String = "{}"): String =
-        """{"jsonrpc":"2.0","id":1,"method":"$method","params":$params}"""
-
-    private suspend fun tool(client: HttpClient, key: String, name: String, args: String = "{}"): JsonObject {
-        val call = rpc("tools/call", """{"name":"$name","arguments":$args}""")
-        val (_, reply) = request(client, PEER_MCP_ENDPOINT, key, call)
-        val content = reply.getValue("result").jsonObject.getValue("content").jsonArray.single().jsonObject
-        return Json.parseToJsonElement(content.getValue("text").jsonPrimitive.content).jsonObject
-    }
-
-    private suspend fun request(
-        client: HttpClient,
-        path: String,
-        key: String,
-        body: String,
-    ): Pair<HttpStatusCode, JsonObject> {
-        val response = client.post(path) {
-            header(HttpHeaders.Authorization, "Bearer $key")
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        return response.status to Json.parseToJsonElement(response.bodyAsText()).jsonObject
-    }
-
     private fun nativeBody(
         name: String,
         dir: Path,
@@ -537,59 +474,191 @@ class PeerNativeInboxRouteTest {
             }
         }
     }.toString()
-
-    private suspend fun postPeer(
-        client: io.ktor.client.HttpClient,
-        mgmtKey: String,
-        body: String,
-    ): Pair<HttpStatusCode, String> {
-        val reply = client.post("/api/peers") {
-            header(HttpHeaders.Authorization, "Bearer $mgmtKey")
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        return reply.status to reply.bodyAsText()
-    }
-
-    private suspend fun sendAsPeer(
-        client: io.ktor.client.HttpClient,
-        peerKey: String,
-        body: String,
-    ): Pair<HttpStatusCode, String> {
-        val reply = client.post("/api/peers/self/send") {
-            header(HttpHeaders.Authorization, "Bearer $peerKey")
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        return reply.status to reply.bodyAsText()
-    }
-
-    private fun sessionRecord(id: String, name: String?, pid: Long, socket: String): SessionRecord = SessionRecord(
-        sessionId = id,
-        name = name,
-        status = SessionStatus(state = "idle"),
-        route = SessionRoute.Direct,
-        availability = SessionAvailability.LIVE,
-        process = SessionProcess(
-            pid = pid,
-            cwd = "/tmp",
-            startedAt = 1L,
-            updatedAt = 1L,
-            messagingSocketPath = socket,
-        ),
-        client = SessionClient(kind = "interactive", version = "2.1.328", peerProtocol = 1),
-    )
-
-    private fun guard(key: MgmtKey, store: PeerStore) = ControlGuard(
-        key,
-        ControlAudit(log),
-        log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
-        peers = store,
-    )
 }
+
+class PeerHelperInboxRouteTest {
+    @Test
+    fun `standalone antigravity peer with nativeInbox false starts helper, uses splice-peers MCP, and delivers`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val self = checkNotNull(PeerOwnerProcesses().capture(ProcessHandle.current().pid()))
+        val helperSocket = "/tmp/cc-socks/agy-helper-${self.pid}.sock"
+        val store = PeerStore(dir.resolve("settings"))
+        val helpers = RecordingHelpers(socket = helperSocket)
+        val outbox = RecordingOutbox()
+        val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
+        var records = listOf(sessionRecord("s-target", "walk-b", self.pid + 1, "/tmp/cc-socks/target-99.sock"))
+        val parts = PeerParts(
+            store = store,
+            registry = object : SessionSource {
+                override fun read(): List<SessionRecord> = records
+
+                override fun list(): SessionListing = SessionListing(records)
+            },
+            outbox = outbox,
+            services = PeerServiceSource { PeerServices(helpers, PeerMailbox(store, dir.resolve("state"), log)) },
+            log = log,
+        )
+        application { routing { PeersMount(parts, guard(key, store)).register(this) } }
+
+        val agyName = "agy-cli-${self.pid}"
+        val created = postPeer(client, key.get(), ownedPeerBody(agyName, dir, self, "antigravity", false))
+        assertEquals(HttpStatusCode.Created, created.first, created.second)
+        assertEquals(listOf(agyName), helpers.started)
+        assertFalse(agyName in store.nativeInboxes)
+        assertEquals("antigravity", store.harnesses[agyName])
+
+        val peerKey = Files.readString(store.keyFile(agyName)).trim()
+        assertEquals(agyName, JsonScalars.str(tool(client, peerKey, "list_peers"), "self"))
+        val sent = tool(client, peerKey, "send_peer_message", """{"to":"walk-b","text":"hi from standalone agy"}""")
+        assertEquals("accepted", JsonScalars.str(sent, "status"))
+        assertEquals(PeerSender(helperSocket, agyName), outbox.sent.single().second)
+
+        val registered = checkNotNull(store.get(agyName))
+        records = records + sessionRecord(registered.sessionId, registered.name, 999L, helperSocket)
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val otherOwner = checkNotNull(PeerOwnerProcesses().capture(parentPid))
+        val otherCreated = postPeer(client, key.get(), ownedPeerBody("sender-peer", dir, otherOwner))
+        assertEquals(HttpStatusCode.Created, otherCreated.first, otherCreated.second)
+        val otherKey = Files.readString(store.keyFile("sender-peer")).trim()
+        val replyToAgy = sendAsPeer(client, otherKey, """{"to":"$agyName","text":"reply to agy"}""")
+        assertEquals(HttpStatusCode.Accepted, replyToAgy.first, replyToAgy.second)
+        assertEquals(helperSocket, outbox.sent.last().first.process.messagingSocketPath)
+    }
+
+    private fun ownedPeerBody(
+        name: String,
+        dir: Path,
+        owner: splice.sessions.peer.codex.NativeProcess,
+        harness: String? = null,
+        nativeInbox: Boolean? = null,
+    ): String = buildJsonObject {
+        put("name", name)
+        put("cwd", dir.toString())
+        harness?.let { put("harness", it) }
+        nativeInbox?.let { put("nativeInbox", it) }
+        putJsonObject("owner") {
+            put("pid", owner.pid)
+            put("procStart", owner.procStart)
+            put("pidDomain", owner.pidDomain)
+        }
+    }.toString()
+}
+
+private val log = LogSink { }
+
+private class RecordingHelpers(private val socket: String? = null) : PeerHelpers {
+    val started = mutableListOf<String>()
+
+    override suspend fun start(name: String): Long? {
+        started += name
+        return 999L
+    }
+
+    override suspend fun stop(name: String) = Unit
+
+    override fun reload(name: String) = Unit
+
+    override fun running(name: String): RunningHelper? = socket?.let { RunningHelper(999L, it) }
+}
+
+private class RecordingOutbox : PeerOutbox {
+    val sent = mutableListOf<Pair<SessionRecord, PeerSender>>()
+
+    override suspend fun send(
+        target: SessionRecord,
+        text: String,
+        sender: PeerSender,
+        msgId: String?,
+    ): SendOutcome {
+        sent += target to sender
+        return SendOutcome.Submitted(msgId ?: "msg-1")
+    }
+
+    override suspend fun receipt(
+        toAddress: String,
+        origMsgId: String,
+        status: DeliveryStatus,
+        detail: String?,
+        sender: PeerSender,
+    ): Boolean = false
+}
+
+private fun rpc(method: String, params: String = "{}"): String =
+    """{"jsonrpc":"2.0","id":1,"method":"$method","params":$params}"""
+
+private suspend fun tool(client: HttpClient, key: String, name: String, args: String = "{}"): JsonObject {
+    val call = rpc("tools/call", """{"name":"$name","arguments":$args}""")
+    val (_, reply) = request(client, PEER_MCP_ENDPOINT, key, call)
+    val content = reply.getValue("result").jsonObject.getValue("content").jsonArray.single().jsonObject
+    return Json.parseToJsonElement(content.getValue("text").jsonPrimitive.content).jsonObject
+}
+
+private suspend fun request(
+    client: HttpClient,
+    path: String,
+    key: String,
+    body: String,
+): Pair<HttpStatusCode, JsonObject> {
+    val response = client.post(path) {
+        header(HttpHeaders.Authorization, "Bearer $key")
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+    return response.status to Json.parseToJsonElement(response.bodyAsText()).jsonObject
+}
+
+private suspend fun postPeer(
+    client: io.ktor.client.HttpClient,
+    mgmtKey: String,
+    body: String,
+): Pair<HttpStatusCode, String> {
+    val reply = client.post("/api/peers") {
+        header(HttpHeaders.Authorization, "Bearer $mgmtKey")
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+    return reply.status to reply.bodyAsText()
+}
+
+private suspend fun sendAsPeer(
+    client: io.ktor.client.HttpClient,
+    peerKey: String,
+    body: String,
+): Pair<HttpStatusCode, String> {
+    val reply = client.post("/api/peers/self/send") {
+        header(HttpHeaders.Authorization, "Bearer $peerKey")
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+    return reply.status to reply.bodyAsText()
+}
+
+private fun sessionRecord(id: String, name: String?, pid: Long, socket: String): SessionRecord = SessionRecord(
+    sessionId = id,
+    name = name,
+    status = SessionStatus(state = "idle"),
+    route = SessionRoute.Direct,
+    availability = SessionAvailability.LIVE,
+    process = SessionProcess(
+        pid = pid,
+        cwd = "/tmp",
+        startedAt = 1L,
+        updatedAt = 1L,
+        messagingSocketPath = socket,
+    ),
+    client = SessionClient(kind = "interactive", version = "2.1.328", peerProtocol = 1),
+)
+
+private fun guard(key: MgmtKey, store: PeerStore) = ControlGuard(
+    key,
+    ControlAudit(log),
+    log,
+    HeapIngress(
+        JvmHeap.budget,
+        { Knob.MAX_REQUEST_BYTES.count().toInt() },
+        AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
+        readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
+    ),
+    peers = store,
+)

@@ -166,9 +166,7 @@ public class QuotaPoller(
             .onSuccess { snapshot -> snapshot?.let(::accept) }
             .onFailure { failure ->
                 if (failureLogged.compareAndSet(false, true)) {
-                    // A refusal carries only its status, safe to say; any other failure may quote a body (V4-296).
-                    val refused = failure as? QuotaEndpointRefused
-                    val why = refused?.let { "HTTP ${it.status}" } ?: SafeFailureText.render(failure)
+                    val why = QuotaFailureDiagnostic.describe(failure)
                     log(
                         "[${LogSafe.str(head)}][quota] usage probe failed (${LogSafe.str(why)}); " +
                             "bars keep the last snapshot until it is 15 minutes old\n",

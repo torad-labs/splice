@@ -1,14 +1,25 @@
 package splice.app.cli.peer
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.peer.owner.PeerOwnerRetirement
+import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.daemonclient.ControlReply
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
@@ -141,6 +152,129 @@ class PeerMcpStdioTest {
         assertTrue("the message may have gone out" in answer, answer)
     }
 
+    @Test
+    fun `standalone agy CLI auto-attaches live ancestor, resolves tools, and stops once owner exits`() = runBlocking {
+        val state = Files.createDirectories(dir.resolve("state"))
+        Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
+        val agyEnv = agyEnv(state)
+        val harness = ProcessBuilder("/bin/sh", "-c", "read _").start()
+        try {
+            val owners = PeerOwnerProcesses()
+            val owner = checkNotNull(owners.capture(harness.pid()))
+            val name = "agy-${owner.pid}"
+            val store = PeerStore(dir)
+            val outer = checkNotNull(owners.capture(ProcessHandle.current().pid()))
+            registerKey(store, "outer", outer)
+            val registeredBodies = mutableListOf<String>()
+            val seenBearers = mutableListOf<String>()
+            val processes = FakePeerStdioProcesses(
+                ancestors = { listOf(owner, outer) },
+                live = owners::live,
+                standaloneAgy = { owner },
+            )
+            val stdio = PeerMcpStdio(
+                env = agyEnv,
+                processes = processes,
+                post = agyAttachPost(store, owner, registeredBodies, seenBearers),
+            )
+
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            val body = Json.parseToJsonElement(registeredBodies.single()).jsonObject
+            assertEquals(name, JsonScalars.str(body, "name"))
+            assertEquals(McpHarness.AGY.definition.wire, JsonScalars.str(body, "harness"))
+            assertEquals(false, body["nativeInbox"]?.jsonPrimitive?.booleanOrNull)
+            val expectedKey = Files.readString(store.keyFile(name)).trim()
+            assertEquals(listOf(expectedKey), seenBearers)
+
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            assertEquals(1, registeredBodies.size, "subsequent calls reuse the attached standalone agy peer")
+
+            val retirement = PeerOwnerRetirement(store, LogSink {})
+            assertFalse(retirement.retired(name))
+            harness.outputStream.close()
+            harness.waitFor()
+            val denied = checkNotNull(stdio.answer(TOOL_CALL))
+            assertTrue("no live auto-subscribed harness owns this MCP session" in denied, denied)
+            assertTrue(retirement.retired(name))
+            assertNull(store.get(name))
+            assertFalse(Files.exists(store.keyFile(name)))
+        } finally {
+            harness.destroyForcibly().waitFor()
+        }
+    }
+
+    private fun agyEnv(state: Path): EnvReader = EnvReader { key ->
+        when (key) {
+            "SPLICE_CONFIG" -> dir.resolve("splice.toml").toString()
+            "SPLICE_STATE_DIR" -> state.toString()
+            else -> null
+        }
+    }
+
+    private fun agyAttachPost(
+        store: PeerStore,
+        owner: NativeProcess,
+        registeredBodies: MutableList<String>,
+        seenBearers: MutableList<String>,
+    ): PeerMcpPost = PeerMcpPost { endpoint, bearer, body, _ ->
+        if (endpoint.endsWith("/api/peers")) {
+            assertEquals("mgmt-secret", bearer)
+            registeredBodies += body
+            val req = Json.parseToJsonElement(body).jsonObject
+            val registered = runBlocking {
+                val peerReq = PeerRequest(
+                    name = checkNotNull(JsonScalars.str(req, "name")),
+                    cwd = checkNotNull(JsonScalars.str(req, "cwd")),
+                    sendTo = listOf("*"),
+                    owner = owner,
+                    nativeInbox = req["nativeInbox"]?.jsonPrimitive?.booleanOrNull == true,
+                    harness = JsonScalars.str(req, "harness"),
+                )
+                store.register(peerReq, emptySet()) as PeerRegistration.Registered
+            }
+            val reply = """{"name":"${registered.config.name}","sessionId":"${registered.config.sessionId}"}"""
+            PostReading.Answered(ControlReply(HttpURLConnection.HTTP_CREATED, reply))
+        } else {
+            seenBearers += bearer
+            PostReading.Answered(ControlReply(HttpURLConnection.HTTP_OK, OK_REPLY))
+        }
+    }
+
+    @Test
+    fun `LivePeerStdioProcesses detects standalone agy and defers to Desktop seatd-pipe or closer harnesses`() {
+        val parent = ProcessHandle.current().parent().orElseThrow().pid()
+        val grandparent = ProcessHandle.current().parent().flatMap { it.parent() }.orElse(null)?.pid()
+
+        val agyProc = Files.createDirectories(dir.resolve("proc-agy"))
+        val agyParent = Files.createDirectories(agyProc.resolve(parent.toString()))
+        Files.createSymbolicLink(agyParent.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
+        val standalone = LivePeerStdioProcesses(PeerOwnerProcesses(proc = agyProc)).standaloneAgyAncestor()
+        assertEquals(parent, standalone?.pid)
+
+        if (grandparent != null) {
+            val desktopProc = Files.createDirectories(dir.resolve("proc-desktop"))
+            val gpDir = Files.createDirectories(desktopProc.resolve(grandparent.toString()))
+            Files.createSymbolicLink(gpDir.resolve("exe"), Path.of("/home/someone/.local/lib/seatd/seatd"))
+            Files.write(gpDir.resolve("cmdline"), "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000".toByteArray())
+            val pDir = Files.createDirectories(desktopProc.resolve(parent.toString()))
+            Files.createSymbolicLink(pDir.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
+            assertNull(
+                LivePeerStdioProcesses(PeerOwnerProcesses(proc = desktopProc)).standaloneAgyAncestor(),
+                "Desktop seatd-pipe sessions must not auto-attach as standalone agy",
+            )
+
+            val nestedClaudeProc = Files.createDirectories(dir.resolve("proc-nested-claude"))
+            val agyGp = Files.createDirectories(nestedClaudeProc.resolve(grandparent.toString()))
+            Files.createSymbolicLink(agyGp.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
+            val claudeP = Files.createDirectories(nestedClaudeProc.resolve(parent.toString()))
+            Files.createSymbolicLink(claudeP.resolve("exe"), Path.of("/usr/local/bin/claude"))
+            assertNull(
+                LivePeerStdioProcesses(PeerOwnerProcesses(proc = nestedClaudeProc)).standaloneAgyAncestor(),
+                "a closer claude ancestor must not be hijacked as standalone agy",
+            )
+        }
+    }
+
     private suspend fun registerKey(store: PeerStore, name: String, owner: NativeProcess): String {
         val request = PeerRequest(name, dir.toString(), listOf("*"), owner, harness = "agy")
         val registered = store.register(request, emptySet()) as PeerRegistration.Registered
@@ -150,10 +284,13 @@ class PeerMcpStdioTest {
     private class FakePeerStdioProcesses(
         private val ancestors: () -> List<NativeProcess>,
         private val live: (NativeProcess) -> Boolean,
+        private val standaloneAgy: () -> NativeProcess? = { null },
     ) : PeerStdioProcesses {
         override fun ancestors(): List<NativeProcess> = ancestors.invoke()
 
         override fun live(owner: NativeProcess): Boolean = live.invoke(owner)
+
+        override fun standaloneAgyAncestor(): NativeProcess? = standaloneAgy.invoke()
     }
 }
 

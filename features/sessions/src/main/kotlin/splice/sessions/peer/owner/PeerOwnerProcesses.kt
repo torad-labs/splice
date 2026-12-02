@@ -49,15 +49,22 @@ public class PeerOwnerProcesses(
         return base in PLAIN_SHELL_PROGRAMS
     }
 
-    /** The nearest ancestor running a known harness binary (plus [extra]), with both its binary name and identity. */
-    public fun harnessAncestor(extra: Set<String> = emptySet()): OwnedHarness? {
-        val programs = harnessPrograms(extra)
-        return generateSequence(ProcessHandle.current().parent().orElse(null)) { it.parent().orElse(null) }
+    /** Nearest harness process, unless its [enclosingOwners] entry names an ancestor that owns its session. */
+    public fun harnessAncestor(
+        extra: Set<String> = emptySet(),
+        enclosingOwners: Map<String, String> = emptyMap(),
+    ): OwnedHarness? {
+        val programs = harnessPrograms(extra) + enclosingOwners.values
+        val ancestors = generateSequence(ProcessHandle.current().parent().orElse(null)) { it.parent().orElse(null) }
             .take(PEER_OWNER_ANCESTORS)
-            .firstNotNullOfOrNull { handle ->
-                val name = program(handle.pid())?.takeIf { it in programs } ?: return@firstNotNullOfOrNull null
+            .mapNotNull { handle ->
+                val name = program(handle.pid())?.takeIf { it in programs } ?: return@mapNotNull null
                 capture(handle)?.let { OwnedHarness(name, it) }
-            }
+            }.iterator()
+        if (!ancestors.hasNext()) return null
+        val nearest = ancestors.next()
+        val enclosing = enclosingOwners[nearest.program] ?: return nearest
+        return ancestors.asSequence().firstOrNull { it.program == enclosing } ?: nearest
     }
 
     /** The nearest actual ancestor with a recognized executable; an unknown shell remains an unowned registration. */

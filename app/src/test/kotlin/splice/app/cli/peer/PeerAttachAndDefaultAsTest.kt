@@ -224,7 +224,7 @@ class PeerAttachAndDefaultAsTest {
         val capture = RequestCapture()
         val reply = """{"name":"seatd-pipe-ab12cd34","sessionId":"s-agy",""" +
             """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
-        val code = attachHookWithProcesses(dir, processes, reply, capture)
+        val code = attachWithProcesses(dir, processes, reply, capture, hook = true)
         assertEquals(PeerExit.DONE, code.code, code.err)
         assertEquals("", code.out)
 
@@ -255,6 +255,40 @@ class PeerAttachAndDefaultAsTest {
         assertMcpListPeersResolves(dir, processes, peerKey)
     }
 
+    @Test
+    fun `standalone agy CLI attaches with antigravity harness and helper inbox and resolves through PeerMcpStdio`(
+        @TempDir dir: Path,
+    ) {
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val proc = Files.createDirectories(dir.resolve("proc-agy"))
+        val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
+        Files.createSymbolicLink(parentDir.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
+        val processes = PeerOwnerProcesses(proc = proc)
+        val capture = RequestCapture()
+        val expectedName = "agy-$parentPid"
+        val reply = """{"name":"$expectedName","sessionId":"s-agy-cli",""" +
+            """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
+        val ran = attachWithProcesses(dir, processes, reply, capture)
+        assertEquals(PeerExit.DONE, ran.code, ran.err)
+
+        val body = Json.parseToJsonElement(capture.body).jsonObject
+        val ownerJson = checkNotNull(body["owner"]?.jsonObject)
+        assertEquals(expectedName, JsonScalars.str(body, "name"))
+        assertEquals("antigravity", JsonScalars.str(body, "harness"))
+        assertEquals("false", JsonScalars.str(body, "nativeInbox"))
+        assertEquals(parentPid.toString(), JsonScalars.str(ownerJson, "pid"))
+
+        val owner = NativeProcess(
+            pid = parentPid,
+            procStart = checkNotNull(JsonScalars.str(ownerJson, "procStart")),
+            pidDomain = checkNotNull(JsonScalars.str(ownerJson, "pidDomain")),
+        )
+        val store = PeerStore(dir)
+        val req = PeerRequest(expectedName, dir.toAbsolutePath().toString(), listOf("*"), owner, false, "antigravity")
+        val registered = runBlocking { store.register(req, emptySet()) as PeerRegistration.Registered }
+        assertMcpListPeersResolves(dir, processes, Files.readString(registered.keyFile).trim())
+    }
+
     private fun multiCallSeatdPipeProcesses(dir: Path, parentPid: Long): PeerOwnerProcesses {
         val proc = Files.createDirectories(dir.resolve("proc"))
         val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
@@ -264,11 +298,12 @@ class PeerAttachAndDefaultAsTest {
         return PeerOwnerProcesses(proc = proc)
     }
 
-    private fun attachHookWithProcesses(
+    private fun attachWithProcesses(
         dir: Path,
         processes: PeerOwnerProcesses,
         reply: String,
         capture: RequestCapture,
+        hook: Boolean = false,
     ): PeerRun {
         val session = "ab12cd34-1111-2222-3333-444444444444"
         val hookPayload = """{"hook_event_name":"SessionStart","session_id":"$session",""" +
@@ -278,7 +313,7 @@ class PeerAttachAndDefaultAsTest {
         return withServer(dir, StubReply(201, reply), capture) { base ->
             val envReader = EnvReader { base[it] }
             val errOut = TerminalOutput { err.appendLine(it) }
-            val hooks = HarnessHook({ hookPayload }, StreamTerminal { false }, errOut)
+            val hooks = HarnessHook({ if (hook) hookPayload else "" }, StreamTerminal { !hook }, errOut)
             val result = PeerAttachVerb(
                 PeerCall(envReader, errOut),
                 TerminalOutput { out.appendLine(it) },
@@ -286,7 +321,7 @@ class PeerAttachAndDefaultAsTest {
                 envReader,
                 hooks,
                 processes,
-            ).run(listOf("--hook"))
+            ).run(if (hook) listOf("--hook") else emptyList())
             PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
         }
     }

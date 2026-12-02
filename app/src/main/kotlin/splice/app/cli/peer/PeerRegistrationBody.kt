@@ -48,11 +48,11 @@ internal object PeerRegistrationBody {
         name: String,
         values: Map<String, String>,
         owner: NativeProcess?,
-        nativeInbox: Boolean = false,
+        nativeInbox: Boolean? = null,
         harness: String? = null,
     ): JsonObject = buildJsonObject {
         put("name", name)
-        if (nativeInbox) put("nativeInbox", true)
+        nativeInbox?.let { put("nativeInbox", it) }
         harness?.let { put("harness", it) }
         owner?.let {
             putJsonObject("owner") {

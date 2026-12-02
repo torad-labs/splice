@@ -12,7 +12,6 @@ import splice.core.topology.PEER_NAME_PATTERN
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import java.nio.file.Path
 
@@ -21,6 +20,7 @@ private const val HARNESS_FLAG = "--harness"
 private const val ATTACH_NAME_FLAG = "--name"
 private const val DEFAULT_ATTACH_PREFIX = "peer"
 private const val DESKTOP_PEER_BRIDGE = "seatd-pipe"
+internal val agyBridgeOwner: Map<String, String> = mapOf(McpHarness.AGY.wire to DESKTOP_PEER_BRIDGE)
 
 // why: peer names follow PEER_NAME_PATTERN (1 letter + up to 31 alnum/dash = 32 chars total).
 private const val MAX_ATTACH_NAME_LEN = 32
@@ -64,8 +64,7 @@ internal class PeerAttachVerb(
                 "--harness cannot be a plain shell ($harness); pass a harness binary or --owner <pid>",
             )
         }
-        val bridge = DESKTOP_PEER_BRIDGE.takeIf { look.active }
-        val extra = PeerRegistrationBody.extraPrograms(env, processes) + listOfNotNull(harness, bridge)
+        val extra = PeerRegistrationBody.extraPrograms(env, processes) + listOfNotNull(harness)
         val resolved = resolveOwner(parsed.values["--owner"], extra)
         val explicitName = explicitName(parsed)
         return when {
@@ -76,7 +75,10 @@ internal class PeerAttachVerb(
                 name = deriveName(explicitName, harness, resolved, look),
                 cwd = resolveCwd(parsed, look),
                 owner = resolved.process,
-                nativeHarness = McpHarness.AGY.definition.wire.takeIf { resolved.program == DESKTOP_PEER_BRIDGE },
+                harness = McpHarness.AGY.definition.wire.takeIf {
+                    resolved.program == McpHarness.AGY.wire || resolved.program == DESKTOP_PEER_BRIDGE
+                },
+                nativeInbox = resolved.program == DESKTOP_PEER_BRIDGE,
             )
         }
     }
@@ -92,8 +94,8 @@ internal class PeerAttachVerb(
             plan.name,
             parsed.values + ("--cwd" to plan.cwd),
             plan.owner,
-            nativeInbox = plan.nativeHarness != null,
-            harness = plan.nativeHarness,
+            nativeInbox = plan.harness?.let { plan.nativeInbox },
+            harness = plan.harness,
         )
         val key = call.managementKey() ?: return look.keep(PeerExit.REFUSED)
         return when (val answer = call.call("POST", "/api/peers", key, body)) {
@@ -110,7 +112,7 @@ internal class PeerAttachVerb(
             val captured = explicitPid.toLongOrNull()?.let(processes::capture) ?: return null
             return ResolvedOwner(program = null, process = captured)
         }
-        val ancestor: OwnedHarness? = processes.harnessAncestor(extra)
+        val ancestor = processes.harnessAncestor(extra, agyBridgeOwner)
         return ResolvedOwner(program = ancestor?.program, process = ancestor?.process)
     }
 
@@ -164,7 +166,8 @@ private sealed class AttachPlan {
         val name: String,
         val cwd: String,
         val owner: NativeProcess?,
-        val nativeHarness: String?,
+        val harness: String?,
+        val nativeInbox: Boolean,
     ) : AttachPlan()
 }
 

@@ -128,7 +128,8 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
     private suspend fun dispatch(message: HarnessPeerMessage, peer: PeerConfig): SendOutcome {
         val config = config(parts.store.harnesses[peer.name])
         return when {
-            config?.driver == HarnessPeerProtocol.ACP -> acp.deliver(message.copy(inbox = ownerRecord(peer.name)))
+            config?.driver == HarnessPeerProtocol.ACP && peer.name in parts.store.nativeInboxes ->
+                acp.deliver(message.copy(inbox = ownerRecord(peer.name)))
             message.target.sessionId != peer.sessionId -> native.deliver(message)
             peer.name in parts.store.codexThreads -> codex.deliver(message)
             else -> native.deliver(message)

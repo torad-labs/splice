@@ -139,13 +139,18 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
     }
 
     private fun nativeInbox(body: JsonObject?, driver: HarnessPeerProtocol?): Boolean? = when (driver) {
-        HarnessPeerProtocol.NATIVE, HarnessPeerProtocol.ACP -> true
+        HarnessPeerProtocol.NATIVE -> true
+        HarnessPeerProtocol.ACP -> if (PeerReplies.string(body, "harness") == McpHarness.AGY.definition.wire) {
+            optionalNativeInbox(body, default = true)
+        } else {
+            true
+        }
         HarnessPeerProtocol.COMMAND, HarnessPeerProtocol.WEBHOOK -> false
-        HarnessPeerProtocol.CODEX, null -> legacyNativeInbox(body)
+        HarnessPeerProtocol.CODEX, null -> optionalNativeInbox(body, default = false)
     }
 
-    private fun legacyNativeInbox(body: JsonObject?): Boolean? {
-        if (body == null || !body.containsKey("nativeInbox")) return false
+    private fun optionalNativeInbox(body: JsonObject?, default: Boolean): Boolean? {
+        if (body == null || !body.containsKey("nativeInbox")) return default
         return (body["nativeInbox"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
     }
 

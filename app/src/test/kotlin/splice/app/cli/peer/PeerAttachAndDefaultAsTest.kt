@@ -224,7 +224,7 @@ class PeerAttachAndDefaultAsTest {
         val capture = RequestCapture()
         val reply = """{"name":"seatd-pipe-ab12cd34","sessionId":"s-agy",""" +
             """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
-        val code = attachHookWithProcesses(dir, processes, reply, capture)
+        val code = attachWithProcesses(dir, processes, reply, capture, hook = true)
         assertEquals(PeerExit.DONE, code.code, code.err)
         assertEquals("", code.out)
 
@@ -247,12 +247,86 @@ class PeerAttachAndDefaultAsTest {
                 cwd = dir.toAbsolutePath().toString(),
                 sendTo = listOf("*"),
                 owner = owner,
+                nativeInbox = true,
                 harness = "antigravity",
             )
             store.register(req, emptySet()) as PeerRegistration.Registered
         }
         val peerKey = Files.readString(registered.keyFile).trim()
         assertMcpListPeersResolves(dir, processes, peerKey)
+    }
+
+    @Test
+    fun `standalone agy CLI attaches with antigravity harness and helper inbox and resolves through PeerMcpStdio`(
+        @TempDir dir: Path,
+    ) {
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val proc = Files.createDirectories(dir.resolve("proc-agy"))
+        val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
+        Files.createSymbolicLink(parentDir.resolve("exe"), Path.of("/home/someone/.local/bin/agy"))
+        val processes = PeerOwnerProcesses(proc = proc)
+        val capture = RequestCapture()
+        val expectedName = "agy-$parentPid"
+        val reply = """{"name":"$expectedName","sessionId":"s-agy-cli",""" +
+            """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
+        val ran = attachWithProcesses(dir, processes, reply, capture)
+        assertEquals(PeerExit.DONE, ran.code, ran.err)
+
+        val body = Json.parseToJsonElement(capture.body).jsonObject
+        val ownerJson = checkNotNull(body["owner"]?.jsonObject)
+        assertEquals(expectedName, JsonScalars.str(body, "name"))
+        assertEquals("antigravity", JsonScalars.str(body, "harness"))
+        assertEquals("false", JsonScalars.str(body, "nativeInbox"))
+        assertEquals(parentPid.toString(), JsonScalars.str(ownerJson, "pid"))
+
+        val owner = NativeProcess(
+            pid = parentPid,
+            procStart = checkNotNull(JsonScalars.str(ownerJson, "procStart")),
+            pidDomain = checkNotNull(JsonScalars.str(ownerJson, "pidDomain")),
+        )
+        val store = PeerStore(dir)
+        val req = PeerRequest(expectedName, dir.toAbsolutePath().toString(), listOf("*"), owner, false, "antigravity")
+        val registered = runBlocking { store.register(req, emptySet()) as PeerRegistration.Registered }
+        assertMcpListPeersResolves(dir, processes, Files.readString(registered.keyFile).trim())
+    }
+
+    @Test
+    fun `repeated attach beneath Desktop JVM preserves its native agy peer and key`(@TempDir dir: Path) {
+        val proc = Files.createDirectory(dir.resolve("proc"))
+        val agy = ProcessHandle.current()
+        val launcher = agy.parent().orElseThrow()
+        for ((process, binary) in listOf(agy to "agy", launcher to "java")) {
+            val pidDir = Files.createDirectory(proc.resolve(process.pid().toString()))
+            Files.createSymbolicLink(pidDir.resolve("exe"), Path.of("/bin", binary))
+        }
+        val caller = ProcessBuilder("/bin/sh", "-c", "read _").start()
+        try {
+            val processes = PeerOwnerProcesses(proc = proc, caller = caller.toHandle())
+            val owner = checkNotNull(processes.capture(launcher.pid()))
+            val store = PeerStore(dir)
+            val request = PeerRequest("desktop", dir.toString(), listOf("*"), owner, true, "antigravity")
+            val peer = runBlocking { store.register(request, emptySet()) as PeerRegistration.Registered }
+            val key = Files.readAllBytes(peer.keyFile)
+            DesktopPeerAttachServer(dir, store).use { server ->
+                val base = envOf(dir, server.port)
+                for (env in listOf(base + (PEER_NAME_ENV to "desktop"), base)) {
+                    val result = runAttach(processes, env, listOf("--json"))
+                    assertEquals(PeerExit.DONE, result.code, result.err)
+                    val reply = Json.parseToJsonElement(result.out).jsonObject
+                    assertEquals("desktop", JsonScalars.str(reply, "name"))
+                    assertEquals(peer.config.sessionId, JsonScalars.str(reply, "sessionId"))
+                    assertEquals(peer.keyFile.toString(), JsonScalars.str(reply, "keyFile"))
+                    val current = PeerStore(dir)
+                    assertEquals(listOf("desktop"), current.list().map { it.name })
+                    assertEquals(setOf("desktop"), current.nativeInboxes)
+                    assertEquals(owner, current.nativeOwners["desktop"])
+                    val unchanged = key.contentEquals(Files.readAllBytes(peer.keyFile))
+                    assertTrue(unchanged, "attach rotated the native peer key")
+                }
+            }
+        } finally {
+            caller.destroyForcibly().waitFor()
+        }
     }
 
     private fun multiCallSeatdPipeProcesses(dir: Path, parentPid: Long): PeerOwnerProcesses {
@@ -264,31 +338,41 @@ class PeerAttachAndDefaultAsTest {
         return PeerOwnerProcesses(proc = proc)
     }
 
-    private fun attachHookWithProcesses(
+    private fun attachWithProcesses(
         dir: Path,
         processes: PeerOwnerProcesses,
         reply: String,
         capture: RequestCapture,
+        hook: Boolean = false,
     ): PeerRun {
         val session = "ab12cd34-1111-2222-3333-444444444444"
         val hookPayload = """{"hook_event_name":"SessionStart","session_id":"$session",""" +
             """"cwd":"${dir.toAbsolutePath()}"}"""
+        return withServer(dir, StubReply(201, reply), capture) { base ->
+            runAttach(processes, base, if (hook) listOf("--hook") else emptyList(), if (hook) hookPayload else "")
+        }
+    }
+
+    private fun runAttach(
+        processes: PeerOwnerProcesses,
+        env: Map<String, String>,
+        args: List<String>,
+        payload: String = "",
+    ): PeerRun {
         val out = StringBuilder()
         val err = StringBuilder()
-        return withServer(dir, StubReply(201, reply), capture) { base ->
-            val envReader = EnvReader { base[it] }
-            val errOut = TerminalOutput { err.appendLine(it) }
-            val hooks = HarnessHook({ hookPayload }, StreamTerminal { false }, errOut)
-            val result = PeerAttachVerb(
-                PeerCall(envReader, errOut),
-                TerminalOutput { out.appendLine(it) },
-                errOut,
-                envReader,
-                hooks,
-                processes,
-            ).run(listOf("--hook"))
-            PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
-        }
+        val reader = EnvReader { env[it] }
+        val errOut = TerminalOutput { err.appendLine(it) }
+        val hooks = HarnessHook({ payload }, StreamTerminal { payload.isEmpty() }, errOut)
+        val result = PeerAttachVerb(
+            PeerCall(reader, errOut),
+            TerminalOutput { out.appendLine(it) },
+            errOut,
+            reader,
+            hooks,
+            processes,
+        ).run(args)
+        return PeerRun(result ?: PeerExit.BAD_USAGE, out.toString(), err.toString())
     }
 
     private fun assertMcpListPeersResolves(dir: Path, processes: PeerOwnerProcesses, expectedKey: String) {

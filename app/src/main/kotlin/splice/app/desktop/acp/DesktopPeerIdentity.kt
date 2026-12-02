@@ -53,7 +53,7 @@ internal class DesktopPeerIdentity(
             name,
             mapOf("--cwd" to cwd.toString()),
             owner,
-            nativeInbox = native,
+            nativeInbox = true.takeIf { native },
             harness = harness,
         )
         val call = PeerCall(env, TerminalOutput { log("[antigravity] $it\n") }, ownerProcesses = processes)

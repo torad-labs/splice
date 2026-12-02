@@ -29,14 +29,14 @@ internal enum class TransportFailurePhase { CONNECT, POST_SEND }
 
 /** The failure chain both halves read: the verdict below and the name TransportFaultLine gives, so the
  *  two cannot read different chains. */
-internal object FailureChain {
+public object FailureChain {
     /** [e] and its causes, at most MAX_CAUSE_DEPTH of them. OkHttp hands a Throwable its call thread caught
      *  over as IOException("canceled due to …") with that Throwable as the cause (RealCall.AsyncCall, 5.3.2:
      *  initCause), so a refused thread start is a link of this chain. */
-    fun links(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause }.take(MAX_CAUSE_DEPTH)
+    public fun links(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause }.take(MAX_CAUSE_DEPTH)
 
     /** V4-307: a thread start the host refused, in the JDK's own words (HotSpot, JDK 21). */
-    fun refusedThreadStart(t: Throwable): Boolean =
+    internal fun refusedThreadStart(t: Throwable): Boolean =
         t is OutOfMemoryError && t.message?.startsWith(NATIVE_THREAD_REFUSED) == true
 
     private const val NATIVE_THREAD_REFUSED = "unable to create native thread"

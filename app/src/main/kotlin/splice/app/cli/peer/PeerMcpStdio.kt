@@ -13,20 +13,22 @@ import splice.app.control.peer.PeerMcpWire
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.control.mcp.inprocess.InProcessMcpServer
-import splice.core.config.KeyStorePath
+import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.owner.PeerOwnerProcesses
-import splice.sessions.peer.store.PeerStore
 
 /** Owner ancestry and liveness source for [PeerMcpStdio]. */
 internal interface PeerStdioProcesses {
     fun ancestors(): List<NativeProcess>
 
     fun live(owner: NativeProcess): Boolean
+
+    fun agyHarness(): OwnedHarness? = null
 }
 
 /** Control-plane POST transport for [PeerMcpStdio]. */
@@ -39,6 +41,10 @@ internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses 
     override fun ancestors(): List<NativeProcess> = processes.ancestors()
 
     override fun live(owner: NativeProcess): Boolean = processes.live(owner)
+
+    override fun agyHarness(): OwnedHarness? =
+        processes.harnessAncestor(enclosingOwners = agyBridgeOwner)
+            ?.takeIf { it.program == McpHarness.AGY.wire || it.program == DESKTOP_PEER_BRIDGE }
 }
 
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */
@@ -48,8 +54,9 @@ internal class PeerMcpStdio(
     private val post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
 ) {
     private val protocol = InProcessMcpHost { _, _, _ -> UnboundPeerTools }
-    private val endpoint = "http://127.0.0.1:${AdminSupport.controlPort(env)}$PEER_MCP_ENDPOINT"
-    private val settings = KeyStorePath.defaultPath(env).toAbsolutePath().parent
+    private val controlBase = "http://127.0.0.1:${AdminSupport.controlPort(env)}"
+    private val endpoint = "$controlBase$PEER_MCP_ENDPOINT"
+    private val owner = PeerStdioOwner(env, processes, post, "$controlBase/api/peers")
     private var binding: OwnedPeer? = null
 
     suspend fun run(args: List<String>): Int? {
@@ -70,13 +77,16 @@ internal class PeerMcpStdio(
 
     private fun forward(line: String, id: JsonElement?): String? {
         val hadCached = binding != null
-        val firstKey = liveKey(binding ?: resolve()?.also { binding = it })
+        val resolved = binding?.let { ResolvedPeer(it) } ?: owner.resolve()
+        binding = resolved.owned
+        val firstKey = liveKey(binding)
         if (firstKey == null) {
             binding = null
+            val failure = resolved.failure
             return if (hadCached) {
-                retryResolved(line, id, rejectedKey = null, fallback = null)
+                retryResolved(line, id, rejectedKey = null, fallback = failure)
             } else {
-                unavailable(id, null)
+                unavailable(id, failure)
             }
         }
         val firstResult = post(endpoint, firstKey, line, CALL_TIMEOUT_MS)
@@ -97,10 +107,12 @@ internal class PeerMcpStdio(
         rejectedKey: String?,
         fallback: PostReading?,
     ): String? {
-        val freshKey = liveKey(resolve()?.also { binding = it })
+        val resolved = owner.resolve()
+        binding = resolved.owned
+        val freshKey = liveKey(binding)
         if (freshKey == null || freshKey == rejectedKey) {
             binding = null
-            return unavailable(id, fallback)
+            return unavailable(id, resolved.failure ?: fallback)
         }
         val retryResult = post(endpoint, freshKey, line, CALL_TIMEOUT_MS)
         val okBody = okBody(retryResult)
@@ -128,30 +140,6 @@ internal class PeerMcpStdio(
                 put("result", UnboundPeerTools.unavailable(reason))
             }.toString()
         }
-    }
-
-    private fun resolve(): OwnedPeer? {
-        // Reopen the store so discovery can see registrations made after stdio was launched.
-        val current = PeerStore(settings)
-        val owners = current.nativeOwners
-        val candidates = current.list().filter { it.name in current.harnesses || it.name in current.codexThreads }
-        val namedThread = env(CODEX_THREAD_ENV)
-        val match = processes.ancestors().firstNotNullOfOrNull { owner ->
-            val matching = candidates.filter { owners[it.name] == owner }
-            matching.singleOrNull() ?: matching.singleOrNull { current.codexThreads[it.name]?.thread == namedThread }
-                ?.takeIf { namedThread != null }
-        } ?: return null
-        val owner = owners[match.name] ?: return null
-        return OwnedPeer(match.name, match.sessionId, owner, current)
-    }
-
-    private data class OwnedPeer(
-        val name: String,
-        val sessionId: String,
-        val owner: NativeProcess,
-        val store: PeerStore,
-    ) {
-        fun key(): String? = store.ownedKeys.read(name, sessionId, owner)
     }
 }
 

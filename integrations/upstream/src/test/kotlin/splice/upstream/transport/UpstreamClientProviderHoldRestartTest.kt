@@ -168,10 +168,13 @@ class UpstreamClientProviderHoldRestartTest {
             respond(
                 """{"error":{"type":"usage_limit_reached","resets_at":$reset,"limit_window_minutes":10080}}""",
                 HttpStatusCode.TooManyRequests,
-                headersOf(),
+                headersOf("Retry-After", "61000"),
             )
         }
-        assertEnds<UpstreamFailed> { client(dir, refusing).posted(ctx(mutableListOf()), "{}") { error("unreachable") } }
+        val denied = assertEnds<UpstreamFailed> {
+            client(dir, refusing).posted(ctx(mutableListOf()), "{}") { error("unreachable") }
+        }
+        assertEquals(Instant.ofEpochSecond(reset), denied.cause.resumeAt)
 
         val calls = AtomicInteger()
         val recovered = MockEngine {

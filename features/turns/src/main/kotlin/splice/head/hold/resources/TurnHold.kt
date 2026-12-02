@@ -27,7 +27,7 @@ internal class TurnHold(
     fun wallLeftMs(): Long = wall.holdLeftMs()
 
     suspend fun hold(ask: HoldAsk): HoldEnd {
-        val soft = ask.probes == Probes.SOFT_LIFT
+        val soft = ask.probes == Probes.SOFT_LIFT || ask.probes == Probes.RETRY_AFTER
         surfaces.terminal.recovering(WaitLine(ask.cause, Recovery.Hold(ask.until, soft)))
         surfaces.terminal.holding(true)
         val now = wallClock()
@@ -69,7 +69,7 @@ internal class TurnHold(
         until = ask.until,
         cause = when (ask.probes) {
             Probes.CREDIT -> "credit"
-            Probes.FIRM, Probes.SOFT_LIFT, Probes.UNSTATED, Probes.NONE ->
+            Probes.FIRM, Probes.SOFT_LIFT, Probes.UNSTATED, Probes.NONE, Probes.RETRY_AFTER ->
                 if (ask.cause is FailureCause.Provider.Overloaded) "overload" else "limit"
         },
         login = ask.login,

@@ -92,7 +92,8 @@ internal class SessionWake(
         live().filter { it.sessionId == session }.forEach { record ->
             val current = record.sessionId?.let(endingOf::endingOf)
             if (current?.atMs == expected.atMs && current.head == head) {
-                safely(record, head) { release(head, record, SessionNote.RESET) }
+                val note = if (current.resetMs == null) SessionNote.RETRY else SessionNote.RESET
+                safely(record, head) { release(head, record, note) }
             }
         }
     }

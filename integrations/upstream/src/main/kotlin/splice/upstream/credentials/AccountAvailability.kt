@@ -33,17 +33,14 @@ internal object AccountAvailability {
      *  of the same command goes to the next login, and a restart restores the hold with the rest of the provider's
      *  word. A null [model] reads the whole login's windows alone: the login serves some model. */
     fun available(account: PoolAccount, at: Long, model: String? = null): Boolean =
-        selectable(account, at) && !account.quotaHeld && account.cooldown.planHold.live(model) == null &&
-            (account.cooldown.rateLimitReply == null || account.cooldown.remainingMs() <= 0L)
+        account.credentialStatus(at).selectable && !heldForSelection(account, model)
 
     /** The logins held on their plan for a turn of [model] that could otherwise serve, nearest reset first; ties keep
      *  [order]. */
     fun nearestHeld(order: List<PoolAccount>, at: Long, model: String? = null): List<PoolAccount> =
         order.filter { account ->
-            val held = account.quotaHeld || account.cooldown.providerUnavailableForMs() > 0L ||
-                account.cooldown.planHold.live(model) != null ||
-                (account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L)
-            held && account.credentialStatus(at).selectable
+            account.credentialStatus(at).selectable &&
+                (heldForSelection(account, model) || account.cooldown.providerUnavailableForMs() > 0L)
         }.sortedBy { blockedUntil(it, at, model) ?: Long.MAX_VALUE }
 
     /** Held only by the provider's short rate limit, its plan named spent by neither a hold nor a full reading: admission
@@ -53,8 +50,10 @@ internal object AccountAvailability {
     fun planRoom(account: PoolAccount, at: Long, model: String? = null): Boolean =
         !account.quotaHeld && account.cooldown.planHold.live(model) == null && !fullReading(account, at)
 
-    private fun selectable(account: PoolAccount, at: Long): Boolean =
-        account.credentialStatus(at).selectable && account.cooldown.unavailableForMs() <= 0L
+    private fun heldForSelection(account: PoolAccount, model: String?): Boolean =
+        account.cooldown.unavailableForMs() > 0L || account.quotaHeld ||
+            account.cooldown.planHold.live(model) != null ||
+            (account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L)
 
     /** The login a turn takes from [order], then the one it moves to when that one runs out: the first free login, or
      *  when every one is held, the one whose hold ends soonest. At most two; empty when none could serve. A warm
@@ -169,10 +168,10 @@ internal object AccountAvailability {
         val snapshot = account.quotaSnapshot
         val blocked = listOfNotNull(snapshot?.fiveHour, snapshot?.sevenDay).filter { exhausted(it, at) }
         val quotaReset = blocked.takeIf { account.quotaHeld }?.mapNotNull(QuotaWindow::resetsAt)?.maxOrNull()
-        // A short provider hold blocks selection while it runs ([available]), so it is a reset too: without it a pool
-        // whose only free login waits seconds read the next plan reset, a day away, as its earliest.
-        val shortHold = account.cooldown.remainingMs().takeIf { account.cooldown.rateLimitReply != null } ?: 0L
-        val remaining = maxOf(account.cooldown.providerUnavailableForMs(), shortHold)
+        // Rank by when selection opens, including local backoff that never became a stored provider reset.
+        val cooldown = account.cooldown
+        val shortHold = cooldown.remainingMs().takeIf { cooldown.rateLimitReply != null } ?: 0L
+        val remaining = maxOf(cooldown.providerUnavailableForMs(), cooldown.unavailableForMs(), shortHold)
         // Vendors stamp a reset in epoch seconds while the pool's clock runs in milliseconds; a part second rounds up.
         val wholeSeconds = TimeUnit.MILLISECONDS.toSeconds(remaining)
         val extraSecond = if (TimeUnit.SECONDS.toMillis(wholeSeconds) == remaining) 0L else 1L

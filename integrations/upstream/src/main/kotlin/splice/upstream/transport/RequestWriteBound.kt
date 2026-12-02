@@ -25,6 +25,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.Response
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -133,7 +134,7 @@ internal class StallWatch(private val tickMs: Long) {
                 writes.forEach { it.check(table, now) }
             }
         }
-        Cancellables.discard(checked, "a tick that failed is the next tick's to redo; the ticker outlives it")
+        HandledFailures.recordResult(checked, "upstream.request_write_bound.tick")
     }
 
     private fun table(writes: List<WatchedWrite>): SendQueueTable? {

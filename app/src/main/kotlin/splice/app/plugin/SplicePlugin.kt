@@ -1,0 +1,188 @@
+// Bundled Splice Claude Code plugin and standalone agent skills: packaged in splice.jar under splice/plugin/ and laid
+// into ~/.claude/skills/splice (splice@skills-dir) and ~/.agents/skills/ only where no user-authored files sit in the
+// way.
+package splice.app.plugin
+
+import splice.core.config.UserHome
+import splice.core.util.Cancellables
+import splice.core.util.EnvReader
+import splice.core.util.SafeFailureText
+import splice.core.util.SecureFile
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+
+/** What laying the bundled plugin or a standalone skill into one folder did. */
+internal sealed class PluginLayResult {
+    abstract val dir: Path
+
+    data class Written(override val dir: Path) : PluginLayResult()
+    data class Current(override val dir: Path) : PluginLayResult()
+    data class SkippedUserOwned(override val dir: Path) : PluginLayResult()
+    data class Failed(override val dir: Path, val why: String) : PluginLayResult()
+}
+
+/** What retiring Splice's managed plugin or a standalone skill from one folder did. */
+internal sealed class PluginRetireResult {
+    abstract val dir: Path
+
+    data class Removed(override val dir: Path) : PluginRetireResult()
+    data class Absent(override val dir: Path) : PluginRetireResult()
+    data class SkippedUserOwned(override val dir: Path) : PluginRetireResult()
+    data class Failed(override val dir: Path, val why: String) : PluginRetireResult()
+}
+
+/** State of one managed install target on disk. */
+internal sealed class PluginTargetState {
+    data object Installed : PluginTargetState()
+    data object Outdated : PluginTargetState()
+    data object NotInstalled : PluginTargetState()
+    data object UserOwned : PluginTargetState()
+    data class Error(val why: String) : PluginTargetState()
+}
+
+/** Status snapshot for one managed target directory. */
+internal data class PluginTargetStatus(
+    val label: String,
+    val dir: Path,
+    val state: PluginTargetState,
+)
+
+/** Combined outcome of laying the Claude Code plugin and the standalone agent skills. */
+internal data class PluginDefaultsLay(
+    val plugin: PluginLayResult,
+    val agentSkills: List<PluginLayResult>,
+) {
+    fun all(): List<PluginLayResult> = listOf(plugin) + agentSkills
+}
+
+/** Combined outcome of retiring the Claude Code plugin and the standalone agent skills. */
+internal data class PluginDefaultsRetire(
+    val plugin: PluginRetireResult,
+    val agentSkills: List<PluginRetireResult>,
+) {
+    fun all(): List<PluginRetireResult> = listOf(plugin) + agentSkills
+}
+
+/** Reads, installs, inspects, and retires the bundled Splice plugin without touching user-authored files. */
+internal class SplicePlugin(classLoader: ClassLoader? = null) {
+    private val resources = SplicePluginResources(classLoader)
+    private val files = SplicePluginFiles(resources)
+    private val retired = SplicePluginRetiredSkills(resources)
+
+    /** Names of the bundled skills shipped inside the Splice plugin. */
+    fun skillNames(): List<String> = resources.skillNames()
+
+    /** Reads one bundled skill's SKILL.md markdown, or null when [name] is not a bundled skill. */
+    fun readSkill(name: String): String? = resources.readSkill(name)
+
+    /** Default Claude Code plugin folder: `<claudeDir>/skills/splice`. */
+    fun defaultPluginDir(env: EnvReader): Path =
+        UserHome.claudeDir(env).resolve(PLUGIN_SKILLS_DIR).resolve(SPLICE_PLUGIN_NAME)
+
+    /** Default standalone agent skills parent folder: `<home>/.agents/skills`. */
+    fun defaultAgentsSkillsDir(env: EnvReader): Path =
+        UserHome.dir(env).resolve(PLUGIN_AGENTS_DIR).resolve(PLUGIN_SKILLS_DIR)
+
+    /** Custom plugin target for `--dir <path>`: `<path>/splice`. */
+    fun customPluginDir(baseDir: Path): Path =
+        baseDir.toAbsolutePath().normalize().resolve(SPLICE_PLUGIN_NAME)
+
+    /** Lays the Claude Code plugin and the standalone agent skills into their default directories. */
+    fun layDefaults(env: EnvReader): PluginDefaultsLay = PluginDefaultsLay(
+        plugin = layPlugin(defaultPluginDir(env)),
+        agentSkills = layAgentSkills(defaultAgentsSkillsDir(env)),
+    )
+
+    /** Retires the Claude Code plugin and the standalone agent skills from their default directories. */
+    fun retireDefaults(env: EnvReader): PluginDefaultsRetire = PluginDefaultsRetire(
+        plugin = retirePlugin(defaultPluginDir(env)),
+        agentSkills = retireAgentSkills(defaultAgentsSkillsDir(env)),
+    )
+
+    /** Inspects the Claude Code plugin and each standalone agent skill in their default directories. */
+    fun statusDefaults(env: EnvReader): List<PluginTargetStatus> {
+        val pluginDir = defaultPluginDir(env)
+        val agentsDir = defaultAgentsSkillsDir(env)
+        return listOf(PluginTargetStatus("Claude Code plugin", pluginDir, files.pluginState(pluginDir))) +
+            skillNames().map { name ->
+                val dir = agentsDir.resolve(name)
+                PluginTargetStatus("Agent skill ($name)", dir, files.agentSkillState(dir, name))
+            }
+    }
+
+    /** Lays the full Claude Code plugin tree plus `.splice-managed` into [pluginDir] and prunes retired skills. */
+    fun layPlugin(pluginDir: Path): PluginLayResult = Cancellables.runCatchingBestEffort {
+        when {
+            !files.pluginOwnedForWrite(pluginDir) -> PluginLayResult.SkippedUserOwned(pluginDir)
+            else -> {
+                val laid = writeIfNeeded(pluginDir, resources.pluginFiles())
+                val cleaned = retired.removeAllUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR))
+                if (cleaned) PluginLayResult.Written(pluginDir) else laid
+            }
+        }
+    }.getOrElse { PluginLayResult.Failed(pluginDir, SafeFailureText.render(it)) }
+
+    /** Retires Splice's managed plugin files and empty directories under [pluginDir]. */
+    fun retirePlugin(pluginDir: Path): PluginRetireResult = Cancellables.runCatchingBestEffort {
+        when {
+            Files.isSymbolicLink(pluginDir) -> PluginRetireResult.SkippedUserOwned(pluginDir)
+            !Files.exists(pluginDir, LinkOption.NOFOLLOW_LINKS) -> PluginRetireResult.Absent(pluginDir)
+            !files.pluginOwnedForWrite(pluginDir) -> PluginRetireResult.SkippedUserOwned(pluginDir)
+            !files.anyManagedPluginFileExists(pluginDir) -> PluginRetireResult.Absent(pluginDir)
+            else -> files.removeManagedPlugin(pluginDir)
+        }
+    }.getOrElse { PluginRetireResult.Failed(pluginDir, SafeFailureText.render(it)) }
+
+    /** Lays all bundled standalone agent skills under [agentsSkillsDir] and cleans up retired managed skill folders. */
+    fun layAgentSkills(agentsSkillsDir: Path): List<PluginLayResult> {
+        val results = skillNames().map { name ->
+            val skillDir = agentsSkillsDir.resolve(name)
+            Cancellables.runCatchingBestEffort {
+                when {
+                    files.skillUserOwned(skillDir) -> PluginLayResult.SkippedUserOwned(skillDir)
+                    else -> writeIfNeeded(skillDir, resources.skillFiles(name))
+                }
+            }.getOrElse { PluginLayResult.Failed(skillDir, SafeFailureText.render(it)) }
+        }
+        Cancellables.runCatchingBestEffort { retired.removeAllUnder(agentsSkillsDir) }
+        return results
+    }
+
+    /** Retires all bundled standalone agent skills (and any retired managed skills) under [agentsSkillsDir]. */
+    fun retireAgentSkills(agentsSkillsDir: Path): List<PluginRetireResult> {
+        val results = skillNames().map { name ->
+            val skillDir = agentsSkillsDir.resolve(name)
+            Cancellables.runCatchingBestEffort {
+                val skillFile = skillDir.resolve(PLUGIN_SKILL_MD)
+                when {
+                    Files.isSymbolicLink(skillDir) -> PluginRetireResult.SkippedUserOwned(skillDir)
+                    !Files.exists(skillFile, LinkOption.NOFOLLOW_LINKS) -> PluginRetireResult.Absent(skillDir)
+                    files.skillUserOwned(skillDir) -> PluginRetireResult.SkippedUserOwned(skillDir)
+                    else -> files.removeManagedSkill(skillDir, name)
+                }
+            }.getOrElse { PluginRetireResult.Failed(skillDir, SafeFailureText.render(it)) }
+        }
+        Cancellables.runCatchingBestEffort { retired.removeAllUnder(agentsSkillsDir) }
+        return results
+    }
+
+    private fun writeIfNeeded(targetDir: Path, expected: Map<String, String>): PluginLayResult {
+        if (files.allCurrent(targetDir, expected)) return PluginLayResult.Current(targetDir)
+        expected.forEach { (relative, text) ->
+            SecureFile.writeAtomic(targetDir.resolve(relative), text, READABLE)
+        }
+        return PluginLayResult.Written(targetDir)
+    }
+}
+
+private const val PLUGIN_AGENTS_DIR = ".agents"
+
+// Non-secret documentation, plugin manifest, and type declarations, readable by agents and editors (0644).
+private val READABLE = setOf(
+    PosixFilePermission.OWNER_READ,
+    PosixFilePermission.OWNER_WRITE,
+    PosixFilePermission.GROUP_READ,
+    PosixFilePermission.OTHERS_READ,
+)

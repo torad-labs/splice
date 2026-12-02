@@ -6,7 +6,9 @@ package splice.app.server
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -34,14 +36,18 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ServerOpenAiDaemonTest {
+open class ServerOpenAiDaemonTest {
+    protected enum class Route { LEGACY, DIRECT, POOLED }
+    protected open val route: Route = Route.LEGACY
     private val control = TestPorts.reserve()
     private val listen = TestPorts.reserve()
     private val http = HttpClient.newHttpClient()
     private lateinit var daemon: Daemon
     private lateinit var key: String
+    private lateinit var vars: Map<String, String>
 
     /** One request as the provider's server got it. */
     private data class Asked(val path: String, val headers: Map<String, String>, val body: String)
@@ -51,13 +57,15 @@ class ServerOpenAiDaemonTest {
     /** The provider's server: it sends its usage frame only when the request asked for it, as OpenAI's API does. */
     private val box = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/v1") { exchange -> exchange.use(::answer) }
+        createContext("/health") { exchange -> exchange.use { it.sendResponseHeaders(200, -1) } }
         start()
     }
 
     private fun answer(exchange: HttpExchange) {
         val body = exchange.requestBody.use { String(it.readBytes()) }
         val headers = exchange.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
-        asked += Asked(exchange.requestURI.path, headers, body)
+        // Pool discovery also reads /v1/models. Only the client calls carry the test request marker.
+        if (headers["x-test-request"] == "chat-client") asked += Asked(exchange.requestURI.toString(), headers, body)
         val sent = body.takeIf(String::isNotEmpty)?.let { Json.parseToJsonElement(it).jsonObject }
         val streamed = sent?.get("stream") == JsonPrimitive(true)
         val usage = sent?.get("stream_options")?.jsonObject?.get("include_usage") == JsonPrimitive(true)
@@ -71,30 +79,57 @@ class ServerOpenAiDaemonTest {
         exchange.responseBody.write(answer)
     }
 
-    @BeforeAll
-    fun setUp(@TempDir tmp: Path) {
-        val keyFile = Files.writeString(tmp.resolve("box.key"), BOX_KEY)
-        val toml = """
+    private fun topologyText(keyFile: Path): String {
+        val target = if (route == Route.LEGACY) "claude-team" else "box"
+        val url = "http://127.0.0.1:${box.address.port}/v1"
+        val location = if (route == Route.POOLED) "" else """base_url = "$url""""
+        return """
             [daemon]
             control_port = $control
 
             [server]
             listen = "127.0.0.1:$listen"
-            commands = ["claude-team"]
+            commands = ["$target", "other"]
+
+            [server.aliases]
+            "/v1" = "$target"
+
+            [server.client]
+            minimum = "9.0.0"
 
             [providers.box]
             dialect = "openai-chat"
-            base_url = "http://127.0.0.1:${box.address.port}/v1"
+            $location
             local = false
             auth = { kind = "api-key", file = "$keyFile" }
             extra_headers = { x-box-team = "blue" }
-            forward_headers = ["x-team-tag"]
+            forward_headers = ["x-team-tag", "x-test-request"]
 
             [[providers.box.models]]
             id = "team-model"
             label = "team-model"
             context_window = 131072
+            rates = { input = 1000000.0, cache_read = 0.0, output = 1000000.0 }
 
+            [providers.box.overrides]
+            maxRequestBytes = "512"
+
+            [providers.other]
+            dialect = "openai-chat"
+            base_url = "$url"
+            local = false
+            auth = { kind = "api-key", file = "$keyFile" }
+        """.trimIndent() + "\n" + routeText(url)
+    }
+
+    private fun routeText(url: String): String = when (route) {
+        Route.DIRECT -> ""
+        Route.POOLED -> """
+            [[providers.box.upstreams]]
+            name = "member"
+            url = "$url"
+        """.trimIndent() + "\n"
+        Route.LEGACY -> """
             [heads.box]
             provider = "box"
             port = ${TestPorts.reserve()}
@@ -103,6 +138,12 @@ class ServerOpenAiDaemonTest {
             [heads.box.claude]
             command = "claude-team"
         """.trimIndent() + "\n"
+    }
+
+    @BeforeAll
+    fun setUp(@TempDir tmp: Path) {
+        val keyFile = Files.writeString(tmp.resolve("box.key"), BOX_KEY)
+        val toml = topologyText(keyFile)
         val config = Files.writeString(tmp.resolve("splice.toml"), toml)
         val state = tmp.resolve("state")
         daemon = Daemon(
@@ -113,17 +154,31 @@ class ServerOpenAiDaemonTest {
         )
         runBlocking { daemon.start() }
         awaitListening(control, listen)
-        val vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
+        vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
+        key = serve("key", "create", "--person", "ola@example.com")
+        if (route == Route.POOLED) {
+            runBlocking {
+                val models = request("models", null)
+                withTimeout(10_000) {
+                    while (http.send(models, HttpResponse.BodyHandlers.ofString()).statusCode() != 200) {
+                        delay(50.milliseconds)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun serve(vararg args: String): String {
         val printed = StringBuilder()
         val made = ServerCommand(TerminalOutput { printed.appendLine(it) }, TerminalOutput { }, EnvReader { vars[it] })
-            .run(listOf("key", "create", "--person", "ola@example.com"))
+            .run(args.toList())
         assertEquals(0, made, printed.toString())
-        key = printed.lines().first()
+        return printed.lines().first()
     }
 
     @AfterAll
     fun tearDown() {
-        runBlocking { daemon.stop() }
+        if (::daemon.isInitialized) runBlocking { daemon.stop() }
         box.stop(0)
     }
 
@@ -134,9 +189,10 @@ class ServerOpenAiDaemonTest {
         own: Map<String, String> = emptyMap(),
     ): HttpRequest {
         val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/claude-team/v1/$path"))
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/v1/$path"))
             .method(if (body == null) "GET" else "POST", publisher)
             .header("Content-Type", "application/json")
+            .header("x-test-request", "chat-client")
         bearer?.let { request.header("Authorization", "Bearer $it") }
         own.forEach { (name, value) -> request.header(name, value) }
         return request.build()
@@ -192,8 +248,15 @@ class ServerOpenAiDaemonTest {
     @Test
     fun `of a client's headers the provider's server gets the ones forward_headers names, and the key in none`() {
         // Continue's OpenAI provider sends the person's key as `api-key` too; the rest is what any client carries.
-        val own = mapOf("api-key" to key, "x-team-tag" to "research", "Cookie" to "session=abc", "x-seat" to "7")
-        for ((path, body) in listOf("chat/completions" to CHAT, "models" to null)) {
+        val own = mapOf(
+            "api-key" to key,
+            "x-team-tag" to "research",
+            "Cookie" to "session=abc",
+            "x-seat" to "7",
+        )
+        val relayed = listOf("chat/completions" to CHAT) +
+            if (route == Route.POOLED) emptyList() else listOf("models" to null)
+        for ((path, body) in relayed) {
             val before = asked.size
             val answer = http.send(request(path, body, own = own), HttpResponse.BodyHandlers.ofString())
             assertEquals(200, answer.statusCode(), answer.body())
@@ -201,7 +264,8 @@ class ServerOpenAiDaemonTest {
             assertEquals("Bearer $BOX_KEY", got["authorization"], path)
             assertEquals("research", got["x-team-tag"], path)
             assertEquals("blue", got["x-box-team"], path)
-            assertEquals(emptySet<String>(), got.keys intersect setOf("api-key", "cookie", "x-seat"), path)
+            val withheld = setOf("api-key", "cookie", "x-seat")
+            assertEquals(emptySet<String>(), got.keys intersect withheld, path)
             assertFalse(got.values.any { key in it }, "the person's key stays on the server's machine ($path)")
         }
     }
@@ -218,6 +282,81 @@ class ServerOpenAiDaemonTest {
         assertEquals(setOf("error"), Json.parseToJsonElement(refused.body()).jsonObject.keys, refused.body())
         assertEquals(before, asked.size, "a caller without a key reaches no server")
     }
+
+    protected fun assertGrantAndUsage() {
+        val limited = serve("key", "create", "--person", "limited@example.com")
+        serve("person", "set", "limited@example.com", "--commands", "other")
+        val before = asked.size
+        val outdated = mapOf("x-splice-client" to "1.0.0")
+        for ((path, body) in listOf("models" to null, "models/team-model" to null, "chat/completions" to CHAT)) {
+            val denied = http.send(request(path, body, limited, outdated), HttpResponse.BodyHandlers.ofString())
+            assertEquals(403, denied.statusCode(), denied.body())
+            val error = Json.parseToJsonElement(denied.body()).jsonObject.getValue("error").jsonObject
+            assertTrue("box" in error.getValue("message").toString(), denied.body())
+        }
+        assertEquals(before, asked.size, "denied requests never reach the provider")
+
+        serve("person", "set", "limited@example.com", "--commands", "box", "--tpm", "7")
+        val oldClient = request("chat/completions", CHAT, limited, outdated)
+        val notice = http.send(oldClient, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, notice.statusCode(), notice.body())
+        assertTrue("splice upgrade" in notice.body(), notice.body())
+        assertEquals(before, asked.size, "an upgrade notice never reaches the provider")
+        val lookup = request("models/team-model?view=detail", null, limited)
+        val listed = http.send(lookup, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, listed.statusCode(), listed.body())
+        assertEquals(
+            Json.parseToJsonElement("""{"id":"team-model","object":"model","owned_by":"box"}"""),
+            Json.parseToJsonElement(listed.body()),
+        )
+        if (route != Route.POOLED) assertEquals("/v1/models?view=detail", asked.last().path)
+
+        val completion = """{"model":"team-model","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
+        val streamed = http.send(request("chat/completions", completion, limited), HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, streamed.statusCode(), streamed.body())
+        assertEquals(listOf(WORD, DONE), streamed.body().lines().filter { it.startsWith("data:") })
+        val capped = http.send(request("chat/completions", CHAT, limited), HttpResponse.BodyHandlers.ofString())
+        assertEquals(429, capped.statusCode(), capped.body())
+        assertTrue(capped.headers().firstValue("retry-after").isPresent)
+    }
+
+    protected fun assertProviderBodyBound() {
+        val before = asked.size
+        val large = """{"model":"team-model","messages":[{"role":"user","content":"${"x".repeat(512)}"}]}"""
+        val refused = http.send(request("chat/completions", large), HttpResponse.BodyHandlers.ofString())
+        assertEquals(413, refused.statusCode(), refused.body())
+        assertEquals(before, asked.size, "the provider never receives a request that exceeds its configured bound")
+    }
+
+    protected fun assertProviderBudget() {
+        val billed = serve("key", "create", "--person", "billed@example.com")
+        serve("budget", "set", "--person", "billed@example.com", "--daily-usd", "1", "--action", "block")
+        val answer = http.send(request("chat/completions", CHAT, billed), HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, answer.statusCode(), answer.body())
+        val next = http.send(request("chat/completions", CHAT, billed), HttpResponse.BodyHandlers.ofString())
+        assertEquals(400, next.statusCode(), next.body())
+        assertTrue("daily budget" in next.body(), next.body())
+    }
+}
+
+class DirectServerOpenAiDaemonTest : ServerOpenAiDaemonTest() {
+    override val route = Route.DIRECT
+
+    @Test
+    fun `a head free provider checks grants before notices and meters its native stream`() = assertGrantAndUsage()
+
+    @Test
+    fun `a head free provider bills its own model rates`() = assertProviderBudget()
+
+    @Test
+    fun `a head free provider enforces its own request size bound`() = assertProviderBodyBound()
+}
+
+class PooledServerOpenAiDaemonTest : ServerOpenAiDaemonTest() {
+    override val route = Route.POOLED
+
+    @Test
+    fun `a pool without base_url applies the same grants and caps`() = assertGrantAndUsage()
 }
 
 private const val BOX_KEY = "box-key-never-a-persons"

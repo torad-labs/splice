@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 
@@ -45,11 +46,15 @@ public class ChatPassthrough {
         return PassedChat(body, streamed = true, usageAsked, model)
     }
 
-    internal fun objectOf(text: String): JsonObject? = try {
-        Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
-        // Not JSON: the server is the one to refuse it, in its own words.
-        null
+    internal fun objectOf(text: String): JsonObject? {
+        if (!text.trimStart().startsWith("{")) return null
+        return try {
+            Json.parseToJsonElement(text) as? JsonObject
+        } catch (failure: IllegalArgumentException) {
+            // Not JSON: the server is the one to refuse it, in its own words.
+            HandledFailures.record("chat_passthrough.parse_json", failure)
+            null
+        }
     }
 }
 

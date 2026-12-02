@@ -35,7 +35,7 @@ refuses the window) keeps the windows already in force and says why in the daemo
 Source: integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt (lines 226-290);
 Topology.kt (withoutLiveKeys, lines 99-108); app/src/main/kotlin/splice/app/daemon/TopologyWindows.kt (header,
 lines 1-23); splice.example.toml (lines 3-7, 74-75).
-README "Long-session reliability" says every other key is read only at boot; the code also reads `mcp_share`,
+docs/wiki/architecture-and-troubleshooting.md "Long-session reliability" says every other key is read only at boot; the code also reads `mcp_share`,
 `update_channel`, `auto_update` and `[compaction]` live. web-console.md section 2.3 (line 96) names only a
 model's `context_window` as live. The example's lines 500-501 say a window edit reaches running sessions after
 `splice restart`, against its own lines 5-6. The list above is the code's.
@@ -88,6 +88,8 @@ core/src/main/kotlin/splice/core/config/ConfigService.kt (coerceRejects, lines 2
 | `[claude]` | table | which Claude Code config items every head shares |
 | `[compaction]` | table | your text after Claude Code's compaction prompt (live) |
 | `[providers.<key>]` | map of provider tables | one upstream each |
+| `[door]` | table | the gateway: which provider a door command runs on, and old selector prefixes it still reads (section 6.1) |
+| `[launch.profiles.<name>]` | map of profile tables | the Claude folders `splice launch claude --profile <name>` runs in (section 6.2) |
 | `[heads.<key>]` | map of head tables | one loopback port each |
 | `[projects."<root>"]` | map of project tables | standing prompts by working directory |
 | `[capabilities.<name>]` | map of capability tables | work splice runs before a session's first turn goes upstream (section 10) |
@@ -102,7 +104,7 @@ restart a running daemon; the daemon reads them only at its start.
 | `[share]` `enabled` | bool | false | the share listener opens on this machine's LAN, with no login, token or encryption: any device there can run these heads |
 | `[share]` `port` | int | 3097 | the LAN port; `splice share on` refuses one another program holds |
 | `[share]` `hostnames` | array of strings | empty | names for this machine beyond its host name and `.lan`, `.local`, `.home` and `.internal`, such as one a router hands out under another domain |
-| `[remote.<command>]` `url` | string | none | the address `splice share status` prints on the server, `http://<server>/<head>`, optionally ending `?auth=<login>` (run on that login) and `?models=<id>,<id>` (show only those); nothing else is kept, no credential or model copy |
+| `[remote.<command>]` `url` | string | none | the door `splice share status` prints on the server, `http://<server>/door`; nothing else is kept, no credential or model copy. An entry from the per-command days still loads and its launch prints the server's door add |
 
 Source: core/src/main/kotlin/splice/core/topology/LanShareConfig.kt; splice.example.toml ("LAN share"); docs/specs/lan-share.md.
 
@@ -125,6 +127,7 @@ Source: core/src/main/kotlin/splice/core/topology/LanShareConfig.kt; splice.exam
 | `refresh_prices` | bool | absent reads as true | fetch splice's price table from the project's main branch on `raw.githubusercontent.com` once an hour (one anonymous request); false keeps the table in the build, or the last one fetched | live |
 | `alert_command` | array of strings | empty | a program of the person's own, run with no shell, the message on its standard input and its output discarded. It runs when a command with two or more logins is on the last one that can serve the model its sessions ask for and that login passes 80% of a limit, and when no login can serve it; each is said once, and again only when it returns after half an hour of not applying; a command set for the first time is sent one line saying so. Set only in this file: no route or console page writes it | restart |
 | `reserved_peer_names` | array of strings | empty | peer names no peer may register, on top of the built-in `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console` (docs/peers.md); for an inbox or role of your own that a peer must not pose as. An entry that is not a peer name (a lowercase letter, then 1 to 31 of a-z, 0-9 or -) refuses boot | restart |
+| `antigravity` | bool | absent reads as true | ask Google's `agy` at boot which models it offers, so Claude Desktop lists Antigravity's models (Chat and the Code tab); false never runs agy and leaves Antigravity out of Desktop's lists; a switch set in the console (Settings, Desktop harnesses) wins over it | restart |
 
 `fold_reasoning_models`, `fold_max_continue`, `fold_marker_text` and `fold_max_tier` were retired in 0.4.0: splice
 continues a codex answer its backend cut short on its own, on the models that cut it. Boot refuses them while set.
@@ -287,8 +290,11 @@ Source: Topology.kt (declaredWindowFor, lines 256-265; windowFor, lines 405-413)
 
 ### 5.4 discovery
 
-At start and hourly the daemon asks the provider's list endpoint what it serves. Undeclared usable models join
-the picker of a head with no `models` allowlist. A local provider is never asked.
+At start and hourly the daemon asks the provider's list endpoint what it serves. Undeclared usable models run on a
+head with no `models` allowlist, and the Splice gateway lists them for a head called with a login or one that
+declares no models. A local provider is never asked. No head writes a model list of its own into a session (the
+`/model` every session has is the gateway's, `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`); custom heads are
+deprecated and will be removed in a coming release, and `splice claude retire` retires them.
 
 | field | type | default | effect |
 |---|---|---|---|
@@ -359,8 +365,8 @@ Source: TokenCost.kt (TomlRates, lines 168-212); SpeedRates.kt; HeadConfig.kt (l
 | `port` | int, required | none | the loopback port; unique across heads and the control plane |
 | `discovery_prefix` | string, required, non-empty | none | the picker namespace: Claude Code sees `<prefix><id>` |
 | `pinned_model` | string | `""` | the default model; required except on a `client` head |
-| `models` | array of `{ id, slot }` | absent: the provider's whole surface | an ordered allowlist. `slot` is `opus`, `sonnet`, `haiku` or `fable`, one each, one id each |
-| `model_slots` | map of tier to id | empty | tiers without restricting the picker. Never with slots inside `models` |
+| `models` | array of `{ id, slot }` | absent: the provider's whole surface | an ordered allowlist of what the head serves, and so of what the Splice gateway lists for it. `slot` is `opus`, `sonnet`, `haiku` or `fable`, one each, one id each: the model the gateway runs for that tier in a session on this head |
+| `model_slots` | map of tier to id | empty | tiers without restricting the models. Never with slots inside `models` |
 | `context_window` | int, positive | absent | forces one window onto every selected row (live) |
 | `overrides` | map of knob to string | empty | knobs for this head only, section 4 |
 | `system_prompt` / `system_prompt_file` | string | absent | standing text on every turn of a session (not on Claude Code's side requests, which carry no tools, or its auto-mode review); never both. A relative file is beside splice.toml |
@@ -380,6 +386,49 @@ A tier no row declares is not offered at launch, so Claude Code's built-in reque
 
 Source: HeadConfig.kt; HeadCatalogStatics.kt; HeadModels.kt; TopologySchema.kt (ClaudeWrapperConfig);
 Topology.kt (resolveHeadKeys, line 56); splice.example.toml (lines 491-501, 517-545, 571-592).
+
+### 6.1 [door]
+
+The gateway serves every `[providers.<key>]` itself, with no head: each model is `claude-<provider>--<model id>`. A head
+block is not read to serve a turn. These tables name what a person adds to it.
+
+| field | type | default | effect |
+|---|---|---|---|
+| `[door.commands.<name>]` `provider` | string | none | the provider a wrapper command starts Claude Code on, on its pinned model; an older `head = "<head key>"` is read as that head's provider and never rewritten |
+| `[door.commands.<name>]` `models` | `"head"` or `"door"` | `"head"` | the provider's own rows in `/model`, or the door's whole picker |
+| `[door.selector_aliases]` | map of prefix to provider key | empty | an old selector prefix read as the provider it stood for: `"claude-ollama--" = "ollama"`. A key ends `--` (after something, `claude-ollama--` or `zeta--`); the provider must be declared and the key may not be another provider's own `claude-<provider>--`. The gateway's own legacy prefixes (`claude-codex--`, `claude-grok--` for `xai`, `claude-kimi--`, `claude-muse--`, `claude-openrouter--`, `claude-fireworks--`, `claude-deepseek--`) need no entry |
+
+Source: DoorConfig.kt; SelectorAliases.kt; docs/specs/door-default.md (decision 10).
+
+### 6.2 [launch.profiles.<name>]
+
+`splice launch claude --profile <name> [args...]` (or `--profile=<name>`, before any `--`; splice takes it out of what
+Claude Code is given) starts the side-by-side launch on the door with `CLAUDE_CONFIG_DIR` at the profile's own folder,
+rebuilt from your `~/.claude` just before the session starts. `~/.claude` is read and never written. The layers, lowest
+first: Claude Code's defaults, your own config, the profile's filters below, splice's door values (its overlay and
+environment; a variable the door sets or takes out is dropped from the settings' `env`). A name splice.toml does not
+declare refuses the launch and lists the ones it does. Read at the daemon's start. Claude Code's own subcommands
+(`mcp`, `plugin`, `doctor`, …) take no `--profile`: the launcher runs them with your arguments exactly as given.
+
+| field | type | default | effect |
+|---|---|---|---|
+| `dir` | string | `~/.splice/launch-profiles/<name>` | the profile's folder, absolute or `~/…`, read through every link. Boot refuses `~/.claude` or `~/.gemini`, a folder inside either or one holding either, and two profiles that reach one folder; a launch refuses a folder that holds files without splice's `.splice-profile` mark, or whose mark names another profile |
+| `claude_json` | string | the launching shell's `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json` | the `.claude.json` the profile's own is seeded from (MCP servers, projects, onboarding), absolute or `~/…`, read and never written. Unset, a `CLAUDE_CONFIG_DIR` in the shell that runs `splice launch claude` names it, as Claude Code reads it there, unless that folder is relative, a profile's or a head's. Boot refuses one that is blank, relative, or inside a profile's folder, a head's folder or `~/.gemini`. A file that is missing seeds nothing; one that can't be read or parsed, or that is a Claude credentials file, stops the launch |
+| `keep_hooks` | `"own"`, `"all"` or `"none"` | `"own"` | `own`: the hooks in your `settings.json` / `settings.local.json`, and no plugin's; `all`: those and the kept plugins' own; `none`: none |
+| `drop_hooks` | array of strings | empty | taken out of the kept hooks: a hook event's name (`"SessionStart"`, `"Stop"`) drops that event's hooks and nothing else; any other word drops every settings hook whose `command` holds it |
+| `keep_plugins` | array of strings | empty | the plugins loaded, by `name@marketplace` or by name, among those you enabled and whose install the profile can carry; every other is written disabled. Each kept plugin is installed in the profile as links to your install, without its `hooks/` and manifest `hooks` unless `keep_hooks = "all"` |
+| `drop_blocks` | array of strings | empty | blocks taken out of `CLAUDE.md`, with each delimiter alone on its line. `<!-- name -->`, `<!-- BEGIN name -->` and `# BEGIN name` can close with any of `<!-- /name -->`, `<!-- END name -->` and `# END name` for the same name. `<name>` or `<name …>` closes only with `</name>` and can nest by name; `<name/>` or `<name … />` drops one line. A block that never closes is kept and reported at launch. Marker names must fit on one line and contain no `<` or `>` |
+| `drop_names` | array of strings | empty | skills, agents and commands whose file names start with one of these get no link in the profile |
+
+The folder holds `settings.json`, `settings.local.json` and `CLAUDE.md` (each removed while yours is absent),
+`.claude.json` (what Claude Code writes there is kept; what it lacks is seeded from your `.claude.json`, the one
+`claude_json` names, else the one in your shell's `CLAUDE_CONFIG_DIR`, else `~/.claude.json`, without its Claude login; no model list rides in either, neither `availableModels`, `modelPicker`, `modelOverrides`,
+`enforceAvailableModels`, the tier variables nor `additionalModelOptionsCache`; `mcpServers` is rebuilt each launch from yours over Splice's MCP registry), `plugins/`, one link per kept
+entry in `skills/`, `agents/` and `commands/` (stale links from earlier launches are removed; a file of the profile's
+own is kept and said), and `projects` and `sessions` linked to `~/.claude`'s so `--resume` sees every session.
+
+Source: core/src/main/kotlin/splice/core/topology/LaunchProfileConfig.kt (with LaunchProfileChecks);
+integrations/claude-code/src/main/kotlin/splice/client/profile/.
 
 ## 7. [claude]
 
@@ -509,11 +558,11 @@ features/harness/src/main/kotlin/splice/harness/; docs/specs/harness.md.
 |---|---|---|
 | accounts and logins | `auth.file`; extra accounts are files beside it, with no TOML key | `accounts-sessions-console.md` |
 | models and routing | rows, `models`, `model_slots`, `pinned_model`, `client_model`, discovery | `accounts-sessions-console.md` |
-| console | no table; the Settings and Models pages write this file | `accounts-sessions-console.md` |
+| console | no table; the Settings and Providers pages write this file | `accounts-sessions-console.md` |
 | MCP | `[daemon] mcp_hosting`, `mcp_hosting_exclude`, `mcp_share`; `mcp*` knobs | `reliability-mcp-install.md` |
 | code mode | the `code_mode*` quirks | `reliability-mcp-install.md` |
 | usage and cost | `rates`, `usageWarn*`, `quotaPoll*`, `budgetDefaultAction`, `historyRetentionDays` | `accounts-sessions-console.md` |
 | retries and timeouts | the retry and timeout knobs, section 4 | `reliability-mcp-install.md` |
 | updates | `[daemon] update_channel`, `auto_update` | `reliability-mcp-install.md` |
 
-Source: README.md (lines 274-291, budgets; lines 342-437, accounts); docs/specs/web-console.md (line 521, Teams in state).
+Source: `docs/wiki/console-and-sessions.md#daily-budgets`, `docs/wiki/providers-and-accounts.md#account-pools`; docs/specs/web-console.md (line 521, Teams in state).

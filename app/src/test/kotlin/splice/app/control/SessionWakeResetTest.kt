@@ -10,6 +10,7 @@ import splice.app.control.wake.SessionWakePolicy
 import splice.core.perf.OutcomeTag
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
+import splice.sessions.http.SessionEndingRecovery
 import splice.sessions.note.NoteOutcome
 import splice.sessions.note.SessionNoteSender
 import splice.sessions.registry.SessionAvailability
@@ -61,6 +62,33 @@ class SessionWakeResetTest {
         wake.joined("test")
         runCurrent()
         assertEquals(1, sent.size)
+        wake.stop()
+    }
+
+    @Test
+    fun `a restarted transient hold wakes at its probe time without announcing a quota reset`() = runTest {
+        val sent = mutableListOf<String>()
+        val ending = SessionEnding(
+            OutcomeTag.RESTARTED.wire,
+            "one",
+            null,
+            1_000,
+            "test",
+            recovery = SessionEndingRecovery(resumeAtMs = 122_000),
+        )
+        val wake = SessionWake(
+            source(listOf(session("waiting"))),
+            SessionEndingOf { ending },
+            SessionNoteSender { _, text -> sent += text; NoteOutcome.Submitted },
+            backgroundScope,
+            {},
+            SessionWakePolicy(SessionTurnEnded { _, _ -> true }, clock = { 2_000 + testScheduler.currentTime }),
+        )
+        wake.start()
+        advanceTimeBy(120_000)
+        assertEquals(emptyList<String>(), sent)
+        runCurrent()
+        assertEquals(listOf("[splice] test can be tried again. Continue where you left off."), sent)
         wake.stop()
     }
 

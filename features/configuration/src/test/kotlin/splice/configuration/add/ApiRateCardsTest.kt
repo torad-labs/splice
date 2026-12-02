@@ -14,18 +14,20 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelRates
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
+import splice.core.topology.gateway.GatewayProviderRoute
 import splice.topology.TopologyLoader
 
 class ApiRateCardsTest {
-    private fun catalogOf(profileName: String, headKey: String): ModelCatalog {
+    /** The provider's catalog as the gateway serves it, from the profile's emitted TOML. */
+    private fun catalogOf(profileName: String, key: String): ModelCatalog {
         val profile = requireNotNull(AddProfiles().find(profileName)) { "$profileName profile missing" }
-        val emitted = AddProfiles().toml(profile, headKey, PORT)
-        val parsed = TopologyLoader.parse("[daemon]\ncontrol_port = 3096\n$emitted")
-        return parsed.providers.getValue(headKey).catalogFor(parsed.heads.getValue(headKey))
+        val emitted = AddProfiles().toml(profile, key)
+        val provider = TopologyLoader.parse("[daemon]\ncontrol_port = 3096\n$emitted").providers.getValue(key)
+        return provider.catalogFor(GatewayProviderRoute(key, provider).assembly)
     }
 
-    private fun cardOf(profileName: String, headKey: String, modelId: String): ModelRates? {
-        val catalog = catalogOf(profileName, headKey)
+    private fun cardOf(profileName: String, key: String, modelId: String): ModelRates? {
+        val catalog = catalogOf(profileName, key)
         return catalog.models.first { catalog.stripSuffixes(it.id) == modelId }.rates
     }
 
@@ -95,5 +97,3 @@ class ApiRateCardsTest {
         )
     }
 }
-
-private const val PORT = 3101

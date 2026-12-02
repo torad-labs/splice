@@ -1,6 +1,7 @@
 package splice.control.mcp.hub
 
 import splice.control.mcp.hub.records.KEY_HEX
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,7 +36,8 @@ internal class HubHolderScope {
             .asSequence()
             .map { line -> line.substringAfterLast('/') }
             .firstOrNull { unit -> unit.endsWith(".scope") }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_scope.proc_cgroup", failure)
         null
     }
 
@@ -53,8 +55,8 @@ internal class HubHolderScope {
         while (!exited(scopeName) && System.nanoTime() < deadline) {
             try {
                 Thread.sleep(SCOPE_STOP_POLL_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+            } catch (failure: InterruptedException) {
+                HandledFailures.record("mcp.hub_holder_scope.wait_interrupted", failure)
                 return false
             }
         }
@@ -84,10 +86,11 @@ internal class HubHolderScope {
                     ScopeState(properties["ActiveState"], properties["TasksCurrent"]?.toLongOrNull())
                 }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_scope.status_io", failure)
         null
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("mcp.hub_holder_scope.status_interrupted", failure)
         null
     }
 
@@ -102,10 +105,11 @@ internal class HubHolderScope {
             process.destroyForcibly()
             -1
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_scope.command_io", failure)
         -1
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    } catch (failure: InterruptedException) {
+        HandledFailures.record("mcp.hub_holder_scope.command_interrupted", failure)
         -1
     }
 }

@@ -14,17 +14,15 @@ import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
-import splice.core.capability.CapabilityDeclarations
-import splice.core.capability.CapabilityToml
 import splice.core.config.RetiredKnob
 import splice.core.config.UserHome
 import splice.core.config.retiredKnobsByKey
 import splice.core.perf.HISTORY_DEFAULT_DAYS
-import splice.core.topology.Dialect
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.core.util.TopologyRefusal
 import splice.core.util.TopologyTypeFailure
@@ -241,7 +239,7 @@ replay_reasoning = true
 # say yes. An install made before this line existed keeps the 90 days it already had.
 historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
-# No provider or head is selected on first run. Connect a plan with `splice setup`, or add a
+# No provider is connected on first run. Connect a plan with `splice setup`, or add a
 # specific profile with `splice add <profile>`. The ChatGPT, Grok, Kimi and Muse sign-in examples
 # are in splice.example.toml.
 """
@@ -264,7 +262,12 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
      *  stays deliberately non-hot-reloadable; this only makes the required restart visible. The
      *  one exception is the context windows (V4-162): TopologyWindows re-reads those, and /health
      *  then publishes the version the daemon RUNS, which a window-only edit moves. */
-    public data class LoadedTopology(val topology: Topology, val digest: String)
+    public data class LoadedTopology(
+        val topology: Topology,
+        val digest: String,
+        /** What boot says and serves past (ConfigRead.Ready.warnings); none outside [loadForBoot]. */
+        val warnings: List<TopologyFinding> = emptyList(),
+    )
 
     public fun loadOrMaterializeWithDigest(path: Path): LoadedTopology =
         loadOrMaterializeWithDigest(path, ExclusiveStarterWrite)
@@ -275,18 +278,20 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
     }
 
     /** Boot and restart: the topology, or a [TopologyRefusal] listing EVERY problem in the file at once, with what each
-     *  local runtime that is up refuses ([runtimes]) among them, and each retired knob splice's environment or saved
-     *  settings still set ([retired]). */
+     *  local runtime that is up refuses ([runtimes]) among them, and what boot reads [beside] the file: each retired
+     *  knob splice's environment or saved settings still set, and each mode splice carries that is broken, or a
+     *  `[modes.<name>]` table naming none of them. */
     public fun loadForBoot(
         path: Path,
         runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
-        retired: RetiredSettings? = null,
+        beside: BootSettings = BootSettings(),
     ): LoadedTopology {
         val bytes = readOrMaterialize(path, ExclusiveStarterWrite)
         val stateBase = path.toAbsolutePath().parent ?: path
         val text = bytes.toString(Charsets.UTF_8)
-        return when (val read = ConfigFindings.read(text, stateBase, stateBase, runtimes, retired)) {
-            is ConfigRead.Ready -> LoadedTopology(read.topology, sha256Hex(bytes))
+        val read = ConfigFindings.read(text, stateBase, stateBase, runtimes, beside)
+        return when (read) {
+            is ConfigRead.Ready -> LoadedTopology(read.topology, sha256Hex(bytes), read.warnings)
             is ConfigRead.Refused -> throw TopologyRefusal(read.findings)
         }
     }
@@ -319,10 +324,14 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
     /** Digest of the file as it is on disk RIGHT NOW; null when unreadable (fail open — an
      *  unreadable file must degrade the staleness signal, never break /health or a launch). */
-    public fun currentDigest(path: Path): String? = try {
-        sha256Hex(Files.readAllBytes(path))
-    } catch (_: IOException) {
-        null
+    public fun currentDigest(path: Path): String? {
+        if (!Files.exists(path)) return null
+        return try {
+            sha256Hex(Files.readAllBytes(path))
+        } catch (failure: IOException) {
+            HandledFailures.record("topology.currentDigest.read", failure)
+            null
+        }
     }
 
     /** sha-256 of splice.toml bytes, the one spelling of a topology digest: boot, [currentDigest] and
@@ -330,19 +339,7 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
     public fun sha256Hex(bytes: ByteArray): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    public fun parse(text: String): Topology {
-        // Structural guards ktoml lacks (duplicate models keys, reopened tables, string rosters)
-        // live in TomlStructurePreflight — extracted with its masker, 2026-08-31 concentration.
-        // The capability tables are read apart (CapabilityToml); those found well-formed ride the topology, and a
-        // wrong one is boot's to refuse (ConfigFindings).
-        val split = CapabilityToml.split(text)
-        TomlStructurePreflight.check(split.rest)
-        val topology = decode(split.rest)
-        if (split.tables.isEmpty()) return topology
-        val messages = topology.headsSpeaking(Dialect.ANTHROPIC_PASSTHROUGH)
-        val read = CapabilityDeclarations(topology.heads.keys, messages = messages).read(split.tables)
-        return topology.copy(capabilities = read.capabilities)
-    }
+    public fun parse(text: String): Topology = TopologyFileParts(text).parse()
 
     /** The decode alone, without the structural guards: ktoml's type failure becomes the safe one-key diagnosis. A
      *  provider that lists upstreams in place of a base_url reads its first upstream's as its own from here on. */

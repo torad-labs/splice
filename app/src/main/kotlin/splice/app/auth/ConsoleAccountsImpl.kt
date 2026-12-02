@@ -10,7 +10,9 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.OAuthAccountRefused
 import splice.oauth.OAuthPrimaryAccount
@@ -18,7 +20,7 @@ import splice.topology.TopologyLoader
 import java.nio.file.Path
 
 // why: the console and CLI use OAuthAccountFiles' reserved label for the primary credential file.
-private const val PRIMARY_LABEL = "primary"
+internal const val PRIMARY_LABEL = "primary"
 
 /** The configured topology used to resolve a head's OAuth account files. */
 internal fun interface ConsoleAccountsTopology {
@@ -37,10 +39,12 @@ internal class ConsoleAccountsImpl(
     override suspend fun startLogin(headKey: String, label: String?, restart: HeadRestart): LoginStart {
         val topology = topologies.read()
         val provider = provider(headKey, topology) ?: return LoginStart.UnknownHead
-        if (!AuthKindRegistry.isOAuth(provider.auth.kind)) {
+        val command = provider.auth.isCommand
+        if (!AuthKindRegistry.isOAuth(provider.auth.kind) && !command) {
             return LoginStart.UnsupportedAuthKind(provider.auth.kind)
         }
-        return LoginStart.Started(sessions.start(headKey, provider, topology, label, restart))
+        // custom-provider (cp-login): a command sign-in leaves its key in the daemon's memory, so no head restarts for it
+        return LoginStart.Started(sessions.start(headKey, provider, topology, label, restart.takeUnless { command }))
     }
 
     override fun pollLogin(id: String): LoginStatus? = sessions.poll(id)
@@ -49,7 +53,10 @@ internal class ConsoleAccountsImpl(
 
     override fun openLogins(): List<LoginStatus> = sessions.open()
 
+    override fun restartRead(id: String) = sessions.restartRead(id)
+
     override suspend fun removeAccount(headKey: String, label: String, restart: HeadRestart): AccountMutation {
+        loginsFixed(headKey, label, restart)?.let { return it }
         // The first account signs in with no label, so no label is the place a sign-in still open for it holds. Under
         // its reserved name the removal looked for a sign-in nobody starts, and the open one could file it again.
         sessions.withdraw(headKey, label.takeUnless { it == PRIMARY_LABEL })
@@ -65,9 +72,9 @@ internal class ConsoleAccountsImpl(
      *  own start's to report: the file is gone either way. */
     private suspend fun rediscover(label: String, answered: AccountMutation, restart: HeadRestart) {
         if (answered != AccountMutation.Ok || label == PRIMARY_LABEL) return
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort { restart.restart() },
-            "the login is removed or renamed on disk whether or not the head comes back",
+            "auth.console_accounts.rediscover_restart",
         )
     }
 
@@ -86,14 +93,32 @@ internal class ConsoleAccountsImpl(
         label: String,
         newLabel: String,
         restart: HeadRestart,
-    ): AccountMutation =
-        onOAuthHead(headKey) { target ->
+    ): AccountMutation = loginsFixed(headKey, label, restart)
+        ?: onOAuthHead(headKey) { target ->
             if (label == PRIMARY_LABEL) {
                 first.rename(target.kind, target.primaryFile, newLabel)
             } else {
                 files.relabel(target.kind, target.primaryFile, label, newLabel)
             }
         }.also { rediscover(label, it, restart) }
+
+    /** control-acts-by-provider: a ChatGPT, Grok, Kimi or Muse provider the gateway serves with no head reads its
+     *  logins once, when splice starts, and nothing reads them again while it runs. Removing or renaming one there
+     *  would answer done while splice went on sending turns on the old login, so it is refused, with nothing
+     *  touched, until a running provider can follow its logins. */
+    private fun loginsFixed(headKey: String, label: String, restart: HeadRestart): AccountMutation? {
+        val fixed = !restart.followsLogins &&
+            provider(headKey, topologies.read())?.auth?.kind?.let(AuthKindRegistry::isOAuth) == true
+        return if (!fixed) {
+            null
+        } else {
+            AccountMutation.Refused(
+                "splice reads this provider's logins only when it starts, and would go on using '$label' until " +
+                    "then, so it cannot be removed or renamed while splice runs. This is not supported yet for a " +
+                    "provider with no head.",
+            )
+        }
+    }
 
     /** A configured head with another auth kind keeps its own refusal; it is not an unknown head. */
     private inline fun onOAuthHead(headKey: String, block: (OAuthTarget) -> Unit): AccountMutation {
@@ -111,8 +136,10 @@ internal class ConsoleAccountsImpl(
         AccountMutation.Refused(e.reason)
     }
 
+    /** The provider [headKey] signs in to: a head's, or the one the gateway serves under that key with no head
+     *  (control-acts-by-provider), whose logins are filed by its provider exactly as a head's are. */
     private fun provider(headKey: String, topology: Topology): ProviderConfig? {
-        val providerKey = topology.heads[headKey]?.provider ?: return null
+        val providerKey = topology.heads[headKey]?.provider ?: BooksKeys(topology).providerOf(headKey) ?: return null
         return topology.providers[providerKey]
     }
 }

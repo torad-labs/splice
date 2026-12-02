@@ -8,6 +8,7 @@
 package splice.app
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -16,10 +17,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.app.daemon.ContainerWorker
 import splice.app.daemon.DaemonLock
 import splice.core.util.AsyncFileIo
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -27,7 +30,9 @@ import java.util.concurrent.TimeUnit
 internal class DaemonRun(
     private val process: DaemonProcess,
     private val boundary: DaemonBoundary = DaemonBoundary(),
-    private val stopDeadlineMs: Long = STOP_DEADLINE_MS,
+    private val stopDeadlineMs: Long? = null,
+    private val retiredFinishMs: Long? = null,
+    private val container: ContainerWorker? = null,
 ) {
 
     /** Registers the JVM shutdown hook and serves until the signal: the whole process-level stop path, as one seam so a
@@ -38,6 +43,10 @@ internal class DaemonRun(
         shutdownSignal: CompletableDeferred<Unit>,
         retireSignal: CompletableDeferred<Unit> = CompletableDeferred(),
     ) {
+        val budgets = ResolvedBudgets(
+            stopDeadlineMs = stopDeadlineMs ?: DaemonStopBudgets.stopDeadlineMs(daemon.serverDrainSeconds),
+            retiredFinishMs = retiredFinishMs ?: DaemonStopBudgets.retiredFinishMs(daemon.serverDrainSeconds),
+        )
         // `addShutdownHook` takes an unstarted Thread — the one place in this process where the JVM
         // API itself demands the type. It comes from the platform factory rather than an ad-hoc
         // `Thread(...)` so that thread creation has a single seam here as it does in every executor.
@@ -47,11 +56,13 @@ internal class DaemonRun(
         Runtime.getRuntime().addShutdownHook(
             Executors.defaultThreadFactory().newThread {
                 shutdownSignal.complete(Unit)
-                stopped.await(stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, TimeUnit.MILLISECONDS)
+                stopped.await(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, TimeUnit.MILLISECONDS)
             },
         )
-        serveUntilShutdown(daemon, lock, DaemonSignals(shutdownSignal, retireSignal), stopped)
+        serveUntilShutdown(daemon, lock, DaemonSignals(shutdownSignal, retireSignal), stopped, budgets)
     }
+
+    private data class ResolvedBudgets(val stopDeadlineMs: Long, val retiredFinishMs: Long)
 
     /** Serves until the signal completes (a control plane that could not bind, or the shutdown hook), then runs the
      *  ordered stop here, in main's own context, and releases the hook waiting on [stopped].
@@ -65,6 +76,7 @@ internal class DaemonRun(
         lock: DaemonLock,
         signals: DaemonSignals,
         stopped: CountDownLatch,
+        budgets: ResolvedBudgets,
     ) {
         val shutdownSignal = signals.shutdown
         // Its own scope and a real dispatch: a startup blocked in a call that cannot be cancelled must neither hold
@@ -76,25 +88,25 @@ internal class DaemonRun(
         }
         startup.invokeOnCompletion { cause -> if (cause != null) shutdownSignal.completeExceptionally(cause) }
         try {
-            if (signals.retireAsked()) handOver(daemon, lock, startup, shutdownSignal)
+            if (signals.retireAsked()) handOver(daemon, lock, startup, shutdownSignal, budgets)
         } finally {
             try {
                 withContext(NonCancellable) {
-                    val halt = HaltJvm { exitCode ->
-                        // The lane is a daemon thread apart from whatever wedged the stop: give the lines already queued a
-                        // short window to land whole, then end the process.
-                        AsyncFileIo.drain(HALT_DRAIN_MS)
-                        Runtime.getRuntime().halt(exitCode)
-                    }
-                    process.runBoundedTeardown(stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, halt) {
+                    process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
                         startup.cancel()
-                        shutdown(daemon, lock, startup)
+                        shutdown(daemon, lock, startup, budgets.stopDeadlineMs)
                     }
                 }
             } finally {
                 stopped.countDown()
             }
         }
+    }
+
+    private val hardHalt = HaltJvm { exitCode ->
+        // The log lane is independent of whatever wedged retirement or stop.
+        AsyncFileIo.drain(HALT_DRAIN_MS)
+        Runtime.getRuntime().halt(exitCode)
     }
 
     // The ordered stop, run once by main after the signal inside runBoundedTeardown. The watchdog is the guarantee
@@ -104,7 +116,7 @@ internal class DaemonRun(
     // reach. The halt floor sits ABOVE the cooperative cap by a grace window: a stop that times out cooperatively at
     // exactly STOP_DEADLINE_MS must still get its drain() + lock.close() tail before the watchdog fires
     // (orchestrator review 2026-07-24 — equal deadlines raced the tail).
-    private suspend fun shutdown(daemon: Daemon, lock: DaemonLock, startup: Job) {
+    private suspend fun shutdown(daemon: Daemon, lock: DaemonLock, startup: Job, stopDeadlineMs: Long) {
         val cooperative = withTimeoutOrNull(stopDeadlineMs) { boundary.runCatchingDaemonBoundary { daemon.stop() } }
         // The lock is the last thing released: a startup still unwinding may yet touch what it acquired. The wait has
         // no bound of its own; the halt watchdog this runs under is the bound.
@@ -124,30 +136,64 @@ internal class DaemonRun(
     private suspend fun handOver(
         daemon: Daemon,
         lock: DaemonLock,
-        startup: Job,
+        startup: Deferred<Unit>,
         shutdownSignal: CompletableDeferred<Unit>,
+        budgets: ResolvedBudgets,
     ) {
-        startup.join()
-        boundary.runCatchingDaemonBoundary { daemon.retire() }
-        release(lock)
-        coroutineScope {
-            val finishing = launch { boundary.runCatchingDaemonBoundary { daemon.finish(RETIRED_FINISH_MS) } }
-            select<Unit> {
-                shutdownSignal.onAwait { }
-                finishing.onJoin { }
+        var unrecorded: IOException? = null
+        process.runBoundedTeardown(budgets.stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS, hardHalt) {
+            if (container == null) {
+                startup.join()
+                daemon.retire()
+                release(lock)
+            } else {
+                startup.await()
+                daemon.retire()
+                daemon.adopted.requireDetached()
+                try {
+                    release(lock, container)
+                } catch (failure: IOException) {
+                    unrecorded = failure
+                }
             }
-            finishing.cancel()
+        }
+        // A failed receipt does not transfer ownership. Finish already-detached answers within the
+        // configured stop drain while still holding the lock, then go through ordered stop.
+        val finishMs = unrecorded?.let { TimeUnit.SECONDS.toMillis(daemon.serverDrainSeconds.toLong()) }
+            ?: budgets.retiredFinishMs
+        finishAnswers(daemon, shutdownSignal, finishMs, budgets.stopDeadlineMs)
+        unrecorded?.let { throw it }
+    }
+
+    private suspend fun finishAnswers(
+        daemon: Daemon,
+        shutdownSignal: CompletableDeferred<Unit>,
+        finishMs: Long,
+        stopDeadlineMs: Long,
+    ) {
+        val finishCap = finishMs + stopDeadlineMs + TEARDOWN_TAIL_GRACE_MS
+        process.runBoundedTeardown(finishCap, hardHalt) {
+            coroutineScope {
+                val finishing = launch {
+                    boundary.runCatchingDaemonBoundary { daemon.finish(finishMs) }
+                }
+                select<Unit> {
+                    shutdownSignal.onAwait { }
+                    finishing.onJoin { }
+                }
+                finishing.cancel()
+            }
         }
     }
 
-    /** The lock is the last thing released, after the file lane's flush: a daemon waiting on it reads what this one
-     *  wrote. That flush is the last reportable signal before the halt watchdog: a false means daemon.log, usage or
-     *  economics writes were lost on the way out. Called at a hand-over and again at the stop, where it finds the
-     *  lock already released. */
-    private fun release(lock: DaemonLock) {
+    /** A live container transfer requires a successful flush and a receipt before the next worker gets the lock.
+     *  Without a transfer, a flush failure is the last reportable signal before the halt watchdog. */
+    private fun release(lock: DaemonLock, transfer: ContainerWorker? = null) {
         if (!AsyncFileIo.drain()) {
-            System.err.println("[daemon] file lane did not flush before halt; telemetry writes may be lost\n")
+            check(transfer == null) { "container handover could not flush the file lane" }
+            System.err.println("[daemon] file lane did not flush; telemetry writes may be lost\n")
         }
+        transfer?.transferred()
         lock.close()
     }
 }
@@ -166,3 +212,18 @@ internal class DaemonSignals(val shutdown: CompletableDeferred<Unit>, private va
 // several minutes, and one that is still running after this is cut with the restart line, as every running turn
 // was before #523.
 internal const val RETIRED_FINISH_MS = 15 * 60_000L
+
+// Matches ServerListener's SERVER_STOP_TIMEOUT_MS so the cooperative cap leaves room for Netty teardown after drain.
+private const val SERVER_CLOSE_MARGIN_MS = 5_000L
+
+/** Scales the daemon's stop and handover budgets with `[server] drain_seconds` (#885), leaving the default ladder
+ *  unchanged when `drain_seconds` is 0. */
+internal object DaemonStopBudgets {
+    fun stopDeadlineMs(drainSeconds: Int): Long {
+        if (drainSeconds <= 0) return STOP_DEADLINE_MS
+        return STOP_DEADLINE_MS + TimeUnit.SECONDS.toMillis(drainSeconds.toLong()) + SERVER_CLOSE_MARGIN_MS
+    }
+
+    fun retiredFinishMs(drainSeconds: Int): Long =
+        maxOf(RETIRED_FINISH_MS, TimeUnit.SECONDS.toMillis(drainSeconds.coerceAtLeast(0).toLong()))
+}

@@ -1,8 +1,8 @@
 // NEW: V4-220 — `splice add-model` from the console, over /api/add-model. Driven end to end: the real
-// control server under the bearer, the real offers, roster edit and write, on an explicitly chosen
-// OpenRouter head in a temp dir SPLICE_CONFIG names; no operator file is read. What is on offer is checked
-// against a denominator the route does not compute: GET /api/add/profiles' OpenRouter rows minus the
-// roster the loader parses back.
+// control server under the bearer, the real offers, edit and write, on an explicitly chosen OpenRouter
+// provider in a temp dir SPLICE_CONFIG names; no operator file is read. What is on offer is checked against
+// the provider's model rows the loader parses back. Nov 30, 2026 (0.7.0): heads are not supported, so the file is
+// providers-only and the wire names a provider; the head-roster version of these tests was rewritten here.
 package splice.app.control.api.fleet
 
 import io.ktor.client.HttpClient
@@ -38,9 +38,7 @@ import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.configuration.add.AddConsole
-import splice.configuration.add.AddLinked
 import splice.configuration.add.AddSignIn
-import splice.configuration.add.WrapperInstall
 import splice.core.config.ConfigService
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
@@ -60,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 private const val TIMEOUT_MS = 10_000L
 private const val POLL_MS = 25L
 private const val SETTLE_MS = 1_000L
-private const val HEAD = "openrouter"
+private const val PROVIDER = "openrouter"
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AddModelRouteTest {
@@ -93,7 +91,6 @@ class AddModelRouteTest {
         )
         adds = AddConsole(
             NoSignIn(),
-            WrapperInstall { _, _ -> AddLinked.Linked },
             EnvReader { vars[it] },
             TerminalOutput { },
         )
@@ -123,16 +120,6 @@ class AddModelRouteTest {
             id = "anthropic/claude-sonnet-5"
             label = "Claude Sonnet 5"
             context_window = 1000000
-            [heads.openrouter]
-            provider = "openrouter"
-            port = 3101
-            discovery_prefix = "claude-openrouter--"
-            pinned_model = "anthropic/claude-sonnet-5"
-            models = [
-              { id = "anthropic/claude-sonnet-5", slot = "sonnet" },
-            ]
-            [heads.openrouter.claude]
-            command = "claude-openrouter"
             """.trimIndent() + "\n",
         )
         control.ports.add = adds
@@ -141,38 +128,38 @@ class AddModelRouteTest {
 
     /** RED before V4-220: GET and POST /api/add-model answered 404; the console could not add a model. */
     @Test
-    fun `the catalogue rows a roster lacks are offered, and one added reaches the roster before the drain`() =
+    fun `the catalogue rows a provider lacks are offered, and one added reaches it before the drain`() =
         runBlocking {
             val listed = get("/api/add-model")
             assertEquals(HttpStatusCode.OK, listed.status, listed.bodyAsText())
-            val head = body(listed)["heads"]!!.jsonArray.single().jsonObject
-            assertEquals(HEAD, head["head"]!!.jsonPrimitive.content)
-            val offered = ids(head)
-            assertTrue(offered.isNotEmpty(), "the configured head's roster already reaches every catalogue row")
-            // GET /api/add/profiles no longer serves a profile's model rows (fb413a474), so what is offered is checked
-            // against the roster it must not repeat
-            assertTrue(offered.none { it in roster() }, "a model already on the roster was offered again: $offered")
+            val provider = body(listed)["providers"]!!.jsonArray.single().jsonObject
+            assertEquals(PROVIDER, provider["provider"]!!.jsonPrimitive.content)
+            val offered = ids(provider)
+            assertTrue(offered.isNotEmpty(), "the configured provider already declares every catalogue row")
+            assertTrue(offered.none { it in declared() }, "a model the provider declares was offered again: $offered")
 
             val pick = offered.first()
-            val added = post("/api/add-model", """{"head":"$HEAD","models":["$pick"]}""")
+            val added = post("/api/add-model", """{"provider":"$PROVIDER","models":["$pick"]}""")
             assertEquals(HttpStatusCode.OK, added.status, added.bodyAsText())
             val answer = body(added)
+            assertEquals(PROVIDER, answer["provider"]!!.jsonPrimitive.content)
             assertEquals(listOf(pick), answer["added"]!!.jsonArray.map { it.jsonPrimitive.content })
             assertEquals("draining", answer["restart"]!!.jsonObject["status"]!!.jsonPrimitive.content)
-            assertTrue(pick in roster(), "the added id never reached the head's roster")
-            assertEquals(1, drainsAfter(TIMEOUT_MS), "the restart that makes the roster live was not taken")
-            assertFalse(pick in ids(body(get("/api/add-model"))["heads"]!!.jsonArray.single().jsonObject))
-            val line = "[control] add-model $HEAD: $pick to $config; restart draining\n"
+            assertTrue(pick in declared(), "the added id never reached the provider's models")
+            assertTrue(TopologyLoader.parse(Files.readString(config)).heads.isEmpty(), "add-model wrote a head")
+            assertEquals(1, drainsAfter(TIMEOUT_MS), "the restart that serves the model was not taken")
+            assertFalse(pick in ids(body(get("/api/add-model"))["providers"]!!.jsonArray.single().jsonObject))
+            val line = "[control] add-model $PROVIDER: $pick to $config; restart draining\n"
             assertEquals(listOf(line), logged.filter { it.startsWith("[control] add-model") })
         }
 
     @Test
-    fun `an id already on the roster is refused and the file is kept`() = runBlocking {
+    fun `an id the provider already declares is refused and the file is kept`() = runBlocking {
         val before = Files.readString(config)
-        val rostered = roster().first()
-        val refused = post("/api/add-model", """{"head":"$HEAD","models":["$rostered"]}""")
+        val known = declared().first()
+        val refused = post("/api/add-model", """{"provider":"$PROVIDER","models":["$known"]}""")
         assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
-        val text = "'$rostered' is not on offer for '$HEAD': it is on its roster already, or not in the catalogue."
+        val text = "'$known' is not on offer for '$PROVIDER': it is one of its models already, or not in the catalogue."
         assertEquals(text, error(refused))
         assertEquals(before, Files.readString(config))
         assertEquals(0, drainsAfter(SETTLE_MS))
@@ -180,26 +167,28 @@ class AddModelRouteTest {
 
     @Test
     fun `a file that does not load is named, and nothing is written or restarted`() = runBlocking {
-        Files.writeString(config, "[heads.openrouter\n")
+        Files.writeString(config, "[providers.openrouter\n")
         val listed = get("/api/add-model")
         assertEquals(HttpStatusCode.Conflict, listed.status, listed.bodyAsText())
         assertTrue(error(listed).startsWith("$config does not load ("), error(listed))
-        val refused = post("/api/add-model", """{"head":"$HEAD","models":["x"]}""")
+        val refused = post("/api/add-model", """{"provider":"$PROVIDER","models":["x"]}""")
         assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
         assertTrue(error(refused).endsWith("so nothing was saved."), error(refused))
-        assertEquals("[heads.openrouter\n", Files.readString(config))
+        assertEquals("[providers.openrouter\n", Files.readString(config))
         assertEquals(0, drainsAfter(SETTLE_MS))
     }
 
     @Test
     fun `refusals carry their own sentence and the status that fits`() = runBlocking {
         val cases = mapOf(
-            "{}" to (HttpStatusCode.BadRequest to "Name the head to add models to."),
-            """{"head":"$HEAD"}""" to (HttpStatusCode.BadRequest to "List the models to add by id."),
-            """{"head":"$HEAD","models":[1]}""" to (HttpStatusCode.BadRequest to "List the models to add by id."),
-            """{"head":"$HEAD","models":[]}""" to (HttpStatusCode.BadRequest to "Pick at least one model to add."),
-            """{"head":"nope","models":["x"]}""" to
-                (HttpStatusCode.NotFound to "splice.toml has no OpenRouter head named 'nope'."),
+            "{}" to (HttpStatusCode.BadRequest to "Name the provider to add models to."),
+            """{"provider":"$PROVIDER"}""" to (HttpStatusCode.BadRequest to "List the models to add by id."),
+            """{"provider":"$PROVIDER","models":[1]}""" to
+                (HttpStatusCode.BadRequest to "List the models to add by id."),
+            """{"provider":"$PROVIDER","models":[]}""" to
+                (HttpStatusCode.BadRequest to "Pick at least one model to add."),
+            """{"provider":"nope","models":["x"]}""" to
+                (HttpStatusCode.NotFound to "splice.toml has no OpenRouter provider named 'nope'."),
         )
         for ((request, expected) in cases) {
             val response = post("/api/add-model", request)
@@ -216,9 +205,9 @@ class AddModelRouteTest {
         assertEquals(0, drainsAfter(SETTLE_MS))
     }
 
-    /** The head's roster as the loader parses the file back. */
-    private fun roster(): List<String> =
-        requireNotNull(TopologyLoader.parse(Files.readString(config)).heads[HEAD]?.models) { "no roster" }.map { it.id }
+    /** The provider's model rows as the loader parses the file back. */
+    private fun declared(): List<String> =
+        TopologyLoader.parse(Files.readString(config)).providers.getValue(PROVIDER).models.map { it.id }
 
     private fun ids(entry: JsonObject): List<String> =
         entry["models"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }

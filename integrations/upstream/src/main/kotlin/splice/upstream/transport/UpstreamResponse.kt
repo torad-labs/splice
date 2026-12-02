@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaHeaderRead
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.failure.SseSpuriousWakeupException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -64,7 +65,10 @@ public class UpstreamResponse(
     public suspend fun drainTail(maxBytes: Int = TAIL_DRAIN_MAX_BYTES, withinMs: Long = TAIL_DRAIN_MS): Boolean {
         val channel = bodyChannel()
         val ended = withTimeoutOrNull(withinMs) {
-            Cancellables.runCatchingCleanup { readToEnd(channel, maxBytes) }.getOrDefault(false)
+            Cancellables.runCatchingCleanup { readToEnd(channel, maxBytes) }.getOrElse { failure ->
+                HandledFailures.record("upstream.response.drain_tail", failure)
+                false
+            }
         }
         return ended == true
     }
@@ -118,7 +122,8 @@ internal class LimitedBodyReader {
             // wakeup exception fly replaced that classified failure with an unclassified one.
             val read = try {
                 ChannelReads.readAvailableOrEof(channel, buffer)
-            } catch (_: SseSpuriousWakeupException) {
+            } catch (failure: SseSpuriousWakeupException) {
+                HandledFailures.record("upstream.response.spurious_wakeup", failure)
                 return limitedText(output, truncated = true)
             }
             if (read == -1) return limitedText(output, truncated = false)

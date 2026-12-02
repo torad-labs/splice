@@ -11,6 +11,8 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
+import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -45,6 +47,7 @@ public class LoginMuse(
 ) {
 
     private val oauth = MuseOAuth()
+    private val env: EnvReader = EnvReader(System::getenv)
     private val json = Json { ignoreUnknownKeys = true }
     private val accountFiles = OAuthAccountFiles()
     private val loginReservations = OAuthLoginReservation()
@@ -74,12 +77,12 @@ public class LoginMuse(
                     headers = emptyMap(),
                 ),
                 deviceAuth = DeviceAuthEndpoint(
-                    url = MuseOAuthEndpoints.DEVICE_AUTHORIZATION_URL,
+                    url = MuseOAuthEndpoints.deviceAuthorizationUrl(env),
                     form = DeviceAuthForm { oauth.museDeviceAuthorizationForm(it) },
                     parse = DeviceAuthParse(::deviceAuth),
                 ),
                 tokenEndpoint = DeviceTokenEndpoint(
-                    url = MuseOAuthEndpoints.TOKEN_URL,
+                    url = MuseOAuthEndpoints.tokenUrl(env),
                     pollForm = TokenPollForm { code, id -> oauth.museTokenPollForm(code, id) },
                     toAuthJson = authJson,
                 ),
@@ -91,9 +94,9 @@ public class LoginMuse(
             return spec
         } finally {
             if (!handedOff) {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCleanup { reservation?.close() },
-                    "a Muse ordinal reservation is released when login spec construction fails",
+                    "oauth.muse.release_reservation",
                 )
             }
         }
@@ -116,7 +119,8 @@ public class LoginMuse(
         // Optional extra fields only: the access token itself was already read above.
         val obj = try {
             json.parseToJsonElement(responseBody) as? JsonObject
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.muse.parse_token_response", failure)
             null
         }
         return buildJsonObject {
@@ -187,11 +191,16 @@ public class LoginMuse(
     }
 
     // An absent or unparsable account file is the normal pre-login state; every caller treats the null as 'no stored account'.
-    private fun readObject(path: Path): JsonObject? = try {
-        json.parseToJsonElement(Files.readString(path)) as? JsonObject
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun readObject(path: Path): JsonObject? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.parseToJsonElement(Files.readString(path)) as? JsonObject
+        } catch (failure: IOException) {
+            HandledFailures.record("oauth.muse.read_auth_file", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.muse.parse_auth_file", failure)
+            null
+        }
     }
 }

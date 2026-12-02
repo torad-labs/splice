@@ -13,6 +13,7 @@ package splice.diagnostics.doctor.report
 
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.diagnostics.doctor.doctorLinks
 import java.net.URI
@@ -87,7 +88,8 @@ internal class DoctorRedaction(private val home: Path, spliceDirs: List<Path> = 
         else -> try {
             val normalized = Path.of(path).normalize()
             allowedPathPrefixes.any { normalized.startsWith(it) }
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("doctor_redaction.allowed_path", failure)
             false
         }
     }
@@ -103,6 +105,9 @@ internal class DoctorRedaction(private val home: Path, spliceDirs: List<Path> = 
         Cancellables.runCatchingCancellable { URI.create(url).host }
             .fold(
                 onSuccess = { host -> host?.takeIf { it.isNotBlank() }?.let(::text) ?: UNPARSABLE_HOST },
-                onFailure = { UNPARSABLE_HOST },
+                onFailure = { failure ->
+                    HandledFailures.record("doctor_redaction.parse_host", failure)
+                    UNPARSABLE_HOST
+                },
             )
 }

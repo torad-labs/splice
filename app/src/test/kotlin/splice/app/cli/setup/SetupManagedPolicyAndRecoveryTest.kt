@@ -1,0 +1,428 @@
+// Guided managed-policy setup, agy <-> CCD readiness checks, zero dead-end recovery menus across
+// DesktopCommand / SideBySideDesktop / SetupCommand / SetupUpdate, and non-TTY determinism.
+package splice.app.cli.setup
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.app.capability.Capabilities
+import splice.app.capability.DesktopFacts
+import splice.app.capability.HarnessFacts
+import splice.app.capability.HubFacts
+import splice.app.capability.WrapperSettings
+import splice.app.cli.desktop.BackupTimestamp
+import splice.app.cli.desktop.DaemonUp
+import splice.app.cli.desktop.DesktopCommand
+import splice.app.cli.desktop.DesktopCommandHooks
+import splice.app.cli.desktop.DesktopConfirm
+import splice.app.cli.desktop.DirectWritableProbe
+import splice.app.cli.desktop.ManagedSettingsInstaller
+import splice.app.cli.desktop.SetupFallback
+import splice.app.cli.desktop.SideBySideFallback
+import splice.app.cli.hook.StreamTerminal
+import splice.app.desktop.setup.DesktopMode
+import splice.app.desktop.setup.DesktopProcessStarter
+import splice.app.desktop.setup.DesktopPrograms
+import splice.app.desktop.setup.SideBySideDesktop
+import splice.app.desktop.setup.SideBySideUi
+import splice.app.desktop.setup.TerminalClaudeFallback
+import splice.app.seatd.SeatdAdvice
+import splice.client.ManagedSettings
+import splice.client.PlatformPolicy
+import splice.configuration.add.DaemonRestart
+import splice.core.config.MgmtKey
+import splice.core.config.StatePaths
+import splice.core.config.UserHome
+import splice.core.terminal.GREEN
+import splice.core.terminal.RESET
+import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
+import splice.lifecycle.seatd.SeatdCompanion
+import splice.lifecycle.seatd.SeatdInstaller
+import splice.lifecycle.seatd.SeatdRehearsal
+import splice.terminal.ConfirmPrompt
+import splice.terminal.MultiSelectOutcome
+import splice.terminal.Spinner
+import splice.terminal.WizardFrame
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+
+class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
+    private val state = home.resolve("state")
+    private val share = home.resolve("share")
+    private val platformDir = home.resolve("etc/claude-code")
+    private val managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
+    private val env = EnvReader { key ->
+        when (key) {
+            "HOME" -> home.toString()
+            "XDG_CONFIG_HOME" -> home.resolve("config").toString()
+            "SPLICE_STATE_DIR" -> state.toString()
+            "SPLICE_SHARE_DIR" -> share.toString()
+            else -> null
+        }
+    }
+
+    @Test
+    fun `SetupRecovery returns null without blocking on non-TTY and parses numbered choices on TTY`() {
+        val out = mutableListOf<String>()
+        val options = listOf(RecoveryOption("First"), RecoveryOption("Second"))
+        val nonTty = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { false }) {
+            error("must never read stdin when non-TTY")
+        }
+        assertNull(nonTty.choose("Pick one:", options))
+        assertTrue(out.any { "[1] First" in it } && out.any { "[2] Second" in it }, out.toString())
+
+        val ttyBlank = SetupRecovery(TerminalOutput {}, StreamTerminal { true }) { "" }
+        assertEquals(1, ttyBlank.choose("Pick:", options, defaultIndex = 1))
+        val ttySecond = SetupRecovery(TerminalOutput {}, StreamTerminal { true }) { "2" }
+        assertEquals(1, ttySecond.choose("Pick:", options))
+    }
+
+    @Test
+    fun `SetupManagedPolicy installs via choice 1, prints manual via choice 2, and skips via choice 3`() {
+        val launch = DesktopPrograms(state).launch
+        val out = mutableListOf<String>()
+        val installer = directPolicyInstaller()
+        val showManual = SetupManagedPolicy(
+            env,
+            TerminalOutput { out += it },
+            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "2" },
+            managed,
+            installer,
+        )
+        assertEquals(ManagedPolicyOutcome.MANUAL_SHOWN, showManual.offer(launch))
+        assertTrue(out.any { "splice desktop wrapper --install" in it }, out.toString())
+
+        val skipped = SetupManagedPolicy(
+            env,
+            TerminalOutput { out += it },
+            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "3" },
+            managed,
+            installer,
+        )
+        assertEquals(ManagedPolicyOutcome.SKIPPED, skipped.offer(launch))
+
+        val install = SetupManagedPolicy(
+            env,
+            TerminalOutput { out += it },
+            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" },
+            managed,
+            installer,
+        )
+        assertEquals(ManagedPolicyOutcome.INSTALLED, install.offer(launch))
+        assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")))
+        assertEquals(ManagedPolicyOutcome.ALREADY_SET, install.offer(launch))
+    }
+
+    @Test
+    fun `SetupAgyCheck verifies all four items and offers agy acp --login plus daemon restart`() = inHome {
+        val agy = home.resolve("bin/agy").also {
+            Files.createDirectories(it.parent)
+            Files.writeString(it, "#!/bin/sh\n")
+            it.toFile().setExecutable(true)
+        }
+        val out = mutableListOf<String>()
+        var loginCalls = 0
+        var restartCalls = 0
+        val check = SetupAgyCheck(
+            env = env,
+            out = TerminalOutput { out += it },
+            recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" },
+            seatd = SeatdRehearsal(env).installer(),
+            managed = managed,
+            restart = DaemonRestart {
+                restartCalls++
+                true
+            },
+            probes = AgyProbes(
+                auth = AgyAuthProbe { AgyAuthStatus.SIGNED_OUT },
+                login = AgyLoginRunner {
+                    loginCalls++
+                    true
+                },
+            ),
+        )
+        val report = check.check(agy)
+        assertEquals(agy, report.agyBinary)
+        assertFalse(report.seatdReady)
+        assertFalse(report.managedPolicyReady)
+        assertTrue(report.geminiShimReady, out.toString())
+        assertTrue(report.loginRan)
+        assertEquals(1, loginCalls)
+        assertEquals(1, restartCalls)
+        assertTrue(out.any { "agy acp --login" in it }, out.toString())
+    }
+
+    @Test
+    fun `DesktopCommand recovery menu continues without seatd when user picks option 2`() = inHome {
+        val postedBodies = mutableListOf<String>()
+        withMockDesktopServer(
+            status = 200,
+            responseBody = """{"said":"Claude Desktop is set up","default_from":"claude-sonnet"}""",
+            onBody = { postedBodies += it },
+        ) { portEnv ->
+            val out = mutableListOf<String>()
+            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "2" }
+            val cmd = DesktopCommand(
+                env = portEnv,
+                out = TerminalOutput { out += it },
+                err = TerminalOutput { out += it },
+                daemon = DaemonUp { true },
+                stdin = StreamTerminal { true },
+                confirm = DesktopConfirm { false },
+                seatd = SeatdRehearsal(portEnv).installer(),
+            ).also {
+                it.hooks = DesktopCommandHooks(
+                    recovery = recovery,
+                    managedPolicy = SetupManagedPolicy(
+                        portEnv,
+                        TerminalOutput { out += it },
+                        SetupRecovery(TerminalOutput { out += it }, StreamTerminal { false }),
+                        managed,
+                    ),
+                    agyCheck = SetupAgyCheck(
+                        portEnv,
+                        TerminalOutput { out += it },
+                        recovery,
+                        seatd = SeatdRehearsal(portEnv).installer(),
+                        managed = managed,
+                    ),
+                    sideBySide = SideBySideFallback { error("not expected") },
+                    setup = SetupFallback { error("not expected") },
+                )
+            }
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(postedBodies.single().contains("\"allow_without_seatd\":true"), postedBodies.toString())
+            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
+        }
+    }
+
+    @Test
+    fun `DesktopCommand offers side-by-side launch when org MDM blocks full Desktop mode`() = inHome {
+        var sideBySideRan = false
+        val mdmBody = """{"error":"/etc/claude-desktop/managed-settings.json exists: """ +
+            """a managed configuration decides"}"""
+        withMockDesktopServer(status = 409, responseBody = mdmBody) { portEnv ->
+            val out = mutableListOf<String>()
+            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
+            val cmd = desktopCommandWith(
+                portEnv,
+                out,
+                recovery,
+                sideBySide = SideBySideFallback {
+                    sideBySideRan = true
+                    0
+                },
+            )
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(sideBySideRan)
+        }
+    }
+
+    @Test
+    fun `DesktopCommand offers running setup when no provider is configured yet`() = inHome {
+        var setupRan = false
+        val body = """{"error":"no provider is in the door (splice declares no provider); nothing was changed"}"""
+        withMockDesktopServer(status = 409, responseBody = body) { portEnv ->
+            val out = mutableListOf<String>()
+            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
+            val cmd = desktopCommandWith(
+                portEnv,
+                out,
+                recovery,
+                setup = SetupFallback {
+                    setupRan = true
+                    true
+                },
+            )
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(setupRan)
+        }
+    }
+
+    @Test
+    fun `SideBySideDesktop prompts for seatd and falls back to terminal claude when binary is missing`() = inHome {
+        val out = mutableListOf<String>()
+        val err = mutableListOf<String>()
+        val answers = ArrayDeque(listOf("2", "2"))
+        val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { answers.removeFirst() }
+        var terminalLaunched = false
+        val sideBySide = SideBySideDesktop(
+            env = env,
+            out = TerminalOutput { out += it },
+            err = TerminalOutput { err += it },
+            daemon = DaemonUp { true },
+            osName = "Linux",
+            starter = DesktopProcessStarter { _, _ -> error("no binary to start") },
+            ui = SideBySideUi(
+                stdin = StreamTerminal { true },
+                recovery = recovery,
+                managedPolicy = SetupManagedPolicy(env, TerminalOutput { out += it }, recovery, managed),
+                terminalFallback = TerminalClaudeFallback {
+                    terminalLaunched = true
+                    0
+                },
+                seatd = SeatdRehearsal(env).installer(),
+            ),
+        )
+        assertEquals(0, sideBySide.launch(emptyList()))
+        assertTrue(terminalLaunched, out.toString())
+        assertTrue(out.any { "Install seatd now" in it }, out.toString())
+        assertTrue(out.any { "Launch terminal claude instead" in it }, out.toString())
+    }
+
+    @Test
+    fun `SetupUpdate never hides Desktop when seatd is missing and installs seatd, Desktop, and policy`() = inHome {
+        val toml = Files.createDirectories(home.resolve("config/splice")).resolve("splice.toml")
+        Files.writeString(toml, "[daemon]\ncontrol_port = 3096\nauto_update = false\n")
+        val launch = DesktopPrograms(state).launch.also {
+            Files.createDirectories(it.parent)
+            Files.writeString(it, "#!/bin/sh\n")
+            it.toFile().setExecutable(true)
+        }
+        val said = StringBuilder()
+        var desktopEnabled = false
+        val prompts = SetupPrompts(
+            frame = WizardFrame(
+                out = said,
+                ask = ConfirmPrompt { question, _ ->
+                    said.appendLine(question)
+                    question != SeatdAdvice.SEATD_INSTALL_QUESTION
+                },
+            ),
+            pickLaunchers = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
+            spinner = Spinner(tty = false),
+            hasConsole = { true },
+        ).also { it.readLine = LineReader { "1" } }
+        val installer = SeatdRehearsal(env).installer()
+        val runner = buildUpdateRunner(prompts, installer, launch, { desktopEnabled }, { desktopEnabled = true })
+        assertTrue(runner.run())
+        assertTrue(desktopEnabled, said.toString())
+        assertTrue(installer.installed() != null, said.toString())
+        assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), said.toString())
+        assertTrue("${GREEN}Up to date.$RESET" in said, said.toString())
+    }
+
+    private fun buildUpdateRunner(
+        prompts: SetupPrompts,
+        installer: SeatdCompanion,
+        launch: Path,
+        isEnabled: () -> Boolean,
+        markEnabled: () -> Unit,
+    ): SetupUpdate {
+        val out = TerminalOutput { prompts.frame.step(it) }
+        val recovery = prompts.recovery()
+        return SetupUpdate(
+            prompts = prompts,
+            env = env,
+            effects = SetupEffects(
+                env,
+                add = object : ProfileAdd {
+                    override suspend fun invoke(name: String): Boolean = error("unused")
+
+                    override fun checkup(env: EnvReader) = Unit
+                },
+                seatd = installer,
+                desktop = DesktopEffects(on = DesktopOn { true }, managed = managed),
+            ),
+            detect = {
+                val mode = if (isEnabled()) DesktopMode.APP else DesktopMode.OFF
+                val desk = DesktopFacts(
+                    Path.of("/usr/bin/claude-desktop"),
+                    mode,
+                    sideBySideCli = true,
+                    sideBySideApp = true,
+                    managed = WrapperSettings(managed.reading(env), launch),
+                )
+                val caps = Capabilities(
+                    desk,
+                    HarnessFacts(null, null, geminiShim = true, synced = emptySet()),
+                    HubFacts(linux = true, on = false, systemd = true),
+                    autoUpdate = false,
+                )
+                SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps)
+            },
+            desktopOn = DesktopOn {
+                markEnabled()
+                true
+            },
+            modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
+            checks = UpdateChecks(
+                managedPolicy = SetupManagedPolicy(env, out, recovery, managed, directPolicyInstaller()),
+                agyCheck = SetupAgyCheck(env, out, recovery, installer, managed),
+            ),
+        )
+    }
+
+    private fun directPolicyInstaller(): ManagedSettingsInstaller = ManagedSettingsInstaller(
+        env = env,
+        osName = "Linux",
+        managed = managed,
+        timestamp = BackupTimestamp { "20261129-050000" },
+        directWritable = DirectWritableProbe { true },
+        stateDir = state,
+    )
+
+    private fun desktopCommandWith(
+        portEnv: EnvReader,
+        out: MutableList<String>,
+        recovery: SetupRecovery,
+        sideBySide: SideBySideFallback = SideBySideFallback { 1 },
+        setup: SetupFallback = SetupFallback { false },
+    ): DesktopCommand {
+        val seatd = SeatdRehearsal(portEnv).installer().also {
+            assertTrue(it.install() is SeatdInstaller.Result.Installed)
+        }
+        return DesktopCommand(
+            env = portEnv,
+            out = TerminalOutput { out += it },
+            err = TerminalOutput { out += it },
+            daemon = DaemonUp { true },
+            stdin = StreamTerminal { true },
+            confirm = DesktopConfirm { true },
+            seatd = seatd,
+        ).also {
+            it.hooks = DesktopCommandHooks(
+                recovery = recovery,
+                managedPolicy = SetupManagedPolicy(portEnv, TerminalOutput { out += it }, recovery, managed),
+                agyCheck = SetupAgyCheck(portEnv, TerminalOutput { out += it }, recovery, managed = managed),
+                sideBySide = sideBySide,
+                setup = setup,
+            )
+        }
+    }
+
+    private suspend fun withMockDesktopServer(
+        status: Int,
+        responseBody: String,
+        onBody: (String) -> Unit = {},
+        block: suspend (EnvReader) -> Unit,
+    ) {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/desktop/on") { ex ->
+            onBody(ex.requestBody.readBytes().toString(Charsets.UTF_8))
+            val bytes = responseBody.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(status, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val portEnv = EnvReader { key ->
+                if (key == "SPLICE_CONTROL_PORT") server.address.port.toString() else env(key)
+            }
+            val _ = MgmtKey(StatePaths(baseOverride = state, envReader = portEnv)).get()
+            block(portEnv)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun inHome(block: suspend () -> Unit) = UserHome.within(home) { runTest { block() } }
+}

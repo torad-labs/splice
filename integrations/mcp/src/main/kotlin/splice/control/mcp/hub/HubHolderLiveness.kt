@@ -6,6 +6,7 @@ import splice.control.mcp.hub.records.HubHolderOwner
 import splice.control.mcp.hub.records.HubHolderRecord
 import splice.control.mcp.hub.records.HubHolderScopeClaim
 import splice.control.mcp.hub.records.HubRecords
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -275,11 +276,14 @@ private class HubHolderProof(private val scope: HubHolderScope) {
 
     private fun sameExecutable(pid: Long, expected: String): Boolean = try {
         Files.isSameFile(executablePath(pid), Path.of(expected))
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_liveness.same_executable_io", failure)
         false
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp.hub_holder_liveness.same_executable_arg", failure)
         false
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("mcp.hub_holder_liveness.same_executable_security", failure)
         false
     }
 

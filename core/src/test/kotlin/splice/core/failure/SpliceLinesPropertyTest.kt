@@ -199,6 +199,7 @@ private fun Random.decline(now: Instant): Decline = pick(
         Decline.HeapBusy,
         Decline.Budget(limit = pick(DOLLARS), resetsAt = now.plusSeconds(nextLong(86_400L))),
         Decline.Preflight(pick(PreflightKind.entries), windowTokens = pick(listOf(131_072L, 262_144L))),
+        Decline.Preflight(PreflightKind.COMPACT_OVERFLOW, 131_072L, CompactionFit(140_000L, 131_072L, 4_096L)),
         Decline.BadBody(readBytes = 12L, declaredBytes = pick(listOf(null, 12L, 40L))),
         Decline.ReadTimeout,
         Decline.UnknownModel(pick(MODELS)),
@@ -254,7 +255,11 @@ private fun Random.facts(now: Instant): LineFacts = LineFacts(
     loginCommand = pick(LOGINS),
     providerName = pick(PROVIDERS),
     local = nextBoolean(),
-    request = RequestFacts(compaction = nextInt(4) == 0, firstExchange = nextInt(4) == 0),
+    request = RequestFacts(
+        compaction = nextInt(4) == 0,
+        firstExchange = nextInt(4) == 0,
+        compactionFit = CompactionFit(268_000L, 262_144L, 4_096L),
+    ),
     now = now,
 )
 
@@ -287,17 +292,20 @@ private fun resendable(cause: FailureCause): Boolean? = when (cause) {
     is FailureCause.Provider ->
         (cause::class in RESENDABLE_PROVIDER && (cause as? FailureCause.Provider.Empty)?.loop == null) ||
             (cause is FailureCause.Provider.Unrecognized && !cause.clientError)
-    is FailureCause.Path -> true
+    is FailureCause.Path -> resendablePath(cause)
     is FailureCause.Splice.HoldOutlasted -> null
     is FailureCause.Splice -> resendableSplice(cause)
 }
+
+// custom-provider (cp-tls): a certificate no root trusts meets the same refusal on every re-send.
+private fun resendablePath(cause: FailureCause.Path): Boolean =
+    cause !is FailureCause.Path.Unreachable || cause.why != Unreach.UNTRUSTED
 
 private fun resendableLimit(cause: FailureCause.Provider.Limited): Boolean =
     cause.window != LimitWindow.BILLING_CYCLE && (cause.lift !is Lift.Unstated || cause.window == null)
 
 private val RESENDABLE_PROVIDER: Set<KClass<out FailureCause>> = setOf(
     FailureCause.Provider.Limited::class,
-    FailureCause.Provider.NeedsPayment::class,
     FailureCause.Provider.Overloaded::class,
     FailureCause.Provider.ServerError::class,
     FailureCause.Provider.Empty::class,
@@ -314,13 +322,13 @@ private fun resendableSplice(cause: FailureCause.Splice): Boolean = when (cause)
     -> true
 }
 
-/** Whether the line must carry the phrase that makes Claude Code compact: a T line that is not a compaction or a first
- *  exchange (section 11, "T's line says prompt is too long"). */
+/** Whether the line lets Claude Code compact a later turn or shorten the compaction it already tried. */
 private fun compacts(cause: FailureCause, request: RequestFacts): Boolean =
     if (cause is FailureCause.Provider.TooLong) {
-        !request.compaction && !request.firstExchange
+        !request.firstExchange
     } else {
-        ((cause as? FailureCause.Splice.Declined)?.why as? Decline.Preflight)?.kind == PreflightKind.COMPACTABLE
+        val preflight = (cause as? FailureCause.Splice.Declined)?.why as? Decline.Preflight
+        preflight?.kind == PreflightKind.COMPACTABLE || preflight?.compactionFit != null
     }
 
 /** The one-line, one-or-two-sentence, nothing-unusable properties every line keeps, whatever wrote it. A sentence's
@@ -421,6 +429,48 @@ class SpliceLinesPropertyTest {
 
         assertTrue("claudex's provider closed its connection at its hourly limit" in text, text)
         assertFalse("overloaded" in text, text)
+    }
+
+    @Test
+    fun `pooled handed-over limits name the spent window when known and fall back cleanly when absent`() {
+        val now = Instant.parse("2026-11-08T12:00:00Z")
+        val reset = now.plusSeconds(7_200L)
+        val lines = SpliceLines(LocalTimeText(ZoneId.of("UTC")))
+        val facts = LineFacts(
+            head = "anthropic",
+            loginCommand = null,
+            providerName = "Anthropic",
+            local = false,
+            request = RequestFacts(compaction = false, firstExchange = false, otherLogin = true),
+            now = now,
+        )
+        val at = Position(Moment.BEFORE_COMMIT, streamBegan = false)
+
+        fun handedOver(window: LimitWindow?): String {
+            val limited = FailureCause.Provider.Limited(Lift.At(reset, true, LiftSource.RESET_HEADER), window)
+            val cause = FailureCause.Splice.HoldOutlasted(Outlast.WALL, limited, reset)
+            val answer = ClientWire.answer(cause, at, otherLogin = true)
+            return lines.ending(cause, at, answer, facts).text
+        }
+
+        val weekly = handedOver(LimitWindow.WEEKLY)
+        assertTrue(
+            "Every anthropic login is at its usage limit; the first reached its weekly limit, until " in weekly,
+            weekly,
+        )
+        assertFalse("Every anthropic login reached its weekly limit" in weekly, weekly)
+        assertTrue("Claude Code checks again in 30 seconds" in weekly, weekly)
+
+        val fiveHour = handedOver(LimitWindow.FIVE_HOUR)
+        assertTrue(
+            "Every anthropic login is at its usage limit; the first reached its 5-hour limit, until " in fiveHour,
+            fiveHour,
+        )
+        assertFalse("Every anthropic login reached its 5-hour limit" in fiveHour, fiveHour)
+        assertTrue("Claude Code checks again in 30 seconds" in fiveHour, fiveHour)
+
+        val unwindowed = handedOver(null)
+        assertTrue("Every anthropic login is at its usage limit, the first until " in unwindowed, unwindowed)
     }
 
     @Test
@@ -555,7 +605,7 @@ class SpliceLinesPropertyTest {
     }
 
     @Test
-    fun `only a T line that is not a compaction or a first exchange says the prompt is too long`() {
+    fun `only a compactable turn or a compaction that can be shortened says the prompt is too long`() {
         val random = Random(7)
         val lines = SpliceLines(LocalTimeText(ZoneId.of("America/Chicago")))
         repeat(RUNS * 2) {

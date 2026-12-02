@@ -11,6 +11,7 @@ package splice.sessions.peer.helper
 import kotlinx.serialization.json.Json
 import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -50,7 +51,10 @@ public class PeerRegistryFiles(internal val directories: List<Path>) {
                 obj == null || JsonScalars.str(obj, "kind") != PEER_KIND ||
                     JsonScalars.str(obj, "sessionId") != sessionId
             },
-            onFailure = { true },
+            onFailure = { failure ->
+                HandledFailures.record("peer_registry_files.read_foreign", failure)
+                true
+            },
         )
     }
 
@@ -65,6 +69,17 @@ public class PeerRegistryFiles(internal val directories: List<Path>) {
             true
         }
     }.all { it }
+
+    /** Writes the 0600 `<pid>.<sha256(socket)>.key` file holding [token] and [identity] into [dir]. */
+    public fun writeKey(dir: Path, identity: HelperIdentity, socket: Path, token: String) {
+        val encoded = encode(RegistryKeyFile(token, identity.procStart, identity.pidDomain))
+        SecureFile.writeAtomic0600(key(dir, identity.pid, socket), encoded)
+    }
+
+    /** Removes the `<pid>.<sha256(socket)>.key` file from [dir], if present. */
+    public fun removeKey(dir: Path, pid: Long, socket: Path) {
+        Files.deleteIfExists(key(dir, pid, socket))
+    }
 
     internal fun encode(record: RegistryRecordFile): String =
         json.encodeToString(RegistryRecordFile.serializer(), record)
@@ -83,6 +98,7 @@ public class PeerRegistryRecord(
     private val identity: HelperIdentity,
     private val socket: Path,
     private val clock: WallClock,
+    private val listed: Boolean = true,
 ) {
     /** Whether the record says the peer is `busy`, as a codex peer's is while its thread runs a turn; else `idle`. */
     @Volatile
@@ -111,18 +127,16 @@ public class PeerRegistryRecord(
     }
 
     /** Writes the key file holding [token], then the record, into each directory; the reason when one failed. */
-    public fun publish(token: String): String? {
-        val key = files.encode(RegistryKeyFile(token, identity.procStart, identity.pidDomain))
-        return Cancellables.runCatchingCancellable {
-            for (dir in files.directories) {
-                SecureFile.writeAtomic0600(files.key(dir, identity.pid, socket), key)
-                writeRecord(dir, clock())
-            }
-        }.exceptionOrNull()?.let { "the registry record cannot be written: ${SafeFailureText.render(it)}" }
-    }
+    public fun publish(token: String): String? = Cancellables.runCatchingCancellable {
+        for (dir in files.directories) {
+            files.writeKey(dir, identity, socket, token)
+            if (listed) writeRecord(dir, clock())
+        }
+    }.exceptionOrNull()?.let { "the registry record cannot be written: ${SafeFailureText.render(it)}" }
 
     /** Rewrites `updatedAt` and `statusUpdatedAt` in every record, so no reader takes the peer for a stale session. */
     public fun heartbeat(): String? {
+        if (!listed) return null
         val now = clock()
         return Cancellables.runCatchingCancellable { files.directories.forEach { writeRecord(it, now) } }
             .exceptionOrNull()?.let { "the heartbeat cannot be written: ${SafeFailureText.render(it)}" }

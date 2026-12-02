@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { zipEntry } from "../release/src/lib/zip";
 import { sha256 } from "./qualification";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 // Trust anchors are independent of the claimed verification reports. Updating them is a code review.
 export const cosignPin = {
@@ -27,7 +28,7 @@ async function command(argv: string[], outputPath?: string): Promise<{ exitCode:
   } finally { clearTimeout(timeout); }
 }
 async function downloadPinned(url: string, path: string, digest: string): Promise<string> {
-  try { if (sha256(await readFile(path)) === digest) return path; } catch { /* bootstrap */ }
+  try { if (sha256(await readFile(path)) === digest) return path; } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.native-proof.cached-download", err); }
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${crypto.randomUUID()}.part`;
   try {
@@ -89,7 +90,7 @@ export async function verifyActionsArtifact(bytes: Uint8Array, proof: ActionsPro
   const digest = proof.artifactDigest.slice(7), archive = resolve(proofCache(), "actions", `${proof.artifactId}-${digest}.zip`);
   await mkdir(dirname(archive), { recursive: true });
   let cached = false;
-  try { cached = sha256(await readFile(archive)) === digest; } catch { /* bootstrap */ }
+  try { cached = sha256(await readFile(archive)) === digest; } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.native-proof.cached-actions-archive", err); }
   if (!cached) {
     const partial = `${archive}.${crypto.randomUUID()}.part`;
     try {

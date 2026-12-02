@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.turn.ToolSearchCall
 import splice.core.turn.ToolSearchCallId
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.dialect.responses.stream.ResponsesFrameParse
 
@@ -55,9 +56,10 @@ internal class ResponsesToolSearchParse {
         if (text.isEmpty()) return null
         return try {
             Json.parseToJsonElement(text) as? JsonObject
-        } catch (ignored: SerializationException) {
+        } catch (failure: SerializationException) {
             // malformed tool_search_call arguments: fall through to query="" (answered exhaustively
             // downstream), matching driveTurn's own precedent for malformed upstream frames.
+            HandledFailures.record("responses.tool_search_args_json", failure)
             null
         }
     }

@@ -7,6 +7,7 @@
 package splice.upstream.transport
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -102,7 +103,8 @@ internal class MacNetstat(
         // A literal never asks a resolver: getByName parses it, and LITERAL lets nothing else through.
         return try {
             SocketKeys.end(InetAddress.getByName(host).address, port)
-        } catch (_: UnknownHostException) {
+        } catch (failure: UnknownHostException) {
+            HandledFailures.record("upstream.mac_netstat.parse_host", failure)
             null // a malformed literal is a row this table skips
         }
     }

@@ -25,6 +25,7 @@ import splice.core.failure.Position
 import splice.core.failure.Tear
 import splice.core.failure.Unreach
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.upstream.RoundBody
 import splice.upstream.StreamRead
@@ -161,7 +162,8 @@ class RetryEngineThroughClientTest {
                     }
                 },
             )
-        } catch (_: ConnectException) {
+        } catch (failure: ConnectException) {
+            HandledFailures.record("test.retry_engine.connect_refused", failure)
             Ending.THROWN
         }
         return Outcome(sends, waits, exchanges, ending)

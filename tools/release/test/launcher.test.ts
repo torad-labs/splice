@@ -14,6 +14,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { ARM_NAMES, HEAP_CEILING_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
 import { shimMarkers, shimPath } from "../src/lib/shim.ts";
@@ -43,7 +44,8 @@ function userScopes(): boolean {
   try {
     const probe = Bun.spawnSync(["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=8G", "--", "sh", "-c", memoryMax]);
     return probe.exitCode === 0 && probe.stdout.toString().trim() === String(8 * 1024 * 1024 * 1024);
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) recordHandledError("release.launcher-test.probeUserScopes", err);
     return false;
   }
 }
@@ -60,10 +62,11 @@ describe("the launch shim", () => {
   // UF-04 and UF-05, V4-258's boot-log flag, V4-457's OOM flags, the heap ceiling, V4-218's three HOME arms, the
   // wrapped-HOME arms, the CLI console arm, and the two launch-busy arms (six concurrent launches, and a 529 tried
   // again), the earlier-daemon arm, the LAN node's inherited token arm, the retired key's arm, the arm of a plain
-  // `claude` that gets no launch, and a command's heap ceiling.
+  // `claude` that gets no launch, a command's heap ceiling, the arm of a stale daemon the unit runs, and the arm of
+  // `splice launch claude` routing to the CLI while `claude-splice` keeps the direct fast path.
   test("the rehearsal is the script's arms, all of them", () => {
-    expect(ARM_NAMES.length).toBe(6 + 2 + SELECTORS.length + 2 + 1 + 1 + 1 + 3 + 5 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 1 + 1);
-    expect(ARM_NAMES.length).toBe(43);
+    expect(ARM_NAMES.length).toBe(6 + 2 + SELECTORS.length + 2 + 1 + 1 + 1 + 3 + 5 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1);
+    expect(ARM_NAMES.length).toBe(45);
     expect(ARM_NAMES.filter((name) => name.startsWith("UF-03")).length).toBe(SELECTORS.length);
     expect(ARM_NAMES.filter((name) => name.startsWith("V4-218")).length).toBe(3);
     for (const marker of ["JW-01", "JW-04", "UF-01", "UF-02", "UF-04", "UF-05", "V4-258", "V4-457", "V4-218"]) {

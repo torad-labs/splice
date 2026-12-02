@@ -11,6 +11,7 @@ import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfKeys
 import splice.core.terminal.AgeText
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.diagnostics.doctor.report.DoctorRedaction
@@ -61,7 +62,8 @@ internal class DoctorProbeWrite(
             val detail = okDetail ?: dir.toString()
             val absent = " (not created yet: the daemon creates it on its first start, and $into is writable)"
             DoctorCheck(name, CheckStatus.INFO, if (into == dir) detail else detail + absent)
-        } catch (_: java.nio.file.AccessDeniedException) {
+        } catch (failure: java.nio.file.AccessDeniedException) {
+            HandledFailures.record("doctor_probe_write.access_denied", failure)
             // The label is read off the BRANCH, not off the caught throwable's runtime class: this
             // clause only ever stands in for AccessDeniedException, so naming it is a compile-time
             // fact and the reflective lookup that used to produce the same six syllables is gone.
@@ -76,7 +78,10 @@ internal class DoctorProbeWrite(
             val why = "${subject(dir, into)} is not writable (${SafeFailureText.render(e)})"
             DoctorCheck(name, CheckStatus.FAIL, why, "check free space: df -h $into")
         } finally {
-            probe?.let { p -> Cancellables.runCatchingCancellable { Files.deleteIfExists(p) } }
+            probe?.let { p ->
+                val cleaned = Cancellables.runCatchingCancellable { Files.deleteIfExists(p) }
+                HandledFailures.recordResult(cleaned, "doctor_probe_write.cleanup")
+            }
         }
     }
 
@@ -85,7 +90,8 @@ internal class DoctorProbeWrite(
     private fun provenAbsent(path: Path): Boolean = try {
         val _ = Files.readAttributes(path, "basic:isDirectory")
         false
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("doctor_probe_write.proven_absent", failure)
         true
     }
 
@@ -100,29 +106,31 @@ internal class DoctorProbeWrite(
     /** What a FAIL names: the dir itself, or the dir and the ancestor that refused it. */
     private fun subject(dir: Path, into: Path): String = if (into == dir) "$dir" else "$dir cannot be created: $into"
 
-    /** Last-N turn outcomes from the per-head perf JSONL — "last failure: 4m ago (upstream_failed)"
-     *  is the sentence doctor exists to say. Read as a bounded tail of BOTH generations (a failure
-     *  that rotated into .1 minutes ago still counts); a generation that cannot be read is said,
-     *  never presented as no turns. Missing/empty files = INFO (a fresh head has no turns). The newest turns are the
+    /** Last-N turn outcomes from a provider's perf JSONL, [perfFile] and [more] (any head's still on it): "last
+     *  failure: 4m ago (upstream_failed)" is the sentence doctor exists to say. Read as a bounded tail of BOTH generations
+     *  (a failure that rotated into .1 minutes ago still counts); a generation that cannot be read is said, never
+     *  presented as no turns. Missing/empty files = INFO (a fresh provider has no turns). The newest turns are the
      *  newest by time: a turn's row can wait for a source round it left streaming and land after newer rows. */
-    internal fun perfTailRow(headKey: String, perfFile: Path): DoctorCheck {
-        val read = files.tails(perfFile, PROBE_TAIL_BYTES)
-        val rows = read.lines.mapNotNull(::perfRow).sortedBy { (_, ts) -> ts }.takeLast(PERF_TAIL_TURNS)
+    internal fun perfTailRow(provider: String, perfFile: Path, more: List<Path> = emptyList()): DoctorCheck {
+        val reads = (listOf(perfFile) + more).map { files.tails(it, PROBE_TAIL_BYTES) }
+        val error = reads.mapNotNull { it.error }.takeIf { it.isNotEmpty() }?.joinToString("; ")
+        val rows = reads.flatMap { it.lines }.mapNotNull(::perfRow).sortedBy { (_, ts) -> ts }
+            .takeLast(PERF_TAIL_TURNS)
         val failures = rows.filter { (outcome, _) -> !OutcomeTags.isClean(outcome) }
-        val name = "head $headKey turns"
-        val unread = read.error?.let { " (a perf file could not be read: $it)" }.orEmpty()
+        val name = "provider $provider turns"
+        val unread = error?.let { " (a perf file could not be read: $it)" }.orEmpty()
         return when {
-            rows.isEmpty() && read.error != null ->
-                DoctorCheck(name, CheckStatus.WARN, "perf file could not be read: ${read.error}", null)
+            rows.isEmpty() && error != null ->
+                DoctorCheck(name, CheckStatus.WARN, "perf file could not be read: $error", null)
             rows.isEmpty() -> DoctorCheck(name, CheckStatus.INFO, "no turns recorded yet")
             failures.isEmpty() -> DoctorCheck(name, CheckStatus.OK, "last ${rows.size} turn(s) clean$unread")
-            else -> failed(name, headKey, rows, failures, unread)
+            else -> failed(name, provider, rows, failures, unread)
         }
     }
 
     private fun failed(
         name: String,
-        headKey: String,
+        provider: String,
         rows: List<Triple<String, Long, Long?>>,
         failures: List<Triple<String, Long, Long?>>,
         unread: String,
@@ -135,7 +143,8 @@ internal class DoctorProbeWrite(
         // A row with no time (perfRow reads it as 0) is never called old.
         val recent = ts <= 0L || ageMs <= RECENT_FAILURE_MS
         val status = if (recent && stillFailing(rows)) CheckStatus.WARN else CheckStatus.INFO
-        return DoctorCheck(name, status, detail, "splice logs --head $headKey --tail 50", fixKind = FixKind.COMMAND)
+        val fix = "splice logs --provider $provider --tail 50"
+        return DoctorCheck(name, status, detail, fix, fixKind = FixKind.COMMAND)
     }
 
     /** Whether the head is failing NOW, judged on its newest turns: the newest one failed, or at least
@@ -159,7 +168,8 @@ internal class DoctorProbeWrite(
             val port = JsonScalars.long(obj, PerfKeys.REFUSED_RUNTIME_PORT)?.takeIf { it in 1..MAX_RUNTIME_PORT }
             Triple(outcome, JsonScalars.long(obj, "ts") ?: 0L, port)
         }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("doctor_probe_write.parse_perf_row", failure)
         null
     }
 

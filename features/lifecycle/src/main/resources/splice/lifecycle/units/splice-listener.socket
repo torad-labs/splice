@@ -6,7 +6,7 @@ Description=Splice's @NAME@ port, held across daemon restarts so a request waits
 [Socket]
 # systemd holds the port, so a client that connects while the daemon restarts waits in the kernel's accept queue and
 # the next daemon answers it. The daemon finds this socket by its name, never by its position.
-ListenStream=127.0.0.1:@PORT@
+ListenStream=@ADDRESS@
 FileDescriptorName=@NAME@
 Service=splice.service
 

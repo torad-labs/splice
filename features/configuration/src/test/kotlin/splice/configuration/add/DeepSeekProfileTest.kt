@@ -1,6 +1,7 @@
 // NEW: V4-35 — DeepSeek over its Anthropic-format endpoint. The failure this profile can cause is
 // a head that refuses to BOOT, and nothing in the profile source reveals it on inspection, so the
-// tests build the head rather than reading the fields back.
+// tests build the head rather than reading the fields back. Nov 30, 2026 (0.7.0): `splice add` writes the provider
+// alone, so the catalog is built from the gateway's own selection for it (GatewayProviderRoute), as the daemon serves it.
 package splice.configuration.add
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.Dialect
+import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -24,17 +26,16 @@ class DeepSeekProfileTest {
         // same id and modelsFor throws "head model list contains duplicates". A profile can look
         // perfectly reasonable in source and still produce a head that cannot boot.
         val path = dir.resolve("splice.toml")
-        Files.writeString(path, DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek", PORT))
+        Files.writeString(path, DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek"))
         val topology = TopologyLoader.loadOrMaterialize(path)
-        val head = requireNotNull(topology.heads["deepseek"]) { "deepseek head absent after load" }
-        assertEquals("claude-deepseek", head.claude.command)
+        assertTrue(topology.heads.isEmpty(), "splice add writes no head")
         // catalogFor is where modelsFor runs, and modelsFor is where the duplicate-id and
         // unknown-slot rules live. Loading alone does NOT reach them — measured, not assumed: a
         // mutation giving one id two slots left this test green until this line existed. Parsing a
         // topology and BUILDING a head from it are different claims and only the second is the one
         // an operator experiences at daemon boot.
         val provider = requireNotNull(topology.providers["deepseek"]) { "deepseek provider absent" }
-        val catalog = provider.catalogFor(head)
+        val catalog = provider.catalogFor(GatewayProviderRoute("deepseek", provider).assembly)
         assertEquals(2, catalog.models.size, "both declared rows must resolve")
         assertEquals("deepseek-flash", catalog.pinnedModel)
     }
@@ -44,7 +45,7 @@ class DeepSeekProfileTest {
     fun `the deepseek and muse profiles write the auth kind and dialect the spec names`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
         val muse = requireNotNull(AddProfiles().find("muse")) { "muse profile missing" }
-        val both = AddProfiles().toml(profile, "deepseek", PORT) + AddProfiles().toml(muse, "muse", PORT + 1)
+        val both = AddProfiles().toml(profile, "deepseek") + AddProfiles().toml(muse, "muse")
         Files.writeString(path, DAEMON_BLOCK + both)
 
         val topology = TopologyLoader.loadOrMaterialize(path)
@@ -56,17 +57,16 @@ class DeepSeekProfileTest {
     }
 
     @Test
-    fun `a second deepseek head under another name loads with its own quirks`(@TempDir dir: Path) {
+    fun `a second deepseek provider under another name loads with its own quirks`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
         Files.writeString(
             path,
-            DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek", PORT) +
-                AddProfiles().toml(profile, "second", PORT + 1),
+            DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek") + AddProfiles().toml(profile, "second"),
         )
 
         val topology = TopologyLoader.loadOrMaterialize(path)
 
-        assertEquals(setOf("deepseek", "second"), topology.heads.keys)
+        assertEquals(setOf("deepseek", "second"), topology.providers.keys)
         assertEquals(
             topology.providers.getValue("deepseek").quirks,
             topology.providers.getValue("second").quirks,
@@ -76,8 +76,7 @@ class DeepSeekProfileTest {
 
     @Test
     fun `a refused parse names the table it found twice`() {
-        val twice = DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek", PORT) +
-            AddProfiles().toml(profile, "deepseek", PORT + 1)
+        val twice = DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek") + AddProfiles().toml(profile, "deepseek")
 
         val finding = SafeFailureText.render(assertThrows<IllegalArgumentException> { TopologyLoader.parse(twice) })
 
@@ -97,8 +96,6 @@ class DeepSeekProfileTest {
         }
     }
 }
-
-private const val PORT = 3107
 
 /** Absent from the endpoint's own accepted-variant list, so each of these 400s the request. */
 private val REJECTED = listOf(

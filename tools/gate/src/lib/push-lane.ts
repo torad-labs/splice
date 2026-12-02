@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 import { type PrePushTree, prePushHome } from "./prepush-tree.ts";
 
 /** How long a push waits for the build tree once it is the one to judge: the tree's own lock wait. */
@@ -81,8 +82,9 @@ export function ownerOf(pid: number): LaneOwner | undefined {
     // The fields after the command name, which is in parentheses and may hold spaces: state is the first, start time the 20th.
     const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
     return start === undefined ? undefined : { pid, start };
-  } catch {
-    return undefined;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ESRCH", "ENOTDIR", "EACCES")) return undefined;
+    throw err;
   }
 }
 
@@ -92,8 +94,9 @@ function gitParent(): LaneOwner | undefined {
   if (owner === undefined) return undefined;
   try {
     return readFileSync(`/proc/${owner.pid}/comm`, "utf8").trim() === "git" ? owner : undefined;
-  } catch {
-    return undefined;
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ESRCH", "ENOTDIR", "EACCES")) return undefined;
+    throw err;
   }
 }
 
@@ -124,8 +127,9 @@ export function openLane(repoRoot: string, push: LanePush, take: (sha: string) =
       const temp = `${file}.${process.pid}.tmp`;
       writeFileSync(temp, JSON.stringify(entry));
       renameSync(temp, file);
-    } catch {
+    } catch (err) {
       // The other pushes do not see this one, and judge as they did before the lane.
+      recordHandledError("push-lane.writeEntry", err);
     }
   };
   const leave = (): void => rmSync(file, { force: true });
@@ -136,7 +140,8 @@ export function openLane(repoRoot: string, push: LanePush, take: (sha: string) =
     let names: string[];
     try {
       names = readdirSync(dir);
-    } catch {
+    } catch (err) {
+      if (!isErrno(err, "ENOENT")) recordHandledError("push-lane.listDir", err);
       return found;
     }
     for (const other of names) {
@@ -144,7 +149,8 @@ export function openLane(repoRoot: string, push: LanePush, take: (sha: string) =
       let entry: Entry;
       try {
         entry = JSON.parse(readFileSync(join(dir, other), "utf8")) as Entry;
-      } catch {
+      } catch (err) {
+        if (!isErrno(err, "ENOENT")) recordHandledError("push-lane.readEntry", err);
         continue;
       }
       if (!alive(entry.owner)) rmSync(join(dir, other), { force: true });
@@ -236,7 +242,8 @@ function laneDir(repoRoot: string): string | undefined {
     const dir = join(prePushHome(repoRoot), "lane");
     mkdirSync(dir, { recursive: true });
     return dir;
-  } catch {
+  } catch (err) {
+    recordHandledError("push-lane.ensureDir", err);
     return undefined;
   }
 }

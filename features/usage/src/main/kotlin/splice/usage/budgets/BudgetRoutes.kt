@@ -17,12 +17,19 @@
 // UNWIRED IS NOT EMPTY: no budget store answers 503 naming it, never an empty list — the same
 // distinction /api/teams already draws (an empty budgets.json is legitimately "nothing budgeted",
 // which is indistinguishable from an unwired daemon unless the two answer differently).
+//
+// BUDGETS ARE BY PROVIDER (usage-gateway-turns, Nov 30, 2026). Every turn runs through the gateway on its provider's
+// runtime, whose ledger is keyed by the provider's books key, so a row caps the turns of the provider it names and of
+// nothing else. Given [BudgetRoutes.providers], GET lists them as `providers` and says on each row whether it
+// `applies`; a row naming no provider (a head's, written before heads went) says so in `not_applied` rather than
+// reading as an unspent cap; and a PUT naming no provider is refused, naming the providers there are.
 package splice.usage.budgets
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -30,8 +37,10 @@ import kotlinx.serialization.json.putJsonArray
 import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 import splice.usage.UsageHeadLookup
+import splice.usage.UsageHeads
 import splice.usage.economics.UNPRICED_REASON
 import splice.usage.perf.HeadPriceGap
 
@@ -61,6 +70,8 @@ public class BudgetRoutes(
     private val config: ConfigService,
     /** Where each command's billing is read, for the reason its turns with no price have none. */
     private val lookup: UsageHeadLookup? = null,
+    /** The providers the gateway serves, by the key their books (and ledgers) are kept under; null checks no name. */
+    private val providers: UsageHeads? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -83,10 +94,16 @@ public class BudgetRoutes(
         // expected, so the failure has nothing more to say.
         val parsed = try {
             json.decodeFromString(BudgetsWireBody.serializer(), body)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("budget_routes.parse_body", failure)
             null
         } ?: return@withStore refuse(HttpStatusCode.BadRequest, "the body must be {\"budgets\": [...]}")
         val budgets = parsed.budgets.map { row -> Budget(row.head, row.dailyUsd, row.action ?: defaultAction()) }
+        val known = providerKeys()
+        val unknown = budgets.map { it.head }.filter { known != null && it !in known }.distinct()
+        if (unknown.isNotEmpty()) {
+            return@withStore refuse(HttpStatusCode.BadRequest, notAProvider(unknown, known.orEmpty()))
+        }
         Cancellables.runCatchingCancellable { store.replace(budgets) }.fold(
             onSuccess = { JsonReply(HttpStatusCode.OK, payloadJson(it, enforcement = enforcement)) },
             onFailure = { failure ->
@@ -105,6 +122,8 @@ public class BudgetRoutes(
         // computing its own midnight disagreed with the daemon (re-review, Oct 10); null when nothing is wired.
         put("day_resets_at_epoch_ms", enforcement?.dayResetsAtMs())
         put("day_started_at_epoch_ms", enforcement?.dayStartedAtMs())
+        val known = providerKeys()
+        known?.let { keys -> putJsonArray("providers") { keys.forEach { add(JsonPrimitive(it)) } } }
         putJsonArray("budgets") {
             budgets.forEach { budget ->
                 val fields = json.encodeToJsonElement(Budget.serializer(), budget).jsonObject
@@ -115,11 +134,23 @@ public class BudgetRoutes(
                     put("unpriced_turns", spend?.unpricedTurns)
                     put("failed_turns", spend?.failedTurns)
                     HeadPriceGap.wire(lookup, budget.head)?.let { put(UNPRICED_REASON, it) }
+                    known?.let { keys ->
+                        put("applies", budget.head in keys)
+                        if (budget.head !in keys) put("not_applied", notAProvider(listOf(budget.head), keys))
+                    }
                 }
                 add(row)
             }
         }
     }.toString()
+
+    /** The keys a budget may name, read now; null when no provider list is wired, which checks no name. */
+    private fun providerKeys(): List<String>? = providers?.all()?.map { it.key }
+
+    private fun notAProvider(names: List<String>, known: List<String>): String =
+        "no provider is named ${names.joinToString()}, so a budget on it caps nothing: " +
+            "a budget caps the turns of the provider it names. " +
+            "The providers: ${known.joinToString().ifEmpty { "none" }}"
 
     /** [Knob.BUDGET_DEFAULT_ACTION]'s live value — see the file header for why this reads live. */
     private fun defaultAction(): String =

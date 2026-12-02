@@ -1,9 +1,9 @@
 // NEW: (ledger lines 495, 519) owns startup preparation and pending-aware economics and request routes.
 package splice.app.control.usage
 
+import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
 import io.ktor.server.routing.Route
-import io.ktor.server.routing.application
 import io.ktor.server.routing.get
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.launch
@@ -13,6 +13,8 @@ import splice.app.control.mount.ControlReplies
 import splice.app.control.mount.UsageReadWarmup
 import splice.app.sources.mcp.McpMemory
 import splice.core.util.Cancellables
+import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHeadLookup
@@ -46,16 +48,24 @@ internal class UsageReadRoutes(
         perf.accounts = names
     }
 
-    fun register(route: Route) {
-        val warmup = UsageReadWarmup(route.application, heads, io, log = log)
+    /** Only a running application warms the read caches; registering routes alone does not. */
+    fun prepare(app: Application) {
+        val warmup = UsageReadWarmup(app, heads, io, log = log)
         perf.preparation = warmup
-        route.application.monitor.subscribe(ApplicationStarted) {
+        app.monitor.subscribe(ApplicationStarted) {
             warmup.start()
             // the first project snapshot decodes every transcript head once; build it now, not on the first read
-            route.application.launch(io) {
-                Cancellables.discard(Cancellables.runCatchingBestEffort { perf.projects() }, TAGS_WARM_BEST_EFFORT)
+            app.launch(io) {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingBestEffort { perf.projects() },
+                    "control.usage_read_routes.warm_project_tags",
+                    log ?: LogSink(DaemonLog::write),
+                )
             }
         }
+    }
+
+    fun register(route: Route) {
         route.get("/api/perf/turns") {
             guard.guarded(call) {
                 val observations = performance
@@ -82,7 +92,7 @@ internal class UsageReadRoutes(
             guard.guarded(call) {
                 val result = withContext(io) {
                     if (call.request.headers[USAGE_READ_PENDING_HEADER] == "1") {
-                        economics.economicsJson(warmup)
+                        economics.economicsJson(perf.preparation)
                     } else {
                         economics.economicsJson()
                     }
@@ -92,6 +102,3 @@ internal class UsageReadRoutes(
         }
     }
 }
-
-// why: the first request that needs the project snapshot builds it again, so a failure here costs only the head start.
-private const val TAGS_WARM_BEST_EFFORT = "the first project snapshot is rebuilt by the request that needs it"

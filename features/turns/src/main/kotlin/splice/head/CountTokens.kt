@@ -31,6 +31,8 @@ internal class CountTokens(
     private val bodyParse: AnthropicBodyParse,
     private val responses: AdmissionResponses,
 ) {
+    private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
+
     suspend fun handleCountTokens(call: ApplicationCall) {
         // NO turn-gate slot here: count_tokens is a purely LOCAL estimate (no upstream stream),
         // and queueing it on maxInflight let a saturated head stall or 529 Claude Code's
@@ -41,15 +43,16 @@ internal class CountTokens(
         // door-default, decision 9: a count of another head's model is that head's, scaled as its turns are.
         var other: OtherAnswer? = null
         val prepared = admission.materializeBodyOrRespond(call, Materializing(fastFail = true)) {
-            when (val read = bodyReader.receiveBodyBounded(call, deps.policy.maxRequestBytes())) {
+            when (val read = GatewayBody.read(call, deps.policy.maxRequestBytes(), bodyReader)) {
                 // The 413 is the gate's to write, so the cap travels back as the case it is.
                 is BodyRead.TooLarge -> Materialized.TooLarge(read.limit)
                 is BodyRead.Received -> {
                     readBytes = read.body.bytes.toLong()
                     Materialized.Done(
                         bodyParse.parse(read.body.text).map { body ->
-                            other = deps.traffic.others.claim(counted(call, body))
-                            PromptTokenEstimate.forRequest(readBytes, body.typed)
+                            val ask = counted(call, body)
+                            other = deps.traffic.others.claim(ask)
+                            scaled(call, ask, PromptTokenEstimate.forRequest(readBytes, body.typed))
                         },
                     )
                 }
@@ -70,6 +73,10 @@ internal class CountTokens(
             JsonWire.string(buildJsonObject { put("input_tokens", estimate) }),
             ContentType.Application.Json,
         )
+    }
+
+    private fun scaled(call: ApplicationCall, ask: OtherAsk, estimate: Long): Long {
+        return clientWindow.sizing(call, provider.catalog, ask.model, ask.session).scale(estimate)
     }
 
     /** [body], a `count_tokens` of [call]'s, as another head is asked to count it. */

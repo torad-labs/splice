@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.LivenessProbe
 import splice.core.testing.TestPorts
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -51,7 +51,7 @@ class TurnPathProbeLoopTest {
     @AfterEach
     fun tearDown() {
         sockets.forEach {
-            Cancellables.discard(runCatching { it.close() }, "turn-probe test server teardown")
+            HandledFailures.recordResult(runCatching { it.close() }, "test.turn_probe.close_socket")
         }
         answeringConnection.getAndSet(null)?.close()
         answeringThread?.join(TEST_PROBE_TIMEOUT_MS.toLong())
@@ -70,7 +70,7 @@ class TurnPathProbeLoopTest {
             answeringStage.set("accepting")
             ready.countDown()
             while (!ss.isClosed) {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     runCatching {
                         ss.accept().use { c ->
                             answeringConnection.set(c)
@@ -86,7 +86,7 @@ class TurnPathProbeLoopTest {
                             answeringStage.set("answered")
                         }
                     }.onFailure { if (!ss.isClosed) answeringFailure.set(it.javaClass.simpleName) },
-                    "turn-probe test accept loop",
+                    "test.turn_probe.answering_accept",
                 )
                 answeringConnection.set(null)
             }
@@ -121,9 +121,9 @@ class TurnPathProbeLoopTest {
         val ss = ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress()).also(sockets::add)
         thread(isDaemon = true) {
             while (!ss.isClosed) {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     runCatching { ss.accept() }, // hold it open, say nothing
-                    "turn-probe hanging test accept loop",
+                    "test.turn_probe.hanging_accept",
                 )
             }
         }.name = "turn-probe-hang-accept"

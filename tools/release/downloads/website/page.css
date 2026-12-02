@@ -7,47 +7,42 @@
      1 fine print and the install lines   2 buttons, links, nav, facts   3 a band's line and the first screen's line
      4 the footer's name and the menu's links   5 every band heading   6 the first screen's headline (one step above) */
 :root {
-  --pg-font-ui: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --pg-t-1: clamp(13px, calc(8px + .35vw), 17px);
-  --pg-t-2: clamp(15px, calc(10px + .4vw), 20px);
-  --pg-t-3: clamp(18px, calc(12px + .45vw), 28px);
-  --pg-t-4: clamp(24px, calc(16px + .6vw), 34px);
-  --pg-t-5: clamp(36px, calc(22px + 1.8vw), 76px);
-  /* the headline is a direct product claim, set in the UI face rather than the display serif */
-  --pg-t-6: clamp(44px, 4.4vw, 88px);
+  --pg-font-ui: var(--splice-font-name);
+  --pg-t-1: 0.8125rem;
+  --pg-t-2: 0.9375rem;
+  --pg-t-3: clamp(1rem, 1.1vw, 1.15rem);
+  --pg-t-4: clamp(1.15rem, 1.35vw, 1.4rem);
+  --pg-t-5: clamp(1.65rem, 2.3vw, 2.35rem);
+  --pg-t-6: clamp(2.15rem, 3.3vw, 3.25rem);
 
-  /* ===== the page's spacing steps: 1 to 3 are fixed, 4 to 7 grow with the screen. Band padding, grid gaps and the page's
-     parts take their space from these. ===== */
-  --pg-sp-1: 8px;
-  --pg-sp-2: 12px;
-  --pg-sp-3: 16px;
-  --pg-sp-4: clamp(20px, 1.6vw, 32px);
-  --pg-sp-5: clamp(28px, 2.6vw, 56px);
-  --pg-sp-6: clamp(40px, 4vw, 88px);
-  --pg-sp-7: clamp(56px, 4.8vw, 112px);
+  /* Proportional spacing tokens converged with torad.ai (no oversized 112px vertical gaps). */
+  --pg-sp-1: 0.5rem;
+  --pg-sp-2: 0.75rem;
+  --pg-sp-3: 1rem;
+  --pg-sp-4: 1.5rem;
+  --pg-sp-5: 2rem;
+  --pg-sp-6: 3rem;
+  --pg-sp-7: clamp(3rem, 5vw, 4.5rem);
 
-  /* ===== the grid: the page uses the available width instead of stopping at a narrow centered column. The side gutter is
-     4.4vw (18 px on a phone, 63 px at 1440, 112 px at 2548, 150 px at most), and the content stops at 2,400 px. ===== */
-  --pg-g: clamp(18px, 4.4vw, 150px);
-  --pg-cg: clamp(14px, 2vw, 56px);
-  --pg-max: 2400px;
+  /* Full 108rem editorial container aligned with torad.ai (--site-most: 108rem) without gigantic type. */
+  --pg-g: clamp(1.25rem, 3.5vw, 3.5rem);
+  --pg-cg: clamp(1rem, 2vw, 2.5rem);
+  --pg-max: 108rem;
   --pg-m: max(var(--pg-g), calc((100vw - var(--pg-max)) / 2));
-  /* the first screen's left column and the closing band step by two sizes: 32 px between a heading and what it leads, 56 px between parts */
-  --fr-s: calc(2 * var(--pg-sp-3));
-  --fr-l: calc(3.5 * var(--pg-sp-3));
+  --fr-s: var(--pg-sp-5);
+  --fr-l: var(--pg-sp-6);
 
-  --fr-hh: clamp(64px, 2.9vw, 72px);
-  --fr-ts: max(.9rem, 12px);
-  --fr-tm: max(1.1rem, 14px);
+  --fr-hh: 4rem;
+  --fr-ts: max(0.8125rem, 12px);
+  --fr-tm: max(0.9375rem, 14px);
   --pg-cable: var(--text-mute);
-  /* the ground's two tones: odd bands sit deep, even bands lit (about 5 L* apart in both themes), and each lit band carries a glow */
-  --pg-deep: color-mix(in oklab, var(--wall-low) 75%, transparent);
-  --pg-lit: color-mix(in oklab, var(--key-light) 3%, transparent);
-  --pg-glow: color-mix(in oklab, var(--key-light) 6%, transparent);
-  --pg-ink: color-mix(in oklab, var(--text-mute), var(--text) 25%);
+  --pg-deep: var(--wall);
+  --pg-lit: var(--wall);
+  --pg-glow: transparent;
+  --pg-ink: var(--text-mute);
 }
-@media (max-width: 820px) { :root { --fr-hh: 56px; } }
-[data-theme="day"] { --pg-deep: color-mix(in oklab, var(--text) 1.5%, var(--wall-low)); --pg-lit: color-mix(in oklab, var(--obj) 70%, transparent); --pg-glow: color-mix(in oklab, var(--key-light) 20%, transparent); }
+@media (max-width: 820px) { :root { --fr-hh: 3.5rem; } }
+[data-theme="day"] { --pg-deep: var(--wall); --pg-lit: var(--wall); --pg-glow: transparent; }
 
 html { scroll-padding-top: calc(var(--fr-hh) + 24px); }
 body { margin: 0; }
@@ -64,28 +59,14 @@ main { container: pg / inline-size; }
 /* ===== the band: one padding, one heading size, one line ===== */
 /* a band answers to the page's column, not the window: its own box is the column and its gutters, so every band lays out on a wide
    screen as it does on a 1,900 px one, and its tone still runs edge to edge */
-.pg-band { position: relative; isolation: isolate; padding-block: var(--pg-sp-7); padding-inline: max(0px, calc((100% - var(--pg-max)) / 2 - var(--pg-g))); container: pg / inline-size; }
-.pg-h2 { margin: 0; font: 400 var(--pg-t-5)/1.05 var(--font-lead); letter-spacing: -.012em; color: var(--text); font-variation-settings: 'SOFT' 0, 'WONK' 0; text-wrap: balance; }
-.pg-line { margin: var(--pg-sp-2) 0 0; max-width: 36em; font: 400 var(--pg-t-3)/1.4 var(--font-name); color: var(--text-body); text-wrap: pretty; }
+.pg-band { position: relative; isolation: isolate; padding-block: var(--pg-sp-7); padding-inline: max(0px, calc((100% - var(--pg-max)) / 2 - var(--pg-g))); border-top: 1px solid var(--hair); container: pg / inline-size; }
+.pg-h2 { margin: 0; font: 600 var(--pg-t-5)/1.08 var(--font-lead); letter-spacing: -0.028em; color: var(--text); text-wrap: balance; }
+.pg-line { margin: var(--pg-sp-2) 0 0; max-width: 40em; font: 400 var(--pg-t-3)/1.55 var(--font-name); color: var(--text-body); text-wrap: pretty; }
 
-/* ===== the split band: .pg-in.pg-split holds .pg-head (heading, line, and its drawing .pg-art) and the band's one component.
-   Below 2,200 px the head stands over the component as a row (heading and line left, the drawing right); from 2,200 px the head
-   takes 4 of 12 columns and the component 8, which leaves the component no narrower than the full container is at 1440 px.
-   The side alternates with the band's place on the page: even places put the head left, odd places put it right. ===== */
+/* ===== the band header: crisp full-width title bar over full-width product components across the 108rem container ===== */
 .pg-head { min-width: 0; }
-.pg-split > .pg-head { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); grid-template-rows: auto 1fr; column-gap: var(--pg-cg); align-items: start; margin-bottom: var(--pg-sp-5); }
-.pg-split > .pg-head > :not(.pg-art) { grid-column: 1; }
-.pg-split > .pg-head > .pg-art { grid-column: 2; grid-row: 1 / span 2; align-self: end; justify-self: end; width: min(100%, 560px); }
-@container pg (max-width: 899px) {
-  .pg-split > .pg-head { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .pg-split > .pg-head > .pg-art { grid-column: 1; grid-row: auto; justify-self: start; margin-top: var(--pg-sp-4); width: min(100%, 360px); }
-}
-@container pg (min-width: 2200px) {
-  .pg-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--pg-cg); align-items: start; }
-  .pg-split > .pg-head { display: flex; flex-direction: column; align-self: stretch; grid-column: 1 / span 4; grid-row: 1; margin-bottom: 0; padding-right: clamp(0px, 1vw, 32px); }
-  .pg-split > :not(.pg-head) { grid-column: 5 / -1; grid-row: 1; margin-top: 0; }
-  .pg-split > .pg-head > .pg-art { flex: 1 1 auto; justify-self: stretch; width: auto; margin-top: var(--pg-sp-6); align-self: stretch; }
-}
+.pg-split > .pg-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--pg-sp-2) var(--pg-cg); margin-bottom: var(--pg-sp-5); }
+.pg-split > .pg-head > .pg-line { margin: 0; max-width: 44em; }
 
 /* ===== the ground: one tone per band, changing from band to band; nothing is drawn behind or beside a band ===== */
 main > .pg-band:nth-child(odd) { background: linear-gradient(var(--pg-deep), var(--pg-deep)); }
@@ -143,11 +124,11 @@ main, .fr-foot { position: relative; z-index: 1; }
 .fr-skip { position: fixed; left: -9999px; top: 10px; z-index: 20; padding: 10px 16px; font: 500 var(--pg-t-2)/1 var(--font-name); color: var(--text); background: var(--obj-high); border: var(--ink-w) solid var(--ink); border-radius: var(--r-obj); box-shadow: .22rem .22rem 0 var(--ink); }
 .fr-skip:focus { left: 12px; outline: var(--ink-w) solid var(--text); outline-offset: .18rem; }
 
-/* header: 64 px (56 on a phone, up to 80 on a wide screen), fixed, on the page's container */
-.fr-hdr { position: fixed; z-index: 6; top: 0; left: 0; right: 0; background: color-mix(in oklab, var(--wall) 88%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--ink); --ctl-h: 40px; }
+/* header: crisp edge-to-edge architectural bar matching torad.ai */
+.fr-hdr { position: fixed; z-index: 6; top: 0; left: 0; right: 0; background: color-mix(in oklab, var(--wall) 88%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-bottom: 1px solid var(--hair); --ctl-h: 2.25rem; }
 .fr-hdr-in { height: var(--fr-hh); display: flex; align-items: center; gap: var(--pg-sp-5); }
-.fr-brand { display: flex; align-items: center; flex: none; margin-right: var(--pg-sp-2); border-radius: .3rem; }
-.fr-logo { display: block; height: clamp(36px, 2.5vw, 48px); width: auto; }
+.fr-brand { display: flex; align-items: center; flex: none; margin-right: var(--pg-sp-2); border-radius: var(--r-in); }
+.fr-logo { display: block; height: 1.75rem; width: auto; }
 .fr-logo.d { display: none; }
 [data-theme="day"] .fr-logo.n { display: none; }
 [data-theme="day"] .fr-logo.d { display: block; }
@@ -193,19 +174,17 @@ main, .fr-foot { position: relative; z-index: 1; }
 @media (max-width: 820px) { .fr-hdr-in .act { padding: 0 14px; } }
 @media (min-width: 1201px) { .fr-sheet { display: none !important; } }
 
-/* ===== first screen: one clear claim and install action beside a large film, then straight into the product sections. ===== */
-.fr-first { position: relative; isolation: isolate; padding: 0 0 var(--pg-sp-6); background: radial-gradient(70% 65% at 88% 12%, color-mix(in oklab, var(--claude) 8%, transparent), transparent 72%), linear-gradient(var(--wall-low), var(--wall-low)); }
+/* ===== first screen: crisp obsidian hero converged with torad.ai ===== */
+.fr-first { position: relative; isolation: isolate; padding: 0 0 var(--pg-sp-6); background: var(--wall); }
 .fr-hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "h" "lead" "inst" "film" "facts"; padding-inline: var(--pg-g); padding-top: calc(var(--fr-hh) + var(--pg-sp-5)); box-sizing: border-box; }
-.fr-h1 { grid-area: h; margin: 0; max-width: 14em; font: 600 var(--pg-t-6)/1.02 var(--pg-font-ui); letter-spacing: -.055em; color: var(--text); text-wrap: balance; }
-.fr-lead { grid-area: lead; margin: var(--pg-sp-4) 0 0; font: 400 var(--pg-t-3)/1.5 var(--pg-font-ui); color: var(--text-body); max-width: 34em; text-wrap: pretty; }
+.fr-h1 { grid-area: h; margin: 0; max-width: 14em; font: 600 var(--pg-t-6)/1.04 var(--pg-font-ui); letter-spacing: -0.035em; color: var(--text); text-wrap: balance; }
+.fr-lead { grid-area: lead; margin: var(--pg-sp-4) 0 0; font: 400 var(--pg-t-3)/1.55 var(--pg-font-ui); color: var(--text-body); max-width: 34em; text-wrap: pretty; }
 .fr-r { grid-area: inst; container: fr-i / inline-size; min-width: 0; margin-top: var(--pg-sp-4); }
-/* the film shows itself like a video thumbnail: it rests on its title card, plays its own frames muted while the pointer is over it, and
-   carries a play mark, its name and its length in one dark label on its foot; a click opens it with sound */
-.fr-film { grid-area: film; position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; margin-top: var(--pg-sp-4); overflow: hidden; color: var(--splice-cream); text-decoration: none; background: var(--obj-sunk); border: 1px solid color-mix(in oklab, var(--text) 16%, transparent); border-radius: 18px; box-shadow: 0 24px 80px rgb(0 0 0 / .24); }
+.fr-film { grid-area: film; position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; margin-top: var(--pg-sp-4); overflow: hidden; color: var(--splice-cream); text-decoration: none; background: var(--obj-sunk); border: 1px solid var(--hair); border-radius: var(--r-obj); }
 .fr-pv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .fr-pt { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; font-size: var(--pg-t-2); line-height: 1; background: rgb(0 0 0 / .8); border-radius: 999px; }
 .fr-pt b { font: 500 var(--pg-t-2)/1 var(--font-data); opacity: .8; }
-.fr-pl { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--ink); background: var(--splice-cream); transition: transform var(--t-snap) var(--e-out); }
+.fr-pl { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--splice-ink-day); background: var(--splice-cream); transition: transform var(--t-snap) var(--e-out); }
 .fr-pl svg { width: 16px; height: 16px; margin-left: 2px; }
 .fr-film:hover .fr-pl, .fr-film:focus-visible .fr-pl { transform: scale(1.1); }
 .fr-film:focus-visible { outline: var(--ink-w) solid var(--text); outline-offset: .2rem; }
@@ -252,12 +231,12 @@ main, .fr-foot { position: relative; z-index: 1; }
   .fr-pl svg { width: 11px; height: 11px; margin-left: 1px; }
 }
 @container pg (min-width: 1100px) {
-  /* The film leads on every wide screen, level with the claim. */
-  .fr-hero { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); grid-template-areas: "h film" "lead film" "inst film" "facts film"; column-gap: clamp(40px, 4vw, 96px); padding-left: var(--pg-m); padding-right: var(--pg-m); }
+  /* Hero matches torad.ai's 5fr / 7fr split across the full 108rem frame. */
+  .fr-hero { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-areas: "h film" "lead film" "inst film" "facts film"; column-gap: clamp(32px, 4vw, 72px); align-items: center; padding-left: var(--pg-m); padding-right: var(--pg-m); }
   .fr-h1 { max-width: 12em; }
   .fr-lead { margin-top: var(--pg-sp-4); }
   .fr-r { margin-top: var(--pg-sp-5); }
-  .fr-film { grid-row: 1 / span 4; align-self: start; margin-top: 0; }
+  .fr-film { grid-row: 1 / span 4; align-self: center; margin-top: 0; }
   .fr-facts { margin-top: var(--pg-sp-4); }
 }
 @container pg (min-width: 2100px) {
@@ -285,16 +264,9 @@ main, .fr-foot { position: relative; z-index: 1; }
   .fr-close-art { justify-self: start; width: min(100%, 360px); }
 }
 .fr-close-art .fr-art-x { display: none; }
-@container pg (min-width: 1280px) and (max-width: 2199px) {
-  /* the head takes 4 of the page's 12 columns and the window 8, the same columns every band above uses, so the window lines up with theirs */
-  .fr-close-in { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-areas: "head head head head win win win win win win win win" "art art art art art art art art art art art art"; align-items: start; }
-  .fr-close-art { justify-self: stretch; width: auto; }
-  .fr-close-art .fr-art-c { display: none; }
-  .fr-close-art .fr-art-x { display: block; }
-}
-@container pg (min-width: 2200px) {
-  .fr-close-in { grid-template-columns: minmax(0, 3.6fr) minmax(0, 5.8fr) minmax(0, 2.6fr); grid-template-areas: "head win art"; align-items: center; }
-  .fr-close-art { justify-self: stretch; width: auto; }
+@container pg (min-width: 1100px) {
+  /* Closing band uses the same balanced 5fr / 7fr split across the full 108rem frame. */
+  .fr-close-in { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-areas: "head win"; align-items: center; }
 }
 .fr-links { list-style: none; margin: var(--fr-s) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--pg-sp-3); }
 .fr-links .act { font-size: var(--pg-t-2); min-height: 44px; padding: 0 20px; }

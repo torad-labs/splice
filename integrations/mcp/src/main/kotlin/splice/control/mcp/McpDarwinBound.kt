@@ -13,6 +13,7 @@
 package splice.control.mcp
 
 import com.sun.management.OperatingSystemMXBean
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import java.io.File
@@ -56,7 +57,8 @@ internal class PsResidentMemory : ResidentMemory {
         val exited = process.waitFor(PS_WAIT_MS, TimeUnit.MILLISECONDS)
         if (!exited) process.destroyForcibly()
         out.takeIf { exited && process.exitValue() == 0 }?.let(::parse)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.darwin_bound.ps_resident_memory", failure)
         null
     }
 
@@ -127,8 +129,8 @@ internal class McpDarwinBound(
                 Thread.sleep(BOUND_INTERVAL_MS)
                 check()
             }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        } catch (failure: InterruptedException) {
+            HandledFailures.record("mcp.darwin_bound.loop_interrupted", failure)
         }
     }
 }

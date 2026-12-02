@@ -1,5 +1,5 @@
-// NEW: V4-156 — `splice setup`'s post-install tail: which heads still need an OAuth sign-in, the
-// per-head sign-in prompts, and the closing next-steps block. Moved verbatim out of
+// NEW: V4-156 — `splice setup`'s post-install tail: which providers still need an OAuth sign-in, the
+// per-provider sign-in prompts, and the closing next-steps block. Moved verbatim out of
 // SetupCommand.kt, which reached concentration band HIGH.
 //
 // DECOMPOSED FOR THE RATIO, NOT FOR A DEFECT: SetupCommand.kt did not change at all in the range
@@ -15,6 +15,8 @@ package splice.app.cli.setup
 
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.CliSignIn
+import splice.configuration.add.LAUNCH_CLAUDE
+import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.topology.AuthKind
@@ -38,36 +40,33 @@ internal class SetupSignIn(
     private val signIn = CliSignIn()
     private val confirm = ConsoleConfirm()
 
-    private fun pendingOAuthHeads(topology: Topology): List<PendingOAuthHead> =
-        topology.heads.entries.mapNotNull { (key, head) ->
-            val provider = topology.providers[head.provider] ?: return@mapNotNull null
-            if (AuthKindRegistry.isOAuth(provider.auth.kind) &&
-                !authPresent(provider.auth.file, provider.auth.kind)
-            ) {
-                PendingOAuthHead(key, head.claude.command ?: key)
-            } else {
-                null
+    /** The providers splice.toml holds whose login splice has not got yet, in its order, by key: a plan is a provider
+     *  (Nov 30, 2026, 0.7.0), so a file with no head offers every sign-in it needs. */
+    private fun pendingSignIns(topology: Topology): List<PendingSignIn> =
+        topology.providers.mapNotNull { (key, provider) ->
+            PendingSignIn(key).takeIf {
+                AuthKindRegistry.isOAuth(provider.auth.kind) && !authPresent(provider.auth.file, provider.auth.kind)
             }
         }
 
-    internal suspend fun signInPendingHeads(topology: Topology): Boolean {
-        val pending = pendingOAuthHeads(topology)
-        // No head waits for a sign-in: nothing to say. Until Nov 11, 2026 this printed "wrapper installed." under the
-        // spinner's own "Installed wrappers". The close below names every head still missing a credential and the
-        // command that fixes it.
+    internal suspend fun signInPending(topology: Topology): Boolean {
+        val pending = pendingSignIns(topology)
+        // No provider waits for a sign-in: nothing to say. Until Nov 11, 2026 this printed "wrapper installed." under
+        // the spinner's own "Installed wrappers". The close below names every provider still missing a credential and
+        // the command that fixes it.
         if (pending.isEmpty()) return true
         println(
             palette.paint(
                 palette.quiet,
-                "  Each subscription head signs in separately for splice (its own credential file, any account).",
+                "  Each subscription signs in separately for splice (its own credential file, any account).",
             ),
         )
         var ok = true
-        for ((key, command) in pending) {
-            if (confirm("Sign in to ${palette.paint(palette.signal, command)} now?", default = true)) {
+        for ((key) in pending) {
+            if (confirm("Sign in to ${palette.paint(palette.signal, key)} now?", default = true)) {
                 if (!loginHead(key)) ok = false
             } else {
-                println("  " + palette.paint(palette.quiet, "skipped; sign in later with: $command login"))
+                println("  " + palette.paint(palette.quiet, "skipped; sign in later with: splice login $key"))
             }
         }
         return ok
@@ -83,42 +82,34 @@ internal class SetupSignIn(
      * stage. An operator who has just finished setup wants ONE thing — what to type — and the
      * previous four-row key/value block gave that answer the same weight as the dashboard URL.
      *
-     * So: the next thing to type, alone, in splice's own tone, surrounded by space. That is the
-     * first head that can launch, the login that makes one launchable, or the setup command when
-     * no plan was selected.
-     * Everything else is a quiet line under it. A head still missing a credential is listed as the
-     * command that finishes it, never as a status, because "needs a key" is not actionable and
-     * `claude-or login` is.
+     * So: the next thing to type, alone, in splice's own tone, surrounded by space. That is [launch], the command that
+     * starts Claude Code on splice's door (`claude-splice` when setup linked it), with or without a plan: the door
+     * works with nothing signed in. Custom head commands are deprecated, so no plan's own command is the hero any more;
+     * each plan whose credential is in place is named by what to type in `claude` for its models (`/model <selector>`).
+     * A plan still missing a credential is listed as the command that finishes it, never as a status, because "needs a
+     * key" is not actionable and `splice login openrouter` is.
      *
      * The block does NOT announce completion. SetupCommand ends on the frame's outro, and the
      * first cut of this method opened with its own "Setup complete." — so the screen said done
      * twice, the way the old "You're set." heading had against "Toolkit ready!".
      */
-    internal fun printNextSteps(topology: Topology) {
+    internal fun printNextSteps(topology: Topology, launch: String = LAUNCH_CLAUDE) {
         // READINESS IS THE PREDICATE `splice status` USES. The first cut asked only whether an
         // OAuth head had its token file, so an api-key head with no key counted as ready — and on a
         // topology that listed it first, the wizard's largest word was a command that fails on
-        // launch. A head whose provider is missing is skipped, exactly as status skips it.
-        val heads = topology.heads.entries.mapNotNull { (key, head) ->
-            val provider = topology.providers[head.provider] ?: return@mapNotNull null
-            (head.claude.command ?: key) to credentialed(key, provider)
-        }
-        val ready = heads.filter { it.second }.map { it.first }
-        val pending = heads.filterNot { it.second }.map { "${it.first} login" }
-        val hero = ready.firstOrNull() ?: pending.firstOrNull()
-            ?: if (topology.heads.isEmpty()) "splice setup" else null
+        // launch. Each provider is a plan (Nov 30, 2026, 0.7.0): a file with no head lists every one.
+        val plans = topology.providers.map { (key, provider) -> Triple(key, provider, credentialed(key, provider)) }
+        val ready = plans.filter { it.third }.map { (key, provider, _) -> selector(key, provider) }
+        val pending = plans.filterNot { it.third }.map { "splice login ${it.first}" }
         println()
-        if (hero != null) {
-            println()
-            println("      " + palette.strong + palette.signal + hero + palette.off)
-            println()
-            println()
+        println()
+        println("      " + palette.strong + palette.signal + launch + palette.off)
+        println()
+        println()
+        if (ready.isNotEmpty()) {
+            println("  " + palette.paint(palette.quiet, "in claude     ") + ready.joinToString("   "))
         }
-        val alsoReady = ready.filterNot { it == hero }
-        if (alsoReady.isNotEmpty()) {
-            println("  " + palette.paint(palette.quiet, "also ready    ") + alsoReady.joinToString("   "))
-        }
-        for (login in pending.filterNot { it == hero }) {
+        for (login in pending) {
             println("  " + palette.paint(palette.quiet, "needs login   ") + palette.paint(palette.signal, login))
         }
         println()
@@ -126,9 +117,14 @@ internal class SetupSignIn(
         // left with the console on Oct 7, 2026.
         // The console came back after that, and nothing on a new install named it (Nov 11, 2026): the installer, this
         // screen and `splice status` all left a person to find `splice console` in the usage line.
-        verb("splice console", "accounts, models and usage, in a browser")
-        verb("splice status", "see what's running")
-        verb("splice doctor", "anything wrong prints its fix")
+        verbs(
+            LAUNCH_CLAUDE to "Claude Code on Splice (leaves default claude untouched)",
+            "splice launch claude-desktop" to "Claude Desktop side-by-side on Splice",
+            "splice console" to "accounts, models and usage, in a browser",
+            "splice status" to "see what's running",
+            "splice doctor" to "anything wrong prints its fix",
+            "splice setup --update" to "set up what a new release adds",
+        )
         // Nov 12, 2026: the one request the daemon makes that nobody asked it for is said here, with its host and
         // the line that turns it off.
         println()
@@ -139,7 +135,15 @@ internal class SetupSignIn(
         println()
     }
 
-    /** A head that can launch as-is: the client's own login, or a credential splice can find. */
+    /** What to type in `claude` for [provider]'s models: `/model <its selector>`, or its key where Claude Code picks
+     *  among Claude's own models or none is declared. */
+    private fun selector(key: String, provider: ProviderConfig): String =
+        ConfiguredHeadSelector.forProvider(key, provider)
+            ?.takeUnless { provider.auth.kind == AuthKind.Client.wire }
+            ?.let { "/model $it" }
+            ?: key
+
+    /** A provider that is ready as it is: one on the Claude accounts added to splice, or a credential splice can find. */
     private fun credentialed(key: String, provider: ProviderConfig): Boolean =
         AuthKindRegistry.from(provider.auth.kind) == AuthKind.Client ||
             signIn.credentialConfigured(key, provider, env)
@@ -149,11 +153,16 @@ internal class SetupSignIn(
         println("  " + palette.paint(palette.quiet, text))
     }
 
-    /** One command and what it is for, the command padded so the descriptions form a column. */
-    private fun verb(command: String, purpose: String) {
-        println("  " + palette.paint(palette.signal, command.padEnd(VERB_W)) + palette.paint(palette.quiet, purpose))
+    /** Each command and what it is for, the commands padded to the longest one plus a gap, so the descriptions form a
+     *  column. Until Nov 23, 2026 the width was a fixed 18, sized for "splice console", and every longer command
+     *  ("splice launch claude-desktop" is 28) ran into its description. */
+    private fun verbs(vararg rows: Pair<String, String>) {
+        val width = rows.maxOf { it.first.length } + VERB_GAP
+        for ((command, purpose) in rows) {
+            println("  " + palette.paint(palette.signal, command.padEnd(width)) + palette.paint(palette.quiet, purpose))
+        }
     }
 }
 
-/** Width of the command column in the closing block; "splice console" is the longest at 14. */
-private const val VERB_W = 18
+/** The spaces between the longest command in the closing block and its description. */
+private const val VERB_GAP = 3

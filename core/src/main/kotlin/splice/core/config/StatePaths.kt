@@ -34,6 +34,7 @@
 package splice.core.config
 
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -48,7 +49,7 @@ internal const val SPLICE_STATE_HOME: String = ".splice"
 internal const val LEGACY_STATE_HOME: String = ".claude-codex"
 
 /** Points the state dir anywhere; wins over everything but an explicit `baseOverride`. */
-internal const val STATE_DIR_ENV: String = "SPLICE_STATE_DIR"
+public const val STATE_DIR_ENV: String = "SPLICE_STATE_DIR"
 
 /** The pre-0.4 spelling of [STATE_DIR_ENV]. Still honoured — hermetic tests, `splice-launch` and
  *  anyone scripting it set it — but [STATE_DIR_ENV] is the name that will outlive it. */
@@ -158,7 +159,9 @@ internal sealed class RootProbe {
 
 public class StatePaths(
     baseOverride: Path? = null,
-    envReader: EnvReader = EnvReader(System::getenv),
+    /** The environment these paths were resolved under: the daemon's, read again by what lives beside splice's state,
+     *  such as Claude Desktop's configuration. */
+    public val envReader: EnvReader = EnvReader(System::getenv),
     homeDir: Path = UserHome.dir(envReader),
 ) {
     private val fromEnv: Path? =
@@ -270,7 +273,7 @@ public class StatePaths(
     public val daemonLockFile: Path = stateDir.resolve("daemon.lock")
 
     /** desktop-door: the key Claude Desktop's door opens to, owner-only, and the door's own record (whether it is on,
-     *  the window Desktop was told, what `splice desktop on` replaced in the settings file, and its last turn). */
+     *  its default model and window, what `splice desktop on` replaced in the settings file, and its last turn). */
     public val desktopKeyFile: Path = stateDir.resolve("desktop-key")
 
     public val desktopFile: Path = stateDir.resolve("desktop.json")
@@ -281,8 +284,25 @@ public class StatePaths(
 
     public val claudeLaneFile: Path = stateDir.resolve("claude-lane.json")
 
+    /** The Claude Desktop policy values the person set in the console (Settings, Desktop policy), owner-only: laid
+     *  over splice's default policy in every configuration splice gives Desktop (DesktopPolicyLayers). */
+    public val desktopPolicyOverridesFile: Path = stateDir.resolve("desktop-policy-overrides.json")
+
+    /** Which program a Claude Desktop session runs on for each model prefix (DesktopHarnesses): the choices the person
+     *  made in the console and the whole map they come to, owner-only, for any Desktop session launcher to read. */
+    public val desktopHarnessesFile: Path = stateDir.resolve("desktop-harnesses.json")
+
+    /** The model catalog: every model a signed-in, configured provider's own list publishes, credential-free,
+     *  rewritten at daemon start/restart and on a sign-in, sign-out or provider-list change (CatalogFile). One
+     *  spelling for the writer and every reader. */
+    public val modelCatalogFile: Path = stateDir.resolve("model-catalog.json")
+
     /** door-default: the hook that answers splice's /login in a `claude` session on the door (DoorLogin). */
     public val doorLoginDir: Path = stateDir.resolve("door-login")
+
+    /** Terminal launch profiles (issue #791): where a `[launch.profiles.<name>]` with no `dir` keeps its Claude folder,
+     *  `<root>/launch-profiles/<name>`, which `splice launch claude --profile <name>` rebuilds before each launch. */
+    public val launchProfilesDir: Path = rootDir.resolve("launch-profiles")
 
     /** V4-174: where a traced head's day files live (`<head>-YYYY-MM-DD.jsonl`), owner-only. ONE
      *  path for the daemon that writes them and the `splice trace` verb that reads them. */
@@ -291,6 +311,10 @@ public class StatePaths(
     /** V4-284: the console's backups of splice.toml (TopologyWriter), owner-only. Here, not beside
      *  splice.toml, whose directory can be linked into a dotfiles repo. */
     public val configBackupsDir: Path = stateDir.resolve("config-backups")
+
+    /** head-catalog: what retiring a head moved out of its command link and its Claude folder, one dated backup per
+     *  retirement under the head's key (`splice claude retire`), which `splice claude restore` puts back. */
+    public val headBackupsDir: Path = stateDir.resolve("head-backups")
 
     /** Byte-exact session originals kept before cross-head rewrites, outside Claude Code's projects tree. */
     public val transcriptOriginalsDir: Path = stateDir.resolve("transcript-originals")
@@ -386,6 +410,9 @@ public class StatePaths(
      *  at the arms rather than a function here: StatePaths sits at detekt's function ceiling. */
     public val headsDir: Path = stateDir.resolve("heads")
 
+    /** Installed TypeScript mods and their runtime state, isolated with the daemon's state root. */
+    public val modsDir: Path = stateDir.resolve("mods")
+
     /** Compact-stats JSONL lives in the ROOT dir (not state/) — legacy layout, kept with the names.
      *  The two legacy names are irregular on purpose (claudex-…, claude-grok-…); overridable per head. */
     public fun compactStatsFile(headKey: String, nameOverride: String? = null): Path {
@@ -413,7 +440,8 @@ public class StatePaths(
         val found = Files.readAttributes(path, "basic:$kind")[kind] == true
         val wrongKind = if (kind == FILE) "is not a file" else "is not a directory"
         if (found) RootProbe.Found else RootProbe.Unusable(wrongKind, unresolved = false)
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("state_paths.probe_absent", failure)
         RootProbe.Absent
     } catch (failure: IOException) {
         RootProbe.Unusable("could not be read (${SafeFailureText.render(failure)})", unresolved = true)

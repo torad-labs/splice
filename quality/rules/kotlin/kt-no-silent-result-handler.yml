@@ -1,0 +1,119 @@
+# NO SILENT RESULT HANDLERS — Kotlin Result combinators and Cancellables.discard.
+# Every Result failure handler (`.getOrElse`, `.recover`, `.recoverCatching`, `.onFailure`) must
+# consume the Throwable (not ignore it via `_`/`ignore*`/`expected*`, empty lambda, disguised no-op,
+# or an arrowless lambda that never references `it`). `Cancellables.discard(...)` is forbidden —
+# replace with `HandledFailures.recordResult(result, operation, log)`.
+#
+# Zero-argument call_suffix check (`not: has: value_arguments`) structurally distinguishes
+# `Result.getOrElse { ... }` from `List.getOrElse(index) { ... }` and `Map.getOrElse(key) { ... }`.
+id: kt-no-silent-result-handler
+language: kotlin
+severity: error
+message: "Silent Result failure handler or Cancellables.discard — consume or record the failure Throwable instead of dropping it."
+note: >
+  Replace `Cancellables.discard(result, why)` with `HandledFailures.recordResult(result, operation, log)`.
+  In zero-argument `.getOrElse { ... }`, `.recover { ... }`, `.recoverCatching { ... }`, and
+  `.onFailure { ... }`, bind and genuinely handle or record the Throwable (e.g. `err -> HandledFailures.record("op", err); fallback`
+  or reference `it`).
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/test/**/*.kt"
+  - "**/src/testFixtures/**/*.kt"
+  - "build-logic/**/*.kt"
+  - "quality/**/*.kt"
+rule:
+  any:
+    # (a) Cancellables.discard(...) or runCatching*(...).discard(...)
+    - pattern: Cancellables.discard($$$ARGS)
+    - pattern: splice.core.util.Cancellables.discard($$$ARGS)
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            all:
+              - has:
+                  kind: navigation_suffix
+                  regex: '^\.discard$'
+              - has:
+                  stopBy: end
+                  regex: '\brunCatching(Cancellable|Cleanup|BestEffort)?\b'
+    # (b) zero-arg Result failure combinators ignoring the Throwable
+    - all:
+        - kind: call_expression
+        - has:
+            kind: navigation_expression
+            has:
+              kind: navigation_suffix
+              regex: '^\.(getOrElse|recover|recoverCatching|onFailure)$'
+        - has:
+            kind: call_suffix
+            all:
+              - not:
+                  has:
+                    kind: value_arguments
+              - has:
+                  kind: annotated_lambda
+                  has:
+                    kind: lambda_literal
+                    any:
+                      # empty or comment-only lambda
+                      - not:
+                          has:
+                            kind: statements
+                      # explicit ignored parameter name: { _ -> ... }, { ignored -> ... }, { expected -> ... }
+                      - has:
+                          kind: lambda_parameters
+                          has:
+                            stopBy: end
+                            kind: simple_identifier
+                            regex: '^(_|[Ii]gnore.*|[Ee]xpected.*)$'
+                      # arrowless lambda with no reference to `it` (identifier, `$it`, or `it::class`)
+                      - all:
+                          - not:
+                              has:
+                                kind: lambda_parameters
+                          - not:
+                              has:
+                                stopBy: end
+                                any:
+                                  - kind: simple_identifier
+                                    regex: '^it$'
+                                  - kind: interpolated_identifier
+                                    regex: '^it$'
+                                  - kind: type_identifier
+                                    regex: '^it$'
+                      # disguised no-op discarding explicit lambda param $E
+                      - all:
+                          - has:
+                              kind: lambda_parameters
+                              has:
+                                stopBy: end
+                                kind: simple_identifier
+                                pattern: $E
+                          - has:
+                              stopBy: end
+                              any:
+                                - pattern: val _ = $E
+                                - pattern: var _ = $E
+                                - pattern: val _ = $E.$M
+                                - pattern: var _ = $E.$M
+                                - pattern: val _ = $E.$M($$$A)
+                                - pattern: var _ = $E.$M($$$A)
+                                - pattern: Unit.also { $E }
+                                - pattern: run { $E }
+                      # disguised no-op discarding implicit `it`
+                      - all:
+                          - not:
+                              has:
+                                kind: lambda_parameters
+                          - has:
+                              stopBy: end
+                              any:
+                                - pattern: val _ = it
+                                - pattern: var _ = it
+                                - pattern: val _ = it.$M
+                                - pattern: var _ = it.$M
+                                - pattern: val _ = it.$M($$$A)
+                                - pattern: var _ = it.$M($$$A)
+                                - pattern: Unit.also { it }
+                                - pattern: run { it }

@@ -31,6 +31,7 @@ import splice.app.sources.observability.cursor.PerfCommittedCursors
 import splice.core.perf.PerfArchiveName
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.usage.perf.PerfProjectedKeys
 import splice.usage.perf.PerfProjectionRead
@@ -108,11 +109,13 @@ public class PerfRowsFileSource internal constructor(
         val decodedBefore = parsedLines
         return try {
             projectedRead(sinceMs, retained, read)
-        } catch (_: PerfProjectionChanged) {
+        } catch (changed: PerfProjectionChanged) {
+            HandledFailures.record("perf_rows.projection_changed_retry", changed)
             // No response has escaped. Try once more, then use an already-complete coherent window.
             try {
                 projectedRead(sinceMs, retained, read)
-            } catch (_: PerfProjectionChanged) {
+            } catch (retryChanged: PerfProjectionChanged) {
+                HandledFailures.record("perf_rows.projection_changed_fallback", retryChanged)
                 val full = window(sinceMs)
                 read(object : PerfRowsProjection {
                     override val window: PerfRowsWindow = full

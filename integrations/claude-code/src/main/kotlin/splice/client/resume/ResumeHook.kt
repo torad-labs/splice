@@ -121,12 +121,12 @@ internal interface DaemonHook {
             val body = script(target.controlPort, target.authHeader.current(), headKey)
             events(HookScriptFiles.writeHookScript(configDir, fileName, body, hooks.chmod))
         }
-        if (leg.isFailure) {
+        return leg.getOrElse { failure ->
             hooks.log(
                 "[$name] $name hook NOT installed in $configDir " +
-                    "(${leg.exceptionOrNull()?.let(SafeFailureText::render)}): $withoutIt\n",
+                    "(${SafeFailureText.render(failure)}): $withoutIt\n",
             )
+            emptyMap()
         }
-        return leg.getOrElse { emptyMap() }
     }
 }

@@ -1,7 +1,8 @@
-// NEW: V4-174 — `splice trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]`: the
+// NEW: V4-174 — `splice trace <head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]`: the
 // operator's read of a head's full request/response trace, from the day files and with no daemon
 // (the perf/logs idiom). The head is checked against the topology first so a typo names the heads
-// that exist instead of printing an empty trace. A turns slice beside the TraceStore that writes
+// that exist instead of printing an empty trace. Nov 29, 2026: a provider the gateway serves with no head is
+// read too, by the name its door turns are traced under, so a door-only install's turns are not refused. A turns slice beside the TraceStore that writes
 // these files (LAYOUT-01): app supplies the topology read and the two terminal streams.
 package splice.head.trace
 
@@ -16,7 +17,7 @@ import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 
 internal const val TRACE_USAGE =
-    "usage: splice trace <head> [--last N] [--session S] [--turn ID] [--json] [--purge]"
+    "usage: splice trace <head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]"
 
 // why: a screenful of turns when no --last is given; the whole day is a jq job, not a table. The
 // console's list takes the same default (TraceRoute).
@@ -45,14 +46,14 @@ public class TraceCommand(
     public fun trace(args: List<String>, envReader: EnvReader): Boolean {
         val opts = parseTraceArgs(args)
             ?: return fail("unknown or malformed arguments ${args.joinToString(" ")}\n$TRACE_USAGE")
-        if (!headExists(opts.head, envReader)) return false
+        val knob = knobOf(opts.head, envReader) ?: return false
         val traceDir = traceDirs.traceDir(envReader)
-        return if (opts.purge) purge(opts.head, traceDir) else show(opts, traceDir)
+        return if (opts.purge) purge(opts.head, traceDir) else show(opts, traceDir, knob)
     }
 
     /** V4-338: only the table says how many turns are on disk, so only the table reads every line; --json
      *  and --turn stop once they hold their turns. Either way one line is held at a time. */
-    private fun show(opts: TraceOpts, traceDir: Path): Boolean {
+    private fun show(opts: TraceOpts, traceDir: Path, knob: String): Boolean {
         if (rows.days(traceDir, opts.head).deleted()) {
             return if (opts.turn == null) {
                 view.printDeleted(opts.head, opts.json)
@@ -61,13 +62,14 @@ public class TraceCommand(
             }
         }
         val ask = TraceAsk(opts.last, opts.session, opts.turn)
-        return if (opts.json || opts.turn != null) records(opts, traceDir, ask) else table(opts.head, traceDir, ask)
+        val whole = opts.json || opts.turn != null
+        return if (whole) records(opts, traceDir, ask) else table(opts.head, traceDir, ask, knob)
     }
 
-    private fun table(head: String, traceDir: Path, ask: TraceAsk): Boolean {
+    private fun table(head: String, traceDir: Path, ask: TraceAsk, knob: String): Boolean {
         val read = Cancellables.runCatchingCancellable { rows.summaries(traceDir, head, ask) }
             .getOrElse { return unreadable(head, traceDir, it) }
-        return view.printTable(head, traceDir, read)
+        return view.printTable(head, traceDir, read, knob)
     }
 
     private fun records(opts: TraceOpts, traceDir: Path, ask: TraceAsk): Boolean {
@@ -114,16 +116,33 @@ public class TraceCommand(
             }
         }
 
-    /** The head must be configured; a misspelt one is refused with the heads that exist. */
-    private fun headExists(head: String, envReader: EnvReader): Boolean =
+    /** The table [head]'s trace switch is set in: a head's, or a provider's the gateway serves with no head (a
+     *  door-only install's). Null once a name that is neither is refused with the heads and providers that exist. */
+    private fun knobOf(head: String, envReader: EnvReader): String? =
         when (val configured = heads.load(envReader)) {
             is TraceHeads.Unreadable ->
-                fail("cannot read ${configured.path}: ${SafeFailureText.render(configured.failure)}")
+                null.also { fail("cannot read ${configured.path}: ${SafeFailureText.render(configured.failure)}") }
             is TraceHeads.Configured -> {
-                val names = configured.names.joinToString(", ")
-                head in configured.names || fail("no head named '$head' in ${configured.path}; heads: $names")
+                val provider = configured.providers[head]
+                when {
+                    head in configured.names -> "[heads.$head.overrides]"
+                    provider != null -> "[providers.$provider.overrides]"
+                    else -> null.also { refuseName(head, configured) }
+                }
             }
         }
+
+    /** A file with no head (0.7.0's providers-only file) is refused in a provider's words alone: such a person has no
+     *  head to name, so the list of none is left out. */
+    private fun refuseName(head: String, configured: TraceHeads.Configured) {
+        val providers = configured.providers.keys.sorted().joinToString(", ").ifEmpty { "none" }
+        if (configured.names.isEmpty()) {
+            fail("no provider named '$head' in ${configured.path}; providers: $providers")
+            return
+        }
+        val heads = configured.names.sorted().joinToString(", ")
+        fail("no head or provider named '$head' in ${configured.path}; heads: $heads; providers: $providers")
+    }
 
     private fun fail(message: String): Boolean {
         errors.line("splice trace: $message")

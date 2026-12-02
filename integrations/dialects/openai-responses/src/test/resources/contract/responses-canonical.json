@@ -22,5 +22,5 @@
         "summary": "detailed",
         "context": "all_turns"
     },
-    "max_output_tokens": 1024
+    "max_output_tokens": 4096
 }

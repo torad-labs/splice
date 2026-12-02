@@ -14,8 +14,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.topology.PersonEmails
 import splice.core.topology.ServerConfig
+import splice.core.topology.identity.ServerOwnerIds
 import splice.server.PERSON
 import splice.server.ServerAnswer
 import splice.server.ServerPeople
@@ -29,12 +29,11 @@ public class UsageApi internal constructor(
     clock: Clock,
     /** The providers behind the server, for what those paid for by the hour cost (F10). */
     private val upstreams: UpstreamApi,
-    /** When the host came up, read at each report: the kernel's boot time. */
-    boot: HostBoot = KernelBoot(),
+    private val costMeters: ExternalCostMeters,
 ) {
     private val windows = UsageWindows(clock)
     private val report = UsageReport(people, server.teams, server.reference)
-    private val fixed = FixedMeter(boot, clock)
+    private val fixed = FixedMeter(KernelBoot(), clock)
     private val json = Json { encodeDefaults = true }
 
     /** The rows of the window [asked] names, only one person's when it names `person`. */
@@ -45,8 +44,8 @@ public class UsageApi internal constructor(
 
     private fun rowsAsked(query: Map<String, String>): ServerAnswer = inWindow(query) { window ->
         val asked = query[PERSON]
-        val person = asked?.let(PersonEmails::read)
-        if (asked != null && person == null) refused(NOT_AN_EMAIL) else rowsOf(window, person)
+        val person = asked?.let(ServerOwnerIds::read)
+        if (asked != null && person == null) refused(INVALID_OWNER) else rowsOf(window, person)
     }
 
     private fun rowsOf(window: UsageWindow, person: String?): ServerAnswer {
@@ -69,7 +68,8 @@ public class UsageApi internal constructor(
     }
 
     private fun reportOf(window: UsageWindow, by: ReportBy, format: ReportFormat): ServerAnswer {
-        val body = report.of(ledger.between(window.from, window.to), window, by, fixed.of(upstreams.hourly(), window))
+        val costs = fixed.of(upstreams.hourly(), window) + costMeters.costs(window)
+        val body = report.of(ledger.between(window.from, window.to), window, by, costs)
         if (format == ReportFormat.JSON) return ServerAnswer.Done(HttpStatusCode.OK, body)
         return ServerAnswer.Text(HttpStatusCode.OK, format.contentType, UsageTables.text(body, format))
     }
@@ -91,4 +91,4 @@ public class UsageApi internal constructor(
 private const val BY = "by"
 private const val FORMAT = "format"
 
-private const val NOT_AN_EMAIL = "person must be an email, as in ada@team.example"
+private const val INVALID_OWNER = "person must be an email or a plain owner ID such as docs-bot"

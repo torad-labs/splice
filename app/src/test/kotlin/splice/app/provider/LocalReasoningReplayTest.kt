@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
+import splice.core.topology.QuirksConfig
 
 class LocalReasoningReplayTest {
 
@@ -21,12 +22,14 @@ class LocalReasoningReplayTest {
         baseUrl: String,
         authKind: String = "api-key",
         local: Boolean? = null,
+        replayReasoning: Boolean? = null,
     ): Boolean = overlay.chatQuirks(
         ProviderConfig(
             dialect = Dialect.OPENAI_CHAT,
             baseUrl = baseUrl,
             auth = AuthConfig(authKind),
             local = local,
+            quirks = QuirksConfig(replayReasoning = replayReasoning),
         ),
         key = "head",
         label = "head",
@@ -43,6 +46,12 @@ class LocalReasoningReplayTest {
         assertEquals(false, replays("https://api.example.com/v1"))
         assertEquals(false, replays("https://openrouter.ai/api/v1", authKind = "custom"))
         assertEquals(false, replays("https://api.x.ai/v1", authKind = "grok-oauth"))
+    }
+
+    @Test
+    fun `the explicit replay setting wins over the runtime's location`() {
+        assertEquals(false, replays("http://127.0.0.1:8102/v1", replayReasoning = false))
+        assertEquals(true, replays("https://api.example.com/v1", replayReasoning = true))
     }
 
     @Test

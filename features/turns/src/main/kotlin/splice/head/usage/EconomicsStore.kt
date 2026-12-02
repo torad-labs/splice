@@ -45,12 +45,14 @@ import splice.core.perf.OutcomeTags
 import splice.core.util.Cancellables
 import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -91,11 +93,12 @@ public class EconomicsStore(
         account: String? = null,
         outcome: String = OutcomeTag.OK.wire,
         atMs: Long? = null,
+        pricedBy: TurnPrice = price,
     ) {
         val now = atMs ?: clock()
         val hour = now / HOUR_MS * HOUR_MS
         val localStep = turn.localStep
-        val usd = price.usd(turn.model, turn.counters(), now)
+        val usd = pricedBy.usd(turn.model, turn.counters(), now)
         val failed = OutcomeTags.isFailedWithoutUsage(outcome, turn.counters())
         synchronized(lock) {
             loadUnderLock()
@@ -121,7 +124,7 @@ public class EconomicsStore(
             trimUnderLock()
             version += 1
         }
-        CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled) { flushScheduled() }
+        CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
     }
 
     /**
@@ -178,7 +181,9 @@ public class EconomicsStore(
         // What the window dropped has to leave the FILE too, or the next boot reads it straight back
         // in. Scheduled only when an hour actually went, so a page poll that trims nothing — every
         // poll but the first of an hour — writes nothing.
-        if (dropped) CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled) { flushScheduled() }
+        if (dropped) {
+            CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
+        }
         return ordered
     }
 
@@ -316,7 +321,7 @@ public class EconomicsStore(
         persist(snapshot, v)
         writeScheduled.set(false)
         if (synchronized(lock) { version > persistedVersion }) {
-            CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled) { flushScheduled() }
+            CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
         }
     }
 
@@ -362,11 +367,13 @@ public class EconomicsStore(
         fun keepAside() {
             if (!found) return
             val aside = file.resolveSibling("${file.fileName}.unreadable-${clock()}")
-            try {
-                Files.move(file, aside)
-                log("[economics] the unreadable $file is kept as $aside; a new file takes its place\n")
-            } catch (_: java.nio.file.NoSuchFileException) {
-                // Absent now: nothing to keep, and the write that follows creates the file.
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Files.move(file, aside)
+                    log("[economics] the unreadable $file is kept as $aside; a new file takes its place\n")
+                } catch (failure: java.nio.file.NoSuchFileException) {
+                    HandledFailures.record("economics_store.keep_aside", failure, LogSink {})
+                }
             }
             found = false
         }

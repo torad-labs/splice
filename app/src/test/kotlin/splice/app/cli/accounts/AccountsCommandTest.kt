@@ -1,0 +1,151 @@
+package splice.app.cli.accounts
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import splice.accounts.availability.AccountAvailabilityJson
+import splice.accounts.availability.AccountCounts
+import splice.accounts.availability.AvailabilityReport
+import splice.accounts.availability.AvailabilityStatus
+import splice.accounts.availability.ProviderAvailability
+import splice.accounts.availability.ProviderModelAvailability
+import splice.accounts.availability.UnavailableProvider
+import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
+import splice.core.util.LocalTimeText
+import splice.daemonclient.ControlReply
+import java.time.ZoneOffset
+
+class AccountsCommandTest {
+    private val utc = LocalTimeText(ZoneOffset.UTC)
+
+    @Test
+    fun `splice accounts renders table, filters with --available, and prints single-line --json`() {
+        val report = sampleReport()
+        val out = mutableListOf<String>()
+        val err = mutableListOf<String>()
+        val cmd = AccountsCommand(
+            env = EnvReader { null },
+            out = TerminalOutput(out::add),
+            err = TerminalOutput(err::add),
+            availability = fixedSource(report),
+            times = utc,
+        )
+
+        assertTrue(cmd.run(availableOnly = false, json = false))
+        assertTrue(err.isEmpty())
+        assertTrue(out[0].startsWith("PROVIDER"))
+        assertTrue(out.any { it.contains("codex") && it.contains("AVAILABLE") && it.contains("1/2") })
+        assertTrue(out.any { it.contains("claude") && it.contains("EXHAUSTED") && it.contains("0/2") })
+
+        out.clear()
+        assertTrue(cmd.run(availableOnly = true, json = false))
+        assertEquals(2, out.size)
+        assertTrue(out[1].contains("codex"))
+        assertFalse(out.any { it.contains("EXHAUSTED") })
+
+        out.clear()
+        assertTrue(cmd.run(availableOnly = true, json = true))
+        val doc = Json.parseToJsonElement(out.single()).jsonObject
+        assertEquals(1, JsonScalars.int(doc, "version"))
+        assertEquals(1, doc.getValue("providers").jsonArray.size)
+        assertEquals(0, doc.getValue("unavailable_providers").jsonArray.size)
+        assertEquals(
+            listOf("claude-codex--gpt-6.2-sol"),
+            doc.getValue("available_models").jsonArray.mapNotNull(JsonScalars::str),
+        )
+    }
+
+    @Test
+    fun `a daemon without the route or before its gateway opens gives no availability, not a head roster`() {
+        for (status in listOf(404, 503)) {
+            val seen = mutableListOf<String>()
+            val source = DaemonAvailabilitySource(
+                env = EnvReader { null },
+                transport = object : AvailabilityTransport {
+                    override fun get(path: String): ControlReply {
+                        seen += path
+                        return ControlReply(status, """{"error":"not ready"}""")
+                    }
+                },
+            )
+
+            assertNull(source.read())
+            assertEquals(listOf(AVAILABILITY_PATH), seen)
+        }
+    }
+
+    @Test
+    fun `DaemonAvailabilitySource parses direct 200 availability reply without fallback calls`() {
+        val sample = sampleReport()
+        val seen = mutableListOf<String>()
+        val source = DaemonAvailabilitySource(
+            env = EnvReader { null },
+            transport = object : AvailabilityTransport {
+                override fun get(path: String): ControlReply? {
+                    seen += path
+                    return ControlReply(200, AccountAvailabilityJson.encodeString(sample))
+                }
+            },
+        )
+
+        assertEquals(sample, source.read())
+        assertEquals(listOf(AVAILABILITY_PATH), seen)
+    }
+
+    @Test
+    fun `splice accounts fails cleanly when daemon is unreachable`() {
+        val out = mutableListOf<String>()
+        val err = mutableListOf<String>()
+        val cmd = AccountsCommand(
+            env = EnvReader { null },
+            out = TerminalOutput(out::add),
+            err = TerminalOutput(err::add),
+            availability = NoAvailability,
+        )
+
+        assertFalse(cmd.run(availableOnly = false, json = false))
+        assertTrue(out.isEmpty())
+        assertTrue(err.single().contains("splice status"), err.toString())
+    }
+
+    private fun sampleReport(): AvailabilityReport = AvailabilityReport(
+        providers = listOf(
+            ProviderAvailability(
+                provider = "codex",
+                status = AvailabilityStatus.AVAILABLE,
+                counts = AccountCounts(open = 1, total = 2),
+                models = ProviderModelAvailability(readyModels = listOf("claude-codex--gpt-6.2-sol")),
+                earliestResetEpochSeconds = null,
+                reason = "1 of 2 logins open (Work, 7d 41%)",
+            ),
+            ProviderAvailability(
+                provider = "claude",
+                status = AvailabilityStatus.EXHAUSTED,
+                counts = AccountCounts(open = 0, total = 2),
+                models = ProviderModelAvailability(),
+                earliestResetEpochSeconds = 1_800_086_400L,
+                reason = "0 of 2 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",
+            ),
+        ),
+        availableModels = listOf("claude-codex--gpt-6.2-sol"),
+        unavailableProviders = listOf(
+            UnavailableProvider(
+                provider = "claude",
+                status = AvailabilityStatus.EXHAUSTED,
+                earliestResetEpochSeconds = 1_800_086_400L,
+                reason = "0 of 2 logins open · 7d at 100%, resets Jan 16, 8:00 AM UTC",
+            ),
+        ),
+    )
+
+    private fun fixedSource(report: AvailabilityReport?): AvailabilitySource = object : AvailabilitySource {
+        override fun read(): AvailabilityReport? = report
+    }
+}

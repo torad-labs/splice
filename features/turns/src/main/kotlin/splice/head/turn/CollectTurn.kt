@@ -17,10 +17,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import splice.core.model.ClientWindows
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
-import splice.head.ClientWindowWitness
 import splice.head.admission.TurnQuota
 import splice.head.compaction.HeldReply
 import splice.head.hold.HandOverHeaders
@@ -44,13 +42,10 @@ internal class CollectTurn(
     private val turnQuota: TurnQuota,
     /** One bundle for the four seams every detached collect needs; shared with the streaming path. */
     private val detachOwner: DetachOwner,
-    private val clientWindows: ClientWindows = ClientWindows(),
     /** The wall clock a handed-over limit's reset is told against: the head's retry wall. */
     private val wall: WallClock = WallClock(System::currentTimeMillis),
+    private val wiring: TurnWiring = TurnWiring(),
 ) {
-    private val wiring = TurnWiring()
-    private val clientWindow = ClientWindowWitness(clientWindows)
-
     /** Non-stream sibling of TurnDriver.stream: Claude Code sends stream:false on some internal
      *  calls (the Node predecessor served them by collecting the terminal object). Drives the SAME
      *  fold/translator/honesty machinery into a [CollectingTerminal], then writes ONE Anthropic
@@ -59,8 +54,13 @@ internal class CollectTurn(
         val built = inputs.built
         val terminal = CollectingTerminal(
             built.meta.route.originalModel,
-            wiring.usagePayloadBuilder(provider.catalog, built.meta, clientWindow.of(call, built.meta.scope.sessionId)),
+            wiring.usagePayloadBuilder(
+                built.meta.route.originalModel,
+                inputs.slot.reply.usage,
+                built.meta.scope.sessionId,
+            ),
             voice = inputs.voice,
+            observed = inputs.perf.observed,
         )
         // Inert writer: collect never writes SSE frames. clientGone is flipped by Netty
         // closeFuture (HD-29), not by a failed write.
@@ -69,7 +69,7 @@ internal class CollectTurn(
             writeMutex = Mutex(),
             clientGone = AtomicBoolean(false),
             trace = inputs.trace,
-        )
+        ).also { it.live = inputs.live }
         // V4-174: no frames cross this channel, so the trace reads the collected answer instead —
         // at the turn record, once the terminal has closed and the body exists.
         // collect never commits a 200 before its terminal respondText — a cancelled collect is a
@@ -113,7 +113,9 @@ internal class CollectTurn(
         // 32 holds, 2 hours, a settled hold evicted before a running one); a held drive keeps the one
         // inflight permit it was admitted with until its upstream turn ends, and a retry that follows it
         // takes none. A turn with no session cannot be tied to its re-send and runs attached as before.
-        val heldKey = detachOwner.replay.key(built.meta, built.requestBody)
+        // reply-stream: no frames cross this channel either, so the live turn reads the same answer, once it is final.
+        inputs.live?.answeredBy { terminal.responseBody() }
+        val heldKey = detachOwner.replay.key(built.meta, built.requestBody, inputs.slot.reply.usage)
         val drive = driveFactory.assembleDrive(inputs, terminal, channel, stream = false)
         drive.collectPerf.defer()
         coroutineScope {
@@ -203,7 +205,7 @@ internal class CollectTurn(
         // streaming path: Claude Code reads the windows on a 429 as the limit it hit, and until Nov 17, 2026 a request
         // the provider refused with no window at all was shown as the spent week of the last login that was asked.
         val failure = terminal.answered
-        val handedOver = failure?.let { HandOverHeaders.of(it, wall()) }.orEmpty()
+        val handedOver = failure?.let { HandOverHeaders.all(it, wall()) }.orEmpty()
         handedOver.forEach { (name, value) -> call.response.header(name, value) }
         if (failure == null) {
             turnQuota.forSession(inputs.built.meta.scope.sessionId, drive.account)

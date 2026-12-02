@@ -21,14 +21,27 @@ const DEPENDABOT = ".github/dependabot.yml";
 const SKIP = new Set(["node_modules", ".git", "build", ".gradle", "dist"]);
 const BASELINE_NAMES = new Set(["detekt-baseline.xml", "baseline.xml"]);
 
+const REQUIRED_FORBIDDEN_SUPPRESS = ["SwallowedException", "EmptyCatchBlock"] as const;
+
+type YamlMap = Record<string, unknown>;
+
+function asMap(value: unknown): YamlMap | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as YamlMap) : null;
+}
+
+function isMissingEntry(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
 function baselineFiles(root: string): string[] {
   const out: string[] = [];
   const visit = (dir: string): void => {
     let entries: string[];
     try {
       entries = readdirSync(dir);
-    } catch {
-      return;
+    } catch (error) {
+      if (isMissingEntry(error)) return;
+      throw error;
     }
     for (const name of entries) {
       if (SKIP.has(name)) continue;
@@ -36,8 +49,9 @@ function baselineFiles(root: string): string[] {
       let st;
       try {
         st = statSync(p);
-      } catch {
-        continue;
+      } catch (error) {
+        if (isMissingEntry(error)) continue;
+        throw error;
       }
       if (st.isDirectory()) visit(p);
       else if (BASELINE_NAMES.has(name)) out.push(relative(root, p));
@@ -45,6 +59,56 @@ function baselineFiles(root: string): string[] {
   };
   visit(root);
   return out.sort();
+}
+
+function detektExceptionPostureProblems(detekt: string): string[] {
+  let raw: unknown;
+  try {
+    raw = Bun.YAML.parse(detekt) as unknown;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return [`${DETEKT} is not parseable YAML (${detail}) — the detekt exception posture cannot be checked`];
+  }
+  const doc = asMap(raw);
+  if (!doc) return [`${DETEKT} is not a YAML mapping — the detekt exception posture cannot be checked`];
+
+  const problems: string[] = [];
+
+  const exceptions = asMap(doc["exceptions"]);
+  const swallowed = asMap(exceptions?.["SwallowedException"]);
+  if (exceptions?.["active"] !== true || swallowed?.["active"] !== true) {
+    problems.push("detekt.yml exceptions.SwallowedException must be active: true");
+  }
+  const ignoredTypes = swallowed?.["ignoredExceptionTypes"];
+  if (!Array.isArray(ignoredTypes) || ignoredTypes.length > 0) {
+    problems.push("detekt.yml exceptions.SwallowedException.ignoredExceptionTypes must be [] (zero ignored types)");
+  }
+  if (swallowed?.["allowedExceptionNameRegex"] !== "^$") {
+    problems.push("detekt.yml exceptions.SwallowedException.allowedExceptionNameRegex must be '^$'");
+  }
+
+  const emptyBlocks = asMap(doc["empty-blocks"]);
+  const emptyCatch = asMap(emptyBlocks?.["EmptyCatchBlock"]);
+  if (emptyBlocks?.["active"] !== true || emptyCatch?.["active"] !== true) {
+    problems.push("detekt.yml empty-blocks.EmptyCatchBlock must be active: true");
+  }
+  if (emptyCatch?.["allowedExceptionNameRegex"] !== "^$") {
+    problems.push("detekt.yml empty-blocks.EmptyCatchBlock.allowedExceptionNameRegex must be '^$'");
+  }
+
+  const style = asMap(doc["style"]);
+  const forbiddenSuppress = asMap(style?.["ForbiddenSuppress"]);
+  const forbiddenRules = Array.isArray(forbiddenSuppress?.["rules"]) ? forbiddenSuppress["rules"] : [];
+  if (style?.["active"] !== true || forbiddenSuppress?.["active"] !== true) {
+    problems.push("detekt.yml style.ForbiddenSuppress must be active: true");
+  }
+  for (const rule of REQUIRED_FORBIDDEN_SUPPRESS) {
+    if (!forbiddenRules.includes(rule)) {
+      problems.push(`detekt.yml style.ForbiddenSuppress.rules must include '${rule}'`);
+    }
+  }
+
+  return problems;
 }
 
 export function configGuardProblems(root: string): string[] {
@@ -56,6 +120,7 @@ export function configGuardProblems(root: string): string[] {
   for (const f of baselineFiles(root)) problems.push(`a detekt baseline.xml exists (${f}) — delete it (findings must be fixed, not whitelisted)`);
   if (!/maxIssues:\s*0/.test(detekt)) problems.push("detekt.yml build.maxIssues must be 0");
   if (!/warningsAsErrors:\s*true/.test(detekt)) problems.push("detekt.yml config.warningsAsErrors must be true");
+  if (detekt) problems.push(...detektExceptionPostureProblems(detekt));
   for (const v of severityViolations(root)) problems.push(`  ✗ ${v}`);
   const dependabotPath = join(root, DEPENDABOT);
   const dependabot = existsSync(dependabotPath) ? readFileSync(dependabotPath, "utf8") : null;

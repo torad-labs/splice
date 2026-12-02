@@ -38,6 +38,7 @@
 import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { libcFlock } from "./flock.ts";
+import { isErrno, recordHandledError } from "./handled-error.ts";
 
 const LOCK_EX = 2;
 const LOCK_NB = 4;
@@ -120,7 +121,8 @@ function readOpenRun(path: string): OpenRun | null {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) recordHandledError("sentinel.readOpenRun", err);
     return null;
   }
   const field = (name: string): string => text.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1]?.trim() ?? "";

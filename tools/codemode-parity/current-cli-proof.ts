@@ -16,6 +16,7 @@ import { capturedCommand } from "./current-command";
 import { resolveCurrentSource } from "./current-source";
 import { verifyLinuxSigstore } from "./current-native-proof";
 import { candidateCommand } from "./candidate-command";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 export type CliControlCase = {
   schema: 1; runId: string; scenarioId: string; inputSha256: string;
@@ -111,7 +112,7 @@ export async function cliControlFindings(execution: ExecutedVerifier | undefined
     assert.equal(candidate.caseId, "runtime.current-scenario"); assert.equal(candidate.scope, "real-native-runtime-through-production-gateway");
     assert.ok(candidate.outcomes.length && candidate.outcomes.every((outcome: string) => outcome === "Success"));
     const stderr = (await file(proof.candidateFiles, candidateDirectory, "stderr.txt")).toString();
-    const identities = stderr.split("\n").filter(line=>line.startsWith("{")).flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
+    const identities = stderr.split("\n").filter(line=>line.startsWith("{")).flatMap(line=>{try{return [JSON.parse(line)];}catch(err){recordHandledError("parity.cli-proof.parse-stderr-line",err);return [];}});
     assert.ok(identities.some(value=>value.type==="parity/identity"&&Number.isSafeInteger(value.nativeHostPid)&&value.nativeHostPid>0), "packaged gateway did not launch its verified native host");
     compareControlPackets(source, candidate);
   } catch (error) { findings.push(`${proof.scenarioId}: invalid signed CLI/gateway proof: ${error instanceof Error ? error.message : String(error)}`); }

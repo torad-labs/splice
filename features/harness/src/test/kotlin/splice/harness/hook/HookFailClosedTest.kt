@@ -1,0 +1,186 @@
+package splice.harness.hook
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import splice.core.util.JsonWire
+import splice.core.util.LogSink
+import splice.harness.HttpWorker
+import splice.harness.McpWorker
+import splice.harness.WorkerKeys
+import splice.harness.WorkerMcpServers
+import splice.harness.agent.AgentSession
+import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import java.nio.charset.StandardCharsets
+
+class HookFailClosedTest {
+    private val session = AgentSession(
+        id = "s-hook",
+        folder = null,
+        head = "codex",
+        model = "gpt-test",
+        caller = "door",
+    )
+
+    private fun runs(logs: MutableList<String>): HookRuns {
+        val client = HttpClient.newHttpClient()
+        return HookRuns(
+            head = "codex",
+            port = NoModeHooks,
+            http = HttpWorker(client, Dispatchers.IO, WorkerKeys { null }),
+            mcp = McpWorker(WorkerMcpServers { _, _ -> emptyMap() }, client, Dispatchers.IO),
+            log = LogSink { logs += it },
+        )
+    }
+
+    private fun withHttpWorker(resultText: String, block: suspend (String) -> Unit) = runBlocking {
+        val line = JsonWire.string(
+            buildJsonObject {
+                put("type", "result")
+                put("text", resultText)
+            },
+        ) + "\n"
+        val bytes = line.toByteArray(StandardCharsets.UTF_8)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/hook") { exchange ->
+                exchange.requestBody.readAllBytes()
+                exchange.responseHeaders.add("Content-Type", "application/x-ndjson")
+                exchange.sendResponseHeaders(HTTP_OK, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            block("http://127.0.0.1:${server.address.port}/hook")
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun httpSpec(url: String, moment: HookMoment, failClosed: Boolean): HookSpec = HookSpec(
+        mode = "guard",
+        moment = moment,
+        order = 0,
+        timeoutMs = TIMEOUT_MS,
+        failClosed = failClosed,
+        worker = HookWorker.Http(url, authEnv = null),
+    )
+
+    @Test
+    fun `explicit pass answer passes even when failClosed is true`() {
+        withHttpWorker("""{"answer":"pass"}""") { url ->
+            val logs = mutableListOf<String>()
+            val answer = runs(logs).one(
+                httpSpec(url, HookMoment.REQUEST, failClosed = true),
+                HookMoment.REQUEST,
+                session,
+                JsonObject(emptyMap()),
+            )
+            assertEquals(HookAnswer.Pass, answer)
+            assertTrue(logs.isEmpty(), logs.joinToString())
+        }
+    }
+
+    @Test
+    fun `malformed JSON, unknown answers, and rewrite without object body obey failClosed`() {
+        val invalidReplies = listOf(
+            "not json at all",
+            "{unterminated",
+            "{answer: pass}",
+            """["pass"]""",
+            "42",
+            "{}",
+            """{"answer":true}""",
+            """{"answer":""}""",
+            """{"answer":"allow"}""",
+            """{"answer":"rewrite"}""",
+            """{"answer":"rewrite","body":"not-an-object"}""",
+            """{"answer":"rewrite","body":null}""",
+            """{"answer":"rewrite","body":[1,2]}""",
+        )
+        invalidReplies.forEach { reply ->
+            withHttpWorker(reply) { url ->
+                val closedLogs = mutableListOf<String>()
+                val closed = runs(closedLogs).one(
+                    httpSpec(url, HookMoment.REQUEST, failClosed = true),
+                    HookMoment.REQUEST,
+                    session,
+                    JsonObject(emptyMap()),
+                )
+                assertTrue(
+                    closed is HookAnswer.Refuse && "guard could not run its request hook" in closed.reason,
+                    "failClosed=true must refuse invalid reply `$reply`, got $closed",
+                )
+
+                val openLogs = mutableListOf<String>()
+                val open = runs(openLogs).one(
+                    httpSpec(url, HookMoment.REQUEST, failClosed = false),
+                    HookMoment.REQUEST,
+                    session,
+                    JsonObject(emptyMap()),
+                )
+                assertEquals(HookAnswer.Pass, open, "failClosed=false must pass invalid reply `$reply`")
+                assertTrue(openLogs.isNotEmpty(), "failClosed=false must log invalid reply `$reply`")
+            }
+        }
+    }
+
+    @Test
+    fun `wrong-phase worker and in-process answers obey failClosed`() {
+        withHttpWorker("""{"answer":"rewrite","body":{"model":"x"}}""") { url ->
+            val closedLogs = mutableListOf<String>()
+            val closed = runs(closedLogs).one(
+                httpSpec(url, HookMoment.SESSION_START, failClosed = true),
+                HookMoment.SESSION_START,
+                session,
+                JsonObject(emptyMap()),
+            )
+            assertTrue(
+                closed is HookAnswer.Refuse && "answered for another moment" in closed.reason,
+                "failClosed=true must refuse wrong-phase worker answer, got $closed",
+            )
+
+            val openLogs = mutableListOf<String>()
+            val open = runs(openLogs).one(
+                httpSpec(url, HookMoment.SESSION_START, failClosed = false),
+                HookMoment.SESSION_START,
+                session,
+                JsonObject(emptyMap()),
+            )
+            assertEquals(HookAnswer.Pass, open)
+            assertTrue(openLogs.any { "answered for another moment" in it }, openLogs.joinToString())
+        }
+
+        runBlocking {
+            val closedInProcess = HookSpec(
+                mode = "guard",
+                moment = HookMoment.REQUEST,
+                order = 0,
+                timeoutMs = TIMEOUT_MS,
+                failClosed = true,
+                worker = HookWorker.InProcess(HookRun { HookAnswer.AddContext("wrong phase") }),
+            )
+            val closed = runs(mutableListOf()).one(
+                closedInProcess,
+                HookMoment.REQUEST,
+                session,
+                JsonObject(mapOf("model" to JsonPrimitive("m"))),
+            )
+            assertTrue(
+                closed is HookAnswer.Refuse && "answered for another moment" in closed.reason,
+                "failClosed=true must refuse wrong-phase in-process answer, got $closed",
+            )
+        }
+    }
+}
+
+private const val HTTP_OK = 200
+private const val TIMEOUT_MS = 5_000L

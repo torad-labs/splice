@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.FileTightening
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -23,6 +24,9 @@ import java.nio.file.Paths
 
 private const val WRAP_STATE_FILE = "claude-head-wrap.json"
 
+/** In the state directory, the wrapped command's native target for launchers that do not read JSON. */
+public const val UNWRAPPED_CLAUDE: String = "claude-unwrapped"
+
 /** The one fact [splice.launch.recipe.LaunchService] must read on every launch (see file header). A file,
  *  not in-memory state: the daemon's LaunchService is constructed once at boot while wrap/unwrap are
  *  per-request actions, possibly from a different process (`splice` CLI) — only a file both can
@@ -30,6 +34,7 @@ private const val WRAP_STATE_FILE = "claude-head-wrap.json"
 public class WrapStateStore(
     private val file: Path = StatePaths().stateDir.resolve(WRAP_STATE_FILE),
 ) {
+    internal val unwrapped: Path = file.resolveSibling(UNWRAPPED_CLAUDE)
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
@@ -38,13 +43,17 @@ public class WrapStateStore(
     /** Absent only when the file is not there; a file that is there and cannot be used is [StoredWrap.Unreadable]. */
     public fun read(): StoredWrap = try {
         parse(Files.readString(file))
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("wrap_state_store.read_absent", failure)
         StoredWrap.Absent(file)
-    } catch (_: AccessDeniedException) {
+    } catch (failure: AccessDeniedException) {
+        HandledFailures.record("wrap_state_store.read_access_denied", failure)
         StoredWrap.Unreadable(file, "is not readable by this user")
-    } catch (_: CharacterCodingException) {
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("wrap_state_store.read_encoding", failure)
         StoredWrap.Unreadable(file, "is not valid text")
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("wrap_state_store.read_io", failure)
         StoredWrap.Unreadable(file, "could not be read")
     }
 
@@ -108,9 +117,12 @@ public class WrapStateStore(
 
     /** Best-effort: a failed delete only leaves a stale file a later wrap's write() will overwrite anyway. */
     public fun clear() {
-        Cancellables.discard(
-            Cancellables.runCatchingCancellable { Files.deleteIfExists(file) },
-            "wrap-state clear is best-effort: a file left behind is overwritten by the next wrap",
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable {
+                Files.deleteIfExists(file)
+                Files.deleteIfExists(unwrapped)
+            },
+            "wrap_state_store.clear",
         )
     }
 }

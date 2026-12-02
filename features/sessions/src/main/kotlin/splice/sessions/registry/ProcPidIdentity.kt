@@ -8,6 +8,8 @@
 // On macOS, which has no /proc, both facts come from ps as Claude Code spells them there (DarwinPs).
 package splice.sessions.registry
 
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -53,18 +55,28 @@ internal class ProcPidIdentity(
     override fun startedAt(pid: Long): Long? = startedAtOf(pid)
 
     /** `pid:[<inode>]`, or null off Linux, where the link is absent or the filesystem has no symlinks. */
-    private fun pidNamespace(): String? = try {
-        Files.readSymbolicLink(procRoot.resolve("self").resolve("ns").resolve("pid")).toString()
-    } catch (_: IOException) {
-        null
-    } catch (_: UnsupportedOperationException) {
-        null
+    private fun pidNamespace(): String? {
+        val link = procRoot.resolve("self").resolve("ns").resolve("pid")
+        if (!Files.isSymbolicLink(link)) return null
+        return try {
+            Files.readSymbolicLink(link).toString()
+        } catch (failure: IOException) {
+            HandledFailures.record("proc_pid_identity.pid_ns", failure, LogSink {})
+            null
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("proc_pid_identity.pid_ns_unsupported", failure, LogSink {})
+            null
+        }
     }
 
     /** The file's text, or null when it is not there to read (not Linux, or the pid is gone). */
-    private fun read(path: Path): String? = try {
-        Files.readString(path)
-    } catch (_: IOException) {
-        null
+    private fun read(path: Path): String? {
+        if (!Files.exists(path)) return null
+        return try {
+            Files.readString(path)
+        } catch (failure: IOException) {
+            HandledFailures.record("proc_pid_identity.read", failure, LogSink {})
+            null
+        }
     }
 }

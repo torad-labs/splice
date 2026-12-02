@@ -42,18 +42,20 @@ import splice.core.client.SESSION_HEADER
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.StoppedBy
+import splice.core.model.UsageSizing
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
+import splice.core.perf.PromptTokenEstimate
 import splice.core.perf.TurnPerf
 import splice.core.session.ActivityAction
-import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.util.Cancellables
 import splice.core.wire.AnthropicRequest
 import splice.head.ActivityLabel
 import splice.head.ActivitySamples
 import splice.head.AnthropicBodyParse
 import splice.head.BodyRead
-import splice.head.ClientAuth
+import splice.head.ClientWindowWitness
+import splice.head.GatewayBody
 import splice.head.HeadDeps
 import splice.head.MessageEdges
 import splice.head.OtherAnswer
@@ -62,10 +64,10 @@ import splice.head.ReceivedBody
 import splice.head.RefusedRequest
 import splice.head.RelayHeaders
 import splice.head.RequestBodyReader
+import splice.head.UpstreamHeaders
 import splice.head.compact.CompactClassifier
 import splice.head.compaction.CompactionReplay
 import splice.head.compaction.HeldReply
-import splice.head.port.HarnessRequest
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
 import splice.head.turn.fallback.HeldModelFallback
@@ -83,7 +85,7 @@ internal sealed class Preparation {
      *  with a session, null otherwise, since only that turn's re-send can be told apart. */
     data class Ready(
         val built: BuiltTurn,
-        val stream: Boolean,
+        val reply: ReplyShape,
         private var inbound: ClientInbound?,
         val messagesHash: String?,
         /** The installed client can only compact after at least one assistant exchange exists. */
@@ -92,11 +94,15 @@ internal sealed class Preparation {
          *  and has no say in the model the command's logins are named for (AskedModels, Nov 12, 2026). */
         val own: Boolean = true,
         /** What the harness's capabilities read of the request (docs/specs/harness.md, decision 2). */
-        val harness: HarnessRequest? = null,
+        val harness: HarnessAsked? = null,
     ) : Preparation() {
+        val stream: Boolean get() = reply.stream
+
         /** Transfers the raw request to its trace without retaining a second post-handoff owner. */
         fun takeInbound(): ClientInbound? = inbound.also { inbound = null }
     }
+
+    data class ReplyShape(val stream: Boolean, val usage: UsageSizing = UsageSizing())
 
     /** Refused while it was prepared: [cause] decides the answer (ClientWire at admission) and the line the client
      *  reads (the head's voice, failure-handling slice 2); [request] is what the refusal's log line, perf row and
@@ -157,9 +163,12 @@ internal class TurnPreparation(
     private val deps: HeadDeps,
     private val bodyReader: RequestBodyReader,
     private val bodyParse: AnthropicBodyParse,
-    private val clientAuth: ClientAuth,
+    /** What of the call rides upstream: a head's own caller headers (ClientAuth), or a gateway's, which carry none of
+     *  the call's own credential (GatewayUpstreamHeaders). */
+    private val upstream: UpstreamHeaders,
     private val replay: CompactionReplay = CompactionReplay(),
 ) {
+    private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
     private val compactClassifier = CompactClassifier()
     private val activityLabel = ActivityLabel()
     private val activitySamples = ActivitySamples(deps.seams.clock)
@@ -183,7 +192,7 @@ internal class TurnPreparation(
     suspend fun prepareTurn(call: ApplicationCall, perf: TurnPerf): Materialized<Preparation> {
         val headerSession = call.request.headers[SESSION_HEADER]?.takeIf(String::isNotBlank)
         deps.seams.clientVersions.observe(headerSession, call.request.headers[HttpHeaders.UserAgent])
-        val body = when (val read = bodyReader.receiveBodyBounded(call, deps.policy.maxRequestBytes())) {
+        val body = when (val read = GatewayBody.read(call, deps.policy.maxRequestBytes(), bodyReader)) {
             is BodyRead.TooLarge -> return Materialized.TooLarge(read.limit)
             is BodyRead.Received -> read.body
         }
@@ -231,7 +240,7 @@ internal class TurnPreparation(
     ): Preparation {
         // A turn the server listener hands on to be answered with its notice alone (server mode, F9: a laptop older
         // than the server's minimum is told what to upgrade to), in the conversation, whatever model it asked.
-        val notice = call.request.headers[SERVED_NOTICE_HEADER]?.takeIf(String::isNotBlank)
+        val notice = RelayHeaders.notice(call)
         if (notice != null) {
             perf.mark(PerfKeys.PARSE)
             deps.log("[${provider.key}] server notice answered locally (${who(named.sessionId)}no upstream turn)\n")
@@ -244,7 +253,7 @@ internal class TurnPreparation(
             )
         }
         // Before anything reads the model: a refusal past here names the model the turn would have gone upstream as.
-        val parsed = heldFallback.applied(received, named.sessionId, RelayHeaders.of(call.request.headers).door)
+        val parsed = heldFallback.applied(received, named.sessionId, RelayHeaders.of(call).door)
         val asked = named.copy(model = parsed.typed.model)
         val sessionId = asked.sessionId
         val inbound = asked.inbound
@@ -339,7 +348,21 @@ internal class TurnPreparation(
         perf.mark(PerfKeys.PARSE)
         val client = call.request.headers[HttpHeaders.UserAgent]
         val fromProvider = providerTurns.build(parsed, compactProbe.compact, arrival.sessionId, perf, client)
-        return providerTurns.endingOnFailure(fromProvider) { handedOn(call, parsed, arrival, perf, fromProvider) }
+        val rebuild = TurnRebuild(providerTurns, parsed, compactProbe.compact, arrival.sessionId, perf, client)
+            .takeUnless { provider.sendsMessages }
+        return providerTurns.endingOnFailure(fromProvider) {
+            val sized = if (compactProbe.compact) {
+                val estimate = PromptTokenEstimate.forRequest(perf.count(PerfKeys.REQ_BYTES), parsed.typed)
+                val meta = fromProvider.meta
+                fromProvider.copy(meta = meta.copy(compaction = meta.compaction.copy(inputEstimateTokens = estimate)))
+            } else {
+                fromProvider
+            }
+            handedOn(call, parsed, arrival, perf, sized)
+        }.let { prepared ->
+            val harness = (prepared as? Preparation.Ready)?.harness ?: return@let prepared
+            prepared.copy(harness = harness.copy(rebuild = rebuild))
+        }
     }
 
     private fun handedOn(
@@ -358,14 +381,14 @@ internal class TurnPreparation(
         val scope = fromProvider.meta.scope.let {
             it.copy(sessionId = it.sessionId ?: sessionId, messagesHash = messagesHash)
         }
-        val relay = RelayHeaders.of(call.request.headers)
+        val relay = RelayHeaders.of(call)
         val route = fromProvider.meta.route.copy(relay = relay)
         val prepared = fromProvider.copy(meta = fromProvider.meta.copy(scope = scope, route = route))
         toolLoop.join(prepared.meta, parsed, parsed.agentId)
-        // The caller's headers that ride upstream (ClientAuth.upstreamHeaders). Per-turn headers already outrank the
+        // The caller's headers that ride upstream ([UpstreamHeaders]). Per-turn headers already outrank the
         // provider's own in TurnDriver's merge, so a forwarded value REPLACES a configured default (e.g. the caller's
         // anthropic-version wins over the provider's), and UpstreamClient folds the casing.
-        val forwarded = clientAuth.upstreamHeaders(call)
+        val forwarded = upstream.upstreamHeaders(call)
         val built = if (forwarded.isEmpty()) {
             prepared
         } else {
@@ -379,46 +402,48 @@ internal class TurnPreparation(
         // (rig's findings of 2026-10-24 and 2026-10-25: hack-program cold-prefilled on every interruption).
         // A non-stream turn of any kind is held the same way since 2026-11-09 (CollectTurn): a Claude Code subagent
         // re-sent one stream:false request 228 times in 25 hours, each re-send restarting its five minutes from zero.
-        val replayed = heldFor(built, parsed.typed.stream)
+        val usage = clientWindow.sizing(call, provider.catalog, route.originalModel, scope.sessionId)
+        val replayed = heldFor(built, parsed.typed.stream, usage)
         val answered = parsed.typed.messages.any { it.role == "assistant" }
         // V4-165: a replayed turn is never driven, so what its build holds ends here, not at a drive.
         replayed?.let { built.onEnd?.ended() }
         return replayed ?: Preparation.Ready(
             built,
-            parsed.typed.stream,
+            Preparation.ReplyShape(parsed.typed.stream, usage),
             arrival.inbound,
             // V4-319: what a stop of this turn marks. A collect is never listed, so only a stream carries it there.
             messagesHash.takeIf { parsed.typed.stream },
             hasPriorExchange = answered,
             // A gatherer's request has no say in the command's usual model either (decision 9).
             own = parsed.agentId == null && relay.workedFor == null,
-            harness = harnessRequests.of(
-                parsed,
-                sessionId,
-                call.request.headers[HttpHeaders.UserAgent],
-                built.meta.route.upstreamModel,
-                HarnessShape(
-                    streams = parsed.typed.stream,
-                    tools = parsed.typed.tools.isNotEmpty(),
-                    answered = answered,
-                    review = perf.count(AUTO_MODE_REVIEW) > 0L,
-                    slotHeld = built.onEnd != null,
-                    workedFor = relay.workedFor,
-                    door = relay.door,
+            harness = HarnessAsked(
+                harnessRequests.of(
+                    parsed,
+                    sessionId,
+                    call.request.headers[HttpHeaders.UserAgent],
+                    built.meta.route.upstreamModel,
+                    HarnessShape(
+                        streams = parsed.typed.stream,
+                        tools = parsed.typed.tools.isNotEmpty(),
+                        answered = answered,
+                        review = perf.count(AUTO_MODE_REVIEW) > 0L,
+                        slotHeld = built.onEnd != null,
+                        workedFor = relay.workedFor,
+                        door = relay.door,
+                    ),
                 ),
             ),
         )
     }
 
     /** A streamed compaction's recording, or a non-stream turn's held reply (a compaction's or not). */
-    private fun heldFor(built: BuiltTurn, stream: Boolean): Preparation? = when {
-        !stream -> collectedFor(built)
-        built.meta.compact -> replayFor(built)
-        else -> null
+    private fun heldFor(built: BuiltTurn, stream: Boolean, usage: UsageSizing): Preparation? {
+        if (stream && !built.meta.compact) return null
+        val key = replay.key(built.meta, built.requestBody, usage) ?: return null
+        return if (stream) replayFor(built, key) else collectedFor(built, key)
     }
 
-    private fun replayFor(built: BuiltTurn): Preparation.Replay? {
-        val key = replay.key(built.meta, built.requestBody) ?: return null
+    private fun replayFor(built: BuiltTurn, key: String): Preparation.Replay? {
         val recording = replay.lookup(key) ?: return null
         val state = if (recording.isComplete) "finished" else "still running"
         deps.log(
@@ -430,8 +455,7 @@ internal class TurnPreparation(
 
     /** The collect sibling of [replayFor]: what the answer ledger holds under the same retry key, and else
      *  the recording of a streamed compaction the same key names, which is what Claude Code's fallback retries. */
-    private fun collectedFor(built: BuiltTurn): Preparation? {
-        val key = replay.key(built.meta, built.requestBody) ?: return null
+    private fun collectedFor(built: BuiltTurn, key: String): Preparation? {
         val session = built.meta.scope.sessionId
         val model = built.meta.route.originalModel
         val hold = replay.answers.find(key)

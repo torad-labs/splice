@@ -11,14 +11,20 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 
 internal const val SERVER_USAGE =
-    "key create --person <email> [--name <name>] [--expires <duration>] [--json] | " +
-        "key list [--person <email>] [--json] | key revoke <prefix> | key revoke-person <email> | " +
-        "person set <email> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] " +
+    "key create --person <owner-id> [--name <name>] [--expires <duration>] [--json] | " +
+        "key list [--person <owner-id>] [--json] | key revoke <prefix> | key revoke-person <owner-id> | " +
+        "person set <owner-id> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] " +
         "[--commands a,b|all] | team set <team> --commands a,b | " +
-        "usage rows [--since D | --from T --to T] [--person <email>] [--json] | usage export --now | " +
+        "usage rows [--since D | --from T --to T] [--person <owner-id>] [--json] | usage export --now | " +
         "usage report [--by person|team|current-team|day|model|device] [--since D | --from T --to T] " +
-        "[--format json|csv|md] | budget set --person <email>|--team <name> [--daily-usd N] [--monthly-usd N] " +
-        "[--action block|warn] | budget list [--json]"
+        "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N] [--monthly-usd N] " +
+        "[--action block|warn] | budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"
+
+internal const val SERVER_HOSTED_SUBSCRIPTION_WARNING =
+    "WARNING: Don't use your subscriptions with a hosted Splice server. If you run Splice server in a data " +
+        "center, on AWS, or on any other hosted machine, use API keys, not Claude/ChatGPT/Gemini subscriptions. " +
+        "Using subscriptions from data-center servers can get your accounts banned, and we are not responsible " +
+        "for what happens to your account."
 
 /** One verb: its exit code for the words after its name, or null when they are no use of it. */
 internal fun interface ServerVerb {
@@ -38,6 +44,8 @@ internal class ServerCommand(
     private val teams = ServerTeamVerbs(ask)
     private val usage = ServerUsageVerbs(ask)
     private val budgets = ServerBudgetVerbs(ask)
+    private val audit = ServerAuditVerbs(ask)
+    private val backup = ServerBackupVerbs(ask)
 
     // Each verb by the two words that name it.
     private val verbs: Map<String, ServerVerb> = mapOf(
@@ -55,8 +63,15 @@ internal class ServerCommand(
     )
 
     fun run(args: List<String>): Int {
-        val code = verbs[args.take(2).joinToString(" ")]?.run(args.drop(2))
-        if (code == null) err.line("usage: splice server $SERVER_USAGE")
+        val code = when (args.firstOrNull()) {
+            "audit" -> audit.list(args.drop(1))
+            "backup" -> backup.now(args.drop(1))
+            else -> verbs[args.take(2).joinToString(" ")]?.run(args.drop(2))
+        }
+        if (code == null) {
+            err.line("usage: splice server $SERVER_USAGE")
+            err.line(SERVER_HOSTED_SUBSCRIPTION_WARNING)
+        }
         return code ?: PeerExit.BAD_USAGE
     }
 }

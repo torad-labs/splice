@@ -9,13 +9,17 @@ import kotlinx.coroutines.CoroutineDispatcher
 import splice.core.topology.ServerConfig
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.server.audit.ServerAudit
 import splice.server.budget.BudgetApi
 import splice.server.budget.BudgetBook
 import splice.server.budget.BudgetGate
 import splice.server.budget.ServerSpend
 import splice.server.export.ExportClock
 import splice.server.export.UsageExport
+import splice.server.ledger.COST_METER_FILE
+import splice.server.ledger.ExternalCostMeters
 import splice.server.ledger.LedgerParts
+import splice.server.ledger.MeterIntervals
 import splice.server.ledger.RowWatch
 import splice.server.ledger.TurnLedger
 import splice.server.ledger.UsageApi
@@ -37,6 +41,7 @@ public class ServerBookkeeping internal constructor(
     private val people: ServerPeople,
     private val upstreams: UpstreamApi,
     private val run: BookRun,
+    private val audit: ServerAudit? = null,
 ) {
     // What each person and team spent, counted from every row of the ledger.
     private val spend = ServerSpend(run.clock)
@@ -57,11 +62,19 @@ public class ServerBookkeeping internal constructor(
     private val budgetBook = BudgetBook(folder.resolve(SERVER_BUDGETS_FILE), run.io)
     private val budgets = BudgetGate(budgetBook, spend, people, server.teams, server.budgets)
 
-    /** The ledger's rows and reports, as the CLI, the control plane and an admin's key ask them. */
-    public val usageApi: UsageApi = UsageApi(ledger, people, server, run.clock, upstreams)
+    private val costMeters = ExternalCostMeters(server.costMeters, MeterIntervals(folder.resolve(COST_METER_FILE)), run)
 
-    /** Each person's and team's budgets, as the CLI and the control plane set and list them. */
-    public val budgetApi: BudgetApi = BudgetApi(budgetBook, budgets, run.log)
+    /** The ledger's rows and reports, as the CLI, the control plane and an admin's key ask them. */
+    public val usageApi: UsageApi = UsageApi(ledger, people, server, run.clock, upstreams, costMeters)
+
+    private val budgetActions = BudgetApi(budgetBook, budgets, run.log, audit)
+
+    /** A budget read includes any durable rows the predecessor wrote since the last request. */
+    public val budgetApi: BudgetApi
+        get() {
+            ledger.refresh()
+            return budgetActions
+        }
 
     /** The ledger copied out hour by hour to `[server.export]`, on its own and when the CLI asks. */
     public val usageExport: UsageExport =
@@ -74,18 +87,28 @@ public class ServerBookkeeping internal constructor(
      *  each in [metrics] (F6), and the budgets each turn must be within. */
     internal fun open(reach: ServerReach, metrics: ServerMetrics): ServerBooks {
         val parts = LedgerParts(ledger, reach.served, people, server.teams, upstreams, run.clock, metrics)
-        val opened = TurnLedger(parts, run.io, run.log)
+        val opened = TurnLedger(parts, run.io, run.log, audit)
         turns = opened
         return ServerBooks(opened, budgets, tokens)
     }
 
-    /** Starts the export on its own schedule, with the bucket's key read from [env] at each one. */
-    internal fun exporting(env: EnvReader) {
+    /** Starts usage export and external cost sampling once the listener has opened. */
+    internal fun start(env: EnvReader, configDir: Path) {
         usageExport.open(env)
+        costMeters.open(configDir)
     }
 
-    /** Waits a moment for the rows still being written, then stops the export. */
+    /** Stops background sampling and scheduled exports during hand-over while keeping [turns] open for answers
+     *  already in flight to finish writing their ledger rows. */
+    internal suspend fun stopBackground() {
+        costMeters.close()
+        usageExport.close()
+        ledger.retire()
+    }
+
+    /** Stops sampling and waits for any turn rows still being written, then stops the export. */
     internal suspend fun close() {
+        costMeters.close()
         turns?.close()
         turns = null
         usageExport.close()

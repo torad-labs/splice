@@ -8,9 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -20,8 +18,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
+import splice.core.model.ClientWindow
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.WindowUsage
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
@@ -117,24 +117,23 @@ class OneMillionSpellingLaunchTest(@param:TempDir private val tmp: Path) {
 
         assertEquals("872000", env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "an unspelled row still scales against this")
         assertEquals(CLAUDE_CODE_ONE_MILLION.toString(), env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
-        val held = cat.clientContextWindowFor("gpt-6-sol[1m]")
+        val sizing = WindowUsage(cat).of("gpt-6-sol[1m]", ClientWindow.Hint())
+        val held = checkNotNull(sizing.contextWindow)
         val compact = env.getValue("CLAUDE_CODE_AUTO_COMPACT_WINDOW").toLong()
-        val real = minOf(held, compact) / cat.usageScale("gpt-6-sol[1m]")
+        val real = minOf(held, compact) / sizing.factor
         assertEquals(872_000.0, real, 1e-6, "the client's ceiling, in the backend's real tokens, is its window")
     }
 
     @Test
-    fun `settings json and the picker cache carry the spelled ids, and the allowlist keeps the bare ones too`() {
+    fun `settings json and the claude json carry no list of the head's own`() {
         launch(catalog(sol, mid))
 
-        assertEquals("gpt-6-sol[1m]", settings()["model"]?.jsonPrimitive?.content)
-        val allowed = settings()["availableModels"]!!.jsonArray.map { it.jsonPrimitive.content }
-        assertTrue("gpt-6-sol[1m]" in allowed, "$allowed")
-        assertTrue("gpt-6-sol" in allowed, "a session written before this still resumes on it: $allowed")
-        assertTrue("gpt-5.6-sol" in allowed && "gpt-5.6-sol[1m]" !in allowed, "$allowed")
-        val cache = claudeJson()["additionalModelOptionsCache"]!!.jsonArray
-        val rows = cache.map { it.jsonObject["value"]!!.jsonPrimitive.content }
-        assertEquals(listOf("gpt-6-sol[1m]", "gpt-5.6-sol"), rows, "one picker row per model, none twice")
+        // head-catalog: the session's /model is the Splice gateway's, so a head's folder keeps no model, allowlist
+        // or picker cache of its own.
+        assertFalse("model" in settings(), settings().toString())
+        assertFalse("availableModels" in settings())
+        assertFalse("enforceAvailableModels" in settings())
+        assertFalse("additionalModelOptionsCache" in claudeJson())
     }
 
     @Test

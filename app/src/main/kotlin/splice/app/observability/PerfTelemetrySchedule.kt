@@ -14,6 +14,7 @@ import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.util.PerfWorkPhase
@@ -91,7 +92,8 @@ internal class PerfTelemetrySchedule(
             measured("self_scheduler_delay_ms", (start - due).coerceAtLeast(0), "perf_sampler")
             Cancellables.runCatchingBestEffort {
                 PerfWorkPhase.checkpoint().use { phase -> runInterruptible { work.sample(phase) } }
-            }.onFailure {
+            }.onFailure { failure ->
+                HandledFailures.record("perf.telemetry.sample", failure, log)
                 recorder.emit(
                     PerfScope(work = "instrumentation"),
                     PerfEventKind.SELF_COST,

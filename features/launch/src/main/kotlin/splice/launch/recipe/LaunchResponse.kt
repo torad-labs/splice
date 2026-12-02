@@ -29,7 +29,7 @@ internal class LaunchResponse {
     // request 401s upstream — warn NOW, at the moment the user can still fix it.
     suspend fun withAuthWarning(target: LaunchHead, spec: LaunchSpec, raw: LaunchRecipe): LaunchRecipe {
         val auth = target.auth.describe()
-        return if (auth.present) {
+        return if (auth.canSupply) {
             raw
         } else {
             raw.copy(warning = listOfNotNull(raw.warning, missingAuthWarning(target, auth, spec)).joinToString("; "))

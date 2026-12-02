@@ -22,6 +22,9 @@ class ListenerInventoryTest {
         dialect = "openai-chat"
         base_url = "https://demo.invalid"
         auth = { kind = "api-key", env = "DEMO_KEY_SECRET_NAME" }
+        [door.selector_aliases]
+        "claude-one--" = "demo"
+        "claude-two--" = "demo"
         [heads.one]
         provider = "demo"
         port = 3101
@@ -61,6 +64,28 @@ class ListenerInventoryTest {
         assertTrue(rows.all { it.getValue("bind").jsonPrimitive.content == "127.0.0.1" })
         assertEquals("one", rows[1].getValue("head").jsonPrimitive.content)
         assertFalse(out.contains("DEMO_KEY_SECRET_NAME") || out.contains("demo.invalid"), "only the four fields leave")
+    }
+
+    @Test
+    fun `the server listener is listed with its configured non-loopback bind and port`(@TempDir root: Path) {
+        val withServer = demo + """
+            [server]
+            listen = "0.0.0.0:3443"
+            commands = ["one"]
+        """
+        val (code, out, _) = run(root, withServer)
+
+        assertEquals(0, code)
+        val rows = Json.parseToJsonElement(out).jsonObject.getValue("listeners").jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf("control", "head-one", "head-two", "server"),
+            rows.map { it.getValue("name").jsonPrimitive.content },
+        )
+        val serverRow = rows.last()
+        assertEquals("server", serverRow.getValue("role").jsonPrimitive.content)
+        assertEquals("0.0.0.0", serverRow.getValue("bind").jsonPrimitive.content)
+        assertEquals("3443", serverRow.getValue("port").jsonPrimitive.content)
+        assertNull(serverRow["head"])
     }
 
     @Test

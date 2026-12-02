@@ -1,7 +1,9 @@
 package splice.sessions.peer.owner
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -41,5 +43,155 @@ class PeerOwnerProcessesTest {
     fun `a versions folder that is not Claude Code's names no owner`(@TempDir proc: Path) {
         val processes = procWithParentExe(proc, "/opt/node/versions/2.1.312")
         assertNull(processes.ancestor(setOf("codex", "claude")))
+    }
+
+    @Test
+    fun `agy and configured extra harness binaries are recognized as owners`(@TempDir proc: Path) {
+        val agy = procWithParentExe(proc, "/home/someone/.local/bin/agy")
+        val matched = agy.harnessAncestor()
+        assertEquals("agy", matched?.program)
+        assertEquals(parent, matched?.process?.pid)
+
+        val extraDir = Files.createDirectories(proc.resolve("custom"))
+        val customProc = procWithParentExe(extraDir, "/usr/local/bin/opencode")
+        assertNull(customProc.harnessAncestor())
+        val custom = customProc.harnessAncestor(setOf("opencode"))
+        assertEquals("opencode", custom?.program)
+        assertEquals(parent, custom?.process?.pid)
+    }
+
+    @Test
+    fun `ancestors returns live kernel identities starting with the parent process`() {
+        val ancestors = PeerOwnerProcesses().ancestors()
+        assertEquals(parent, ancestors.firstOrNull()?.pid)
+    }
+
+    @Test
+    fun `plain shells are rejected as harness programs`(@TempDir proc: Path) {
+        val bashProc = procWithParentExe(proc, "/usr/bin/bash")
+        for (shell in listOf("sh", "bash", "zsh", "fish", "dash", "/bin/bash", "-zsh")) {
+            assertTrue(bashProc.isPlainShell(shell), "expected $shell to be treated as a plain shell")
+        }
+        assertFalse(bashProc.isPlainShell("agy"))
+        assertFalse(bashProc.isPlainShell("opencode"))
+        assertNull(bashProc.harnessAncestor(setOf("bash", "sh")))
+        assertFalse("bash" in bashProc.harnessPrograms(setOf("bash", "opencode")))
+        assertTrue("opencode" in bashProc.harnessPrograms(setOf("bash", "opencode")))
+    }
+
+    private fun writeProcEntry(
+        proc: Path,
+        pid: Long,
+        exe: String,
+        cmdline: String? = null,
+        comm: String? = null,
+    ) {
+        val dir = Files.createDirectories(proc.resolve(pid.toString()))
+        Files.createSymbolicLink(dir.resolve("exe"), Path.of(exe))
+        cmdline?.let { Files.write(dir.resolve("cmdline"), it.toByteArray()) }
+        comm?.let { Files.writeString(dir.resolve("comm"), "$it\n") }
+    }
+
+    @Test
+    fun `multi-call seatd-pipe symlink resolves to seatd-pipe including deleted binary and comm fallback`(
+        @TempDir proc: Path,
+    ) {
+        val symlinkProc = Files.createDirectories(proc.resolve("seatd-pipe-symlink"))
+        writeProcEntry(
+            symlinkProc,
+            parent,
+            "/home/someone/.local/lib/seatd/seatd",
+            "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000",
+            "seatd-pipe",
+        )
+        val matched = PeerOwnerProcesses(proc = symlinkProc).harnessAncestor(setOf("seatd-pipe"))
+        assertEquals("seatd-pipe", matched?.program)
+        assertEquals(parent, matched?.process?.pid)
+
+        val deletedProc = Files.createDirectories(proc.resolve("seatd-pipe-deleted"))
+        writeProcEntry(
+            deletedProc,
+            parent,
+            "/home/someone/.local/lib/seatd/seatd (deleted)",
+            "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000",
+        )
+        val matchedDeleted = PeerOwnerProcesses(proc = deletedProc).harnessAncestor(setOf("seatd-pipe"))
+        assertEquals("seatd-pipe", matchedDeleted?.program)
+        assertEquals(parent, matchedDeleted?.process?.pid)
+
+        val commProc = Files.createDirectories(proc.resolve("seatd-pipe-comm"))
+        writeProcEntry(commProc, parent, "/home/someone/.local/lib/seatd/seatd", comm = "seatd-pipe")
+        val matchedComm = PeerOwnerProcesses(proc = commProc).harnessAncestor(setOf("seatd-pipe"))
+        assertEquals("seatd-pipe", matchedComm?.program)
+        assertEquals(parent, matchedComm?.process?.pid)
+    }
+
+    @Test
+    fun `seatd daemon and spoofed binaries are rejected while nested seatd-pipe prefers nearest acp process`(
+        @TempDir proc: Path,
+    ) {
+        val daemonProc = Files.createDirectories(proc.resolve("seatd-daemon"))
+        writeProcEntry(
+            daemonProc,
+            parent,
+            "/home/someone/.local/lib/seatd/seatd",
+            "/home/someone/.local/lib/seatd/seatd\u0000daemon\u0000--seat-reader\u0000",
+            "seatd",
+        )
+        assertNull(PeerOwnerProcesses(proc = daemonProc).harnessAncestor(setOf("seatd-pipe")))
+
+        val spoofProc = Files.createDirectories(proc.resolve("spoof-bash"))
+        writeProcEntry(
+            spoofProc,
+            parent,
+            "/usr/bin/bash",
+            "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000",
+            "seatd-pipe",
+        )
+        assertNull(PeerOwnerProcesses(proc = spoofProc).harnessAncestor(setOf("seatd-pipe")))
+
+        val grandparent = ProcessHandle.current().parent().flatMap { it.parent() }.orElse(null)?.pid()
+        if (grandparent != null) {
+            val nestedProc = Files.createDirectories(proc.resolve("nested-seatd-pipe"))
+            writeProcEntry(
+                nestedProc,
+                grandparent,
+                "/home/someone/.local/lib/seatd/seatd",
+                "/home/someone/.local/bin/seatd-pipe\u0000--program\u0000claude-pipe\u0000",
+            )
+            writeProcEntry(
+                nestedProc,
+                parent,
+                "/home/someone/.local/lib/seatd/seatd",
+                "/home/someone/.local/bin/seatd-pipe\u0000--acp\u0000",
+            )
+            val nearest = PeerOwnerProcesses(proc = nestedProc).harnessAncestor(setOf("seatd-pipe"))
+            assertEquals("seatd-pipe", nearest?.program)
+            assertEquals(parent, nearest?.process?.pid)
+        }
+    }
+
+    @Test
+    fun `zombie processes and orphaned pipe helpers are not live owners`(@TempDir proc: Path) {
+        val liveOwner = checkNotNull(PeerOwnerProcesses().capture(parent))
+
+        val zombieProc = Files.createDirectories(proc.resolve("zombie"))
+        val zombieDir = Files.createDirectories(zombieProc.resolve(parent.toString()))
+        Files.createSymbolicLink(zombieDir.resolve("exe"), Path.of("/usr/local/bin/claude"))
+        Files.writeString(zombieDir.resolve("stat"), "$parent (claude) Z 1 1 1 0 -1 4194304 0\n")
+        val zombieChecker = PeerOwnerProcesses(proc = zombieProc)
+        assertTrue(zombieChecker.isZombie(parent))
+        assertNull(zombieChecker.capture(parent))
+        assertFalse(zombieChecker.live(liveOwner))
+
+        for (helper in listOf("cat", "sleep", "tail", "tee")) {
+            val helperProc = Files.createDirectories(proc.resolve("helper-$helper"))
+            val helperDir = Files.createDirectories(helperProc.resolve(parent.toString()))
+            Files.createSymbolicLink(helperDir.resolve("exe"), Path.of("/usr/bin/$helper"))
+            val checker = PeerOwnerProcesses(proc = helperProc)
+            assertTrue(checker.isOrphanHelper(parent), "expected $helper to be treated as orphan helper")
+            assertNull(checker.capture(parent), "expected $helper capture to return null")
+            assertFalse(checker.live(liveOwner), "expected $helper owner to be treated as dead")
+        }
     }
 }

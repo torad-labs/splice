@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.host.HostLaunch
+import splice.core.util.HandledFailures
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -41,7 +42,8 @@ class HostReplyAddressTest {
                 try {
                     host.awaitReady()
                     false
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
+                    HandledFailures.record("codemode.test.failedBootClosed", failure)
                     host.isClosed
                 }
             }

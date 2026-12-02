@@ -20,6 +20,7 @@ import { candidateCommand } from "./candidate-command";
 import { assertCandidateWorkerLoss } from "./candidate-loss";
 import { resolveEvidenceDirectory } from "./evidence-location";
 import { currentReadiness, loadCurrentInputs } from "./current-readiness";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 const directory = import.meta.dir;
 const repo = resolve(directory, "../..");
@@ -72,14 +73,14 @@ async function verifyFiles(receipt: Receipt): Promise<string[]> {
   const findings: string[] = [];
   for (const [name, value] of [["reference", receipt.reference], ["candidate jar", receipt.candidateJar], ["candidate native host", receipt.candidateNativeHost]] as const) {
     try { if ((await identity(value.path)).sha256 !== value.sha256) findings.push(`${name} artifact changed`); }
-    catch { findings.push(`${name} artifact is unavailable`); }
+    catch (err) { recordHandledError("parity.index.verify-artifact", err); findings.push(`${name} artifact is unavailable`); }
   }
   findings.push(...await rawArtifactFindings(receipt));
   if (receipt.installed) {
     try { if (sha256(await readFile(receipt.installed.jarFd)) !== receipt.candidateJar.sha256) findings.push("installed open jar changed"); }
-    catch { findings.push("installed open jar is no longer verifiable"); }
+    catch (err) { recordHandledError("parity.index.verify-installed-jar", err); findings.push("installed open jar is no longer verifiable"); }
     try { if (sha256(await readFile(`/proc/${receipt.installed.hostPid}/exe`)) !== receipt.candidateNativeHost.sha256) findings.push("installed native host changed"); }
-    catch { findings.push("installed native host is no longer verifiable"); }
+    catch (err) { recordHandledError("parity.index.verify-installed-host", err); findings.push("installed native host is no longer verifiable"); }
   }
   return findings;
 }
@@ -89,7 +90,7 @@ async function productionIdentity(host: Pick<NativeReference, "pid">, jarHash: s
   for (const fd of await readdir(`/proc/${host.pid}/fd`)) {
     const path = `/proc/${host.pid}/fd/${fd}`;
     try { if ((await stat(path)).isFile() && sha256(await readFile(path)) === jarHash) jarFds.push(path); }
-    catch { /* A pipe or descriptor may close while inspected. */ }
+    catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.index.inspect-jar-fd", err); }
   }
   if (!jarFds.length) throw new Error("production diagnostic is not holding the exact candidate jar open");
   const children = new Set<number>();
@@ -97,12 +98,12 @@ async function productionIdentity(host: Pick<NativeReference, "pid">, jarHash: s
     try {
       const found = (await readFile(`/proc/${host.pid}/task/${task}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number);
       found.forEach(pid => children.add(pid));
-    } catch { /* JVM worker threads may exit during the census. */ }
+    } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("parity.index.read-task-children", err); }
   }
   let nativePid: number | undefined;
   for (const pid of children) {
     try { if (sha256(await readFile(`/proc/${pid}/exe`)) === nativeHash) nativePid = pid; }
-    catch { /* Exited children do not establish identity. */ }
+    catch (err) { if (!isErrno(err, "ENOENT", "EACCES", "EPERM", "ESRCH")) recordHandledError("parity.index.inspect-child-exe", err); }
   }
   if (!nativePid) throw new Error("production adapter has no live child matching the candidate native executable");
   return { adapterPid: host.pid, jarFds, jarSha256: jarHash, nativePid,

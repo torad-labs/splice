@@ -54,8 +54,8 @@ internal class CodexIpcSocket(private val channel: SocketChannel) : AutoCloseabl
         }
         return try {
             CodexIpcProjection.read(channel, length)
-        } catch (_: IOException) {
-            throw IOException("the desktop IPC frame could not be projected")
+        } catch (failure: IOException) {
+            throw IOException("the desktop IPC frame could not be projected", failure)
         }
     }
 

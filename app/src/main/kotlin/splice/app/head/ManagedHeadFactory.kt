@@ -16,6 +16,12 @@ import splice.app.control.ManagedHead
 import splice.app.control.StatuslineContext
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
+import splice.app.head.books.AssembledRoute
+import splice.app.head.books.BooksQuota
+import splice.app.head.books.ProviderBooks
+import splice.app.head.books.SharedHoldMigration
+import splice.app.head.books.SharedPool
+import splice.app.head.books.SharedPools
 import splice.app.probe.PlaygroundProviders
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
@@ -27,6 +33,7 @@ import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.Knob
 import splice.core.config.StatePaths
+import splice.core.head.Head
 import splice.core.model.ClientWindows
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
@@ -36,6 +43,7 @@ import splice.core.topology.DialectWires
 import splice.core.usage.QuotaReadFailures
 import splice.core.util.LogSink
 import splice.diagnostics.logs.LogFileSource
+import splice.head.ProviderRuntime
 import splice.head.compact.CompactStats
 import splice.head.compaction.FileCompactionRecordings
 import splice.head.compaction.KeepingRecordings
@@ -49,12 +57,13 @@ import splice.head.usage.QuotaAccountFiles
 import splice.head.usage.QuotaHistory
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
+import splice.launch.KeyPresenceProbe
+import splice.launch.LaunchSpec
 import splice.oauth.AuthHttpClientFactory
 import splice.provider.codex.CodexQuotaHeaderFamily
 import splice.provider.openai.ApiKeyAuthProvider
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountEvidenceLoads
-import splice.upstream.credentials.AccountPool
 import splice.usage.AccountPlanLookup
 import splice.usage.HeadQuotaPlan
 import splice.usage.UsageBilling
@@ -134,7 +143,9 @@ internal class QuotaPollSeams(
         ctx: ProviderBuild,
         probes: QuotaProbes,
         orders: AccountOrderStore,
-    ): HeadQuotaPolling = HeadQuotaPolling(ctx, probes, startQuotaPoller, clientUserAgent, orders, readFailures)
+        sharedPools: SharedPools? = null,
+    ): HeadQuotaPolling =
+        HeadQuotaPolling(ctx, probes, startQuotaPoller, clientUserAgent, orders, readFailures, sharedPools)
 }
 
 /** The head server factory and the Playground registry a head is bound into once it is built. */
@@ -152,6 +163,12 @@ internal class HeadServing(
         recordings: FileCompactionRecordings,
     ) = headServerFactory.headServerFor(ctx, wired.provider, stores, forwardClientAuth, recordings)
         .also { playgroundProviders.bind(ctx.key, wired, stores.accounts.pool, it.providerReplies, it.compareSends) }
+
+    /** gateway-no-heads: [ctx]'s provider as the gateway serves it, over [books]' stores. It reads the provider's config layer
+     *  (it holds no head block) and takes the console's per-key registries. It is not bound into the Playground, which is a
+     *  head's. */
+    fun runtimeFor(ctx: ProviderBuild, wired: Wired, books: ProviderBooks, scope: RouteScope): ProviderRuntime =
+        headServerFactory.runtimeFor(ctx, wired.provider, books.stores, books.recordings, scope)
 }
 
 internal class ManagedHeadFactory(
@@ -180,25 +197,117 @@ internal class ManagedHeadFactory(
     /** Pool evidence owns only the daemon lifetime, and is settled after every head has drained. */
     fun closeEvidenceLoads() = quotaSeams.closeEvidenceLoads()
 
-    // Common assembly shared by every provider: stores, the generic HeadServer, launch spec.
-    internal fun assembleHead(ctx: ProviderBuild, controlPort: Int): ManagedHead {
-        val key = ctx.key
-        val cfg = ctx.cfg
-        keptFiles.atStart(
-            key,
-            codeMode = ctx.providerCfg.codeModeEnabled,
-            trace = cfg.trace,
-            traceWritten = ctx.head.overrides[Knob.TRACE.key],
+    /** The books each persisted key accounts into, built for the first route that asks and the same books for every
+     *  other: a legacy head and the gateway's runtime for the same provider are two routes over one set (ProviderBooks). */
+    private val books = java.util.concurrent.ConcurrentHashMap<String, ProviderBooks>()
+
+    /** What the control plane reads each key's books by, built once per key like the books: a head and the gateway's
+     *  route over one key read one set, and an economics read that backfills the store has one owner. */
+    private val readers = java.util.concurrent.ConcurrentHashMap<String, HeadSources>()
+
+    /** Shared live account pools, quota trackers, holds, cooldowns and pollers keyed by provider + credential owners,
+     *  so a legacy head and the gateway's provider runtime over the same accounts share one live pool while keeping
+     *  their per-key usage/perf/economics books separate. */
+    private val sharedPools = SharedPools(SharedHoldMigration(providerHolds))
+
+    /** The keys whose kept files have been swept this daemon life, once each, before the first provider is built. */
+    private val swept = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The books of [ctx]'s persisted identity. A key asked for under another provider than the one its books belong to
+     *  is another identity, and answering it with these books would write two providers' hours into one file. */
+    internal fun booksOf(ctx: ProviderBuild, wired: Wired): ProviderBooks {
+        val found = books.computeIfAbsent(ctx.key) { buildBooks(ctx, wired) }
+        check(found.provider == ctx.head.provider) {
+            "the books of ${ctx.key} belong to ${found.provider}, not ${ctx.head.provider}"
+        }
+        return found
+    }
+
+    /** The books [ctx]'s first route builds: the quota trackers (one per account, and the primary), the stores that read
+     *  them, the pollers that fill them and the kept compaction answers. */
+    private fun buildBooks(ctx: ProviderBuild, wired: Wired): ProviderBooks {
+        val poolKey = sharedPools.keyFor(ctx, wired, providerAssembly.claudeCanonicalKey(ctx.key))
+        var firstStores: HeadStores? = null
+        val shared = if (poolKey != null) {
+            val (found, created) = sharedPools.resolve(poolKey) {
+                buildSharedPool(ctx, wired).also { firstStores = it.first }.second
+            }
+            if (!created) sharedPools.attach(found, ctx.key)
+            found
+        } else {
+            buildSharedPool(ctx, wired).also { firstStores = it.first }.second
+        }
+        quotaSeams.primaryWired(shared.primaryQuota)
+        val stores = firstStores ?: headStoresOf(ctx, shared)
+        return ProviderBooks(
+            ctx.head.provider,
+            stores,
+            BooksQuota(shared.primaryQuota, shared.accountQuotas, shared.pollers, shared.polling),
+            recordings(ctx),
         )
-        val wired = providerAssembly.buildProvider(ctx)
+    }
+
+    private fun buildSharedPool(ctx: ProviderBuild, wired: Wired): Pair<HeadStores, SharedPool> {
+        val key = ctx.key
         val accountQuotas = accountQuotas(key, wired)
         val primaryQuota = wired.accounts.singleOrNull { it.primary && it.nativePlace == null }
             ?.let { accountQuotas.getValue(it.label) }
             ?: ownQuota(key)
-        quotaSeams.primaryWired(primaryQuota)
-        val stores = headStores(ctx, wired, primaryQuota, accountQuotas)
-        val polling = quotaSeams.pollingFor(ctx, quotaProbes, accountOrders)
-        val quotaPollers = polling.start(wired, stores, accountQuotas, providerAssembly, providerHolds)
+        val pool = accountPools.build(wired, accountQuotas, providerHolds.forPool(key, wired), primaryQuota)
+        sharedPools.syncInitialMembers(key, wired, pool, accountQuotas)
+        if (pool != null) {
+            val labels = pool.effectiveOrder().toSet()
+            pool.order = accountOrders.order(key).filter(labels::contains)
+        }
+        val cooldowns = sharedPools.cooldownsFor(key)
+        val polling = quotaSeams.pollingFor(ctx, quotaProbes, accountOrders, sharedPools)
+        val seed = SharedPool(key, pool, primaryQuota, accountQuotas, emptyList(), polling, cooldowns)
+        val stores = headStoresOf(ctx, seed)
+        val pollers = polling.start(wired, stores, accountQuotas, providerAssembly, providerHolds)
+        if (wired.auth is ClientAuthProvider) {
+            primaryQuota.credentialListener = CredentialQuotaFiles(statePaths.quotaFile(key), log)
+        }
+        return stores to seed.copy(pollers = pollers)
+    }
+
+    /** gateway-no-heads: [ctx]'s provider assembled for the gateway, with no head to serve it: the provider and its
+     *  credential, the books it accounts into (the same books a head of the same identity has), and the runtime a gateway
+     *  turn runs through, with what the control plane reads the books by. [layer] is the config layer it reads (the
+     *  provider's own overrides). */
+    internal fun assembleRoute(ctx: ProviderBuild, layer: String): AssembledRoute {
+        val key = ctx.key
+        if (swept.add(key)) {
+            keptFiles.atStart(
+                key,
+                codeMode = ctx.providerCfg.codeModeEnabled,
+                trace = ctx.cfg.trace,
+                traceWritten = null,
+            )
+        }
+        val wired = providerAssembly.buildProvider(ctx)
+        val shared = booksOf(ctx, wired)
+        sharedPools.bindRoute(shared)
+        val scope = RouteScope(layer, forwardClientAuth = wired.auth is ClientAuthProvider)
+        val sources = sourcesFor(key, shared.stores, shared.quota.pollers, TurnPrice(ctx.catalog), perfSources.kept)
+        val runtime = serving.runtimeFor(ctx, wired, shared, scope)
+        return AssembledRoute(wired, shared, runtime, sources, accountPools.source(shared.stores.accounts.pool))
+    }
+
+    // Common assembly shared by every provider: stores, the generic HeadServer, launch spec.
+    internal fun assembleHead(ctx: ProviderBuild, controlPort: Int): ManagedHead {
+        val key = ctx.key
+        val cfg = ctx.cfg
+        if (swept.add(key)) {
+            keptFiles.atStart(
+                key,
+                codeMode = ctx.providerCfg.codeModeEnabled,
+                trace = cfg.trace,
+                traceWritten = ctx.head.overrides[Knob.TRACE.key],
+            )
+        }
+        val wired = providerAssembly.buildProvider(ctx)
+        val shared = booksOf(ctx, wired)
+        sharedPools.bindRoute(shared)
         // Derived from the CREDENTIAL, never from the declared string. The bypass is safe only
         // because splice holds nothing for this head, so it reads the artifact that IS that fact:
         // `wired.auth`. ProviderAssembly rejects registered client auth on non-passthrough dialects
@@ -206,35 +315,55 @@ internal class ManagedHeadFactory(
         // no bypass. Caller auth rides upstream only on heads that do get it; every other head keeps
         // enforcing the management key.
         val forwardClientAuth = wired.auth is ClientAuthProvider
-        if (forwardClientAuth) primaryQuota.credentialListener = CredentialQuotaFiles(statePaths.quotaFile(key), log)
-        val server = serving.observedHead(ctx, wired, stores, forwardClientAuth, recordings(ctx))
-        // DR-81: key presence is NOT baked into the spec — it is a per-launch read of the SAME
-        // wired credential, so `splice key set`/unset changes the very next launch. Non-api-key
-        // auth reads true: capture/advertiser stay disarmed, which is the safe side.
-        val keyPresence = keyPresence(wired)
+        val server = serving.observedHead(ctx, wired, shared.stores, forwardClientAuth, shared.recordings)
+        return managed(ctx, wired, shared, server, launchSpecFactory.launchSpecFor(ctx, controlPort, forwardClientAuth))
+    }
+
+    /** The control plane's record of one route over [shared]: [head] is what its acts reach, and [launchSpec] the
+     *  command that starts Claude Code on it, where it has one. control-acts-by-provider: a provider the gateway serves
+     *  with no head is recorded over its runtime and the same credential, pool and books a head of it would have, with
+     *  no launcher: a person reaches a provider through plain `claude`, never a command of its own. */
+    internal fun managed(
+        ctx: ProviderBuild,
+        wired: Wired,
+        shared: ProviderBooks,
+        head: Head,
+        launchSpec: LaunchSpec?,
+    ): ManagedHead {
+        val key = ctx.key
+        val stores = shared.stores
         return ManagedHead(
-            head = server,
+            head = head,
             auth = wired.auth,
-            sources = sourcesFor(key, stores, quotaPollers, TurnPrice(ctx.catalog), perfSources.kept),
+            sources = sourcesFor(key, stores, shared.quota.pollers, TurnPrice(ctx.catalog), perfSources.kept),
             usageWarning = UsageWarningSource {
                 ctx.cfg.current().let { UsageWarning(warnPct = it.usageWarnPct, warnTokens5h = it.usageWarnTokens5h) }
             },
             authSurface = HeadAuthSurface(
                 authKind = ctx.providerCfg.auth.kind,
                 dialect = DialectWires.name(ctx.providerCfg.dialect),
-                keyPresence = keyPresence,
-                accountPool = accountPools
-                    .source(stores.accounts.pool, key, accountOrders, accountPins, polling.limitResets(wired, log)),
+                // DR-81: key presence is NOT baked into the spec — it is a per-launch read of the SAME
+                // wired credential, so `splice key set`/unset changes the very next launch. Non-api-key
+                // auth reads true: capture/advertiser stay disarmed, which is the safe side.
+                keyPresence = KeyPresenceProbe { (wired.auth as? ApiKeyAuthProvider)?.hasKeyNow() != false },
+                accountPool = accountPoolSource(key, wired, shared),
                 accountAuth = accountPools.authSource(wired),
                 plans = stores.telemetry.economics.plans,
             ),
-            launchSpec = launchSpecFactory.launchSpecFor(
-                ctx,
-                controlPort,
-                forwardClientAuth = forwardClientAuth,
-            ),
+            launchSpec = launchSpec,
             statusline = StatuslineContext(catalog = ctx.catalog, clientWindows = stores.clientWindows),
         )
+    }
+
+    private fun accountPoolSource(key: String, wired: Wired, shared: ProviderBooks): HeadAccountPoolSource? {
+        val pool = shared.stores.accounts.pool
+        val (policyKey, ownsPolicy) = sharedPools.claimPolicyOwner(pool, key)
+        val limitResets = shared.quota.polling.limitResets(wired, log)
+        return if (ownsPolicy) {
+            accountPools.source(pool, policyKey, accountOrders, accountPins, limitResets)
+        } else {
+            accountPools.sharedSource(pool, policyKey, accountOrders, accountPins, limitResets)
+        }
     }
 
     private fun sourcesFor(
@@ -245,9 +374,9 @@ internal class ManagedHeadFactory(
         /** The same window the store trims by, so the hours it backfills reach as far as the ones
          *  it keeps. Left at its default, an install that keeps 90 days or forever rebuilt only 35. */
         kept: KeptHistory,
-    ): HeadSources {
+    ): HeadSources = readers.computeIfAbsent(key) {
         val perfRows = perfSources.rowsFor(key)
-        return HeadSources(
+        HeadSources(
             usage = UsageStoreSource(stores.usageStore, stores.quota, quotaPollers),
             compact = CompactStatsSource(stores.telemetry.compactStats),
             logs = LogFileSource(statePaths.logsDir.resolve("daemon.log"), "[$key]"),
@@ -258,25 +387,6 @@ internal class ManagedHeadFactory(
         )
     }
 
-    private fun keyPresence(wired: Wired): splice.launch.KeyPresenceProbe = splice.launch.KeyPresenceProbe {
-        (wired.auth as? ApiKeyAuthProvider)?.hasKeyNow() != false
-    }
-
-    /** Every file-backed store one head owns, built from its state paths. Its own method because
-     *  the head WRITES these and the control-plane adapters READ them, and both must hold the SAME
-     *  instances — a second store over the same path would serve the dashboard its own stale
-     *  in-memory copy. (The economics store pushed assembleHead past detekt's LongMethod ceiling,
-     *  which is the same pressure that made this a separate declaration in the original commit.) */
-    private fun headStores(
-        ctx: ProviderBuild,
-        wired: Wired,
-        primaryQuota: QuotaTracker,
-        accountQuotas: Map<String, QuotaTracker>,
-    ): HeadStores {
-        val pool = accountPools.build(wired, accountQuotas, providerHolds.forPool(ctx.key, wired), primaryQuota)
-        return headStoresOf(ctx, primaryQuota, accountQuotas, pool)
-    }
-
     /** Who covers a request on this command's accounts: its credential says subscription or key, and its pool and quota
      *  say which accounts have a plan. The one answer the rollup, the rebuilt hours and the pages share. */
     private fun planLookup(ctx: ProviderBuild, pool: HeadAccountPoolSource?, quota: QuotaTracker): AccountPlanLookup {
@@ -285,13 +395,14 @@ internal class ManagedHeadFactory(
         return AccountPlanLookup(kind, pool, HeadQuotaPlan { quota.snapshot()?.plan })
     }
 
-    private fun headStoresOf(
-        ctx: ProviderBuild,
-        primaryQuota: QuotaTracker,
-        accountQuotas: Map<String, QuotaTracker>,
-        pool: AccountPool?,
-    ): HeadStores = HeadStores(
-        usageStore = UsageStore(statePaths.usageFile(ctx.key), statePaths.ratelimitFile(ctx.key)),
+    private fun headStoresOf(ctx: ProviderBuild, shared: SharedPool): HeadStores = HeadStores(
+        usageStore = statePaths.usageFile(ctx.key).let { usageFile ->
+            UsageStore(
+                usageFile,
+                statePaths.ratelimitFile(ctx.key),
+                seedUsageFile = statePaths.usageFile(shared.ownerKey).takeIf { it != usageFile },
+            )
+        },
         telemetry = HeadTelemetryStores(
             compactStats = CompactStats(statePaths.compactStatsFile(ctx.key)),
             // V4-133's archive, wired: a generation the 64 MB rotate retires is kept for the
@@ -313,19 +424,20 @@ internal class ManagedHeadFactory(
                 statePaths.economicsFile(ctx.key),
                 TurnPrice(ctx.catalog),
                 kept = perfSources.kept,
-                plans = planLookup(ctx, accountPools.source(pool, ctx.key, accountOrders), primaryQuota)
+                plans = planLookup(ctx, accountPools.source(shared.pool), shared.primaryQuota)
                     .let { lookup -> AccountOnPlan { lookup.covers(it) } },
             ),
         ),
-        quota = primaryQuota,
+        quota = shared.primaryQuota,
         accounts = HeadAccountStores(
-            pool = pool,
-            quotas = accountQuotas,
+            pool = shared.pool,
+            quotas = shared.accountQuotas,
             fallbacks = SessionFallbacks { session -> sessionFallbacks.of(session) },
+            upstreamCooldowns = shared.cooldowns,
         ),
         clientWindows = ClientWindows(store = statePaths.clientWindowsFile(ctx.key), log = log),
         trace = traceStores.forHead(ctx.key, ctx.cfg),
-        providerHold = providerHolds.forHead(ctx.key),
+        providerHold = shared.cooldowns.store,
     )
 
     /** V4-216: the head's kept compaction answers. Not in [HeadStores]: only the head reads them, no

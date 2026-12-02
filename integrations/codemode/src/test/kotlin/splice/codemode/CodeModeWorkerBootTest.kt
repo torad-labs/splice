@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.host.HostLaunch
 import splice.codemode.wire.CodeModeFrames
@@ -34,11 +33,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 // where the first exchange of every cell (JVM boot, JavaScript engine, script) reached 4.9-5.2 s.
 private const val SLOW_START_MS: Long = DEFAULT_ADVANCE_TIMEOUT_MS + 3_000
 
+// No method carries a wall-clock limit: these tests boot real JVMs, and how long a boot takes is how busy the machine
+// is (a build box at load 114 ran the methods past a fixed 60 s with none of this code changed). What a hung worker
+// would block is bounded by the runtime's own deadlines (the start budget, the advance deadline) and by a probe
+// process that has already answered, so a stuck test still ends, with the failure that names what it waited for.
 class CodeModeWorkerBootTest {
     private val testClasspath: String = checkNotNull(System.getProperty("codeMode.testClasspath"))
 
     @Test
-    @Timeout(60)
     fun `a worker that starts slower than the advance deadline still runs its script`() = runBlocking {
         JvmCodeModeRuntime(
             launch = HostLaunch(classpath = testClasspath, spawn = SlowStartSpawn(SLOW_START_MS)),
@@ -52,7 +54,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `a long execution is not killed by the former advance deadline`() = runBlocking {
         JvmCodeModeRuntime(launch = HostLaunch(classpath = testClasspath), advanceTimeoutMs = 1).use { runtime ->
             val cell = runtime.start(
@@ -64,7 +65,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `a failed host boot is reaped and a later start boots a healthy replacement`() = runBlocking {
         val attempts = java.util.concurrent.atomic.AtomicInteger()
         val failed = java.util.concurrent.CompletableFuture<Process>()
@@ -95,7 +95,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `concurrent retries after a failed boot elect exactly one replacement host`() = runBlocking {
         val attempts = java.util.concurrent.atomic.AtomicInteger()
         val replacementEntered = java.util.concurrent.CompletableFuture<Unit>()
@@ -139,7 +138,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `a replacement host uses the daemon archive after the installed path is swapped`(
         @TempDir root: Path,
     ) = runBlocking {
@@ -177,7 +175,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `an install before first runtime refuses a mismatched daemon archive before spawn`(
         @TempDir root: Path,
     ) {
@@ -206,7 +203,6 @@ class CodeModeWorkerBootTest {
     }
 
     @Test
-    @Timeout(60)
     fun `boot capture precedes first runtime and survives an install before the first script`(
         @TempDir root: Path,
     ) {
@@ -238,7 +234,6 @@ class CodeModeWorkerBootTest {
     // the process, so the home's deletion when that test ends must not take it: on Oct 26 every later worker in such a
     // test JVM started from a jar that was gone and died before its first frame.
     @Test
-    @Timeout(60)
     fun `a worker still starts after the home a test lent the process at boot is deleted`(@TempDir root: Path) {
         val archive = SwappedWorkerArchive(root, testClasspath)
         val probeClasses = Path.of(BorrowedHomeBootProbe::class.java.protectionDomain.codeSource.location.toURI())

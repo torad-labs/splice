@@ -8,14 +8,18 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.app.control.McpLaunchFolders
 import splice.app.control.api.mcp.McpAccessRoutes
+import splice.app.control.api.mcp.McpHarnessRoutes
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpRoutes
 import splice.control.mcp.hub.McpHubRoutes
+import splice.core.config.StatePaths
+import splice.core.util.LogSink
 
 /** The /mcp/{name} rows are the only ones that also admit the MCP access key ([Door.MCP]). The host's sweeper
  *  and its open sessions belong to this mount: the server starts and stops them through [start] and [stop]. */
@@ -24,13 +28,21 @@ internal class McpMount(
     private val guard: ControlGuard,
     private val plans: McpLaunchFolders,
     private val services: splice.app.control.McpServiceRefresh? = null,
+    statePaths: StatePaths? = null,
+    log: LogSink = LogSink {},
+    harnessesOverride: McpHarnessRoutes? = null,
 ) : ControlMount, BoundResource {
     private val routes = McpRoutes(host)
     private val hub = host.hub?.let(::McpHubRoutes)
     private val access = McpAccessRoutes(guard.mcpAccessKey)
+    private val harnesses = harnessesOverride ?: statePaths?.let { McpHarnessRoutes(it, log = log) }
+
+    /** Shared mutex serializing `/api/mcp/harnesses/{import,sync}` with daemon background auto-sync. */
+    internal val harnessSyncLock: Mutex? get() = harnesses?.mutation
 
     override fun register(route: Route) {
         route.get("/api/mcp") { guard.guarded(call) { ControlReplies.respond(call, status()) } }
+        registerHarnesses(route)
         registerReplacements(route)
         route.post("/api/mcp/access-key/rotate") { guard.guarded(call) { access.rotate(call) } }
         route.post("/api/mcp/access-key/headers") { guard.guarded(call) { access.headers(call) } }
@@ -72,9 +84,23 @@ internal class McpMount(
             route.post("/api/mcp/hub/replacement/rollback") { guard.guarded(call) { front.replacementRollback(call) } }
             route.post("/api/mcp/hub/replacement/exit") { guard.guarded(call) { front.replacementExit(call) } }
         }
+        registerMcpWire(route)
+    }
+
+    private fun registerMcpWire(route: Route) {
+        route.post("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactPost(call) } }
+        route.get("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactStream(call) } }
+        route.delete("/mcp/compact/{name}") { guard.guarded(call, Door.MCP) { routes.compactDelete(call) } }
         route.post("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.post(call) } }
         route.get("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.stream(call) } }
         route.delete("/mcp/{name}") { guard.guarded(call, Door.MCP) { routes.delete(call) } }
+    }
+
+    private fun registerHarnesses(route: Route) {
+        val harness = harnesses ?: return
+        route.get("/api/mcp/harnesses") { guard.guarded(call) { harness.status(call) } }
+        route.post("/api/mcp/harnesses/import") { guard.guarded(call) { harness.importServers(call) } }
+        route.post("/api/mcp/harnesses/sync") { guard.guarded(call) { harness.syncHarnesses(call) } }
     }
 
     private fun registerReplacements(route: Route) {

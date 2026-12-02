@@ -3,6 +3,7 @@
 // sat beside Install because that verb owned the argv-shaped cases.
 package splice.app.cli
 
+import splice.app.cli.status.CONSOLE_NO_BROWSER
 import splice.app.cli.status.CONSOLE_PILOT_USAGE
 
 /**
@@ -29,13 +30,11 @@ internal fun interface CommandFactory {
         override fun invoke(args: Array<String>): Command? = command.takeIf { args.size == 1 }
     }
 
-    /** `install|uninstall [<head>|--all]` name one word, a head or --all. A flag is never a head. */
-    class OneHead(private val command: CommandFactory) : CommandFactory {
-        override fun invoke(args: Array<String>): Command? {
-            val head = args.getOrNull(1)
-            val named = args.size <= 2 && (head == null || head == EVERY_HEAD_FLAG || !head.startsWith("-"))
-            return if (named) command(args) else null
-        }
+    /** `install` and `uninstall` take no word. `--all`, the word earlier releases gave their whole run, still reads
+     *  as the bare verb, so an installer, a script or a printed fix that spells it keeps working. */
+    class AloneOrAll(private val command: Command) : CommandFactory {
+        override fun invoke(args: Array<String>): Command? =
+            command.takeIf { args.size == 1 || (args.size == 2 && args[1] == "--all") }
     }
 }
 
@@ -58,10 +57,10 @@ private const val OWNER_ORIGIN_INDEX = 5
 // A launch inside tmux adds its pane and the tmux server's socket after the origin (console TMUX.md).
 private const val OWNER_TERMINAL_ARG_COUNT = 8
 
-/** `install|uninstall --all`: every head (InstallLinker, UninstallCommand), not models' --all. */
-private const val EVERY_HEAD_FLAG = "--all"
-
 private val helpFlags = setOf("--help", "-h")
+
+/** `check-config --fix`: the fix session over every finding, then every warning, on a terminal. */
+internal const val CONFIG_FIX_FLAG = "--fix"
 
 /** Words after `--` are a verb's own text, never flags: `splice console fill e3 -- -h` types "-h" (Oct 16, 2026). */
 internal const val END_OF_FLAGS = "--"
@@ -88,35 +87,65 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             if (valid) LaunchOwnerCommand(a.drop(1)) else null
         },
     ),
-    "check-config" to CommandRegistration("", CommandFactory.Alone(Command.CheckConfig)),
+    "check-config" to CommandRegistration(
+        "[$CONFIG_FIX_FLAG]",
+        CommandFactory { a ->
+            when {
+                a.size == 1 -> Command.CheckConfig(fix = false)
+                a.size == 2 && a[1] == CONFIG_FIX_FLAG -> Command.CheckConfig(fix = true)
+                else -> null
+            }
+        },
+    ),
     "listeners" to CommandRegistration("", CommandFactory.Alone(Command.Listeners)),
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),
     "init" to CommandRegistration("", CommandFactory.Alone(Command.Init)),
-    "install" to CommandRegistration("[<head>|--all]", CommandFactory.OneHead { a -> Command.Install(a.getOrNull(1)) }),
-    "uninstall" to CommandRegistration(
-        "[<head>|--all]",
-        CommandFactory.OneHead { a -> Command.Uninstall(a.getOrNull(1)) },
+    "offer-seatd-pipe" to CommandRegistration(
+        "[--show]",
+        CommandFactory { a ->
+            when (a.drop(1)) {
+                emptyList<String>() -> Command.OfferSeatdPipe(showOnly = false)
+                listOf("--show") -> Command.OfferSeatdPipe(showOnly = true)
+                else -> null
+            }
+        },
     ),
-    // `login <head> [--label <name>] [--discard]` (v0.4.0, FEATURES.md §11): the value after the flag,
-    // wherever it sits. --discard (V4-276) takes no value and only means something with --label. --key-stdin (server
-    // mode, F7) takes none either: the key a server's operator issued arrives on stdin.
+    "offer-desktop" to CommandRegistration(
+        "[--show]",
+        CommandFactory { a ->
+            when (a.drop(1)) {
+                emptyList<String>() -> Command.OfferDesktop(showOnly = false)
+                listOf("--show") -> Command.OfferDesktop(showOnly = true)
+                else -> null
+            }
+        },
+    ),
+    "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
+    "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
+    // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`
+    // opens Splice Console's Accounts page (`--no-browser` prints the launch URL instead). `--label` / `--discard`
+    // (V4-276) and `--key-stdin` (server mode, F7) apply to explicit head/server logins.
     "login" to CommandRegistration(
-        "<head> [--label <name> [--discard]] | <server> [--key-stdin]",
+        "[--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]",
         CommandFactory { a ->
             val flag = a.indexOf(LABEL_FLAG)
             val label = if (flag > 0) a.getOrNull(flag + 1) else null
             val discard = DISCARD_FLAG in a
             val keyStdin = KEY_STDIN_FLAG in a
+            val noBrowser = CONSOLE_NO_BROWSER in a
             val positional = a.filterIndexed { i, word ->
-                i > 0 && word != DISCARD_FLAG && word != KEY_STDIN_FLAG && (flag < 1 || i != flag && i != flag + 1)
+                i > 0 && word != DISCARD_FLAG && word != KEY_STDIN_FLAG && word != CONSOLE_NO_BROWSER &&
+                    (flag < 1 || i != flag && i != flag + 1)
             }
             // A bare --label, a second --label or a second positional is a mistake, not an unlabeled
             // login: the parse fails and usage prints, nothing is silently dropped. So is --discard
-            // without --label, or twice.
+            // without --label, or twice, or --no-browser combined with head/server options.
             val malformed = flag > 0 && label == null || a.count { it == LABEL_FLAG } > 1 || positional.size > 1 ||
-                discard && (label == null || a.count { it == DISCARD_FLAG } > 1) || a.count { it == KEY_STDIN_FLAG } > 1
-            if (malformed) null else Command.Login(positional.firstOrNull(), label, discard, keyStdin)
+                discard && (label == null || a.count { it == DISCARD_FLAG } > 1) ||
+                a.count { it == KEY_STDIN_FLAG } > 1 || a.count { it == CONSOLE_NO_BROWSER } > 1 ||
+                noBrowser && (positional.isNotEmpty() || label != null || discard || keyStdin)
+            if (malformed) null else Command.Login(positional.firstOrNull(), label, discard, keyStdin, noBrowser)
         },
     ),
     // Nov 16, 2026: server mode (docs/specs/server-mode.md, F2); `login <server>` signs in, this forgets the key.
@@ -124,7 +153,17 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         "<server>",
         CommandFactory { a -> a.getOrNull(1)?.takeIf { a.size == 2 }?.let(Command::Logout) },
     ),
-    "setup" to CommandRegistration("", CommandFactory.Alone(Command.Setup)),
+    // `setup --update` (Nov 23, 2026): the checkup of an install, asking only about what is new. No other word parses.
+    "setup" to CommandRegistration(
+        "[--update]",
+        CommandFactory { a ->
+            when {
+                a.size == 1 -> Command.Setup()
+                a.size == 2 && a[1] == SETUP_UPDATE_FLAG -> Command.Setup(update = true)
+                else -> null
+            }
+        },
+    ),
     "add" to CommandRegistration(
         "<profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... [--command CMD] " +
             "[--key provider|new] [--live] [--yes]",
@@ -136,8 +175,19 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "add-model" to CommandRegistration("", CommandFactory.Alone(Command.AddModel)),
     // 2026-09-22: `splice models [provider]` — the endpoint's own roster beside the declared one.
     "models" to CommandRegistration("[provider] [--all]", CommandFactory { a -> Command.Models(a.drop(1)) }),
+    "accounts" to CommandRegistration(
+        "[$ACCOUNTS_AVAILABLE_FLAG] [$CLI_JSON_FLAG]",
+        CommandFactory { a ->
+            val rest = a.drop(1)
+            val available = rest.count { it == ACCOUNTS_AVAILABLE_FLAG }
+            val json = rest.count { it == CLI_JSON_FLAG }
+            val unknown = rest.any { it != ACCOUNTS_AVAILABLE_FLAG && it != CLI_JSON_FLAG }
+            val duplicates = available > 1 || json > 1
+            if (unknown || duplicates) null else Command.Accounts(available == 1, json == 1)
+        },
+    ),
     "upgrade" to CommandRegistration(
-        "[--to vX.Y.Z] [--now] [--rollback]",
+        "[--to vX.Y.Z] [--wait] [--now] [--rollback]",
         CommandFactory { a -> Command.Upgrade(a.drop(1)) },
     ),
     "status" to CommandRegistration("", CommandFactory.Alone(Command.Status)),
@@ -148,11 +198,12 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
-        "[--now]",
+        "[--wait] [--now]",
         CommandFactory { a ->
             when (a.drop(1)) {
                 emptyList<String>() -> Command.Restart()
                 listOf("--now") -> Command.Restart(now = true)
+                listOf("--wait") -> Command.Restart(wait = true)
                 else -> null
             }
         },
@@ -164,7 +215,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: replaces the management key while the daemon runs, stranding no session (RotateKeyCommand).
     "rotate-key" to CommandRegistration("", CommandFactory.Alone(Command.RotateKey)),
     "logs" to CommandRegistration(
-        "[--head <key>] [--tail N] [--follow]",
+        "[--provider <key>] [--tail N] [--follow]",
         CommandFactory { a -> Command.Logs(a.drop(1)) },
     ),
     // Nov 13, 2026: a session's fallback model while every login is held on the one it asks for (FallbackCommand).
@@ -175,22 +226,31 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: `sessions relaunch` relaunches each session holding a planted turn key (SessionsRelaunchCommand).
     // Oct 27, 2026: `sessions --json` prints the same sessions as one JSON document (SessionsJson).
     "sessions" to CommandRegistration(
-        "[relaunch | --json]",
+        "[relaunch | $CLI_JSON_FLAG]",
         CommandFactory { a ->
             when {
                 a.size == 1 -> Command.Sessions
                 a.size == 2 && a[1] == "relaunch" -> Command.SessionsRelaunch
-                a.size == 2 && a[1] == "--json" -> Command.SessionsAsJson
+                a.size == 2 && a[1] == CLI_JSON_FLAG -> Command.SessionsAsJson
                 else -> null
             }
+        },
+    ),
+    // Nov 25, 2026: the visual mode's feed written from a shell, the value on standard input (FeedCommand).
+    "feed" to CommandRegistration(
+        "<name> [--follow]   (the JSON value is read from standard input; --follow: one value per line)",
+        CommandFactory { a ->
+            val follow = a.count { it == FEED_FOLLOW_FLAG }
+            val names = a.drop(1).filter { it != FEED_FOLLOW_FLAG }
+            names.singleOrNull()?.takeIf { follow <= 1 }?.let { Command.Feed(it, follow == 1) }
         },
     ),
     "perf" to CommandRegistration("[--window 1h|24h|7d]", CommandFactory { a -> Command.Perf(a.drop(1)) }),
     // Nov 13, 2026: `usage --json` prints every command's logins and their plan windows as one JSON document
     // (UsageJson). The bare verb is refused: only the document exists yet.
     "usage" to CommandRegistration(
-        "--json",
-        CommandFactory { a -> Command.UsageAsJson.takeIf { a.drop(1) == listOf("--json") } },
+        CLI_JSON_FLAG,
+        CommandFactory { a -> Command.UsageAsJson.takeIf { a.drop(1) == listOf(CLI_JSON_FLAG) } },
     ),
     // Nov 13, 2026: a Claude command's limit resets, listed, or one spent on the person's word (LimitResetCommand).
     "limit-reset" to CommandRegistration(
@@ -202,11 +262,16 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Wire(a.drop(1)) },
     ),
     "trace" to CommandRegistration(
-        "<head> [--last N] [--session S] [--turn ID] [--json] [--purge]",
+        "<head|provider> [--last N] [--session S] [--turn ID] [--json] [--purge]",
         CommandFactory { a -> Command.Trace(a.drop(1)) },
     ),
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 5); the verb's own words are PeerCommand's to parse.
     "peer" to CommandRegistration(splice.app.cli.peer.PEER_USAGE, CommandFactory { a -> Command.Peer(a.drop(1)) }),
+    "mod" to CommandRegistration(splice.app.cli.mod.MOD_USAGE, CommandFactory { a -> Command.Mod(a.drop(1)) }),
+    "plugin" to CommandRegistration(
+        splice.app.cli.plugin.PLUGIN_USAGE,
+        CommandFactory { a -> Command.Plugin(a.drop(1)) },
+    ),
     // Nov 15, 2026: server mode (docs/specs/server-mode.md); its nouns and verbs are its command's to parse.
     "server" to CommandRegistration(
         splice.app.cli.server.SERVER_USAGE,
@@ -218,6 +283,14 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "desktop" to CommandRegistration(
         splice.app.cli.desktop.DESKTOP_USAGE,
         CommandFactory { a -> Command.Desktop(a.drop(1)) },
+    ),
+    "launch" to CommandRegistration(
+        splice.app.cli.launch.LAUNCH_USAGE,
+        CommandFactory { a -> Command.Launch(a.drop(1)) },
+    ),
+    "session" to CommandRegistration(
+        splice.app.cli.session.SESSION_USAGE,
+        CommandFactory { a -> Command.Session(a.drop(1)) },
     ),
     // Nov 17, 2026: the lane the terminal's `claude` runs on (docs/specs/door-default.md).
     "claude" to CommandRegistration(
@@ -249,3 +322,12 @@ internal class CommandParser {
     /** argv -> Command, or null for an unknown/empty verb (caller prints usage). */
     internal fun parse(args: Array<String>): Command? = verbs[args.firstOrNull()]?.invoke(args)
 }
+
+// `splice feed <name> --follow`: one process writes every line it is given, instead of one process per write.
+private const val FEED_FOLLOW_FLAG = "--follow"
+
+// `splice setup --update`: offer only what a new release adds.
+private const val SETUP_UPDATE_FLAG = "--update"
+
+private const val ACCOUNTS_AVAILABLE_FLAG = "--available"
+private const val CLI_JSON_FLAG = "--json"

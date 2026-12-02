@@ -8,9 +8,11 @@
 //   team   the id of the first unarchived team the session is bound in, by created time then id
 //          (V4-131, TeamStore.bindingsOf), or null when it is bound in none or the team store is
 //          unwired. Always present, so the console groups every row.
-//   route  `head` | `direct` | `unknown`: the registry's SessionRoute, decided where the process
-//          environment is read. `head` itself is unchanged and still folds the last two into
-//          "unknown head".
+//   route  `head` | `door` | `direct` | `unknown`: the registry's SessionRoute, decided where the launch record and
+//          the process environment are read. `head` folds the last two into "unknown head", and reads `door` on a
+//          door row, whose turns run on whichever head their model names.
+//   door   on a `door` row only (door-sessions, Nov 20, 2026), as `repo` is left off others: the command its launch
+//          recorded, the door's address it runs on, and the machine that serves it (null for this machine's door).
 //   last   V4-444: the last main-thread message's role, tool, one-line redacted text and epoch-ms ts;
 //          null without an available transcript message, session id, or enabled transcript view.
 //   turns  how many turns the session has run, from the daemon's per-session accumulator, with
@@ -25,7 +27,7 @@
 // miss says so.
 package splice.sessions.http
 
-import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -33,6 +35,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
+import splice.sessions.http.transcript.SessionTranscriptReply
 import splice.sessions.listing.GoneSessionRows
 import splice.sessions.listing.ListedRow
 import splice.sessions.note.PeerVersions
@@ -42,86 +45,20 @@ import splice.sessions.registry.RepoRoot
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
+import splice.sessions.registry.SessionRouteWire
 import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamStore
-import splice.sessions.transcript.DEFAULT_TRANSCRIPT_PAGE
-import splice.sessions.transcript.ModelMove
 import splice.sessions.transcript.RowTranscriptFields
-import splice.sessions.transcript.SKIPPED_UNPARSEABLE
 import splice.sessions.transcript.SentTexts
 import splice.sessions.transcript.SessionActivity
 import splice.sessions.transcript.SessionTitleOf
 import splice.sessions.transcript.SessionTranscriptViewEnabled
 import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
-import java.nio.file.Path
+import splice.sessions.transcript.TranscriptFields
 import java.util.concurrent.ConcurrentHashMap
 
 internal const val UNKNOWN_HEAD = "unknown head"
-
-/** One transcript message as the route sends it. */
-private object MessageWire {
-    fun json(m: TranscriptMessage): JsonObject = buildJsonObject {
-        put("index", m.index)
-        put("role", m.role.name.lowercase())
-        m.ts?.let { put("ts", it) }
-        put("text", m.text)
-        m.toolUse.name?.let { put("tool", it) }
-        m.toolUse.id?.let { put("tool_use_id", it) }
-        m.source.kind?.let { put("kind", it) }
-        m.source.from?.let { put("from", it) }
-    }
-}
-
-private object MoveWire {
-    fun json(move: ModelMove): JsonObject = buildJsonObject {
-        put("model", move.model)
-        move.command?.let { put("command", it) }
-        put("moved_at", move.movedAt)
-        move.fromCommand?.let { put("from_command", it) }
-        move.fromModel?.let { put("from_model", it) }
-        put("thinking_dropped", move.thinkingDropped)
-    }
-}
-
-/** `before=end` on the transcript route: read from the last message. */
-private const val FROM_END = "end"
-
-// why: before=at:<epoch ms> opens the page ending at that moment: a request's door to its place in a conversation.
-private const val AT_MOMENT = "at:"
-
-// why: cursor=after:<index> reads from where the message with that index starts to the end of the file: a live pane's
-// five-second poll asks only for its last message, which may have grown, and what came after it, a few KB, where a read
-// from the end sent its whole page again.
-private const val AFTER_MESSAGE = "after:"
-
-/** One transcript read: forward from [cursor], back from [before] (or the end), the page ending at `at:<ms>`, or what
- *  follows the message a cursor `after:<index>` names. [cwd] is the session's working directory as its row reads it,
- *  so a session with no transcript yet is judged missing where its row judged it, without a walk on every read. */
-private class TranscriptAsk(
-    val trees: List<Path>,
-    val cursor: String?,
-    val size: Int,
-    val before: String?,
-    val cwd: String?,
-) {
-    /** The message index an `after:` cursor names; null for every other read. */
-    val after: Long? = cursor?.takeIf { before == null && it.startsWith(AFTER_MESSAGE) }
-        ?.removePrefix(AFTER_MESSAGE)?.toLongOrNull()?.takeIf { it >= 0 }
-
-    fun lookup(transcripts: SessionTranscripts, sessionId: String): TranscriptLookup = when {
-        after != null -> transcripts.pageAfter(sessionId, trees, after, size, cwd)
-        cursor?.startsWith(AFTER_MESSAGE) == true -> TranscriptLookup.Refused("not a message this daemon numbered")
-        before == null -> transcripts.page(sessionId, trees, cursor, size, cwd)
-        before.startsWith(AT_MOMENT) -> before.removePrefix(AT_MOMENT).toLongOrNull()
-            ?.let { transcripts.pageAt(sessionId, trees, it, size, cwd) }
-            ?: TranscriptLookup.Refused("not a moment this daemon reads")
-        else -> transcripts.pageBefore(sessionId, trees, before.takeUnless { it == FROM_END }, size, cwd)
-    }
-}
 
 /** The team each session is bound to, with the store read once for a listing. Asked once a row it cost a look at the
  *  store's file and a sort of every team for each of 3,201 rows (Nov 12, 2026). A session bound in several teams
@@ -168,13 +105,15 @@ public class SessionsRoutes(
 
     /** Each row's last, model and title, kept against its transcript file's stamp. */
     private val transcriptFields = RowTranscriptFields(transcripts, viewEnabled, titleOf)
+    private val transcriptReply = SessionTranscriptReply(transcripts, roots::treesFor)
 
     /** [held] is the mark of the gone sessions' rows the reader already holds, from an earlier answer's `gone_mark`. */
     public fun sessionsJson(held: String? = null): String = asks.listing().use { listingJson(held) }
 
     private fun listingJson(held: String?): String = buildJsonObject {
         val listing = registry.list()
-        val rowFacts = facts.forRecords(listing.sessions)
+        val sessions = listing.bySession()
+        val rowFacts = facts.forRecords(sessions)
         val bound = BoundTeams(teams())
         // whether splice reads the conversations: off, the console shows no question a session waits on
         put("reading", viewEnabled())
@@ -185,7 +124,7 @@ public class SessionsRoutes(
         // An unreadable directory is not an empty one: the error rides beside the (empty) list.
         listing.error?.let { put("error", it) }
         val rows = GoneSessionRows(
-            listing.sessions.map { record ->
+            sessions.map { record ->
                 val gone = record.availability == SessionAvailability.GONE
                 val updatedAt = record.process.updatedAt ?: record.status.updatedAt ?: 0L
                 ListedRow(gone, updatedAt) { row(record, rowFacts, bound) }
@@ -205,21 +144,7 @@ public class SessionsRoutes(
     public fun transcript(sessionId: String, cursor: String?, limit: Int?, before: String? = null): JsonReply {
         if (!viewEnabled()) return SessionTranscriptOff.reply
         val record = registry.read().firstOrNull { it.sessionId == sessionId }
-        val trees = roots.treesFor(record?.head)
-        val size = limit ?: DEFAULT_TRANSCRIPT_PAGE
-        val ask = TranscriptAsk(trees, cursor, size, before, record?.process?.cwd)
-        return when (val lookup = ask.lookup(transcripts, sessionId)) {
-            is TranscriptLookup.Found ->
-                JsonReply(HttpStatusCode.OK, pageJson(lookup.page, before != null, ask.after != null))
-            TranscriptLookup.Missing -> JsonReply(
-                HttpStatusCode.NotFound,
-                buildJsonObject { put("error", "no transcript for this session id") }.toString(),
-            )
-            is TranscriptLookup.Refused -> JsonReply(
-                HttpStatusCode.BadRequest,
-                buildJsonObject { put("error", lookup.reason) }.toString(),
-            )
-        }
+        return transcriptReply.read(sessionId, record, cursor, limit, before)
     }
 
     /** The exact same row projection for a durable-history entry after the live overlay. */
@@ -241,8 +166,12 @@ public class SessionsRoutes(
     ): JsonObject = buildJsonObject {
         put("session_id", s.sessionId)
         put("name", if (viewEnabled()) s.name else null)
-        val trees = roots.treesFor(s.head)
-        val shown = transcriptFields.of(s, trees)
+        val headless = s.client.launchLabels != null
+        val shown = if (headless) {
+            TranscriptFields(JsonNull, JsonNull, null)
+        } else {
+            transcriptFields.of(s, roots.treesFor(s.head))
+        }
         put("last", shown.last)
         put("model", shown.model)
         put("title", shown.title)
@@ -254,23 +183,15 @@ public class SessionsRoutes(
         put("started_at", s.process.startedAt)
         put("updated_at", s.process.updatedAt)
         put("address", s.address)
-        put("head", s.head ?: UNKNOWN_HEAD)
-        put("route", routeName(s.route))
+        put("head", s.launchedOn ?: UNKNOWN_HEAD)
+        put("route", SessionRouteWire.name(s.route))
+        (s.route as? SessionRoute.Door)?.let { put("door", SessionRouteWire.door(it.door)) }
         put("availability", JsonPrimitive(s.availability.name.lowercase()))
         repoOf(s)?.let { put("repo", repoJson(it)) }
         projects.put(this, s)
         // the card names the team a person reads, never its id; no reader joins a row to its team by id
         put("team_name", s.sessionId?.let(teamOf::of)?.name)
         rowFacts.write(s, this)
-    }
-
-    /** The wire name of the route the registry carried: `head` beside a real `head` key, `direct` for a
-     *  session that never went through splice, `unknown` for one splice cannot place. `head` keeps
-     *  printing "unknown head" for both of the last two; `route` is what tells them apart. */
-    private fun routeName(route: SessionRoute): String = when (route) {
-        is SessionRoute.Head -> "head"
-        SessionRoute.Direct -> "direct"
-        SessionRoute.Unknown -> "unknown"
     }
 
     /** The model [record] runs on as its row reports it: what Continue on keeps as the model a move left. With
@@ -285,7 +206,7 @@ public class SessionsRoutes(
 
     /** V4-131: the session's repo as its row reports it (ProjectsRoutes groups by it); null without a cwd. */
     public fun repoOf(record: SessionRecord): RepoRoot? =
-        record.process.cwd?.let { resolverFor(record.head).resolve(it) }
+        record.process.cwd?.takeIf { record.client.launchLabels == null }?.let { resolverFor(record.head).resolve(it) }
 
     /** V4-131: a sender's SendMessage texts, from the transcript trees this route already searches. */
     public fun sentTexts(session: String, head: String?, ids: Set<String>): SentTexts {
@@ -304,17 +225,4 @@ public class SessionsRoutes(
     private fun resolverFor(head: String?): RepoResolver {
         return resolvers.computeIfAbsent(asks.gitRoots(head)) { RepoResolver(it) }
     }
-
-    private fun pageJson(page: TranscriptPage, fromEnd: Boolean, after: Boolean): String = buildJsonObject {
-        put("messages", buildJsonArray { page.messages.forEach { add(MessageWire.json(it)) } })
-        put("path", page.path) // the transcript file this page was read from, which the pane names under its log
-        if (fromEnd) put("earlier", page.earlier)
-        // more came after the message than one page holds: the pane reads from the end instead
-        if (after) put("more", page.next != null)
-        put("moves", buildJsonArray { transcripts.moves(page.sessionId).forEach { add(MoveWire.json(it)) } })
-        // a move that did not come back leaves no mark, but splice ended the client for it: when he pressed
-        put("unmoved", buildJsonArray { transcripts.unmoved(page.sessionId).forEach { add(JsonPrimitive(it)) } })
-        // the lines this page could not read: Sessions counts them into what it says it could not show
-        put("unparseable_lines", page.skipped[SKIPPED_UNPARSEABLE] ?: 0)
-    }.toString()
 }

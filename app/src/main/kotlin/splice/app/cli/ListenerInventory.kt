@@ -16,12 +16,12 @@ import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
 import splice.daemonclient.DaemonSettings
 import splice.http.listen.DescriptorAdoption
+import splice.topology.BootSettings
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 
 /** Every address splice listens on is loopback; a socket manager binds exactly this and nothing wider. */
 private const val LISTEN_BIND = "127.0.0.1"
@@ -39,19 +39,22 @@ internal class ListenerInventory(
     /** 0 with the JSON on stdout; [CONFIG_REFUSED_EXIT] with the findings on stderr when boot would refuse. */
     fun print(): Int {
         val path = TopologyLoader.configPath(env)
-        val text = try {
-            Files.readString(path)
-        } catch (_: NoSuchFileException) {
+        val text = if (!Files.exists(path)) {
             null
-        } catch (failure: java.io.IOException) {
-            errors.line("splice: splice.toml cannot be read: ${SafeFailureText.render(failure)}")
-            return CONFIG_REFUSED_EXIT
+        } else {
+            try {
+                Files.readString(path)
+            } catch (failure: java.io.IOException) {
+                errors.line("splice: splice.toml cannot be read: ${SafeFailureText.render(failure)}")
+                return CONFIG_REFUSED_EXIT
+            }
         }
         val topology = if (text == null) {
             null
         } else {
             val dir = path.toAbsolutePath().parent ?: path
-            when (val read = ConfigFindings.read(text, dir, configDir = dir, retired = RetiredSettings(env))) {
+            val beside = BootSettings(retired = RetiredSettings(env))
+            when (val read = ConfigFindings.read(text, dir, configDir = dir, beside = beside)) {
                 is ConfigRead.Ready -> read.topology
                 is ConfigRead.Refused -> {
                     errors.line("splice: ${SafeFailureText.render(TopologyRefusal(read.findings))}")
@@ -65,8 +68,13 @@ internal class ListenerInventory(
                 put(
                     "listeners",
                     buildJsonArray {
-                        add(row("control", null, names.control, control))
-                        topology?.heads?.forEach { (key, head) -> add(row("head", key, names.head(key), head.port)) }
+                        add(row("control", null, names.control, LISTEN_BIND, control))
+                        topology?.heads?.forEach { (key, head) ->
+                            add(row("head", key, names.head(key), LISTEN_BIND, head.port))
+                        }
+                        topology?.server?.address?.let { address ->
+                            add(row("server", null, names.server, address.host, address.port))
+                        }
                     },
                 )
             }.toString(),
@@ -74,11 +82,11 @@ internal class ListenerInventory(
         return 0
     }
 
-    private fun row(role: String, head: String?, name: String, port: Int) = buildJsonObject {
+    private fun row(role: String, head: String?, name: String, bind: String, port: Int) = buildJsonObject {
         put("role", role)
         if (head != null) put("head", head)
         put("name", name)
-        put("bind", LISTEN_BIND)
+        put("bind", bind)
         put("port", port)
     }
 }

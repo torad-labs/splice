@@ -20,12 +20,13 @@ internal class AccountRowExtras(private val accounts: Map<String, AccountHead>) 
 
     fun write(
         into: JsonObjectBuilder,
-        labelsByHead: Map<String, String?>,
+        row: JoinedAccount,
         providers: Map<String, String>,
     ) {
-        into.put("provider", labelsByHead.keys.firstNotNullOfOrNull { providers[it] })
+        into.put("provider", row.gatewayLabels.keys.firstOrNull() ?: row.heads.firstNotNullOfOrNull { providers[it] })
+        into.putJsonObject("gateway_labels") { row.gatewayLabels.forEach { (provider, label) -> put(provider, label) } }
         into.putJsonObject("account_labels") {
-            labelsByHead.forEach { (head, label) -> put(head, label) }
+            row.labelsByHead.forEach { (head, label) -> put(head, label) }
         }
     }
 }

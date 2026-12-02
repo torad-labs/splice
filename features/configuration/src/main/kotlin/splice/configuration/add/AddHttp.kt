@@ -2,6 +2,7 @@
 // implementation. Split from AddChecks.kt (concentration, 2026-09-13).
 package splice.configuration.add
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -30,9 +31,11 @@ internal class JdkAddHttp(private val client: HttpClient = HttpClient.newHttpCli
         bearer?.let { builder.header("Authorization", "Bearer $it") }
         val reply = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         AddHttpReply(reply.statusCode(), reply.body())
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("add_http.send", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("add_http.request", failure)
         null
     }
 }

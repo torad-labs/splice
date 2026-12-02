@@ -18,10 +18,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import splice.app.control.peer.PeerHelpers
 import splice.app.control.peer.RunningHelper
+import splice.app.control.peer.SeatdPeerBridge
 import splice.app.peer.codex.CodexEnds
 import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -82,6 +84,7 @@ internal class PeerSupervisor(
     private val io: CoroutineDispatcher,
     private val log: LogSink,
     private val waiter: Waiter = ProcessWaiter(),
+    private val seatd: SeatdPeerBridge? = null,
 ) : PeerHelpers {
     private val clock = WallClock { System.currentTimeMillis() }
     private val launcher = HelperLaunch(places, env)
@@ -89,7 +92,7 @@ internal class PeerSupervisor(
     private val build = PeerBuild()
     private val restarts = ConcurrentHashMap<String, Restarts>()
     private val ends = CodexEnds(store, places.stateDir, log)
-    private val owners = PeerOwnerRetirement(store, log)
+    private val owners = PeerOwnerRetirement(store, log, seatd)
 
     /** Each peer's session id as last read from peer.json, for the leftovers of a peer whose folder is gone. */
     private val sessions = ConcurrentHashMap<String, String>()
@@ -107,7 +110,7 @@ internal class PeerSupervisor(
      *  is still starting. A peer registered again is no longer held. */
     override suspend fun start(name: String): Long? {
         held.remove(name)
-        if (owners.retired(name)) return null
+        if (owners.retired(name) || !store.inboxRouting.runsHelper(name)) return null
         store.get(name)?.let { sessions[name] = it.sessionId }
         if (running(name) == null) launch(name, failures = 0)
         val deadline = clock() + REGISTER_WAIT_MS
@@ -158,7 +161,7 @@ internal class PeerSupervisor(
     private suspend fun adopt() {
         val current = build.current()
         for (peer in store.list()) {
-            if (owners.retired(peer.name)) continue
+            if (owners.retired(peer.name) || !store.inboxRouting.runsHelper(peer.name)) continue
             adopt(peer.name, peer.sessionId, current)
         }
     }
@@ -180,9 +183,11 @@ internal class PeerSupervisor(
 
     private suspend fun reconcile() {
         held.retainAll { store.get(it) != null }
+        val liveSeats = seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
         for (peer in store.list()) {
             sessions[peer.name] = peer.sessionId
-            if (peer.name !in held && !owners.retired(peer.name)) reconcile(peer.name, peer.sessionId)
+            if (peer.name in held || owners.retired(peer.name, liveSeats)) continue
+            if (store.inboxRouting.runsHelper(peer.name)) reconcile(peer.name, peer.sessionId)
         }
     }
 
@@ -229,7 +234,8 @@ internal class PeerSupervisor(
         try {
             process.onExit().get(waitMs, TimeUnit.MILLISECONDS)
             true
-        } catch (_: TimeoutException) {
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("peer.supervisor.exit_timeout", failure, log)
             !process.isAlive
         }
     }

@@ -1,8 +1,9 @@
-// NEW: (JW-08, no Node source) `splice logs [--head <key>] [--tail N] [--follow]`. Every
+// NEW: (JW-08, no Node source) `splice logs [--provider <key>] [--tail N] [--follow]`. Every
 // remediation path ends at daemon.log, but until now there was no CLI verb to reach it and the
 // dashboard panel — the only surface — needs the daemon up, a browser, and the mgmt-key, exactly
 // what is broken when you need logs. This reuses LogFileSource (a pure byte-bounded Files read +
-// head-tag filter), so it works with the daemon STOPPED: no HTTP, no key.
+// tag filter), so it works with the daemon STOPPED: no HTTP, no key. 0.7.0: the filter is a provider's key, the tag
+// every line of its gateway turns carries; there are no heads to name.
 package splice.diagnostics.logs
 
 import splice.core.terminal.TerminalOutput
@@ -20,7 +21,7 @@ public class LogsCommand(private val output: TerminalOutput, private val errors:
         val opts = parseLogsArgs(args) ?: return false
         val statePaths = TopologyStatePaths(envReader).current()
         val logFile = statePaths.logsDir.resolve("daemon.log")
-        val source = LogFileSource(logFile, opts.head?.let { "[$it]" })
+        val source = LogFileSource(logFile, opts.provider?.let { "[$it]" })
 
         // Missing file is not an error (a fresh install has no turns yet) — empty output, exit 0.
         if (!opts.follow) {
@@ -49,7 +50,7 @@ public class LogsCommand(private val output: TerminalOutput, private val errors:
 
     /** --follow: poll file size; reopen on shrink so a rotation (daemon.log -> daemon.log.1) does
      *  not silently freeze the tail (Main.kt's one-generation roll). Head filtering rides through
-     *  LogFileSource on every poll, so a followed per-head view stays filtered across a roll. */
+     *  LogFileSource on every poll, so a followed per-provider view stays filtered across a roll. */
     private fun followTail(logFile: java.nio.file.Path, source: LogFileSource, startOffset: Long) {
         var lastSize = startOffset
         // DR-68: a follow that cannot STAT the file must say so once per episode instead of
@@ -122,13 +123,13 @@ public class LogsCommand(private val output: TerminalOutput, private val errors:
         val valued = args.filterNot { it == "--follow" || it == "-f" }
         val error = applyValuedLogsArgs(valued, opts)
         if (error != null) {
-            errors.line("splice logs: $error\nusage: splice logs [--head <key>] [--tail N] [--follow|-f]")
+            errors.line("splice logs: $error\nusage: splice logs [--provider <key>] [--tail N] [--follow|-f]")
             return null
         }
         return opts
     }
 
-    /** Consumes the value-taking options (--head/--tail) as (flag, value) pairs; returns an error
+    /** Consumes the value-taking options (--provider/--tail) as (flag, value) pairs; returns an error
      *  string or null. Flags were stripped by the caller, so every entry here must pair. */
     private fun applyValuedLogsArgs(valued: List<String>, opts: LogsOpts): String? {
         var i = 0
@@ -137,10 +138,10 @@ public class LogsCommand(private val output: TerminalOutput, private val errors:
             val flag = valued[i]
             val value = valued.getOrNull(i + 1)
             error = when {
-                // V4-309: a flag is never a value — `--head --help` read the log of a head named "--help".
+                // V4-309: a flag is never a value — `--head --help` once read the log of a head named "--help".
                 value == null || value.startsWith("-") -> "$flag needs a value"
-                flag == "--head" -> {
-                    opts.head = value
+                flag == "--provider" -> {
+                    opts.provider = value
                     null
                 }
                 flag == "--tail" -> applyTail(value, opts)
@@ -159,7 +160,7 @@ public class LogsCommand(private val output: TerminalOutput, private val errors:
 }
 
 private data class LogsOpts(
-    var head: String? = null,
+    var provider: String? = null,
     var tail: Int = DEFAULT_TAIL,
     var follow: Boolean = false,
 )

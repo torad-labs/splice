@@ -21,6 +21,7 @@
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants as osConstants } from "node:os";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { isPyNum, isPyObj, type PyObj, type PyValue } from "./python-json.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -461,7 +462,8 @@ function deepEq(a: unknown, b: unknown): boolean {
 function show(v: unknown): string {
   try {
     return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x instanceof Set ? [...x] : x));
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.python-values.show-stringify", err);
     return String(v);
   }
 }

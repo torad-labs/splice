@@ -1,6 +1,7 @@
 // NEW: discover local mock folders and atomically retain private verdicts and normalized pins.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { recordHandledError } from "../gate/src/lib/handled-error.ts";
 import type { Feedback, Mutation, Screen, ScreenFeedback } from "./types.ts";
 
 const folder = /^\d+-[^/\\]+$/;
@@ -24,8 +25,9 @@ export function discover(screensRoot: string): Screen[] {
         const proposal = JSON.parse(readFileSync(join(root, "justification.json"), "utf8"));
         if (!proposal || ["title", "why", "value", "dashboard"].some((key) => !text(proposal[key]) || !proposal[key].trim())) return pending;
         return { id: name, title: proposal.title, ready: true, why: proposal.why, value: proposal.value, dashboard: proposal.dashboard };
-      } catch {
+      } catch (err) {
         // A folder can arrive in parts; it cannot make the completed proposals unavailable.
+        recordHandledError(`screen-review.discover.${name}`, err);
         return pending;
       }
     });

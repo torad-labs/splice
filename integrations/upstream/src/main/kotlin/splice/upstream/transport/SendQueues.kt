@@ -8,6 +8,7 @@
 package splice.upstream.transport
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.FilterOutputStream
@@ -49,9 +50,33 @@ internal class CountedSocket(private val ledger: SocketLedger) : Socket() {
         key = SocketKeys.of(this)?.also { ledger.add(it, this) }
     }
 
+    /**
+     * Ends the connection itself before giving up the descriptor. A cancelled turn closes its upstream socket while a
+     * virtual thread is parked reading it, and on Linux the JDK's own close (half-close, then release the descriptor)
+     * can lose a race with the virtual-thread poller: the poller's epoll_wait holds the last reference to the socket
+     * when it is closed, sees nothing to report, and goes back to sleep with the release still pending. The kernel
+     * socket then outlives every descriptor, half-open: the upstream's tokens keep arriving and are acknowledged, so
+     * the upstream keeps generating for a client that is gone, until some other virtual-thread read wakes that poller
+     * (HeadServerLoadTest on the 64-thread box, Nov 24, 2026: a cancelled turn's connection open 30 s later).
+     * Shutting both directions first makes the socket readable and writable, so a poller holding it reports it and
+     * returns, and a socket that still lingers answers the upstream's next byte with a reset.
+     */
     override fun close() {
         key?.let(ledger::remove)
-        super.close()
+        try {
+            if (isConnected && !isClosed) {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCancellable { if (!isInputShutdown) shutdownInput() },
+                    "upstream.send_queues.shutdown_input",
+                )
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCancellable { if (!isOutputShutdown) shutdownOutput() },
+                    "upstream.send_queues.shutdown_output",
+                )
+            }
+        } finally {
+            super.close()
+        }
     }
 
     @Synchronized

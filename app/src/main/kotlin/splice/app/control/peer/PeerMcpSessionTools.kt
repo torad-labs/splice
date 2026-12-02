@@ -1,0 +1,203 @@
+// MCP session inspection and lifecycle tools (`read_peer_session`, `stop_peer_session`, `resume_peer_session`)
+// backed by SeatdPeerBridge with strict PeerStore.mayReach scope enforcement.
+package splice.app.control.peer
+
+import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.core.util.JsonScalars
+import splice.core.util.LogSafe
+import splice.sessions.peer.PeerConfig
+import splice.sessions.peer.PeerPrincipal
+
+internal class PeerMcpSessionTools(private val parts: PeerParts) {
+    private val store = parts.store
+
+    suspend fun read(principal: PeerPrincipal, arguments: JsonObject): PeerAnswer =
+        when (val prepared = prepare(principal, arguments, allowStopped = false)) {
+            is SessionTarget.Denied -> prepared.answer
+            is SessionTarget.Ready -> executeRead(prepared, arguments)
+        }
+
+    suspend fun stop(principal: PeerPrincipal, arguments: JsonObject): PeerAnswer =
+        when (val prepared = prepare(principal, arguments, allowStopped = true)) {
+            is SessionTarget.Denied -> prepared.answer
+            is SessionTarget.Ready -> executeStop(prepared)
+        }
+
+    suspend fun resume(principal: PeerPrincipal, arguments: JsonObject): PeerAnswer =
+        when (val prepared = prepare(principal, arguments, allowStopped = true)) {
+            is SessionTarget.Denied -> prepared.answer
+            is SessionTarget.Ready -> executeResume(prepared, arguments)
+        }
+
+    private suspend fun executeRead(ready: SessionTarget.Ready, arguments: JsonObject): PeerAnswer {
+        val since = JsonScalars.str(arguments, "since")?.trim()?.takeIf(String::isNotEmpty)
+        val capture = (arguments["capture"] as? JsonPrimitive)?.booleanOrNull == true
+        val lines = JsonScalars.long(arguments, "lines")?.takeIf { it > 0L }?.toInt()
+        val result = ready.bridge.readSession(ready.seatName, since = since, capture = capture, lines = lines)
+        return if (result.ok && result.body != null) {
+            PeerReplies.ok(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("to", ready.to)
+                    ready.peer?.name?.let { put("peerId", it) }
+                    result.body.forEach { (k, v) -> put(k, v) }
+                },
+            )
+        } else {
+            PeerReplies.unavailable(HttpStatusCode.BadGateway, result.error ?: "could not read seat session")
+        }
+    }
+
+    private suspend fun executeStop(ready: SessionTarget.Ready): PeerAnswer {
+        if (isSelf(ready.caller, ready)) {
+            return PeerReplies.refuse(HttpStatusCode.Conflict, "the target is this peer itself")
+        }
+        val stopped = ready.bridge.stopSeat(ready.seatName)
+        if (!stopped.ok) {
+            return PeerReplies.unavailable(HttpStatusCode.BadGateway, stopped.error ?: "could not stop seat session")
+        }
+        val retiredName = ready.peer?.name?.takeIf { store.revoke(it) }
+        if (retiredName != null) {
+            parts.helpers?.stop(retiredName)
+            parts.log("[peers] stopped seat '${LogSafe.str(ready.seatName)}' and retired ${LogSafe.str(retiredName)}\n")
+        }
+        return PeerReplies.ok(
+            HttpStatusCode.OK,
+            buildJsonObject {
+                put("stopped", ready.seatName)
+                retiredName?.let { put("retired", it) }
+                stopped.body?.let { put("result", it) }
+            },
+        )
+    }
+
+    private suspend fun executeResume(ready: SessionTarget.Ready, arguments: JsonObject): PeerAnswer {
+        val session = JsonScalars.str(arguments, "session")?.trim()?.takeIf(String::isNotEmpty)
+        val resumed = ready.bridge.resumeSeat(ready.seatName, session)
+        return if (resumed.ok) {
+            PeerReplies.ok(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("resumed", ready.seatName)
+                    session?.let { put("session", it) }
+                    resumed.body?.let { put("result", it) }
+                },
+            )
+        } else {
+            PeerReplies.unavailable(HttpStatusCode.BadGateway, resumed.error ?: "could not resume seat session")
+        }
+    }
+
+    private suspend fun prepare(
+        principal: PeerPrincipal,
+        arguments: JsonObject,
+        allowStopped: Boolean,
+    ): SessionTarget {
+        val caller = store.get(principal.name)
+        val to = JsonScalars.str(arguments, "to")?.trim()?.takeIf(String::isNotEmpty)
+        val bridge = parts.seatd
+        return when {
+            caller == null -> SessionTarget.Denied(PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER))
+            to == null -> SessionTarget.Denied(
+                PeerReplies.refuse(HttpStatusCode.BadRequest, "argument 'to' is required"),
+            )
+            bridge == null -> SessionTarget.Denied(
+                PeerReplies.unavailable(HttpStatusCode.ServiceUnavailable, "seatd bridge is not available"),
+            )
+            else -> resolveTarget(caller, to, bridge, allowStopped)
+        }
+    }
+
+    private suspend fun resolveTarget(
+        caller: PeerConfig,
+        to: String,
+        bridge: SeatdPeerBridge,
+        allowStopped: Boolean,
+    ): SessionTarget {
+        val peer = findPeer(to)
+        val seat = lookupSeat(bridge, to, peer, allowStopped)
+        val seatName = resolveSeatName(to, peer, seat, allowStopped)
+        val aliases = targetAliases(to, peer, seat, seatName)
+        val reachable = store.mayReach(caller, peer?.name ?: seatName, peer?.sessionId ?: seat?.hostSession, aliases)
+        return when {
+            !reachable -> SessionTarget.Denied(
+                PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo"),
+            )
+            seatName == null -> SessionTarget.Denied(
+                PeerReplies.unavailable(HttpStatusCode.NotFound, "no seatd seat found for target '$to'"),
+            )
+            else -> SessionTarget.Ready(caller, to, bridge, seatName, peer, seat)
+        }
+    }
+
+    private fun resolveSeatName(to: String, peer: PeerConfig?, seat: SeatdSeat?, allowStopped: Boolean): String? {
+        val labelSeat = peer?.let { store.labels[it.name]?.seat }
+        return seat?.seat ?: labelSeat ?: to.takeIf { allowStopped && peer == null }
+    }
+
+    private suspend fun lookupSeat(
+        bridge: SeatdPeerBridge,
+        to: String,
+        peer: PeerConfig?,
+        allowStopped: Boolean,
+    ): SeatdSeat? {
+        val label = peer?.let { store.labels[it.name] }
+        val ownerPid = peer?.let { store.nativeOwners[it.name]?.pid }
+        val seats = bridge.listSeats().orEmpty()
+        val live = bridge.matchSeat(seats, to, ownerPid, peer?.sessionId, label?.seat)
+        if (live != null || !allowStopped) return live
+        return seats.firstOrNull { it.seat == to || it.seat == label?.seat || it.hostSession == to }
+    }
+
+    private fun targetAliases(
+        to: String,
+        peer: PeerConfig?,
+        seat: SeatdSeat?,
+        seatName: String?,
+    ): List<String> {
+        val label = peer?.let { store.labels[it.name] }
+        return listOfNotNull(
+            seatName,
+            seat?.hostSession,
+            seat?.pid?.let { "cc-$it" },
+            label?.displayName,
+            label?.seat,
+            to,
+        )
+    }
+
+    private fun findPeer(query: String): PeerConfig? {
+        val labels = store.labels
+        return store.get(query)
+            ?: store.list().singleOrNull { it.sessionId == query }
+            ?: store.list().singleOrNull { labels[it.name]?.seat == query }
+            ?: store.list().singleOrNull { labels[it.name]?.displayName == query }
+    }
+
+    private fun isSelf(caller: PeerConfig, target: SessionTarget.Ready): Boolean {
+        val callerPid = store.nativeOwners[caller.name]?.pid
+        val callerSeat = store.labels[caller.name]?.seat
+        val samePeer = target.peer?.name == caller.name
+        val samePid = callerPid != null && target.seat?.pid == callerPid
+        val sameSeat = callerSeat != null && target.seatName == callerSeat
+        return samePeer || samePid || sameSeat
+    }
+
+    private sealed class SessionTarget {
+        data class Ready(
+            val caller: PeerConfig,
+            val to: String,
+            val bridge: SeatdPeerBridge,
+            val seatName: String,
+            val peer: PeerConfig?,
+            val seat: SeatdSeat?,
+        ) : SessionTarget()
+
+        data class Denied(val answer: PeerAnswer) : SessionTarget()
+    }
+}

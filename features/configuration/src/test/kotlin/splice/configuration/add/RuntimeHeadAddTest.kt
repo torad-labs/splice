@@ -1,7 +1,8 @@
 // The runtime-described head (`splice setup`'s local-model step) through `splice add`'s own
 // machinery, against a hermetic SPLICE_CONFIG and a fake network: the row it writes parses through
 // the real loader with the quirks and window rig described, the placeholder key is planted only when
-// absent, and a refused add leaves splice.toml and keys.toml as it found them.
+// absent, and a refused add leaves splice.toml and keys.toml as it found them. Nov 30, 2026 (0.7.0): the runtime lands
+// as a provider alone, with its pinned model on the provider; the head and command assertions were rewritten.
 package splice.configuration.add
 
 import kotlinx.coroutines.runBlocking
@@ -45,7 +46,6 @@ class RuntimeHeadAddTest {
         val out = TerminalOutput { lines += it }
         val ports = AddPorts(
             login = { _, _, _ -> error("a runtime head must never start a sign-in") },
-            install = { _, _ -> AddLinked.Linked },
             restart = {
                 restarts += 1
                 true
@@ -75,7 +75,7 @@ class RuntimeHeadAddTest {
     private fun keys(env: EnvReader) = KeyStore(KeyStorePath.defaultPath(env))
 
     @Test
-    fun `the described head lands as one parseable row with rig's quirks and window`(@TempDir home: Path) {
+    fun `the described runtime lands as one parseable provider with rig's quirks and window`(@TempDir home: Path) {
         val env = env(home)
         val before = starter(env)
         assertTrue(runBlocking { adder().add(head(), env) }, lines.joinToString("\n"))
@@ -93,12 +93,10 @@ class RuntimeHeadAddTest {
         assertEquals("bonsai-2-27b", model.id)
         assertEquals("Bonsai 2 27B", model.label)
         assertEquals(245_760L, model.contextWindow)
-        assertEquals("claude-sonnet-4-6", model.clientModel, "presented to the client as a Claude model it knows")
-        val row = topology.heads.getValue("bonsai")
-        assertEquals("bonsai", row.provider)
-        assertEquals("bonsai-2-27b", row.pinnedModel)
-        assertEquals("claude-bonsai", row.claude.command)
-        assertEquals(245_760L, row.contextWindow)
+        assertNull(model.clientModel, "no hardcoded Claude client_model stamped onto local runtimes")
+        assertEquals("bonsai-2-27b", provider.pinnedModel)
+        assertTrue(topology.heads.isEmpty(), "no head is written")
+        assertFalse("[heads." in text, text)
         assertTrue("# Added by `splice setup`." in text, text)
         assertEquals(1, restarts, "the daemon was up, so the add restarted it once")
         assertTrue(lines.any { "trusted: the server answers any model id" in it }, lines.joinToString("\n"))
@@ -139,7 +137,6 @@ class RuntimeHeadAddTest {
         val out = TerminalOutput { lines += it }
         val ports = AddPorts(
             login = { _, _, _ -> error("no sign-in") },
-            install = { _, _ -> AddLinked.Linked },
             restart = { false },
             daemonUp = { true },
             prompt = { _, default -> default },

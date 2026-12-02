@@ -20,12 +20,6 @@ import io.netty.channel.epoll.Epoll
 import io.netty.channel.epoll.EpollServerSocketChannel
 import java.net.SocketAddress
 
-/** Every address splice listens on is loopback; a hand-off naming anything wider is refused. */
-private const val LOOPBACK = "127.0.0.1"
-
-/** The longest a pause waits for the event loop to take the listener out of its epoll set. */
-private const val PAUSE_WAIT_MS = 2_000L
-
 /** What a socket manager handed over, once it has been checked, or why it was refused. */
 public sealed class Adoption {
     /** [left] names each descriptor left with the manager, unserved, so its listener binds its own port. */
@@ -42,13 +36,19 @@ public fun interface AdoptedBootstrap {
      *  stays open and listening, so a client that connects after this waits in the kernel's accept queue for the next
      *  engine over it. Nothing to pause for a bootstrap that holds no channel. */
     public fun pauseAccepting() {}
+
+    /** Whether retiring this worker also transfers exclusive ownership of mutable daemon state. */
+    public val checkedRetirement: Boolean get() = false
 }
 
 /**
  * The adopted listeners by name. The descriptors outlive every engine built over them: a head restarted from the
  * control plane serves on the same socket, because the manager still holds it and a second bind would be refused.
  */
-public class AdoptedListeners internal constructor(private val fds: Map<String, Int>) {
+public class AdoptedListeners internal constructor(
+    private val fds: Map<String, Int>,
+    private val retirement: ListenerRetirement? = null,
+) {
     // NO EVENT LOOP GROUP IS SET HERE, and that is deliberate: the engine keeps the groups it builds itself. Measured
     // 2026-10-10: handing one shared epoll group to the engine as its parent and child group failed the SECOND
     // engine over the same descriptor inside register, and left the manager socket reading `Bad file descriptor`;
@@ -61,8 +61,14 @@ public class AdoptedListeners internal constructor(private val fds: Map<String, 
     /** The bootstrap setup for [name]'s descriptor. Call it per engine start; each start gets its own channel. */
     public fun bootstrapFor(name: String): AdoptedBootstrap {
         val fd = fds.getValue(name)
-        return AdoptedServer(fd)
+        return AdoptedServer(fd, retirement)
     }
+
+    /** Container workers prove retirement before allowing another process to serve on these descriptors. */
+    public fun withCheckedRetirement(): AdoptedListeners = AdoptedListeners(fds, ListenerRetirement(fds))
+
+    /** Fails unless the worker detached every inherited listener from its event loops. */
+    public fun requireDetached(): Unit = checkNotNull(retirement).requireDetached()
 }
 
 /**
@@ -74,63 +80,65 @@ public class AdoptedListeners internal constructor(private val fds: Map<String, 
  *    leave the manager's port unanswered until the whole daemon restarted, and completing the close without
  *    deregistering fails the next start with `epoll_ctl: File exists`.
  */
-private class InheritedSocketHandler : ChannelOutboundHandlerAdapter() {
+private class InheritedSocketHandler(private val retirement: ListenerRetirement?) : ChannelOutboundHandlerAdapter() {
     override fun bind(ctx: ChannelHandlerContext, localAddress: SocketAddress, promise: ChannelPromise) {
         promise.setSuccess()
     }
 
     override fun close(ctx: ChannelHandlerContext, promise: ChannelPromise) {
+        retirement?.track(promise)
         ctx.deregister(promise)
     }
 }
 
 /** One adopted descriptor, served by one engine at a time; the channel of the engine now serving is what a pause acts on. */
-private class AdoptedServer(private val fd: Int) : AdoptedBootstrap {
+private class AdoptedServer(
+    private val fd: Int,
+    private val retirement: ListenerRetirement?,
+) : AdoptedBootstrap {
+    override val checkedRetirement: Boolean get() = retirement != null
+
     @Volatile
     private var serving: ServerChannel? = null
 
     override fun applyTo(bootstrap: ServerBootstrap) {
         bootstrap
             .channelFactory(ChannelFactory<ServerChannel> { EpollServerSocketChannel(fd).also { serving = it } })
-            .handler(InheritedSocketHandler())
+            .handler(InheritedSocketHandler(retirement))
     }
 
     /** Waits for the deregister to land: it runs on the channel's event loop, and a connection that arrives before it
-     *  completes would still be accepted by the engine that is meant to be draining. */
+     *  completes would still be accepted by the engine that is meant to be draining. Idempotent when paused again. */
     override fun pauseAccepting() {
-        serving?.deregister()?.awaitUninterruptibly(PAUSE_WAIT_MS)
+        val detached = serving?.takeIf { it.isRegistered }?.deregister() ?: return
+        if (retirement == null) detached.awaitUninterruptibly(PAUSE_WAIT_MS) else retirement.await(detached)
     }
 }
 
 public class DescriptorAdoption {
-    private val inspector: DescriptorInspector = ProcDescriptors()
+    private val validation: EndpointValidation = EndpointValidation(ProcDescriptors())
 
     /**
-     * [fds] is listener name to descriptor number and [ports] is listener name to the port the boot parse resolved for
-     * it. Every defect is listed at once, and no descriptor is wrapped unless all of them pass. A loopback socket on a
-     * port other than the resolved one is no defect: it is left with the manager, and its listener binds its own port.
+     * [fds] is listener name to descriptor number and [ports] is listener name to the loopback port the boot parse
+     * resolved for it. Every defect is listed at once, and no descriptor is wrapped unless all of them pass. A
+     * loopback socket on a port other than the resolved one is no defect: it is left with the manager, and its
+     * listener binds its own port.
      */
-    public fun adopt(fds: Map<String, Int>, ports: Map<String, Int>): Adoption {
+    public fun adopt(fds: Map<String, Int>, ports: Map<String, Int>): Adoption =
+        adoptEndpoints(fds, ports.mapValues { ExpectedEndpoint(it.value) })
+
+    /**
+     * [fds] is listener name to descriptor number and [expected] is listener name to its expected endpoint (loopback
+     * for `control` and `head-*`, or the configured `[server] listen` host and port with non-loopback allowed for
+     * `server`). Every defect is listed at once, and no descriptor is wrapped unless all of them pass.
+     */
+    public fun adoptEndpoints(fds: Map<String, Int>, expected: Map<String, ExpectedEndpoint>): Adoption {
         val reasons = mutableListOf<String>()
-        val left = linkedMapOf<String, String>()
         if (!Epoll.isAvailable()) reasons += nativeUnavailable()
-        fds.forEach { (name, fd) ->
-            val facts = inspector.inspect(fd)
-            when {
-                facts == null -> reasons += "malformed: descriptor $fd for '$name' is not an IPv4 TCP socket"
-                facts.address != LOOPBACK ->
-                    reasons += "wrong_endpoint: '$name' is ${facts.address}:${facts.port}, " +
-                        "expected $LOOPBACK:${ports[name]}"
-                // A port splice.toml moved since `splice restart` last laid the sockets: the old socket stays with
-                // the manager, and the listener binds the port the file names now.
-                facts.port != ports[name] ->
-                    left[name] = "wrong_endpoint: '$name' is on port ${facts.port}, " +
-                        "splice.toml names ${ports[name]}, so it binds its own port"
-                !facts.listening -> reasons += "non_listening: '$name' on port ${facts.port} is not listening"
-            }
-        }
+        val checked = validation.validate(fds, expected)
+        reasons += checked.reasons
         if (reasons.isNotEmpty()) return Adoption.Refused(reasons)
-        return Adoption.Ready(AdoptedListeners(fds - left.keys), left.values.toList())
+        return Adoption.Ready(AdoptedListeners(fds - checked.left.keys), checked.left.values.toList())
     }
 
     /**

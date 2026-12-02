@@ -1,6 +1,7 @@
 // `gate landing <sha>` — the install verdict for one sha, read from the Actions runs listing on stdin
 // (`gh api "repos/<repo>/actions/runs?head_sha=<sha>&per_page=100" | bun tools/gate landing <sha>`),
 // so the verdict stays a pure function of what GitHub reported. The rule lives in src/lib/landing.ts.
+import { errorMessage } from "../lib/handled-error.ts";
 import { type WorkflowRun, verdict } from "../lib/landing.ts";
 
 export const usage = "landing <sha>                          install verdict: exit 0 green (prints the ci run id), 1 red, 3 still running";
@@ -14,8 +15,8 @@ export async function landing(argv: readonly string[]): Promise<number> {
   let runs: WorkflowRun[];
   try {
     runs = (JSON.parse(await Bun.stdin.text()) as { workflow_runs: WorkflowRun[] }).workflow_runs;
-  } catch {
-    console.error("landing: stdin is not an Actions runs listing");
+  } catch (err) {
+    console.error(`landing: stdin is not an Actions runs listing: ${errorMessage(err)}`);
     return 2;
   }
   if (!Array.isArray(runs)) {

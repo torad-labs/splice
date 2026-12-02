@@ -1,31 +1,43 @@
 // NEW: server mode (docs/specs/server-mode.md, F4). The daemon's pools: one for each provider that lists
 // `[[providers.<p>.upstreams]]`, made the first time a head of that provider is built and kept for the daemon's life,
 // so every head of the provider balances over the same servers and a head rebuilt while the daemon runs keeps what the
-// pool knows. Making a pool starts its health checks: each server is asked `/health` at once and then every
-// `health_seconds`, on its own loop, so one server that hangs holds up no other's reading.
+// pool knows. Making a pool starts its checks: each server is asked at once and then at the check's interval, on its
+// own loop, so one server that hangs holds up no other's reading. What a check asks is `[server.probe]`'s (PoolCheck):
+// `/health` every `health_seconds` by default, or a real completion every `every_seconds`, either through one client
+// of the pool's that trusts what its provider's turns trust and is bounded over the whole answer. The interval is also
+// the `Retry-After` of a turn refused while none is up: about when each server will have been asked again.
+// A provider on one base_url that `[server.probe] single_url` names is made a pool of that one server (#791), so the
+// same probe holds it out until it passes and a turn for it is refused while it is down, as a pool's is.
 //
 // It also keeps, for every provider a chat head was built for, pool or not, the headers the daemon's own requests to
 // that provider's server carry: server mode relays an OpenAI-style client's requests with them (F4, openai-route).
 package splice.app.server
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import splice.app.models.UpstreamModelProbe
+import splice.app.models.UpstreamModelSnapshot
 import splice.app.probe.MS_PER_SECOND
+import splice.app.provider.local.JdkHealthHttp
+import splice.app.server.PoolMemberObservations.Watched
+import splice.core.pool.UpstreamDiff
 import splice.core.pool.UpstreamPool
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
-import splice.core.util.Cancellables
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
 import splice.upstream.transport.LocalHttp
-import splice.upstream.transport.LocalHttpReply
+import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.X509TrustManager
+
+// why: eight slots let a batch of newly ready members list together without giving every member a blocking I/O worker.
+// A model endpoint can hold its slot for the full probe timeout; health checks do not use these slots.
+private const val MODEL_PROBE_LANES = 8
 
 /** The headers a request the daemon itself makes of a provider's server carries (a health check, an OpenAI-style
  *  client's request relayed as sent), read at each request: the provider's static headers and the key its turns
@@ -35,39 +47,145 @@ internal fun interface ServerHeaders {
     fun now(): Map<String, String>
 }
 
-/** How a health check reaches a server: the JDK client in production (JdkHealthHttp), a scripted one in a test. */
+/** Binds the current request headers to a reusable probe client. */
 internal fun interface HealthHttp {
     fun with(headers: Map<String, String>): LocalHttp
 }
 
+/** The client one pool's checks ask its servers through: trusting [trust], what a turn of its provider trusts, with
+ *  each request's headers due within [timeout]. */
+internal fun interface CheckHttp {
+    fun of(trust: X509TrustManager, timeout: Duration): HealthHttp
+}
+
 internal class UpstreamPools(
-    /** The daemon's own scope, which its stop cancels: the health loops end with it. */
-    private val scope: CoroutineScope,
+    /** The daemon's own scope, which its stop cancels: the check loops end with it. */
+    scope: CoroutineScope,
     private val log: LogSink,
-    private val http: HealthHttp,
-    private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
-    private val ticker: Ticker = ProcessTicker(),
+    private val http: CheckHttp = CheckHttp { trust, timeout -> JdkHealthHttp(trust, timeout) },
+    dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
+    ticker: Ticker = ProcessTicker(),
+    modelTicker: Ticker = ProcessTicker(),
+    modelDispatcher: CoroutineDispatcher = ProcessDispatchers().io().limitedParallelism(MODEL_PROBE_LANES),
 ) {
     private val pools = ConcurrentHashMap<String, UpstreamPool>()
+    private val observations = PoolMemberObservations(scope, dispatcher, ticker, modelDispatcher, modelTicker)
+
+    /** A coalescing notice to reread [modelSnapshot]; the flow owns no model facts. */
+    val modelChanges = observations.changes
+
+    // The native endpoint and its pool are registered by the same canonical provider build.
+    val nativeChat = NativeChatProviders()
+
+    // The most turns each server of a pool takes at once, server mode's `inflight_per_upstream` (#791): 0, any number.
+    @Volatile
+    private var each = 0
     private val order = ConcurrentHashMap<String, Int>()
     private val carried = ConcurrentHashMap<String, ServerHeaders>()
 
-    /** The pool of the provider [key], or null when it lists no upstreams. The first call for a provider makes its
-     *  pool and starts its health checks, which carry [headers]. With a pool or without, the provider's requests
-     *  carry the headers of the last call from then. */
-    fun of(key: String, provider: ProviderConfig, headers: ServerHeaders): UpstreamPool? {
+    @Volatile
+    private var checks = PoolCheck.Plan(http, log)
+
+    // The providers on one base_url that `[server.probe] single_url` names (#791): each is a pool of that one server.
+    @Volatile
+    private var singles = emptySet<String>()
+
+    // Guards the pool registry and directory reconciliation. Each pool guards its own member publications.
+    private val watchLock = Any()
+    private val watchedByProvider = HashMap<String, Watched>()
+    private val pendingUpstreams = HashMap<String, List<UpstreamConfig>>()
+
+    /** Set before any pool is made. Without this, a pool checks `/health` and starts each server up, and a provider on
+     *  one base_url has no pool. [dynamic] names providers backed by `[server.upstreams.<provider>]`. */
+    fun configure(probe: ServerProbe, configDir: Path?, dynamic: Set<String> = emptySet()) {
+        checks = PoolCheck.Plan(http, log, probe, configDir)
+        singles = probe.singleUrl.toSet()
+        observations.configureDirectoryProviders(dynamic)
+    }
+
+    /** Each server of every pool made from now takes at most [most] turns at once, server mode's
+     *  `inflight_per_upstream` (#791). The daemon says it as it wires server mode, before any head, and so before any
+     *  pool, is built: a pool holds its cap from its first turn, whoever sends it. */
+    fun capEach(most: Int) {
+        each = most
+    }
+
+    /** The pool of the provider [key], or null when it lists no upstreams, `single_url` does not name it, and no
+     *  dynamic upstream source backs it. The first call for a provider makes its pool and starts its checks: a health
+     *  check carries [headers], and a completion probe asks [ready], its dialect's question. A provider on one
+     *  base_url that `single_url` names is a pool of that one server, named by the provider's key, so the probe holds
+     *  it out and its turns are refused as a pool's are. With a pool or without, the provider's requests carry the
+     *  headers of the last call from then. */
+    fun of(key: String, provider: ProviderConfig, ready: PoolReadiness, headers: ServerHeaders): UpstreamPool? {
         carried[key] = headers
-        if (provider.upstreams.isEmpty()) return null
+        val dynamic = observations.isDirectoryBacked(key)
+        val single = !dynamic && key in singles && provider.baseUrl.isNotBlank()
+        val one = UpstreamConfig(key, provider.baseUrl)
+        val servers = provider.upstreams.ifEmpty { listOfNotNull(one.takeIf { single }) }
+        if (servers.isEmpty() && !dynamic) return null
         return pools.computeIfAbsent(key) {
             order[key] = order.size
-            UpstreamPool(key, provider.upstreams, log).also { pool ->
-                val check = HealthCheck(pool, provider.healthSeconds * MS_PER_SECOND, headers)
-                pool.upstreams.forEach { watch(check, it, waitFirst = false) }
+            val plan = checks
+            val trust = plan.trust(key, provider)
+            val check = plan.of(provider, headers, ready, trust)
+            val pool = UpstreamPool(
+                key,
+                servers,
+                log,
+                cap = each,
+                startHealthy = check.startHealthy,
+                allowUnhealthyFallback = check is PoolCheck.Health,
+                recheckSeconds = (check.everyMs / MS_PER_SECOND).coerceAtLeast(1),
+            )
+            val models = if (provider.discovery.disabledByExclude) {
+                null
+            } else {
+                UpstreamModelProbe(
+                    provider,
+                    ready,
+                    trust,
+                    http,
+                    singleUrl = single && provider.upstreams.isEmpty(),
+                )
             }
+            registerWatch(key, observations.Watched(pool, check, models))
+            pool
         }
     }
 
-    /** The pool of the provider [key], when a head of it was built. */
+    /** Replaces the live servers of [key]'s pool at runtime: cancels probes for removed/replaced addresses and starts
+     *  probes immediately for newly added or re-addressed servers. If [key]'s pool is not built yet, holds [servers]
+     *  so they apply the moment it is created. */
+    fun update(key: String, servers: List<UpstreamConfig>): UpstreamDiff? = synchronized(watchLock) {
+        val watched = watchedByProvider[key]
+        if (watched == null) {
+            pendingUpstreams[key] = servers.toList()
+            return null
+        }
+        val diff = watched.pool.updateServers(servers)
+        if (diff.changed) {
+            watched.reconcile()
+            watched.membershipChanged()
+        }
+        diff
+    }
+
+    private fun registerWatch(key: String, watched: Watched) {
+        synchronized(watchLock) {
+            watchedByProvider[key] = watched
+            val pending = pendingUpstreams.remove(key)?.let(watched.pool::updateServers)
+            watched.reconcile()
+            val hasMembership = pending?.changed == true || watched.pool.upstreams.isNotEmpty()
+            if (hasMembership) watched.membershipChanged()
+        }
+    }
+
+    /** Current ordered pool model union and member health/model evidence, without upstream I/O. */
+    fun modelSnapshot(key: String): UpstreamModelSnapshot? = synchronized(watchLock) {
+        watchedByProvider[key]?.snapshot()
+    }
+
+    /** The pool of the provider [key], when one was built. */
     fun named(key: String): UpstreamPool? = pools[key]
 
     /** What a request to the provider [key] carries now; nothing for a provider no chat head was built for. */
@@ -75,53 +193,4 @@ internal class UpstreamPools(
 
     /** Every pool, in the order they were made. */
     fun all(): List<UpstreamPool> = pools.values.sortedBy { order[it.provider] }
-
-    /** One server's loop: a check at once (or, for a loop started again, one interval later), then one every
-     *  interval. A loop that died of a failure no check expects would leave its server's reading frozen, up or down,
-     *  so the server reads down from then and the loop is started again: supervision owns that class, as in
-     *  LocalRuntimeWatch, and the daemon's stop, which cancels the scope, restarts nothing. */
-    private fun watch(check: HealthCheck, upstream: UpstreamConfig, waitFirst: Boolean) {
-        val loop = scope.launch(dispatcher) {
-            if (waitFirst && !ticker.awaitTick(check.everyMs)) return@launch
-            while (isActive) {
-                ask(check, upstream)
-                if (!ticker.awaitTick(check.everyMs)) return@launch
-            }
-        }
-        loop.invokeOnCompletion { cause ->
-            if (cause == null || cause is CancellationException) return@invokeOnCompletion
-            val why = "its health check stopped (${SafeFailureText.render(cause)})"
-            check.pool.checked(upstream.name, healthy = false, said = why)
-            if (scope.isActive) watch(check, upstream, waitFirst = true)
-        }
-    }
-
-    /** One health check of [upstream]. A check that could not be made is read as one that failed. */
-    private fun ask(check: HealthCheck, upstream: UpstreamConfig) {
-        val asked = Cancellables.runCatchingCancellable {
-            http.with(check.headers.now())("GET", upstream.healthUrl, null)
-        }
-        check.found(upstream, asked)
-    }
-
-    /** What every server of one pool is checked with: how often, and the headers a check carries. */
-    private class HealthCheck(val pool: UpstreamPool, val everyMs: Long, val headers: ServerHeaders) {
-        /** What asking [upstream] for its health came to: healthy on a 2xx, and not on any other answer or none. A
-         *  check that could not be made reads the server down and says why in the pool's line. */
-        fun found(upstream: UpstreamConfig, asked: Result<LocalHttpReply?>) {
-            val status = asked.fold(onSuccess = { it?.status }, onFailure = { null })
-            val said = asked.fold(
-                onSuccess = { reply -> reply?.let { "HTTP ${it.status}" } ?: "no answer" },
-                onFailure = { "the check failed: ${SafeFailureText.render(it)}" },
-            )
-            pool.checked(upstream.name, status != null && status in OK_FROM until OK_BELOW, said)
-        }
-    }
 }
-
-// The statuses that say a server can take a turn, the 2xx: llama-server answers 200 once its model is loaded and 503
-// before.
-private const val OK_FROM = 200
-
-// The first status past the 2xx: an answer under it, from 200 up, is a healthy server's.
-private const val OK_BELOW = 300

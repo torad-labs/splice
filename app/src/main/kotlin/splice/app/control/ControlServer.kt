@@ -14,36 +14,28 @@
 // LAYOUT-01: each capability owns one MOUNT in splice.app.control.mount or splice.app.control.usage.
 // Each mount owns its feature's route objects and registers its rows behind the one ControlGuard. This file keeps
 // construction, lifecycle and the order the mounts register in. The table had reached 68 rows importing
-// 37 slice packages, which made this one file every feature's edit.
+// 37 slice packages, which made this one file every feature's edit. Nov 21, 2026: a capability that needs only the
+// ports and the guard is built in StandaloneMounts, beside the mount shape, for the same reason.
 package splice.app.control
 
-import io.ktor.http.ContentType
-import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.pluginOrNull
-import io.ktor.server.application.serverConfig
 import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.connector
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.RoutingRoot
-import io.ktor.server.routing.get
 import io.ktor.server.routing.getAllRoutes
-import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
 import splice.app.control.api.HeadSignals
+import splice.app.control.engine.ControlEngine
 import splice.app.control.mount.AccountsMount
 import splice.app.control.mount.AddMount
 import splice.app.control.mount.BoundResource
 import splice.app.control.mount.ConfigurationMount
 import splice.app.control.mount.ConsoleMount
-import splice.app.control.mount.ConsolePilotMount
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlMount
 import splice.app.control.mount.DaemonSelfAnswers
@@ -58,15 +50,18 @@ import splice.app.control.mount.ModelsMount
 import splice.app.control.mount.ProjectsMount
 import splice.app.control.mount.SessionsMount
 import splice.app.control.mount.SessionsWiring
+import splice.app.control.mount.StandaloneMounts
 import splice.app.control.mount.TeamsMount
 import splice.app.control.mount.TraceMount
 import splice.app.control.mount.TurnsMount
 import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
-import splice.app.control.server.ServerMount
 import splice.app.control.usage.UsageMount
 import splice.app.head.HeadRemovalAssembly
 import splice.app.peer.PeersWiring
+import splice.app.provider.ServedTargets
+import splice.app.retire.HeadRetirementAssembly
+import splice.app.retire.RetirementMount
 import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
@@ -76,14 +71,15 @@ import splice.lifecycle.restart.DaemonSuccessor
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.registry.SessionSource
 
-// ControlServer's lifecycle/limit constants, at their sanctioned file-scope home.
-private const val STOP_GRACE_MS = 100L
-private const val STOP_TIMEOUT_MS = 500L
-
 /** What a control server reports about its heads: the /health body and the per-head signals (a silent runtime, a
  *  quota reset, a full window) the heads route and the doctor read. */
-internal class ControlReadings(val health: ControlHealthReport, private val signals: HeadSignals) {
-    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals)
+internal class ControlReadings(
+    val health: ControlHealthReport,
+    private val signals: HeadSignals,
+    /** The providers the gateway serves, which every by-key act reaches too (ServedTargets). */
+    private val served: ServedTargets = ServedTargets { emptyList() },
+) {
+    fun resolver(heads: Map<String, ManagedHead>): HeadResolver = HeadResolver(heads, signals, served)
 }
 
 internal class ControlServer(
@@ -142,9 +138,12 @@ internal class ControlServer(
     // V4-220 item 3: the add's save restarts through lifecycle's own restarts, never a second path.
     private val add = AddMount(ports, guard, lifecycle.restarts, shutdownDaemon, log)
     private val removal = HeadRemovalAssembly(config, ports, runtime, heads, log).build()
+
+    // Nov 19, 2026: `splice claude retire`, `restore` and `check` (head-catalog), beside the removal.
+    private val retirement = RetirementMount(HeadRetirementAssembly(config, ports, runtime, heads, log).build(), guard)
     private val configuration = ConfigurationMount(config, readings.health.staleness(), ports, guard, removal)
     private val usage = UsageMount(heads, resolver, config, clientVersions, ports, guard, log)
-    private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir)
+    private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir, add.restart)
     private val turns = TurnsMount(heads, resolver, config, ports, guard)
     private val trace = TraceMount(resolver, config, ports, guard)
     private val sessionWiring = SessionsWiring(sessions, heads, config, ports, log)
@@ -172,7 +171,7 @@ internal class ControlServer(
         ports,
         guard,
         log,
-        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts),
+        DaemonSelfAnswers(heads, config, readings.health, fleet, accounts, ports),
     )
 
     private val models = ModelsMount(heads, ports, guard)
@@ -185,7 +184,11 @@ internal class ControlServer(
 
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 3), over the store the guard admits peer keys from.
     private val peers: PeersMount? = sessions?.let { source ->
-        guard.peers?.let { store -> PeersWiring().mount(store, source, guard, log) { peerServices } }
+        guard.peers?.let { store ->
+            // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
+            // the store the guard admits from was read with (ControlServerParts).
+            PeersWiring(config.statePaths.envReader).mount(store, source, guard, log) { peerServices }
+        }
     }
 
     /** The helper supervisor and the journal behind the peer routes, which ControlPlane sets once it has started them;
@@ -193,15 +196,16 @@ internal class ControlServer(
     @Volatile
     internal var peerServices: PeerServices = PeerServices()
 
-    // Nov 15, 2026: a server's keys, people, usage ledger and budgets (docs/specs/server-mode.md), which
-    // `splice server` asks for.
-    private val serverMode = ServerMount(ports, guard)
+    init {
+        launchService?.peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) }
+    }
 
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md): its door and `splice desktop`.
     private val desktop = DesktopRoutes(ports, guard, ClaudeLink { launchService?.wrap })
 
-    // Oct 16, 2026: what `splice console <action>` hands the open console to do, and the page's answer (ConsolePilot).
-    private val consolePilot = ConsolePilotMount(guard)
+    // Nov 21, 2026: the capabilities that need only the ports and the guard (the console's pilot, the modes, a
+    // server's keys and budgets) are built beside the mount shape, so adding one is not an edit of this file.
+    private val standalone = StandaloneMounts(ports, guard, config)
 
     // The order the rows register in: MCP last, and only when the daemon hosts MCP at all (null keeps the control
     // plane exactly as before). The MCP host is the one bound resource: the server starts it after the bind.
@@ -209,10 +213,15 @@ internal class ControlServer(
         McpMount(
             host,
             guard,
-            McpLaunchFolders(sessions, McpServerClasses { host.sharing.plan(it) }),
+            McpLaunchFolders(sessions, McpServerClasses { host.sharing.plan(it) }, statePaths = config.statePaths),
             runtime.mcpServices,
+            config.statePaths,
+            log,
         )
     }
+
+    /** Shared lock serializing `/api/mcp/harnesses/{import,sync}` with daemon background harness auto-sync. */
+    internal val mcpHarnessSyncLock: Mutex? get() = mcp?.harnessSyncLock
     private val mounts: List<ControlMount> = listOf(
         ControlMount(fleet::register),
         ControlMount(lifecycle::register),
@@ -229,12 +238,20 @@ internal class ControlServer(
         ControlMount(diagnostics::register),
         ControlMount(models::register),
         ControlMount(launch::register),
-        ControlMount(consolePilot::register),
-        ControlMount(serverMode::register),
-        ControlMount(desktop::register),
-        ControlMount(console::register),
-    ) + listOfNotNull(peers?.let { ControlMount(it::register) }, mcp)
+    ) + standalone.rows +
+        listOf(ControlMount(desktop::register), ControlMount(retirement::register), ControlMount(console::register)) +
+        listOfNotNull(peers?.let { ControlMount(it::register) }, mcp)
     private val resources: List<BoundResource> = listOfNotNull(mcp, sessionWake)
+
+    internal val engineShell = ControlEngine(
+        listen,
+        guard,
+        readings,
+        mounts,
+        standalone.last,
+        runtime.callDispatcher,
+        prepare = usage::prepare,
+    )
 
     @Volatile
     private var server: EmbeddedServer<NettyApplicationEngine, *>? = null
@@ -268,7 +285,7 @@ internal class ControlServer(
      *  through the engine's suspend resolvedConnectors(). */
     public suspend fun start() {
         guard.mintKey() // mint eagerly BEFORE the port opens — a dashboard load must not race it
-        val engine = controlEngine()
+        val engine = engineShell.open()
         refuseWhenStopped()
         engine.start(wait = false)
         // Netty's start binds with bind(...).sync() and completes the resolved connectors before it
@@ -301,47 +318,10 @@ internal class ControlServer(
             stopRequested
         }
         if (stoppedWhileBinding) {
-            engine.stop(STOP_GRACE_MS, STOP_TIMEOUT_MS)
+            engineShell.stop(engine)
             throw CancellationException("the control server was stopped while it was binding")
         }
     }
-
-    /** The engine and the whole route table it serves. Extracted from [start] (V4-136): the route
-     *  table has grown a row at a time and finally tripped the method-length wall, which was
-     *  measuring the TABLE rather than the startup sequence — two different jobs that never belonged
-     *  in one body. Adding a route should not be a reason to restructure startup, or the reverse. */
-    private fun controlEngine(): EmbeddedServer<NettyApplicationEngine, *> =
-        embeddedServer(
-            Netty,
-            serverConfig {
-                module {
-                    guard.admit(this)
-                    guard.refuseForeignHosts(this)
-                    intercept(ApplicationCallPipeline.Call) {
-                        withContext(runtime.callDispatcher) { proceed() }
-                    }
-                    routing {
-                        get("/health") { call.respondText(readings.health.json(), ContentType.Application.Json) }
-                        mounts.forEach { it.register(this) }
-                    }
-                }
-            },
-        ) {
-            splice.http.listen.HttpListenerThreads.configure(this)
-            connector {
-                host = "127.0.0.1"
-                port = this@ControlServer.listen.port
-            }
-            // An inherited socket brings its own channel and parent handler (AdoptedBootstrap); the event loops are
-            // the ones this engine builds for itself either way.
-            listen.adopted?.let { adopted -> configureBootstrap = { adopted.applyTo(this) } }
-            // Ktor disposes the application after the event loops and waits for its calls under this timeout, not the one
-            // [stop] passes. Unset it is 5s, and a session's GET /mcp/{name} event stream never ends on its own, so every
-            // stop waited all 5s here, after the heads' own 5s, past the daemon's 57s halt floor (Oct 19, status 70).
-            shutdownGracePeriod = STOP_GRACE_MS
-            shutdownTimeout = STOP_TIMEOUT_MS
-            channelPipelineConfig = { pipeline -> guard.admit(pipeline) }
-        }
 
     /** #525: stops what rides on the listener and leaves the listener up. A hand-over calls it before the heads stop
      *  taking turns, because a hosted MCP child takes up to two seconds to die and that wait used to fall between the
@@ -356,7 +336,7 @@ internal class ControlServer(
     public fun stop() {
         stopRequested = true
         stopResources()
-        server?.stop(STOP_GRACE_MS, STOP_TIMEOUT_MS)
+        engineShell.stop(server)
         server = null
         boundPort = null
     }

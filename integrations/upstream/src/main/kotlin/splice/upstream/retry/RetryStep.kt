@@ -16,7 +16,10 @@ public sealed class RetryStep {
 
     /** Hold the turn until [until], or until a probe finds the cause lifted where no time was stated. Until slice 5
      *  brings holds, a hold step ends the turn at once with today's R wire and the interim line for its kind. */
-    public data class Hold(val until: Instant?, val probes: Probes) : RetryStep()
+    public data class Hold(val until: Instant?, val probes: Probes) : RetryStep() {
+        /** A retry hint is not a quota reset for a client to sleep until. */
+        internal val handoffReset: Instant? get() = until.takeUnless { probes == Probes.RETRY_AFTER }
+    }
 
     /** End the turn as [cause]. */
     public data class End(val cause: FailureCause) : RetryStep()
@@ -48,4 +51,4 @@ public enum class How {
 
 /** What a hold probes while it waits: a firm reset, a soft one, nothing stated, or credit. NONE only for a hold with
  *  nothing to probe. */
-public enum class Probes { NONE, FIRM, SOFT_LIFT, UNSTATED, CREDIT }
+public enum class Probes { NONE, FIRM, SOFT_LIFT, UNSTATED, CREDIT, RETRY_AFTER }

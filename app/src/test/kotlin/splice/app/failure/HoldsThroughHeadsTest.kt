@@ -26,17 +26,12 @@ import splice.app.cli.status.StatusTable
 import splice.app.provider.HeadReplies
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
-import splice.core.topology.AuthConfig
-import splice.core.topology.ClaudeWrapperConfig
-import splice.core.topology.Dialect
-import splice.core.topology.HeadConfig
-import splice.core.topology.ProviderConfig
-import splice.core.topology.Topology
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
@@ -60,8 +55,6 @@ import splice.head.turn.TurnState
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -75,24 +68,9 @@ private const val PREFIX = "[splice] "
 /** The header a launched session names its own client timeout in, which a hold fits inside. */
 private const val WALL_HEADER = "x-splice-client-wall-ms"
 
-/** A topology naming the head status prints a held turn for. */
-private val STATUS_TOPOLOGY = Topology(
-    providers = mapOf(
-        "chat" to ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig(kind = "api-key", env = "TEST_CHAT_KEY"),
-        ),
-    ),
-    heads = mapOf(
-        "claude-chat" to HeadConfig(
-            provider = "chat",
-            port = 3199,
-            discoveryPrefix = "chat--",
-            pinnedModel = "m",
-            claude = ClaudeWrapperConfig(command = "claude-chat"),
-        ),
-    ),
+/** The provider `splice status` reads the held turn on, whose books key is the one the turn is held under. */
+private val STATUS_LINEUP = GatewayLineup(
+    listOf(GatewayProvider("chat", servedModels = 1, booksKey = "claude-chat")),
 )
 
 /** Where the scripted virtual wall clock starts (VirtualTime's default). */
@@ -130,6 +108,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
 
             val stream = head.client.open(launched())
             eventually { stream.soFar().notices.isNotEmpty() }
+            awaitParkedFor(10.minutes + 2.seconds)
             assertEquals(1, provider.requests.size, "the limit, and nothing more before the reset")
             runClock(
                 2.seconds,
@@ -141,6 +120,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
                         // The first 2 s tick notices the hold frame before counting its 30 s silence interval.
                         eventually { stream.finished || stream.soFar().arrivals.lastOrNull() != arrived }
                     }
+                    awaitRetryAt(10.minutes + 2.seconds) { stream.finished }
                 },
             ) { stream.finished }
             val answer = stream.finish()
@@ -205,7 +185,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     fun `another turn's answer on the same login wakes a held turn`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             provider.script(
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
+                limitedFor(3.hours),
                 reply { chatAnswer("the other turn") },
                 reply { chatAnswer("the held turn") },
             )
@@ -275,7 +255,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)), reply { chatAnswer("topped up") })
+            provider.script(limitedFor(3.hours), reply { chatAnswer("topped up") })
             val head = chat()
 
             val answer = head.client.send(launched())
@@ -290,7 +270,7 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
-            provider.script(limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)), reply { chatAnswer("tried now") })
+            provider.script(limitedFor(3.hours), reply { chatAnswer("tried now") })
             val head = chat()
 
             // The console's routes over this head's live turns: what /api/heads/chat/live and its try-now answer.
@@ -382,7 +362,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `closing the client during a hold ends it, and nothing more reaches the provider`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp, VirtualTime()) {
-                provider.script(limitedUntil(START.plusSeconds(1.hours.inWholeSeconds)), reply { chatAnswer("x") })
+                provider.script(limitedFor(1.hours), reply { chatAnswer("x") })
                 val head = chat()
 
                 val stream = head.client.open(launched())
@@ -399,7 +379,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `a held turn gives back its slot, so a new turn on a full head is admitted`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             provider.script(
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
+                limitedFor(3.hours),
                 reply { chatAnswer("admitted while the other held") },
                 reply { chatAnswer("the held turn") },
             )
@@ -418,7 +398,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     @Test
     fun `a hold longer than the whole-turn budget does not end as a turn cap`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(50.minutes.inWholeSeconds)), reply { chatAnswer("after") })
+            provider.script(limitedFor(50.minutes), reply { chatAnswer("after") })
             val head = chat(HeadShape(progressCap = 10.minutes))
 
             val answer = head.client.send(launched())
@@ -434,10 +414,10 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(
-                limitedUntil(START.plusSeconds(1.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(2.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(3.hours.inWholeSeconds)),
-                limitedUntil(START.plusSeconds(4.hours.inWholeSeconds)),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
+                limitedFor(1.hours),
                 reply { chatAnswer("not reached") },
             )
             val head = chat()
@@ -476,7 +456,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(limitedUntil(START.plusSeconds(8.days.inWholeSeconds)))
+            provider.script(limitedFor(8.days))
             val head = chat()
 
             val answer = head.client.send(launched())
@@ -494,7 +474,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     ) = runTest {
         withScriptedHeads(tmp) {
             val reset = START.plusSeconds(2.hours.inWholeSeconds)
-            provider.script(limitedUntil(reset))
+            provider.script(limitedFor((reset.epochSecond - START.epochSecond).seconds))
             val head = chat()
 
             val answer = head.client.send()
@@ -525,11 +505,61 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
 
             assertEquals(TOO_MANY_REQUESTS, refused.status, refused.describe())
             assertEquals("30", refused.header("retry-after"), refused.describe())
+            assertEquals(null, refused.header("anthropic-ratelimit-unified-representative-claim"))
             assertEquals(reset.epochSecond.toString(), refused.header("anthropic-ratelimit-unified-5h-reset"))
+            assertTrue(
+                "is at its usage limit; the first reached its 5-hour limit" in lineOf(refused),
+                refused.describe(),
+            )
             assertTrue("checks again in 30 seconds" in lineOf(refused), refused.describe())
             assertTrue("Oct 26, 9:00 AM" in lineOf(refused), "the true reset: ${lineOf(refused)}")
             assertEquals("on the joined", again.text, again.describe())
             assertTrue(ScriptedLogin.of("joined") in bearer(provider.requests.last()))
+        }
+    }
+
+    @Test
+    fun `a pooled mixed-window limit handoff names the first login's window truthfully and omits representative-claim`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            val laterFiveHour = START.plusSeconds(4.hours.inWholeSeconds)
+            val soonerWeekly = START.plusSeconds(2.hours.inWholeSeconds)
+            provider.script(claudeFiveHour(laterFiveHour), claudeWeekly(soonerWeekly))
+            val head = pooledAnthropic(listOf("first", "second"), replies = HeadReplies.claude)
+
+            val refused = head.client.send(ClientRequest(session = "sess-pooled-weekly"))
+
+            assertEquals(TOO_MANY_REQUESTS, refused.status, refused.describe())
+            assertEquals("30", refused.header("retry-after"), refused.describe())
+            assertEquals((START.epochSecond + 30).toString(), refused.header("anthropic-ratelimit-unified-reset"))
+            assertEquals(null, refused.header("anthropic-ratelimit-unified-representative-claim"))
+            assertEquals(soonerWeekly.epochSecond.toString(), refused.header("anthropic-ratelimit-unified-7d-reset"))
+            assertTrue(
+                "is at its usage limit; the first reached its weekly limit" in lineOf(refused),
+                refused.describe(),
+            )
+            assertFalse("Every " in lineOf(refused) && "login reached its weekly limit" in lineOf(refused))
+            assertTrue("checks again in 30 seconds" in lineOf(refused), refused.describe())
+        }
+    }
+
+    @Test
+    fun `a single-login weekly limit handoff emits representative-claim seven_day with its true reset`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            val reset = START.plusSeconds(3.days.inWholeSeconds)
+            provider.script(claudeWeekly(reset))
+            val head = anthropic(replies = HeadReplies.claude)
+
+            val refused = head.client.send()
+
+            assertEquals(TOO_MANY_REQUESTS, refused.status, refused.describe())
+            assertEquals(reset.epochSecond.toString(), refused.header("anthropic-ratelimit-unified-reset"))
+            assertEquals("seven_day", refused.header("anthropic-ratelimit-unified-representative-claim"))
+            assertEquals(reset.epochSecond.toString(), refused.header("anthropic-ratelimit-unified-7d-reset"))
+            assertTrue("reached its weekly limit" in lineOf(refused), refused.describe())
         }
     }
 
@@ -662,7 +692,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     fun `status shows a held turn with its reset and its share of the heap`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             val reset = START.plusSeconds(3.hours.inWholeSeconds)
-            provider.script(limitedUntil(reset), reply { chatAnswer("x") })
+            provider.script(limitedFor((reset.epochSecond - START.epochSecond).seconds), reply { chatAnswer("x") })
             val head = chat()
 
             val stream = head.client.open(launched())
@@ -680,8 +710,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
             )
             val times = LocalTimeText(ZoneId.of("America/Chicago"))
             val row = StatusTable(CliPalette(ColorDepth.NONE), times = times).lines(
-                STATUS_TOPOLOGY,
-                EnvReader { null },
+                STATUS_LINEUP,
                 StatusReadings(held = health.held),
             )[1]
             assertTrue("1 turn held until ${times.at(reset.epochSecond)}" in row, row)
@@ -699,6 +728,15 @@ internal abstract class HoldReplyFixtures {
         status(TOO_MANY_REQUESTS)
         header("anthropic-ratelimit-unified-status", "rejected")
         header("anthropic-ratelimit-unified-representative-claim", "five_hour")
+        header("anthropic-ratelimit-unified-reset", resetsAt.epochSecond.toString())
+        anthropicErrorBody("rate_limit_error", "This request would exceed your account's rate limit.")
+    }
+
+    /** Claude's 429 on a spent 7-day window: the unified family names seven_day and its reset. */
+    protected fun claudeWeekly(resetsAt: Instant): ScriptedReply = reply {
+        status(TOO_MANY_REQUESTS)
+        header("anthropic-ratelimit-unified-status", "rejected")
+        header("anthropic-ratelimit-unified-representative-claim", "seven_day")
         header("anthropic-ratelimit-unified-reset", resetsAt.epochSecond.toString())
         anthropicErrorBody("rate_limit_error", "This request would exceed your account's rate limit.")
     }
@@ -725,10 +763,11 @@ internal abstract class HoldReplyFixtures {
 
     protected fun museAnswer(text: String): ScriptedReply = reply { responsesAnswer(text) }
 
-    /** A 429 whose Retry-After names [resetsAt] in its date form (RFC 7231), which every reader reads. */
-    protected fun limitedUntil(resetsAt: Instant): ScriptedReply = reply {
+    /** A 429 naming the reset of its exhausted request bucket. */
+    protected fun limitedFor(period: Duration): ScriptedReply = reply {
         status(TOO_MANY_REQUESTS)
-        header("Retry-After", DateTimeFormatter.RFC_1123_DATE_TIME.format(resetsAt.atOffset(ZoneOffset.UTC)))
+        header("x-ratelimit-remaining-requests", "0")
+        header("x-ratelimit-reset-requests", "${period.inWholeSeconds}s")
         openAiErrorBody("rate_limit_error", "Rate limit reached for this plan.", "rate_limit_exceeded")
     }
 
@@ -754,10 +793,14 @@ internal abstract class HoldRouteFixtures : HoldReplyFixtures() {
 
     /** Moves the virtual clock to the next time something waits for, at most [step] at a time, once the head has
      *  settled after the last move, until [done] or [atMost]. A send a wake starts reaches the provider at the time
-     *  it was due, not a step later: the clock does not move again until each wait the move woke has answered. */
+     *  it was due, not a step later: the clock does not move again until each wait the move woke has answered.
+     *  With [pacing] false the clock does not stop at a keepalive pinger's ticks, which come every two seconds whatever
+     *  the turn waits for: a test about a turn that waits minutes steps by its waits, not by 4 000 pings, each of which
+     *  costs the real time a settle takes. */
     protected suspend fun ScriptedHeads.runClock(
         step: Duration,
         atMost: Duration,
+        pacing: Boolean = true,
         afterStep: suspend () -> Unit = {},
         done: () -> Boolean,
     ) =
@@ -765,19 +808,20 @@ internal abstract class HoldRouteFixtures : HoldReplyFixtures() {
             while (!done() && time.passed() < atMost) {
                 settle()
                 val now = time.passed()
-                val next = minOf(time.nextDue() ?: (now + step), now + step, atMost)
-                val woken = time.parkedDues().count { it <= next }
+                val next = minOf(time.nextDue(pacing) ?: (now + step), now + step, atMost)
                 val seen = answers()
-                time.advanceBy((next - now).coerceAtLeast(Duration.ZERO))
-                val answered = withTimeoutOrNull(ANSWER_MS) {
-                    while (!done() && answers() < seen + woken) delay(POLL_MS)
-                    true
-                }
-                // An unanswered wake must fail here; moving time again would hide the unsettled fixture.
-                assertTrue(answered == true) {
-                    "stage=virtual_clock_wake_unanswered from=$now until=$next woken=$woken " +
-                        "answers_before=$seen answers_now=${answers()} done=${done()} " +
-                        "parked=${time.parkedNow()} next_due=${time.nextDue()} wait_guard_ms=$ANSWER_MS"
+                val woken = time.advanceCountingWoken((next - now).coerceAtLeast(Duration.ZERO))
+                if (woken > 0) {
+                    val answered = withTimeoutOrNull(ANSWER_MS) {
+                        while (!done() && answers() < seen + woken) delay(POLL_MS)
+                        true
+                    }
+                    // An unanswered wake must fail here; moving time again would hide the unsettled fixture.
+                    assertTrue(answered == true) {
+                        "stage=virtual_clock_wake_unanswered from=$now until=$next woken=$woken " +
+                            "answers_before=$seen answers_now=${answers()} done=${done()} " +
+                            "parked=${time.parkedNow()} next_due=${time.nextDue()} wait_guard_ms=$ANSWER_MS"
+                    }
                 }
                 afterStep()
             }
@@ -789,14 +833,26 @@ internal abstract class HoldRouteFixtures : HoldReplyFixtures() {
 
     /** Waits in real time until the head has gone quiet: no wait parked or woken and no request sent for a few polls. */
     private suspend fun ScriptedHeads.settle() {
-        var seen = time.parkedNow() to provider.requests.size
+        var seen = Triple(time.parkedNow(), time.parksSoFar(), provider.requests.size)
         var quiet = 0
         while (quiet < SETTLE_POLLS) {
             delay(POLL_MS)
-            val now = time.parkedNow() to provider.requests.size
+            val now = Triple(time.parkedNow(), time.parksSoFar(), provider.requests.size)
             if (now == seen) quiet++ else quiet = 0
             seen = now
         }
+    }
+
+    /** Waits in real time until a wait is parked on the virtual clock for [due], before the test moves the clock.
+     *  A held turn says it waits, then reads the clock and parks for what is left of its wait: a clock moved between
+     *  the two makes it park for [due] from the later time and wake a step late, and the test then waits in real time
+     *  for a send that only the clock's next step can bring. */
+    protected suspend fun ScriptedHeads.awaitParkedFor(due: Duration) = eventually { due in time.parkedDues() }
+
+    /** At [due] the woken hold sends its retry over loopback; let it land before advancing the clock (#619). */
+    protected suspend fun ScriptedHeads.awaitRetryAt(due: Duration, finished: () -> Boolean) {
+        if (finished() || time.passed() < due) return
+        if (provider.requests.size < 2) eventually { finished() || provider.requests.size >= 2 }
     }
 
     /** Waits in real time, a few seconds at most, for [check]. */

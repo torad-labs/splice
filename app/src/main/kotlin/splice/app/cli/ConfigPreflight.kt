@@ -1,17 +1,19 @@
 // NEW: `splice check-config` — the boot findings pass against the person's splice.toml, run by the build that is
 // about to boot, and nothing else. An install that replaces a running daemon asks the NEW jar this before it
 // stops the old one: a splice.toml the new build refuses must leave the old daemon running (fail-closed boot,
-// the design rule). It reads and reports; it never writes, never starts a daemon and never offers a fix.
+// the design rule). It reads and reports; it never writes, never starts a daemon and never offers a fix (`--fix` is
+// ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
 package splice.app.cli
 
-import splice.app.provider.LocalRowBootFindings
+import splice.app.modes.ModeBoot
+import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
-import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.nio.file.Files
@@ -27,31 +29,45 @@ internal class ConfigPreflight(
     private val env: EnvReader,
     private val said: TerminalOutput = TerminalOutput(::println),
 ) {
-    /** 0 when the file is absent or has no finding, [CONFIG_REFUSED_EXIT] with every finding printed when it has any. */
+    /** 0 when the file is absent or has no finding, with each warning printed; [CONFIG_REFUSED_EXIT] with every finding
+     *  printed when it has any. */
     fun check(): Int {
+        val seen = inspect()
+        seen.refusal?.let { error ->
+            said.line("splice: $error")
+            return CONFIG_REFUSED_EXIT
+        }
+        if (seen.warnings.isNotEmpty()) {
+            seen.warnings.forEach { said.line("splice: warning: ${it.text()}") }
+            said.line("splice: splice boots past these; `splice check-config --fix` offers each one's fix")
+        }
+        return 0
+    }
+
+    /** Null when splice.toml is absent or clean; the refusal sentence otherwise (shared by `check-config` and
+     *  `POST /api/daemon/restart` so a bad config never reaches the launcher). */
+    fun refusal(): String? = inspect().refusal
+
+    private fun inspect(): Inspected {
         val path = TopologyLoader.configPath(env)
-        // Boot's own rule (TopologyLoader.readOrMaterialize): only PROVEN absence is a first run, which boots a
-        // starter. An existing file that cannot be read, or a dangling symlink, is something boot refuses on, so it is
-        // a refusal here too; passing it would let the replacement stop the serving daemon for a boot that cannot happen.
         val text = try {
             Files.readString(path)
         } catch (failure: NoSuchFileException) {
-            return if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) unreadable(failure) else 0
+            return Inspected(if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) unreadableReason(failure) else null)
         } catch (failure: IOException) {
-            return unreadable(failure)
+            return Inspected(unreadableReason(failure))
         }
         val dir = path.toAbsolutePath().parent ?: path
-        val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), RetiredSettings(env))
-        return if (read is ConfigRead.Refused) refused(read) else 0
+        val beside = ModeBoot().beside(env)
+        return when (val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), beside)) {
+            is ConfigRead.Refused -> Inspected(SafeFailureText.render(TopologyRefusal(read.findings)))
+            is ConfigRead.Ready -> Inspected(null, read.warnings)
+        }
     }
 
-    private fun unreadable(failure: IOException): Int {
-        said.line("splice: splice.toml cannot be read, so splice will not start: ${SafeFailureText.render(failure)}")
-        return CONFIG_REFUSED_EXIT
-    }
+    /** What one read of splice.toml says: why boot refuses it, else nothing, and what boot serves past. */
+    private data class Inspected(val refusal: String?, val warnings: List<TopologyFinding> = emptyList())
 
-    private fun refused(read: ConfigRead.Refused): Int {
-        said.line("splice: ${SafeFailureText.render(TopologyRefusal(read.findings))}")
-        return CONFIG_REFUSED_EXIT
-    }
+    private fun unreadableReason(failure: IOException): String =
+        "splice.toml cannot be read, so splice will not start: ${SafeFailureText.render(failure)}"
 }

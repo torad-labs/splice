@@ -22,15 +22,22 @@ import splice.client.mcp.McpInventory
 import splice.client.mcp.McpServerInput
 import splice.client.mcp.McpSharing
 import splice.control.mcp.catalog.McpSearchCatalogs
+import splice.control.mcp.compact.McpCompactHost
 import splice.control.mcp.hosted.McpPostHandler
 import splice.control.mcp.hosted.McpSweeper
 import splice.control.mcp.hub.McpHubCalls
+import splice.control.mcp.inprocess.InProcessMcp
+import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.core.util.LogSink
 
 internal const val RPC_SERVER_ERROR = -32000
 
 /** What the transport writes back: status, an optional session header, and a JSON body (or none for 202). */
 public data class McpReply(val status: Int, val body: String?, val sessionId: String? = null)
+
+/** What a client's entry names about the client: the [head] it is on and who it is ([caller], a mode's word for its
+ *  caller), each null where the entry says nothing. Only a server the daemon answers itself is told the caller. */
+public data class McpEntryNames(val head: String? = null, val caller: String? = null)
 
 /** Reads the operator's global `mcpServers` object as it is on disk NOW; a seam for tests and for
  *  keeping ~/.claude.json parsing where it already lives (the app wires a tolerant read). */
@@ -56,6 +63,12 @@ public class McpHost(
     public val hub: McpHubCalls? = null,
 ) {
     private val codec = JsonRpcCodec()
+
+    /** The servers the daemon answers itself (a mode whose kind is mcp), assigned by the daemon before routes serve
+     *  requests; null answers none. A name one of them holds for the asking client is answered here, and is never
+     *  started, listed or reaped as a process is. */
+    @Volatile
+    public var inProcess: InProcessMcp? = null
 
     // V4-147: the default launcher is built HERE because containment reports in words, and the log
     // sink is a constructor argument — a default argument could not have named it.
@@ -85,6 +98,9 @@ public class McpHost(
     /** Shared catalog observations have their own current-configuration and source-identity boundary. */
     public val catalogs: McpSearchCatalogs = McpSearchCatalogs(sharing, global, servers.catalogs, hub)
 
+    /** Always-on budgeted MCP projection (`/mcp/compact/{name}`) for tool-budget-constrained harnesses. */
+    public val compact: McpCompactHost by lazy { McpCompactHost(this, global, log) }
+
     private val sweeper = McpSweeper { sweep() }
 
     public fun start() {
@@ -97,14 +113,28 @@ public class McpHost(
     }
 
     /** One client POST. [sessionId] is the `Mcp-Session-Id` header, absent on `initialize`;
-     *  [protocolVersion] is the `MCP-Protocol-Version` header a client sends after initialize. */
+     *  [protocolVersion] is the `MCP-Protocol-Version` header a client sends after initialize; [entry] is what the
+     *  client's entry names about it. */
     public suspend fun post(
         name: String,
         sessionId: String?,
         body: String,
         protocolVersion: String? = null,
-        head: String? = null,
-    ): McpReply = posts.post(name, sessionId, body, protocolVersion, head)
+        entry: McpEntryNames = McpEntryNames(),
+    ): McpReply = own()?.post(name, sessionId, body, entry.head, entry.caller)
+        ?: posts.post(name, sessionId, body, protocolVersion, entry.head)
+
+    internal fun requiresUtf8(name: String, entry: McpEntryNames): Boolean =
+        inProcess?.server(name, entry.head, entry.caller)?.requiresUtf8 == true
+
+    /** Whether [name] is a server the daemon answers itself for a client on [head] that names itself [caller]: one with
+     *  no notification stream to open and no session to end, since each of its answers is whole in the reply to its
+     *  request. */
+    public fun answeredHere(name: String, head: String?, caller: String? = null): Boolean =
+        own()?.answers(name, head, caller) == true
+
+    /** The protocol side of [inProcess] as it stands now: it keeps nothing between requests. */
+    private fun own(): InProcessMcpHost? = inProcess?.let { InProcessMcpHost(it) }
 
     /** GET and DELETE validate the same server-negotiated protocol as POST, including adopted sessions. */
     public fun protocolAccepted(name: String, sessionId: String?, protocolVersion: String?): Boolean =

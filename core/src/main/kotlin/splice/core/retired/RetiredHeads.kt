@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,7 +30,13 @@ public class RetiredHeads(stateDir: Path) {
         // A record that cannot be read leaves nothing retired: the commands stay gone from splice.toml either way.
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(ListSerializer(RetiredHead.serializer()), Files.readString(file))
-        }.fold(onSuccess = { it }, onFailure = { emptyList() })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("retired_heads.read", failure)
+                emptyList()
+            },
+        )
     }
 
     /** Records [head], replacing an earlier record of the same key. */

@@ -22,8 +22,9 @@ let incoming = '';
 let stdoutBlocked = false;
 let stdinBlocked = false;
 
-function fail() {
-  process.stderr.write('Native Codex WebSocket transport failed.\n');
+function fail(err) {
+  const detail = err instanceof Error ? (err.message || err.name) : (err ? String(err) : '');
+  process.stderr.write(detail ? `Native Codex WebSocket transport failed: ${detail}\n` : 'Native Codex WebSocket transport failed.\n');
   transport?.destroy();
   process.exit(1);
 }
@@ -252,6 +253,6 @@ try {
   process.stdin.on('error', fail);
   process.stdout.on('error', fail);
   openWebSocket(endpoint, account, generation, peer);
-} catch {
-  fail();
+} catch (err) {
+  fail(err);
 }

@@ -1,6 +1,6 @@
-// NEW: the head a local model RUNTIME describes — `splice setup` hands over what rig reported about the
+// NEW: the provider a local model RUNTIME describes — `splice setup` hands over what rig reported about the
 // model it serves, and this module renders the row and adds it through AddCommand: the same refusals
-// (taken key, taken command), the same checks (parses, credential, base URL answers, models), the same
+// (taken key), the same checks (parses, credential, base URL answers, models), the same
 // atomic save and the same restart path as `splice add`. The wizard never writes topology tables
 // itself (SetupCommand's header), so the row's shape lives here beside the catalogue's.
 //
@@ -19,6 +19,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.DialectWires
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -27,19 +28,13 @@ import java.nio.file.Files
  *  why a key with no secret in it is there. */
 internal const val RUNTIME_KEY_PLACEHOLDER = "local-runtime-no-auth"
 
-/** V4-232: the Claude model a runtime row is presented to the client as (ModelEntry.clientModel), so a
- *  fresh runtime head prints no `[claude-code:unrecognized_model]` line. This one because the request it
- *  makes Claude Code 2.1.283 send is the one an unknown id already got: adaptive thinking, effort high,
- *  32000 max_tokens. The window it brings is the client's 200k, carried to the row's own by usage scaling. */
-private const val RUNTIME_CLIENT_MODEL = "claude-sonnet-4-6"
-
 /**
  * A model a local runtime serves on this machine, as the runtime DESCRIBED it — the only facts the
  * row needs. The runtime owns every value here but [key]; an openai-chat endpoint by contract (the
  * caller refuses any other dialect before building one).
  */
 public data class RuntimeHead(
-    /** Provider AND head key; the wrapper command is `claude-<key>`. */
+    /** The provider key. */
     public val key: String,
     /** The runtime call the facts came from, named in the row's comment (`rig describe bonsai-2-27b`). */
     public val describedBy: String,
@@ -99,7 +94,13 @@ internal class RuntimeHeadAdd(
      *  placeholder is harmless, a saved head with its key taken away is not. */
     private fun landed(key: String, env: EnvReader): Boolean = Cancellables.runCatchingCancellable {
         key in TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env))).providers
-    }.fold(onSuccess = { it }, onFailure = { true })
+    }.fold(
+        onSuccess = { it },
+        onFailure = { failure ->
+            HandledFailures.record("runtime_head_add.landed_check", failure)
+            true
+        },
+    )
 
     private fun profile(head: RuntimeHead, envVar: String): AddProfile = AddProfile(
         name = head.key,
@@ -114,11 +115,11 @@ internal class RuntimeHeadAdd(
                 "quirks = { reasoning_effort = ${head.emitReasoningEffort}, slot_affinity = ${head.slotAffinity} }",
             ),
         ),
-        head = AddHeadSpec(key = head.key, command = "claude-${head.key}"),
+        head = AddHeadSpec(key = head.key),
         labels = AddLabels(summary = head.describedBy, origin = "splice setup"),
         policy = AddModelPolicy(listAuthoritative = !head.anyModelId),
         models = listOf(
-            AddModel(head.model.id, head.model.label, head.model.contextWindow, clientModel = RUNTIME_CLIENT_MODEL),
+            AddModel(head.model.id, head.model.label, head.model.contextWindow),
         ),
     )
 }

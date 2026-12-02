@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
+import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.config.ConfigService
 import splice.core.config.StatePaths
+import splice.core.model.ClientWindow
 import splice.core.model.ModelEntry
+import splice.core.model.WindowUsage
 import java.nio.file.Path
 
 class TopologyConfigOverridesTest {
@@ -132,7 +135,6 @@ class TopologyConfigOverridesTest {
         assertEquals(listOf("wide-b", "wide-a"), catalog.availableModelIds())
         assertEquals(provider.models.map { it.id }, provider.catalogFor(head.copy(models = null)).availableModelIds())
         assertEquals(setOf(500_000L), catalog.models.map { it.contextWindow }.toSet())
-        assertEquals(1.0, catalog.usageScale("wide-a"), "the pinned row's 500k launch env over the 500k override")
         assertThrows(IllegalArgumentException::class.java) {
             provider.catalogFor(head.copy(models = listOf(HeadModel("not-declared-by-provider"))))
         }
@@ -233,9 +235,11 @@ class TopologyConfigOverridesTest {
 
     // Nov 14, 2026: a company gateway in front of a provider reads which splice, and which version, a request came
     // through, from RFC 9110's Via line. Off unless the table asks; a Via the table writes itself is the one that
-    // rides.
+    // rides. custom-provider (cp-identity, Nov 20): send_version also sends splice's own version as a header, so a
+    // splice server can turn away an outdated client in its own words; a Via the table writes itself still replaces
+    // splice's Via, but that header is untouched since nothing in extra_headers names it.
     @Test
-    fun `send_version adds splice's Via line and a Via in extra_headers replaces it`() {
+    fun `send_version adds splice's Via line and version header, and a Via in extra_headers replaces only the Via`() {
         val plain = ProviderConfig(
             dialect = Dialect.ANTHROPIC_PASSTHROUGH,
             baseUrl = "https://gateway.example.test",
@@ -245,11 +249,15 @@ class TopologyConfigOverridesTest {
         assertEquals(mapOf("x-team" to "platform"), plain.staticHeaders)
         val announced = plain.copy(sendVersion = true)
         assertEquals(
-            mapOf("Via" to "1.1 splice (splice/$GATEWAY_VERSION)", "x-team" to "platform"),
+            mapOf(
+                "Via" to "1.1 splice (splice/$GATEWAY_VERSION)",
+                SPLICE_CLIENT_HEADER to GATEWAY_VERSION,
+                "x-team" to "platform",
+            ),
             announced.staticHeaders,
         )
         val own = announced.copy(extraHeaders = mapOf("Via" to "1.1 acme-edge"))
-        assertEquals(mapOf("Via" to "1.1 acme-edge"), own.staticHeaders)
+        assertEquals(mapOf("Via" to "1.1 acme-edge", SPLICE_CLIENT_HEADER to GATEWAY_VERSION), own.staticHeaders)
     }
 
     @Test
@@ -267,6 +275,21 @@ class TopologyConfigOverridesTest {
         val tagOnly = refused.copy(providers = mapOf("acme" to provider.copy(forwardHeaders = listOf("X-Acme-Team"))))
         assertTrue(TopologyFindings.of(tagOnly, stateBase = tmp, rosters = false).none { "forward" in it.path })
         assertEquals(listOf("x-acme-team"), provider.forwarded.carried)
+    }
+
+    @Test
+    fun `the launch owner cannot be forwarded but other x-splice headers can be named`(@TempDir tmp: Path) {
+        val provider = ProviderConfig(
+            dialect = Dialect.ANTHROPIC_PASSTHROUGH,
+            baseUrl = "https://gateway.example.test",
+            auth = AuthConfig("api-key"),
+            forwardHeaders = listOf(" x-SPLICE-launch-owner ", "x-splice-customer-tag"),
+        )
+        val topology = Topology(providers = mapOf("acme" to provider))
+        val finding = TopologyFindings.of(topology, stateBase = tmp, rosters = false)
+            .single { it.path == "providers.acme.forward_headers" }
+        assertTrue("x-SPLICE-launch-owner" in finding.message)
+        assertTrue("x-splice-customer-tag" !in finding.message)
     }
 
     @Test
@@ -393,16 +416,18 @@ class TopologyConfigOverridesTest {
             872_000L to 724_200L,
             1_000_000L to 833_000L,
         )
+        val usage = WindowUsage(catalog)
         for ((clientWindow, threshold) in thresholds) {
+            val selected = ClientWindow.Stated(clientWindow)
             assertEquals(
                 threshold.toDouble() / (272_000 - 39_621),
-                catalog.usageScale("gpt-5.6-luna", clientWindow),
+                usage.of("gpt-5.6-luna", selected).factor,
                 1e-12,
                 "luna5.6: clean-pair p99 growth 7830 + own p99 generation 31791",
             )
             assertEquals(
                 threshold.toDouble() / (872_000 - 12_892),
-                catalog.usageScale("gpt-6-sol", clientWindow),
+                usage.of("gpt-6-sol", selected).factor,
                 1e-12,
                 "sol6: clean-pair p99 growth 1290 + own p99 generation 11602",
             )
@@ -434,13 +459,13 @@ class TopologyConfigOverridesTest {
     }
 
     @Test
-    fun `the retired oracle gpt-5-codex row retains its raw usage without an audited reserve`() {
+    fun `the retired oracle row retains its raw usage without an audited reserve`() {
         val provider = topology.providers.getValue("codex").copy(
             models = listOf(ModelEntry("gpt-5-codex", contextWindow = 272_000)),
         )
         val catalog = provider.catalogFor(topology.heads.getValue("codex").copy(pinnedModel = "gpt-5-codex"))
         assertEquals(null, splice.core.model.CompactionBudgets.forRow(catalog, "gpt-5-codex"))
-        assertEquals(1.0, catalog.usageScale("gpt-5-codex"))
+        assertEquals(272_000L, WindowUsage(catalog).of("gpt-5-codex", ClientWindow.Hint()).scale(272_000))
     }
 
     @Test
@@ -454,6 +479,14 @@ class TopologyConfigOverridesTest {
 // the most expensive turn class there is. The key still parses so a config that sets it fails
 // loudly at load, naming the fix, instead of being ignored in silence.
 class QuirksConfigRetiredKnobTest {
+
+    @Test
+    fun `a decoded compatibility key stays flat when serialized again`() {
+        val text = """{"effort_ceiling":"max","replay_reasoning":false}"""
+        val quirks = Json.decodeFromString<QuirksConfig>(text)
+        val encoded = Json.encodeToString(QuirksConfig.serializer(), quirks)
+        assertEquals(Json.parseToJsonElement(text), Json.parseToJsonElement(encoded))
+    }
 
     @Test
     fun `compact_effort fails loudly at config load, naming the fix`() {

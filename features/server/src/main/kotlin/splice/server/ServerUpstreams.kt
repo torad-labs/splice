@@ -1,22 +1,28 @@
 // NEW: server mode (docs/specs/server-mode.md, F4). The servers behind this machine's providers, as server mode asks
-// about them: the operator's list (`GET /api/server/upstreams`), the names a person may be set to prefer, and what a
-// key holder is told when a command's provider has no server up. The pools themselves are the daemon's: a head sends
-// each turn to one of its provider's servers, and server mode only reads them.
-//
-// An OpenAI-style client's request does not go through a head (F4, openai-route): the listener relays it to the
-// provider's own server, so the daemon also says, for a head whose provider speaks openai-chat, where that server is
-// and what a request to it carries (ChatServer).
+// about them: operator status, admission and native Chat relays. The daemon owns one live pool per provider,
+// shared by all routes that serve it.
 package splice.server
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.pool.UpstreamPool
 import splice.core.server.AnswerReading
 import splice.core.server.ServedTokens
+import splice.core.server.UpstreamRefusal
+import splice.core.server.UpstreamState
+import splice.core.server.UpstreamStatePolicy
+import splice.core.server.UpstreamStateReading
+import splice.core.topology.ServerState
+import splice.server.pool.PoolMemberObservation
+import splice.server.pool.PoolObservation
+import splice.server.pool.PoolReadinessEvidence
+import splice.share.SharedHead
 import splice.share.StreamEdit
 import splice.share.WholeEdit
+import java.time.Clock
 
 /** The daemon's pools: one for each provider that lists `[[providers.<p>.upstreams]]` and has a head. A daemon whose
  *  providers are each one server has none, which is what the defaults answer. */
@@ -26,6 +32,18 @@ public interface HeadUpstreams {
 
     /** The pool the head [head] sends its turns to, by its key in splice.toml; null when its provider is one server. */
     public fun of(head: String): UpstreamPool? = null
+
+    /** The pool of a provider named directly, independent of any head key. */
+    public fun ofProvider(provider: String): UpstreamPool? = null
+
+    /** Current checked model evidence, or null when there is no roster observer for this provider. */
+    public fun modelSnapshot(provider: String): PoolObservation? = null
+
+    /** A native Chat provider and the names its grants may use, independent of any head. */
+    public fun providerChat(provider: String): ProviderChat? = null
+
+    /** The server-wide external signal, if configured, including for providers with no pool. */
+    public fun availability(): UpstreamStateReading? = null
 
     /** The provider of the head [head] as an OpenAI-style client's requests reach it; null when that provider does
      *  not speak openai-chat, which is what the default answers. */
@@ -40,6 +58,9 @@ public interface HeadUpstreams {
      *  card there, which is what the default answers. */
     public fun price(head: String, model: String, tokens: ServedTokens): Double? = null
 
+    /** What [tokens] on [model] cost at the directly served provider's rate card. */
+    public fun providerPrice(provider: String, model: String, tokens: ServedTokens): Double? = null
+
     /** Each provider paid for by the hour (F10, `hourly_usd`), by its key in splice.toml, with what it costs an hour in
      *  USD. None by default. */
     public fun hourly(): Map<String, Double> = emptyMap()
@@ -47,17 +68,33 @@ public interface HeadUpstreams {
 
 /** A provider that speaks openai-chat, as the listener relays an OpenAI-style client's requests to it. */
 public interface ChatServer {
-    /** Its API root, without a trailing slash. A provider that is several servers is asked where its pool says
-     *  instead ([HeadUpstreams.of]). */
+    /** Its API root without a trailing slash, used only when it has no pool. */
     public val base: String
 
     /** What a request to it carries in place of the caller's key: the provider's configured headers and its own key
      *  as it stands now. Blocking: the key may be read from its file. */
-    public fun headers(): Map<String, String>
+    public suspend fun headers(): Map<String, String>
 
     /** The chat request a client [sent], as the provider's server gets it. */
     public fun chat(sent: ByteArray): ChatAsk
 }
+
+/** Body limits from the live configuration governing the endpoint, not from the caller. */
+public data class ChatBodyLimits(val maxBytes: Int, val readTimeoutMs: Long)
+
+public fun interface ChatLimits {
+    public operator fun invoke(): ChatBodyLimits
+}
+
+/** Everything the native Chat relay needs from either a legacy head or a direct provider. */
+public data class ChatEndpoint(
+    val server: ChatServer,
+    val forwarded: List<String>,
+    val limits: ChatLimits,
+)
+
+/** A direct provider's native endpoint and the names grants can call it by. */
+public data class ProviderChat(val endpoint: ChatEndpoint, val callableAs: Set<String>)
 
 /** One chat request on its way to a provider's server: its [body], what reads the events of its answer when that is a
  *  stream ([stream]; null for a request that asks for none), what reads it when it is not ([whole]), what both read of
@@ -70,7 +107,24 @@ public data class ChatAsk(
     val model: String? = null,
 )
 
-public class UpstreamApi(private val upstreams: HeadUpstreams) {
+public class UpstreamApi(
+    private val upstreams: HeadUpstreams,
+    state: ServerState? = null,
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    private val policy = state?.let(::UpstreamStatePolicy)
+
+    internal fun observation(pool: UpstreamPool): PoolObservation? = upstreams.modelSnapshot(pool.provider)
+
+    internal val observations: List<PoolReadinessEvidence>
+        get() = upstreams.all().map { pool ->
+            val observed = observation(pool)
+            val snapshot = observed ?: PoolObservation(
+                pool.provider,
+                pool.probeStates.map { PoolMemberObservation(it, models = null) },
+            )
+            PoolReadinessEvidence(snapshot, modelAware = observed != null)
+        }
 
     /** Every upstream as it reads now: `{"upstreams": [{"provider", "name", "url", "healthy", "inflight"}]}`. */
     public fun list(): ServerAnswer {
@@ -92,36 +146,75 @@ public class UpstreamApi(private val upstreams: HeadUpstreams) {
                     }
                 },
             )
+            upstreams.availability()?.let { put("state", stateRow(it)) }
         }
         return ServerAnswer.Done(HttpStatusCode.OK, body)
+    }
+
+    internal fun externalRefusal(): UpstreamRefusal? =
+        upstreams.availability()?.let { policy?.refusal(it.signal, clock.instant()) }
+
+    private fun stateRow(reading: UpstreamStateReading): JsonObject = buildJsonObject {
+        val signal = reading.signal
+        put(
+            "state",
+            when (signal.state) {
+                UpstreamState.Up -> "up"
+                UpstreamState.Starting -> "starting"
+                is UpstreamState.Off -> "off"
+            },
+        )
+        put("until", (signal.state as? UpstreamState.Off)?.until?.toString())
+        put("message", policy?.refusal(signal, clock.instant())?.message ?: signal.message)
+        put("last_error", reading.lastError)
+        put("last_checked", reading.lastChecked?.toString())
     }
 
     /** The names a person can be set to prefer: every upstream of every pool, once each. */
     internal fun names(): List<String> = upstreams.all().flatMap { pool -> pool.upstreams.map { it.name } }.distinct()
 
-    /** The pool the head [head] sends its turns to; null when its provider is one server. */
-    internal fun pool(head: String): UpstreamPool? = upstreams.of(head)
+    /** The live pool used by [command], if one is configured. */
+    internal fun pool(command: ServedCommand): UpstreamPool? = when (command) {
+        is HeadCommand -> upstreams.of(command.key)
+        is ProviderCommand -> upstreams.ofProvider(command.key)
+        UnroutedDoor -> null
+    }
 
-    /** The provider of the head [head] as an OpenAI-style client reaches it; null when it does not speak openai-chat. */
-    internal fun chat(head: String): ChatServer? = upstreams.chat(head)
+    internal fun providerChat(provider: String): ProviderChat? = upstreams.providerChat(provider)
+
+    /** A legacy head supplies bounds and forwarded headers without being the relay's upstream. */
+    internal fun legacyChat(head: SharedHead): ChatEndpoint? = upstreams.chat(head.key)?.let { server ->
+        ChatEndpoint(server, forwarded(head.key)) {
+            ChatBodyLimits(head.maxRequestBytes(), head.requestReadTimeoutMs())
+        }
+    }
 
     /** The caller's headers the provider of the head [head] has named to ride on to it, by lowercase name. */
     internal fun forwarded(head: String): List<String> = upstreams.forwarded(head)
 
-    /** What [tokens] on [model] cost at the rate card of the head [head]'s provider; null when there is no card. */
-    internal fun price(head: String, model: String, tokens: ServedTokens): Double? =
-        upstreams.price(head, model, tokens)
+    /** What [tokens] on [model] cost, from [command]'s rate card rather than a coincidentally named head. */
+    internal fun price(command: ServedCommand, model: String, tokens: ServedTokens): Double? = when (command) {
+        is HeadCommand -> upstreams.price(command.key, model, tokens)
+        is ProviderCommand -> upstreams.providerPrice(command.key, model, tokens)
+        UnroutedDoor -> null
+    }
 
     /** Each provider paid for by the hour, with what it costs an hour in USD. */
     internal fun hourly(): Map<String, Double> = upstreams.hourly()
 
-    /** Why a turn for the head [head] cannot be served now, or null while its provider has a server up or is one
-     *  server: the sentence names the provider and each of its upstreams, which the person passes on to the
-     *  operator. */
-    internal fun noneUp(head: String): String? {
-        val pool = upstreams.of(head)?.takeUnless { it.up } ?: return null
-        val names = pool.upstreams.joinToString(", ") { it.name }
-        return "no upstream of ${pool.provider} is up ($names): none passed its last health check; " +
-            "a turn is served again as soon as one does"
+    /** The all-down diagnostic and the pool's recheck interval, from one health read. */
+    internal fun noneUp(command: ServedCommand): UpstreamRefusal? = pool(command)?.let(::noneUp)
+
+    internal fun noneUp(pool: UpstreamPool): UpstreamRefusal? {
+        val members = synchronized(pool) { if (pool.up) null else pool.upstreams } ?: return null
+        val why = if (members.isEmpty()) {
+            "no upstream of ${pool.provider} is available right now: its upstream source lists none; " +
+                "a turn is served as soon as one appears"
+        } else {
+            val names = members.joinToString(", ") { it.name }
+            "no upstream of ${pool.provider} is up ($names): none passed its last health check; " +
+                "a turn is served again as soon as one does"
+        }
+        return UpstreamRefusal(why, pool.recheckSeconds)
     }
 }

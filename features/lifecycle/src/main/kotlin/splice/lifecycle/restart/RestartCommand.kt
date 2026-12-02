@@ -6,20 +6,23 @@
 package splice.lifecycle.restart
 
 import splice.core.GATEWAY_VERSION
+import splice.core.SHIM_VERSION
 import splice.core.config.RunningJar
-import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
-import splice.daemonclient.Reading
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.lifecycle.upgrade.CompactionWait
+import splice.lifecycle.upgrade.CompactionWaitMode
+import splice.lifecycle.upgrade.InflightRead
 import splice.lifecycle.upgrade.JdkUpgradeInflight
-import splice.topology.LocalRowFindings
+import splice.topology.BootSettings
+import splice.topology.RetiredSettings
 import splice.topology.TopologyStatePaths
 
 /** The `restart` verb as a cohesive unit of behavior (Kotlin style law, 2026-08-15: main sources
@@ -31,7 +34,7 @@ public class RestartCommand(
     jar: RunningJar,
     private val coldStart: DaemonColdStart = DaemonColdStart(output, errors, env, jar),
     private val repair: ConfigRepair = ConfigRepair { false },
-    runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
+    checks: RestartChecks = RestartChecks(BootSettings(RetiredSettings(env))),
 ) {
 
     // The escalation ladder is a process lifecycle, not a control-plane request — it lives on
@@ -42,7 +45,7 @@ public class RestartCommand(
      *  diagnostic goes to [errors], because stdout belongs to the verb. */
     private val settings = DaemonSettings(errors)
 
-    private val topologyRead = RestartTopology(output, env, repair, runtimes)
+    private val topologyRead = RestartTopology(output, env, repair, checks)
 
     /** [expectedVersion] is what the restarted daemon must report: this CLI's own, or the release an
      *  upgrade just activated (the old CLI running `splice upgrade` is not the version coming up).
@@ -53,7 +56,10 @@ public class RestartCommand(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
         sockets: RestartSockets = RestartSockets { _, _ -> },
+        now: Boolean = false,
+        waitAll: Boolean = false,
     ): Boolean {
+        if (now) output.line("splice: --now is no longer needed; restarting without waiting")
         // Load topology once: controlPort AND the FALLBACK head ports come from it. The head ports feed
         // the stop check so a restart never declares success while a head port is still bound (F3).
         // A file that cannot serve stops the verb here, before anything is stopped: the daemon that
@@ -63,36 +69,65 @@ public class RestartCommand(
 
         // V4-395: before any stop or unit verb. A unit that is another home's is never this verb's to touch.
         val refusal = coldStart.foreignUnitRefusal(port)
-        val names = ListenerNames()
-        val heads = topology.heads.map { (key, head) -> names.head(key) to head.port }
-        val listeners = mapOf(names.control to port) + heads
+        val targets = RestartTargets(
+            listeners = topologyRead.listenerTargets(topology, port),
+            controlPort = port,
+            headPorts = topology.heads.values.map { it.port },
+            drainSeconds = topology.server.drainSeconds,
+        )
+        val policy = when {
+            !waitForCompactions -> WaitPolicy.NONE
+            waitAll -> WaitPolicy.ALL
+            else -> WaitPolicy.DEFAULT
+        }
         return if (refusal == null) {
-            restartOwn(listeners, port, expectedVersion, waitForCompactions, sockets)
+            restartOwn(targets, expectedVersion, policy, sockets)
         } else {
             output.line(refusal)
             false
         }
     }
 
-    /** The daemon on [port] is this home's, or no unit claims it: restart it through its unit when the
-     *  unit runs it, else stop it here (the head ports [tomlPorts] must free too) and cold-start. */
+    private enum class WaitPolicy { NONE, DEFAULT, ALL }
+
+    private data class RestartTargets(
+        val listeners: Map<String, ListenerSocketTarget>,
+        val controlPort: Int,
+        val headPorts: List<Int>,
+        val drainSeconds: Int,
+    )
+
+    /** The daemon on [targets.controlPort] is this home's, or no unit claims it: restart it through its unit when the
+     *  unit runs it, else stop it here (the head ports must free too) and cold-start. */
     private fun restartOwn(
-        listeners: Map<String, Int>,
-        port: Int,
+        targets: RestartTargets,
         expectedVersion: String,
-        waitForCompactions: Boolean,
+        policy: WaitPolicy,
         sockets: RestartSockets,
     ): Boolean {
+        val port = targets.controlPort
         val unit = coldStart.activeUnit()
         if (unit != null) {
-            if (waitForCompactions && DaemonProbe.healthVersion(port) != null) {
-                CompactionWait(output, JdkUpgradeInflight(env, port)).await()
+            val view = DaemonProbe.healthView(port)
+            if (policy != WaitPolicy.NONE && view != null) {
+                val mode = if (policy == WaitPolicy.ALL || view.process.launcher != SHIM_VERSION) {
+                    CompactionWaitMode.ALL_REQUESTED
+                } else {
+                    CompactionWaitMode.STOPS_WHOLE_ONLY
+                }
+                CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
             }
-            sockets.prepare(unit, listeners)
+            sockets.prepare(unit, targets.listeners)
             return restartThroughUnit(unit, port, expectedVersion)
         }
-        val tomlPorts = listeners.filterKeys { it != ListenerNames().control }.values.toList()
-        return if (stopIfRunning(port, tomlPorts, waitForCompactions)) {
+        val stopped = stopIfRunning(
+            port,
+            targets.headPorts,
+            policy != WaitPolicy.NONE,
+            policy == WaitPolicy.ALL,
+            targets.drainSeconds,
+        )
+        return if (stopped) {
             coldStart.ensureDaemon(port, expectedVersion).also { started ->
                 if (started) output.line("splice: daemon restarted")
             }
@@ -115,11 +150,20 @@ public class RestartCommand(
     // The env is the constructor's (the splitBrainChecks / DaemonSettings idiom) so the stop decision
     // and its message are drivable against a temp CLAUDEX_STATE_DIR — DR-174's arms drive THIS
     // function, not the helper under it.
-    internal fun stopIfRunning(port: Int, tomlPorts: List<Int>, waitForCompactions: Boolean = true): Boolean {
-        val running = DaemonProbe.healthVersion(port) ?: return true
+    internal fun stopIfRunning(
+        port: Int,
+        tomlPorts: List<Int>,
+        waitForCompactions: Boolean = true,
+        waitAll: Boolean = false,
+        drainSeconds: Int = 0,
+    ): Boolean {
+        val running = running(port) ?: return true
         val key = stopKeyOrExplain() ?: return false
-        if (waitForCompactions) CompactionWait(output, JdkUpgradeInflight(env, port)).await()
-        val scope = stopScope(DaemonProbe.headPorts(port, key), tomlPorts)
+        if (waitForCompactions) {
+            val mode = if (waitAll) CompactionWaitMode.ALL_REQUESTED else CompactionWaitMode.ALL_NO_UNIT
+            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+        }
+        val scope = StopScope(DaemonProbe.headPorts(port, key), tomlPorts)
         scope.unseen?.let { why ->
             output.line(
                 "splice: WARNING: could not enumerate this daemon's head ports ($why). The stop check " +
@@ -128,9 +172,22 @@ public class RestartCommand(
             )
         }
         output.line("splice: stopping daemon $running on :$port…")
-        return daemonStop.stopDaemon(port, key, scope.ports).also { stopped ->
+        // The daemon's own count, heads and gateway routes alike; a read that could not count is no zero.
+        val inFlight = (JdkUpgradeInflight(env, port)() as? InflightRead.Count)?.turns
+        return daemonStop.stopDaemon(port, key, scope.ports, drainSeconds, inFlight).also { stopped ->
             if (!stopped) output.line("splice: the daemon did not stop; terminate it manually and retry")
         }
+    }
+
+    /** How the daemon on [port] is named as it is stopped: its version, or that it is slow to answer; null when there
+     *  is no splice daemon there to stop. A daemon too busy to answer /health in the probe's window is still one to
+     *  stop: taken for none, the cold start after it found the port held, and the restart failed with the old daemon
+     *  still serving. */
+    private fun running(port: Int): String? = when (val probe = DaemonProbe.healthProbe(port)) {
+        is DaemonProbe.HealthProbe.Up -> probe.view.version
+        is DaemonProbe.HealthProbe.Slow -> "(slow to answer)"
+        // Nothing listens, or what listens is no splice daemon: there is nothing of ours to stop.
+        DaemonProbe.HealthProbe.Down, is DaemonProbe.HealthProbe.Odd -> null
     }
 
     /** DR-174: the stop key, or null having SAID which of the two states it is.
@@ -155,28 +212,4 @@ public class RestartCommand(
             }
         }
     }
-
-    /** A refused /api/heads leaves the toml's ports to stand alone. A malformed one is a running daemon whose
-     *  heads cannot be listed, so the scope stays degraded whatever the toml names. */
-    internal fun stopScope(live: Reading<List<Int>>, tomlPorts: List<Int>): StopScope {
-        val ports = ((live as? Reading.Answered)?.value.orEmpty() + tomlPorts).distinct()
-        val unseen = when {
-            live is Reading.Malformed -> "/api/heads answered with a list this CLI cannot read"
-            ports.isEmpty() -> "splice.toml names no head and /api/heads named none or was unreachable"
-            else -> null
-        }
-        return StopScope(ports, unseen)
-    }
-}
-
-/** Which ports a stop must see FREED, and whether that list can be trusted.
- *
- *  The union is deliberate: the running daemon's own list is authoritative, and the toml's ports are
- *  kept alongside it so a head the daemon failed to start — and therefore never lists — is still
- *  checked. Extra ports only ever make the stop check stricter. [unseen] names why the list cannot be
- *  trusted: neither source named a port, where an empty list makes `headPorts.none {}` vacuously true, or the
- *  daemon answered with a list it could not read. The caller announces the weakened check rather than
- *  let it pass as a clean stop. */
-internal data class StopScope(val ports: List<Int>, val unseen: String?) {
-    val degraded: Boolean get() = unseen != null
 }

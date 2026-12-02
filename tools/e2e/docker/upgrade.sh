@@ -88,7 +88,7 @@ PRE04_STATE="$HOME/.claude-codex/state"
 
 jar_version() { java -jar "$1" version 2>/dev/null | sed -n 's/^splice //p' | head -1; }
 FROM_VERSION="$(jar_version "$FROM/splice.jar")"
-CANDIDATE_VERSION="$(jar_version "$ARTIFACTS/splice.jar")"
+CANDIDATE_VERSION="$(jar_version "$CANDIDATE_JAR")"
 in_dir() { cd "$1" && shift && "$@"; }
 daemon_pid() { pgrep -u "$(id -un)" -f 'splice.jar daemon' | head -1; }
 health_version() { curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" | bun "$LIB_TS" field - version; }
@@ -510,7 +510,7 @@ handover() {
     target="$(readlink "$fd" 2>/dev/null)"
     case "$target" in */splice.jar*) jar_sha="$(sha256sum < "$fd" | cut -d' ' -f1)"; echo "fd $fd -> $target"; break ;; esac
   done
-  want="$(sha256sum < "$ARTIFACTS/splice.jar" | cut -d' ' -f1)"
+  want="$(sha256sum < "$CANDIDATE_JAR" | cut -d' ' -f1)"
   version="$(health_version)"
   echo "daemon pid $pid (was $old); /health version $version; open jar ${jar_sha:0:16}…, candidate ${want:0:16}…"
   ! kill -0 "$old" 2>/dev/null || { echo "the $FROM_TAG daemon (pid $old) is still alive"; return 1; }
@@ -556,7 +556,7 @@ old_session_turn() {
 step "a session launched under $FROM_TAG keeps working: its env (the management key) still runs a turn" in_dir "$HOME" old_session_turn
 
 step "head contract after relaunch: claudex (turn key, 0600 header file, roster, packaging)" \
-  head_contract claudex gpt-5-codex 272000 "gpt-5-codex:272000"
+  head_contract claudex claude-codex--gpt-5-codex 272000 "gpt-5-codex:272000"
 
 # The same relaunch, from the release notes' side: the key lives in <state>/turn-auth-header and
 # nowhere a process listing or a settings file would show it.
@@ -608,7 +608,7 @@ step "wrapper turn after the upgrade: claude-mockchat -p through its head" in_di
 # the one the 0.3.2 turns left on disk, so the candidate serving it is retention and nothing else.
 # `entries` is the usage file's own turn count, which only a turn writes.
 quota_survives() {
-  curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" | bun "$LIB_TS" usage-head claude-kimi 1 42 "record:$PRIVATE/kimi-tokens.pre"
+  curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-tokens.pre"
 }
 step "quota: the candidate serves the reading $FROM_TAG's turns left, before a turn of its own" quota_survives
 
@@ -643,7 +643,7 @@ kimi_reads() {
   # candidate wrote its OWN turn is the output tokens over the window, recorded before the turn and required
   # to be higher after it, which no bucketing can hide.
   curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/usage" |
-    bun "$LIB_TS" usage-head claude-kimi 1 77 "above:$PRIVATE/kimi-tokens.pre"
+    bun "$LIB_TS" usage-head kimi 1 77 "above:$PRIVATE/kimi-tokens.pre"
 }
 step "the 0.3.2 Kimi credential still signs in: x-api-key from its file, with the five X-Msh-* headers" \
   in_dir "$WORK" kimi_reads
@@ -668,7 +668,7 @@ perf_survives() {
   bun "$LIB_TS" perf-rows "$state/claudex-perf.jsonl" "$floor" || return 1
   out="$(splice perf </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out" | head -30
-  grep -q 'claudex' <<<"$out" || { echo "splice perf names no claudex rows"; return 1; }
+  grep -qE '^\s*codex\s+[0-9]+ turn\(s\)' <<<"$out" || { echo "splice perf names no codex rows"; return 1; }
   echo "the candidate reports the $floor or more rows $FROM_TAG's turns wrote"
 }
 step "perf: the candidate reports the per-turn rows $FROM_TAG's turns wrote" perf_survives
@@ -761,7 +761,7 @@ rotate_mgmt_key() {
 step "rotation: key deleted, daemon stopped, \`splice restart\` mints a fresh key; the old one is refused" rotate_mgmt_key
 
 header_follows() {
-  head_contract claudex gpt-5-codex 272000 "gpt-5-codex:272000" >/dev/null || { echo "the relaunch after rotation failed its contract"; return 1; }
+  head_contract claudex claude-codex--gpt-5-codex 272000 "gpt-5-codex:272000" >/dev/null || { echo "the relaunch after rotation failed its contract"; return 1; }
   if sha256sum < "$(resolve_state_dir)/turn-auth-header" | cmp -s - "$PRIVATE/header.pre-rotation"; then
     echo "turn-auth-header still holds the pre-rotation key after a launch"; return 1
   fi

@@ -7,6 +7,31 @@ no profile for ("add Bedrock", "can splice talk to X?"). Every field named here 
 default in `toml-reference.md`. How to edit `splice.toml` safely (backup, check, diff, restart) is in
 `operations.md`, sections 3 to 5. Never write a key into `splice.toml`.
 
+## 0. Custom heads are deprecated
+
+Custom heads (a head's own command and its own Claude folder) are deprecated and will be removed in a coming release
+(Nov 19, 2026). A provider and its login, and the head that serves them, stay: they are how the Splice gateway serves
+those models. What goes is the command and its folder. One `claude` through the Splice gateway replaces them, and
+every session, a head's command's included in this release, starts Claude Code in its gateway mode:
+
+- `ANTHROPIC_BASE_URL` the Splice gateway (`http://127.0.0.1:<control port>/desktop`, `splice claude --json`'s `door`),
+  `ANTHROPIC_AUTH_TOKEN` the terminal's key, `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, `ANTHROPIC_MODEL` the
+  selector it starts on, and no `CLAUDE_CODE_USE_*` switch (discovery does not run while one is set).
+- `/model` is the gateway's `GET /v1/models` answer: every model of every head in the gateway, once, in splice.toml's
+  order of heads. A Claude model is listed by its bare id (`claude-opus-5-5`) and folds into Claude Code's alias row; a
+  selector with neither `claude` nor `anthropic` in it (a hand-written `discovery_prefix`) is listed as
+  `claude-<selector>`; every other by its selector.
+- splice writes no model list for any session: no `modelPicker`, `availableModels`, `enforceAvailableModels`,
+  `modelOverrides`, `additionalModelOptionsCache` or tier variables. A head's `models` and `model_slots` say what the
+  gateway lists and runs for that head, not a list of the head's own.
+- A head that forwards the person's own Claude login keeps its own way to Anthropic this release, with no list of
+  splice's either.
+
+So adding a provider is how a new backend reaches every session: its models show in `claude`'s `/model` once it is
+signed in. Don't offer a new head's command to type. `splice claude retire --all` retires the heads a machine still has,
+`splice claude restore` brings one back, and `splice claude check` says whether `claude` on the Splice gateway is the
+one way, with the one list.
+
 ## 1. Provider, head, command
 
 - A **provider** is one upstream: `dialect` (the wire splice speaks to it), `base_url`, `auth`, optional
@@ -15,7 +40,8 @@ default in `toml-reference.md`. How to edit `splice.toml` safely (backup, check,
   turn for one provider. Table `[heads.<key>]`, with `provider = "<key>"` and a port no other head and not
   the control plane uses. Many heads may share one provider.
 - A **command** is the wrapper the person types to start Claude Code on a head, `[heads.<key>.claude]
-  command`. `splice install <command>` links it into `~/.local/bin`.
+  command`. `splice install <command>` links it into `~/.local/bin`. Deprecated and going in a coming release
+  (section 0): the person types `claude` and `/model <selector>` instead.
 - Claude Code sees each model row as `<discovery_prefix><id>`. A turn on an id that no declared or discovered
   row names is refused before it reaches the upstream.
 
@@ -145,7 +171,7 @@ not sent there (unverified).
    declare the rows yourself.
 5. Claude Code sends tools on every turn, so a model that cannot call tools is no use as a head.
 
-Source: README.md, "Local models" (lines 718-720, "Claude Code needs tools on every turn");
+Source: `docs/wiki/providers-and-accounts.md#local-models`;
 integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/PassthroughEventRouter.kt (lines 31-49);
 features/models/src/main/kotlin/splice/models/list/ModelsProbe.kt (lines 112-122).
 
@@ -158,8 +184,9 @@ Each recipe below ends with these checks. Steps 3 to 5 need the person's yes.
    cloud head.
 3. The key: the person runs `splice key set <ENV name from auth.env>`, a masked prompt. A stored key is used by
    the next request, with no restart. A new head's command, `<command> login`, does the same.
-4. `splice restart`. Say first that it cuts every turn in flight on the machine, yours included, and that
-   sessions retry on their own. A new provider or head is read only at boot.
+4. `splice restart`. Under splice's systemd unit, answers already arriving finish (except on Muse or a local runtime
+   with `slot_affinity`) and turns not yet answering retry; outside the unit, running turns are cut and retry. Say so
+   first. A new provider or head is read only at boot.
 5. `splice install <command>` links the new command.
 6. `splice status` shows the head and its port. `splice logs --tail 100` shows a line
    `[<head>] models: ...` saying what the endpoint listed, or why it listed nothing.
@@ -170,8 +197,7 @@ Each recipe below ends with these checks. Steps 3 to 5 need the person's yes.
    ```
 
 Source: app/src/main/kotlin/splice/app/cli/ConfigPreflight.kt; features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DoctorCommand.kt
-(lines 64-67); app/src/main/kotlin/splice/app/cli/auth/KeyCommand.kt; README.md (lines 190-193, keys.toml read on
-every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
+(lines 64-67); app/src/main/kotlin/splice/app/cli/auth/KeyCommand.kt; `docs/wiki/providers-and-accounts.md#credential-locations` (keys.toml is read on every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
 Details of each verb: `cli.md`.
 
 ## 6. Recipes
@@ -200,8 +226,7 @@ Use it for a second account or key, another default model, or other knobs on the
    It is the person's to run.
 4. Verify with section 5.
 
-Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); README.md, "A second head on the
-same provider"; features/configuration/src/main/kotlin/splice/configuration/add/AddArgs.kt (usage line).
+Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`; features/configuration/src/main/kotlin/splice/configuration/add/AddArgs.kt (usage line).
 
 ### 6.2 An OpenAI-compatible vendor with an API key (move 1, maybe 3)
 
@@ -290,7 +315,7 @@ features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt (lines 234-24
    serves, or a model it says cannot call tools refuses boot while the runtime is up.
 3. Verify with section 5. Here `splice doctor --live` does call the runtime: one streamed tool call per row.
 
-Source: app/src/main/resources/splice.example.toml (lines 242-282); README.md (lines 718-733).
+Source: app/src/main/resources/splice.example.toml (lines 242-282); `docs/wiki/providers-and-accounts.md#local-models`.
 
 ### 6.5 AWS Bedrock, Claude through the Messages endpoint (move 1 and 3)
 

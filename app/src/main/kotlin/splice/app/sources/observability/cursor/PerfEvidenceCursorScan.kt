@@ -6,6 +6,7 @@ import splice.app.sources.observability.PerfEvidenceDuplicate
 import splice.app.sources.observability.PerfEvidenceInventory
 import splice.app.sources.observability.PerfEvidenceSeen
 import splice.core.perf.observation.PerfObservation
+import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.usage.perf.history.PerfEvidenceCursorRequest
 import java.io.IOException
@@ -42,7 +43,8 @@ internal class PerfEvidenceCursorScan(
                 null
             } catch (failure: PerfReadRefusal) {
                 failure.issue.code
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("perf_evidence_cursor_scan.segment_io", failure)
                 "cursor_read_error"
             }
             if (issue != null) {

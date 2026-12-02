@@ -12,7 +12,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import splice.accounts.signin.LoginStatus
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -31,7 +30,6 @@ internal class AddViews {
         put("requires_key", p.provider.requiresKey)
         put("base_url", p.baseUrl)
         put("head_key", p.head.key)
-        put("command", p.head.command)
         putJsonArray("asks") {
             if (p.head.key.isEmpty()) add("name")
             if (p.baseUrl == null) add("base_url")
@@ -45,13 +43,12 @@ internal class AddViews {
         val kind = c.provider.auth.kind
         put("id", s.id)
         put("key", c.key)
-        put("command", c.command)
         val signInBy = signInBy(kind, c.resolved.provider.requiresKey)
         put("sign_in_by", signInBy)
         put("key_env", if (signInBy == SIGN_IN_KEY) console.keyEnv(s) else null)
         put("sign_in", console.signInStatus(s)?.let(::login) ?: JsonNull)
         put("checks", s.checks?.let(::checks) ?: JsonNull)
-        put("saved", s.saved?.let { saved(c, it) } ?: JsonNull)
+        put("saved", s.saved?.let(::saved) ?: JsonNull)
     }
 
     fun checks(rows: List<AddCheck>): JsonArray = buildJsonArray {
@@ -70,13 +67,12 @@ internal class AddViews {
         }
     }
 
-    /** GET /api/add-model: each OpenRouter head with the catalogue rows its roster does not reach yet. */
+    /** GET /api/add-model: each OpenRouter provider with the catalogue rows it does not declare yet. */
     fun offers(listed: AddModelListed.Listed): JsonObject = buildJsonObject {
         put("path", listed.path.toString())
-        putJsonArray("heads") {
+        putJsonArray("providers") {
             listed.offers.forEach { offer ->
                 addJsonObject {
-                    put("head", offer.headKey)
                     put("provider", offer.providerKey)
                     putJsonArray(MODELS) { offer.remaining.forEach { add(model(it)) } }
                 }
@@ -84,10 +80,10 @@ internal class AddViews {
         }
     }
 
-    /** POST /api/add-model: what reached the roster, and the restart that makes it reachable. */
+    /** POST /api/add-model: what reached the provider, and the restart that makes it reachable. */
     fun added(a: AddModelOutcome.Added): JsonObject = buildJsonObject {
         put("path", a.path.toString())
-        put("head", a.headKey)
+        put("provider", a.providerKey)
         putJsonArray("added") { a.ids.forEach { add(it) } }
         put("restart", restart(a.restart))
     }
@@ -96,17 +92,7 @@ internal class AddViews {
     fun failure(rows: List<AddCheck>): String =
         rows.firstOrNull { !it.ok }?.let { "The ${it.name} check failed: ${it.detail}." } ?: "A check failed."
 
-    private fun saved(c: AddCandidate, saved: AddSaved): JsonObject = buildJsonObject {
-        putJsonObject("wrapper") {
-            when (val link = saved.link) {
-                AddLinked.Linked -> put("linked", true)
-                is AddLinked.NotLinked -> {
-                    put("linked", false)
-                    val why = link.why?.let { " ($it)" }.orEmpty()
-                    put("error", "The ${c.command} command was not linked$why; run splice install ${c.key}.")
-                }
-            }
-        }
+    private fun saved(saved: AddSaved): JsonObject = buildJsonObject {
         put("restart", restart(saved.restart))
     }
 

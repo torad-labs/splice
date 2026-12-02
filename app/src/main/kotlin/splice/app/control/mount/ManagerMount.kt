@@ -1,6 +1,6 @@
-// NEW: Oct 15, 2026 (the splice manager) — the composer's three rows: the manager's state, its start and its head
+// NEW: Oct 15, 2026 (the splice manager) — the composer's two rows: the manager's state and its start
 // (ManagerSession). The machinery is Sessions' and Teams' own: the one drive every pane is reached through, the head
-// commands a team member starts under, the registry's arrival, and Continue on over the listing Sessions draws.
+// commands a team member starts under, and the registry's arrival.
 package splice.app.control.mount
 
 import io.ktor.server.request.receiveText
@@ -14,9 +14,7 @@ import splice.app.manager.ManagerHome
 import splice.client.CLAUDE_PROJECTS_DIRECTORY
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.config.ConfigService
-import splice.core.config.UserHome
 import splice.core.session.SessionLines
-import splice.sessions.http.SessionContinue
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.manager.ManagerDrive
 import splice.sessions.manager.ManagerPointerStore
@@ -54,15 +52,6 @@ internal class ManagerMount(
                 projectsDirectory = CLAUDE_PROJECTS_DIRECTORY,
                 suffix = TRANSCRIPT_SUFFIX,
             ),
-            continueOn = SessionContinue(
-                drive = wiring.drive,
-                commands = commands,
-                handover = RegistryHandover(sessions, ProcessWaiter()),
-                // the listing Sessions draws, as its own Continue on reads it
-                registry = wiring.listed,
-                home = UserHome.dir(),
-                ledger = wiring.moveLedger,
-            ),
         ),
         lines = lines,
     )
@@ -74,13 +63,6 @@ internal class ManagerMount(
             guard.guarded(call) {
                 val body = call.receiveText()
                 withContext(blockingIo) { manager.startJson(body) }.send(call)
-            }
-        }
-        route.post("/api/manager/head") {
-            // a move of the running manager is Continue on's: it waits on tmux and the old client's exit
-            guard.guarded(call) {
-                val body = call.receiveText()
-                withContext(blockingIo) { manager.headJson(body) }.send(call)
             }
         }
     }

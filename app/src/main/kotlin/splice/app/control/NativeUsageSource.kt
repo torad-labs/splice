@@ -2,6 +2,7 @@
 package splice.app.control
 
 import splice.accounts.claude.ClaudeLoginPlacesSource
+import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.core.usage.QuotaSnapshot
@@ -13,11 +14,14 @@ import splice.usage.quota.UsageView
 
 /** Preserve counters and probe admission while reading the same native account snapshot as Accounts. */
 internal class NativeUsageSource(
-    private val head: ManagedHead,
+    /** The key the provider's books and its native places are kept under. */
+    private val key: String,
+    private val usage: HeadUsageSource,
+    private val accounts: HeadAccountPoolSource?,
     private val native: ClaudeLoginPlacesSource,
-) : HeadUsageSource by head.sources.usage {
+) : HeadUsageSource by usage {
     override fun snapshot(): UsageView {
-        val pool = head.authSurface.accountPool?.view(null)
+        val pool = accounts?.view(null)
         val selected = pool?.selectedLabel?.let { pool.selectedAccount() }
         val quota = if (pool?.selectionUnknown == true) {
             null
@@ -27,13 +31,13 @@ internal class NativeUsageSource(
             nativeQuota(pool)
         }
         // No native observation means no quota, never another credential's aggregate fallback.
-        return head.sources.usage.snapshot().copy(quota = quota)
+        return usage.snapshot().copy(quota = quota)
     }
 
     private fun nativeQuota(pool: HeadAccountPoolView?): QuotaView? {
         val owner = native()
-        val views = owner?.places().orEmpty().filter { it.head == head.head.key }
-        val carrying = owner?.carrying(head.head.key)
+        val views = owner?.places().orEmpty().filter { it.head == key }
+        val carrying = owner?.carrying(key)
         val carried = views.singleOrNull { it.id == carrying }?.quota
         return carried?.let(::quotaView) ?: if (pool?.accounts?.any { it.label.startsWith("native:") } == true) {
             pool.nextTargetLabel?.takeIf { target -> pool.accounts.any { it.label == target } }

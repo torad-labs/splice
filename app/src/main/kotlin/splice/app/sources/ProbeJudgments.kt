@@ -10,6 +10,7 @@ package splice.app.sources
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.head.usage.BucketBytes
 import splice.head.usage.BucketCost
@@ -120,19 +121,26 @@ internal class ProbeJudgments(private val files: PerfReadFiles) {
             }
             val text = json.encodeToString(SavedJudgments.serializer(), SavedJudgments(marks, hours, TEAR_RULE))
             SecureFile.writeAtomic0600(path, text)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // The answers still stand in memory for this run.
+            HandledFailures.record("probe_judgments.save", failure)
         }
     }
 
-    private fun decoded(): SavedJudgments? = try {
-        json.decodeFromString(SavedJudgments.serializer(), Files.readString(path))
-    } catch (_: IOException) {
-        null
-    } catch (_: SerializationException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun decoded(): SavedJudgments? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.decodeFromString(SavedJudgments.serializer(), Files.readString(path))
+        } catch (failure: IOException) {
+            HandledFailures.record("probe_judgments.load_io", failure)
+            null
+        } catch (failure: SerializationException) {
+            HandledFailures.record("probe_judgments.load_serialization", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("probe_judgments.load_invalid", failure)
+            null
+        }
     }
 
     private fun sums(bucket: EconomicsBucket): SavedProbeSums = SavedProbeSums(

@@ -16,6 +16,8 @@
 // one: a bundle of named values is not a wide function.
 package splice.app.cli.setup
 
+import splice.app.cli.hook.StreamTerminal
+import splice.core.terminal.TerminalOutput
 import splice.terminal.ConsolePresence
 import splice.terminal.KeyReader
 import splice.terminal.MultiSelectPrompt
@@ -35,7 +37,27 @@ internal data class SetupPrompts(
         MultiSelectPrompt(KeyReader(System.`in`), TerminalMode(), System.out)
             .ask(question, options, initial, minimum = 1)
     },
+    /** Optional side-by-side launchers (`claude-splice` CLI shortcut + OS Applications folder launcher). */
+    val pickLaunchers: HeadPicker = HeadPicker { options, initial ->
+        MultiSelectPrompt(KeyReader(System.`in`), TerminalMode(), System.out)
+            .ask("Optional side-by-side launchers (Enter to skip)", options, initial, minimum = 0)
+    },
+    /** Optional harnesses to sync Splice MCP servers to (`claude`, `agy`, `codex`). */
+    val pickMcpHarnesses: HeadPicker = HeadPicker { options, initial ->
+        MultiSelectPrompt(KeyReader(System.`in`), TerminalMode(), System.out)
+            .ask("Harnesses to sync with Splice MCP (Enter to skip)", options, initial, minimum = 0)
+    },
     val spinner: Spinner = Spinner(),
     /** Whether anyone is watching: it decides which heads start ticked, never what is offered. */
     val hasConsole: ConsolePresence = ConsolePresence { System.console() != null },
-)
+) {
+    /** Reads numbered menu choices on a terminal; returns null when no console is attached. */
+    internal var readLine: LineReader = ConsoleLineReader
+
+    /** Numbered interactive choice helper wired to this prompt bundle's frame and console. */
+    fun recovery(): SetupRecovery = SetupRecovery(
+        out = TerminalOutput { frame.step(it) },
+        interactive = StreamTerminal { hasConsole() },
+        readLine = readLine,
+    )
+}

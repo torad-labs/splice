@@ -46,6 +46,7 @@ package splice.core.storage
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.FileIoTask
+import splice.core.util.HandledFailures
 import splice.core.util.JsonlSink
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
@@ -97,9 +98,9 @@ private object MidnightSweeps {
         }
     }
 
-    /** Hands [sweep] to the file lane after [delayMs]; a lane that refuses it then clears [armed]. */
-    fun after(delayMs: Long, armed: AtomicBoolean, sweep: FileIoTask) {
-        val handOver = Runnable { if (!AsyncFileIo.submit(task = sweep)) armed.set(false) }
+    /** Hands [sweep] to the file lane after [delayMs], owned by [owner]; a lane that refuses it then clears [armed]. */
+    fun after(delayMs: Long, armed: AtomicBoolean, owner: Path, sweep: FileIoTask) {
+        val handOver = Runnable { if (!AsyncFileIo.submit(owner = owner, task = sweep)) armed.set(false) }
         val _ = timer.schedule(handOver, delayMs, TimeUnit.MILLISECONDS)
     }
 }
@@ -152,8 +153,8 @@ public class ActivityDays(
         armMidnightSweep(now)
         val today = day(now)
         val file = dir.resolve("$prefix-$today.jsonl")
-        return AsyncFileIo.submit {
-            Cancellables.discard(
+        return AsyncFileIo.submit(owner = dir) {
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     AutoCloseable(record::finished).use {
                         // A reason this dir stayed open is not said per append: it sits inside the state dir,
@@ -177,8 +178,7 @@ public class ActivityDays(
                         if (sweptFor.getAndSet(today) != today) sweep(today)
                     }
                 }.also { if (it.isFailure) AsyncFileIo.reportWriteFailure() },
-                "a best-effort metadata row on the file lane; AsyncFileIo counts lane drops, and a failed " +
-                    "append must not surface on the turn that produced it",
+                "activity_days.append_row",
             )
         }
     }
@@ -203,10 +203,9 @@ public class ActivityDays(
     public fun cut(): DayLinesKept = DayLinesKept(dir, prefix)
 
     /** Deletes day files older than the retention window, relative to [today]. */
-    private fun sweep(today: LocalDate) = Cancellables.discard(
+    private fun sweep(today: LocalDate) = HandledFailures.recordResult(
         Cancellables.runCatchingCancellable { files.deleteBefore(oldestKept(today)) },
-        "a directory that cannot be listed now is swept again at the next midnight, the next start and the " +
-            "first append of a new day, and reads already leave out every day past the window",
+        "activity_days.sweep_expired",
     )
 
     /** Queues the next sweep for the UTC midnight after [now], once; each run reads the clock once,
@@ -218,7 +217,7 @@ public class ActivityDays(
     private fun armMidnightSweep(now: Long) {
         if (!armed.compareAndSet(false, true)) return
         val midnight = day(now).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        MidnightSweeps.after(maxOf(minOf(midnight - now, maxSweepWaitMs), MIN_SWEEP_GAP_MS), armed) {
+        MidnightSweeps.after(maxOf(minOf(midnight - now, maxSweepWaitMs), MIN_SWEEP_GAP_MS), armed, dir) {
             armed.set(false)
             val at = clock()
             try {

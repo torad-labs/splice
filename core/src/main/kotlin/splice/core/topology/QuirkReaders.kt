@@ -17,7 +17,8 @@ public object QuirkReaders {
             "websocket summary_delivery code_mode code_mode_workers code_mode_timeout_ms code_mode_heap",
             "code_mode_memory_mb code_mode_models tool_surface",
         ).forEach { put(it, responses) }
-        words("reasoning_effort chat_effort_vocabulary stream_usage slot_affinity").forEach { put(it, chat) }
+        words("reasoning_effort chat_effort_vocabulary stream_usage slot_affinity replay_reasoning")
+            .forEach { put(it, chat) }
         words(
             "mfjs block_allowlist strip_cache_control synthesize_signatures map_thinking_adaptive",
             "strip_sampling_params reanchor_prefill",

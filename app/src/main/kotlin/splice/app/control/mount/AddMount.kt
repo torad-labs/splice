@@ -30,7 +30,9 @@ internal class AddMount(
     shutdown: ShutdownDaemon,
     log: LogSink,
 ) {
-    private val restart = SaveRestart(restarts, shutdown, ports)
+    /** The daemon's restart as a save takes it, which a sign-in to a login the running command does not hold
+     *  takes too (AccountsMount). */
+    internal val restart: AddDaemonRestart = SaveRestart(restarts, shutdown, ports)
     private val routes = AddRoutes(AddConsoleSource { ports.add }, restart, log)
     private val models = AddModelRoutes(AddConsoleSource { ports.add }, restart, log)
 
@@ -55,7 +57,12 @@ private class SaveRestart(
     private val ports: ConsolePorts,
 ) : AddDaemonRestart {
     override fun take(): AddRestartTaken = when (
-        val taken = restarts.take(false, ports.lifecycle.restartBy(shutdown), ports.lifecycle.supervised)
+        val taken = restarts.take(
+            now = false,
+            shutdown = ports.lifecycle.restartBy(shutdown),
+            supervised = ports.lifecycle.supervised,
+            handsOver = ports.lifecycle.handsOver(),
+        )
     ) {
         is RestartTaken.Refused -> AddRestartTaken.Refused(taken.reason)
         is RestartTaken.Accepted -> when (val phase = taken.phase) {

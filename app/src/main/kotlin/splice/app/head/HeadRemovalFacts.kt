@@ -9,6 +9,7 @@ import splice.app.control.SessionHeadAdapter
 import splice.app.sources.PerfRowsFileSource
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
@@ -34,6 +35,11 @@ internal class HeadRemovalFacts(
     fun liveOn(key: String): List<SessionRecord> = sessions()?.read().orEmpty()
         .filter { it.head == key && it.availability == SessionAvailability.LIVE }
 
+    /** head-catalog (gw-retire): every session whose process still runs on [key], heard from lately or not (a STALE
+     *  one is alive and quiet), which retiring the head's command refuses on. */
+    fun runningOn(key: String): List<SessionRecord> = sessions()?.read().orEmpty()
+        .filter { it.head == key && it.availability != SessionAvailability.GONE }
+
     fun sessionList(records: List<SessionRecord>) = buildJsonArray {
         records.forEach { record ->
             add(
@@ -47,7 +53,13 @@ internal class HeadRemovalFacts(
 
     fun requestsOf(key: String): Int = Cancellables.runCatchingCancellable {
         PerfRowsFileSource(statePaths.perfStatsFile(key), statePaths.perfArchiveDir).window(0).rows.size
-    }.fold(onSuccess = { it }, onFailure = { 0 })
+    }.fold(
+        onSuccess = { it },
+        onFailure = { failure ->
+            HandledFailures.record("head_removal.count_requests", failure)
+            0
+        },
+    )
 
     /** The transcripts the command's sessions wrote, which stay readable from Sessions. */
     fun sessionsOf(key: String): Int {
@@ -55,6 +67,12 @@ internal class HeadRemovalFacts(
         if (!Files.isDirectory(root)) return 0
         return Cancellables.runCatchingCancellable {
             Files.walk(root).use { walk -> walk.filter { it.extension == "jsonl" }.count().toInt() }
-        }.fold(onSuccess = { it }, onFailure = { 0 })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("head_removal.count_sessions", failure)
+                0
+            },
+        )
     }
 }

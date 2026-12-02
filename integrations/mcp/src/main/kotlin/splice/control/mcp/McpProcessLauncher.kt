@@ -5,6 +5,7 @@ package splice.control.mcp
 import splice.client.mcp.McpServerProvenance
 import splice.client.mcp.McpServerSpec
 import splice.core.config.UserHome
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Path
@@ -70,7 +71,8 @@ internal class McpStderr(private val log: LogSink) {
                         }
                     }
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                HandledFailures.record("mcp.process_launcher.stderr_read", failure)
                 if (process.isAlive) log("[mcp-host] $name: child stderr could not be read\n")
             }
         }.apply {

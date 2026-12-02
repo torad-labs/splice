@@ -139,26 +139,42 @@ field and every earlier layer. No projects table = V4-36's bytes. Resolver:
 splice is used through its **door** (docs/specs/door-default.md): the terminal's plain `claude`, launched through
 splice, talks to `/door` on the control port with a terminal key of its own (`TerminalCaller`), and Claude Desktop's
 Code tab talks to the same door with Desktop's key (`DesktopCaller`); `/desktop`, the path before 0.6.4, still answers.
-The door has one starting model, the terminal lane's (`ClaudeLane.starting`), for every caller: Desktop has none of
-its own. The model a turn names picks the head
-(`DoorRouting`); the picker lists the models of the heads signed in with an OAuth login. A launch on the door sets
-Claude Code's Mantle variables, `ANTHROPIC_MODEL` and `DISABLE_LOGIN_COMMAND`/`DISABLE_LOGOUT_COMMAND`, lays a
-`--settings` overlay carrying the picker and the hook that answers `/login`, and sets no `CLAUDE_CONFIG_DIR`. The one
-file it lays in `~/.claude` is its bare `/login`, `commands/login.md` (`DoorLogin`), which opens the accounts page
+Each caller starts on a model of its own: the terminal's `claude` on the lane's (`ClaudeLane.starting`), Claude Desktop
+on the one `splice desktop on --model` names, which its picker lists first (`DesktopSwitch`). The model a turn names
+picks the head
+(`DoorRouting`); `/model` lists the gateway's models (`GET /door/v1/models`). A launch on the door starts Claude
+Code in its gateway mode (`ANTHROPIC_BASE_URL` at the Splice gateway, the terminal key as `ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, no `CLAUDE_CODE_USE_*` switch), sets `ANTHROPIC_MODEL` and
+`DISABLE_LOGIN_COMMAND`/`DISABLE_LOGOUT_COMMAND`, sets the client's timers, windows and `NO_PROXY` as a head's launch
+does (`LaunchClientTimers`, `LaunchModelEnvironment`, `LaunchAmbient`), lays a `--settings` overlay carrying the hook
+that answers `/login`, no model list, and in its `env` every non-secret value of the launch with each provider switch
+`0` and every other credential, tier and model option empty (so a settings file cannot outrank them; the key never
+goes in it), and sets no `CLAUDE_CONFIG_DIR`. The one file it lays in `~/.claude` is its bare `/login`,
+`commands/login.md` (`DoorLogin`), which opens the accounts page
 through `splice console`: laid where it is missing, never over a `/login` the person wrote, and taken out by
-`splice claude head` and `splice uninstall`.
+`splice uninstall`.
 
-- **Head commands are deprecated, and kept.** `claudex`, `claude-grok`, `claude-kimi`, `claude-muse`, `claude` on
-  its head and every command `splice add` links still launch and answer. Each head launch's warning carries
-  `HEADS_DEPRECATED` (`features/launch/.../recipe/ClaudeDoor.kt`), which names `splice claude door`; a launch on the
-  door carries none. `splice status` and `splice doctor` name the lane. Do not remove, rename or refuse a head, and
-  set no removal date.
+- **Custom heads are deprecated and will be removed in a coming release** (head-catalog, Nov 19, 2026). A custom head
+  is a head's own command (`claudex`, `claude-grok`, `claude` on its head, every command `splice add` links) and its
+  own Claude folder; `claude` through the Splice gateway, with `/model <selector>`, replaces them, and every model name
+  of today keeps working. In this release they still launch: every head's command starts Claude Code through the Splice
+  gateway in gateway mode, as `claude` does, but a head that forwards the person's own Claude login. Each head launch's
+  warning carries one line built by `HeadsDeprecated` (`features/launch/.../recipe/ClaudeDoor.kt`): the coming
+  removal and what to type; `claude` on the gateway carries none. `splice claude retire <command|key>... | --all`
+  moves a head's command link and splice's settings in its folder into a dated backup, `splice claude restore` puts
+  them back byte for byte, and `splice claude check [--json]` says whether one way and one list hold. Retiring is the
+  person's act: an upgrade retires nothing.
+- **One list.** Every session's `/model` is the Splice gateway's `/v1/models` answer (`GatewayModels`, from
+  `DesktopLineup.picker`), which Claude Code discovers in gateway mode. No launch carries a model list of splice's:
+  no `modelPicker`, `availableModels`, `enforceAvailableModels`, `modelOverrides`, `additionalModelOptionsCache` or
+  tier variables, in the `--settings` overlay, the environment, or any Claude folder splice writes. A door launch's
+  overlay names the tier variables empty, which clears a list a settings file lays and lays none.
 - **The lane** is in `claude-lane.json` in the state folder (`ClaudeLaneRecords`): the one chosen with `splice claude
-  door` or `head`, or with none chosen, the head while `splice.toml` has a head whose command is `claude` (or a
-  `[remote.claude]`), and the door otherwise. `splice setup` links `claude` on the door and adds no head keyed
+  door`, or with none chosen, the door, except that an old `splice.toml` with a head whose command is `claude` (or a
+  `[remote.claude]`) keeps `claude` on it until `door` is chosen. `splice setup` links `claude` on the door and adds no head keyed
   `claude`.
 - **Isolation holds.** The terminal key and Desktop's key are separate files; `splice desktop off` and
-  `rotate-key` never touch the terminal's, and `splice claude head` replaces it.
+  `rotate-key` never touch the terminal's.
 
 ## Control plane (spliced)
 
@@ -277,6 +293,13 @@ must match the preceding turn's prefix (cache law). Never add size/content
 heuristics (the v13/v24 misfire class). The shadow classifier logs
 `{has_marker, tool_count, sys_len}` on every request; the marker canary test
 pins the sentence. On drift: update `compactMarkers` + fixture together.
+
+A context overflow ends with a non-retryable 400 before streaming, or an error event when a stream
+has already begun. On a later prompt, `prompt is too long` tells Claude Code to compact. On an
+oversized compaction, the same words followed by `N tokens > M` tell it to drop oldest rounds and
+retry the summary, not resend the same request. Use unscaled input tokens and a retry target that
+leaves room for the summary. A first exchange has nothing to drop and keeps its own wording.
+Splice does not shorten the transcript or retry the refusal itself.
 
 ## Out of scope (locked)
 

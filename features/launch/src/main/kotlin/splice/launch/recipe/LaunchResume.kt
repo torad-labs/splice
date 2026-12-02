@@ -13,6 +13,7 @@ import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.SessionAdoption
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -95,7 +96,8 @@ internal class LaunchResume(
             sessions.maxByOrNull { session ->
                 try {
                     Files.getLastModifiedTime(session.transcript).toMillis()
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
+                    HandledFailures.record("launch_resume.transcript_mtime", failure, log)
                     0L
                 }
             }

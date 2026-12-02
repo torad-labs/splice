@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonProbe
@@ -18,6 +19,10 @@ import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.Reading
 import splice.daemonclient.TraceConfigProbe
+import splice.daemonclient.gateway.GatewayLineupJson
+import splice.daemonclient.gateway.GatewayRead
+import splice.daemonclient.gateway.LoopbackGateway
+import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.AccountRosterProjection
 import java.nio.file.Path
 
@@ -52,11 +57,15 @@ internal interface DaemonReads {
     fun accountPools(port: Int, env: EnvReader): AccountPoolsRead
 
     fun unmappedTiers(port: Int, env: EnvReader): DaemonRead<Map<String, Map<String, String>>>
+
+    /** What the gateway serves: its lineup, every provider served or left out with the gateway's reason. */
+    fun gateway(port: Int, env: EnvReader): GatewayRead
 }
 
 /** The CLI's reads: over loopback, with the management key this shell's state dir holds. */
 internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads {
     private val traceConfig = TraceConfigProbe()
+    private val lineup = LoopbackGateway()
 
     override fun health(port: Int): DaemonProbe.HealthProbe = DaemonProbe.healthProbe(port)
 
@@ -104,6 +113,8 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
             is MgmtKeyRead.Unreadable -> DaemonRead.KeyUnreadable(key.reason)
         }
 
+    override fun gateway(port: Int, env: EnvReader): GatewayRead = lineup.read(port, env)
+
     /** A refused connection gave no answer; a malformed one is an answer doctor cannot read, worded apart. */
     private fun <T> answered(reading: Reading<T>): DaemonRead<T> = when (reading) {
         is Reading.Answered -> DaemonRead.Answered(reading.value)
@@ -119,7 +130,10 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
 internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads {
     override fun health(port: Int): DaemonProbe.HealthProbe =
         Cancellables.runCatchingCancellable { DaemonProbe.HealthProbe.Up(DaemonProbe.parseHealth(answers.health)) }
-            .getOrElse { DaemonProbe.HealthProbe.Odd("its own /health answer did not parse") }
+            .getOrElse { failure ->
+                HandledFailures.record("daemon_reads.parse_health", failure)
+                DaemonProbe.HealthProbe.Odd("its own /health answer did not parse")
+            }
 
     override fun heads(port: Int, env: EnvReader): DaemonRead<List<DaemonProbe.HeadRuntime>> =
         DaemonRead.Answered(DaemonProbe.parseHeadsRuntime(answers.heads))
@@ -135,6 +149,10 @@ internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads 
 
     override fun unmappedTiers(port: Int, env: EnvReader): DaemonRead<Map<String, Map<String, String>>> =
         DaemonRead.Answered(answers.unmappedTiers)
+
+    override fun gateway(port: Int, env: EnvReader): GatewayRead =
+        answers.gateway?.let(GatewayLineupJson()::parse)?.let(GatewayRead::Read)
+            ?: GatewayRead.Unknown("the gateway is not open yet")
 }
 
 /** The running model answer and its doctor checks, kept beside both daemon read implementations. */

@@ -53,13 +53,22 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.compaction.CompactionInstructions
 import splice.core.config.ConfigService
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
 import splice.core.model.HeadDiscoveredModels
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
+import splice.core.topology.catalog.FirstModelSelection
+import splice.core.topology.gateway.GatewayMoveChecks
+import splice.core.topology.gateway.GatewayProviderRoute
+import splice.core.topology.gateway.HeadFallbacks
+import splice.core.topology.toml.TomlKeys
+import splice.core.topology.toml.TomlPatch
+import splice.core.topology.toml.TomlTextPatch
 import splice.core.util.Cancellables
 import splice.core.util.DirectoryListing
 import splice.core.util.FilesListing
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -148,7 +157,13 @@ public object TopologyFileLock {
         // A link that no longer resolves still gets a lock, beside the path the operator gave, so the save
         // goes on to the re-read that refuses it instead of failing here first.
         val target = Cancellables.runCatchingCancellable { TopologyFileTarget.of(configured) }
-            .fold(onSuccess = { it }, onFailure = { configured })
+            .fold(
+                onSuccess = { it },
+                onFailure = { failure ->
+                    HandledFailures.record("topology_writer.resolve_lock_target", failure)
+                    configured
+                },
+            )
             .toAbsolutePath()
         val lock = target.resolveSibling(".${target.fileName}.lock")
         return FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
@@ -188,6 +203,8 @@ public data class TopologyFinding(
     val message: String,
     val line: Int? = null,
     val origin: Origin = Origin.File,
+    /** Where the value a finding names can be moved to, when the fix is a move; the fix session offers it. */
+    val move: GatewayMove? = null,
 ) {
     /** Where a finding was read, which says where it is fixed. Until the retry and fold knobs retired in 0.4.0, every
      *  finding was splice.toml's; a retired knob can also be set in splice's environment or in the settings splice
@@ -201,6 +218,9 @@ public data class TopologyFinding(
 
         /** The setting [key] saved in [file], the state folder's config.json, which the fix session can clear. */
         public data class Saved(val file: Path, val key: String) : Origin()
+
+        /** The mode [name] splice carries (modes/README.md): fixed in its folder, modes/<name>, and the build. */
+        public data class Mode(val name: String) : Origin()
     }
 
     /** True when the finding is splice.toml's own, which the fix session can change in the file. */
@@ -208,6 +228,26 @@ public data class TopologyFinding(
 
     /** The finding as one line for a person: the key path, the line it sits on when known, and the reason. */
     public fun text(): String = "$path${line?.let { " (line $it)" }.orEmpty()}: $message"
+}
+
+/** Where a value goes to when a finding is fixed by moving it: [key] in the table [table] (both spelled as TOML), with
+ *  [value] as written there, or, when it is null, the value of the line the finding names. [keepsSource] leaves that
+ *  line where it is; every other move takes it out of where it was. [companions] are keys of that line's table that
+ *  move with it, each with the value on its own line: a head's standing prompt is text, file and mode together
+ *  (HeadFallbacks), and half of it on the provider would serve another prompt and leave the rest a new warning. */
+public data class GatewayMove(
+    val table: String,
+    val key: String,
+    val value: String?,
+    val keepsSource: Boolean,
+    val companions: List<String> = emptyList(),
+) {
+    /** Every key the move puts in [table]: [key], then its [companions]. */
+    val keys: List<String> get() = listOf(key) + companions
+
+    /** [keys] as a person reads them: `a`, `a and b`, `a, b and c`. */
+    val named: String
+        get() = keys.dropLast(1).joinToString(", ").let { if (it.isEmpty()) key else "$it and ${keys.last()}" }
 }
 
 /** What a write did. A refusal is a value, never a throw: the route answers it as findings. */
@@ -261,9 +301,20 @@ public class TopologyWriter(
         }
         return when {
             held != basedOn -> refused(CHANGED_SINCE_READ)
+            stored.harnesses != requested.harnesses -> TopologyWriteResult.Refused(
+                listOf(TopologyFinding("harnesses", "edit harness declarations directly in splice.toml")),
+            )
             findings.isNotEmpty() -> TopologyWriteResult.Refused(findings)
             else -> tree(requested).let { wanted -> land(existing, TomlPatch(existing, wanted).compose(held), wanted) }
         }
+    }
+
+    /** splice.toml as [patch] makes it from the file as it is now, under the same lock and backup as [write]: a table
+     *  read apart from the schema (`[modes.<name>]`, ModeTableWrite) is written this way, every other line kept. */
+    internal fun patched(patch: TomlTextPatch): TopologyWriteResult {
+        val existing = Files.readString(path)
+        val composed = patch.of(existing)
+        return if (composed == existing) TopologyWriteResult.Written(null) else commit(existing, composed)
     }
 
     private fun land(existing: String, composed: String, wanted: JsonObject): TopologyWriteResult {
@@ -291,9 +342,9 @@ public class TopologyWriter(
             if (made) SecureFile.writeAtomic0600(backup, existing)
             Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, composed) }.onFailure {
                 if (made) {
-                    Cancellables.discard(
+                    HandledFailures.recordResult(
                         Cancellables.runCatchingCancellable { Files.deleteIfExists(backup) },
-                        "the write's own failure is what the caller hears; this backup then goes at a later cap",
+                        "topology_writer.cleanup_backup_after_write_failure",
                     )
                 }
                 throw it
@@ -320,17 +371,14 @@ public class TopologyWriter(
         val listed = Cancellables.runCatchingCancellable {
             listing.list(backups).filter { it.fileName != kept.fileName && TopologyBackupName.isBackupOf(path, it) }
         }
-        val others = listed.getOrElse {
-            Cancellables.discard(
-                listed,
-                "a directory that cannot be listed now keeps its backups until a later edit lists it",
-            )
+        val others = listed.getOrElse { failure ->
+            HandledFailures.record("topology_writer.list_backups", failure)
             return
         }
         others.sortedByDescending { it.fileName.toString() }.drop(BACKUPS_KEPT - 1).forEach { old ->
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable { Files.deleteIfExists(old) },
-                "an old backup that cannot be deleted now is dropped at a later edit",
+                "topology_writer.delete_old_backup",
             )
         }
     }
@@ -353,6 +401,10 @@ public object TopologyFindings {
         rosters: Boolean = true,
         configDir: Path? = null,
     ): List<TopologyFinding> = TopologyChecks(topology, discovered, stateBase, rosters, configDir).findings()
+
+    /** What boots and is said, never a refusal: a value a 0.6.4 file left on a head that its provider should hold for
+     *  the gateway (GatewayMoveChecks), which the gateway serves from the head meanwhile (HeadFallbacks). */
+    public fun warnings(topology: Topology): List<TopologyFinding> = GatewayMoveChecks(topology).warnings()
 }
 
 /** The checks the loader does not make at decode time but the daemon would trip on at boot. */
@@ -371,9 +423,13 @@ private class TopologyChecks(
     fun findings(): List<TopologyFinding> =
         references() + auth() + ports() + (if (withRosters) rosters() else statics()) + knobs() + prompts() +
             compaction() + daemon() + remotes() + relays() + ServerChecks(topology, configDir).findings() +
-            UpstreamChecks(topology.providers).findings() + HourlyPrices(topology.providers).findings() +
+            UpstreamChecks(topology.providers, topology.server.upstreams.keys).findings() +
+            HourlyPrices(topology.providers).findings() +
             topology.telemetry.operator.findings() +
-            topology.providers.mapNotNull { (key, provider) -> provider.forwarded.finding(key) }
+            topology.providers.mapNotNull { (key, provider) -> provider.forwarded.finding(key) } +
+            CustomProviderChecks(topology, configDir).findings() + DoorChecks(topology).findings() +
+            LaunchProfileChecks(topology).findings() + GatewayMoveChecks(topology).findings() +
+            topology.harnessCatalog.findings
 
     /** An auth kind its provider's dialect cannot carry, asked the way head assembly asks it ([AuthCompatibility]), so
      *  the pairing refuses boot with every other finding instead of skipping that head behind a running daemon. */
@@ -521,16 +577,29 @@ private class TopologyChecks(
         HeadCatalogStatics.refusal(head)?.let { why ->
             TopologyFinding("heads.$key.${why.field}", "${why.detail}; correct the value")
         }
+    } + HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
+        val route = GatewayProviderRoute(key, provider).assembly
+        FirstModelSelection(route).refusal(provider, key in topology.server.upstreams)
+            ?.let { TopologyFinding("providers.$key", it) }
+    } + topology.heads.mapNotNull { (key, head) ->
+        val provider = topology.providers[head.provider] ?: return@mapNotNull null
+        FirstModelSelection(head.servedOn(provider)).refusal(provider, head.provider in topology.server.upstreams)
+            ?.let { TopologyFinding("heads.$key", it) }
     }
 
-    private fun rosters(): List<TopologyFinding> = topology.heads.mapNotNull { (key, head) ->
-        topology.providers[head.provider]?.let { provider ->
-            provider.catalogRefusal(head, discovered.forHead(key))?.let { refusal ->
-                val field = if (head.modelSlots.isEmpty()) "models" else "model_slots"
-                TopologyFinding("heads.$key.$field", refusal)
+    private fun rosters(): List<TopologyFinding> =
+        HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
+            val refusal = GatewayProviderRoute(key, provider, key in topology.server.upstreams).rosterRefusal()
+            refusal?.let { TopologyFinding("providers.$key.model_slots", it) }
+        } + topology.heads.mapNotNull { (key, head) ->
+            topology.providers[head.provider]?.let { provider ->
+                val pooled = head.provider in topology.server.upstreams && !provider.discovery.disabledByExclude
+                provider.catalogRefusal(head, discovered.forHead(key), publishedOnly = pooled)?.let { refusal ->
+                    val field = if (head.modelSlots.isEmpty()) "models" else "model_slots"
+                    TopologyFinding("heads.$key.$field", refusal)
+                }
             }
         }
-    }
 
     /** V4-376: an override the daemon would ignore at boot. The daemon's own [ConfigService] is asked
      *  what it ignores ([ConfigService.coerceRejects], the call the boot log and the doctor make), so
@@ -539,11 +608,13 @@ private class TopologyChecks(
      *  [stateBase] only satisfies the constructor: nothing here reads state, and an explicit base keeps
      *  the check off the filesystem. */
     private fun knobs(): List<TopologyFinding> {
+        val layers = TopologyKnobLayer(topology).layers()
         val ignored = ConfigService(
             StatePaths(baseOverride = stateBase),
             headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = topology.heads.mapValues { (_, head) -> head.overrides },
+            perHeadOverrides = layers.own,
             log = LogSink {},
+            inheritedOverrides = layers.inherited,
         ).coerceRejects()
         val daemon = daemonKnobs()
         val global = topology.defaults.keys.mapNotNull { key ->
@@ -558,7 +629,14 @@ private class TopologyChecks(
                 ignored["heads.$head.$key"]?.let { TopologyFinding("heads.$head.overrides.$key", it) }
             }
         }
-        return global + fromDaemon + perHead
+        val perProvider = topology.providers.flatMap { (provider, config) ->
+            config.overrides.keys.mapNotNull { key ->
+                ignored["$PROVIDER_LAYER_PREFIX$provider.overrides.$key"]?.let {
+                    TopologyFinding("providers.$provider.overrides.$key", it)
+                }
+            }
+        }
+        return global + fromDaemon + perHead + perProvider
     }
 
     /** The word-valued [daemon] fields the knob layer copies under a knob's key (TopologyKnobLayer), knob key to TOML
@@ -574,9 +652,12 @@ private class TopologyChecks(
     }
 }
 
-/** Claude Code's own command: splice's wrapper takes its place on PATH. A remote command may take its name, and is
- *  reached through that wrapper; no remote command links or unlinks it (Topology.remoteLinks). */
+/** Claude Code's own command: kept untouched on the user's personal login; Splice runs side-by-side through
+ *  [CLAUDE_SPLICE_COMMAND] or `splice launch claude`. */
 public const val CLAUDE_COMMAND: String = "claude"
+
+/** Side-by-side CLI shortcut launching Claude Code on Splice's door without wrapping default `claude`. */
+public const val CLAUDE_SPLICE_COMMAND: String = "claude-splice"
 
 // why: docs/specs/peer-messaging.md 2.1 caps a peer name at 32 characters, lowercase, starting with a letter, so it is
 // a safe file name, a safe envelope attribute and a safe registry name. The peer store registers by it, and boot holds

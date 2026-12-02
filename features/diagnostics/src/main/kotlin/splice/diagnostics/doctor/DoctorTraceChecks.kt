@@ -30,7 +30,8 @@ internal class DoctorTraceChecks(
         val config = ConfigService(
             statePaths,
             headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = topology.heads.mapValues { (_, head) -> head.overrides },
+            perHeadOverrides = TopologyKnobLayer(topology).layers().own,
+            inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
             envReader = env,
         )
         return topology.heads.mapNotNull { (key, head) ->
@@ -51,7 +52,7 @@ internal class DoctorTraceChecks(
         "trace:$key",
         CheckStatus.FAIL,
         "$key sets overrides.trace to a value that is neither true nor false; no value is echoed",
-        "set trace = true or remove the override; trace defaults on at the next start",
+        "set trace = \"true\" or remove the override; trace defaults on at the next start",
     )
 
     /** Forever is no number of days: the history window kept with no limit reads as such. */
@@ -72,7 +73,7 @@ internal class DoctorTraceChecks(
                     "Its FULL request/response trace"
             else -> "$key does not write its request and reply trace"
         }
-        val setting = if (declared) "" else " Its head sets overrides.trace = false."
+        val setting = if (declared) "" else " It sets overrides.trace = \"false\"."
         val tense = if (booted?.enabled == true) "It records" else "When enabled, it records"
         val detail = "$lead.$setting $tense every request it receives, every upstream attempt with the exact body " +
             "it sent (credentials redacted) and the raw response, and every frame it streamed back, " +
@@ -82,7 +83,7 @@ internal class DoctorTraceChecks(
         val fix = if (declared) {
             "restart to begin tracing $key; `splice trace $key --purge` deletes what was written"
         } else {
-            "remove overrides.trace = false from [heads.$key] and restart to resume tracing; " +
+            "remove overrides.trace = \"false\" from [heads.$key] and restart to resume tracing; " +
                 "`splice trace $key --purge` deletes what was written"
         }
         return DoctorCheck(

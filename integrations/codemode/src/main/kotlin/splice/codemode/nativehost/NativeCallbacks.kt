@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.codemode.nativehost.trace.NativeTraceSpan
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeInvocationAction
@@ -126,10 +127,13 @@ internal class NativeCallbacks(
 
     private fun acknowledge(id: JsonElement, frame: JsonObject) {
         scope.launch {
-            Cancellables.runCatchingBestEffort {
-                connection.send(frame)
-                connection.events.answered(id.toString())
-            }
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort {
+                    connection.send(frame)
+                    connection.events.answered(id.toString())
+                },
+                "codemode.nativeCallbacks.acknowledge",
+            )
         }
     }
 

@@ -16,6 +16,7 @@
 // BEFORE merge when the version's tag already exists, and release.yml's resolve step refuses again
 // at build time. The preflight here is a courtesy third look, not the net.
 import { readSync } from "node:fs";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SHIM_RELATIVE } from "../lib/shim.ts";
 
 export const usage =
@@ -34,7 +35,8 @@ function askOnce(text: string): string {
     let got = 0;
     try {
       got = readSync(0, byte, 0, 1, null);
-    } catch {
+    } catch (err) {
+      if (!isErrno(err, "EAGAIN", "EOF", "EBADF")) recordHandledError("release.promote.readStdin", err);
       return line;
     }
     if (got === 0) return line; // EOF: the shell's `|| answer=""`, an ordinary mismatch abort

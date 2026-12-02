@@ -20,6 +20,7 @@ import splice.client.wrap.GlobalEntryLinks
 import splice.client.wrap.HeadRealDir
 import splice.core.model.ServiceTier
 import splice.core.speed.Speed
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -30,7 +31,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isSymbolicLink
 
 private const val SKILLS_DIR = "skills"
-private const val SKILL_FILE = "SKILL.md"
+internal const val SKILL_FILE: String = "SKILL.md"
 
 /** The speed skills of one head. */
 internal class SpeedSkills(private val log: LogSink) {
@@ -74,9 +75,10 @@ internal class SpeedSkills(private val log: LogSink) {
         Files.deleteIfExists(dir)
     }
 
-    private fun isOwn(dir: Path): Boolean = try {
+    fun isOwn(dir: Path): Boolean = try {
         bodyOf(Files.readString(dir.resolve(SKILL_FILE))).startsWith("$SPEED_SENTINEL ")
-    } catch (_: NoSuchFileException) {
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("speed_skills.skill_file_absent", failure)
         false
     }
 

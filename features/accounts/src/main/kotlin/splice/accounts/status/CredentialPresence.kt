@@ -21,8 +21,15 @@ import java.nio.file.Paths
 
 public class CredentialPresence(private val output: TerminalOutput) {
 
-    /** File / env / KeyStore presence for a head whose credential SPLICE holds. */
-    public fun configured(key: String, provider: ProviderConfig, envReader: EnvReader): Boolean {
+    /** File / env / KeyStore / command presence for a head whose credential SPLICE holds. */
+    public fun configured(key: String, provider: ProviderConfig, envReader: EnvReader): Boolean =
+        if (provider.auth.isCommand) {
+            !provider.auth.credentialCommand.isNullOrBlank()
+        } else {
+            stored(key, provider, envReader)
+        }
+
+    private fun stored(key: String, provider: ProviderConfig, envReader: EnvReader): Boolean {
         val file = provider.auth.file ?: AuthKindRegistry.defaultAuthFileFor(provider.auth.kind)
         val filePresent = file?.let { fileConfigured(Paths.get(TopologyLoader.expandHome(it))) } == true
         // OAuth heads authenticate by file only; api-key heads read the effective env var (the explicit

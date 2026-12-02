@@ -28,6 +28,7 @@
  *  Env: MOCK_SUBS_LOG (required), MOCK_SUBS_CODEX_ORIGIN (required — the responses mock's origin).
  */
 import { appendFileSync } from "node:fs";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 
 const LOG = process.env["MOCK_SUBS_LOG"];
 if (!LOG) throw new Error("mock_subs.ts: MOCK_SUBS_LOG is required");
@@ -234,7 +235,9 @@ async function kimiMessages(req: Request, path: string): Promise<Response> {
   const body = (() => {
     try {
       return JSON.parse(bodyText) as { stream?: boolean; model?: string };
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      recordHandledError("e2e.mock-subs.kimi-request-json", err);
       return {};
     }
   })();

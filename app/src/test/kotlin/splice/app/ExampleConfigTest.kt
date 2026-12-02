@@ -19,10 +19,12 @@ import java.time.Duration
 
 class ExampleConfigTest {
 
+    /** The shipped example, which names providers only, with the `[heads.claude-grok]` block an older file still
+     *  carries after it: the parse path of an old file must keep booting, so these tests hold it to the head's rules. */
     private fun exampleToml(): String =
         checkNotNull(javaClass.getResourceAsStream("/splice.example.toml")) {
             "splice.example.toml is not on the classpath"
-        }.bufferedReader().use { it.readText() }
+        }.bufferedReader().use { it.readText() } + "\n" + OLD_GROK_HEAD
 
     /**
      * SPLICE OWNS ITS CREDENTIAL, in the file operators COPY FROM. AuthKind's header records why
@@ -60,8 +62,7 @@ class ExampleConfigTest {
     @Test
     fun `an explicit empty head model list is rejected rather than exposing the provider`() {
         val toml = exampleToml().replace(
-            "models = [{ id = \"grok-4.7\", slot = \"opus\" }, { id = \"grok-4.6\", slot = \"sonnet\" }, " +
-                "{ id = \"grok-build-0.1\", slot = \"haiku\" }]",
+            "models = [{ id = \"grok-4.7\" }, { id = \"grok-4.6\" }, { id = \"grok-build-0.1\" }]",
             "models = []",
         )
         val topology = TopologyLoader.parse(toml)
@@ -95,8 +96,7 @@ class ExampleConfigTest {
     fun `a duplicated models key in one head fails loud instead of silently unioning`() {
         val valid = exampleToml()
         val roster =
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]"""
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
         val malformed = valid.replace(roster, roster + "\n" + """models = [{ id = "grok-4.3", slot = "haiku" }]""")
         assertTrue(malformed != valid, "test must duplicate the shipped inline roster")
 
@@ -109,8 +109,7 @@ class ExampleConfigTest {
     fun `a braces-dropped inline model roster fails promptly before ktoml`() {
         val valid = exampleToml()
         val malformed = valid.replace(
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]""",
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
             """models = ["grok-4.6", "grok-4.5"]""",
         )
         assertTrue(malformed != valid, "test must mutate the shipped inline roster")
@@ -126,8 +125,7 @@ class ExampleConfigTest {
     fun `a quoted models key with a bare roster also fails promptly before ktoml`() {
         val valid = exampleToml()
         val malformed = valid.replace(
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]""",
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
             """"models" = ["grok-4.6", "grok-4.5"]""",
         )
         assertTrue(malformed != valid, "test must mutate the shipped inline roster")
@@ -147,8 +145,7 @@ class ExampleConfigTest {
         )
         assertEquals("claude-grok--\"", TopologyLoader.parse(valid).heads.getValue("claude-grok").discoveryPrefix)
         val malformed = valid.replace(
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]""",
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
             """models = ["grok-4.6", "grok-4.5"]""",
         )
 
@@ -161,20 +158,9 @@ class ExampleConfigTest {
 
     @Test
     fun `an inline-table head with a bare roster also fails promptly before ktoml`() {
-        val tableHead = """
-            [heads.claude-grok]
-            provider = "xai"
-            port = 3100
-            discovery_prefix = "claude-grok--"
-            pinned_model = "grok-4.7"
-            models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6", slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]
-            [heads.claude-grok.claude]
-            command = "claude-grok"
-            isolate = ["commands"]         # this head gets its own commands/, everything else shared
-        """.trimIndent()
+        val tableHead = OLD_GROK_HEAD
         val inlineRoster =
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]"""
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
         val inlineHead = """
             [heads]
             claude-grok = { provider = "xai", port = 3100, discovery_prefix = "claude-grok--", pinned_model = "grok-4.7", $inlineRoster, claude = { command = "claude-grok", isolate = ["commands"] } }
@@ -194,8 +180,7 @@ class ExampleConfigTest {
     @Test
     fun `valid multiline model rosters ignore comments and quoted text`() {
         val inlineRoster =
-            """models = [{ id = "grok-4.7", slot = "opus" }, { id = "grok-4.6",""" +
-                """ slot = "sonnet" }, { id = "grok-build-0.1", slot = "haiku" }]"""
+            """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
         val multilineRoster = """
             models = [
                 # models = ["comment", "text"]
@@ -222,9 +207,12 @@ class ExampleConfigTest {
         val toml = exampleToml()
         val topology = TopologyLoader.parse(toml)
 
-        // 1. Live [heads.<key>.overrides] tables — a typo here ships a silently-ignored knob.
-        val used = topology.heads.values.flatMap { it.overrides.keys }.toSet()
-        assertTrue(used.isNotEmpty(), "the example must keep demonstrating per-head overrides")
+        // 1. Provider and head overrides — a typo here ships a silently-ignored knob.
+        val used = (
+            topology.providers.values.flatMap { it.overrides.keys } +
+                topology.heads.values.flatMap { it.overrides.keys }
+            ).toSet()
+        assertTrue(used.isNotEmpty(), "the example must keep demonstrating overrides")
         used.forEach { assertTrue(knobsByKey.containsKey(it), "example sets unknown knob '$it'") }
 
         // 2. Knob names the COMMENTS teach. Anything camelCase-and-backticked-or-listed in the
@@ -246,10 +234,7 @@ class ExampleConfigTest {
 
         // Prose, not knobs. An entry here that IS a knob would silence a real drift, so the
         // allowlist is asserted disjoint from the enum rather than trusted.
-        // usageScale is a ModelCatalog METHOD, not a knob: the example's k3[1m] note has to name it
-        // to explain why that row must declare exactly 1000000 (Claude Code hardcodes 1e6 for a
-        // "[1m]" id, so any other declared value becomes a scale factor on a pinned row).
-        val prose = setOf("xAI", "usageScale", "vLLM")
+        val prose = setOf("xAI", "vLLM")
         prose.forEach {
             assertTrue(
                 !knobsByKey.containsKey(it),
@@ -268,3 +253,16 @@ class ExampleConfigTest {
         }
     }
 }
+
+/** What an older splice.toml carried for the Grok provider: a head with its own port, prefix, roster and command. */
+private val OLD_GROK_HEAD = """
+[heads.claude-grok]
+provider = "xai"
+port = 3100
+discovery_prefix = "claude-grok--"
+pinned_model = "grok-4.7"
+models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]
+[heads.claude-grok.claude]
+command = "claude-grok"
+isolate = ["commands"]         # this head gets its own commands/, everything else shared
+""".trimIndent()

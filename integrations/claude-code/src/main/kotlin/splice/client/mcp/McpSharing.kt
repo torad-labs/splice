@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -59,6 +58,10 @@ public fun interface McpRewrite {
 
 /** The header a hosted entry carries so the host knows which command a session belongs to. */
 public const val MCP_HEAD_HEADER: String = "X-Splice-Head"
+
+/** The header an entry for a server the daemon answers itself carries so the server knows who is calling: a mode's
+ *  word for its caller (`door`, `head` or `desktop`). */
+public const val MCP_CALLER_HEADER: String = "X-Splice-Caller"
 
 private val LOCATION_FLAG =
     Regex("--?(root|roots?-?dir|dir|directory|path|cwd|workspace|project|project-?dir|folder|home|base-?dir|work-?dir)")
@@ -95,6 +98,9 @@ public class McpSharing(
     /** The setup answer (hub step 3), `[daemon] mcp_share`, read at every plan. */
     private val shareByDefault: McpShareChoice = McpShareChoice { true },
 ) {
+    /** Where a client reaches a server this daemon answers, hosted as a process or answered by the daemon itself. */
+    public val endpoint: McpEndpoint = McpEndpoint(endpointPrefix, bearer)
+
     /** A hosted server asked its client for roots, so it depends on them: no later plan shares its launch tuple,
      *  and every session from the next on starts its own copy, as for a server that names a project directory. */
     public fun rootsAsked(spec: McpServerSpec) {
@@ -125,14 +131,7 @@ public class McpSharing(
                         put(name, entry)
                     } else {
                         hosted[name] = spec
-                        putJsonObject(name) {
-                            put("type", "http")
-                            put("url", endpointPrefix + name)
-                            putJsonObject("headers") {
-                                put("Authorization", "Bearer " + token.value)
-                                headKey?.takeIf { it.isNotEmpty() }?.let { put(MCP_HEAD_HEADER, it) }
-                            }
-                        }
+                        put(name, endpoint.entry(name, headKey, token.value))
                     }
                 }
             }
@@ -203,7 +202,7 @@ public class McpSharing(
     private fun launchRejection(entry: Entry, provenance: McpServerProvenance): Rejected? = when {
         entry.type != null && entry.type != "stdio" -> Rejected(
             "transport '${entry.type}' already serves many clients",
-            McpWhy("transport", entry.url ?: entry.type),
+            McpWhy("transport", splice.core.mcp.McpRegistryNames().redactUrl(entry.url) ?: entry.type),
         )
         entry.command == null -> Rejected("no command", McpWhy("no_command"))
         !shareByDefault.shared() ->

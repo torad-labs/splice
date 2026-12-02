@@ -68,6 +68,9 @@ public class HeadOperations(
 /** Lists every registered head in registry order, preserving the control wire shape. */
 public class ListHeads(
     private val listing: HeadStatusListing,
+    /** The routes the gateway serves for each provider, under `providers`: their turns in flight and live compactions,
+     *  which a restart waits for as it does for a head's. */
+    private val gateway: HeadStatusListing = HeadStatusListing { emptyList() },
 ) {
     public suspend fun handle(call: ApplicationCall) {
         call.respondText(json(), ContentType.Application.Json)
@@ -76,5 +79,6 @@ public class ListHeads(
     /** The /api/heads body, also read in process by the daemon's own doctor (V4-230). */
     public fun json(): String = buildJsonObject {
         putJsonArray("heads") { listing.snapshots().forEach { add(it) } }
+        putJsonArray("providers") { gateway.snapshots().forEach { add(it) } }
     }.toString()
 }

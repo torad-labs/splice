@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.auth.CredentialJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.upstream.credentials.CredentialLock
@@ -120,18 +121,32 @@ public class SystemBrowserOpener(private val output: TerminalOutput) : BrowserOp
      *  failure message or a log. */
     private fun host(url: String): String =
         Cancellables.runCatchingCancellable { java.net.URI.create(url).host }
-            .fold(onSuccess = { it ?: UNKNOWN_HOST }, onFailure = { UNKNOWN_HOST })
+            .fold(
+                onSuccess = { it ?: UNKNOWN_HOST },
+                onFailure = { failure ->
+                    HandledFailures.record("oauth.login_io.parse_host", failure)
+                    UNKNOWN_HOST
+                },
+            )
 
     /** True for an http or https link that names a host; a link that does not parse is not one. */
     private fun webLink(url: String): Boolean = Cancellables.runCatchingCancellable { java.net.URI.create(url) }
-        .fold(onSuccess = { it.host != null && it.scheme?.lowercase() in WEB_SCHEMES }, onFailure = { false })
+        .fold(
+            onSuccess = { it.host != null && it.scheme?.lowercase() in WEB_SCHEMES },
+            onFailure = { failure ->
+                HandledFailures.record("oauth.login_io.parse_web_link", failure)
+                false
+            },
+        )
 
     private fun launch(command: List<String>): Boolean = Cancellables.runCatchingCancellable {
         ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         true
-    }.onFailure { output.line("splice: the browser did not open. Use the link below to sign in.") }
-        .getOrDefault(false)
+    }.onFailure { failure ->
+        HandledFailures.record("oauth.login_io.launch_browser", failure)
+        output.line("splice: the browser did not open. Use the link below to sign in.")
+    }.getOrDefault(false)
 }
 
 /** The shared login I/O primitives, held as a collaborator by each flow (Kotlin style law,
@@ -277,13 +292,17 @@ internal class LoginIo(
     }
 
     // Provider error bodies are frequently not JSON (HTML, plain prose), so 'no error code' is the normal reading.
-    internal fun errorCode(body: String): String = try {
-        (loginJson.parseToJsonElement(body) as? JsonObject)?.let { obj ->
-            (obj["error"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
-        }
-    } catch (_: IllegalArgumentException) {
-        null
-    }.orEmpty()
+    internal fun errorCode(body: String): String {
+        if (!body.trimStart().startsWith("{")) return ""
+        return try {
+            (loginJson.parseToJsonElement(body) as? JsonObject)?.let { obj ->
+                (obj["error"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+            }
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.login_io.parse_error_code", failure)
+            null
+        }.orEmpty()
+    }
 
     internal fun sanitize(s: String): String = s.filter { !it.isISOControl() }.take(ERR_BODY_CAP)
 

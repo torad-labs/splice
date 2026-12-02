@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { astGrepBin } from "./astgrep.ts";
+import { errorMessage } from "./handled-error.ts";
 
 /** `runtime target`: a command line that runs a script file. "py" is the interpreter, "bun" is bun. */
 export interface Call {
@@ -223,8 +224,8 @@ function commandsOf(repoRoot: string, snippets: readonly string[], labels: reado
     let hits: { file: string; text: string }[];
     try {
       hits = JSON.parse(r.stdout.toString() || "[]");
-    } catch {
-      throw new Error(`no-python: ast-grep returned unreadable output for the shell batch (exit ${r.exitCode}): ${r.stderr.toString().trim()}`);
+    } catch (err) {
+      throw new Error(`no-python: ast-grep returned unreadable output for the shell batch (exit ${r.exitCode}): ${r.stderr.toString().trim() || errorMessage(err)}`, { cause: err });
     }
     for (const h of hits) out[Number(basename(h.file, ".sh"))]!.push(h.text);
     return out;

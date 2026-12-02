@@ -19,6 +19,9 @@ import splice.core.util.TopologySlotsFailure
 import splice.core.util.TopologyTypeFailure
 import splice.daemonclient.DaemonSettings
 import splice.diagnostics.doctor.accounts.AccountHealthChecks
+import splice.diagnostics.doctor.accounts.AccountPoolRead
+import splice.diagnostics.doctor.accounts.AccountPoolText
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.doctor.report.DOCTOR_USAGE
 import splice.diagnostics.doctor.report.DoctorFindingRenderer
 import splice.diagnostics.doctor.report.DoctorJsonReport
@@ -42,10 +45,12 @@ public class DoctorCommand(
     local: LocalRuntimeTransport,
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     lane: ClaudeLaneRead = ClaudeLaneRead { _, _ -> null },
+    tools: ToolsRead = ToolsRead { _, _ -> emptyList() },
 ) {
 
     private val probes = DoctorProbes(jar)
     private val lane = ClaudeLaneCheck(lane)
+    private val tools = DoctorToolChecks(tools)
     private val findingRenderer = DoctorFindingRenderer(output)
 
     // Install integrity is a separate section with separate inputs; it reads back into [probes] for
@@ -218,7 +223,7 @@ public class DoctorCommand(
         // so a busy daemon is contacted a single time and the split-brain check can't silently self-skip.
         val topology = (topo as? DoctorTopology.Parsed)?.topology
         val port = settings.controlPort(topology, envReader)
-        val snapshot = DaemonSnapshot(port, reads.health(port))
+        val snapshot = DaemonSnapshot(port, reads.health(port)).withGateway(reads, envReader)
         val pools = if (snapshot.unanswered == null) reads.accountPools(port, envReader) else null
         val runningTrace = if (snapshot.unanswered == null && topology != null) {
             (reads.trace(port, envReader, topology.heads.keys) as? DaemonRead.Answered)?.value
@@ -231,6 +236,9 @@ public class DoctorCommand(
             null
         }
         val read = (pools as? AccountPoolsRead.Read)?.pools.orEmpty()
+        // custom-provider (cp-diagnostics): what `splice claude` says of each head, for the command-auth providers
+        val commandProviders = DoctorCommandProviders(envReader)
+        val heads = if (snapshot.unanswered == null) commandProviders.heads(port) else emptyList()
         val authChecks = guarded {
             val refusals = (pools as? AccountPoolsRead.Read)?.lastRefusals.orEmpty()
             auth.authChecks(topo, envReader, snapshot, reads, refusals)
@@ -241,6 +249,9 @@ public class DoctorCommand(
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },
             "installation" to guarded { installProbes.installationChecks(topo, envReader) },
+            // The optional programs splice works beside; with nothing to say the section is left out, not "nothing
+            // to report", since a machine that runs none of them has nothing to check.
+            TOOLS_SECTION to guarded { tools.checks(topology, envReader) },
             "configuration" to guarded {
                 config.configurationChecks(topo, configPath, live, runningTrace, unmapped) +
                     lane.checks(topology, envReader)
@@ -248,12 +259,14 @@ public class DoctorCommand(
             CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) },
             "auth" to authChecks,
             // v0.4.0 (FEATURES.md §11): which account each pooled head is on, and when every one is out.
-            "accounts" to guarded { accountChecks(pools, snapshot, authRefusals) },
+            "accounts" to guarded {
+                accountChecks(pools, snapshot, authRefusals) + commandProviders.checks(topology, heads)
+            },
             // JW-05: what actually HAPPENED — every section above reads configuration and presence;
             // this one reads the runtime instruments (health counters + perf outcome tail).
             "runtime" to guarded { doctorRuntime.runtimeChecks(snapshot, envReader, reads, topology) },
-        )
-        return DoctorRun(topology, sections, read)
+        ).filterNot { (title, checks) -> title == TOOLS_SECTION && checks.isEmpty() }
+        return DoctorRun(topology, sections, read, heads)
     }
 
     // Null only when /health did not answer, which the snapshot names; an unread projection says why,

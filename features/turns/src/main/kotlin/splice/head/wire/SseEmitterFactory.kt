@@ -7,6 +7,7 @@ package splice.head.wire
 
 import splice.core.failure.TurnVoice
 import splice.core.failure.WireAnswer
+import splice.core.turn.ObservedTurn
 import splice.core.turn.WireFacts
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -37,7 +38,7 @@ internal class SseEmitterFactory {
         // ends the pinger's notice at its own block boundaries, so the pinger's wire comes first.
         val indexes = AtomicInteger(0)
         val progress = ProgressWire(streaming.progressTo(write), streaming.retryTo(write), start, indexes)
-        val blocks = WireBlockWriter(frames, start, indexes, notice = progress, facts = streaming.facts)
+        val blocks = WireBlockWriter(frames, start, indexes, notice = progress, streaming = streaming)
         return SseEmitter(frames, start, blocks, progress, usagePayload, streaming.contentReached, voice)
     }
 }
@@ -64,6 +65,7 @@ internal class StreamWiring(
     /** The id the emitter's message_start carries: a fresh one per emitter, pinned only by a caller that must know it
      *  before the stream starts. */
     val messageId: String = MessageIds().generateMessageId(),
+    val observed: ObservedTurn? = null,
 ) {
     /** The port the pinger's frames go through for an emitter that writes to [write]. */
     fun progressTo(write: FrameWrite): FrameWrite = progressWrite ?: write
@@ -76,8 +78,8 @@ internal class StreamWiring(
  * A turn's error ending on a response that may not have committed its status (failure-handling slice 2): the SSE
  * [frame] a stream writes, what the failure is while the status is still splice's to choose ([unsent]), and the
  * error [body] that status carries. The path an ending takes is the answer, so nothing reads a line's words to
- * choose the status: a compaction's and a first message's overflow lines leave out the words a client compacts on
- * (final-design.md section 11), and they keep the 400 every overflow before commit answers with.
+ * choose the status. A first exchange has no compaction trigger, and a compaction includes a trim size when a shorter
+ * request can fit. Both still return 400 before commit.
  */
 internal fun interface EndingWrite {
     suspend operator fun invoke(frame: String, unsent: WireAnswer, body: String)

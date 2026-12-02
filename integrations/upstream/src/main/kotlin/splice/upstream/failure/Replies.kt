@@ -6,17 +6,71 @@ package splice.upstream.failure
 
 import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
+import splice.core.failure.ProviderError
+import splice.core.failure.ProviderErrors
+import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.ServerFault
+import splice.core.topology.ERROR_MESSAGES_WHOLE
 import splice.core.turn.Usage
 import splice.core.usage.PlanLimit
 import splice.core.wire.HttpStatus
 
-/** [standard] reads what [deviation] does not claim. */
-public class Replies(private val standard: ReplyReader, private val deviation: ProviderDeviation? = null) {
-    public fun http(reply: FailedReply): FailureCause.Provider =
-        foreignKey(reply) ?: deviation?.http(reply) ?: standard.http(reply)
+/** [standard] reads what [deviation] does not claim. [whole]: the provider's table sets `error_messages = "whole"`
+ *  (custom-provider, cp-errors), so each cause quotes the provider's own message as it wrote it, whatever its reader
+ *  would have kept of it. A provider setting read where the words are taken, never a vendor check. */
+public class Replies(
+    private val standard: ReplyReader,
+    private val deviation: ProviderDeviation? = null,
+    private val whole: Boolean = false,
+    /** custom-provider (cp-diagnostics): the provider whose last error each failed reply is recorded as. */
+    private val provider: String? = null,
+) {
+    /** This reading, quoting the provider's own words whole when [words] says so. */
+    public fun words(words: String?): Replies =
+        if (words == ERROR_MESSAGES_WHOLE) Replies(standard, deviation, whole = true, provider) else this
 
-    public fun event(event: FailedEvent): FailureCause.Provider = deviation?.event(event) ?: standard.event(event)
+    /** This reading, recording each failed reply as provider [key]'s last error (ProviderErrors). */
+    public fun recording(key: String): Replies = Replies(standard, deviation, whole, key)
+
+    public fun http(reply: FailedReply): FailureCause.Provider {
+        val rawMessage = ErrorMessage.of(reply.body)
+        val maskedMessage = rawMessage?.let(reply.sent::mask)
+        val fallback = maskedMessage ?: reply.sent.mask(reply.body)
+        val rawCause = foreignKey(reply) ?: deviation?.http(reply) ?: standard.http(reply)
+        val cause = redact(quoted(rawCause, fallback), reply.sent, rawMessage, maskedMessage)
+        provider?.let { key ->
+            val said = cause.said?.text ?: ProviderWordsFilter.of(fallback)?.text.orEmpty()
+            ProviderErrors.record(key, ProviderError(reply.answeredAt, reply.status, said))
+        }
+        return cause
+    }
+
+    public fun event(event: FailedEvent): FailureCause.Provider =
+        quoted(deviation?.event(event) ?: standard.event(event), ErrorMessage.inObject(event.payload))
+
+    private fun quoted(cause: FailureCause.Provider, message: String?): FailureCause.Provider =
+        if (whole) ProviderWordsFilter.whole(message)?.let(cause::saying) ?: cause else cause
+
+    /** Ensures no exact sent credential survives in a client quote or named model, whatever shape the secret has. */
+    private fun redact(
+        cause: FailureCause.Provider,
+        sent: SentKey,
+        rawMessage: String?,
+        maskedMessage: String?,
+    ): FailureCause.Provider {
+        val cleaned = if (cause is FailureCause.Provider.ModelMissing && sent.mask(cause.model) != cause.model) {
+            cause.copy(model = "")
+        } else {
+            cause
+        }
+        val current = cleaned.said ?: return cleaned
+        val maskedSaid = sent.mask(current.text)
+        val messageChanged = rawMessage != null && maskedMessage != rawMessage
+        if (!messageChanged && maskedSaid == current.text) return cleaned
+        val source = if (messageChanged) maskedMessage else maskedSaid
+        val replacement = if (whole) ProviderWordsFilter.whole(source) else ProviderWordsFilter.of(source)
+        return cleaned.saying(replacement)
+    }
 
     /** Whether this provider names [reply] a dead credential though its status is not 401 (ProviderDeviation). */
     public fun deadCredential(reply: FailedReply): Boolean = deviation?.deadCredential(reply) == true

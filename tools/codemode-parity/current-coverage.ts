@@ -12,6 +12,7 @@ import { declarationContextReason } from "./current-declaration-context";
 import { effectiveLayoutContextReason } from "./current-effective-layout-context";
 import { reviewedCliResponseMember } from "./current-cli-response-values";
 import { reviewedCliSearchMember } from "./current-cli-search-values";
+import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 export const currentVerifierIds = [
   "current.native-protocol", "current.tools-and-description", "current.output-and-media", "current.gateway-history", "current.interactive-delivery", "current.packaged-identities", "current.rust-client", "current.core-gateway",
@@ -179,11 +180,11 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
             const properties = new Map(bytes.toString().split(/\r?\n/).filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
             if (properties.get("sourceRevision") !== expected.sourceRevision || properties.get("sha256") !== item.sha256 || properties.get("release") !== expected.release) findings.push(`${prefix}: packaged source manifest does not match verified reference`);
           }
-        } catch { findings.push(`${prefix}: ${label} unavailable; restore the repository native payloads`); }
+        } catch (err) { recordHandledError("parity.coverage.packaged-payload", err); findings.push(`${prefix}: ${label} unavailable; restore the repository native payloads`); }
       }
     } else for (const [path, digest, label] of [[item.archive, item.archiveSha256, "archive"], [item.executable, item.sha256, "executable"]] as const) {
       try { if (!path || !/^[a-f0-9]{64}$/.test(digest) || sha256(await readFile(path)) !== digest) findings.push(`${prefix}: ${label} bytes changed`); }
-      catch { findings.push(`${prefix}: ${label} is unavailable`); }
+      catch (err) { recordHandledError("parity.coverage.legacy-payload", err); findings.push(`${prefix}: ${label} is unavailable`); }
     }
     const linkage = item.sourceLinkage;
     if (!linkage || linkage.state !== "verified" || !["sigstore-attestation", "official-actions-artifact"].includes(linkage.method) || linkage.sourceRevision !== expected.sourceRevision || linkage.executableSha256 !== item.sha256 || !Array.isArray(linkage.evidence) || !linkage.evidence.length) { findings.push(`${prefix}: actual verified source linkage evidence is absent`); continue; }
@@ -194,7 +195,7 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
         if (bytes.length !== proof.bytes || sha256(bytes) !== proof.sha256) findings.push(`${prefix}: source linkage raw evidence changed`);
         if (proof.path.endsWith("/release.json")) release = JSON.parse(bytes.toString());
         if (proof.path.endsWith(".sigstore")) bundlePath = resolve(import.meta.dir, "../..", proof.path);
-      } catch { findings.push(`${prefix}: source linkage raw evidence is unavailable`); }
+      } catch (err) { recordHandledError("parity.coverage.source-linkage-evidence", err); findings.push(`${prefix}: source linkage raw evidence is unavailable`); }
     }
     if (provenance.schema === 2) {
       const asset = release?.assets?.find((asset: any) => asset.id === item.assetId);
@@ -219,7 +220,7 @@ if (import.meta.main) {
   const inventory: CurrentInventory = JSON.parse(await readFile(resolve(import.meta.dir, "current-inventory.json"), "utf8"));
   const path = resolve(import.meta.dir, "current-dispositions.json");
   let reviewed: Dispositions | undefined;
-  try { reviewed = JSON.parse(await readFile(path, "utf8")); } catch { /* all new obligations remain unsupported */ }
+  try { reviewed = JSON.parse(await readFile(path, "utf8")); } catch (err) { if (!isErrno(err, "ENOENT")) throw err; }
   const dispositions = generateDispositions(inventory, reviewed);
   await writeFile(resolve(import.meta.dir, "current-dispositions.json"), JSON.stringify(dispositions, null, 2) + "\n");
   console.log(`Generated ${dispositions.units.length} source dispositions; ${dispositions.units.filter(item => item.disposition === "unsupported").length} unsupported`);

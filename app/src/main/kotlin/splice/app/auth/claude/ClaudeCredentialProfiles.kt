@@ -19,13 +19,14 @@ import kotlinx.serialization.json.JsonIgnoreUnknownKeys
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
+import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.LoopbackOverride
 import splice.core.util.SecureFile
 import splice.oauth.AuthHttpClientFactory
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -54,17 +55,19 @@ private data class ClaudeProfileAccount(val uuid: String? = null, val email: Str
 internal class ClaudeCredentialProfiles(private val stateDir: Path, private val log: LogSink) {
     private val json = Json
 
-    fun read(key: String): ClaudeAccountIdentity? = try {
-        val account = json.decodeFromString<ClaudeProfileAccount>(Files.readString(file(key)))
-        account.uuid?.takeIf(String::isNotBlank)?.let { ClaudeAccountIdentity(it, account.email) }
-    } catch (_: NoSuchFileException) {
-        null
-    } catch (failure: java.io.IOException) {
-        log("[claude-profile] verified identity unreadable (${failure::class.simpleName})\n")
-        null
-    } catch (failure: kotlinx.serialization.SerializationException) {
-        log("[claude-profile] verified identity malformed (${failure::class.simpleName})\n")
-        null
+    fun read(key: String): ClaudeAccountIdentity? {
+        val path = file(key)
+        if (!Files.exists(path)) return null
+        return try {
+            val account = json.decodeFromString<ClaudeProfileAccount>(Files.readString(path))
+            account.uuid?.takeIf(String::isNotBlank)?.let { ClaudeAccountIdentity(it, account.email) }
+        } catch (failure: java.io.IOException) {
+            log("[claude-profile] verified identity unreadable (${failure::class.simpleName})\n")
+            null
+        } catch (failure: kotlinx.serialization.SerializationException) {
+            log("[claude-profile] verified identity malformed (${failure::class.simpleName})\n")
+            null
+        }
     }
 
     fun observed(key: String, account: ClaudeAccountIdentity) {
@@ -112,6 +115,7 @@ internal class ClaudeProfileProbe(
     private val userAgent: ClientUserAgent,
     private val log: LogSink,
     private val client: AuthClient = AuthClient(AuthHttpClientFactory()::create),
+    private val env: EnvReader = EnvReader(System::getenv),
 ) : ClaudeProfileCall {
     private val json = Json
 
@@ -125,7 +129,8 @@ internal class ClaudeProfileProbe(
         }
 
     private suspend fun fetch(token: String): ClaudeProfileResult = client.open().use { http ->
-        val response = http.get(CLAUDE_PROFILE_URL) {
+        val url = LoopbackOverride.url(env, "CLAUDE_OAUTH_PROFILE_URL", CLAUDE_PROFILE_URL)
+        val response = http.get(url) {
             header("Authorization", "Bearer $token")
             header("Accept", "application/json")
             userAgent.latest()?.let { header("User-Agent", it) }

@@ -3,6 +3,7 @@
 package splice.head.turn
 
 import splice.core.failure.ClientWire
+import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
@@ -24,9 +25,9 @@ internal class TurnKnownEnd(
 ) {
 
     /** The local credentials were missing: no upstream call ever happened. The line names the login command. */
-    suspend fun emitAuthMissing(drive: TurnDrive) {
+    suspend fun emitAuthMissing(drive: TurnDrive, why: String? = null) {
         log(telemetry.errTurn("auth-missing", drive, ": no upstream credentials"))
-        val cause = FailureCause.Splice.NoLogin(provider.loginCommand.ifEmpty { null })
+        val cause = FailureCause.Splice.NoLogin(provider.loginCommand.ifEmpty { null }, why)
         // DR-128: account BEFORE the emit — a dead-client write makes emitError rethrow after
         // sealing, and the turn must not vanish from the perf JSONL and G20 counters (the
         // 2026-07-19 storm shape: dead clients + failing upstream). Same law on every surface.
@@ -35,13 +36,17 @@ internal class TurnKnownEnd(
         drive.emitter.emitError(cause)
     }
 
-    /** splice refused the turn on its own word once the response was open (a capability's refusal, or one that failed
-     *  closed): nothing went upstream, and the refusal is the stream's error. */
+    /** splice refused the turn before dispatch; the client reads a local failure, not an upstream ending. */
     suspend fun emitDeclined(drive: TurnDrive, e: TurnDeclined) {
-        log(telemetry.errTurn("refused", drive, ": refused before it went upstream"))
+        val unavailable = e.cause.why is Decline.ModelUnavailable
+        val detail = if (unavailable) ": no eligible upstream for this attempt" else ": refused before it went upstream"
+        log(telemetry.errTurn("refused", drive, detail))
         telemetry.recordPerf(drive, OutcomeTag.REFUSED.wire, ending = e.cause)
-        health.local() // no upstream call ever happened: splice refused the turn itself
-        drive.emitter.noticeRefusal(e.cause)
+        // No upstream was contacted. Let the terminal keep its usual retryable ending without a separate notice.
+        if (!unavailable) {
+            health.local()
+            drive.emitter.noticeRefusal(e.cause)
+        }
         drive.emitter.emitError(e.cause)
     }
 

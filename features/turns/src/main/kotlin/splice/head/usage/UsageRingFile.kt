@@ -27,6 +27,7 @@ internal class UsageRingFile(
     private val usageFile: Path,
     private val writeLock: UsageWriteLock,
     private val log: LogSink,
+    private val seedUsageFile: Path? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -46,36 +47,48 @@ internal class UsageRingFile(
     // AccessDenied, and is logged like any other unreadable file; a DANGLING symlink (NoSuch, but
     // the entry exists) logs too. (This read is cold-start only — guarded by UsageRing.ringLoaded —
     // so the line cannot firehose; the per-event WRITE side keeps its streak latch below.)
-    internal fun readEntriesFromDisk(): List<JsonObject> {
-        // A failed size reads 0, and the read below throws the same error and logs it.
-        val size = try {
-            Files.size(usageFile)
-        } catch (_: java.io.IOException) {
-            0L
-        }
+    // When [usageFile] is genuinely absent or holds an empty 0.6.4 shutdown array on an upgraded provider
+    // whose legacy head owns the shared pool, [seedUsageFile] carries the pre-upgrade 5h ring read-only
+    // without mutating the legacy file. Unreadable/corrupt/oversize files stay logged and empty.
+    internal fun readEntriesFromDisk(): List<JsonObject> = when (val primary = readEntries(usageFile)) {
+        is DiskRead.Loaded -> primary.entries.ifEmpty { seedEntries() }
+        DiskRead.Absent -> seedEntries()
+        DiskRead.Failed -> emptyList()
+    }
+
+    private fun seedEntries(): List<JsonObject> =
+        (seedUsageFile?.let(::readEntries) as? DiskRead.Loaded)?.entries.orEmpty()
+
+    private fun readEntries(file: Path): DiskRead = Cancellables.runCatchingCancellable {
+        val size = Files.size(file)
         if (size > MAX_USAGE_FILE_BYTES) {
-            log("[usage] $usageFile is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; treating as empty, 5h window reset\n")
-            return emptyList()
+            log(
+                "[usage] $file is ${size}B > ${MAX_USAGE_FILE_BYTES}B cap; " +
+                    "treating as empty, 5h window reset\n",
+            )
+            DiskRead.Failed
+        } else {
+            val entries = json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { it as? JsonObject }
+            DiskRead.Loaded(entries)
         }
-        return Cancellables.runCatchingCancellable {
-            json.parseToJsonElement(Files.readString(usageFile)).jsonArray.mapNotNull { it as? JsonObject }
-        }.getOrElse {
-            // Only PROVEN absence is the quiet first-run empty: NoSuchFileException AND no path entry
-            // under NOFOLLOW. A present-but-inaccessible file throws AccessDenied (not NoSuch) and a
-            // DANGLING symlink throws NoSuch while its entry still exists — both MUST log: the
-            // read-gate twin of USG-005's silent-write scar (DR-58). exists(NOFOLLOW) only
-            // disambiguates the caught NoSuch; it is never a pre-gate (it reads false through an
-            // untraversable parent, which is exactly how the old gate lied "absent").
-            val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
-                !Files.exists(usageFile, LinkOption.NOFOLLOW_LINKS)
-            if (!genuinelyAbsent) {
-                log(
-                    "[usage] $usageFile unreadable/corrupt (${SafeFailureText.render(it)}); " +
-                        "treating as empty, 5h window reset\n",
-                )
-            }
-            emptyList()
+    }.getOrElse {
+        val genuinelyAbsent = it is java.nio.file.NoSuchFileException &&
+            !Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+        if (genuinelyAbsent) {
+            DiskRead.Absent
+        } else {
+            log(
+                "[usage] $file unreadable/corrupt (${SafeFailureText.render(it)}); " +
+                    "treating as empty, 5h window reset\n",
+            )
+            DiskRead.Failed
         }
+    }
+
+    private sealed class DiskRead {
+        data class Loaded(val entries: List<JsonObject>) : DiskRead()
+        data object Absent : DiskRead()
+        data object Failed : DiskRead()
     }
 
     // The read side logs both its degradations above; the write side was the silent half (DR-41c):

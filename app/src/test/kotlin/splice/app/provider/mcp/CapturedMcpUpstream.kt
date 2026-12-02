@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import java.net.InetSocketAddress
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -87,7 +88,11 @@ internal class CapturedMcpUpstream {
         .flatMap { (it["input"] as? JsonArray).orEmpty().asSequence() }
         .filterIsInstance<JsonObject>().filter { it["type"] == JsonPrimitive("custom_tool_call_output") }
         .flatMap { strings(it.getValue("output")).asSequence() }.flatMap { it.lineSequence() }
-        .mapNotNull { line -> runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull() }
+        .mapNotNull { line ->
+            runCatching { Json.parseToJsonElement(line) as? JsonObject }
+                .onFailure { HandledFailures.record("test.captured_mcp.parse_line", it) }
+                .getOrNull()
+        }
         .firstOrNull { it["tag"] == JsonPrimitive(tag) }
         ?: error("the model did not receive native output for $tag: ${bodies.joinToString().takeLast(12_000)}")
 

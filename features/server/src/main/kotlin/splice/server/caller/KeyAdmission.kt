@@ -13,6 +13,7 @@ import splice.core.wire.HttpStatus
 import splice.server.KeyVerdict
 import splice.server.ServerKey
 import splice.server.ServerKeys
+import splice.server.load.DrainGate
 import splice.share.RefusalVoice
 import java.time.Instant
 
@@ -20,26 +21,40 @@ internal class KeyAdmission(
     private val keys: ServerKeys,
     /** Who a request came from, behind the proxies `[server] trusted_proxies` names. */
     private val addresses: ClientAddresses,
+    private val drain: DrainGate,
     log: LogSink,
 ) {
     private val refused = RefusedCallers(log)
 
-    /** The key [call] presents, once it is a live one; else null with the 401 answered in [voice], in words that say
-     *  which of missing, unknown, revoked and expired it was and never repeat the key. */
+    /** The live key [call] presents, or null after answering a retry for retirement or a credential refusal. */
     suspend fun admitted(call: ApplicationCall, voice: RefusalVoice): ServerKey? {
-        val headers = call.request.headers
-        val presented = headers[API_KEY_HEADER]?.trim()?.takeIf(String::isNotEmpty)
-            ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
+        if (drain.refusesRetiringAuth(call, voice)) return null
+        val presented = presented(call)
         val why = when (val verdict = keys.admit(presented)) {
             is KeyVerdict.Admitted -> return verdict.key
             is KeyVerdict.Revoked -> revoked(verdict.key)
             is KeyVerdict.Expired -> expired(verdict.key)
             KeyVerdict.Unknown -> if (presented == null) NO_KEY_SENT else "this key is not one this server issued"
         }
-        val forwarded = headers.getAll(HttpHeaders.XForwardedFor)?.joinToString(",")
-        refused.refused(addresses.of(call.request.origin.remoteAddress, forwarded), why)
-        voice.refuse(call, HttpStatus.UNAUTHORIZED, why)
+        // Admission may wait for a sign-in write while handover seals the store. Its refusal is then not authoritative.
+        if (!drain.refusesRetiringAuth(call, voice)) {
+            val forwarded = call.request.headers.getAll(HttpHeaders.XForwardedFor)?.joinToString(",")
+            refused.refused(addresses.of(call.request.origin.remoteAddress, forwarded), why)
+            voice.refuse(call, HttpStatus.UNAUTHORIZED, why)
+        }
         return null
+    }
+
+    /** The live key for a read-only check, with no admission, use timestamp, or rotation. */
+    fun verified(call: ApplicationCall): ServerKey? = (keys.verify(presented(call)) as? KeyVerdict.Admitted)?.key
+
+    fun delegation(call: ApplicationCall, targets: List<String>): DelegationVerdict =
+        keys.delegation(presented(call), targets)
+
+    private fun presented(call: ApplicationCall): String? {
+        val headers = call.request.headers
+        return headers[API_KEY_HEADER]?.trim()?.takeIf(String::isNotEmpty)
+            ?: BearerScheme.bearerToken(headers[HttpHeaders.Authorization])
     }
 
     private fun revoked(key: ServerKey): String = when (val newer = key.supersededBy) {

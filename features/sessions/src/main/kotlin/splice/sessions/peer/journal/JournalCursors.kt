@@ -4,6 +4,7 @@
 // thread. Each file holds one decimal number.
 package splice.sessions.peer.journal
 
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -46,9 +47,13 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     /** Forgets the webhook's place; true when there was one. */
     fun resetWebhook(): Boolean = Files.deleteIfExists(webhookFile)
 
-    private fun numberIn(file: Path): Long? = try {
-        Files.readString(file).trim().toLongOrNull()
-    } catch (_: NoSuchFileException) {
-        null
+    private fun numberIn(file: Path): Long? {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readString(file).trim().toLongOrNull()
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("journal_cursors.read", failure)
+            null
+        }
     }
 }

@@ -55,6 +55,7 @@ import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.DirectoryListing
 import splice.core.util.FilesListing
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -224,7 +225,7 @@ public class ResumeAcrossHeads(
     }
 
     private fun discardCopy(staged: Path, target: Path, targetSubdir: Path?) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingBestEffort {
                 val _ = Files.deleteIfExists(staged)
                 val _ = Files.deleteIfExists(target)
@@ -234,7 +235,7 @@ public class ResumeAcrossHeads(
                     }
                 }
             },
-            "a half-made copy is removed best-effort; the launch resumes the untouched original either way",
+            "resume_across_heads.discard_copy",
         )
     }
 

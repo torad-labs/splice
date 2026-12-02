@@ -50,10 +50,10 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `listeners` | The ports this build would listen on, for a socket manager | none | no | no | ask (read-only) |
 | `capabilities` | What this build can do about inherited sockets | none | no | no | ask (read-only) |
 | `shim-version` | Prints the launch-shim version this jar expects | none | no | no | ask (read-only) |
-| `restart` | Stops the daemon and starts it again | `--now` | starts it | yes | ask |
-| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--now`, `--rollback`, `--check` | no (restarts it) | yes | ask (`--check` is read-only) |
+| `restart` | Restarts the daemon (hands over at once under systemd) | `--wait`, `--now` | starts it | yes | ask |
+| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--wait`, `--now`, `--rollback`, `--check` | no (restarts it) | yes | ask (`--check` is read-only) |
 | `console` | Bare: starts the daemon if needed and opens the console in the person's browser, unlocked. With an action: drives the console the person has open | `<action> [words]`, `--note TEXT`, `--clear`, `--json` | yes (with an action) | yes | bare: person. Actions: free to look and point, ask before an act |
-| `claude` | The lane the terminal's `claude` runs on: splice's door, or its head, which is deprecated. On the door: the door, the model a session starts on and why, the picker's models and each head left out of it. `door` puts `claude` on the door and links it to splice; `head` puts it back on its head and replaces the terminal's key | `[--json]`, `door [--model <selector>]`, `head` | yes | yes | bare: free. `door`, `head`: ask |
+| `claude` | The lane the terminal's `claude` runs on: the Splice gateway (the door), or its head, which is deprecated. The gateway's address and window, the model a session starts on and why, the gateway's models (the one list every session's `/model` discovers) and each head left out. `door` puts `claude` on the gateway and links it to splice; `head` puts it back on its head and replaces the terminal's key. `retire` retires custom heads (deprecated and will be removed in a coming release) into a dated backup, `restore` brings them back exactly as they were, `check` says how Claude Code starts on this machine and what list each start gets | `[--json]`, `door [--model <selector>]`, `head`, `retire <command\|key>... \| --all`, `restore <command\|key>... \| --all`, `check [--json]` | yes | yes | bare and `check`: free. `door`, `head`, `retire`, `restore`: ask |
 | `login` | Signs in to a head (browser or device flow, or a masked key prompt) | `<head>`, `--label <name>`, `--discard` | no | no | person |
 | `key` | The API-key store (`keys.toml`) | `set <ENV_NAME> [--value V \| --stdin]`, `list`, `unset <ENV_NAME>` | no | no | person |
 | `rotate-key` | Replaces the management key while the daemon runs (starts the daemon if none answers) | none | yes (starts it) | yes (the CLI reads it, never you) | ask; the person runs it |
@@ -121,7 +121,7 @@ Source: `app/.../cli/status/StatusCommand.kt:46-84`.
 
 ```
 splice logs --tail 100
-splice logs --head claudex --tail 200
+splice logs --provider claudex --tail 200
 ```
 
 Reads `daemon.log` from the state's logs directory. It needs no daemon and no key, so it is the first thing to
@@ -226,7 +226,7 @@ Anything else, or `--with-logs`/`--out` without `--json`, prints usage and write
 
 Source: `features/diagnostics/.../doctor/DoctorCommand.kt` (`collect` lists the seven sections; flags, verdict),
 `.../report/DoctorReportOptions.kt` (strict flag grammar, `DOCTOR_USAGE`), `.../report/DoctorJsonReport.kt:1-8`
-(allowlist, nothing uploaded). `--live` scope: `DoctorCommand.kt` header comment and README "Local models".
+(allowlist, nothing uploaded). `--live` scope: `DoctorCommand.kt` header comment and docs/wiki/providers-and-accounts.md "Local models".
 
 ### check-config
 
@@ -271,19 +271,48 @@ for the daemon section, then ask about a restart (the version match rule is the 
 
 Source: `Command.kt:36-38`, `app/../cli/status/StatusCommand.kt:46-48` (`up = health?.version == GATEWAY_VERSION`).
 
+### claude retire, restore and check
+
+Custom heads (a head's own command and its own Claude folder) are deprecated and will be removed in a coming
+release. `claude` through the Splice gateway replaces them: type `claude`, then `/model <selector>` for the model a
+head ran; every selector of today keeps working. Each head's launch says so on one line before Claude Code starts.
+
+- `splice claude retire <command|key>...` or `splice claude retire --all`: for each head, moves its command link (only
+  splice's own, in the install's bin folder) and every setting splice wrote in its own Claude folder (settings.json,
+  splice's keys in .claude.json, the links, `/login` command and hook scripts it laid) into
+  `<state dir>/head-backups/<key>/<local time>/` with a manifest, and removes them. Sessions, transcripts and every
+  file splice did not write stay, each such file named. Retiring the head `claude` runs on puts `claude` on the
+  Splice gateway. A head a live session runs on is refused, naming the session; nothing is killed. With `--all`, every
+  head that can retire does, each refused head is named, and the exit status is 1. The head's login keeps serving the
+  gateway, so its models stay in every session's list. Nothing brings a retired command back by itself, and a launch
+  of it is refused, naming `splice claude restore`.
+- `splice claude restore <command|key>...` or `--all`: puts back, from the newest backup, every link and file byte for
+  byte, and the lane for `claude`'s head. A file the person changed since is named and that head stays retired
+  (exit 1). The backup stays.
+- `splice claude check [--json]`: read-only. Lists every way Claude Code starts here (`claude`, each head command
+  splice wrote, each launcher on `PATH` that starts Claude Code), whether each goes through the Splice gateway and
+  gets the gateway's list, and every model list found (in a head's folder, the person's `~/.claude/settings.json`, a
+  launcher's `CLAUDE_CONFIG_DIR`, managed settings), then "one way, one list: `claude` on the Splice gateway" when
+  that holds (exit 0), else what stands in the way (exit 1). It edits and runs nothing it reports; the person's files
+  are theirs to change.
+
+Ask before `retire` and `restore`: they move the person's commands. `check` is free.
+
 ## The verbs that need the person
 
 ### restart
 
 ```
 splice restart
+splice restart --wait
 splice restart --now
 ```
 
-Stops the daemon (every head with it) and cold-starts it from the CLI's shell. Say plainly before you ask:
-**a restart cuts every turn in flight in every session on this machine, including yours.** Sessions retry on
-their own and come back. Without `--now` it first waits for running compactions, up to 30 minutes. `--now`
-skips that wait. A systemd user unit that runs the daemon restarts through the unit instead.
+Restarts the daemon. Under splice's systemd unit, it hands over at once: answers and compactions already arriving
+finish on the running daemon (except on Muse or a local runtime with `slot_affinity`, whose running compactions are
+waited on first); turns not yet answering end with the restart line and Claude Code sends them again. Outside the unit
+(or on macOS), the daemon stops whole and waits first for running compactions. `--wait` waits for running compactions
+on every command even under the unit; `--now` skips every compaction wait.
 
 The new daemon reads its API-key environment variables from the shell that ran `restart` (or the unit's
 environment). A restart run from your pane would carry YOUR environment, not the person's, so prefer the console's "Restart
@@ -294,7 +323,7 @@ Needs a restart: any provider or head change in `splice.toml`, tier mappings, po
 `context_window`, `extra_windows`, `window_rules`, `default_context_window`, a head's `context_window`, a key
 saved with `splice key set`, and budgets (a budget edit applies within a second). Doctor says when `splice.toml` is stale.
 
-Source: `features/lifecycle/.../restart/RestartCommand.kt:46-130`, `README.md` "Long-session reliability" and
+Source: `features/lifecycle/.../restart/RestartCommand.kt:46-130`, `docs/wiki/architecture-and-troubleshooting.md` "Long-session reliability" and
 "Troubleshooting". Retry behaviour after a restart is in reliability-mcp-install.md.
 
 ### login
@@ -321,7 +350,7 @@ one. The flow depends on the provider's auth kind:
 head while any of its sessions runs.
 
 Source: `app/.../cli/auth/LoginCommand.kt:38-176`, `ClaudeLoginLabel.kt:30-45`, `CommandParser.kt` (login grammar),
-`README.md` "More than one Claude login". Accounts and pools: accounts-sessions-console.md.
+`docs/wiki/providers-and-accounts.md#more-than-one-claude-login-on-claude`. Accounts and pools: accounts-sessions-console.md.
 
 ### key set | list | unset
 
@@ -338,7 +367,7 @@ the next request, no restart. An environment variable of the same name in the da
 store. `list` prints variable names only, never values. You do not run any `key` form: you give the person the
 command and the variable name from `splice.toml` (`auth.env`, or `<KEY>_API_KEY` by default).
 
-Source: `app/.../cli/auth/KeyCommand.kt:60-170`, `README.md` "API-key starter".
+Source: `app/.../cli/auth/KeyCommand.kt:60-170`, `docs/wiki/getting-started.md#api-key-starter-openrouter`.
 
 ### rotate-key
 
@@ -383,31 +412,31 @@ This verb is the quickest route for any head a profile covers. For an endpoint w
 heads-and-backends.md. It changes `splice.toml`, so it is the person's, not yours.
 
 Source: `features/configuration/.../add/AddArgs.kt`, `AddProfileCatalog.kt` (profile names), `AddCommand.kt:1-60`,
-`README.md` "Subscription setup" and "A second head on the same provider".
+`docs/wiki/getting-started.md#subscription-setup-chatgpt-grok-kimi-or-muse` and
+`docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`.
 
 ### install and uninstall
 
 ```
-splice install --all
-splice install claudex
-splice uninstall claudex
+splice install
+splice uninstall
 ```
 
-`install` links one wrapper symlink per head (named by the head's `command`) into `~/.local/bin`, pointing at
-the shared launch shim, plus the `splice` command itself. It refuses a name that a foreign file already holds
-and says which. With `--all`, or no word, on Linux it also lays splice's own systemd user units in
+`install` links the `splice` command and every command your `splice.toml` names (a door command, a remote command, and an old command an earlier release linked that is not retired) into `~/.local/bin`, pointing at the shared launch
+shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
+holds and says which. On Linux it also lays splice's own systemd user units in
 `$XDG_DATA_HOME/systemd/user` (`~/.local/share/systemd/user` by default): `splice.service`, the daemon's unit, which
 runs the `splice` link this install made on the JDK it ran on (when the JDK or link path holds a character a unit
 cannot carry, no unit is laid and the verb says why), and the MCP hub's units when the hub front is installed beside
 the jar. It enables, starts and restarts nothing. A file of the same name in `~/.config/systemd/user` overrides
 splice's and wins until its owner removes it; splice never writes there.
-`uninstall` removes those symlinks and never removes the jar, the shim, `splice.toml` or credentials. With `--all`, or
-no word, on Linux it also stops, disables and removes the systemd user units splice laid (sockets first), so neither
-the daemon nor the MCP hub starts again from the jar left on disk, and it names any override of the user's own that it
-leaves running. Uninstalling one head's command leaves the units, since `splice.toml` still names that head.
-Both accept a head key or its command, or `--all` (the default with no word). Neither restarts anything, but
-`uninstall --all` stops the daemon when systemd is running it from `splice.service`, which cuts every turn in flight
-in every session, yours included.
+`uninstall` removes `splice` and every command an earlier release linked, and never removes the jar, the shim,
+`splice.toml` or credentials. On Linux it also stops, disables and removes the systemd user units splice laid
+(sockets first), so neither the daemon nor the MCP hub starts again from the jar left on disk, and it names any
+override of the user's own that it leaves running. Neither takes a word (`--all`, the old spelling, reads the same).
+Neither restarts anything, but `uninstall` stops the daemon when systemd is running it from `splice.service`, which
+cuts every turn in flight in every session, yours included.
+
 
 Source: `features/launch/.../install/InstallLinker.kt:44-70`, `UninstallCommand.kt:19-45`, `Command.kt:56-75`,
 `app/src/main/kotlin/splice/app/InstallWiring.kt` (`layUnits`, `retireUnits`), `features/lifecycle/.../units/SpliceUnits.kt`,
@@ -433,7 +462,7 @@ A second upgrade while one runs is refused. Config and credentials are never tou
 (it is accepted; see `UpgradeArgs.kt:32`). Install and rollback detail: reliability-mcp-install.md.
 
 Source: `features/lifecycle/.../upgrade/UpgradeCommand.kt:1-110`, `UpgradeArgs.kt`, `UpgradeCheckLine.kt`,
-`README.md` "Install a release".
+`docs/wiki/getting-started.md` "Install a release".
 
 ### console
 
@@ -531,28 +560,28 @@ never exits, so do not run it in your pane.
 Source: `app/.../cli/peer/PeerCommand.kt`, `PeerArgs.kt` (`PEER_USAGE`), `app/.../control/mount/PeersMount.kt`,
 `docs/specs/peer-messaging.md`, `docs/peers.md`.
 
-### share and remote (LAN share)
+### share and remote (one machine's door on another)
 
 ```
 splice share on [--port N]       # on the machine that holds the logins
 splice share status
 splice share off
-splice remote add http://devbox.lan:3097/claudex [--as <command>]   # on the machine that runs them
+splice remote add http://devbox.lan:3097 [--as <command>]   # on the machine that runs them
 splice remote
-splice remote remove claudex
+splice remote remove claude
 ```
 
 `splice share on` writes `[share] enabled = true` (and `port`, default 3097) into `splice.toml`, restarts a running daemon so
-its LAN listener opens, and prints, for each command this machine offers, the address another machine adds it by.
-Anyone on that LAN can then run those heads with no login, token or encryption, so it is the person's decision, and it
-refuses a port another program holds before it changes the file. `splice share off` turns it off the same way;
-`splice share status` asks the running daemon what it offers. On the other machine, `splice remote add <address>` checks
-the address against the server, writes one `[remote.<command>] url = "..."` line (the address may end in
-`?auth=<login>` to run on that login and `?models=<id>,<id>` to show only those models), links the command like any
-head's and restarts a running daemon. A remote command holds the address and nothing else: no credential, no token,
-no copy of the server's models. `splice remote` lists them, each with whether its server answers now;
-`remove <command>` takes the line and the link out. All of these edit `splice.toml` and restart the daemon, which cuts
-turns in flight, so ask first and say so.
+its LAN listener opens, and prints the door: its address, how many models it serves, the one `splice remote add` line,
+and the variables a Claude Code without splice runs on it with. Anyone on that LAN can then run that door with no
+login, token or encryption, so it is the person's decision, and it refuses a port another program holds before it
+changes the file. `splice share off` turns it off the same way; `splice share status` asks the running daemon. On the
+other machine, `splice remote add <address>` checks the box's door, writes one `[remote.<command>] url = "..."` line
+naming the door, links the command like any head's and restarts a running daemon. A remote command holds the address
+and nothing else: no credential, no token, no copy of the server's models. A machine shares its door alone: an address
+naming one of its commands, or one that picks a login or a list of models, is refused with the door's add. `splice
+remote` lists them, each with whether the door answers now; `remove <command>` takes the line and the link out. All of
+these edit `splice.toml` and restart the daemon, which cuts turns in flight, so ask first and say so.
 
 Source: `app/.../cli/share/ShareCommand.kt`, `RemoteCommand.kt`, `ShareRestart.kt`, `core/.../topology/LanShareConfig.kt`,
 `docs/specs/lan-share.md`, `app/src/main/resources/splice.example.toml` ("LAN share").

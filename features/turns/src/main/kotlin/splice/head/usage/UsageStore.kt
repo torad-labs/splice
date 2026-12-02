@@ -44,16 +44,17 @@ internal class UsageWriteLock
 
 /** 5h output-token window + ratelimit header persistence — the HUD contract files. */
 public class UsageStore(
-    usageFile: Path,
+    private val usageFile: Path,
     ratelimitFile: Path,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     log: LogSink = LogSink(DaemonLog::write),
+    seedUsageFile: Path? = null,
 ) {
     // Shared by flushRateLimit and persistSnapshot (review 2026-07-22): one UsageWriteLock serializes both
     // lanes' disk writes across UsageRingFile and RateLimitStore. Splitting it into two locks
     // would be a logic change (out of scope here).
     private val writeLock = UsageWriteLock()
-    private val ringFile = UsageRingFile(usageFile, writeLock, log)
+    private val ringFile = UsageRingFile(usageFile, writeLock, log, seedUsageFile)
     private val ring = UsageRing(ringFile, clock() - FIVE_HOURS_MS)
     private val rateLimitStore = RateLimitStore(RateLimitFile(ratelimitFile), RateLimitHeaders(clock), writeLock)
     private val writeScheduled = AtomicBoolean(false)
@@ -102,7 +103,7 @@ public class UsageStore(
     public fun appendOutputTokens(outputTokens: Long) {
         if (frozen) return
         if (ring.appendOutputTokens(clock(), outputTokens)) {
-            CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, writeScheduled) { flushScheduled() }
+            CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, writeScheduled, usageFile) { flushScheduled() }
         }
     }
 
@@ -143,7 +144,7 @@ public class UsageStore(
         ringFile.persistSnapshot(snapshot, version)
         writeScheduled.set(false)
         if (ring.isDirtierThan(ringFile.persistedVersion)) {
-            CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, writeScheduled) { flushScheduled() }
+            CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, writeScheduled, usageFile) { flushScheduled() }
         }
     }
 }
@@ -188,7 +189,7 @@ internal class ProviderAnswers(
         }
         latest.accumulateAndGet(answer) { current, _ -> newest(current, answer) }
         dirty.set(true)
-        CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, scheduled) { flush() }
+        CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, scheduled, file.ratelimitFile) { flush() }
     }
 
     fun flush() {
@@ -199,7 +200,7 @@ internal class ProviderAnswers(
             } finally {
                 scheduled.set(false)
                 if (dirty.get() && !failureLogged) {
-                    CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, scheduled) { flush() }
+                    CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, scheduled, file.ratelimitFile) { flush() }
                 }
             }
         }

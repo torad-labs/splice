@@ -11,6 +11,7 @@ import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import splice.release.IsolatePlatforms
 import splice.release.PlatformJar
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -65,6 +66,7 @@ dependencies {
     implementation(project(":integrations-providers-anthropic"))
     implementation(project(":integrations-providers-codex"))
     implementation(project(":integrations-providers-grok"))
+    implementation(project(":integrations-providers-antigravity"))
     implementation(project(":integrations-providers-kimi"))
     implementation(project(":integrations-providers-muse"))
     implementation(project(":integrations-providers-openai"))
@@ -82,8 +84,14 @@ dependencies {
     implementation(project(":features-share"))
     implementation(project(":features-server"))
     implementation(project(":integrations-http"))
+    // The modes: the catalog that finds them, and every mode settings.gradle.kts found under modes/, by the same
+    // listing, so a mode ships in the jar the moment its folder is there (modes/README.md).
+    implementation(project(":modes-api"))
+    rootProject.subprojects.map { it.path }.filter { it.startsWith(":modes-") && it != ":modes-api" }.sorted()
+        .forEach { implementation(project(it)) }
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jackson.core)
+    implementation(libs.commons.compress)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.client.java)
     implementation(libs.ktor.server.core)
@@ -117,6 +125,33 @@ dependencies {
 application {
     applicationName = "splice"
     mainClass.set("splice.app.MainKt")
+}
+
+tasks.named<ProcessResources>("processResources") {
+    val versionValue = project.version.toString()
+    inputs.property("pluginVersion", versionValue)
+    from(rootProject.layout.projectDirectory.dir("mods/host")) {
+        include("host.ts", "guardian.ts")
+        into("splice/mods")
+    }
+    from(rootProject.layout.projectDirectory.dir("plugin")) {
+        exclude(".claude-plugin/plugin.json")
+        into("splice/plugin")
+    }
+    from(rootProject.layout.projectDirectory.file("plugin/.claude-plugin/plugin.json")) {
+        into("splice/plugin/.claude-plugin")
+        filter(
+            mapOf("tokens" to mapOf("SPLICE_VERSION" to versionValue)),
+            org.apache.tools.ant.filters.ReplaceTokens::class.java,
+        )
+    }
+    from(rootProject.layout.projectDirectory.file("mods/contract/index.ts")) {
+        into("splice/plugin/skills/splice-mods/references")
+        rename("index.ts", "contract.ts")
+    }
+    from(layout.projectDirectory.file("src/main/resources/claude-code-desktop-policy/ccd-policy.json")) {
+        into("splice/plugin/skills/splice-desktop-policy/references")
+    }
 }
 
 val identitySources = layout.buildDirectory.dir("generated/sources/application-identity")
@@ -166,6 +201,8 @@ tasks.test {
     // their home, so forks sharing one would race on those files. The wrapper java gives every JVM
     // a fresh `fork-<pid>` home under build/fork-homes, and the doFirst below clears the previous run's.
     maxParallelForks = 4
+    // JUnit owns each temporary tree. On macOS the system temp path alone eats most of the Unix socket limit.
+    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")
     val forkHomes = layout.buildDirectory.dir("fork-homes").get().asFile
     val forkJava = rootProject.layout.projectDirectory.file("gradle/fork-home/bin/java").asFile
     executable = forkJava.absolutePath
@@ -183,9 +220,9 @@ splice.lawsuite.ReadSet.declare(
     project,
     tasks.named<Test>("lawTest"),
     listOf(
-        "app", "core", "features", "integrations", "quality/architecture", "quality/compiler-plugin", "build-logic",
-        "quality/detekt", "gradle", "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "gradlew",
-        "gradlew.bat", "install.sh", ".gitignore",
+        "app", "core", "features", "integrations", "modes", "quality/architecture", "quality/compiler-plugin",
+        "build-logic", "quality/detekt", "gradle", "settings.gradle.kts", "build.gradle.kts", "gradle.properties",
+        "gradlew", "gradlew.bat", "install.sh", ".gitignore",
     ),
 )
 
@@ -199,6 +236,7 @@ val bom = complianceDir.map { it.file("bom.cdx.json") }
 val licenses = complianceDir.map { it.file("dependency-licenses.json") }
 val thirdPartyLicenses = complianceDir.map { it.file("THIRD_PARTY_LICENSES.txt") }
 val thirdPartyNoticesSource = repositoryRoot.file("THIRD_PARTY_NOTICES.md")
+val seatdPinFile = repositoryRoot.file("tools/release/seatd.json")
 val thirdPartyNotices = complianceDir.map { it.file("THIRD_PARTY_NOTICES.md") }
 // Preserve each bundled dependency's own texts, including notices and shaded-library licenses.
 val runtimeLegalArtifacts = configurations.runtimeClasspath.get().incoming.artifactView {
@@ -236,6 +274,11 @@ val provenance = repositoryRoot.file("docs/PROVENANCE.md")
 // PR 6: the launch shim ships from the application's dist layout, not from bin/ — one path, read by
 // stageRelease here and by `bun tools/release accept`/`verify` through tools/release/src/lib/shim.ts.
 val launchShim = layout.projectDirectory.file("src/main/dist/bin/splice-launch")
+// #791: ShimHeadersTest sources the shim, so a change to it alone reruns the tests.
+tasks.test {
+    inputs.file(launchShim).withPathSensitivity(PathSensitivity.NONE).withPropertyName("launchShim")
+    systemProperty("splice.launchShim", launchShim.asFile.absolutePath)
+}
 val installScript = repositoryRoot.file("install.sh")
 val packageJson = repositoryRoot.file("package.json")
 val bunLock = repositoryRoot.file("bun.lock")
@@ -319,18 +362,26 @@ val copyReleaseLicenses = tasks.register<splice.release.LicenseInventory>("copyR
 
 val generateThirdPartyNotices = tasks.register("generateThirdPartyNotices") {
     val noticesSource = thirdPartyNoticesSource
+    val seatdPin = seatdPinFile
     val notices = thirdPartyNotices
     val legalTexts = runtimeLegalTexts
     inputs.file(thirdPartyNoticesSource).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(seatdPin).withPathSensitivity(PathSensitivity.NONE)
     inputs.files(runtimeLegalArtifacts.artifactFiles).withNormalizer(ClasspathNormalizer::class.java)
     outputs.file(thirdPartyNotices)
-    outputs.cacheIf("a pure function of the notices source and the runtime jars") { true }
+    outputs.cacheIf("a pure function of the notices source, the seatd pin and the runtime jars") { true }
     doLast {
         val output = notices.get().asFile
         output.parentFile.mkdirs()
         output.writeText(
             buildString {
-                append(noticesSource.asFile.readText())
+                val seatdRepository = (JsonSlurper().parse(seatdPin.asFile) as Map<*, *>)["repository"]
+                append(
+                    noticesSource.asFile.readText().replace(
+                        "](tools/release/seatd.json) (see the release pin's `repository` field)",
+                        "]($seatdRepository)",
+                    ),
+                )
                 legalTexts.get().filter { (_, name, _) -> "NOTICE" in name.uppercase() }
                     .forEach { (coordinate, name, text) ->
                         appendLine()
@@ -585,7 +636,12 @@ tasks.register("stageRelease") {
     val releaseJar = releaseJar
     val bom = bom
     val licenses = licenses
-    val distDir = distDir
+    val distDir = providers.environmentVariable("SPLICE_RELEASE_DIST")
+        .map { File(it) }.orElse(distDir.asFile)
+    val seatdAssets = providers.environmentVariable("SPLICE_SEATD_ASSETS")
+        .orElse(providers.environmentVariable("SPLICE_SEATD_PIPE_ASSETS"))
+        .map { File(it) }
+    val seatdPin = seatdPinFile
     val launchShim = launchShim
     val installScript = installScript
     val licenseFile = licenseFile
@@ -611,6 +667,8 @@ tasks.register("stageRelease") {
         ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64",
     )
     inputs.files(hubHolder, hubFront).withPropertyName("mcpHubBinaries")
+    inputs.dir(seatdAssets).optional().withPropertyName("seatdArchives")
+    inputs.file(seatdPin).withPropertyName("seatdPin")
     inputs.property("releaseTag", releaseTag)
     outputs.dir(distDir)
     val version = releaseVersionValue
@@ -686,7 +744,18 @@ tasks.register("stageRelease") {
             }
         }
 
-        val dist = distDir.asFile
+        val companions = seatdAssets.orNull?.let { dir ->
+            val pin = JsonSlurper().parse(seatdPin.asFile) as Map<*, *>
+            val platforms = pin["platforms"] as Map<*, *>
+            val names = platforms.values.map { (it as Map<*, *>)["asset"] as String }.toSortedSet()
+            val files = dir.listFiles().orEmpty().associateBy { it.name }
+            check(files.keys == names) {
+                "release stage: seatd assets differ from the pin; missing ${names - files.keys}, " +
+                    "unexpected ${files.keys - names}"
+            }
+            names.associateWith(files::getValue)
+        }.orEmpty()
+        val dist = distDir.get()
         dist.deleteRecursively()
         dist.mkdirs()
         val sources = jars + mapOf(
@@ -700,14 +769,15 @@ tasks.register("stageRelease") {
             "PROVENANCE.md" to provenance.asFile,
             "bom.cdx.json" to bom.get().asFile,
             "dependency-licenses.json" to licenses.get().asFile,
-        )
+        ) + companions
         // `install -m 0755` for the four the operator executes, `install -m 0644` for the rest —
         // set outright rather than inherited from the source or from this process's umask.
         val executable = setOf("splice-launch", "install.sh", "splice-mcp-holder", "splice-mcp-front")
-        check(sources.keys.toList() == releaseAssets) {
-            "release stage: the staged sources do not spell the asset list — ${sources.keys} vs $releaseAssets"
+        val stagedAssets = releaseAssets + companions.keys
+        check(sources.keys.toList() == stagedAssets) {
+            "release stage: the staged sources do not spell the asset list — ${sources.keys} vs $stagedAssets"
         }
-        val sums = releaseAssets.joinToString("") { asset ->
+        val sums = stagedAssets.joinToString("") { asset ->
             val staged = dist.resolve(asset)
             Files.copy(sources.getValue(asset).toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING)
             Files.setPosixFilePermissions(
@@ -788,6 +858,9 @@ tasks.withType<ShadowJar>().configureEach {
     // Dependency notices may share this path. The generated sidecar also retains each full text.
     filesMatching("META-INF/NOTICE") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     append("META-INF/NOTICE")
+    // Each mode names its folder in this index (splice.mode), so the catalog finds a mode whose handler does not load.
+    filesMatching("splice-modes/index") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    append("splice-modes/index")
     doLast {
         ZipFile(archiveFile.get().asFile).use { archive ->
             val entries = archive.entries().asSequence().filter { it.name == "META-INF/LICENSE" }.toList()

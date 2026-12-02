@@ -8,9 +8,11 @@ import splice.core.config.StatePaths
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
+import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe
 import splice.topology.TopologyStatePaths
 import java.nio.file.InvalidPathException
@@ -23,6 +25,10 @@ private const val CHECK_TOPOLOGY = "topology"
  *  at the sample a release user can reach, and never at a source-tree path or deleting their config. */
 private const val SYNTAX_FIX =
     "fix the TOML syntax; the sample topology, splice.example.toml, is linked from splice's README"
+
+/** The verb that offers each head-to-provider move, one answer at a time, after a backup. */
+private const val MOVE_FIX = "splice check-config --fix"
+
 private const val REPLACE_FIX =
     "set system_prompt_mode = \"append\" to add your text beside the client's own instructions instead"
 
@@ -77,12 +83,7 @@ internal class DoctorConfigChecks(
         )
         is DoctorTopology.Parsed -> {
             val topology = topo.topology
-            val heads = topology.heads.entries.joinToString(", ") { (k, h) -> "$k → ${h.claude.command ?: k}" }
-            val summary = if (topology.heads.isEmpty()) {
-                unfinishedSetup("$configPath, not set up yet: no plan connected", "splice setup")
-            } else {
-                DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, ${topology.heads.size} head(s): $heads")
-            }
+            val summary = declared(topology, configPath)
             val brokenRefs = topology.heads.filterValues { it.provider !in topology.providers }.map { (key, head) ->
                 DoctorCheck(
                     CHECK_TOPOLOGY,
@@ -105,10 +106,30 @@ internal class DoctorConfigChecks(
             listOf(summary) + brokenRefs + authPairings.checks(topology, configPath) + portDupes +
                 museCompatibility.checks(topology, configPath) +
                 DoctorTierChecks.checks(unmappedTiers, configPath) + ignoredSettingChecks(topology, configPath) +
-                stateDirChecks(topology, configPath) + systemPromptChecks(topology) +
+                stateDirChecks(topology, configPath) + headMoveChecks(topology) + systemPromptChecks(topology) +
                 projectPrompts.projectPromptChecks(topology) + wireTaps.wireTapChecks(topology) +
-                traces.traceChecks(topology, runningTrace) + localRuntime.localChecks(topology, live)
+                traces.traceChecks(topology, runningTrace) + localRuntime.localChecks(topology, live) +
+                localRuntime.servedWindowChecks(topology)
         }
+    }
+
+    /** What the file declares (Nov 30, 2026): its providers, which the gateway serves. Whether it serves any of them is
+     *  the daemon section's to say (DoctorHeadChecks.gatewayChecks); a file with no provider has nothing to serve and
+     *  is not set up. */
+    private fun declared(topology: Topology, configPath: Path): DoctorCheck {
+        if (topology.providers.isEmpty()) {
+            return unfinishedSetup("$configPath, not set up yet: no provider connected", "splice setup")
+        }
+        val providers = topology.providers.keys.joinToString(", ")
+        val count = topology.providers.size
+        return DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, $count provider(s): $providers")
+    }
+
+    /** upgrade-compat (Nov 23, 2026): each value a head holds that its provider should hold for the gateway, which boot
+     *  serves past (TopologyFindings.warnings): WARN, with the verb that moves it. The key path goes last, since a
+     *  path ending `_prefix` and then a colon would read as a fix inside the detail. */
+    private fun headMoveChecks(topology: Topology): List<DoctorCheck> = TopologyFindings.warnings(topology).map {
+        DoctorCheck(CHECK_TOPOLOGY, CheckStatus.WARN, "${it.message} (${it.path})", MOVE_FIX, fixKind = FixKind.COMMAND)
     }
 
     /** V4-110: a `[daemon].state_dir` the operator wrote but that cannot be resolved to a path. The
@@ -122,7 +143,8 @@ internal class DoctorConfigChecks(
         val resolvable = try {
             Paths.get(declared)
             true
-        } catch (_: InvalidPathException) {
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("doctor_config_checks.state_dir_path", failure)
             false
         }
         if (resolvable) return emptyList()
@@ -149,7 +171,8 @@ internal class DoctorConfigChecks(
         ConfigService(
             TopologyStatePaths(env).of(topology),
             headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = topology.heads.mapValues { (_, head) -> head.overrides },
+            perHeadOverrides = TopologyKnobLayer(topology).layers().own,
+            inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
             envReader = env,
         ).coerceRejects().map { (where, why) ->
             DoctorCheck(

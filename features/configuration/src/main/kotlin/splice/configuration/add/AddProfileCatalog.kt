@@ -54,7 +54,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "codex",
-                command = "claudex",
             ),
             labels = AddLabels(
                 summary = "ChatGPT subscription over the Responses API (browser sign-in)",
@@ -106,7 +105,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "grok",
-                command = "claude-grok",
             ),
             labels = AddLabels(
                 summary = "xAI SuperGrok subscription over the Responses API (browser sign-in)",
@@ -150,7 +148,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "kimi",
-                command = "claude-kimi",
             ),
             labels = AddLabels(
                 summary = "Moonshot Kimi subscription over the Anthropic wire (device sign-in)",
@@ -171,7 +168,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "muse",
-                command = "claude-muse",
             ),
             labels = AddLabels(
                 summary = "Meta Muse subscription over the Responses wire (device sign-in)",
@@ -234,7 +230,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "deepseek",
-                command = "claude-deepseek",
             ),
             labels = AddLabels(
                 summary = "DeepSeek over its Anthropic-format endpoint (API key)",
@@ -295,13 +290,9 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "openrouter",
-                command = "claude-openrouter",
             ),
             labels = AddLabels(
                 summary = "OpenRouter API-key route (many vendors, one key)",
-            ),
-            policy = AddModelPolicy(
-                discoverRoster = true,
             ),
             models = listOf(
                 AddModel(
@@ -403,13 +394,10 @@ internal class AddProfileCatalog {
                 extra = listOf("""extra_headers = { anthropic-version = "2023-06-01" }"""),
             ),
             head = AddHeadSpec(
-                // The head and its command are `claude` (Nov 13, 2026): one Claude head, under Claude Code's own name.
-                // Plain `claude`, wrapped, runs it; the linker leaves `claude` to the wrap and lays no second command.
                 key = "claude",
-                command = "claude",
             ),
             labels = AddLabels(
-                summary = "Anthropic with your own Claude login, forwarded untouched",
+                summary = "Anthropic, on the Claude accounts you add on splice's accounts page",
             ),
             // THE HEAD NAMES NO MODEL (Nov 9, 2026, of a Claude head: a default
             // Anthropic Claude shows the default models and lists nothing of its own, or new models get
@@ -446,7 +434,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "",
-                command = "",
             ),
             labels = AddLabels(
                 summary = "a local OpenAI-compatible model endpoint (no API key)",
@@ -465,7 +452,6 @@ internal class AddProfileCatalog {
             ),
             head = AddHeadSpec(
                 key = "",
-                command = "",
             ),
             labels = AddLabels(
                 summary = "any OpenAI-compatible chat endpoint with an API key (OpenRouter, Fireworks)",

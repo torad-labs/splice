@@ -2,6 +2,9 @@
 // confirms. Split from SetupCommand, which runs the flow.
 package splice.app.cli.setup
 
+import splice.app.capability.Capabilities
+import splice.app.capability.DesktopFacts
+import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
 import splice.core.topology.AuthKindRegistry
 import splice.terminal.WizardFrame
@@ -21,10 +24,29 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
         }
         if (facts.openRouterKey) bits.add("an OpenRouter key")
         if (facts.daemonUp) bits.add("splice running")
+        facts.capabilities?.let { bits.addAll(tools(it)) }
         if (bits.isNotEmpty()) frame.step("Found here: ${bits.joinToString(", ")}")
     }
 
-    fun summaryLines(path: Path, bin: Path, heads: List<String>, claudeLane: String?): List<String> {
+    /** The optional programs found, each in a few words: Claude Desktop with the mode splice has it in, agy and codex,
+     *  and what Claude Code's managed settings say for the Code tab where there is something to name. */
+    private fun tools(facts: Capabilities): List<String> = buildList {
+        val desktop = facts.desktop
+        if (desktop.program != null) add("Claude Desktop (${mode(desktop)})")
+        if (facts.harness.agy != null) add("agy")
+        if (facts.harness.codex != null) add("codex")
+        desktop.managed?.detected()?.let(::add)
+    }
+
+    /** Claude Desktop's mode in the words the rest of the wizard uses. */
+    private fun mode(desktop: DesktopFacts): String = when (desktop.mode) {
+        DesktopMode.APP -> "all of it on splice"
+        DesktopMode.STANDARD -> "on splice's older Code-tab door"
+        DesktopMode.OTHER -> "on another configuration"
+        DesktopMode.OFF -> if (desktop.sideBySideApp) "Claude (Splice) beside it" else "not on splice"
+    }
+
+    fun summaryLines(path: Path, bin: Path, heads: List<String>, launchLines: List<String>): List<String> {
         // The summary lists what the install will do. The installer writes the file before setup runs, so until
         // Nov 11, 2026 every new install's summary opened on "No starter will be written because one is already
         // present": a line about nothing happening, in words ("starter") nobody had been given.
@@ -36,14 +58,17 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
         val adding = if (heads.isEmpty()) {
             emptyList()
         } else {
-            listOf("Plans to connect: ${heads.joinToString(", ")}")
+            // Said before the confirm: each plan is a provider of the gateway, reached from `claude` on splice.
+            listOf(
+                "Plans to connect: ${heads.joinToString(", ")}",
+                "Their models run in Claude Code on splice: splice launch claude, then /model",
+            )
         }
         val keys = if (heads.any { name -> profiles.find(name)?.provider?.authKind == API_KEY_KIND }) {
             listOf("API keys written by splice add (keys.toml, 0600)")
         } else {
             emptyList()
         }
-        // The line on `claude` only when this run links it: a summary line about nothing happening is noise.
-        return listOfNotNull(starter, wrappers) + adding + listOfNotNull(claudeLane) + keys
+        return listOfNotNull(starter, wrappers) + adding + launchLines + keys
     }
 }

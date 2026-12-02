@@ -11,6 +11,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.Cancellables
 import splice.core.util.ERR_SNIPPET
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.FIELD_ERROR
@@ -86,7 +87,13 @@ internal class InboxListener(
             "fragment"
         } else {
             Cancellables.runCatchingCancellable { wsJson.parseToJsonElement(data.toString()).jsonObject }
-                .fold(onSuccess = ::lateWords, onFailure = { "unparseable" })
+                .fold(
+                    onSuccess = ::lateWords,
+                    onFailure = { failure ->
+                        HandledFailures.record("ws.late_frame_parse", failure)
+                        "unparseable"
+                    },
+                )
         }
 
     private fun lateWords(event: JsonObject): String {
@@ -103,7 +110,10 @@ internal class InboxListener(
         val payload = assembly.toString()
         assembly.setLength(0)
         val event = Cancellables.runCatchingCancellable { wsJson.parseToJsonElement(payload).jsonObject }
-            .onFailure { log("[ws] ${pulse.label} unparseable frame (${payload.length} chars); anomaly\n") }
+            .onFailure { failure ->
+                HandledFailures.record("ws.frame_parse", failure)
+                log("[ws] ${pulse.label} unparseable frame (${payload.length} chars); anomaly\n")
+            }
             .getOrNull()
         if (event == null) {
             onAnomaly()

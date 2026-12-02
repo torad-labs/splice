@@ -12,6 +12,8 @@ import splice.app.auth.claude.ClaudePoolChanges
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.DaemonMaterializer
 import splice.app.launch.HookProcessExec
+import splice.app.modes.ModeMcp
+import splice.app.modes.ModesNow
 import splice.client.ClaudeConfigMaterializer
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpHubFront
@@ -19,6 +21,7 @@ import splice.client.mcp.McpHubLaunch
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpSharing
+import splice.client.mcp.OwnMcpLaunch
 import splice.client.mcp.PLUGIN_FLAG_PROVEN_VERSION
 import splice.client.mcp.PluginFlagGate
 import splice.client.mcp.PluginFlagHolds
@@ -68,6 +71,9 @@ internal class ControlLaunchWiring(
     private val pluginFlags: PluginFlagHolds,
     private val login: ClaudeLoginInputs,
 ) {
+    /** The modes the daemon holds, assigned by the control plane: the mcp ones are servers a launch is told of. */
+    internal var modes: ModesNow = ModesNow { null }
+
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
     private val config get() = daemon.config
@@ -89,7 +95,13 @@ internal class ControlLaunchWiring(
     /** The one LaunchService, over the daemon's home: its wrap (V4-129) writes and reads the SAME
      *  home the materializer's DR-102 guard protects, so the vanilla dir wrap targets is the one
      *  the guard refuses to every other head. */
-    fun service(home: Path, sharing: McpSharing, controlPort: Int, hub: McpHubLive): LaunchService {
+    fun service(
+        home: Path,
+        sharing: McpSharing,
+        controlPort: Int,
+        hub: McpHubLive,
+        notices: splice.launch.LaunchNotices,
+    ): LaunchService {
         val materializer = materializer(home, sharing, controlPort)
         val temple = splice.client.mcp.TempleMcpEntry(home, paths = statePaths)
         val copying = CopyingOriginals { config.getConfig().keepTranscriptCopies }
@@ -122,15 +134,33 @@ internal class ControlLaunchWiring(
         )
         return launch.also {
             it.loginGuard = owner
-            it.hubLaunch = McpHubLaunch(
-                McpLaunchPlanner(home, temple = temple),
+            it.launchNotices = notices
+            it.hubLaunch = buildHubLaunch(home, sharing, temple, hub)
+            // the mcp modes on for the launch's head and caller, read at each launch: a switch reaches the next one
+            it.ownMcp = OwnMcpLaunch(
+                ModeMcp { modes.held() },
                 sharing,
-                daemon.mcpAccess,
-                McpHubFront(MCP_HUB_FRONT_PORT, statePaths.stateDir.resolve("mcp-hub"), hub = hub),
+                statePaths.stateDir,
                 log,
-                PluginFlagGate(PLUGIN_FLAG_PROVEN_VERSION, pluginFlags),
-                overlay = HostedMcpOverlay(home, sharing, statePaths.stateDir, log, temple),
             )
         }
+    }
+
+    private fun buildHubLaunch(
+        home: Path,
+        sharing: McpSharing,
+        temple: splice.client.mcp.TempleMcpEntry,
+        hub: McpHubLive,
+    ): McpHubLaunch {
+        val registry = splice.core.mcp.McpUserRegistry(statePaths)
+        return McpHubLaunch(
+            McpLaunchPlanner(home, temple = temple, registry = registry),
+            sharing,
+            daemon.mcpAccess,
+            McpHubFront(MCP_HUB_FRONT_PORT, statePaths.stateDir.resolve("mcp-hub"), hub = hub),
+            log,
+            PluginFlagGate(PLUGIN_FLAG_PROVEN_VERSION, pluginFlags),
+            overlay = HostedMcpOverlay(home, sharing, statePaths.stateDir, log, temple, registry),
+        )
     }
 }

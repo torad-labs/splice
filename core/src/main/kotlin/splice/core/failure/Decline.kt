@@ -16,6 +16,11 @@ public sealed class Decline {
     /** The heap is busy with other bodies; this one fits once they are done. */
     public data object HeapBusy : Decline()
 
+    /** Every server of the provider [provider] that can take a turn already holds [each], the most server mode's
+     *  `inflight_per_upstream` lets each hold at once (#791): the turn is sent nowhere rather than past the cap, and
+     *  fits once one of theirs ends. */
+    public data class UpstreamsFull(val provider: String, val each: Int) : Decline()
+
     /** The head's daily spend budget is reached and its action is block, until the budget's day ends at [resetsAt],
      *  the machine's own midnight. [limit] is the operator's own figure as splice spells an amount: V4-240 keeps every
      *  dollar figure in one place (splice.usage.ApiCostText.limit), which core cannot reach, so the amount arrives
@@ -24,7 +29,11 @@ public sealed class Decline {
 
     /** The compaction preflight's size bound refused the request before sending it, against the model's window of
      *  [windowTokens]. */
-    public data class Preflight(val kind: PreflightKind, val windowTokens: Long) : Decline()
+    public data class Preflight(
+        val kind: PreflightKind,
+        val windowTokens: Long,
+        val compactionFit: CompactionFit? = null,
+    ) : Decline()
 
     /** The body could not be read whole or parsed. */
     public data class BadBody(val readBytes: Long, val declaredBytes: Long?) : Decline()
@@ -33,6 +42,9 @@ public sealed class Decline {
 
     /** A model this head does not serve. */
     public data class UnknownModel(val model: String) : Decline()
+
+    /** No verified place for this model right now; this attempt is not sent upstream. */
+    public data class ModelUnavailable(val model: String) : Decline()
 
     /** A request whose Host header is not this machine (the DNS-rebinding refusal). */
     public data object ForeignHost : Decline()
@@ -63,6 +75,9 @@ public sealed class Decline {
 
     /** Capability [name], which fails closed, could not finish its work: [why] says what went wrong, never a key. */
     public data class CapabilityFailed(val name: String, val why: String) : Decline()
+
+    /** Mode [name]'s hook refused the turn with its own [reason] (modes/README.md, "Hooks"). */
+    public data class ModeRefused(val name: String, val reason: String) : Decline()
 }
 
 public enum class PreflightKind { COMPACT_OVERFLOW, COMPACTABLE, FIRST_EXCHANGE }

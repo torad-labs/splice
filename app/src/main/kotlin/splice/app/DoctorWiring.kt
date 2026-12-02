@@ -4,10 +4,13 @@
 // bearer (LocalProbeInputs), the same transport the boot refusal probes with.
 package splice.app
 
+import splice.app.capability.CapabilityLook
+import splice.app.capability.CapabilityTools
 import splice.app.cli.AdminSupport
-import splice.app.desktop.ClaudeLaneLook
-import splice.app.provider.JdkLocalHttp
-import splice.app.provider.LocalProbeInputs
+import splice.app.desktop.lane.ClaudeLaneLook
+import splice.app.desktop.setup.DesktopLook
+import splice.app.provider.local.JdkLocalHttp
+import splice.app.provider.local.LocalProbeInputs
 import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -17,6 +20,7 @@ import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DoctorCommand
 import splice.diagnostics.doctor.DoctorFixes
 import splice.diagnostics.doctor.LocalRuntimeTransport
+import splice.diagnostics.doctor.ToolsRead
 import splice.topology.TopologyStatePaths
 
 internal object DoctorWiring {
@@ -33,8 +37,13 @@ internal object DoctorWiring {
             JdkLocalHttp(probeInputs.headers(provider, probeInputs.bearer(key, provider, env)))
         },
         lane = ClaudeLaneRead { topology, env ->
-            ClaudeLaneLook(topology, TopologyStatePaths(env).of(topology), LogSink { System.err.print(it) }).reading()
+            val paths = TopologyStatePaths(env).of(topology)
+            val log = LogSink { System.err.print(it) }
+            ClaudeLaneLook(topology, paths, log).reading().copy(desktop = DesktopLook(paths, env, log).reading())
         },
+        // The optional programs splice works beside (Claude Desktop, agy, Codex, systemd for the MCP hub), read where the
+        // executable keeps them.
+        tools = ToolsRead { topology, env -> CapabilityTools(CapabilityLook(env).read(topology)).readings() },
     )
 
     /** The console's /api/doctor body: the `--json` report under the daemon's own environment, reading

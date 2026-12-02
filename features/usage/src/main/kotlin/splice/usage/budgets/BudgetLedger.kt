@@ -22,6 +22,7 @@ import splice.core.model.TurnPrice
 import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfKeys
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -202,11 +203,12 @@ internal class BudgetLedger(
         }
         val amounts = BudgetText.amounts(spentToday, limit)
         context.log("[${LogSafe.str(head)}][budget] WARN reached: ${LogSafe.str(amounts)}\n")
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 context.alert.budgetReached(head, BudgetText.warning(head, spentToday, limit))
             },
-            "an alert is best-effort; the turn it reports on is served whatever the webhook does",
+            "budget_ledger.warn_alert",
+            context.log,
         )
     }
 }

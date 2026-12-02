@@ -19,6 +19,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperSetup
 import splice.sessions.peer.helper.HelperStart
@@ -76,7 +77,13 @@ internal class PeerHost(
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
-    }.fold(onSuccess = { it }, onFailure = { null })
+    }.fold(
+        onSuccess = { it },
+        onFailure = { failure ->
+            HandledFailures.record("peer.host.start_anchor", failure)
+            null
+        },
+    )
 
     /** One served peer: its helper's loops in a scope of their own, ended by a stop or by its anchor's exit. */
     private inner class Hosted(

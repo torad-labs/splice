@@ -1,7 +1,6 @@
 // NEW: a failed host generation is observed without starting its replacement or rerunning source.
 package splice.codemode.host
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -9,8 +8,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import splice.codemode.SharedWorkerChannel
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -29,19 +29,20 @@ internal class CodeModeHostBoots(
         val boot = scope.async(start = CoroutineStart.LAZY) { start.open() }
         host.boot = boot
         scope.launch {
+            var started = false
             try {
-                val channel = boot.await()
-                channel.afterExit {
-                    channel.death?.let { log("[code-mode] worker task died: $it; worker process retired") }
-                    lost(host, boot)
+                Cancellables.runCatchingBestEffort {
+                    val channel = boot.await()
+                    channel.afterExit {
+                        channel.death?.let { log("[code-mode] worker task died: $it; worker process retired") }
+                        lost(host, boot)
+                    }
+                    started = true
+                }.onFailure { failure ->
+                    HandledFailures.record("codemode.hostBoots.open", failure, log)
                 }
-            } catch (error: CancellationException) {
-                lost(host, boot)
-                throw error
-            } catch (_: IOException) {
-                lost(host, boot)
-            } catch (_: RuntimeException) {
-                lost(host, boot)
+            } finally {
+                if (!started) lost(host, boot)
             }
         }
         return boot

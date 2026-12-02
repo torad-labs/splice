@@ -145,6 +145,7 @@ internal class RetrySteps(
             deadlines = TurnFacts.Deadlines(
                 minOf(budget.leftMs(ctx, state.t0), state.retry.waits.holdWallLeftMs()),
                 state.retry.waits.holdWallLeftMs(),
+                noHold = state.retry.waits.noHold,
             ),
             earliestLift = null,
         )
@@ -191,7 +192,7 @@ internal class RetrySteps(
         if (moves != null) return endings.done(asked.failed, moves, state, ctx)
         val ledger = state.ledger
         val now = wall()
-        ledger.held(step.until, now, asked.cause)
+        ledger.held(step, now, asked.cause)
         val since = ledger.heldSinceMs ?: now
         val exits = HoldMoves(ctx.limits.otherLoginFree, ctx.limits.otherModelRoom)
         val ask = HoldAsk(asked.cause, asked.at, step.until, step.probes, ledger.login, since, exits)
@@ -202,7 +203,8 @@ internal class RetrySteps(
             }
             HoldEnd.LOGIN_JOINED -> LoopStep.Done(UpstreamPost.Refused(endings.ended(asked.failed, null, state, ctx)))
             HoldEnd.WALL, HoldEnd.MODEL_ROOM, HoldEnd.MAX_HOLD -> {
-                val outlasted = FailureCause.Splice.HoldOutlasted(checkNotNull(end.outlast), asked.cause, step.until)
+                val reset = if (end == HoldEnd.WALL) step.handoffReset else step.until
+                val outlasted = FailureCause.Splice.HoldOutlasted(checkNotNull(end.outlast), asked.cause, reset)
                 endings.done(asked.failed, ctx.limits.ending(outlasted, asked.at), state, ctx)
             }
             HoldEnd.UNSUPPORTED, HoldEnd.CLIENT_GONE -> endings.done(asked.failed, null, state, ctx)

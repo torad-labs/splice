@@ -1,0 +1,144 @@
+/* splice console tokens: converged with the Night Deck console and torad.ai (Vercel obsidian night + warm matte day).
+   Every surface, ink, hairline, provider color, radius, spacing, and motion timing is defined once here as a token. */
+:root {
+  /* core surfaces & inks */
+  --splice-night: #000000;
+  --splice-night-low: #0a0a0a;
+  --splice-plate: #141414;
+  --splice-shell: #0f0f0f;
+  --splice-ink: rgba(255, 255, 255, 0.14);
+  --splice-paper: #eeebe3;
+  --splice-cream: #f5f5f5;
+  --splice-key: #f5f5f5;
+  --splice-dusk: #181818;
+  /* inks */
+  --splice-cream-body: #a8a8a8;
+  --splice-cream-mute: #8a8a8a;
+  --splice-ink-day: #141413;
+  --splice-ink-day-body: #4a4741;
+  --splice-ink-day-mute: #5f5b54;
+  --splice-key-day: #141413;
+  /* Night Deck provider hues (dot, meter, subtle accent only) */
+  --splice-cable-claude: #e88456;
+  --splice-cable-gpt: #34c4be;
+  --splice-cable-grok: #8096f5;
+  --splice-cable-kimi: #b0cc60;
+  --splice-cable-muse: #b894ec;
+  --splice-cable-router: #c8a884;
+  --splice-cable-local: #5bb59c;
+  --splice-cable-deepseek: #ec82a8;
+  /* WCAG AA day provider hues on warm matte paper */
+  --splice-cable-claude-day: #a54711;
+  --splice-cable-gpt-day: #006f6b;
+  --splice-cable-grok-day: #015dd3;
+  --splice-cable-kimi-day: #5c7014;
+  --splice-cable-muse-day: #7837e8;
+  --splice-cable-router-day: #7e5b44;
+  --splice-cable-local-day: #2c6555;
+  --splice-cable-deepseek-day: #b82072;
+  /* semantic status */
+  --splice-status-live: #5bb59c;
+  --splice-status-limit: #e2563b;
+  --splice-status-needs-you: #e7c069;
+  --splice-status-needs-you-on-night: #e7c069;
+  /* day companions */
+  --splice-paper-low: #e4e0d6;
+  --splice-paper-high: #f7f5f0;
+  /* dark recessed wells */
+  --splice-socket: #080808;
+  --splice-live-on-night: #5bb59c;
+  --splice-limit-on-night: #e2563b;
+  --splice-track-line-on-night: rgba(255, 255, 255, 0.16);
+  /* converged typography: Inter + Geist Mono */
+  --splice-font-lead: "Inter", system-ui, -apple-system, sans-serif;
+  --splice-font-name: "Inter", system-ui, -apple-system, sans-serif;
+  --splice-font-data: "Geist Mono", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --splice-lead-axes: normal;
+  /* crisp architectural borders, zero cartoon cast shadows */
+  --splice-ink-w: 1px;
+  --splice-cast: 0px;
+  --splice-r-obj: 10px;
+  --splice-r-in: 8px;
+  --splice-row-h: 3.25rem;
+  --splice-shaft: transparent;
+  /* spacing scale (4px base) */
+  --splice-space-1: 0.25rem;
+  --splice-space-2: 0.5rem;
+  --splice-space-3: 0.75rem;
+  --splice-space-4: 1rem;
+  --splice-space-6: 1.5rem;
+  --splice-space-8: 2rem;
+  --splice-space-12: 3rem;
+  --splice-space-16: 4rem;
+  /* motion */
+  --splice-t-hit: 90ms;
+  --splice-t-hover: 140ms;
+  --splice-t-snap: 220ms;
+  --splice-t-pop: 240ms;
+  --splice-t-pulse: 900ms;
+  --splice-t-stripe: 0.9s;
+  --splice-t-move: 360ms;
+  --splice-e-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --splice-e-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --splice-drawing-rate: 12;
+}
+:root, [data-theme='night'] {
+  --splice-ground: var(--splice-night);
+  --splice-text: var(--splice-cream);
+  --splice-text-body: var(--splice-cream-body);
+  --splice-text-mute: var(--splice-cream-mute);
+  --splice-ground-low: var(--splice-night-low);
+  --splice-card: var(--splice-shell);
+  --splice-card-high: #171717;
+  --splice-card-sunk: var(--splice-socket);
+  --splice-key-ink: var(--splice-key);
+  --splice-on-fill: #000000;
+  --splice-track: rgba(255, 255, 255, 0.08);
+  --splice-track-line: rgba(255, 255, 255, 0.16);
+  --splice-selected-face: var(--splice-card-high);
+  --splice-selected-ink: var(--splice-text);
+  --splice-selected-line: var(--splice-track-line);
+  --splice-chart-1: #e88456;
+  --splice-chart-2: #6fa8cf;
+  --splice-chart-3: #5bb59c;
+  --splice-chart-4: #ec82a8;
+  --splice-chart-5: #b894ec;
+  --splice-chart-6: #34c4be;
+  --splice-code-str: #8cc08a;
+}
+[data-theme='day'] {
+  --splice-ground: var(--splice-paper);
+  --splice-text: var(--splice-ink-day);
+  --splice-text-body: var(--splice-ink-day-body);
+  --splice-text-mute: var(--splice-ink-day-mute);
+  --splice-ink: rgba(24, 22, 19, 0.14);
+  --splice-status-live: #2c6555;
+  --splice-status-limit: #a62815;
+  --splice-status-needs-you: #8a5a12;
+  --splice-ground-low: var(--splice-paper-low);
+  --splice-card: var(--splice-paper-high);
+  --splice-card-high: #faf8f3;
+  --splice-card-sunk: var(--splice-paper-low);
+  --splice-key-ink: var(--splice-key-day);
+  --splice-on-fill: #f8f6f2;
+  --splice-track: rgba(24, 22, 19, 0.06);
+  --splice-track-line: rgba(24, 22, 19, 0.22);
+  --splice-shaft: transparent;
+  --splice-chart-1: #a54711;
+  --splice-chart-2: #1c3c5c;
+  --splice-chart-3: #2c6555;
+  --splice-chart-4: #984871;
+  --splice-chart-5: #5a52a0;
+  --splice-chart-6: #006f6b;
+  --splice-code-str: var(--splice-status-live);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --splice-t-hit: 0ms;
+    --splice-t-hover: 0ms;
+    --splice-t-snap: 0ms;
+    --splice-t-pop: 0ms;
+    --splice-t-pulse: 0ms;
+    --splice-t-move: 0ms;
+  }
+}

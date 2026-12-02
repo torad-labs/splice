@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.auth.CredentialKey
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.PathProbe
@@ -23,7 +24,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 private const val SELECTED_FILE = "selected"
-private const val CREDENTIALS_FILE = ".credentials.json"
+internal const val CREDENTIALS_FILE = ".credentials.json"
+internal const val CLAUDE_AI_OAUTH = "claudeAiOauth"
 private const val ACCOUNT_FILE = ".account.json"
 private const val OAUTH_ACCOUNT = "oauthAccount"
 private const val ACCOUNT_UUID = "accountUuid"
@@ -79,16 +81,22 @@ internal object HeadLogin {
 internal class LoginStore(private val dir: Path) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun labels(): List<String> = Cancellables.runCatchingCancellable {
-        Files.list(dir).use { entries ->
-            entries
-                .map { it.fileName.toString() }
-                .filter { it.endsWith(CREDENTIALS_FILE) }
-                .map { it.removeSuffix(CREDENTIALS_FILE) }
-                .sorted()
-                .toList()
+    fun labels(): List<String> {
+        if (!Files.exists(dir)) return emptyList()
+        return Cancellables.runCatchingCancellable {
+            Files.list(dir).use { entries ->
+                entries
+                    .map { it.fileName.toString() }
+                    .filter { it.endsWith(CREDENTIALS_FILE) }
+                    .map { it.removeSuffix(CREDENTIALS_FILE) }
+                    .sorted()
+                    .toList()
+            }
+        }.getOrElse { failure ->
+            HandledFailures.record("claude_login_files.list_labels", failure)
+            emptyList()
         }
-    }.getOrElse { emptyList() }
+    }
 
     fun selected(): String? {
         val file = dir.resolve(SELECTED_FILE)
@@ -110,8 +118,8 @@ internal class LoginStore(private val dir: Path) {
             val fields = json.parseToJsonElement(Files.readString(record(label))).jsonObject
             HeadLogin.account(fields)?.let { Record(it, stale = JsonScalars.str(fields, STALE) == "true") }
         }
-        val account = read.getOrElse {
-            Cancellables.discard(read, "an unreadable record is a legacy copy, which is never put back")
+        val account = read.getOrElse { failure ->
+            HandledFailures.record("claude_login_files.read_account_record", failure)
             null
         }
         account?.let { label to it }
@@ -131,7 +139,7 @@ internal class LoginStore(private val dir: Path) {
     fun credentialKey(label: String): String? =
         // An unreadable copy proves no live display name or edit target.
         PathProbe.text(credential(label))?.let { text ->
-            val oauth = JsonScalars.objectOrNull(json, text)?.get("claudeAiOauth") as? JsonObject
+            val oauth = JsonScalars.objectOrNull(json, text)?.get(CLAUDE_AI_OAUTH) as? JsonObject
             val token = oauth?.get("accessToken")?.let(JsonScalars::strIfString)?.takeIf(String::isNotBlank)
             token?.let { CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $it")) }
         }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.core.perf.LivenessProbe
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
@@ -72,7 +73,8 @@ public class TurnPathProbe(
             conn.outputStream.use { it.write(PROBE_BODY) }
             conn.responseCode // blocks up to readTimeout; a wedge never answers
             true
-        } catch (ignored: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("probe.turn_path.alive", failure)
             false
         } finally {
             conn.disconnect()

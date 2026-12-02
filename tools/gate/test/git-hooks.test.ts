@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import {
   checksFor,
   commitGate,
+  fallbackGate,
   type GateRunner,
   failedTasks,
   failureLines,
@@ -584,6 +585,158 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     expect(lines.length).toBe(1);
     expect(lines[0]).toMatchObject({ sha: head(root), verdict: "pass", cancelled: null, scope: expect.stringContaining(":core") });
     expect(typeof lines[0]?.gradleS).toBe("number");
+  });
+
+  test("pre-push checks the clean pushed tip through the supported runner, even when its slot predates it", async () => {
+    const root = oneModule();
+    const bin = dir("splice-hook-runner-");
+    // The obsolete CLI is still installed; asking it to run anything off-host is a usage error.
+    writeFileSync(join(bin, "rig"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
+    for (const runner of ["on-box", "on-mac"]) {
+      writeFileSync(join(bin, runner), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    }
+    writeFile(root, "tools/gate/index.ts", `
+      if (Bun.env.SPLICE_GRADLE_HERE !== "1") process.exit(64);
+      if (!process.argv.includes(":core:check")) process.exit(65);
+      if (!(await Bun.file(${JSON.stringify(TARGET)}).text()).includes("class Probe")) process.exit(66);
+      console.log("BUILD SUCCESSFUL");
+    `);
+    git(root, ["add", "tools/gate/index.ts"]);
+    commit(root, "fix(test): judge this pushed tree");
+    writeFile(root, TARGET, "class DirtyCheckout\n");
+
+    const legs: Leg[] = [
+      { task: "gateRules", command: ["/usr/bin/true"], on: "push", inputs: ["**/*.kt"] },
+      { task: "gateTests", command: ["/usr/bin/false"], on: "push", inputs: ["**/*.kt"] },
+    ];
+    const path = Bun.env.PATH;
+    const ci = Bun.env.CI;
+    const here = Bun.env.SPLICE_GRADLE_HERE;
+    try {
+      Bun.env.PATH = `${bin}:${path ?? ""}`;
+      delete Bun.env.CI;
+      delete Bun.env.SPLICE_GRADLE_HERE;
+      const lines: PushTiming[] = [];
+      const { result, text } = await captured(() =>
+        prePush(lay(root), pushOf(root, head(root)), { openRun: () => null, legs, timings: (line) => void lines.push(line) }),
+      );
+      expect({ result, text }).toMatchObject({ result: 0, text: expect.stringContaining("PRE-PUSH: SENT, 1 CHECK(S) NOT RUN") });
+      expect(text).toContain("1 direct leg(s) and gradle");
+      expect(lines.map((line) => line.verdict)).toEqual(["sent:legs-unrun"]);
+    } finally {
+      for (const [key, value] of Object.entries({ PATH: path, CI: ci, SPLICE_GRADLE_HERE: here })) {
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+  });
+
+  test("a push whose gradle tier no machine could take is sent, and says gradle did not run", async () => {
+    const root = oneModule();
+    const lines: PushTiming[] = [];
+    // rig's word, asked before the tier starts (elsewhere.ts); the tier itself must then never be started
+    const started: string[][] = [];
+    const { result, text } = await captured(() =>
+      prePush(lay(root), pushOf(root, head(root)), {
+        gate: compiler(root, started),
+        noMachine: async () => "rig: unreachable",
+        openRun: () => null,
+        legs: NO_LEGS,
+        timings: (line) => void lines.push(line),
+      }),
+    );
+    expect(result).toBe(0);
+    expect(started).toEqual([]);
+    expect(text).toContain("PRE-PUSH: SENT, GRADLE NOT RUN — judged the pushed sha");
+    expect(text).toContain("Gradle did not run: no machine was there to take it, and it never runs on this one.");
+    expect(text).not.toContain("PRE-PUSH: PASS");
+    expect(lines.map((line) => [line.verdict, line.gradleS])).toEqual([["sent:gradle-unrun", null]]);
+  });
+
+  test("a red direct leg still blocks a push whose gradle tier no machine could take", async () => {
+    const root = oneModule();
+    const red: Leg[] = [{ task: "redLeg", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] }];
+    const { result, text } = await captured(() =>
+      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), noMachine: async () => "rig: unreachable", openRun: () => null, legs: red }),
+    );
+    expect(result).toBe(1);
+    expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha");
+  });
+
+  // Nov 21, 2026: with the Gradle tier gone from the machine the sessions share, a push still ran its test suites there
+  // (the gate's start Gradle, the console's a browser). On a machine whose runs go elsewhere, only the legs that read the
+  // commit run; a suite is named and left to the pull request's checks, and neither it nor the lint is started.
+  const marker = (root: string, name: string): string => join(root, "..", `${basename(root)}-${name}.ran`);
+  const marks = (root: string, name: string): string[] => ["bun", "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker(root, name))}, "")`];
+
+  test("the browser travels with Gradle rather than being deferred on an offload host", async () => {
+    const root = oneModule();
+    const legs: Leg[] = [
+      { task: "gateRules", command: marks(root, "rules"), inputs: ["**/*.kt"] },
+      { task: "consoleTests", command: marks(root, "console"), inputs: ["**/*.kt"] },
+      { task: "typescriptTypecheck", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] },
+    ];
+    const lines: PushTiming[] = [];
+    const tasks: string[][] = [];
+    let linted = false;
+    const { result, text } = await captured(() =>
+      prePush(lay(root), pushOf(root, head(root)), {
+        gate: compiler(root, tasks),
+        keptOff: () => true,
+        openRun: () => null,
+        legs,
+        ktlint: async () => {
+          linted = true;
+          return { findings: [] };
+        },
+        timings: (line) => void lines.push(line),
+      }),
+    );
+    expect(result).toBe(0);
+    expect(existsSync(marker(root, "rules"))).toBe(true);
+    expect(existsSync(marker(root, "console"))).toBe(false);
+    expect(tasks.flat()).toContain(":consoleTests");
+    expect(linted).toBe(false);
+    expect(text).toContain("not run on this machine, which runs no builds, checks or tests: typescriptTypecheck. The pull request's checks run them");
+    expect(text).toContain("ktlint: gradle lints every module in scope (this machine runs no checks)");
+    expect(text).toContain("PRE-PUSH: SENT, 1 CHECK(S) NOT RUN — judged the pushed sha");
+    expect(text).not.toContain("PRE-PUSH: PASS");
+    expect(lines.map((line) => line.verdict)).toEqual(["sent:legs-unrun"]);
+  });
+
+  test("on such a machine with no machine for gradle either, the push is sent and names both", async () => {
+    const root = oneModule();
+    const legs: Leg[] = [{ task: "releaseTests", command: marks(root, "release"), inputs: ["**/*.kt"] }];
+    const lines: PushTiming[] = [];
+    const { result, text } = await captured(() =>
+      prePush(lay(root), pushOf(root, head(root)), {
+        gate: compiler(root),
+        keptOff: () => true,
+        noMachine: async () => "rig: no machine",
+        openRun: () => null,
+        legs,
+        timings: (line) => void lines.push(line),
+      }),
+    );
+    expect(result).toBe(0);
+    expect(existsSync(marker(root, "release"))).toBe(false);
+    expect(text).toContain("PRE-PUSH: SENT, GRADLE NOT RUN — judged the pushed sha");
+    expect(text).toContain("1 check(s) were not run on this machine, which runs none: releaseTests.");
+    expect(lines.map((line) => line.verdict)).toEqual(["sent:gradle-legs-unrun"]);
+  });
+
+  test("a red leg that reads the commit still blocks a push on a machine that runs no checks", async () => {
+    const root = oneModule();
+    const legs: Leg[] = [
+      { task: "attribution", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] },
+      { task: "gateTests", command: marks(root, "gate"), inputs: ["**/*.kt"] },
+    ];
+    const { result, text } = await captured(() =>
+      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), keptOff: () => true, openRun: () => null, legs }),
+    );
+    expect(result).toBe(1);
+    expect(existsSync(marker(root, "gate"))).toBe(false);
+    expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha");
   });
 
   const clean = async (): Promise<LintVerdict> => ({ findings: [] });
@@ -1721,6 +1874,50 @@ describe("hook install", () => {
   });
 
   test("a bun or gate path with a single quote stays one shell word", () => {
-    expect(shimText("/opt/bun's/bun", "/r/index.ts", "pre-push")).toContain(`exec '/opt/bun'\\''s/bun' '/r/index.ts' hook pre-push "$@"`);
+    const shim = shimText("/opt/bun's/bun", "/r/it's/index.ts", "pre-push");
+    expect(shim).toContain(`exec '/opt/bun'\\''s/bun' "$gate" hook pre-push "$@"`);
+    expect(shim).toContain(`gate='/r/it'\\''s/index.ts'`);
+  });
+
+  // The shim run as git runs it, with a stand-in for bun that says which gate it was handed and what it was asked.
+  const ran = (shim: string, cwd: string): string => {
+    const hooks = dir("splice-shim-");
+    writeFileSync(join(hooks, "pre-commit"), shim);
+    return Bun.spawnSync(["/bin/sh", join(hooks, "pre-commit")], { cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+  };
+  const sayer = (): string => {
+    const bin = dir("splice-bun-");
+    writeFileSync(join(bin, "bun"), '#!/bin/sh\necho "$@"\n');
+    Bun.spawnSync(["chmod", "+x", join(bin, "bun")]);
+    return join(bin, "bun");
+  };
+
+  test("a tree that carries tools/gate is judged by its own gate", () => {
+    const tree = dir("splice-tree-");
+    git(tree, ["init", "-q"]);
+    mkdirSync(join(tree, "tools", "gate"), { recursive: true });
+    writeFileSync(join(tree, "tools", "gate", "index.ts"), "");
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: tree, stdout: "pipe" }).stdout.toString().trim();
+    const own = join(top, "tools", "gate", "index.ts");
+    expect(ran(shimText(sayer(), "/main/tools/gate/index.ts", "pre-commit"), tree)).toBe(`${own} hook pre-commit`);
+  });
+
+  test("a tree without tools/gate, or no tree at all, is judged by the installed gate", () => {
+    const tree = dir("splice-tree-");
+    git(tree, ["init", "-q"]);
+    const bun = sayer();
+    expect(ran(shimText(bun, "/main/tools/gate/index.ts", "pre-push"), tree)).toBe("/main/tools/gate/index.ts hook pre-push");
+    expect(ran(shimText(bun, "/main/tools/gate/index.ts", "pre-push"), dir("splice-bare-"))).toBe("/main/tools/gate/index.ts hook pre-push");
+  });
+
+  test("install falls back to the main checkout's gate, even when it runs in a worktree", () => {
+    const main = dir("splice-main-");
+    git(main, ["init", "-q"]);
+    git(main, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    const worktree = join(dir("splice-wt-"), "wt");
+    git(main, ["worktree", "add", "-q", worktree]);
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: main, stdout: "pipe" }).stdout.toString().trim();
+    expect(fallbackGate(worktree)).toBe(join(top, "tools", "gate", "index.ts"));
+    expect(fallbackGate(main)).toBe(join(top, "tools", "gate", "index.ts"));
   });
 });

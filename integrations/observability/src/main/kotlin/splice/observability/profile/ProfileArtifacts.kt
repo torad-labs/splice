@@ -2,6 +2,7 @@ package splice.observability.profile
 
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.runtime.PerfProfileArtifact
+import splice.core.util.HandledFailures
 import splice.core.util.PerfWorkBudget
 import splice.core.util.SecureFile
 import java.nio.channels.FileChannel
@@ -27,11 +28,14 @@ internal class ProfileArtifacts(directory: Path, private val identity: PerfIdent
 
     fun lock() {
         val file = directory.resolve(".profile-owner.lock")
-        try {
-            SecureFile.createNew0600(file, byteArrayOf())
-        } catch (_: FileAlreadyExistsException) {
-            check(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { "Invalid profile directory lock" }
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                SecureFile.createNew0600(file, byteArrayOf())
+            } catch (failure: FileAlreadyExistsException) {
+                HandledFailures.record("observability.profileArtifacts.lockRace", failure)
+            }
         }
+        check(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { "Invalid profile directory lock" }
         val channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
         try {
             fileLock = checkNotNull(channel.tryLock()) { "Profile directory is already owned" }

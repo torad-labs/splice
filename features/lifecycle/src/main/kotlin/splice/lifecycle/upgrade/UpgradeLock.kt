@@ -5,6 +5,7 @@
 // (concentration, 2026-09-14).
 package splice.lifecycle.upgrade
 
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
@@ -18,23 +19,26 @@ internal fun interface UpgradeRun {
     operator fun invoke(): Upgraded<Boolean>
 }
 
-internal class UpgradeLock(private val layout: UpgradeLayout) {
+internal class UpgradeLock(layout: UpgradeLayout) {
+    private val lock = ReleaseLock(layout.releases.resolve(LOCK_FILE))
 
-    /** Runs [run] holding the install's upgrade lock, or refuses when another process holds it. */
-    fun held(run: UpgradeRun): Upgraded<Boolean> {
-        Files.createDirectories(layout.releases)
-        val lockFile = layout.releases.resolve(LOCK_FILE)
-        return FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+    fun held(run: UpgradeRun): Upgraded<Boolean> = lock.held { run() }
+        ?: Upgraded.Refused("another splice upgrade is running (holding ${lock.path}); wait for it")
+}
+
+/** Keep one release writer at a time, including downloads, promotion and pruning. */
+internal class ReleaseLock(val path: Path) {
+    inline fun <T : Any> held(run: () -> T): T? {
+        Files.createDirectories(path.parent)
+        return FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             // null: another process holds it; Overlapping: this process does (a test, or a nested run).
             val lock = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("upgrade_lock.overlapping_lock", failure)
                 null
             }
-            if (lock == null) refused(lockFile) else lock.use { run() }
+            lock?.use { run() }
         }
     }
-
-    private fun refused(lockFile: Path) =
-        Upgraded.Refused("another splice upgrade is running (holding $lockFile); wait for it")
 }

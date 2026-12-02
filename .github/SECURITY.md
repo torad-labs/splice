@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes ship in the next release of the latest minor line (0.4.x today). Older lines
+Security fixes ship in the next release of the latest minor line (0.7.x today). Older lines
 get none, and there are no maintained release branches. Update to the latest release
 (`splice upgrade`) before reporting.
 
@@ -27,6 +27,36 @@ splice is a single-user daemon, and its security boundary is your Unix account.
   whose tools you let run commands. In scope: a key reaching a transcript, an argv or page
   another account or origin can read, or another account on the machine getting past the
   control plane's key.
+
+## Linux `systemd-run --user` re-exec in `splice desktop launch`
+
+On Linux, when Claude Desktop restarts itself in-app (for example after an update or relaunch), the
+restarted Desktop process can carry the kernel's `NoNewPrivs: 1` bit, which every Code-tab session
+started beneath it inherits and which prevents child sandbox helpers or `sudo` from functioning
+inside the session.
+
+When `splice desktop launch` (the managed `processWrapper` launcher; `PrivilegeEscape` /
+`EscapedLaunch`) detects `NoNewPrivs: 1` in `/proc/self/status`, is not already inside an escaped
+launch (`SPLICE_DESKTOP_ESCAPED=1`), and can reach the user's systemd manager
+(`DBUS_SESSION_BUS_ADDRESS`, `$XDG_RUNTIME_DIR/bus`, or `$XDG_RUNTIME_DIR/systemd/private`), it
+re-executes itself as a transient user unit (`splice-desktop-launch-<pid>`):
+
+```text
+systemd-run --user --pipe --wait --quiet --collect --same-dir --unit=splice-desktop-launch-<pid> -E NAME ... -- <command>
+```
+
+- **Same Unix user only:** `--user` runs strictly inside the caller's own systemd user manager as
+  the same Unix user; it never escalates privileges or invokes root `systemd`.
+- **No secret values on the command line:** environment variables are forwarded by name only
+  (`-E NAME`, never `NAME=VALUE`), so `systemd-run` reads each value from its own environment and
+  no key or token appears in `argv`. Only valid shell identifiers are passed, and systemd's own
+  unit variables (`NOTIFY_SOCKET`, `LISTEN_PID`, `LISTEN_FDS`, `LISTEN_FDNAMES`, `INVOCATION_ID`,
+  `JOURNAL_STREAM`, `SYSTEMD_EXEC_PID`, `MANAGERPID`, `WATCHDOG_PID`, `WATCHDOG_USEC`) are omitted.
+- **Bounded lifecycle and fallback:** standard streams remain connected (`--pipe`), the launcher
+  waits for exit (`--wait`), cleans up the transient unit (`--collect`), preserves the working
+  directory (`--same-dir`), and relays `TERM`, `INT`, `HUP` (and `QUIT` where the JVM allows) to
+  the unit via `systemctl --user kill --kill-whom=main`. If `systemd-run` or the user bus is
+  unavailable, the launch runs directly in place.
 
 ## Reporting a Vulnerability
 
@@ -65,5 +95,5 @@ conversation. Sending reasoning back through Claude Code's own transcript is a s
 
 Code mode is separate from this cache: its records keep the model's reasoning summaries in
 plaintext on disk until 24 hours after the record's last use, checked every 5 minutes whether or not
-the head is used again. [What splice keeps on your disk](../README.md#what-splice-keeps-on-your-disk)
+the head is used again. [What splice keeps on your disk](../docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk)
 lists the files splice writes, what each holds and how long it stays.

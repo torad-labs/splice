@@ -10,13 +10,17 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
+import splice.core.turn.SERVED_NOTICE_HEADER
+import splice.core.turn.ServedNoticeText
 import splice.core.util.LogSink
 import splice.share.StreamEdit
 import splice.upstream.Waiter
@@ -63,6 +67,10 @@ internal class ScriptedBox(private val name: String) {
      *  from a generator answers 200 at once, and prefills after that. */
     @Volatile var afterHeaders: CountDownLatch? = null
 
+    /** What a streamed completion waits for after its first event and before the rest: a server that names the role
+     *  at once and then prefills behind it. */
+    @Volatile var afterFirst: CountDownLatch? = null
+
     /** The status a completion is refused with; null answers it. */
     @Volatile var refuses: Int? = null
 
@@ -91,6 +99,7 @@ internal class ScriptedBox(private val name: String) {
         gate?.countDown()
         prefill?.countDown()
         afterHeaders?.countDown()
+        afterFirst?.countDown()
         server.stop(0)
     }
 
@@ -139,6 +148,7 @@ internal class ScriptedBox(private val name: String) {
         exchange.sendResponseHeaders(200, if (cut == null) 0 else CUT_STREAM_LENGTH)
         afterHeaders?.await(GATE_SECONDS, TimeUnit.SECONDS)
         events.take(cut ?: events.size).forEachIndexed { at, event ->
+            if (at == 1) afterFirst?.await(GATE_SECONDS, TimeUnit.SECONDS)
             if (at > 0) LockSupport.parkNanos(gapMs * NANOS_PER_MS)
             exchange.responseBody.write("$event\n\n".toByteArray())
             exchange.responseBody.flush()
@@ -150,7 +160,8 @@ internal class ScriptedBox(private val name: String) {
  *  `x-box-team: blue`. A request goes on as it was sent, and the stream of one that asked for a stream is read by
  *  [UsageHidden]. */
 internal class BoxServer(override val base: String) : ChatServer {
-    override fun headers(): Map<String, String> = mapOf("Authorization" to "Bearer $BOX_KEY", "x-box-team" to "blue")
+    override suspend fun headers(): Map<String, String> =
+        mapOf("Authorization" to "Bearer $BOX_KEY", "x-box-team" to "blue")
 
     override fun chat(sent: ByteArray): ChatAsk =
         ChatAsk(sent, UsageHidden().takeIf { "\"stream\":true" in String(sent) })
@@ -176,11 +187,12 @@ internal class OpenAiRig(
     upstreams: HeadUpstreams,
     limits: ServerLimits = ServerLimits(),
     log: LogSink = LogSink { },
-    /** `[server] keepalive_seconds`, whose silences are waited out on [waiter]. */
-    keepaliveSeconds: Int = 0,
+    /** Where a kept-alive completion's silences are waited out. */
     waiter: Waiter = ProcessWaiter(),
     /** Whether the command's head is running; a head that is down is never asked anything. */
     headUp: Boolean = true,
+    /** What a test sets in `[server]` beyond the limits: its keepalive, its client table, its aliases. */
+    configured: (ServerConfig) -> ServerConfig = { it },
 ) {
     private val rig = ServerRig(log = log, upstreams = upstreams, waiter = waiter)
     val port = rig.port
@@ -190,9 +202,13 @@ internal class OpenAiRig(
         createContext("/v1") { exchange ->
             exchange.use {
                 it.requestBody.use { body -> body.readBytes() }
+                // A turn handed on with the minimum client's notice is answered with it, as a head answers one.
+                val sent = it.requestHeaders.getFirst(SERVED_NOTICE_HEADER)
+                val said = sent?.let(ServedNoticeText()::decode) ?: "from the head"
                 val (status, answer) = when (it.requestURI.path) {
                     "/v1/models" -> 200 to HEAD_MODELS
-                    "/v1/messages" -> 200 to """{"type":"message","content":[{"type":"text","text":"from the head"}]}"""
+                    "/v1/messages" -> 200 to """{"type":"message","content":[{"type":"text","text":${quoted(said)}}]}"""
+                    "/v1/messages/count_tokens" -> 200 to """{"input_tokens":3}"""
                     else -> 404 to HEAD_NO_ROUTE
                 }
                 it.responseHeaders.add("Content-Type", "application/json")
@@ -207,7 +223,7 @@ internal class OpenAiRig(
     private val mode = rig.open(
         state,
         listOf(StandInHead(head.address.port, up = headUp)),
-        rig.config.copy(limits = limits, keepaliveSeconds = keepaliveSeconds),
+        configured(rig.config.copy(limits = limits)),
     )
 
     fun close() {
@@ -215,8 +231,20 @@ internal class OpenAiRig(
         head.stop(0)
     }
 
+    private fun quoted(text: String): String = JsonPrimitive(text).toString()
+
     /** A key issued to [person]. */
     fun keyFor(person: String): String = rig.keyFor(person)
+
+    /** Imports an existing key hash for [person] under [prefix]. */
+    fun importKey(person: String, prefix: String, digest: String) {
+        val body = buildJsonObject {
+            put("person", person)
+            put("prefix", prefix)
+            put("hash", digest)
+        }
+        assertTrue(runBlocking { mode.keyApi.importKey(body) } is ServerAnswer.Done)
+    }
 
     /** Sets the upstream [person]'s turns prefer, as `splice server person set --upstream` does. */
     fun prefer(person: String, upstream: String) {
@@ -262,6 +290,24 @@ internal class OpenAiRig(
     /** The lookup of the one model [id] names, asked with [extra] as headers of the caller's own. */
     fun model(key: String?, id: String, vararg extra: Pair<String, String>): HttpResponse<String> =
         http.send(request("models/$id", key, body = null, extra.toList()), HttpResponse.BodyHandlers.ofString())
+
+    /** [method] [path] on the listener, [path] beginning at its root, with [key] as a bearer when there is one, [body]
+     *  when one is given, and [extra] as headers of the caller's own. */
+    fun ask(
+        path: String,
+        key: String?,
+        body: String? = null,
+        extra: ClientHeaders = emptyList(),
+        method: String = if (body == null) "GET" else "POST",
+    ): HttpResponse<String> {
+        val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
+            .method(method, publisher)
+            .header("Content-Type", "application/json")
+        key?.let { request.header("Authorization", "Bearer $it") }
+        extra.forEach { (name, value) -> request.header(name, value) }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
+    }
 
     /** A turn on the Messages route, as Claude Code sends one. */
     fun turn(key: String): HttpResponse<String> =
@@ -316,6 +362,7 @@ private const val OWN_ERROR = """{"error":{"message":"%s says %d"}}"""
 private const val BOX_USAGE = """"usage":{"prompt_tokens":7}"""
 
 internal const val WORD_EVENT = """data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}"""
+internal const val ROLE_EVENT = """data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}"""
 internal const val USAGE_EVENT = """data: {"choices":[],"usage":{"prompt_tokens":7}}"""
 internal const val DONE_EVENT = "data: [DONE]"
 

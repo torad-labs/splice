@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.hook.StdinTerminal
+import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
@@ -39,6 +39,16 @@ class PeerStatusJsonTest {
         assertEquals("/api/peers/self/sent/$MSG_ID", read.path)
         assertEquals("Bearer $PEER_KEY", read.authorization)
         assertEquals("", read.body)
+    }
+
+    @Test
+    fun `send json prints the queue acknowledgement and stays usable outside a turn`(@TempDir dir: Path) {
+        val body = """{"msgId":"$MSG_ID","status":"queued"}"""
+        val ran = withSent(dir, HttpStatus.ACCEPTED, body, mutableListOf()) { env ->
+            runStatus(listOf("send", "--as", PEER, "other", "peer data", "--json"), env)
+        }
+        assertEquals(PeerExit.DONE, ran.code, ran.err)
+        assertEquals(statusJson.parseToJsonElement(body), statusJson.parseToJsonElement(ran.out.trim()))
     }
 
     @Test
@@ -82,7 +92,7 @@ private fun runStatus(args: List<String>, env: Map<String, String>): StatusRun {
             err = TerminalOutput { err.appendLine(it) },
             env = EnvReader { env[it] },
             stdin = PeerStdin { "" },
-            terminal = StdinTerminal { false },
+            terminal = StreamTerminal { false },
         ).run(args)
     }
     return StatusRun(code, out.toString(), err.toString())

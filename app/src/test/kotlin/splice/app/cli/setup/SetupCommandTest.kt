@@ -1,6 +1,8 @@
 // splice setup on the prompt toolkit. Headless topology is the
-// captured first-run no-plan oracle; declining confirm writes nothing. Extra heads tick
-// from AddProfiles and install through AddCommand.
+// captured first-run no-plan oracle; declining confirm writes nothing. Plans tick
+// from AddProfiles and install through AddCommand. Nov 30, 2026 (0.7.0): heads are not supported, so a plan is a
+// provider: these tests seed providers-only files, the close names each provider, and the test that setup retired each
+// plan's command was deleted with the retire step.
 package splice.app.cli.setup
 
 import kotlinx.coroutines.runBlocking
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
+import splice.core.head.DeprecatedHeads
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
@@ -40,7 +43,7 @@ class SetupCommandTest {
             runBlocking {
                 SetupCommand(
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                    effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
                 ).setup()
             }
             Files.readString(home.resolve(".config").resolve("splice").resolve("splice.toml"))
@@ -67,7 +70,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                    effects = SetupEffects(EnvReader(System::getenv)),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -76,15 +79,27 @@ class SetupCommandTest {
         assertFalse(Files.exists(path), "declined confirm must write nothing")
     }
 
+    // Nov 23, 2026: a setup that connects no plan is a whole setup, since `claude` runs on splice's door with nothing
+    // signed in. It used to close on "Not set up yet." and skip the doctor; this test pinned that and was rewritten.
     @Test
     fun `the closing block still names every affordance, by command`(@TempDir home: Path) {
+        var checkups = 0
         val log = captureStdout {
             withHome(home) {
                 seedShim(home)
                 runBlocking {
                     SetupCommand(
                         loginHead = NO_REAL_LOGIN,
-                        effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                        effects = SetupEffects(
+                            EnvReader(System::getenv),
+                            add = object : ProfileAdd {
+                                override suspend fun invoke(name: String): Boolean = error("nothing is ticked")
+
+                                override fun checkup(env: EnvReader) {
+                                    checkups++
+                                }
+                            },
+                        ),
                     ).setup()
                 }
             }
@@ -94,55 +109,109 @@ class SetupCommandTest {
         // on the wording while the real regression it should catch is an AFFORDANCE going missing.
         assertTrue("splice status" in log, log)
         assertTrue("splice doctor" in log, log)
+        assertTrue("splice setup --update" in log, log)
         assertFalse("splice dashboard" in log, "the console was removed on Oct 7, 2026: $log")
         assertTrue("anything wrong prints its fix" in log)
-        // ONCE. The 2026-09-22 redesign gave this block its own "Setup complete." heading while
-        // SetupCommand still ended on the frame's outro, so the last screen announced completion
-        // twice — the old "You're set." heading had the same duplicate against "Toolkit ready!".
-        // The frame owns the announcement; this block owns what to type.
-        assertEquals(
-            1,
-            Regex("Not set up yet\\.").findAll(log).count(),
-            "a planless setup must not claim completion: $log",
-        )
-        assertTrue("splice setup" in log, "the planless close names the command to connect a plan: $log")
-        assertFalse("You're set." in log, "no head is ready until a plan is chosen: $log")
+        val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
+        assertEquals("splice launch claude", hero, "with no plan, the next thing to type is claude on the door: $log")
+        assertFalse("Not set up yet." in log, "a planless setup on the door is set up: $log")
+        assertEquals(1, checkups, "the doctor runs once with no plan connected too")
     }
 
+    // "splice launch claude-desktop" is 28 characters; the fixed 18-wide column ran it into its own description.
     @Test
-    fun `the close never calls a head ready that has no credential`(@TempDir tmp: Path) {
-        // The redesign's hero is "a READY head where there is one", but readiness was OAuth-only:
-        // an api-key head with no key counted as ready, so on a topology that lists it first the
-        // wizard's largest word was a command that fails on launch. Readiness is now the predicate
-        // `splice status` uses, and the fix for any head missing a credential is `<command> login`,
-        // which the launch shim routes to LoginCommand for every kind, the api-key prompt included.
+    fun `every command in the closing block lines up its description`() {
+        val log = captureStdout {
+            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(Topology())
+        }
+        val rows = listOf(
+            "splice launch claude-desktop" to "Claude Desktop side-by-side on Splice",
+            "splice console" to "accounts, models and usage, in a browser",
+            "splice doctor" to "anything wrong prints its fix",
+        )
+        val columns = rows.map { (command, purpose) ->
+            val line = log.lines().single { it.trim().startsWith(command) && purpose in it }
+            assertTrue(line.indexOf(purpose) > line.indexOf(command) + command.length, "no gap after $command: $line")
+            line.indexOf(purpose)
+        }
+        assertEquals(1, columns.toSet().size, "the descriptions start in one column: $log")
+    }
+
+    // Nov 23, 2026: the hero is the launch command and each ready plan is named by what to type in `claude`. Nov 30,
+    // 2026: a plan is a provider, so this test's topology holds providers alone and the selector is the gateway's.
+    @Test
+    fun `the close never calls a plan ready that has no credential`(@TempDir tmp: Path) {
+        // Readiness is the predicate `splice status` uses: an api-key provider with no key is not ready, and the fix
+        // for any provider missing a credential is `splice login <key>`.
         val tokens = Files.writeString(tmp.resolve("kimi-auth.json"), "{}")
+        // The keyless provider FIRST, so a readiness check that misses it is named ready.
         val topology = Topology(
-            providers = mapOf(
-                "or" to ProviderConfig(
+            providers = linkedMapOf(
+                "openrouter" to ProviderConfig(
                     Dialect.OPENAI_CHAT,
                     "https://example.invalid",
                     AuthConfig("api-key", env = CLOSE_KEY),
+                    pinnedModel = "test-model",
                 ),
                 "kimi" to ProviderConfig(
                     Dialect.ANTHROPIC_PASSTHROUGH,
                     "https://example.invalid",
                     AuthConfig("kimi-oauth", file = tokens.toString()),
+                    pinnedModel = "test-model",
                 ),
-            ),
-            // The keyless head FIRST, so a readiness check that misses it makes it the hero.
-            heads = linkedMapOf(
-                "openrouter" to closeHead("or", "claude-or"),
-                "kimi" to closeHead("kimi", "claude-kimi"),
             ),
         )
         val log = captureStdout {
             SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(topology)
         }
         val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
-        assertEquals("claude-kimi", hero, "the hero must be a head that can launch: $log")
-        assertTrue("claude-or login" in log, "the keyless head must name the command that fixes it: $log")
-        assertFalse(log.lines().any { "also ready" in it && "claude-or" in it }, "a keyless head is not ready: $log")
+        assertEquals("splice launch claude", hero, "the hero is the command that runs claude on splice: $log")
+        val inClaude = log.lines().single { "in claude" in it }
+        assertTrue("/model claude-kimi--test-model" in inClaude, "a ready plan is named by its selector: $log")
+        assertTrue("splice login openrouter" in log, "the keyless provider must name the command that fixes it: $log")
+        assertEquals(1, Regex("/model ").findAll(inClaude).count(), "a keyless provider is not ready: $log")
+    }
+
+    @Test
+    fun `setup and deprecation hints never offer the first-model sentinel as a selector`(@TempDir tmp: Path) {
+        val bin = Files.createDirectory(tmp.resolve("bin"))
+        Files.createSymbolicLink(bin.resolve("claude-dynamic"), tmp.resolve("splice-launch"))
+        Files.createSymbolicLink(bin.resolve("claude-fixed"), tmp.resolve("splice-launch"))
+        val topology = Topology(
+            providers = mapOf(
+                "box" to ProviderConfig(
+                    Dialect.OPENAI_CHAT,
+                    "https://example.invalid",
+                    AuthConfig("api-key", env = CLOSE_KEY),
+                ),
+            ),
+            heads = linkedMapOf(
+                "dynamic" to closeHead("box", "claude-dynamic").copy(pinnedModel = "@first"),
+                "fixed" to closeHead("box", "claude-fixed").copy(modelSlots = mapOf("opus" to "@first")),
+            ),
+        )
+        val env = EnvReader { name ->
+            when (name) {
+                "SPLICE_BIN_DIR" -> bin.toString()
+                CLOSE_KEY -> "fixture-key"
+                else -> null
+            }
+        }
+        val box = topology.providers.getValue("box")
+        val plans = Topology(
+            providers = linkedMapOf(
+                "dynamic" to box.copy(pinnedModel = "@first"),
+                "fixed" to box.copy(pinnedModel = "m"),
+            ),
+        )
+        val setup = captureStdout {
+            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(plans)
+        }
+        val notices = DeprecatedHeads(topology, env).all(onGateway = true).associateBy { it.command }
+        assertFalse("@first" in setup, setup)
+        assertTrue("/model claude-fixed--m" in setup, setup)
+        assertTrue("type `/model`" in notices.getValue("claude-dynamic").text)
+        assertTrue("/model test--test-model" in notices.getValue("claude-fixed").text)
     }
 
     private fun closeHead(provider: String, command: String) = HeadConfig(
@@ -166,7 +235,7 @@ class SetupCommandTest {
                             spinner = Spinner(tty = false),
                         ),
                         loginHead = { true },
-                        effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                        effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
                     ).setup()
                 }
             }
@@ -174,6 +243,28 @@ class SetupCommandTest {
         assertFalse(log.contains("unofficial", ignoreCase = true), log)
         assertFalse(log.contains("own risk", ignoreCase = true), log)
         assertTrue("own credential file" in log, log)
+    }
+
+    @Test
+    fun `setup on a providers-only file offers each provider's sign-in, by its key`(@TempDir home: Path) {
+        val signedIn = mutableListOf<String>()
+        val log = captureStdout {
+            withHome(home) {
+                seedShim(home)
+                seedOauthTopology(home, extra = GROK_PROVIDER)
+                runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(spinner = Spinner(tty = false)),
+                        loginHead = { key ->
+                            signedIn += key
+                            true
+                        },
+                        effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
+                    ).setup()
+                }
+            }
+        }
+        assertEquals(listOf("codex", "grok"), signedIn, log)
     }
 
     @Test
@@ -193,7 +284,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                    effects = SetupEffects(EnvReader(System::getenv)),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -214,7 +305,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                    effects = SetupEffects(EnvReader(System::getenv)),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -223,59 +314,89 @@ class SetupCommandTest {
         assertFalse(Files.exists(path))
     }
 
-    /** What setup does about `claude` (docs/specs/door-default.md, decision 8): on a machine with no head `claude` can
-     *  go back to, it links `claude` to splice on the door and says so before installing; where splice.toml has one,
-     *  it links nothing. Seen as the person sees it: the Summary, the line the link answered, and splice.toml. */
+    /** What setup does about `claude` (side-by-side-launchers): it never wraps default `claude` and tells the user
+     *  about `splice launch claude` and `splice launch claude-desktop`, optionally installing `claude-splice` and the
+     *  OS Applications folder launcher when ticked in interactive mode. */
     @Nested
-    inner class ClaudeLink {
+    inner class SideBySideSetup {
         @Test
-        fun `a machine with no splice_toml links claude on the door and adds no claude head`(@TempDir home: Path) {
-            val log = setupOn(home)
-            val toml = Files.readString(home.resolve(".config").resolve("splice").resolve("splice.toml"))
-
-            assertTrue("Claude: linked to splice" in log && "on its door" in log, "the Summary says so: $log")
-            assertTrue(LINKED in log, "setup prints what linking answered: $log")
-            assertFalse("[heads.claude]" in toml, toml)
-            assertFalse(Regex("(?m)^command = \"claude\"$").containsMatchIn(toml), toml)
+        fun `setup never wraps default claude and names splice launch commands`(@TempDir home: Path) {
+            val chrome = StringBuilder()
+            val log = captureStdout {
+                withHome(home) {
+                    seedShim(home)
+                    runBlocking {
+                        SetupCommand(
+                            prompts = SetupPrompts(
+                                frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                                spinner = Spinner(tty = false),
+                            ),
+                            loginHead = NO_REAL_LOGIN,
+                            detect = { emptyFacts() },
+                            effects = SetupEffects(
+                                EnvReader(System::getenv),
+                                add = ProfileAdd { error("nothing is ticked") },
+                            ),
+                        ).setup()
+                    }
+                }
+            }
+            val combined = chrome.toString() + "\n" + log
+            assertFalse(
+                Files.exists(home.resolve(".local").resolve("bin").resolve("claude")),
+                "setup must never wrap default claude",
+            )
+            assertTrue("splice launch claude" in combined, combined)
+            assertTrue("splice launch claude-desktop" in combined, combined)
         }
 
         @Test
-        fun `a machine whose splice_toml has a claude head links nothing`(@TempDir home: Path) {
-            val log = setupOn(home, CLAUDE_HEAD_TOML)
-
-            assertFalse("Claude: linked to splice" in log, log)
-            assertFalse(LINKED in log, "no link was made: $log")
-        }
-
-        @Test
-        fun `a claude another machine serves counts as its head, as the daemon counts it`(@TempDir home: Path) {
-            val log = setupOn(home, "[remote.claude]\nurl = \"http://devbox.lan:3097/claude\"\n")
-
-            assertFalse("Claude: linked to splice" in log, log)
-            assertFalse(LINKED in log, "no link was made: $log")
-        }
-
-        /** `splice setup` with nothing ticked, on a home holding [toml] as its splice.toml (none when null). */
-        private fun setupOn(home: Path, toml: String? = null): String = captureStdout {
+        fun `interactive setup installs ticked claude-splice and OS app launcher`(@TempDir home: Path) {
+            val chrome = StringBuilder()
             withHome(home) {
                 seedShim(home)
-                toml?.let {
-                    val cfg = Files.createDirectories(home.resolve(".config").resolve("splice"))
-                    Files.writeString(cfg.resolve("splice.toml"), "[daemon]\ncontrol_port = 3096\n$it")
-                }
                 runBlocking {
                     SetupCommand(
-                        prompts = SetupPrompts(spinner = Spinner(tty = false)),
+                        prompts = SetupPrompts(
+                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                            hasConsole = { true },
+                            pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
+                            pickLaunchers = HeadPicker { _, _ ->
+                                MultiSelectOutcome.Chosen(listOf(OPT_CLI, OPT_DESKTOP_APP))
+                            },
+                            spinner = Spinner(tty = false),
+                        ),
                         loginHead = NO_REAL_LOGIN,
                         detect = { emptyFacts() },
+                        env = EnvReader { null },
+                        localModel = SetupLocalModel(
+                            SetupPrompts(),
+                            EnvReader { null },
+                            DaemonRestart { true },
+                            host = RigHost(gpu = GpuProbe { emptyList() }),
+                        ),
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { error("nothing is ticked") },
+                            launchers = SetupLaunchers(EnvReader { null }, osName = "Linux"),
+                            desktop = DesktopEffects(
+                                on = DesktopOn { false },
+                                managed = splice.client.ManagedSettings(
+                                    "Linux",
+                                    platformDir = home.resolve("etc/claude-code"),
+                                    policy = splice.client.PlatformPolicy("Linux"),
+                                ),
+                            ),
                         ),
                     ).setup()
                 }
             }
+            val cliLink = home.resolve(".local").resolve("bin").resolve("claude-splice")
+            val desktopFile = home.resolve(".local").resolve("share").resolve("applications")
+                .resolve("ai.torad.claude-splice.desktop")
+            assertTrue(Files.isSymbolicLink(cliLink), "expected claude-splice symlink at $cliLink")
+            assertTrue(Files.isRegularFile(desktopFile), "expected desktop file at $desktopFile")
+            assertTrue(Files.readString(desktopFile).contains("launch claude-desktop"))
         }
     }
 
@@ -300,7 +421,6 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -332,7 +452,6 @@ class SetupCommandTest {
                         loginHead = NO_REAL_LOGIN,
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { name ->
                                 added += name
                                 true
@@ -365,7 +484,6 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { name ->
                                 added += name
                                 name != "grok"
@@ -392,7 +510,6 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { true },
                             restart = DaemonRestart {
                                 restarts += 1
@@ -417,7 +534,7 @@ class SetupCommandTest {
                             pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(listOf("muse", "deepseek")) },
                         ),
                         loginHead = NO_REAL_LOGIN,
-                        effects = SetupEffects(EnvReader(System::getenv), wrap = NO_REAL_WRAP),
+                        effects = SetupEffects(EnvReader(System::getenv)),
                         detect = { emptyFacts() },
                     ).setup()
                 }
@@ -427,7 +544,7 @@ class SetupCommandTest {
         }
 
         @Test
-        fun `already-installed head is shown and not tickable`(@TempDir home: Path) {
+        fun `a plan whose provider is in the file is shown installed and not tickable`(@TempDir home: Path) {
             val offered = mutableListOf<String>()
             val chrome = StringBuilder()
             withHome(home) {
@@ -446,7 +563,37 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
+                            add = ProfileAdd { error("empty tick must not add") },
+                        ),
+                    ).setup()
+                }
+            }
+            assertFalse("grok" in offered, offered.toString())
+            assertTrue("already installed: grok" in chrome.toString(), chrome.toString())
+        }
+
+        @Test
+        fun `an upgraded file whose grok head runs on another provider shows grok installed, not offered`(
+            @TempDir home: Path,
+        ) {
+            val offered = mutableListOf<String>()
+            val chrome = StringBuilder()
+            withHome(home) {
+                seedShim(home)
+                seedGrokHeadOnXai(home)
+                runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(
+                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                            pickHeads = HeadPicker { options, _ ->
+                                offered += options.map { it.value }
+                                MultiSelectOutcome.Chosen(emptyList())
+                            },
+                        ),
+                        loginHead = NO_REAL_LOGIN,
+                        detect = { emptyFacts() },
+                        effects = SetupEffects(
+                            EnvReader(System::getenv),
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -473,6 +620,7 @@ class SetupCommandTest {
                         prompts = prompts,
                         loginHead = NO_REAL_LOGIN,
                         detect = { emptyFacts().copy(spliceOwned = setOf("chatgpt-oauth", "muse-oauth")) },
+                        env = EnvReader { null },
                         // A console run reaches the local-model offer; left at its default it would
                         // spawn the real nvidia-smi. No card here, so it is never asked.
                         localModel = SetupLocalModel(
@@ -483,7 +631,6 @@ class SetupCommandTest {
                         ),
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -512,7 +659,6 @@ class SetupCommandTest {
                         detect = { emptyFacts().copy(spliceOwned = setOf("chatgpt-oauth")) },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -536,7 +682,6 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             EnvReader(System::getenv),
-                            wrap = NO_REAL_WRAP,
                             add = ProfileAdd { name ->
                                 added += name
                                 true
@@ -576,18 +721,34 @@ class SetupCommandTest {
             dialect = "openai-responses"
             base_url = "https://x"
             auth = { kind = "grok-oauth" }
-            [heads.grok]
-            provider = "grok"
-            port = 3098
-            discovery_prefix = "claude-grok--"
-            pinned_model = "grok-4.6"
-            [heads.grok.claude]
-            command = "claude-grok"
             """.trimIndent() + "\n",
         )
     }
 
-    private fun seedOauthTopology(home: Path) {
+    /** A file an older splice wrote: the grok plan's head keyed `grok`, on a provider keyed `xai`. */
+    private fun seedGrokHeadOnXai(home: Path) {
+        val cfg = home.resolve(".config").resolve("splice")
+        Files.createDirectories(cfg)
+        Files.writeString(
+            cfg.resolve("splice.toml"),
+            """
+            [daemon]
+            control_port = 3096
+            [providers.xai]
+            dialect = "openai-responses"
+            base_url = "https://x"
+            auth = { kind = "grok-oauth" }
+            [heads.grok]
+            provider = "xai"
+            port = 3101
+            discovery_prefix = "claude-grok--"
+            pinned_model = "grok-4.7"
+            """.trimIndent() + "\n",
+        )
+    }
+
+    /** A providers-only file with the codex plan, and [extra] after it. */
+    private fun seedOauthTopology(home: Path, extra: String = "") {
         val cfg = home.resolve(".config").resolve("splice")
         Files.createDirectories(cfg)
         Files.writeString(
@@ -599,14 +760,7 @@ class SetupCommandTest {
             dialect = "openai-responses"
             base_url = "https://x"
             auth = { kind = "chatgpt-oauth" }
-            [heads.claudex]
-            provider = "codex"
-            port = 3099
-            discovery_prefix = "claude-codex--"
-            pinned_model = "gpt-5.6-sol"
-            [heads.claudex.claude]
-            command = "claudex"
-            """.trimIndent() + "\n",
+            """.trimIndent() + "\n" + extra,
         )
     }
 
@@ -636,27 +790,16 @@ class SetupCommandTest {
  *  forgets. */
 private val NO_REAL_LOGIN = HeadSignIn { true }
 
-/** A wrap that reaches no daemon: setup now links `claude` on a machine with no head of it, and a test must never
- *  ask a real one. */
-private val NO_REAL_WRAP = ClaudeWrap { LINKED }
+/** An add that refuses to run: for a setup where nothing is ticked, so nothing real is added, retired or checked. */
+private val NOTHING_TICKED = ProfileAdd { error("nothing is ticked") }
 
-/** What [NO_REAL_WRAP] answers, which setup prints once it has linked `claude`. */
-private const val LINKED = "wrapped: claude now runs through splice"
-
-/** A splice.toml's Claude head as splice.example.toml writes one: its command is `claude`. */
-private const val CLAUDE_HEAD_TOML = """
-[providers.anthropic]
-dialect = "anthropic-passthrough"
+/** A second plan that signs in, as a providers-only file holds it. */
+private val GROK_PROVIDER = """
+[providers.grok]
+dialect = "openai-responses"
 base_url = "https://x"
-auth = { kind = "api-key", env = "TEST_ANTHROPIC_KEY" }
-[heads.claude]
-provider = "anthropic"
-port = 3099
-discovery_prefix = "claude--"
-pinned_model = "claude-sonnet-5-5"
-[heads.claude.claude]
-command = "claude"
-"""
+auth = { kind = "grok-oauth" }
+""".trimIndent() + "\n"
 
 /** An env var no machine sets, so the close's readiness check cannot find a key for it. */
 private const val CLOSE_KEY = "TEST_SETUP_CLOSE_KEY"
@@ -677,7 +820,7 @@ mcp_share = true
 # say yes. An install made before this line existed keeps the 90 days it already had.
 historyRetentionDays = "35"
 
-# No provider or head is selected on first run. Connect a plan with `splice setup`, or add a
+# No provider is connected on first run. Connect a plan with `splice setup`, or add a
 # specific profile with `splice add <profile>`. The ChatGPT, Grok, Kimi and Muse sign-in examples
 # are in splice.example.toml.
 """.trimIndent() + "\n"

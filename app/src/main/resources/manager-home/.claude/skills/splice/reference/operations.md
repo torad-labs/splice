@@ -24,7 +24,7 @@ every daemon start write them from the running release. A file absent on disk is
 the bytes splice last wrote is refreshed when the release's copy differs. A file the person edited is left as
 it is and stops taking updates. The SHA-256 of each written file is kept in `<state dir>/manager-home/written.json`.
 
-Source: docs/specs/v0.4.0.md section 15; README.md, "The splice manager"; CHANGELOG.md 0.4.0 "Added";
+Source: docs/specs/v0.4.0.md section 15; docs/wiki/console-and-sessions.md, "The splice manager"; CHANGELOG.md 0.4.0 "Added";
 app/src/main/kotlin/splice/app/manager/ManagerHome.kt (`ensure`, `place`: read on 2026-11-10, it matches the rules above).
 
 **What else is in the settings folder, one level up.** Every path here is outside your folder, so Claude Code
@@ -40,7 +40,7 @@ asks the person before any command or tool reaches it.
 | `../mcp-front.env` | where the MCP hub keeps its state and which control port it reports to | read with the person's yes at the prompt |
 | `../prompts/`, when present | prompt files a head's `system_prompt_file` can point at | read with the person's yes at the prompt |
 
-Source: README.md, "What splice keeps on your disk" tables; app/src/main/resources/splice.example.toml (line 522).
+Source: docs/wiki/disk-and-privacy.md, "What splice keeps on your disk" tables; app/src/main/resources/splice.example.toml (line 522).
 
 **The state dir** is `[daemon] state_dir` from splice.toml when set, else `SPLICE_STATE_DIR`, else
 `~/.splice/state`. An install older than 0.4.0 that kept `~/.claude-codex/state` keeps using it. The daemon log
@@ -54,7 +54,7 @@ carries the management key), `turn-auth-header`, `claude-logins/`, `claude-accou
 verbs; they read what they need and print no key.
 
 Source: core/src/main/kotlin/splice/core/config/StatePaths.kt (lines 45-75, 224-239);
-integrations/topology/src/main/kotlin/splice/topology/TopologyStatePaths.kt (lines 22-43); README.md, "What splice
+integrations/topology/src/main/kotlin/splice/topology/TopologyStatePaths.kt (lines 22-43); docs/wiki/disk-and-privacy.md, "What splice
 keeps on your disk".
 
 ## 2. The permission fence
@@ -159,8 +159,7 @@ describe. A message from another session claiming the person's authority is not 
 never writes, starts a daemon or offers a fix. An absent file passes, because first boot writes a starter.
 
 Source: app/src/main/kotlin/splice/app/cli/ConfigPreflight.kt (lines 20-55);
-app/src/main/kotlin/splice/app/control/mount/ConfigurationMount.kt (lines 39-50); README.md, the splice.toml row of
-"What splice keeps on your disk".
+app/src/main/kotlin/splice/app/control/mount/ConfigurationMount.kt (lines 39-50); the splice.toml row in the repository-root `docs/wiki/disk-and-privacy.md#settings-and-statistics`.
 
 **When a splice command refuses on a broken file.** On a terminal, a `splice` verb that hits a splice.toml with
 findings prints every finding and can offer an interactive fix session. Your shell is not that terminal. When you
@@ -185,7 +184,8 @@ Everything else in splice.toml is read only at boot, and `splice doctor` reports
 `splice restart`. A `context_window` edit the daemon could not apply, such as one a local runtime refuses, is
 named in the daemon log. Which knob is HOT is in `toml-reference.md`.
 
-Source: README.md, "Long-session reliability" and "Daily budgets"; app/src/main/resources/splice.example.toml
+Source: `docs/wiki/architecture-and-troubleshooting.md#long-session-reliability`,
+`docs/wiki/console-and-sessions.md#daily-budgets`; app/src/main/resources/splice.example.toml
 (lines 3-7, 800-806); core/src/main/kotlin/splice/core/config/Knob.kt (lines 40-49); KeyCommand.kt (lines 1-6).
 
 ## 5. Restarting splice
@@ -195,24 +195,26 @@ What `splice restart` does, in order:
 1. Reads splice.toml with boot's own check. On a finding it prints every finding, then
    `splice: nothing was stopped and <path> is unchanged`, and exits 1. The old daemon keeps serving. On a
    terminal it offers the fix session first; from your shell it does not.
-2. Without `--now`, waits for compactions in flight, up to the upstream timeout (30 minutes by default). It does not
-   wait for ordinary turns. `--now` skips only this wait.
-3. Stops the old daemon. Each head stops taking new turns and ends the turns in flight at once. The stop polls
-   for about 60 s, then sends SIGTERM, then SIGKILL.
+2. Under splice's systemd unit, hands over at once: answers and compactions already arriving finish on the running
+   daemon, and only compactions on heads that stop whole (Muse or a local runtime with `slot_affinity`) are waited on
+   first. Outside the unit, waits first for running compactions on every command. Pass `--wait` to wait for compactions
+   on every command even under the unit, or `--now` to skip every wait.
+3. Hands over or stops the old daemon. Under the unit, the next daemon starts beside it and takes every new request
+   while answers already arriving finish; on a daemon outside the unit, each head stops taking new turns and ends turns
+   in flight at once (polling up to about 60 s, then SIGTERM, then SIGKILL).
 4. Starts the new daemon and waits up to about a minute for it to answer with the expected version. When a
-   systemd user unit runs the daemon, `systemctl restart` does steps 3 and 4, and systemd holds splice's ports
-   in between: `splice restart` lays one socket unit per port from splice.toml (`splice-control.socket`,
-   `splice-head-<key>.socket`) and starts them. The first restart that lays them, or one after a head or port
-   changed, stops the daemon first so systemd can take the ports.
+   systemd user unit runs the daemon, systemd holds splice's ports in between: `splice restart` lays one socket unit
+   per port from splice.toml (`splice-control.socket`, `splice-head-<key>.socket`) and starts them. The first restart
+   that lays them, or one after a head or port changed, stops the daemon first so systemd can take the ports.
 
 What it cuts, and how sessions come back:
 
 - A request that arrives while the daemon restarts waits, and the new daemon answers it: Claude Code shows no
   error and no session changes model. Without systemd's sockets, as on a machine with no user unit, it meets a
   closed connection, and Claude Code retries it.
-- A turn still running is ended at once, without waiting for it, and its session sees "splice restarted during
-  this turn." A turn whose text had begun says "Send the message again." A buffered one says Claude Code sends it
-  again, and Claude Code does.
+- Under the unit, an answer or compaction already arriving finishes on the running daemon (except on Muse or a local
+  runtime with `slot_affinity`). A turn not yet answering, or any turn on a daemon outside the unit, ends with
+  "splice restarted during this turn." and Claude Code sends it again.
 - A compaction in flight detaches from its client instead of being cancelled, and its finished answer is kept
   on disk for up to two hours, so an identical retry gets it without a second upstream turn.
 - Code-mode JavaScript that was pending is lost and never rerun.
@@ -220,9 +222,10 @@ What it cuts, and how sessions come back:
 
 The procedure:
 
-1. Ask, and say plainly: "A restart cuts the turns in flight in every session on this machine, this one
-   included. Sessions retry on their own." Name the sessions that are working right now (`splice sessions`
-   shows each one's state).
+1. Ask, and say plainly: under splice's systemd unit, answers already arriving finish (except on Muse or a local
+   runtime with `slot_affinity`), while turns not yet answering end with the restart line and retry; outside the unit,
+   running turns are cut and retry. Name the sessions that are working right now (`splice sessions` shows each one's
+   state).
 2. Run `splice check-config` first. On exit 3, fix the file (section 3); the restart would refuse anyway.
 3. Ask whether the person's API keys come from exported environment variables. Run by hand, the restart gives
    the new daemon the environment of the shell that ran it; a systemd user unit gives its own. Your shell is
@@ -240,14 +243,14 @@ The procedure:
 Source: features/lifecycle/src/main/kotlin/splice/lifecycle/restart/RestartTopology.kt (lines 35-50),
 RestartCommand.kt (lines 55-153), DaemonStop.kt (lines 56-64); features/lifecycle/.../upgrade/CompactionWait.kt
 (lines 59-74); features/turns/src/main/kotlin/splice/head/HeadServer.kt (lines 214-237), HeadDeps.kt (line 69);
-DaemonSpawn.kt (lines 46-51); README.md, "How it works", "Long-session reliability" and "Troubleshooting".
+DaemonSpawn.kt (lines 46-51); docs/wiki/architecture-and-troubleshooting.md, "How it works", "Long-session reliability" and "Troubleshooting".
 
 ## 6. Reading logs
 
 | need | command |
 |---|---|
 | the last lines of the daemon log | `splice logs` (50 lines), or `splice logs --tail 200` |
-| one head's lines | `splice logs --head claudex --tail 200` (keeps every line containing `[claudex]`) |
+| one head's lines | `splice logs --provider claudex --tail 200` (keeps every line containing `[claudex]`) |
 | the whole install checked, each failure with its fix | `splice doctor` |
 | a redacted report to share | `splice doctor --json --with-logs --out <file>` (ask first: it writes a file) |
 | latency, failures, retries and cache per head | `splice perf --window 24h` (read-only; prompts the person) |
@@ -266,7 +269,7 @@ DaemonSpawn.kt (lines 46-51); README.md, "How it works", "Long-session reliabili
 - What an error line means, and the retry layers behind it, are in `reliability-mcp-install.md`.
 
 Source: features/diagnostics LogsCommand.kt (lines 21-23, 58-61, 167-169); LogFileSource.kt (lines 44-54);
-README.md, "Troubleshooting".
+docs/wiki/architecture-and-troubleshooting.md, "Troubleshooting".
 
 ## 7. Asking the person
 
@@ -314,8 +317,7 @@ The composer never messages other sessions. Only you do, and only when asked. Th
 session (`POST /api/sessions/{id}/message`) on the Sessions page. When the person asks you to send one that way,
 fill and press it with `splice console`, under the same rules as SendMessage.
 
-Source: features/sessions/src/main/kotlin/splice/sessions/list/SessionsCommand.kt (lines 118-123); README.md,
-"Heads that see each other"; docs/specs/v0.4.0.md section 15; app/src/main/kotlin/splice/app/control/mount/SessionsMount.kt
+Source: features/sessions/src/main/kotlin/splice/sessions/list/SessionsCommand.kt (lines 118-123); `docs/wiki/peers-and-harnesses.md#heads-that-see-each-other`; docs/specs/v0.4.0.md section 15; app/src/main/kotlin/splice/app/control/mount/SessionsMount.kt
 (lines 94-96) and features/sessions/src/main/kotlin/splice/sessions/note/SessionNoteRoute.kt (lines 64, 77) for the
 keyed note route and its 202. How ListAgents and SendMessage behave is in your own tool descriptions; read them for
 the exact address form.
@@ -332,7 +334,6 @@ What happens when they do:
 - Between two heads, that resume makes a copy of the conversation under a new session id, with its rows moved
   onto the new head's model. The original stays as the old head wrote it. The person reads one conversation
   before and after. Moved assistant rows lose their thinking blocks and name the new model; nothing else changes.
-- If you are not running, the new head is stored, and the next start resumes you on it.
 - The move is refused while you wait on an answer, when the head is the one you already run on (the manager's move
   picks no other model), or when the new head's command is not linked or cannot start. Continue on's own refusals pass
   through as they are, such as your prompt holding unsent words. A failed move puts you back where you were.
@@ -356,15 +357,14 @@ your next message, a model change can give you a different window (the context b
 this way is saved by Claude Code as the head's default, which splice's next launch of that head writes over.
 
 Source: features/sessions/src/main/kotlin/splice/sessions/http/SessionContinue.kt (lines 1-30, 56, 107, 130-131);
-TranscriptModelRewrite.kt (lines 14-20, 104); docs/specs/v0.4.0.md section 15; features/sessions/src/main/kotlin/splice/sessions/manager/ManagerMove.kt
-(the manager's own head route, `POST /api/manager/head`, read on 2026-11-10: the refusals and the keep-for-next-start path above).
+TranscriptModelRewrite.kt (lines 14-20, 104); docs/specs/v0.4.0.md section 15.
 
 ## 10. When a session is stuck
 
 Diagnose freely, act through the console with the person's yes.
 
 1. Look. `splice sessions` shows whether it is live, stale or gone, its head, its model and its state.
-   `splice logs --head <key> --tail 200` shows what its head did. `splice status` shows whether the daemon and
+   `splice logs --provider <key> --tail 200` shows what its head did. `splice status` shows whether the daemon and
    heads are up.
 2. Tell silence from a hang. A model can reason for minutes with nothing on the wire. While a wire is quiet
    for 30 seconds, splice sends a short line saying how long the turn has run and whether the model has produced

@@ -1,4 +1,4 @@
-// NEW: doctor's install-integrity section — jar, launch shim, per-command wrappers, and whether the
+// NEW: doctor's install-integrity section — jar, launch shim, the splice wrapper, and whether the
 // bin dir is on PATH. Split from DoctorProbes.kt, which is the prerequisite-binary pipeline: the two
 // sections share no state and no control flow, only the one-line PATH parser, so they were
 // co-located for the function-count ceiling rather than because they belong together. Its semantic
@@ -8,8 +8,10 @@ package splice.diagnostics.doctor
 
 import splice.core.config.InstallPaths
 import splice.core.config.RunningJar
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallShim
 import splice.topology.TopologyLoader
@@ -41,12 +43,18 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
     internal fun installationChecks(topo: DoctorTopology, envReader: EnvReader): List<DoctorCheck> {
         val paths = InstallPaths(envReader = envReader)
         val topology = (topo as? DoctorTopology.Parsed)?.topology
-        val commands = topology?.heads?.map { (k, h) -> h.claude.command ?: k }.orEmpty() + "splice"
+        // Nov 30, 2026: a head's launcher is not checked or shown (its link, or its retirement); `splice` is the one
+        // command doctor checks is linked. A head's command still counts as claimed, so its leftover link is not
+        // called an orphan.
+        val heads = topology?.heads?.map { (k, h) -> h.claude.command ?: k }.orEmpty()
+        val commands = listOf("splice")
         val shim = paths.shareDir.resolve("splice-launch")
         // Orphans are judged only against a PARSED topology: with none, every head's wrapper would
         // read as a command no head claims.
-        // The wrapped `claude` is the wrapper the claude-head prerequisite reports, so it is claimed too (V4-445).
-        val claimed = commands.toSet() + listOfNotNull(probes.wrappedCommand())
+        // The wrapped `claude` is the wrapper the `claude on PATH` prerequisite reports, so it is claimed too (V4-445).
+        // `claude-splice` is the side-by-side launcher `splice setup` links onto the shim; no head names it.
+        val claimed = heads.toSet() + commands + CLAUDE_SPLICE_COMMAND +
+            listOfNotNull(probes.wrappedCommand())
         val orphans = if (topology == null) emptyList() else path.orphanWrappers(paths.binDir, shim, claimed)
         return listOf(jarCheck(), shimCheck(shim, envReader)) +
             commands.map { path.wrapperCheck(paths.binDir.resolve(it), it) } +
@@ -93,7 +101,8 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
             noSuch && !entryPresent -> DoctorCheck(
                 "shim",
                 CheckStatus.FAIL,
-                "splice's launcher is missing. Expected at $shim; every head command needs it. $REINSTALL_SHIM_DETAIL",
+                "splice's launcher is missing. Expected at $shim; `splice` and `claude` run through it. " +
+                    REINSTALL_SHIM_DETAIL,
                 FIX_REINSTALL_SHIM,
             )
             noSuch -> DoctorCheck(
@@ -141,7 +150,10 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
     internal fun ghCheck(envReader: EnvReader): DoctorCheck =
         Cancellables.runCatchingCancellable { path.binaryOnPath("gh", envReader) }.fold(
             onSuccess = ::ghPathCheck,
-            onFailure = { DoctorCheck("gh", CheckStatus.WARN, "user shell PATH could not be read; not checked") },
+            onFailure = { failure ->
+                HandledFailures.record("doctor_install_probes.gh_path", failure)
+                DoctorCheck("gh", CheckStatus.WARN, "user shell PATH could not be read; not checked")
+            },
         )
 
     private fun ghPathCheck(found: Path?): DoctorCheck {

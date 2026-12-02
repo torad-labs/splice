@@ -1,6 +1,7 @@
 package splice.app.observability
 
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -13,11 +14,14 @@ internal object PerfNativeProfiler {
             try {
                 Path.of(directory).takeIf { it.isAbsolute }?.resolve("asprof")
                     ?.takeIf { Files.isRegularFile(it) && Files.isExecutable(it) }?.toRealPath()
-            } catch (_: InvalidPathException) {
+            } catch (failure: InvalidPathException) {
+                HandledFailures.record("perf.native_profiler.path", failure)
                 null
-            } catch (_: java.io.IOException) {
+            } catch (failure: java.io.IOException) {
+                HandledFailures.record("perf.native_profiler.io", failure)
                 null
-            } catch (_: SecurityException) {
+            } catch (failure: SecurityException) {
+                HandledFailures.record("perf.native_profiler.security", failure)
                 null
             }
         }.firstOrNull()

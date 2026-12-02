@@ -7,15 +7,27 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
+import splice.app.provider.local.JdkLocalHttp
+import splice.app.provider.local.LocalProbeInputs
+import splice.app.provider.local.LocalRowsCheck
+import splice.app.provider.local.RuntimeSlotCount
+import splice.app.provider.local.SlotTables
+import splice.app.server.DaemonChatServer
+import splice.app.server.NativeChatProvider
+import splice.app.server.PoolReadiness
 import splice.app.server.UpstreamPools
 import splice.core.auth.Credentials
 import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
 import splice.core.util.LogSink
+import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
 import splice.provider.openai.ApiKeyAuthProvider
+import splice.provider.openai.ChatPoolModels
 import splice.provider.openai.OpenAiChatProvider
+import splice.server.ChatBodyLimits
+import splice.server.ChatEndpoint
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -29,11 +41,12 @@ internal class ChatArm(
     private val log: LogSink,
     private val grokRefresh: GrokRefresh,
     /** Server mode (F4): the pools of the providers that list upstreams, shared by every head of each. */
-    private val pools: UpstreamPools = UpstreamPools(probeScope, log, JdkHealthHttp()),
+    private val pools: UpstreamPools = UpstreamPools(probeScope, log),
+    /** The Grok sign-ins, held once for every arm that serves Grok (GrokResponsesArm asks the same owner). */
+    private val grokAccounts: GrokAccountWiring = GrokAccountWiring(probeScope, log, grokRefresh),
 ) {
     private val overlay = QuirksOverlay()
     private val probeInputs = LocalProbeInputs()
-    private val grokAccounts = GrokAccountWiring(probeScope, log, grokRefresh)
     private val slotTables = SlotTables(RuntimeSlotCount.Background(probeScope, log))
 
     // After compatibility validation: Grok OAuth uses refresh-capable auth; unregistered
@@ -54,14 +67,14 @@ internal class ChatArm(
         val auth = accounts.takeIf { it.isNotEmpty() }
             ?.let(WiredAccounts::providerAccount)
             ?.auth
-            ?: ApiKeyAuthProvider(
-                envVar = providerCfg.auth.effectiveApiKeyEnv(key),
-                keyFile = providerCfg.auth.file?.let { Paths.get(TopologyLoader.expandHome(it)) },
-            )
+            ?: KeyAuth().of(ctx)
         if (providerCfg.isLocal) refuseContradictedRows(ctx)
         // A provider that is several servers: its turns go where its pool says, and each server's health check carries
-        // what a turn carries (the provider's headers and its key as it stands at the check).
-        val pool = pools.of(ctx.head.provider, providerCfg) {
+        // what a turn carries (the provider's headers and its key as it stands at the check). A completion probe
+        // (`[server.probe]`) asks this dialect's minimal completion, with the login a turn sends.
+        val quirks = overlay.chatQuirks(providerCfg, key, label)
+        val ready = PoolReadiness(ChatReadinessProbe(quirks.maxTokensField), auth, providerCfg.staticHeaders)
+        val pool = pools.of(ctx.head.provider, providerCfg, ready) {
             probeInputs.headers(providerCfg, (auth as? ApiKeyAuthProvider)?.keyNow())
         }
         val provider = OpenAiChatProvider(
@@ -76,16 +89,34 @@ internal class ChatArm(
             ),
             // The profile and its TOML overlay live in QuirksOverlay with the other two dialects
             // (DR-155) — this arm's job is auth selection and provider construction.
-            quirks = overlay.chatQuirks(providerCfg, key, label),
+            quirks = quirks,
             display = { ctx.cfg.current().showReasoning },
             affinity = slotAffinity(ctx, (auth as? ApiKeyAuthProvider)?.keyNow()),
-            replies = chatReplies(providerCfg),
+            replies = chatReplies(providerCfg).words(providerCfg.errorMessages).recording(ctx.head.provider),
             pool = pool,
+            poolModels = poolModels(ctx),
         )
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
+        if (ctx.head.servedByGateway) registerNativeChat(ctx, ready)
         return Wired(configured, auth, accounts)
+    }
+
+    private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {
+        if (!ctx.roster.discovered.rosterFor(ctx.key).authoritative) return null
+        val provider = ctx.head.provider
+        return ChatPoolModels { model -> pools.modelSnapshot(provider)?.translatedCandidates(model) }
+    }
+
+    private fun registerNativeChat(ctx: ProviderBuild, ready: PoolReadiness) {
+        val provider = ctx.providerCfg
+        val cfg = ctx.cfg
+        val endpoint = ChatEndpoint(DaemonChatServer(provider.baseUrl, ready::headers), provider.forwarded.carried) {
+            val now = cfg.current()
+            ChatBodyLimits(now.maxRequestBytes, now.requestReadTimeoutMs)
+        }
+        pools.nativeChat.register(ctx.head.provider, NativeChatProvider(endpoint, ctx.catalog))
     }
 
     /** How this head reads its own failures, one line per head: a local runtime's own shapes, xAI's dead token

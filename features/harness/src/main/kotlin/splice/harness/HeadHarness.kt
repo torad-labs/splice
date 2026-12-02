@@ -5,6 +5,7 @@ package splice.harness
 
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.harness.hook.HookRuns
 import splice.head.port.TurnHarness
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -26,13 +27,14 @@ public class HeadHarness {
         val calls = CapabilityCall(http, mcp, getter)
         val records = ThreadRecords(inputs.recordsDir, log)
         val stops = AgentStops()
-        val answers = AgentAnswers(head, calls, stops, log, clock)
+        val hooks = HookRuns(head, inputs.hooks, http, mcp, log)
+        val answers = AgentAnswers(head, calls, stops, log, clock, hooks)
         val kept = AgentRecords(inputs.recordsDir?.resolve(KEPT_DIR), log)
         // The worker of a call made beside the client's outlives the turn that called it: the harness owns where it
         // runs.
-        val besides = AgentBeside(inputs.capabilities, kept, answers, LifecycleScope(io))
-        val agent = AgentCalls(head, inputs.capabilities, kept, answers, besides, stops)
-        return Harness(head, inputs.capabilities, records, calls, log, clock, agent)
+        val besides = AgentBeside(inputs.capabilities, inputs.tools, kept, answers, LifecycleScope(io))
+        val agent = AgentCalls(head, inputs.capabilities, inputs.tools, kept, answers, besides, stops)
+        return Harness(agent, calls, records, log, clock, hooks)
     }
 }
 

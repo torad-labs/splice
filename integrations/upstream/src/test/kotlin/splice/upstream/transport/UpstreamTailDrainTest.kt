@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.util.HandledFailures
 import splice.upstream.RetryNotice
 import splice.upstream.failure.Replies
 import splice.upstream.sse.SseReader
@@ -122,10 +123,18 @@ class UpstreamTailDrainTest {
         init {
             val _ = thread(isDaemon = true, name = "tail-drain-upstream") {
                 while (!server.isClosed) {
-                    val socket = runCatching { server.accept() }.getOrNull() ?: break
+                    val socket = runCatching { server.accept() }.getOrElse { failure ->
+                        HandledFailures.record("test.tail_drain.accept", failure)
+                        null
+                    } ?: break
                     connections += socket
                     val _ = accepted.incrementAndGet()
-                    val _ = thread(isDaemon = true) { val _ = runCatching { socket.use(::serveEach) } }
+                    val _ = thread(isDaemon = true) {
+                        HandledFailures.recordResult(
+                            runCatching { socket.use(::serveEach) },
+                            "test.tail_drain.serve_connection",
+                        )
+                    }
                 }
             }
         }
@@ -174,7 +183,9 @@ class UpstreamTailDrainTest {
 
         override fun close() {
             server.close()
-            connections.forEach { val _ = runCatching { it.close() } }
+            connections.forEach { socket ->
+                HandledFailures.recordResult(runCatching { socket.close() }, "test.tail_drain.close_socket")
+            }
         }
 
         private companion object {

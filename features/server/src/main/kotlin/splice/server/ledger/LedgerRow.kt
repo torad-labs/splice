@@ -16,7 +16,7 @@ internal data class LedgerRow(
     val person: String,
     /** The person's team when the request ran, or null when they had none. */
     val team: String? = null,
-    /** The prefix of the key the request came with. */
+    /** The ordinary key's prefix, or the nonidentifying delegated bucket for a service turn. */
     val device: String,
     val command: String,
     /** The model that answered, or the one asked for; null for a request refused before its body was read. */

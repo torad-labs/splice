@@ -10,6 +10,7 @@ import splice.app.DaemonProcess
 import splice.app.DaemonRun
 import splice.app.STOP_DEADLINE_MS
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.topology.TopologyLoader
 import java.io.IOException
@@ -48,7 +49,8 @@ private const val CONNECT_TIMEOUT_MS = 500
 private fun portAccepts(port: Int): Boolean = try {
     Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS) }
     true
-} catch (_: IOException) {
+} catch (failure: IOException) {
+    HandledFailures.record("test.held_startup.probe_port", failure, LogSink {})
     false
 }
 
@@ -57,7 +59,8 @@ private fun lockHeld(lockFile: Path): Boolean = FileChannel.open(lockFile, Stand
     try {
         channel.tryLock()?.release()
         false
-    } catch (_: OverlappingFileLockException) {
+    } catch (failure: OverlappingFileLockException) {
+        HandledFailures.record("test.held_startup.lock_held", failure, LogSink {})
         true
     }
 }
@@ -103,8 +106,9 @@ private fun awaitListenerClosed(port: Int, lockFile: Path, resume: CountDownLatc
             socket.soTimeout = AWAIT_CLOSE_MS
             socket.getInputStream().read()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
         // A refused connect, a reset, or the read's own timeout. None of them is this thread's answer to give.
+        HandledFailures.record("test.held_startup.await_close", failure, LogSink {})
     }
     when {
         portAccepts(port) -> {

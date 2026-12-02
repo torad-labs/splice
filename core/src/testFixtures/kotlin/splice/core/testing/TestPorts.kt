@@ -20,6 +20,9 @@
 // flow that renders redirect_uri before it listens, and a probe that needs a port nothing listens on.
 package splice.core.testing
 
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -123,18 +126,22 @@ object TestPorts {
      *  connection leaves nothing in TIME_WAIT, so the port is free again the moment this returns. SO_REUSEADDR
      *  is off because the JDK turns it on, and on a Mac (BSD rules) it lets this bind succeed beside another
      *  program's listener on the wildcard address, which would then answer the test's loopback calls. */
-    private fun bindable(port: Int): Boolean = runCatching {
+    private fun bindable(port: Int): Boolean = Cancellables.runCatchingCancellable {
         ServerSocket().use { socket ->
             socket.reuseAddress = false
             socket.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
         }
+    }.onFailure { failure ->
+        HandledFailures.record("test_ports.bindable", failure, LogSink {})
     }.isSuccess
 
     /** Whether a server accepts connections on loopback [port]: what a test waits on before it calls a
      *  server it started, and after one stops. Asked by connecting, never by binding: on a Mac a wildcard
      *  bind succeeds beside a listener on 127.0.0.1, so a bind that fails or succeeds proves nothing there. */
-    fun listening(port: Int): Boolean = runCatching {
+    fun listening(port: Int): Boolean = Cancellables.runCatchingCancellable {
         Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MS) }
+    }.onFailure { failure ->
+        HandledFailures.record("test_ports.listening", failure, LogSink {})
     }.isSuccess
 
     /** The ephemeral range's start, refusing a machine that leaves too few test ports below it. */
@@ -145,7 +152,13 @@ object TestPorts {
         }
     }
 
-    private fun ephemeralStart(): Int = runCatching {
-        EPHEMERAL_RANGE_FILE.readText().trim().split(Regex("\\s+")).first().toInt()
-    }.getOrDefault(DEFAULT_EPHEMERAL_START)
+    private fun ephemeralStart(): Int {
+        if (!EPHEMERAL_RANGE_FILE.isFile) return DEFAULT_EPHEMERAL_START
+        return Cancellables.runCatchingCancellable {
+            EPHEMERAL_RANGE_FILE.readText().trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()
+                ?: DEFAULT_EPHEMERAL_START
+        }.onFailure { failure ->
+            HandledFailures.record("test_ports.ephemeral_start", failure, LogSink {})
+        }.getOrDefault(DEFAULT_EPHEMERAL_START)
+    }
 }

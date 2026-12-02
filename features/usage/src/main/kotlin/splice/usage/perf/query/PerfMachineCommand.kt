@@ -3,7 +3,9 @@ package splice.usage.perf.query
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.OutcomeTag
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
@@ -43,13 +45,16 @@ internal class PerfMachineCommand(
         } else {
             offline(env).use { dispatch(operation, parsed, it) }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_machine.read_topology", failure)
         write(queryError("topology_unreadable", "offline_topology_unavailable"))
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("perf_machine.invalid_argument", failure)
         write(queryError("invalid_configuration", "offline_topology_or_query_invalid"))
     } catch (cancelled: java.util.concurrent.CancellationException) {
         throw cancelled
-    } catch (_: IllegalStateException) {
+    } catch (failure: IllegalStateException) {
+        HandledFailures.record("perf_machine.invalid_state", failure)
         write(queryError("invalid_configuration", "offline_topology_or_query_invalid"))
     }
 
@@ -72,7 +77,7 @@ internal class PerfMachineCommand(
     }
 
     private fun offline(env: EnvReader): PerfQueryService {
-        val keys = TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env))).heads.keys
+        val keys = BooksKeys(TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env)))).all()
         return PerfQueryService(object : PerfQuerySources {
             override fun heads(): Set<String> = keys
             override fun rows(head: String): PerfRowsSource = rows.rows(head, env)

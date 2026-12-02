@@ -7,6 +7,7 @@ import splice.app.auth.claude.ClaudeNativeAuth
 import splice.app.provider.Wired
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.retry.FileLoginHoldStore
 import splice.upstream.retry.FileProviderHoldStore
@@ -39,6 +40,9 @@ internal class ProviderHoldFiles(
     fun forHead(key: String): ProviderHoldStore =
         FileProviderHoldStore(statePaths.stateDir.resolve("$key-provider-hold.json"), log)
 
+    fun forAddedAccount(key: String, label: String): FileProviderHoldStore =
+        FileProviderHoldStore(added(key, label), log)
+
     fun forAccounts(key: String, wired: Wired): Map<String, ProviderHoldStore> =
         wired.accounts.associate { account ->
             val native = account.auth as? ClaudeNativeAuth
@@ -58,9 +62,10 @@ internal class ProviderHoldFiles(
      *  label: a removed login left its file behind, and whichever account took the label next read it as its own
      *  (Nov 12, 2026: a removed login's file still said one model was used up until the next morning). */
     fun forget(key: String, label: String) {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCleanup { Files.deleteIfExists(added(key, label)) },
-            "the file repeats the provider's word: left behind, it holds the label only until its own reset",
+            "provider_hold.forget",
+            log,
         )
     }
 

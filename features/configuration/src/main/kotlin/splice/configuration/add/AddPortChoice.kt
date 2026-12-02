@@ -1,7 +1,11 @@
-// The port decision of splice add, separate from the candidate assembly (failure-handling slice 8).
+// The port decision for the heads a team's provider definition declares (`splice add provider`, AddProviderCommand).
+// `splice add <profile>` writes a provider alone since 0.7.0 and chooses no port.
 package splice.configuration.add
 
 import splice.core.topology.Topology
+import splice.core.util.HandledFailures
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -10,6 +14,27 @@ private const val FIRST_HEAD_PORT = 3099
 
 // why: TCP listener ports are unsigned 16-bit; a range must never wrap past this ceiling.
 internal const val LAST_HEAD_PORT = 65_535
+
+/** Proves that the proposed head port binds on the same IPv4 loopback address heads use. */
+internal fun interface HeadPortBindable {
+    fun on(port: Int): Boolean
+}
+
+// why: the JDK opens a ServerSocket with SO_REUSEADDR on, and on a Mac (BSD rules) that lets a bind to 127.0.0.1
+// succeed beside another program's listener on the wildcard address, whose loopback traffic the head would then
+// take. With it off, any listener a head's 127.0.0.1 would overlap refuses the bind, on Linux and on a Mac.
+internal val jdkPortBindable = HeadPortBindable { port ->
+    try {
+        ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress("127.0.0.1", port))
+        }
+        true
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("add_prepare.bind_probe", failure)
+        false
+    }
+}
 
 /** Selects a head port from the bounded range, excluding declared listeners and proving each
  *  remaining candidate binds on the same IPv4 loopback address the head will use. */
@@ -37,7 +62,8 @@ internal class AddPortChoice(private val bindable: HeadPortBindable, private val
 
     private fun parsedUri(baseUrl: String): URI? = try {
         URI(baseUrl)
-    } catch (_: URISyntaxException) {
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("add_port_choice.parse_uri", failure)
         null // the topology parser names an invalid URL after the port decision
     }
 

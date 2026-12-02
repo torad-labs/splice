@@ -13,19 +13,18 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
+import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.control.mount.ControlGuard
-import splice.core.util.LogSafe
+import splice.core.harness.HarnessCatalog
+import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.JsonReply
-import splice.sessions.peer.PeerConfig
+import splice.launch.LaunchRecipe
+import splice.launch.recipe.LaunchCaller
 import splice.sessions.peer.PeerOutbox
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerStore
@@ -44,7 +43,10 @@ internal data class PeerParts(
     val outbox: PeerOutbox?,
     val services: PeerServiceSource,
     val log: LogSink,
+    private val catalog: HarnessCatalog? = null,
+    val seatd: SeatdPeerBridge? = null,
 ) {
+    val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
     val helpers: PeerHelpers? get() = services.services().helpers
     val mail: PeerMail? get() = services.services().mail
 }
@@ -59,12 +61,25 @@ internal class PeersMount(parts: PeerParts, private val guard: ControlGuard) {
     private val sending = PeerSendRoute(parts, rate, limits)
     private val limit = PeerLimitRoute(parts, limits)
     private val codex = PeerCodexRoutes(parts)
+    private val tools = PeerMcpTools(parts, sending, self)
+
+    suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe): LaunchRecipe {
+        if (!subscribe(caller)) return recipe
+        return recipe.copy(argv = PeerMcpLaunch(EnvReader(System::getenv)).inFront(recipe.argv))
+    }
+
+    private suspend fun subscribe(caller: LaunchCaller): Boolean {
+        val pid = caller.launch?.toLongOrNull() ?: return false
+        val cwd = caller.cwd ?: return false
+        return registration.subscribeClaude(pid, cwd)
+    }
 
     fun register(route: Route) {
         route.post("/api/peers") { guard.guarded(call) { registration.register(call) } }
         route.post("/api/peers/codex") { guard.guarded(call) { codex.attach(call) } }
         route.delete("/api/peers/codex/{thread}") { guard.guarded(call) { manage.detachCodex(call) } }
         route.get("/api/peers") { guard.guarded(call) { manage.list(call) } }
+        route.post("/api/peers/prune") { guard.guarded(call) { manage.prune(call) } }
         route.delete("/api/peers/{name}") { guard.guarded(call) { manage.revoke(call) } }
         route.post("/api/peers/{name}/rotate") { guard.guarded(call) { manage.rotate(call) } }
         route.put("/api/peers/{name}/limit") { guard.guarded(call) { limit.set(call) } }
@@ -75,6 +90,10 @@ internal class PeersMount(parts: PeerParts, private val guard: ControlGuard) {
         route.get("/api/peers/self/inbox") { guard.peer.guarded(call) { peer -> self.inbox(call, peer) } }
         route.post("/api/peers/self/inbox/ack") { guard.peer.guarded(call) { peer -> self.ack(call, peer) } }
         route.get("/api/peers/self/sent/{msgId}") { guard.peer.guarded(call) { peer -> self.sent(call, peer) } }
+        route.get("/api/peer/list") { guard.guarded(call) { manage.list(call) } }
+        route.post("/api/peer/send") { guard.peer.guarded(call) { peer -> sending.send(call, peer) } }
+        route.get("/api/peer/status/{msgId}") { guard.peer.guarded(call) { peer -> self.sent(call, peer) } }
+        route.post(PEER_MCP_ENDPOINT) { guard.peer.guarded(call) { peer -> tools.post(call, peer) } }
     }
 }
 
@@ -91,105 +110,18 @@ internal object PeerReplies {
     fun refuse(status: HttpStatusCode, reason: String, retryAfter: Long? = null): PeerAnswer =
         PeerAnswer(status, buildJsonObject { put("error", reason) }, retryAfter)
 
+    fun unavailable(status: HttpStatusCode, reason: String): PeerAnswer =
+        PeerAnswer(
+            status,
+            buildJsonObject {
+                put("status", "unavailable")
+                put("reason", reason)
+                put("error", reason)
+            },
+        )
+
     fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
 
     fun string(body: JsonObject?, key: String): String? =
         (body?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
-}
-
-/** The management-key routes that make, list, revoke and rotate peers (spec 3.2). */
-internal class PeerManagementRoutes(
-    private val parts: PeerParts,
-    private val rate: PeerSendRate,
-    private val limits: PeerLimits,
-) {
-    private val store = parts.store
-
-    /** GET /api/peers: every peer, whether its helper runs, its scope, webhook and inbox counts. */
-    suspend fun list(call: ApplicationCall) {
-        val peers = store.list().map { config -> describe(config) }
-        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(peers)) }).send(call)
-    }
-
-    /** DELETE /api/peers/{name}: drops the key first, then stops the helper; the journal stays unless purge=true. */
-    suspend fun revoke(call: ApplicationCall) {
-        val name = call.parameters[PEER_NAME_PARAM].orEmpty()
-        val purge = call.request.queryParameters["purge"] == "true"
-        revoked(name, purge).send(call)
-    }
-
-    /** Resolves the thread's registered name, including an existing peer attached under its original name. */
-    suspend fun detachCodex(call: ApplicationCall) {
-        val thread = call.parameters["thread"]
-        val name = store.codexThreads.entries.singleOrNull { it.value.thread == thread }?.key
-        val answer = if (name == null) {
-            PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
-        } else {
-            revoked(name, call.request.queryParameters["purge"] == "true")
-        }
-        answer.send(call)
-    }
-
-    /** POST /api/peers/{name}/rotate: a new peer.key; the old key fails at once. */
-    suspend fun rotate(call: ApplicationCall) {
-        val name = call.parameters[PEER_NAME_PARAM].orEmpty()
-        val keyFile = if (store.wellFormed(name)) store.rotate(name) else null
-        val answer = if (keyFile == null) {
-            PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
-        } else {
-            parts.log("[peers] rotated the key of ${LogSafe.str(name)}\n")
-            PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("keyFile", keyFile.toString()) })
-        }
-        answer.send(call)
-    }
-
-    private suspend fun revoked(name: String, purge: Boolean): PeerAnswer {
-        if (!store.wellFormed(name) || !store.revoke(name)) return PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
-        rate.forget(name)
-        limits.forget(name)
-        parts.helpers?.stop(name)
-        val mail = parts.mail
-        val purged = purge && mail != null
-        if (purged) mail.purge(name)
-        parts.log("[peers] revoked ${LogSafe.str(name)}\n")
-        return PeerReplies.ok(
-            HttpStatusCode.OK,
-            buildJsonObject {
-                put("revoked", name)
-                put("purged", purged)
-            },
-        )
-    }
-
-    private fun describe(config: PeerConfig): JsonObject {
-        val helper = parts.helpers?.running(config.name)
-        val counts = parts.mail?.counts(config.name)
-        val webhook = config.webhook
-        return buildJsonObject {
-            put("name", config.name)
-            put("sessionId", config.sessionId)
-            put("pid", helper?.pid)
-            put("alive", helper != null)
-            put("socket", helper?.socket)
-            putJsonArray("sendTo") { config.sendTo.forEach { add(JsonPrimitive(it)) } }
-            val limit = limits.of(config.name)
-            putJsonObject("limit") {
-                put("perMinute", limit.perMinute)
-                put("burst", limit.burst)
-            }
-            if (webhook == null) {
-                put("webhook", JsonNull)
-            } else {
-                putJsonObject("webhook") {
-                    put("url", webhook.url)
-                    put("enabled", webhook.enabled)
-                    put("lastOutcome", parts.mail?.lastWebhookOutcome(config.name))
-                }
-            }
-            putJsonObject("inbox") {
-                put("total", counts?.total ?: 0L)
-                put("unread", counts?.unread ?: 0L)
-            }
-        }
-    }
 }

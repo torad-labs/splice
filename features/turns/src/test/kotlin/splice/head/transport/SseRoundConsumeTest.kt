@@ -56,6 +56,8 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.MockChatGptUpstream
 import splice.head.RecordingSink2
@@ -612,10 +614,14 @@ private class HeldTailUpstream(private val stream: String) : AutoCloseable {
     init {
         val _ = thread(isDaemon = true, name = "held-tail-upstream") {
             while (!server.isClosed) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                val socket = runCatching { server.accept() }
+                    .onFailure { HandledFailures.record("held_tail.accept", it, LogSink {}) }
+                    .getOrNull() ?: break
                 connections += socket
                 val _ = accepted.incrementAndGet()
-                val _ = thread(isDaemon = true) { val _ = runCatching { socket.use(::serveEach) } }
+                val _ = thread(isDaemon = true) {
+                    HandledFailures.recordResult(runCatching { socket.use(::serveEach) }, "held_tail.serve", LogSink {})
+                }
             }
         }
     }
@@ -656,7 +662,9 @@ private class HeldTailUpstream(private val stream: String) : AutoCloseable {
 
     override fun close() {
         server.close()
-        connections.forEach { val _ = runCatching { it.close() } }
+        connections.forEach {
+            HandledFailures.recordResult(runCatching { it.close() }, "held_tail.close_conn", LogSink {})
+        }
     }
 
     private companion object {

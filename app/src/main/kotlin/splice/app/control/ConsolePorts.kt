@@ -57,6 +57,13 @@ public class ConsolePorts {
     /** Live turn observation and explicit turn actions share the provider's running ownership. */
     internal val turns: ConsoleTurnPorts = ConsoleTurnPorts()
 
+    /** The management route and launches share the daemon's installed mod roster. */
+    internal var mods: splice.app.mods.install.InstalledMods? = null
+    internal var modRunner: splice.app.mods.run.ModRunner? = null
+
+    /** The same launch settings the daemon's launch and resume routes write. */
+    internal var modLaunches: splice.app.mods.sessions.ModLaunches? = null
+
     /** V4-136: how /api/compaction/instructions reaches the daemon's ONE compaction resolver.
      *
      *  A SETTABLE PROPERTY, not a constructor parameter — the constructor sits at the width
@@ -131,6 +138,15 @@ public class ConsolePorts {
     /** Claude Desktop's door (desktop-door), assigned by ControlPlane and asked at each request; null, or not yet opened,
      *  answers its routes with a named 503. */
     internal var desktop: splice.app.desktop.DaemonDesktop? = null
+
+    /** usage-gateway-turns: the books of every provider the gateway serves, which the usage, perf, economics and
+     *  live-turn routes read (GatewayBooks); assigned by ControlPlane and asked at each request. Null reads as no
+     *  provider yet, as before the door opens. */
+    internal var gatewayBooks: GatewayBooksSource? = null
+
+    /** The modes the daemon carries and their switches (modes/README.md), assigned by ControlPlane and asked at each
+     *  request; null answers the modes routes with a named 503. */
+    internal var modes: splice.app.modes.DaemonModes? = null
 
     /** Each login's last failed limits read, assigned by ControlPlane; null reads as no failure on any login. */
     public var quotaReadFailures: QuotaReadFailureSource? = null

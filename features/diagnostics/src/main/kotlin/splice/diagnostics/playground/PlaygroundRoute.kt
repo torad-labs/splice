@@ -35,6 +35,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.budget.BudgetAmounts
 import splice.core.perf.OutcomeTag
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 
 /** How PlaygroundRoute reaches the daemon's ONE upstream probe — read at call time, the same
@@ -118,7 +119,8 @@ public class PlaygroundRoute(
      *  answer, one 400 naming the shape expected, so the parse failure has nothing more to say. */
     private fun playgroundBody(body: String): PlaygroundBody? = try {
         json.decodeFromString(PlaygroundBody.serializer(), body)
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("playground_route.parse_body", failure)
         null
     }
 

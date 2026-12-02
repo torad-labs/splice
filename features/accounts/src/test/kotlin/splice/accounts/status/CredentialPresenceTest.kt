@@ -57,6 +57,23 @@ class CredentialPresenceTest {
         assertTrue(lines.isEmpty(), "absence is not a failure to say: $lines")
     }
 
+    @Test
+    fun `a command auth provider reads configured when credential_command is non-blank`(@TempDir tmp: Path) {
+        val presence = CredentialPresence(TerminalOutput {})
+        val configured = ProviderConfig(
+            dialect = Dialect.OPENAI_CHAT,
+            baseUrl = "https://acme.invalid/v1",
+            auth = AuthConfig("command", credentialCommand = "acme-cli token"),
+        )
+        val blank = ProviderConfig(
+            dialect = Dialect.OPENAI_CHAT,
+            baseUrl = "https://acme.invalid/v1",
+            auth = AuthConfig("command", credentialCommand = "   "),
+        )
+        assertTrue(presence.configured("acme", configured, env(tmp)))
+        assertFalse(presence.configured("acme", blank, env(tmp)))
+    }
+
     /** keys.toml sits beside the SPLICE_CONFIG file (KeyStorePath.defaultPath); the key's env var is unset. */
     private fun env(tmp: Path) =
         EnvReader { name -> tmp.resolve("splice.toml").toString().takeIf { name == "SPLICE_CONFIG" } }

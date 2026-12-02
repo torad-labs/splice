@@ -73,8 +73,8 @@ internal class HookInstaller(
 }
 
 internal object LoginInterception {
-    private const val CAPTURE_HOOK_SH = "splice-key-capture-hook.sh"
-    private const val KEYSETUP_HOOK_SH = "splice-keysetup-hook.sh"
+    const val CAPTURE_HOOK_SH: String = "splice-key-capture-hook.sh"
+    const val KEYSETUP_HOOK_SH: String = "splice-keysetup-hook.sh"
     const val USER_PROMPT_SUBMIT: String = "UserPromptSubmit"
 
     /**
@@ -132,7 +132,6 @@ internal object LoginInterception {
     fun keySetupAdvertiser(
         configDir: Path,
         spec: TokenCaptureSpec,
-        loginCommand: String,
         hooks: HookInstaller = HookInstaller(),
     ): Map<String, List<JsonObject>> {
         val log = hooks.log
@@ -144,7 +143,7 @@ internal object LoginInterception {
             val script = HookScriptFiles.writeHookScript(
                 configDir,
                 KEYSETUP_HOOK_SH,
-                LoginHookScripts.keySetupScript(spec, loginCommand),
+                LoginHookScripts.keySetupScript(spec),
                 chmod,
             )
             mapOf(
@@ -152,22 +151,15 @@ internal object LoginInterception {
                     listOf(HookScriptFiles.hookEntry(script, HookScriptFiles.HOOK_TIMEOUT_SECONDS)),
             )
         }
-        if (leg.isFailure) {
+        return leg.getOrElse { failure ->
             log(
                 "[login] key-setup advertiser NOT installed in $configDir " +
-                    "(${leg.exceptionOrNull()?.let(SafeFailureText::render)})" +
+                    "(${SafeFailureText.render(failure)})" +
                     "; the paste flow stays undiscoverable this launch\n",
             )
+            emptyMap()
         }
-        return leg.getOrElse { emptyMap() }
     }
-
-    /** Exact generated commands, so preserving local hooks never revives an obsolete capture hook. */
-    fun ownedHookCommands(configDir: Path): Set<String> = setOf(
-        configDir.resolve(LOGIN_HOOK_SH).toString(),
-        configDir.resolve(CAPTURE_HOOK_SH).toString(),
-        configDir.resolve(KEYSETUP_HOOK_SH).toString(),
-    )
 
     /** Concatenate two hook-addition maps per event — a plain map `+` would silently overwrite
      *  a duplicate event key (e.g. capture hook + login hook both landing on UserPromptSubmit). */

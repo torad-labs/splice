@@ -16,6 +16,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -198,7 +199,7 @@ public class PeerNoteSocket(
 
     /** Why [sender] cannot be written into an envelope's attributes, or null when it can. */
     private fun unwritable(sender: PeerSender): String? =
-        if (PeerWire.attributeSafe(sender.name) && PeerWire.attributeSafe(sender.socket)) {
+        if (listOf(sender.name, sender.socket, sender.replySocket).all(PeerWire::attributeSafe)) {
             null
         } else {
             "the sender's name or socket cannot be written in an envelope"
@@ -250,7 +251,8 @@ internal class PeerKeyFiles(private val registryDirs: List<Path>) {
     /** True when [file] is past the key-file cap, or its size cannot be read: either way it is no key file. */
     private fun oversized(file: Path): Boolean = try {
         Files.size(file) > MAX_KEY_FILE_BYTES
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("peer_key_files.size", failure)
         true
     }
 

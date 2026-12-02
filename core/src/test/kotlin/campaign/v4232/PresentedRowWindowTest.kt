@@ -1,6 +1,6 @@
 // NEW: V4-232's window arithmetic for a row the client resolves as a Claude model it knows (client_model).
-// The client then sizes the row from its own table (200k behind any head's base URL), never from the
-// launch env, so usage scaling is what keeps the row compacting at the window the runtime serves.
+// It can use the named model's built-in window instead of the launch env. The ordinary model used
+// in this fixture has a 200k table window.
 package campaign.v4232
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import splice.core.model.ClientWindow
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.WindowUsage
 
 class PresentedRowWindowTest {
     private val bonsai =
@@ -23,17 +25,41 @@ class PresentedRowWindowTest {
     )
 
     @Test
-    fun `a presented row is windowed by the client's table and carried to its own window by scaling`() {
+    fun `a legacy client_model row never fabricates a hardcoded 200k window and respects real evidence`() {
         val cat = catalog(bonsai)
 
-        assertEquals(200_000L, cat.clientContextWindowFor("bonsai-2-27b"))
-        assertEquals(200_000.0 / 245_760, cat.usageScale("bonsai-2-27b"), 1e-12)
-        assertFalse(cat.envGoverned("bonsai-2-27b"), "a status-line post reveals the client's table here, not the env")
+        assertEquals(245_760L, cat.clientContextWindowFor("bonsai-2-27b"))
+        val raw = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint())
+        assertEquals(245_760L, raw.scale(245_760), "no hardcoded 200k discount")
+        val upscaled = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint(500_000))
+        assertEquals(500_000L, upscaled.scale(245_760), "live larger session window still scales up to protect ceiling")
+        assertFalse(cat.envGoverned("bonsai-2-27b"))
         assertEquals(
-            200_000L,
+            300_000L,
             cat.clientContextWindowFor("bonsai-2-27b", sessionWindow = 300_000L),
-            "a session window learned from an env row does not move a presented one",
+            "a live session window posted by the client is honored directly",
         )
+    }
+
+    @Test
+    fun `a 294912 local model with legacy client_model never scales 293842 tokens down to 199274`() {
+        val tpu = ModelEntry(
+            "Inkling-2-Small-abliterated-W4A8-TPU",
+            "TPU-Inkling",
+            contextWindow = 294_912L,
+            clientModel = "claude-sonnet-4-6",
+        )
+        val cat = ModelCatalog(
+            discoveryPrefix = "claude-inkling-tpu--",
+            models = listOf(tpu),
+            defaultContextWindow = 294_912L,
+            pinnedModel = tpu.id,
+        )
+        val wrapped = cat.wrap(tpu.id)
+        val raw = WindowUsage(cat).of(wrapped, ClientWindow.Hint())
+        assertEquals(293_842L, raw.scale(293_842L), "exact 1:1 tokens when client window is not overridden")
+        val larger = WindowUsage(cat).of(wrapped, ClientWindow.Hint(500_000L))
+        assertTrue(larger.scale(293_842L) > 490_000L, "larger live client window scales up so auto-compact triggers")
     }
 
     @Test
@@ -43,7 +69,6 @@ class PresentedRowWindowTest {
 
         assertTrue(cat.envGoverned("qwen-local"))
         assertEquals(cat.clientLaunchWindow, cat.clientContextWindowFor("qwen-local"))
-        assertEquals(1.0, cat.usageScale("qwen-local"))
     }
 
     @Test

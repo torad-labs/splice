@@ -2,6 +2,7 @@
 package splice.oauth
 
 import splice.core.topology.AuthKind
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -41,7 +42,8 @@ internal class OAuthLoginReservation {
         try {
             val lock = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("oauth.login_reservation.lock_held", failure)
                 null
             } ?: return null
             if (rejectOccupied && occupied(poolDir, label)) return null

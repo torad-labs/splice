@@ -13,17 +13,20 @@ import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonArray
 import splice.client.wrap.WrappedLaunch
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.TopologyMessages
 import splice.core.util.JsonScalars
 import splice.http.JsonBody
 import splice.launch.LaunchAudit
 import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
+import splice.launch.LaunchModelSelection
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchReplies
 import splice.launch.LaunchSpec
 import splice.launch.RemoteLaunch
 import splice.launch.wrap.CLAUDE_HEAD_KEY
+import java.nio.file.Paths
 
 /** [cwd]: V4-183, the shim's working directory, absent from a shim older than shim-4. */
 private data class LaunchRequest(
@@ -32,7 +35,13 @@ private data class LaunchRequest(
     val cwd: String?,
     val inheritedConfigDir: String?,
     val launch: String? = null,
-)
+    val ambient: LaunchCallerAmbient,
+) {
+    /** Who is launching, as this request says: through [wrapped] when it came through the wrapped `claude`, on
+     *  [gateway] for a head's command that starts on the Splice gateway, [command] the one typed. */
+    fun caller(wrapped: WrappedLaunch? = null, gateway: GatewayAt? = null, command: String? = null): LaunchCaller =
+        LaunchCaller(cwd, wrapped, inheritedConfigDir, launch, gateway, command, ambient)
+}
 
 /** The head one launch runs, and [wrapped] when it came through the wrapped `claude` (V4-129). */
 private data class Resolved(val head: LaunchHead, val wrapped: WrappedLaunch?)
@@ -51,9 +60,12 @@ public class LaunchRoutes(
         // it is asked before this machine's own door and head.
         val elsewhere = launchService?.remotes?.takeIf { key == CLAUDE_COMMAND }?.launch(key)
         if (elsewhere != null) return remoteReply(call, key, elsewhere)
-        // door-default: `claude` on the door runs no head here, whatever splice.toml holds.
-        val door = launchService?.door?.takeIf { key == CLAUDE_COMMAND }?.launch()
-        if (door != null) return doorReply(call, key, door)
+        val door = doorLaunch(key)
+        // #791: this machine's door outlives its heads' walls as well as its providers'; another machine's says its own
+        if (door != null) {
+            val walls = heads.all().mapNotNull { it.spec?.gateway?.apiTimeoutMs }
+            return doorReply(call, key, door.outliving(walls))
+        }
         val targets = heads.targets(key)
         if (targets.size > 1) {
             val ambiguous = TopologyMessages.ambiguousHeadMessage(key, targets.map { it.head.key })
@@ -64,6 +76,17 @@ public class LaunchRoutes(
         // asked before the Claude head here, keyed `claude` too: the person gave that name to another machine's head.
         val remote = if (direct == null || key == CLAUDE_HEAD_KEY) launchService?.remotes?.launch(key) else null
         if (remote != null) remoteReply(call, key, remote) else localReply(call, key, direct ?: wrapped(key))
+    }
+
+    /** door-default: `claude` on the door runs no head here, whatever splice.toml holds; nor does a door command
+     *  (custom-provider, cp-command). Null when [key] is neither, or `claude` is not on the door. */
+    private suspend fun doorLaunch(key: String): DoorLaunchSpec? {
+        val door = launchService?.door ?: return null
+        return when (key) {
+            CLAUDE_COMMAND -> door.launch()
+            CLAUDE_SPLICE_COMMAND -> door.launchSideBySide()
+            else -> door.launchCommand(key)
+        }
     }
 
     /** A head here, or the 404 or 503 that says why [key] launches none. */
@@ -90,27 +113,56 @@ public class LaunchRoutes(
         val refusal = service.loginGuard?.refusal(destination)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
         // Read both live windows and the native destination hold after body reception has finished.
-        val launched = target.catalog?.let(spec::withWindows) ?: spec
-        // door-default, decision 9: `claude` on its head lists the signed-in accounts' models after Claude Code's own.
-        val picker = service.door?.takeIf { key == CLAUDE_COMMAND && resolved.wrapped != null }?.headPicker()
-        val caller = LaunchCaller(request.cwd, resolved.wrapped, request.inheritedConfigDir, request.launch, picker)
+        val launched = spec.currentFor(target.catalog)
+            ?: return refuse(
+                call,
+                key,
+                LaunchModelSelection.PINNED_MODEL_UNAVAILABLE,
+                HttpStatusCode.ServiceUnavailable,
+            )
+        // head-catalog: every head's command starts on the Splice gateway but one that forwards the person's own Claude
+        // login, which the gateway never carries
+        val gateway = service.door?.takeIf { launched.startsOnGateway }?.gateway(launched.signIn.headKey)
+        val caller = request.caller(resolved.wrapped, gateway, key)
         val outcome = when (val launch = launchFor(target, launched, request, caller, service)) {
             is LaunchOutcome.Ready ->
                 LaunchOutcome.Ready(launchResponse.withAuthWarning(target, launched, launch.recipe))
             is LaunchOutcome.Refused -> launch
         }
-        answer(call, key, outcome)
+        answer(call, key, outcome, caller)
     }
 
-    /** `claude` on the door (docs/specs/door-default.md, decision 2): the recipe [door] carries, over the person's own
+    /** `claude` on the door (docs/specs/door-default.md, decision 2): the recipe [plain] carries, over the person's own
      *  Claude folder. */
-    private suspend fun doorReply(call: ApplicationCall, key: String, door: DoorLaunchSpec) {
+    private suspend fun doorReply(call: ApplicationCall, key: String, plain: DoorLaunchSpec) {
         val service = requireNotNull(launchService)
-        val request = receiveLaunchRequest(call)
-        val caller = LaunchCaller(request.cwd, null, request.inheritedConfigDir, request.launch)
+        val received = receiveLaunchRequest(call)
+        // terminal launch profiles (issue #791): `splice launch claude [--profile <name>]` takes its own words out of
+        // what Claude Code is given, and runs in the profile's folder when it names one
+        val side = service.door?.takeIf { key == CLAUDE_SPLICE_COMMAND }?.let(::SideBySideLaunch)
+        val ready = when (val started = side?.start(plain, received.extraArgs, received.inheritedConfigDir)) {
+            is SideBySideLaunch.Started.Refused -> return refuse(call, key, started.reason, HttpStatusCode.BadRequest)
+            is SideBySideLaunch.Started.Ready -> started
+            null -> SideBySideLaunch.Started.Ready(plain, received.extraArgs)
+        }
+        val door = ready.spec
+        val request = received.copy(extraArgs = ready.args)
+        val caller = request.caller()
         val headDirs = heads.all().mapNotNull { it.spec?.trees?.own }
         val skip = request.dangerouslySkipPermissions
-        answer(call, key, service.onDoor.outcome(door, request.extraArgs, skip, caller, headDirs))
+        val notices = listOfNotNull(door.notice, inHeadFolder(request.inheritedConfigDir, service))
+        val told = door.copy(notice = notices.takeIf { it.isNotEmpty() }?.joinToString("\n"))
+        answer(call, key, service.onDoor.outcome(told, request.extraArgs, skip, caller, headDirs), caller)
+    }
+
+    /** head-catalog: a `claude` started in a head's own Claude folder ([inherited], the CLAUDE_CONFIG_DIR its shell
+     *  holds) is told what that head's own command is told; null in any folder that is no head's. */
+    private suspend fun inHeadFolder(inherited: String?, service: LaunchService): String? {
+        val dir = inherited?.let { Paths.get(it) }?.takeIf { it.isAbsolute }?.normalize()
+        val head = dir?.let { d -> heads.all().firstOrNull { it.spec?.trees?.own?.toAbsolutePath()?.normalize() == d } }
+        val spec = head?.spec ?: return null
+        val gateway = service.door?.takeIf { spec.startsOnGateway }?.gateway(spec.signIn.headKey)
+        return HeadsDeprecated().said(head.head.label, spec, gateway, service.door)
     }
 
     /** A command another machine serves: refused in that machine's words, or launched from the spec it answered,
@@ -128,10 +180,10 @@ public class LaunchRoutes(
         val wrapped = service.wrap.launchThrough(key)
         val refusal = service.loginGuard?.refusal(wrapped?.configDir ?: spec.trees.own)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
-        val caller = LaunchCaller(request.cwd, wrapped, request.inheritedConfigDir, request.launch)
+        val caller = request.caller(wrapped)
         val skip = request.dangerouslySkipPermissions
         val outcome = service.launchOutcome(spec, request.extraArgs, skip, caller = caller)
-        answer(call, key, outcome)
+        answer(call, key, outcome, caller)
     }
 
     /** A launch splice does not give, answered [status] in the words the shim prints. It is written to the log too:
@@ -142,11 +194,11 @@ public class LaunchRoutes(
     }
 
     /** [outcome] as the shim reads it: a refusal in words, or its recipe, audited. */
-    private suspend fun answer(call: ApplicationCall, key: String, outcome: LaunchOutcome) {
+    private suspend fun answer(call: ApplicationCall, key: String, outcome: LaunchOutcome, caller: LaunchCaller) {
         when (outcome) {
             is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict)
             is LaunchOutcome.Ready -> {
-                val recipe = outcome.recipe
+                val recipe = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
                 audit.launched(key, recipe.argv)
                 recipe.warning?.let(audit::warned)
                 // A shim that names the line form in Accept is answered in it; everything else keeps the JSON body.
@@ -202,6 +254,12 @@ public class LaunchRoutes(
             fields["cwd"],
             fields["inheritedConfigDir"],
             fields["launch"],
+            LaunchCallerAmbient(
+                noProxy = fields.getAll(NO_PROXY_FIELD).orEmpty(),
+                labels = fields.getAll("label").orEmpty(),
+                modsOff = fields["modsOff"],
+                noHold = LaunchClientTimers.noHold(fields["noHold"]),
+            ),
         )
     }
 
@@ -219,6 +277,15 @@ public class LaunchRoutes(
             JsonScalars.str(body, "cwd"),
             JsonScalars.str(body, "inheritedConfigDir"),
             JsonScalars.str(body, "launch"),
+            LaunchCallerAmbient(
+                listOfNotNull(JsonScalars.str(body, NO_PROXY_FIELD)),
+                LaunchLabels.jsonLabels(body),
+                JsonScalars.str(body, "modsOff"),
+                LaunchClientTimers.noHold(JsonScalars.str(body, "noHold")),
+            ),
         )
     }
 }
+
+/** The form field the shim sends the caller shell's NO_PROXY and no_proxy in, once each (shim-30, #791). */
+private const val NO_PROXY_FIELD = "noProxy"

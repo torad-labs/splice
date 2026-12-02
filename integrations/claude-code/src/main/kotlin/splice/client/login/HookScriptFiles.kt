@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -44,6 +45,7 @@ internal fun interface HookExecProbe {
 
 internal object HookScriptFiles {
     private const val COMMAND = "command"
+    private val PLAIN_HOOK_PATH = Regex("[a-zA-Z0-9_./-]+")
     const val HOOK_TIMEOUT_SECONDS: Int = 15
 
     /** The hook event both installers register on (the key-setup advertiser and the resume hook). */
@@ -81,7 +83,12 @@ internal object HookScriptFiles {
         } catch (e: SecurityException) {
             e
         } finally {
-            probe?.let { p -> Cancellables.runCatchingCancellable { Files.deleteIfExists(p) } }
+            probe?.let { p ->
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCleanup { Files.deleteIfExists(p) },
+                    "hook_script_files.cleanup_exec_probe",
+                )
+            }
         }
     }
 
@@ -143,7 +150,12 @@ internal object HookScriptFiles {
             moved = true
             return script
         } finally {
-            if (!moved) Cancellables.runCatchingCancellable { Files.deleteIfExists(staged) }
+            if (!moved) {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
+                    "hook_script_files.cleanup_staged_script",
+                )
+            }
         }
     }
 
@@ -154,7 +166,8 @@ internal object HookScriptFiles {
         putJsonArray("hooks") {
             addJsonObject {
                 put("type", COMMAND)
-                put(COMMAND, script.toString())
+                val path = script.toString()
+                put(COMMAND, if (path.matches(PLAIN_HOOK_PATH)) path else shellSingleQuote(path))
                 put("timeout", timeoutSeconds)
             }
         }

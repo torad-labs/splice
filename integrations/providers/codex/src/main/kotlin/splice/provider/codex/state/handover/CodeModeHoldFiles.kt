@@ -1,6 +1,7 @@
 // NEW: #525 (2026-11-12): the file a retiring daemon holds beside each code-mode conversation it still answers.
 package splice.provider.codex.state.handover
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -28,7 +29,8 @@ internal object CodeModeHoldFiles {
         val channel = FileChannel.open(hold, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
         val lock = try {
             channel.tryLock()
-        } catch (_: OverlappingFileLockException) {
+        } catch (failure: OverlappingFileLockException) {
+            HandledFailures.record("codex.hold_files.take_overlap", failure)
             null
         } catch (failure: IOException) {
             channel.close()
@@ -57,9 +59,11 @@ internal object CodeModeHoldFiles {
                 probe?.release()
                 probe == null
             }
-        } catch (_: OverlappingFileLockException) {
+        } catch (failure: OverlappingFileLockException) {
+            HandledFailures.record("codex.hold_files.probe_overlap", failure)
             true
-        } catch (_: java.nio.file.NoSuchFileException) {
+        } catch (failure: java.nio.file.NoSuchFileException) {
+            HandledFailures.record("codex.hold_files.probe_vanished", failure)
             false
         }
     }

@@ -13,14 +13,17 @@ package splice.head.admission
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import splice.core.auth.AuthProvider
+import splice.core.failure.CompactionFit
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.PreflightKind
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
+import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.HeldLoginVerdict
 import splice.head.RefusedRequest
+import splice.head.observe.TurnObserverAdmission
 import splice.head.transport.CallerCredential
 import splice.head.turn.Preparation
 import splice.head.turn.SESSION_TAG_CHARS
@@ -48,6 +51,7 @@ internal class PreDriveRefusals(
     /** The head's run of refusals before any upstream turn (2026-11-09 audit), read degraded on /health: each refusal
      *  here counts, and an admitted turn ends it. */
     val streak = RefusalStreak(head, deps.log, deps.traffic.upstream.retryWall)
+    private val observer = TurnObserverAdmission(deps.seams.reports.observers, head, deps.log)
 
     /** A defect that escaped the request's own handling (HeadAdmission's door): its kind and the splice line it came
      *  from go to daemon.log (never its message, which may quote the transcript), its request row ends unexpected, and
@@ -73,7 +77,10 @@ internal class PreDriveRefusals(
         streak.refused(responses.lineOf(cause).sentence, detail)
         deps.seams.events.turnStarted(refused.sessionId)
         val refusal = LocalRefusal(OutcomeTag.UNEXPECTED.wire, detail, trace = null)
-        driver.recordLocalRefusal(refused.meta(), telemetry.begin(arrivalAt), arrivalAt, refusal)
+        val meta = refused.meta()
+        val perf = telemetry.begin(arrivalAt)
+        observer.begin(call, perf, meta)
+        driver.recordLocalRefusal(meta, perf, arrivalAt, refusal)
         if (committed) return
         responses.respondRefusal(call, cause, OutcomeTag.UNEXPECTED)
     }
@@ -92,6 +99,7 @@ internal class PreDriveRefusals(
         RequestObservation.refused(admitted.perf, request.model, request.sessionId, request.stream)
         // A refusal writes a row, so it is announced like the turns that run: the console sees a start and its end.
         deps.seams.events.turnStarted(request.sessionId)
+        observer.begin(call, admitted.perf, meta)
         val trace = request.inbound?.let { deps.stores.captures.trace?.begin(meta, it) }
         RequestObservation.turn(admitted.perf, trace?.turnId)
         val sentence = responses.lineOf(cause).sentence
@@ -161,7 +169,13 @@ internal class PreDriveRefusals(
             prepared.hasPriorExchange -> OutcomeTag.COMPACTION_PREFLIGHT_COMPACTABLE to PreflightKind.COMPACTABLE
             else -> OutcomeTag.COMPACTION_PREFLIGHT_FIRST_EXCHANGE to PreflightKind.FIRST_EXCHANGE
         }
-        val cause = FailureCause.Splice.Declined(Decline.Preflight(kind, refused.windowTokens))
+        val fit = if (meta.compact && prepared.hasPriorExchange) {
+            val summary = meta.route.clientMaxTokens ?: refused.generationTokens
+            CompactionFit(refused.inputTokens, refused.windowTokens, summary)
+        } else {
+            null
+        }
+        val cause = FailureCause.Splice.Declined(Decline.Preflight(kind, refused.windowTokens, fit))
         // The trace says what the client reads; the log and the perf row keep the bound's own numbers.
         trace?.failureSentence(responses.lineOf(cause).sentence)
         driver.recordLocalRefusal(
@@ -234,7 +248,9 @@ internal class PreDriveRefusals(
 
     /** LAN share: another machine's turn holds its word, which opens nothing, and runs on a login this head holds. When
      *  the login admission settled on, [sender], would forward the caller's credential instead, the word is answered
-     *  here and never sent: the vendor's 401 would mark this head's own sign-in rejected for every session. */
+     *  here and never sent: the vendor's 401 would mark this head's own sign-in rejected for every session. A gateway's
+     *  turn is the same (GatewayUpstreamHeaders) but its caller is on this machine and can sign in, so it is told
+     *  that, not that the turn was shared from another machine. */
     suspend fun refuseIfNodeWordUnheld(
         call: ApplicationCall,
         prepared: Preparation.Ready,
@@ -243,7 +259,11 @@ internal class PreDriveRefusals(
         sender: AuthProvider,
     ): Boolean {
         if (!CallerCredential.unheldNodeWord(prepared.built.extraHeaders, sender)) return false
-        val cause = FailureCause.Splice.Declined(Decline.NoSharedLogin)
+        val cause = if (GatewayTurns.of(call) != null) {
+            FailureCause.Splice.NoLogin(loginCommand)
+        } else {
+            FailureCause.Splice.Declined(Decline.NoSharedLogin)
+        }
         val sentence = responses.lineOf(cause).sentence
         trace?.failureSentence(sentence)
         driver.recordLocalRefusal(

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
@@ -144,19 +145,26 @@ public class McpHubLaunch(
         val plugins = if (flagHolds(launch.claude)) pluginsHeld(plan, runs) else emptyMap()
         val ownPlugin = plan.servers.filter { it.pluginRoot != null && it.pluginRoot !in plugins }.map { it.name }
         val held = runs - ownPlugin.toSet()
+        val ownEntries = ownPassthrough(plan, classes)
         val frontRan = front.hub.live() && Files.exists(dir.resolve(HUB_FRONT_STATE))
-        if (held.isEmpty() || !frontRan) return HubLaunchArgs(emptyList())
-        val file = (if (frontAnswers()) write(id, held, ownTemple(plan, classes)) else null)
+        val nothingToPass = held.isEmpty() && ownEntries.isEmpty()
+        if (nothingToPass || !frontRan) return HubLaunchArgs(emptyList())
+        val file = (if (frontAnswers()) write(id, held, ownEntries) else null)
             ?: return HubLaunchArgs(emptyList(), HUB_UNREACHED)
         val flags = plugins.values.sorted().flatMap { listOf(HUB_PLUGIN_FLAG, it) }
         return HubLaunchArgs(listOf("--mcp-config", file.toString()) + flags)
     }
 
-    private fun ownTemple(plan: McpLaunchPlan, classes: McpPlan): JsonObject {
-        val own = plan.servers.firstOrNull {
-            it.name == TEMPLE_MCP_NAME && classes.classOf(it.name) == McpShareClass.OWN
+    private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan): JsonObject {
+        val entries = LinkedHashMap<String, JsonObject>()
+        plan.servers.forEach { server ->
+            val fromRegistry = server.source.fileName?.toString() == splice.core.mcp.MCP_REGISTRY_FILE_NAME
+            val isManaged = server.name == TEMPLE_MCP_NAME || fromRegistry
+            if (isManaged && classes.classOf(server.name) == McpShareClass.OWN) {
+                entries[server.name] = server.entry
+            }
         }
-        return JsonObject(own?.let { mapOf(it.name to it.entry) }.orEmpty())
+        return JsonObject(entries)
     }
 
     /** Each plugin whose every declared server, loaded or left out, the hub runs: its install folder, by itself. */
@@ -173,7 +181,8 @@ public class McpHubLaunch(
     private fun flagHolds(claude: Path?): Boolean {
         val version = try {
             claude?.toRealPath()?.fileName?.toString()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_launch.claude_real_path", failure)
             null
         } ?: return false
         return version == flag.proven || flag.checked.holds(version)
@@ -184,7 +193,8 @@ public class McpHubLaunch(
     private fun frontAnswers(): Boolean = try {
         Socket().use { it.connect(InetSocketAddress(HUB_FRONT_HOST, frontPort), HUB_FRONT_CONNECT_MS) }
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_hub_launch.front_connect", failure)
         false
     }
 
@@ -194,7 +204,8 @@ public class McpHubLaunch(
         // An access key that cannot be read leaves the launch on its own servers: the hub-unreached answer.
         val key = try {
             bearer()
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_launch.read_bearer", failure)
             return null
         }
         val body = buildJsonObject {

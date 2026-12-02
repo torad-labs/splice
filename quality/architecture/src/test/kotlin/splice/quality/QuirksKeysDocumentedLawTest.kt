@@ -11,8 +11,8 @@
 // the class.
 //
 // DENOMINATOR, from the SOURCE, never a hand list. The primary constructor of every data class in
-// QuirksConfig.kt is parsed on disk, and each parameter yields its TOML key (@SerialName when
-// present, else the property name). A key added tomorrow is in scope with no edit to this file. Two
+// QuirksConfig.kt is parsed on disk, with explicitly named serialized body properties. Parameters
+// yield their @SerialName or property name as the TOML key. Two
 // guards refuse a vacuous pass: the parsed @SerialName count must equal the count in the
 // comment-stripped file (parser drift), and a parse yielding zero keys is a failure rather than a
 // pass.
@@ -94,7 +94,10 @@ internal object QuirksKeysDocumented {
             val (parsed, serials) = classKeys(m.groupValues[1], source.substring(span.bodyStart, span.closerAt))
             classes += 1
             keys += parsed
-            serialsParsed += serials
+            val bodyFields = SerializedBodyFields.after(source, span)
+            val table = tableFor(m.groupValues[1])
+            keys += bodyFields.map { QuirkKey(m.groupValues[1], table, it.key, it.property) }
+            serialsParsed += serials + bodyFields.size
         }
         if (classes == 0) problems += "$label: no data class found — the denominator is absent"
         val serialsRaw = SERIAL_NAME.findAll(KotlinText.stripComments(source)).count()
@@ -250,6 +253,23 @@ class QuirksKeysDocumentedLawTest {
 
             write(COMPLIANT_SOURCE, RETIRED_OK_DOC)
             assertEquals(emptyList<String>(), audit(), "a reasoned retirement is a disposition, so the tree is GREEN")
+        }
+    }
+
+    @Test
+    fun `a serialized body property still requires a disposition`(@TempDir root: File) {
+        val source = """
+            data class QuirksConfig(val store: Boolean = false) {
+                @SerialName("legacy_wire")
+                var legacyWire: String? = null
+                    private set
+            }
+        """.trimIndent()
+        with(Tree(root)) {
+            write(source, "store = false")
+            assertHit(audit(), "NO DISPOSITION: quirks.legacy_wire") { "the flat key must be checked by name" }
+            write(source, "store = false\n# retired: legacy_wire — an older file still loads")
+            assertEquals(emptyList<String>(), audit())
         }
     }
 

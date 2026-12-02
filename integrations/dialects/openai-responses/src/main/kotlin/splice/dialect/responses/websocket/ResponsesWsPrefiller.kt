@@ -10,6 +10,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.perf.WsAttemptTiming
 import splice.core.turn.TurnMeta
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.dialect.responses.stream.ResponsesRoundEnd
@@ -136,7 +137,8 @@ internal class ResponsesWsPrefiller(
                 true
             } ?: false
             result(completed, emittedOutput, responseId, false)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("ws.prefill_transport", failure)
             log("[ws] prefill transport failed type=IOException\n")
             result(false, emittedOutput, null, true)
         }

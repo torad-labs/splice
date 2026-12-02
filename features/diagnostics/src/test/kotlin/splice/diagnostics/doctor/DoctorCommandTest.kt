@@ -207,7 +207,8 @@ class DoctorCommandTest {
         val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
         assertTrue(ok, "expected no failures:\n$out")
         assertTrue(out.contains("OPENROUTER_API_KEY is set"), out)
-        assertTrue(out.contains("openrouter → claude-openrouter"), out)
+        assertTrue(out.contains("1 provider(s): openrouter"), out)
+        assertFalse(out.contains("→ claude-openrouter"), "a head is not shown:\n$out")
     }
 
     @Test
@@ -258,6 +259,8 @@ class DoctorCommandTest {
         assertTrue(out.contains("install bash with your package manager"), out)
     }
 
+    /** Nov 30, 2026: rewritten from a foreign file at a head's launcher (`claude-openrouter`), a command doctor no
+     *  longer checks; the one command it links is `splice`, and a foreign file there still gets the fix. */
     @Test
     fun `a foreign non-symlink wrapper file gets a move-aside fix`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
@@ -268,9 +271,8 @@ class DoctorCommandTest {
         Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
         shim.toFile().setExecutable(true)
         fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.writeString(bin.resolve("claude-openrouter"), "#!/bin/sh\necho foreign\n")
-        bin.resolve("claude-openrouter").toFile().setExecutable(true)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        Files.writeString(bin.resolve("splice"), "#!/bin/sh\necho foreign\n")
+        bin.resolve("splice").toFile().setExecutable(true)
 
         val (_, out) = runDoctor(env(tmp, bin, share, mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(out.contains("not a splice-managed symlink"), out)
@@ -341,8 +343,10 @@ class DoctorCommandTest {
         assertTrue(out.contains("splice key set OPENROUTER_API_KEY"), out)
     }
 
+    /** Nov 30, 2026: rewritten from "2 of 3 head(s) FAILED to start", a head row doctor no longer draws. What a
+     *  failed start costs a person now is a provider the gateway cannot serve, said with the daemon's reason. */
     @Test
-    fun `a daemon with failed heads is a FAIL, never everything-checks-out`(@TempDir tmp: Path) {
+    fun `a provider the gateway could not start is a warning, never everything-checks-out`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
         val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
@@ -354,21 +358,22 @@ class DoctorCommandTest {
         Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
         Files.createSymbolicLink(bin.resolve("splice"), shim)
 
-        // A live /health reporting a degraded boot: 3 configured, 1 ready, 2 dead. Pre-fix the
-        // doctor extracted only `version` and closed with "Everything checks out."
+        // A live daemon whose gateway could not build the one provider splice.toml declares.
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
         val healthJson =
-            """{"ok":true,"version":"${splice.core.GATEWAY_VERSION}","heads":3,"readyHeads":1,"failedHeads":2}"""
-        server.createContext("/health") { ex ->
-            val bytes = healthJson.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
+            """{"ok":true,"version":"${splice.core.GATEWAY_VERSION}","heads":0,"readyHeads":0,"failedHeads":0}"""
+        val gatewayJson = """{"providers":[],"unbuilt_providers":[{"key":"openrouter","reason":"no models listed"}]}"""
+        for ((route, json) in listOf("/health" to healthJson, "/api/gateway" to gatewayJson)) {
+            server.createContext(route) { ex ->
+                val bytes = json.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
         }
         server.start()
         try {
-            // state dir carries a mgmt-key so the running-daemon key check stays green — this
-            // test is about the HEAD rows.
+            // state dir carries a mgmt-key so the running-daemon key check stays green and /api/gateway is read.
             val state = Files.createDirectories(tmp.resolve("state"))
             Files.writeString(state.resolve("mgmt-key"), "k\n")
             val envMap = env(
@@ -381,11 +386,11 @@ class DoctorCommandTest {
                     "SPLICE_CONTROL_PORT" to server.address.port.toString(),
                 ),
             )
-            val (ok, out) = runDoctor(envMap)
-            assertTrue(!ok, "failed heads must be a doctor FAILURE:\n$out")
-            assertTrue(out.contains("2 of 3 head(s) FAILED to start"), out)
-            assertTrue(out.contains("splice restart"), out)
+            val (_, out) = runDoctor(envMap)
+            assertTrue(out.contains("! provider openrouter") && out.contains("not running: no models listed"), out)
+            assertTrue(out.contains("! gateway") && out.contains("serves no provider"), out)
             assertTrue(!out.contains("Everything checks out"), out)
+            assertFalse(out.contains("head(s)"), out)
         } finally {
             server.stop(0)
         }

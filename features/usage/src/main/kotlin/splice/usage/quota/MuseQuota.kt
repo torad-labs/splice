@@ -12,6 +12,7 @@ import splice.core.usage.FIVE_HOUR_SLOT_MAX_SECONDS
 import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import java.time.DateTimeException
@@ -70,7 +71,8 @@ internal class MuseQuotaParser {
         if (!p.isString) return null
         return try {
             OffsetDateTime.parse(p.content).toEpochSecond()
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("muse_quota.parse_reset", failure)
             null
         }
     }

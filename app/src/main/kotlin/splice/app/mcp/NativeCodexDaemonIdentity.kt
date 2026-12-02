@@ -3,6 +3,7 @@ package splice.app.mcp
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
@@ -27,20 +28,25 @@ internal class NativeCodexDaemonIdentityReader {
 
     fun read(home: Path): NativeCodexDaemonIdentity? = try {
         readMetadata(home)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_daemon_identity.read_io", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_daemon_identity.read_security", failure)
         null
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("native_codex_daemon_identity.read_parse", failure)
         null
     }
 
     fun isCurrent(identity: NativeCodexDaemonIdentity): Boolean = try {
         val bootId = Files.readString(procRoot.resolve("sys/kernel/random/boot_id")).trim()
         bootId == identity.bootId && processStartTicks(identity.pid) == identity.startTicks
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_daemon_identity.verify_io", failure)
         false
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_daemon_identity.verify_security", failure)
         false
     }
 

@@ -20,6 +20,7 @@ import splice.core.terminal.DIM
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.daemonclient.ControlReply
@@ -121,7 +122,8 @@ public class WireCommand(
     /** The body as a JSON object; null when it is not one, because callers print a non-JSON body verbatim (V4-173). */
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("wire_command.parse_json", failure)
         null
     }
 

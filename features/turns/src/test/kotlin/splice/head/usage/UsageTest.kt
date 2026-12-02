@@ -19,17 +19,15 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.head.ProviderAnswer
 import splice.core.model.CatalogWindows
+import splice.core.model.ClientModelPolicy
+import splice.core.model.ClientWindow
 import splice.core.model.CompactionReserve
 import splice.core.model.CompactionReserveDefaults
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.WindowUsage
 import splice.core.turn.AbsorbedRounds
 import splice.core.turn.CacheWrite
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
 import splice.core.usage.RateLimitState
@@ -308,6 +306,25 @@ class UsageTest {
     }
 
     @Test
+    fun `payload - the cache write is split into its five-minute and hour parts, which add up to the write`() {
+        fun split(usage: TurnUsage): List<String?> {
+            val payload = hud.buildUsagePayload(usage, contextWindow = 272_000)
+            val parts = payload["cache_creation"]?.jsonObject
+            return listOf(
+                payload["cache_creation_input_tokens"]?.jsonPrimitive?.content,
+                parts?.get("ephemeral_5m_input_tokens")?.jsonPrimitive?.content,
+                parts?.get("ephemeral_1h_input_tokens")?.jsonPrimitive?.content,
+            )
+        }
+        // Anthropic's own split, passed on (desktop-full, df-wire-answers)
+        assertEquals(listOf("100", "60", "40"), split(TurnUsage(10, 2, 100, 0, cacheCreationHourlyTokens = 40)))
+        // a provider that does not split its writes: all five-minute, as splice charges it
+        assertEquals(listOf("100", "100", "0"), split(TurnUsage(10, 2, 100, 0)))
+        // no write at all still says both parts, as zeros
+        assertEquals(listOf("0", "0", "0"), split(TurnUsage(10, 2, 0, 0)))
+    }
+
+    @Test
     fun `payload - integral used_percentage serializes bare, JS-number parity`() {
         // The migration oracle byte-compares our SSE against the legacy Node reference, and
         // JSON.stringify prints an integral double bare ("0", never "0.0"). CX-19 replay
@@ -487,24 +504,10 @@ class UsageScalingTest {
         pinnedModel = "grok-4.6",
     )
 
-    private fun meta(model: String) = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = model,
-            upstreamModel = xai.stripSuffixes(model),
-            clientMaxTokens = null,
-        ),
-    )
-
     private fun payload(model: String, input: Long, cached: Long) =
-        wiring.usagePayloadBuilder(xai, meta(model))(Usage(input, 7, cached))
+        wiring.usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Stated(256_000)))(
+            Usage(input, 7, cached),
+        )
 
     @Test
     fun `codex reserve scales every input bucket while output stays raw`() {
@@ -519,16 +522,46 @@ class UsageScalingTest {
                 },
             ),
         )
-        // C=200k gives T=153k. W=272k minus luna's clean growth p99 7830 and generation
-        // p99 31791 leaves 232379: 20000*T/232379 truncates to 13168, not the old 13192.
+        // With an explicit 200k client window: C=200k gives T=153k. W=272k minus luna's clean growth p99 7830
+        // and generation p99 31791 leaves 232379. Without client-window evidence, no hardcoded 200k is assumed.
         val factor = 153_000.0 / (272_000 - 39_621)
-        val p = wiring.usagePayloadBuilder(codex, meta("gpt-5.6-luna"), sessionWindow = 200_000)(
+        val model = codex.wrap("gpt-5.6-luna")
+        val p = wiring.usagePayloadBuilder(model, WindowUsage(codex).of(model, ClientWindow.Stated(200_000)))(
             Usage(inputTokens = 100_000, outputTokens = 7, cachedTokens = 60_000, cacheWrite = CacheWrite(20_000)),
         )
         assertEquals((20_000 * factor).toLong(), p["input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals((20_000 * factor).toLong(), p["cache_creation_input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals((60_000 * factor).toLong(), p["cache_read_input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals(7, p["output_tokens"]?.jsonPrimitive?.content?.toLong())
+        assertEquals(272_000L, WindowUsage(codex).of(model, ClientWindow.Hint()).contextWindow)
+    }
+
+    @Test
+    fun `a legacy client_model never fabricates a hardcoded 1M or 200k window`() {
+        val model = "presented"
+        for (presentedAs in listOf("claude-opus-5-5", "claude-mythos-preview", "claude-sonnet-4-6")) {
+            val catalog = xai.copy(
+                models = listOf(ModelEntry(model, contextWindow = 500_000, clientModel = presentedAs)),
+            )
+            val sizing = WindowUsage(catalog).of(model, ClientWindow.Hint())
+            val payload = wiring.usagePayloadBuilder(model, sizing)(Usage(100_000, 7, 0))
+            assertEquals(100_000L, payload["input_tokens"]?.jsonPrimitive?.content?.toLong(), presentedAs)
+            assertEquals(500_000L, payload["context_window_size"]?.jsonPrimitive?.content?.toLong(), presentedAs)
+        }
+    }
+
+    @Test
+    fun `an open catalog reports raw usage before a session window is learned`() {
+        val model = "claude-opus-5-5"
+        val catalog = ModelCatalog(
+            discoveryPrefix = "claude-open--",
+            models = emptyList(),
+            defaultContextWindow = 1_000_000,
+            client = ClientModelPolicy(open = true),
+        )
+        val sizing = WindowUsage(catalog).of(model, ClientWindow.Stated(200_000))
+        val payload = wiring.usagePayloadBuilder(model, sizing)(Usage(100_000, 7, 0))
+        assertEquals(100_000L, payload["input_tokens"]?.jsonPrimitive?.content?.toLong())
     }
 
     @Test
@@ -536,15 +569,19 @@ class UsageScalingTest {
         val logged = mutableListOf<String>()
         val wiring = TurnWiring(LogSink { logged += it })
         repeat(2) {
-            val builder = wiring.usagePayloadBuilder(xai, meta("grok-4.6[500k]"))
+            val model = "grok-4.6[500k]"
+            val builder = wiring.usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Stated(256_000)))
             builder(Usage(1_000, 7, 200))
             builder(Usage(2_000, 7, 200))
         }
         assertEquals(1, logged.count { it.contains("client-scaled") }, "one line per factor, got $logged")
         assertTrue(logged.single().contains("grok-4.6[500k]"), "the line names the row: $logged")
+        assertTrue(logged.single().contains("stated by the request"), "the line names its source: $logged")
 
         val exact = mutableListOf<String>()
-        TurnWiring(LogSink { exact += it }).usagePayloadBuilder(xai, meta("grok-4.3[1m]"))(Usage(1_000, 7, 200))
+        val model = "grok-4.3[1m]"
+        val usage = WindowUsage(xai).of(model, ClientWindow.Stated(1_000_000))
+        TurnWiring(LogSink { exact += it }).usagePayloadBuilder(model, usage)(Usage(1_000, 7, 200))
         assertTrue(exact.isEmpty(), "an exact row (declared 1e6 = the client's 1e6) must not log, got $exact")
     }
 
@@ -594,7 +631,10 @@ class UsageScalingTest {
 
     @Test
     fun `a 1m row rides Claude Code's own hook and is reported exactly`() {
-        val p = payload("grok-4.3[1m]", input = 400_000, cached = 0)
+        val model = "grok-4.3[1m]"
+        val p = wiring.usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Stated(1_000_000)))(
+            Usage(400_000, 7, 0),
+        )
         assertEquals(400_000, p["input_tokens"]?.jsonPrimitive?.content?.toLong())
         assertEquals(1_000_000, p["context_window"]?.jsonPrimitive?.content?.toLong())
     }
@@ -715,25 +755,10 @@ class SessionWindowUsageTest {
         pinnedModel = "grok-4.6",
     )
 
-    private fun meta(model: String) = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = model,
-            upstreamModel = xai.stripSuffixes(model),
-            clientMaxTokens = null,
-        ),
-        scope = TurnScope(sessionId = "s-old"),
-    )
-
     private fun payload(model: String, input: Long, cached: Long, sessionWindow: Long?) =
-        TurnWiring().usagePayloadBuilder(xai, meta(model), sessionWindow)(Usage(input, 7, cached))
+        TurnWiring().usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Hint(sessionWindow)))(
+            Usage(input, 7, cached),
+        )
 
     @Test
     fun `a session's own window drives its scale and is what the payload declares`() {
@@ -790,24 +815,11 @@ class ClientCacheWriteTest {
         pinnedModel = "grok-4.6",
     )
 
-    private fun meta(catalog: ModelCatalog, model: String) = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = model,
-            upstreamModel = catalog.stripSuffixes(model),
-            clientMaxTokens = null,
-        ),
-    )
-
     private fun payload(catalog: ModelCatalog, model: String, usage: Usage) =
-        TurnWiring().usagePayloadBuilder(catalog, meta(catalog, model))(usage)
+        TurnWiring().usagePayloadBuilder(
+            model,
+            WindowUsage(catalog).of(model, ClientWindow.Stated(catalog.clientLaunchWindow)),
+        )(usage)
 
     private fun kotlinx.serialization.json.JsonObject.long(key: String) = this[key]?.jsonPrimitive?.content?.toLong()
 
@@ -854,5 +866,37 @@ class ClientCacheWriteTest {
         assertEquals(102_400, p.long("cache_read_input_tokens"), "200k x 256k/500k")
         assertEquals(153_600, p.contextTotal(), "300k x 256k/500k, the factor the row carries")
         assertEquals(60, p.long("used_percentage"), "real 300k of the row's own 500k")
+    }
+
+    @Test
+    fun `absent provider usage file seeds non-destructively from legacy head usage file`(@TempDir dir: Path) {
+        val now = 1_700_000_000_000L
+        val legacyFile = dir.resolve("claude-kimi-usage.json")
+        val legacyRate = dir.resolve("claude-kimi-ratelimit.json")
+        val legacy = UsageStore(legacyFile, legacyRate, clock = { now })
+        legacy.appendOutputTokens(420L)
+        legacy.flushNow()
+        val legacyBefore = Files.readString(legacyFile)
+
+        val providerFile = dir.resolve("kimi-usage.json")
+        val providerRate = dir.resolve("kimi-ratelimit.json")
+        // Simulate 0.6.4 flushing an empty [] array to the provider file on shutdown before 0.7.0 starts.
+        Files.writeString(providerFile, "[]\n")
+        val emptySeeded = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        assertEquals(420L, emptySeeded.readState().outputTokens5h)
+        assertEquals(1, emptySeeded.readState().entries)
+        Files.delete(providerFile)
+
+        val provider = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        val retained = provider.readState()
+        assertEquals(420L, retained.outputTokens5h)
+        assertEquals(1, retained.entries)
+        assertEquals(legacyBefore, Files.readString(legacyFile), "legacy file stays untouched")
+
+        provider.appendOutputTokens(80L)
+        provider.flushNow()
+        val reopened = UsageStore(providerFile, providerRate, clock = { now }, seedUsageFile = legacyFile)
+        assertEquals(500L, reopened.readState().outputTokens5h)
+        assertEquals(legacyBefore, Files.readString(legacyFile), "legacy file still untouched after provider write")
     }
 }

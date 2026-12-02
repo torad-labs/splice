@@ -1,0 +1,185 @@
+// NEW: guided interactive installation of Claude Code's managed policy (`processWrapper` + `parentSettingsBehavior`).
+// Shared across `splice setup`, `splice setup --update`, `splice desktop on`, and `splice launch claude-desktop`.
+package splice.app.cli.setup
+
+import splice.app.capability.AFTER_CHANGE
+import splice.app.capability.WrapperSettings
+import splice.app.cli.desktop.ManagedInstallResult
+import splice.app.cli.desktop.ManagedSettingsInstaller
+import splice.app.cli.desktop.ManagedUninstallResult
+import splice.app.desktop.setup.DesktopPrograms
+import splice.client.ManagedSettings
+import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
+import splice.topology.TopologyStatePaths
+import java.nio.file.Path
+
+/** Outcome of offering guided managed-policy setup. */
+internal enum class ManagedPolicyOutcome {
+    ALREADY_SET,
+    INSTALLED,
+    MANUAL_SHOWN,
+    SKIPPED,
+    FAILED,
+    NON_INTERACTIVE,
+}
+
+internal class SetupManagedPolicy(
+    private val env: EnvReader,
+    private val out: TerminalOutput,
+    private val recovery: SetupRecovery,
+    private val managed: ManagedSettings = ManagedSettings(),
+    private val installer: ManagedSettingsInstaller = ManagedSettingsInstaller(env, managed = managed),
+) {
+    /** True when managed settings already hold both `processWrapper` for [launch] and merge policy. */
+    fun isCurrent(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+    ): Boolean = WrapperSettings(managed.reading(env), launch).right
+
+    /** Installs or merges Splice's Code-tab wrapper automatically without a separate opt-in menu.
+     *  Writes directly when writable, uses `sudo` when [allowSudo] is true, and prints exact manual commands
+     *  only when privileges are unavailable or installation fails. */
+    fun install(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+        allowSudo: Boolean = true,
+        knownSettings: WrapperSettings? = null,
+    ): ManagedPolicyOutcome {
+        val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
+        if (current.right) return ManagedPolicyOutcome.ALREADY_SET
+        return installNow(launch, allowSudo = allowSudo)
+    }
+
+    /** Checks managed settings for [launch] and guides the user to install, view manual commands, or skip. */
+    fun offer(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+        gapSummary: String? = null,
+        knownSettings: WrapperSettings? = null,
+    ): ManagedPolicyOutcome {
+        val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
+        if (current.right) return ManagedPolicyOutcome.ALREADY_SET
+        if (!gapSummary.isNullOrBlank()) out.line(gapSummary)
+        val choice = recovery.choose(
+            "Claude Desktop needs managed settings (${current.file}) for processWrapper and merge policy:",
+            POLICY_OPTIONS,
+            defaultIndex = 0,
+        )
+        return when (choice) {
+            null -> {
+                out.line("To install or merge managed settings later, run: splice desktop wrapper --install")
+                ManagedPolicyOutcome.NON_INTERACTIVE
+            }
+            0 -> installNow(launch)
+            1 -> showManual(launch)
+            else -> skip()
+        }
+    }
+
+    private fun installNow(launch: Path, allowSudo: Boolean = true): ManagedPolicyOutcome =
+        when (val result = installer.install(launch, allowSudo = allowSudo)) {
+            is ManagedInstallResult.AlreadyCurrent -> {
+                out.line("Managed settings at ${result.file} already hold both Splice keys.")
+                ManagedPolicyOutcome.ALREADY_SET
+            }
+            is ManagedInstallResult.Installed -> reportInstalled(result)
+            is ManagedInstallResult.ManualRequired -> reportFallback(
+                "Automatic merge was skipped: ${result.reason}.",
+                result.commands,
+                ManagedPolicyOutcome.MANUAL_SHOWN,
+                mentionRestart = true,
+            )
+            is ManagedInstallResult.Failed -> reportFallback(
+                "Could not install managed settings (${result.reason}).",
+                result.commands,
+                ManagedPolicyOutcome.FAILED,
+                mentionRestart = false,
+            )
+        }
+
+    private fun reportInstalled(result: ManagedInstallResult.Installed): ManagedPolicyOutcome {
+        val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT
+        val kind = if (result.dropIn) KIND_DROP_IN else ""
+        out.line("Installed managed settings ${kind}at ${result.file} ($how).")
+        result.backup?.let { out.line("Backed up previous managed settings to $it.") }
+        out.line(AFTER_CHANGE_SENTENCE)
+        return ManagedPolicyOutcome.INSTALLED
+    }
+
+    private fun reportFallback(
+        headline: String,
+        commands: List<String>,
+        outcome: ManagedPolicyOutcome,
+        mentionRestart: Boolean,
+    ): ManagedPolicyOutcome {
+        out.line(headline)
+        commands.forEach { out.line("  $it") }
+        if (mentionRestart) out.line(AFTER_CHANGE_SENTENCE)
+        return outcome
+    }
+
+    private fun showManual(launch: Path): ManagedPolicyOutcome {
+        out.line("Run later to configure managed settings:")
+        installer.manualCommands(launch).forEach { out.line("  $it") }
+        out.line(AFTER_CHANGE_SENTENCE)
+        return ManagedPolicyOutcome.MANUAL_SHOWN
+    }
+
+    /** Reverts Splice's managed wrapper if installed, or prints manual revert commands without throwing. */
+    fun revert(
+        launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
+        allowSudo: Boolean = true,
+    ): ManagedUninstallResult {
+        val result = installer.uninstall(launch, allowSudo = allowSudo)
+        when (result) {
+            ManagedUninstallResult.NotInstalled -> Unit
+            is ManagedUninstallResult.Uninstalled -> reportUninstalled(result)
+            is ManagedUninstallResult.ManualRequired -> reportRevertFallback(
+                "Managed settings at ${result.file} still name Splice's wrapper (${result.reason}).",
+                result.commands,
+            )
+            is ManagedUninstallResult.Failed -> reportRevertFallback(
+                "Could not automatically revert managed settings at ${result.file} (${result.reason}).",
+                result.commands,
+            )
+        }
+        return result
+    }
+
+    private fun reportUninstalled(result: ManagedUninstallResult.Uninstalled) {
+        val how = if (result.usedSudo) MODE_SUDO else MODE_DIRECT
+        val kind = if (result.dropIn) KIND_DROP_IN else ""
+        val verb = when {
+            result.removedFile -> "Removed"
+            result.restoredPrior -> "Restored previous"
+            else -> "Stripped Splice keys from"
+        }
+        out.line("$verb managed settings ${kind}at ${result.file} ($how).")
+        result.backup?.let { out.line("Backed up previous managed settings to $it.") }
+        out.line(AFTER_CHANGE_SENTENCE)
+    }
+
+    private fun reportRevertFallback(headline: String, commands: List<String>) {
+        out.line(headline)
+        commands.forEach { out.line("  $it") }
+    }
+
+    private fun skip(): ManagedPolicyOutcome {
+        out.line(
+            "Skipped managed policy for now; run `splice desktop wrapper --install` anytime to enable " +
+                "Code-tab Gemini/live-switch and clear the Desktop policy warning.",
+        )
+        return ManagedPolicyOutcome.SKIPPED
+    }
+}
+
+private const val MODE_SUDO = "using sudo"
+private const val MODE_DIRECT = "directly"
+private const val KIND_DROP_IN = "drop-in "
+private val AFTER_CHANGE_SENTENCE = "${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}."
+
+private val POLICY_OPTIONS = listOf(
+    RecoveryOption("Install/merge managed policy now (uses sudo, backs up existing file)"),
+    RecoveryOption("Show exact command to run manually later"),
+    RecoveryOption(
+        "Skip for now (Claude Desktop will show a policy warning and Code-tab Gemini/live-switch stays off)",
+    ),
+)

@@ -6,6 +6,7 @@
 // argument can carry a secret.
 package splice.app.sources.mcp
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,7 +29,8 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
      *  as one of its segments. A process that ended or can't be read is in none. */
     fun inSlice(pid: Long, slice: String): Boolean = try {
         Files.readAllLines(root.resolve("$pid/cgroup")).any { line -> slice in line.substringAfterLast(':').split('/') }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("proc_table.in_slice", failure)
         false
     }
 
@@ -47,16 +49,19 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
     /** The program a process runs, or null where it has ended or belongs to another user. */
     fun exe(pid: Long): String? = try {
         Files.readSymbolicLink(root.resolve("$pid/exe")).toString()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("proc_table.read_exe_io", failure)
         null
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("proc_table.read_exe_unsupported", failure)
         null
     }
 
     /** The command words joined by spaces, for matching against a declared server and nothing else. */
     fun words(pid: Long): String = try {
         String(Files.readAllBytes(root.resolve("$pid/cmdline")), Charsets.UTF_8).replace('\u0000', ' ').trim()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("proc_table.read_cmdline", failure)
         ""
     }
 
@@ -71,7 +76,8 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
     private fun kib(pid: Long, file: String, key: String): Long? = try {
         Files.readAllLines(root.resolve("$pid/$file")).firstOrNull { it.startsWith(key) }
             ?.removePrefix(key)?.trim()?.substringBefore(' ')?.toLongOrNull()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("proc_table.read_kib", failure)
         null
     }
 
@@ -87,7 +93,8 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
      *  after the last `)`. A process that ended between the listing and the read has none. */
     private fun parentOf(dir: Path): Long? = try {
         Files.readString(dir.resolve("stat")).substringAfterLast(')').trim().split(' ').getOrNull(1)?.toLongOrNull()
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("proc_table.read_stat", failure)
         null
     }
 }

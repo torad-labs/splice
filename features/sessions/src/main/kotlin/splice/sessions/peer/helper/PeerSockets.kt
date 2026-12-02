@@ -7,6 +7,7 @@
 package splice.sessions.peer.helper
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.net.StandardProtocolFamily
@@ -41,7 +42,10 @@ public sealed class SocketBind {
 
 /** The sockets of this user's peer helpers: [runtimeDir] is $XDG_RUNTIME_DIR, [uid] names the /tmp fallback. */
 public class PeerSockets(runtimeDir: Path?, private val uid: Long?, private val user: String) {
-    private val clientFolder: Path? = runtimeDir?.resolve(CLIENT_FOLDER)
+    private val clientFolder: Path? = (runtimeDir ?: macRuntime())?.resolve(CLIENT_FOLDER)
+
+    // Claude Code on macOS uses /tmp/cc-socks when there is no XDG runtime directory.
+    private fun macRuntime(): Path? = Path.of("/tmp").takeIf { System.getProperty("os.name") == "Mac OS X" }
 
     /** The socket a helper with [pid] listens on. */
     public fun pathFor(pid: Long): Path {
@@ -75,7 +79,10 @@ public class PeerSockets(runtimeDir: Path?, private val uid: Long?, private val 
         val refusal = bound.exceptionOrNull()?.let { "the socket cannot be bound: ${SafeFailureText.render(it)}" }
             ?: SecureFile.set0600(socket)?.let { "the socket's mode cannot be set to 0600: $it" }
         if (refusal == null) return SocketBind.Bound(server, socket)
-        Cancellables.discard(Cancellables.runCatchingCancellable { server.close() }, "the refusal is the answer")
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable { server.close() },
+            "peer_sockets.close_refused",
+        )
         return SocketBind.Refused(refusal)
     }
 

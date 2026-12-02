@@ -4,9 +4,11 @@
 // V4-220 item 4: and the console's upgrade, run in its own user scope.
 package splice.app
 
+import splice.app.capability.CapabilityAftercare
 import splice.app.cli.AdminSupport
 import splice.app.cli.ConfigFixOffer
-import splice.app.provider.LocalRowBootFindings
+import splice.app.modes.ModeBoot
+import splice.app.provider.local.LocalRowBootFindings
 import splice.core.GATEWAY_VERSION
 import splice.core.config.RunningJar
 import splice.core.config.StatePaths
@@ -20,8 +22,10 @@ import splice.launch.install.InstallLayout
 import splice.lifecycle.prices.PriceRefresh
 import splice.lifecycle.prices.PriceRefreshSettings
 import splice.lifecycle.restart.ConfigRepair
+import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.AutoUpdatePolicy
 import splice.lifecycle.upgrade.AutoUpdateSettings
 import splice.lifecycle.upgrade.SystemdUpgradeLauncher
@@ -29,6 +33,9 @@ import splice.lifecycle.upgrade.UpgradeAuto
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
+import splice.lifecycle.upgrade.aftercare.AftercareStep
+import splice.topology.BootSettings
+import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,33 +47,42 @@ internal object LifecycleWiring {
 
     /** The jar an upgrade restarts onto: the install's live jar, which the activation just repointed. The jar this
      *  CLI runs from is the OLD release, so a daemon no unit supervises came back on it (found on a test machine). */
-    fun installedJar(): RunningJar = RunningJar {
+    private fun installedJar(): RunningJar = RunningJar {
         InstallLayout().shareDir(EnvReader(System::getenv)).resolve("splice.jar")
     }
 
     /** [expectedVersion] is what the restarted daemon must report: this CLI's own, or the release an
      *  upgrade just activated. [waitForCompactions] false skips V4-216's wait (`--now`, upgrade).
-     *  [launchJar] is the jar a cold start runs: this build's own unless an upgrade names the live one. */
+     *  An upgrade starts the installed jar and trusts its own mode checks rather than this CLI's catalog. */
     fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
-        launchJar: RunningJar = jar,
-    ): Boolean =
-        RestartCommand(
+        now: Boolean = false,
+        waitAll: Boolean = false,
+        target: RestartTarget = RestartTarget.CURRENT_BUILD,
+    ): Boolean {
+        val env = EnvReader(System::getenv)
+        val (launchJar, beside) = when (target) {
+            RestartTarget.CURRENT_BUILD -> jar to ModeBoot().beside(env)
+            RestartTarget.UPGRADE -> installedJar() to BootSettings(RetiredSettings(env))
+        }
+        val command = RestartCommand(
             output,
             errors,
-            EnvReader(System::getenv),
+            env,
             launchJar,
             repair = ConfigRepair { ConfigFixOffer().offer() },
-            runtimes = LocalRowBootFindings(EnvReader(System::getenv)),
-        ).let { command ->
-            val sockets = InstallWiring.listenerSockets(EnvReader(System::getenv))
-            if (sockets == null) {
-                command.restart(expectedVersion, waitForCompactions)
-            } else {
-                command.restart(expectedVersion, waitForCompactions, sockets)
-            }
+            checks = RestartChecks(beside, LocalRowBootFindings(env)),
+        )
+        val sockets = InstallWiring.listenerSockets(env)
+        return if (sockets == null) {
+            command.restart(expectedVersion, waitForCompactions, now = now, waitAll = waitAll)
+        } else {
+            command.restart(expectedVersion, waitForCompactions, sockets, now = now, waitAll = waitAll)
         }
+    }
+
+    internal enum class RestartTarget { CURRENT_BUILD, UPGRADE }
 
     fun ensureDaemon(port: Int): Boolean =
         DaemonColdStart(output, errors, EnvReader(System::getenv), jar).ensureDaemon(port)
@@ -111,15 +127,21 @@ internal object LifecycleWiring {
 
     /** `splice upgrade` for the CLI: what it says and where, the restart onto the version it installed, which does
      *  not wait for compactions, the units it lays again, and the update settings it reads. */
-    fun upgradeVerb(): UpgradeVerb = UpgradeVerb(
-        TerminalOutput(::println),
-        TerminalOutput(System.err::println),
-        EnvReader(System::getenv),
-        // The upgrade waited for every turn itself (or was told --now): no second wait here.
-        VersionedRestart { restart(it, waitForCompactions = false, launchJar = installedJar()) },
-        InstallWiring.units(EnvReader(System::getenv)),
-        cliUpdateSettings(),
-    )
+    fun upgradeVerb(): UpgradeVerb {
+        val env = EnvReader(System::getenv)
+        return UpgradeVerb(
+            TerminalOutput(::println),
+            TerminalOutput(System.err::println),
+            env,
+            // The upgrade waited for every turn itself (or was told --now): no second wait here.
+            VersionedRestart { restart(it, waitForCompactions = false, target = RestartTarget.UPGRADE) },
+            UpgradeUnits(InstallWiring.units(env), InstallWiring.daemonUnits(env)),
+            cliUpdateSettings(),
+            // What the new jar does once its upgrade passed: the maintenance and the "action needed" list.
+            CapabilityAftercare(env, AftercareStep { InstallWiring.refreshHub(env) })
+                .aftercare(TerminalOutput(::println)),
+        )
+    }
 
     private fun policy(path: Path, log: LogSink): AutoUpdatePolicy? {
         val daemon = Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(path)).daemon }

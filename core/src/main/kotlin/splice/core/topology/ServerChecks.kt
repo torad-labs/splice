@@ -1,14 +1,19 @@
 // NEW: server mode (docs/specs/server-mode.md, decisions 1 to 3). What the decode accepts in `[server]` but the daemon
 // may not serve: a server beside an enabled share, a command no head here runs, a command whose head signs with one
 // person's plan, an address it cannot listen on, half a TLS pair, a proxy that is no address, an admin that is no
-// email, a minimum client (F9) that is no version, a sign-in (F2) no laptop could complete. Each is a boot finding
-// beside every other, naming its key and never a value an operator wrote in confidence.
+// email, a minimum client (F9) that is no version, a sign-in (F2) no laptop could complete, a telemetry relay (F8) with
+// no collector to forward to. Each is a boot finding beside every other, naming its key and never a value an operator
+// wrote in confidence.
 package splice.core.topology
 
 import splice.core.listen.IpLiterals
+import splice.core.topology.availability.ServerAvailabilityChecks
+import splice.core.topology.identity.ServerIdentityChecks
+import splice.core.topology.identity.ServerOwnerIds
+import splice.core.topology.metering.ServerMeteringChecks
+import splice.core.topology.routing.ServerRoutingChecks
 import splice.core.util.LoopbackOverride
-import java.net.URI
-import java.net.URISyntaxException
+import splice.core.wire.HttpStatus
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -20,8 +25,10 @@ internal class ServerChecks(
     private val server = topology.server
 
     fun findings(): List<TopologyFinding> = if (server.declared) {
-        listen() + exclusive() + commands() + tls() + people() + limits() + client() + signin() +
-            ServerLedgerChecks(server).findings()
+        listen() + exclusive() + commands() + tls() + people() + limits() + client() + signin() + telemetry() +
+            ServerRoutingChecks(topology).findings() + ServerIdentityChecks(server).findings() +
+            ServerLedgerChecks(server).findings() + ServerAvailabilityChecks(topology).findings() +
+            ServerMeteringChecks(topology).findings()
     } else {
         emptyList()
     }
@@ -45,9 +52,11 @@ internal class ServerChecks(
         ).takeIf { topology.share.enabled },
     )
 
-    /** Decisions 2 and 3: every command is one a head here runs, on a provider that may serve a team. */
+    /** Decisions 2 and 3: every command is one a head here runs, or a provider of splice.toml (the gateway serves it at
+     *  the server's door with no head), on a provider that may serve a team. */
     private fun commands(): List<TopologyFinding> {
-        val offered = topology.heads.map { (key, head) -> head.claude.command ?: key }.distinct()
+        val ofHeads = topology.heads.map { (key, head) -> head.claude.command ?: key }
+        val offered = (ofHeads + topology.providers.keys).distinct()
         val has = offered.joinToString(", ").ifEmpty { "none" }
         val none = "list at least one command to serve; the commands here are $has".takeIf { server.commands.isEmpty() }
         val each = server.commands.mapNotNull { command ->
@@ -55,18 +64,31 @@ internal class ServerChecks(
             when {
                 command == SERVER_TABLE ->
                     "no served command may be named '$SERVER_TABLE': that path on the listener is the server's own API"
-                keys.isEmpty() -> "'$command' is not a command a head here runs; the commands here are $has"
+                keys.isEmpty() && command in topology.providers -> personalPlan(command, topology.providers[command])
+                keys.isEmpty() -> "'$command' is no command a head or provider here runs; the commands here are $has"
                 keys.size > 1 -> "'$command' names more than one head (${keys.joinToString(", ")}); name one"
-                else -> personalPlan(command, keys.single())
+                else -> headCommand(command, keys.single())
             }
         }
         return (listOfNotNull(none) + each).map { TopologyFinding(SERVER_COMMANDS, it) }
     }
 
-    /** Why [command], on head [key], may not be served to a team: its provider signs with a sign-in that is one
+    /** Why [command], which head [headKey] runs, may not be served: it is also another provider's key, so a grant naming it
+     *  would mean two providers (it keeps meaning the head's, and the other provider is reachable by no grant until one
+     *  of them is renamed), or its provider signs with a personal plan. */
+    private fun headCommand(command: String, headKey: String): String? {
+        val head = topology.heads[headKey] ?: return null
+        if (command in topology.providers && command != head.provider) {
+            return "'$command' is the command of head $headKey, which runs ${head.provider}, and also the key of " +
+                "another provider; rename one so that the name means one provider"
+        }
+        return personalPlan(command, topology.providers[head.provider])
+    }
+
+    /** Why [command], on [provider], may not be served to a team: its provider signs with a sign-in that is one
      *  person's plan. An API key or a self-hosted provider signs with nothing personal, and is served. */
-    private fun personalPlan(command: String, key: String): String? {
-        val kind = topology.heads[key]?.let { topology.providers[it.provider] }?.auth?.kind ?: return null
+    private fun personalPlan(command: String, provider: ProviderConfig?): String? {
+        val kind = provider?.auth?.kind ?: return null
         val registered = AuthKindRegistry.from(kind)
         if (registered == null && !AuthKindRegistry.isOAuth(kind)) return null
         val login = registered?.signInLabel ?: kind
@@ -102,28 +124,60 @@ internal class ServerChecks(
         return listOfNotNull(
             TopologyFinding("$SERVER_TABLE.trusted_proxies", proxy)
                 .takeUnless { server.trustedProxies.all { IpLiterals.prefix(it) != null } },
-            TopologyFinding("$SERVER_TABLE.admins", "each entry must be a person's email")
-                .takeUnless { server.admins.all { PersonEmails.read(it) != null } },
+            TopologyFinding("$SERVER_TABLE.admins", "each entry must be an email or a plain owner ID such as docs-bot")
+                .takeUnless { server.admins.all { ServerOwnerIds.read(it) != null } },
         )
     }
 
     private fun limits(): List<TopologyFinding> {
         val rule = "must be 0 (no cap) or more"
+        val limits = server.limits
+        val busy = setOf(HttpStatus.TOO_MANY_REQUESTS, HttpStatus.SERVICE_UNAVAILABLE)
+        val drainMax = server.drainMaxSeconds.coerceIn(1, MAX_SERVER_DRAIN_MAX_SECONDS)
         return listOfNotNull(
-            TopologyFinding("$SERVER_TABLE.limits.inflight_per_person", rule)
-                .takeIf { server.limits.inflightPerPerson < 0 },
-            TopologyFinding("$SERVER_TABLE.limits.rpm_per_person", rule).takeIf { server.limits.rpmPerPerson < 0 },
-            TopologyFinding("$SERVER_TABLE.limits.tpm_per_person", rule).takeIf { server.limits.tpmPerPerson < 0 },
+            TopologyFinding("$SERVER_LIMITS.inflight_per_person", rule).takeIf { limits.inflightPerPerson < 0 },
+            TopologyFinding("$SERVER_LIMITS.rpm_per_person", rule).takeIf { limits.rpmPerPerson < 0 },
+            TopologyFinding("$SERVER_LIMITS.tpm_per_person", rule).takeIf { limits.tpmPerPerson < 0 },
+            TopologyFinding("$SERVER_LIMITS.inflight_total", rule).takeIf { limits.inflightTotal < 0 },
+            TopologyFinding("$SERVER_LIMITS.inflight_per_upstream", rule).takeIf { limits.inflightPerUpstream < 0 },
+            TopologyFinding("$SERVER_LIMITS.busy_status", "must be ${busy.joinToString(" or ")}")
+                .takeIf { limits.busyStatus?.let { it !in busy } == true },
+            TopologyFinding("$SERVER_LIMITS.busy_retry_after", "must be 0 or a number of seconds")
+                .takeIf { limits.busyRetryAfter < 0 },
+            // The server's own waits, each a number of seconds where 0 turns it off.
             TopologyFinding("$SERVER_TABLE.keepalive_seconds", "must be 0 (no keepalive) or a number of seconds")
                 .takeIf { server.keepaliveSeconds < 0 },
+            TopologyFinding("$SERVER_TABLE.stream_idle_seconds", "must be 0 (no deadline) or a number of seconds")
+                .takeIf { server.streamIdleSeconds < 0 },
+            TopologyFinding(
+                "$SERVER_TABLE.drain_max_seconds",
+                "must be between 1 and $MAX_SERVER_DRAIN_MAX_SECONDS seconds",
+            ).takeIf { server.drainMaxSeconds !in 1..MAX_SERVER_DRAIN_MAX_SECONDS },
+            TopologyFinding(
+                "$SERVER_TABLE.drain_seconds",
+                "must be 0 (no drain) or a number of seconds up to $drainMax, which a stop waits out",
+            ).takeIf { server.drainSeconds !in 0..drainMax },
         )
     }
 
-    /** F9: a minimum a laptop's version can be compared with, number by number. */
     private fun client(): List<TopologyFinding> = listOfNotNull(
         TopologyFinding("$SERVER_TABLE.client.minimum", "must be a splice version, as in \"0.10.0\"")
             .takeIf { server.client.minimum != null && server.client.floor == null },
+        TopologyFinding(
+            "$SERVER_TABLE.client.download_url",
+            "must be an http(s) URL, as in \"https://releases.team.example/splice\"",
+        ).takeIf { server.client.downloadUrl?.let { url -> WebUrls.read(url.trim()) == null } == true },
     )
+
+    /** F8: a relay forwards to a collector, named by its http(s) URL. */
+    private fun telemetry(): List<TopologyFinding> {
+        val telemetry = server.telemetry ?: return emptyList()
+        val why = "must be the operator's OTLP/HTTP collector, as in \"http://otel.lan:4318\""
+        return listOfNotNull(
+            TopologyFinding("$SERVER_TABLE.telemetry.forward_to", why)
+                .takeIf { WebUrls.read(telemetry.collector) == null },
+        )
+    }
 
     /** F2: a sign-in a laptop can complete, against an issuer reached safely, admitting someone. */
     private fun signin(): List<TopologyFinding> {
@@ -150,13 +204,9 @@ internal class ServerChecks(
 
     /** What is wrong with [named] as the issuer: no http(s) URL, or one that is not https off this machine. */
     private fun issuer(named: String): String? {
-        val issuer = try {
-            URI(named.trim())
-        } catch (_: URISyntaxException) {
-            null
-        }
+        val issuer = WebUrls.read(named.trim())
         return when {
-            issuer?.host == null || issuer.scheme !in setOf("http", "https") ->
+            issuer == null ->
                 "must be the identity provider's issuer URL, as in \"https://accounts.google.com\""
             issuer.scheme == "http" && !LoopbackOverride.isLoopback(named) ->
                 "must be https: the codes a laptop trades and the keys they mint would cross the network in the clear"
@@ -167,6 +217,7 @@ internal class ServerChecks(
 
 private const val SERVER_TABLE = "server"
 private const val SERVER_SIGNIN = "$SERVER_TABLE.signin"
+private const val SERVER_LIMITS = "$SERVER_TABLE.limits"
 private const val SERVER_COMMANDS = "$SERVER_TABLE.commands"
 private const val SERVER_TLS_CERT = "$SERVER_TABLE.tls_cert"
 private const val SERVER_TLS_KEY = "$SERVER_TABLE.tls_key"

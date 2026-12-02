@@ -6,44 +6,90 @@
 // own or the server's, is read here with the others, and so are the commands they may use (CommandAccess).
 package splice.server
 
+import kotlinx.coroutines.CompletableJob
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerTeams
+import splice.core.wire.HttpStatus
+import splice.server.load.ServerLoad
+import splice.server.pool.PoolModelTurn
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One admitted turn's place among its person's turns in flight, given back once however often [release] is called. */
-internal class TurnSlot(private val use: PersonUse) {
+/** One admitted turn's places in flight, among its [person]'s turns and the whole [server]'s (ServerLoad), every one
+ *  given back once however often [release] is called. Just before they are, the turn is marked
+ *  [answered] (LedgerTurn.answered), so a turn that asks once this one's place is free waits for this one's row. */
+internal class TurnSlot(
+    private val person: PersonUse,
+    private val server: ServerLoad.Place,
+    private val answered: CompletableJob,
+) {
     private val released = AtomicBoolean()
 
+    fun reserve(command: ServedCommand, model: PoolModelTurn?, turn: String): LimitVerdict.Refused? =
+        server.reserve(command, model, turn)
+
     fun release() {
-        if (released.compareAndSet(false, true)) use.ended()
+        if (released.compareAndSet(false, true)) {
+            answered.complete()
+            person.ended()
+            server.giveBack()
+        }
+    }
+}
+
+/** Refundable concurrency places acquired before body parsing on routes whose target provider lives in the body. */
+internal class HeldPlaces(
+    private val person: PersonUse,
+    private val server: ServerLoad.Place,
+) {
+    private val claimed = AtomicBoolean()
+
+    fun intoSlot(answered: CompletableJob): TurnSlot {
+        check(claimed.compareAndSet(false, true)) { "held places were already claimed or released" }
+        return TurnSlot(person, server, answered)
+    }
+
+    fun release() {
+        if (claimed.compareAndSet(false, true)) {
+            person.ended()
+            server.giveBack()
+        }
     }
 }
 
 /** What asking to start a turn came to. */
-internal sealed class LimitVerdict {
-    class Admitted(val slot: TurnSlot) : LimitVerdict()
+internal sealed class LimitVerdict<out T> {
+    class Admitted<T>(val place: T) : LimitVerdict<T>()
 
-    /** Refused: [why] names the cap, and the person may try again in [retryAfterSeconds]. */
-    data class Refused(val why: String, val retryAfterSeconds: Long) : LimitVerdict()
+    /** Refused with [status]: [why] names the cap, and the person may try again in [retryAfterSeconds]. */
+    data class Refused(
+        val why: String,
+        val retryAfterSeconds: Long,
+        val status: Int = HttpStatus.TOO_MANY_REQUESTS,
+    ) : LimitVerdict<Nothing>()
 }
 
 /** One person's turns: how many are in flight, and when each of the last minute's began. */
-internal class PersonUse {
+internal class PersonUse(private val person: String) {
     private var inflight = 0
     private val starts = MinuteStarts()
 
-    /** Starts a turn at [now] under [caps], or says how the caps refuse it. */
+    /** Holds one refundable in-flight place without spending a request. */
     @Synchronized
-    fun begin(person: String, caps: ServerLimits, now: Long): LimitVerdict {
-        val inflightCap = caps.inflightPerPerson
-        val rpmCap = caps.rpmPerPerson
+    fun hold(inflightCap: Int): LimitVerdict<PersonUse> {
         if (inflightCap > 0 && inflight >= inflightCap) {
             val why = "$person already has $inflight turns in flight, the most one person may hold here " +
                 "(inflight_per_person = $inflightCap); the next can start when one of them ends"
             return LimitVerdict.Refused(why, INFLIGHT_RETRY_SECONDS)
         }
+        inflight++
+        return LimitVerdict.Admitted(this)
+    }
+
+    /** Spends a request only once the turn has a place to be served. */
+    @Synchronized
+    fun charge(rpmCap: Int, now: Long): LimitVerdict.Refused? {
         // The whole seconds until the oldest of the minute's turns leaves it: a retry then is served.
         val wait = starts.waitFor(rpmCap.toLong(), now)
         if (wait != null) {
@@ -51,9 +97,8 @@ internal class PersonUse {
                 "(rpm_per_person = $rpmCap); the next can start in $wait s"
             return LimitVerdict.Refused(why, wait)
         }
-        inflight++
         starts.add(now)
-        return LimitVerdict.Admitted(TurnSlot(this))
+        return null
     }
 
     @Synchronized
@@ -73,15 +118,20 @@ internal class PersonLimits(
     /** `[server.teams]`: whose team's commands hold a person with no commands of their own. */
     teams: ServerTeams,
     private val clock: Clock = Clock.systemUTC(),
+    /** What the whole server may hold, everyone's turns together, and its drain at stop (#791). */
+    val load: ServerLoad,
 ) {
     private val uses = ConcurrentHashMap<String, PersonUse>()
 
     /** Which commands each person may use (F12): their own setting, else their team's, else every one. */
     val access: CommandAccess = CommandAccess(people, teams)
 
-    /** Starts a turn for [person], or refuses it. An admitted turn's slot must be released when the turn ends. */
-    fun begin(person: String): LimitVerdict =
-        uses.computeIfAbsent(person) { PersonUse() }.begin(person, capsOf(person), clock.millis())
+    /** The caller must release the held place even if preparation or placement later refuses the turn. */
+    fun hold(person: String): LimitVerdict<PersonUse> =
+        uses.computeIfAbsent(person, ::PersonUse).hold(capsOf(person).inflightPerPerson)
+
+    fun charge(person: String): LimitVerdict.Refused? =
+        uses.getValue(person).charge(capsOf(person).rpmPerPerson, clock.millis())
 
     /** How many of [person]'s turns are in flight now (F6). */
     fun inflight(person: String): Int = uses[person]?.held() ?: 0

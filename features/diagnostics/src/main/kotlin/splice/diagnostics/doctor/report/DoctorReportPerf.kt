@@ -18,6 +18,7 @@ import splice.core.perf.LivenessProbe
 import splice.core.perf.observation.PerfMetricRegistry
 import splice.core.perf.observation.PerfProjection
 import splice.core.topology.Topology
+import splice.core.util.HandledFailures
 
 private const val PERF_TAIL_ROWS = 200
 
@@ -69,7 +70,8 @@ internal class DoctorReportPerf(
      *  (set by the file source) is what carries a failed read. */
     private fun parsed(line: String): JsonObject? = try {
         json.parseToJsonElement(line).jsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("doctor_report_perf.parse_row", failure)
         null
     }
 

@@ -167,7 +167,10 @@ class HeadOperationsTest {
         val response = client.get("/api/heads")
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("{\"heads\":[{\"key\":\"codex\"},{\"key\":\"kimi\"}]}", response.bodyAsText())
+        assertEquals(
+            "{\"heads\":[{\"key\":\"codex\"},{\"key\":\"kimi\"}],\"providers\":[]}",
+            response.bodyAsText(),
+        )
     }
 
     private fun operations(audited: MutableList<String>, target: HeadTarget): HeadOperations = HeadOperations(

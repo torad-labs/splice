@@ -3,6 +3,7 @@
 package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class CommandParserTest {
@@ -23,6 +24,17 @@ class CommandParserTest {
             arrayOf("record-launch", "42", "fixture", "", "wrong", "hook"),
             arrayOf("record-launch", "42", "fixture", "", "login", "wrong"),
         )) assertEquals(null, parser.parse(args))
+    }
+
+    @Test
+    fun `feed takes one name, and follow before or after it, once`() {
+        assertEquals(Command.Feed("loss", follow = false), parser.parse(arrayOf("feed", "loss")))
+        assertEquals(Command.Feed("loss", follow = true), parser.parse(arrayOf("feed", "loss", "--follow")))
+        assertEquals(Command.Feed("loss", follow = true), parser.parse(arrayOf("feed", "--follow", "loss")))
+        for (args in listOf(arrayOf("feed"), arrayOf("feed", "--follow"), arrayOf("feed", "a", "b"))) {
+            assertEquals(null, parser.parse(args), args.toList().toString())
+        }
+        assertEquals(null, parser.parse(arrayOf("feed", "loss", "--follow", "--follow")))
     }
 
     @Test
@@ -70,8 +82,8 @@ class CommandParserTest {
         assertEquals(Command.Logs(emptyList()), parser.parse(arrayOf("logs")))
         assertEquals(Command.Logs(listOf("--tail", "50")), parser.parse(arrayOf("logs", "--tail", "50")))
         assertEquals(
-            Command.Logs(listOf("--head", "codex", "--follow")),
-            parser.parse(arrayOf("logs", "--head", "codex", "--follow")),
+            Command.Logs(listOf("--provider", "codex", "--follow")),
+            parser.parse(arrayOf("logs", "--provider", "codex", "--follow")),
             "the verb passes its arguments through untouched — the command owns their meaning",
         )
     }
@@ -110,14 +122,20 @@ class CommandParserTest {
     fun `the words a verb names still parse`() {
         assertEquals(Command.Restart(now = false), parser.parse(arrayOf("restart")))
         assertEquals(Command.Restart(now = true), parser.parse(arrayOf("restart", "--now")))
-        assertEquals(Command.Install(null), parser.parse(arrayOf("install")))
-        assertEquals(Command.Install("codex"), parser.parse(arrayOf("install", "codex")))
-        assertEquals(Command.Uninstall(null), parser.parse(arrayOf("uninstall")))
-        assertEquals(Command.Uninstall("codex"), parser.parse(arrayOf("uninstall", "codex")))
-        assertEquals(Command.Install("--all"), parser.parse(arrayOf("install", "--all")), "--all is a word it names")
-        assertEquals(Command.Uninstall("--all"), parser.parse(arrayOf("uninstall", "--all")))
+        assertEquals(Command.Install, parser.parse(arrayOf("install")))
+        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall")))
+        assertNull(parser.parse(arrayOf("install", "codex")), "install takes no command")
+        assertEquals(Command.Install, parser.parse(arrayOf("install", "--all")), "--all is the old spelling of bare")
+        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall", "--all")))
+        assertNull(parser.parse(arrayOf("uninstall", "claudex")), "uninstall takes no command")
         assertEquals(Command.Status, parser.parse(arrayOf("status")))
         assertEquals(Command.AddModel, parser.parse(arrayOf("add-model")))
+        assertEquals(Command.Plugin(listOf("status")), parser.parse(arrayOf("plugin", "status")))
+        assertEquals(
+            Command.Plugin(listOf("show", "splice-mods")),
+            parser.parse(arrayOf("plugin", "show", "splice-mods")),
+        )
+        assertEquals(null, parser.parse(arrayOf("plugin", "--help")))
     }
 
     // Key rotation (Oct 26, 2026): rotation day's first step is typed as `splice sessions relaunch`, and the listing
@@ -136,6 +154,27 @@ class CommandParserTest {
     // until the next minor release names the break. Frozen here rather than read from the table, so a
     // verb dropped from the table fails by name instead of vanishing from both sides. `daemon` and
     // `start` never reach the parser (Main dispatches them). A new verb is additive and joins this list.
+    @Test
+    fun `setup takes --update and no other word`() {
+        assertEquals(Command.Setup(), parser.parse(arrayOf("setup")))
+        assertEquals(Command.Setup(update = true), parser.parse(arrayOf("setup", "--update")))
+        assertEquals(null, parser.parse(arrayOf("setup", "--update", "x")))
+        assertEquals(null, parser.parse(arrayOf("setup", "--upgrade")))
+    }
+
+    @Test
+    fun `accounts parses --available and --json in any order and refuses unknown or duplicate flags`() {
+        assertEquals(Command.Accounts(false, false), parser.parse(arrayOf("accounts")))
+        assertEquals(Command.Accounts(true, false), parser.parse(arrayOf("accounts", "--available")))
+        assertEquals(Command.Accounts(false, true), parser.parse(arrayOf("accounts", "--json")))
+        assertEquals(Command.Accounts(true, true), parser.parse(arrayOf("accounts", "--available", "--json")))
+        assertEquals(Command.Accounts(true, true), parser.parse(arrayOf("accounts", "--json", "--available")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--available", "--available")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--unknown")))
+        assertEquals(null, parser.parse(arrayOf("accounts", "--help")))
+        assertEquals("usage: splice accounts [--available] [--json]", parser.help(arrayOf("accounts", "--help")))
+    }
+
     @Test
     fun `every verb 0_4_0 ships still parses`() {
         val shipped = listOf(

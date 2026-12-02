@@ -23,6 +23,8 @@
 // lambda over what was declared, which is the same contract the three fields had.
 package splice.app.daemon
 
+import splice.core.harness.HarnessCatalog
+import splice.core.topology.RemoteConfig
 import splice.models.roster.DeclaredHeads
 import java.nio.file.Path
 
@@ -33,9 +35,7 @@ internal data class BootedTopology(
     val digest: String = "",
     /** The resolved path the digest was taken from, or null when there is no file. */
     val path: Path? = null,
-    /** V4-127: the provider key and declared model list for every head, for the whole daemon at
-     *  once. Built by Daemon, which is the only holder of the Topology. */
-    val declaredHeads: DeclaredHeads = DeclaredHeads { emptyMap() },
+    val models: BootedModelSources = BootedModelSources(),
     /** V4-162: the version the daemon RUNS, which a window-only edit moves (TopologyWindows). Null =
      *  nothing re-reads the file, so the booted [digest] is the running one and any change is stale. */
     val running: RunningTopology? = null,
@@ -45,6 +45,23 @@ internal data class BootedTopology(
     /** `[daemon] reserved_peer_names` as booted: the names no peer may register on this install, beyond the built-in
      *  ones. Empty when none is set. */
     val reservedPeerNames: Set<String> = emptySet(),
+    val launches: LaunchTopology = LaunchTopology(),
+) {
+    val declaredHeads: DeclaredHeads get() = models.declaredHeads
+}
+
+/** The model sources mapped from the booted topology, without handing the full topology to the control plane. */
+internal data class BootedModelSources(
+    val declaredHeads: DeclaredHeads = DeclaredHeads { emptyMap() },
+    /** Head and books keys whose catalog membership comes from a dynamic provider pool. */
+    val poolCatalogKeys: Map<String, String> = emptyMap(),
+)
+
+internal data class LaunchTopology(
+    /** `[remote.*]` as booted, the commands this machine runs on another machine: the ones whose address is that
+     *  machine's door place a session launched on it (LaunchDoors, door-sessions). */
+    val remote: Map<String, RemoteConfig> = emptyMap(),
+    val harnesses: HarnessCatalog = HarnessCatalog(),
 )
 
 /** V4-162: which splice.toml version the daemon runs, and whether the file has moved past it in a way

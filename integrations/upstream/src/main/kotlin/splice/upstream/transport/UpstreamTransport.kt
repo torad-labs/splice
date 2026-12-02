@@ -35,6 +35,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Protocol
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.ProviderProbe
 import splice.upstream.RetryBackoff
@@ -57,7 +58,9 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.random.Random
 
-public class UpstreamTransport {
+/** [trust]: custom-provider (cp-tls), whom a provider's certificate may be signed by (TrustRoots); null keeps the
+ *  platform's. */
+public class UpstreamTransport(private val trust: X509TrustManager? = null) {
     public fun defaultClient(
         totalTimeoutMs: Long,
         log: LogSink = LogSink {},
@@ -73,7 +76,7 @@ public class UpstreamTransport {
         log,
         noDelayGuard,
         requestWriteBound ?: WriteBoundMs { requestWriteTimeoutMs },
-        UpstreamSockets(),
+        UpstreamSockets(trust = trust),
     )
 
     /** [defaultClient] over [sockets], whose TLS trust and send buffer a test sets (V4-289). */
@@ -247,13 +250,15 @@ public class UpstreamTransport {
         try {
             Socket().use { socket -> socket.connect(target, timeoutMs.toInt()) }
             true
-        } catch (_: ConnectException) {
+        } catch (failure: ConnectException) {
             // The ONE answer that is evidence of death: the host answered, and said no.
+            HandledFailures.record("upstream.transport.probe_connect_refused", failure)
             false
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
             // Everything else — a name that will not resolve, a connect that times out, a route that
             // is briefly gone — is the probe failing to get an answer rather than a refusal. It reads
             // as reachable, so a local network hiccup cannot kill a healthy turn.
+            HandledFailures.record("upstream.transport.probe_io", failure)
             true
         }
     }
@@ -263,7 +268,8 @@ public class UpstreamTransport {
     private fun probeTarget(url: String): InetSocketAddress? {
         val parsed = try {
             URI(url)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("upstream.transport.parse_probe_uri", failure)
             return null
         }
         val host = parsed.host ?: return null

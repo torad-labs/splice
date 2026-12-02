@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
@@ -115,7 +116,8 @@ internal class LimitResetCommand(private val output: TerminalOutput, private val
 
     private fun parsed(body: String): JsonObject? = try {
         Json.parseToJsonElement(body) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("cli.limit_reset.parse_reply", failure)
         null
     }
 

@@ -2,6 +2,7 @@ package splice.control.mcp
 
 import kotlinx.serialization.json.JsonObject
 import splice.control.mcp.hosted.HostedClientCalls
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -56,7 +57,8 @@ internal class HostedServerRequests(
             replies.execute {
                 if (!closed.get()) writer.reply(codec.serverReply(msg), requestId, child, budget())
             }
-        } catch (_: RejectedExecutionException) {
+        } catch (failure: RejectedExecutionException) {
+            HandledFailures.record("mcp.server_requests.dispatch", failure)
             reject(child, msg, requestId)
         }
     }

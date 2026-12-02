@@ -18,6 +18,7 @@ import splice.app.DaemonProcess
 import splice.app.head.HeadShutdown
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -132,7 +133,8 @@ class DaemonStopDeadlineTest {
                 try {
                     Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), idle.port), 1_000) }
                     connected.incrementAndGet()
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
+                    HandledFailures.record("test.daemon_stop_deadline.connect_refused", failure)
                     refused.incrementAndGet()
                 }
                 Thread.sleep(5)

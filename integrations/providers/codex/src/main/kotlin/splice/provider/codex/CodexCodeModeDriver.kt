@@ -8,6 +8,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.TurnOutcome
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.provider.codex.history.CodeModeUpstreamHistory
 import splice.provider.codex.stream.CodeModeLiveRound
 import splice.provider.codex.stream.CodeModeOutcomeAccumulator
@@ -258,24 +260,45 @@ internal class CodexCodeModeDriver(
         record: CodeModeRecord,
         context: CodeModeRunContext,
         stream: CodeModeLiveRound? = null,
-    ): Pair<CodeModeRecord, TurnOutcome> = try {
-        dispatch.selected(record, starter.select(record, stream, context.turn.toolPolicy), context, stream, starting)
-    } catch (error: CancellationException) {
-        starter.cancelled(record, error)
-        throw error
-    } catch (error: CodeModePersistenceException) {
-        throw error
-    } catch (error: CodeModeCapacityException) {
-        record to starter.capacity(record, error, machine)
-    } catch (error: IOException) {
-        record to starter.failed(record, stream, error)
-    } catch (error: splice.provider.codex.stream.CodeModeArgumentException) {
-        registry.complete(record, error.message.orEmpty())
-        record to splice.provider.codex.stream.CodeModeLocalOutcome.success()
-    } catch (_: IllegalArgumentException) {
-        registry.lose(record, "code-mode runtime rejected its input; source was not rerun")
-        record to protocol.failure(record.error.orEmpty())
-    } catch (_: RuntimeException) {
-        record to starter.failed(record, null)
+    ): Pair<CodeModeRecord, TurnOutcome> {
+        val attempt = try {
+            Cancellables.runCatchingBestEffort {
+                dispatch.selected(
+                    record,
+                    starter.select(record, stream, context.turn.toolPolicy),
+                    context,
+                    stream,
+                    starting,
+                )
+            }
+        } catch (error: CancellationException) {
+            starter.cancelled(record, error)
+            throw error
+        }
+        return attempt.getOrElse { failure -> handleStartFailure(record, stream, failure) }
+    }
+
+    private suspend fun handleStartFailure(
+        record: CodeModeRecord,
+        stream: CodeModeLiveRound?,
+        failure: Throwable,
+    ): Pair<CodeModeRecord, TurnOutcome> = when (failure) {
+        is CodeModePersistenceException -> throw failure
+        is CodeModeCapacityException -> record to starter.capacity(record, failure, machine)
+        is IOException -> record to starter.failed(record, stream, failure)
+        is splice.provider.codex.stream.CodeModeArgumentException -> {
+            registry.complete(record, failure.message.orEmpty())
+            record to splice.provider.codex.stream.CodeModeLocalOutcome.success()
+        }
+        is IllegalArgumentException -> {
+            HandledFailures.record("codex.code_mode_driver.invalid_input", failure)
+            registry.lose(record, "code-mode runtime rejected its input; source was not rerun")
+            record to protocol.failure(record.error.orEmpty())
+        }
+        is RuntimeException -> {
+            HandledFailures.record("codex.code_mode_driver.runtime_failure", failure)
+            record to starter.failed(record, null)
+        }
+        else -> throw failure
     }
 }

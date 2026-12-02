@@ -105,17 +105,23 @@ public object AnthropicReplies : ReplyReader {
     /** A 400: an answer that outgrew the window, carrying the limit it named, else a rejected request. */
     private fun badRequest(text: String, said: ProviderWords?): FailureCause.Provider =
         if (ReplyFacts.overflows(text)) {
-            FailureCause.Provider.TooLong(ReplyFacts.contextLimit(text), whileAnswering = false, said)
+            val sizes = CONTEXT_COUNTS.find(text)
+            FailureCause.Provider.TooLong(
+                sizes?.groups?.get(2)?.value?.replace(",", "")?.toLongOrNull(),
+                whileAnswering = false,
+                said,
+                inputTokens = sizes?.groups?.get(1)?.value?.replace(",", "")?.toLongOrNull(),
+            )
         } else {
             FailureCause.Provider.Rejected(staleReasoning = false, said)
         }
 
-    /** A 429: when Retry-After says, else when the spent plan window resets, and which window it is. */
+    /** A 429: when the spent plan window resets, else when Retry-After says, and which window it is. */
     private fun limited(reply: FailedReply?, said: ProviderWords?): FailureCause.Provider {
         val plan = reply?.let(::planLimit)
         val claim = reply?.let { PlanLimits.rejectedClaim { name -> it.header(name) } }
         val reset = plan?.let { Lift.At(Instant.ofEpochSecond(it.resetEpochSeconds), true, LiftSource.RESET_HEADER) }
-        val lift = reply?.let(ReplyFacts::retryAfterLift) ?: reset ?: Lift.Unstated
+        val lift = reset ?: reply?.let(ReplyFacts::retryAfterLift) ?: Lift.Unstated
         return FailureCause.Provider.Limited(lift, claim?.let(::window), said)
     }
 
@@ -144,6 +150,7 @@ public object AnthropicReplies : ReplyReader {
 }
 
 private const val BILLING_ERROR = "billing_error"
+private val CONTEXT_COUNTS = Regex("""(?i)([\d,]{1,12})\s+tokens?\s*>\s*([\d,]{1,12})(?=\s|[.]|$)""")
 
 private val CLIENT_ERRORS = HttpStatus.BAD_REQUEST until HttpStatus.INTERNAL_SERVER_ERROR
 

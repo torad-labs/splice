@@ -1,8 +1,7 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decisions 1, 2, 5 and 7). A turn of Claude Code in Mantle mode,
-// answered under /door on the control port, which a restart does not move, and under /door on the share listener for
-// another machine (door-network). It is one door: Desktop's Code tab, the terminal's `claude` and another machine are
-// its callers, told apart by the key a request presents. /desktop, the control port's path before 0.6.4, still answers,
-// so a Desktop set up then and a `claude` session started then go on.
+// answered under /door on the control port, which a restart does not move (and under /desktop, its path before the
+// door had two callers, for a Desktop set up then), and under /door on the share listener for another machine
+// (door-network).
 //
 // door-default (docs/specs/door-default.md, decision 3): the door admits two callers, Claude Desktop's Code tab and the
 // terminal's `claude`, each by its own key (DoorCaller), and no other key opens it. While a caller's switch is off the
@@ -13,50 +12,74 @@
 package splice.app.desktop
 
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import splice.app.desktop.catalog.DOOR_MODEL_WAITING
+import splice.app.desktop.catalog.DesktopLineup
+import splice.app.desktop.catalog.DesktopProviders
+import splice.app.desktop.catalog.DoorCatalog
+import splice.app.desktop.catalog.ModelDiscovery
+import splice.app.seatd.SeatdAdvice
+import splice.client.desktop.GatewayDiscovery
 import splice.core.client.SESSION_HEADER
+import splice.core.speed.SessionSpeeds
+import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 import splice.core.util.WallClock
+import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
+import splice.http.JsonReply
+import splice.provider.antigravity.door.DoorAgyGuard
+import splice.share.CappedBodies
 import splice.share.RefusalVoice
-
-/** What a door turn asks: its body, the model it names and the session it is a turn of. */
-internal data class DoorAsk(val request: JsonObject, val model: String, val session: String?) {
-    /** Whether this is Claude Code's start-up check: one token, not streamed (desktop-door.md's table), whose answer
-     *  no one reads. */
-    val probe: Boolean
-        get() = JsonScalars.long(request, REQUEST_MAX_TOKENS) == 1L &&
-            JsonScalars.str(request, REQUEST_STREAM) != "true"
-
-    /** The body as a head takes it: the same request, asking for [upstream], the ID that head runs the model as. */
-    fun asking(upstream: String): ByteArray =
-        JsonWire.bytes(JsonObject(request + (REQUEST_MODEL to JsonPrimitive(upstream))))
-}
 
 internal class DesktopDoor(
     private val callers: List<DoorCaller>,
-    private val heads: DesktopHeads,
-    /** The terminal's lane, whose starting model is the door's: a session that named no selector runs it, whoever
-     *  the caller is. */
-    private val lane: ClaudeLane,
+    private val providers: DesktopProviders,
     clock: WallClock = WallClock(System::currentTimeMillis),
+    sessionSpeeds: SessionSpeeds? = null,
+    /** splice.toml's `[desktop]`: the Code-tab windows app-mode counts are scaled to and the catalog's 1M bar. */
+    private val desktop: DesktopConfig = DesktopConfig(),
 ) {
     /** The door's own voice, for a key it holds for no caller: it can't tell whose session that is, so its words name
      *  splice alone and say where each caller's key comes from. */
     private val voice = RefusalVoice("")
     private val json = Json { ignoreUnknownKeys = true }
     private val routing = DoorRouting()
-    private val toHead = DoorRelay(clock)
+    private val toProvider = DoorRelay(clock, sessionSpeeds)
+    private val windows = DoorAppWindows(desktop)
+    private val discovery = GatewayDiscovery()
+    private val gatewayModels = GatewayModels()
 
     /** `POST /door/v1/messages`, with or without `?beta=true`. */
     suspend fun messages(call: ApplicationCall) = answer(call, counting = false)
 
     /** `POST /door/v1/messages/count_tokens`, with or without `?beta=true`. */
     suspend fun countTokens(call: ApplicationCall) = answer(call, counting = true)
+
+    /** `GET /door/v1/models` (`limit`, `after_id`): the door's models as its caller reads them. Claude Desktop's
+     *  gateway discovery takes the catalog's Desktop list (DoorCatalog); the terminal's `claude`, in Claude Code's
+     *  gateway mode, takes the Splice gateway's one list (head-catalog, GatewayModels), read at each request. */
+    suspend fun models(call: ApplicationCall) {
+        val caller = admitted(call) ?: return
+        val lineup = providers.lineup()
+        val catalog = DoorCatalog(lineup, desktop)
+        val default = caller.default(lineup)
+        if (caller is DesktopCaller) {
+            caller.discovered(catalog.desktopRead(default))
+            JsonReply(HttpStatusCode.OK, catalog.discovery(default, ModelDiscovery.DESKTOP).toString()).send(call)
+            return
+        }
+        val query = call.request.queryParameters
+        val page = discovery.page(
+            gatewayModels.of(lineup),
+            query[LIMIT_PARAM]?.toIntOrNull(),
+            query[AFTER_ID],
+        )
+        JsonReply(HttpStatusCode.OK, page.toString()).send(call)
+    }
 
     /** [call] answered for the caller whose key it presents; refused in Anthropic's shape, with nothing sent upstream,
      *  when it presents none, a wrong one or one that was replaced. */
@@ -76,21 +99,62 @@ internal class DesktopDoor(
         routed(call, from, counting)
     }
 
-    /** The caller whose key [call] presents; null when it presents none the door knows. */
+    /** The caller whose key [call] presents; null when it presents none the door knows. A gateway client sends its
+     *  key as `x-api-key` unless told bearer, as Claude Desktop's own process does (desktop-full, df-wire-door).
+     *  Authorization decides when both are there. */
     private fun keyed(call: ApplicationCall): DoorCaller? {
-        val presented = call.request.headers[HttpHeaders.Authorization]
+        val headers = call.request.headers
+        val presented = headers[HttpHeaders.Authorization] ?: headers[DOOR_API_KEY_HEADER]?.let { "Bearer $it" }
         return callers.firstOrNull { it.presents(presented) }
     }
 
-    /** [call], from [caller], read and sent to the head the model it names picks. */
+    /** [call], from [caller], read and sent to the provider the model it names picks. */
     private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
-        val lineup = heads.lineup()
+        val lineup = providers.lineup()
         val request = read(call, caller, lineup) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
-        val ask = DoorAsk(request, model, call.request.headers[SESSION_HEADER])
-        val route = routing.of(lineup, ask, lane.starting(lineup).first, caller.runsNamedModels)
-            ?: return caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")
-        toHead.send(call, caller, route, ask, counting)
+        val headers = call.request.headers
+        val ask = DoorAsk(
+            request,
+            model,
+            headers[SESSION_HEADER],
+            appMode = windows.app(headers),
+            autoModeReview = AutoModeReviewMarker.matchesRequest(request),
+        )
+        caller.asked(ask)
+        val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
+            ?: desktopOnlyRoute(call, caller, lineup, ask)
+            ?: return
+        toProvider.send(call, caller, route, windows.resolve(headers, ask, lineup, route), counting)
+    }
+
+    /** Routes a `desktopOnly` (Antigravity) model for Claude Desktop Chat turns, while refusing Claude Code CLI
+     *  agent loops and non-Desktop callers with a clear explanation (desktop-antigravity.md). */
+    private suspend fun desktopOnlyRoute(
+        call: ApplicationCall,
+        caller: DoorCaller,
+        lineup: DesktopLineup,
+        ask: DoorAsk,
+    ): DoorRoute? {
+        val desktopHit = lineup.findDesktopOnly(ask.model)
+        if (desktopHit == null) {
+            if (providers.waiting(lineup, ask.model) != null) {
+                caller.voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, DOOR_MODEL_WAITING)
+            } else {
+                caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")
+            }
+            return null
+        }
+        val headers = call.request.headers
+        val isCli = DoorAgyGuard.isClaudeCodeRequest(headers[HttpHeaders.UserAgent], headers[X_APP_HEADER], ask.request)
+        if (caller !is DesktopCaller || isCli) {
+            val message = "model \"${ask.model}\" $DESKTOP_CHAT_ONLY. ${SeatdAdvice.about} " +
+                "If the companion isn't installed, run `${SeatdAdvice.SETUP}` or `${SeatdAdvice.DESKTOP}` " +
+                "in a terminal, then open a new Code session."
+            caller.voice.refuse(call, HttpStatus.BAD_REQUEST, message)
+            return null
+        }
+        return DoorRoute(desktopHit.first, desktopHit.second.upstream)
     }
 
     /** The caller whose key [call] presents, while its switch is on; null once [call] has been refused
@@ -106,12 +170,14 @@ internal class DesktopDoor(
         return null
     }
 
-    /** [call]'s body as a JSON object, or null once [call] has been answered: with no head in the door, a body past
-     *  what the widest head takes, or a body that is not JSON. */
+    /** [call]'s body as a JSON object, or null once [call] has been answered: with no provider in the door, a body past
+     *  what the widest provider takes, or a body that is not JSON. */
     private suspend fun read(call: ApplicationCall, caller: DoorCaller, lineup: DesktopLineup): JsonObject? {
-        val widest = lineup.heads.maxByOrNull { it.relay.maxRequestBytes() }
+        val candidates = if (caller is DesktopCaller) lineup.providers + lineup.desktopOnly else lineup.providers
+        val widest = candidates.maxByOrNull { it.maxRequestBytes }
             ?: return null.also { caller.voice.refuse(call, HttpStatus.BAD_REQUEST, caller.noHead) }
-        val body = caller.relay.sent(call, widest.relay) ?: return null
+        val body = CappedBodies(caller.voice).read(call, widest.maxRequestBytes, widest.requestReadTimeoutMs)
+            ?: return null
         return JsonScalars.objectOrNull(json, body.decodeToString())
             ?: null.also { caller.voice.refuse(call, HttpStatus.BAD_REQUEST, NOT_JSON) }
     }
@@ -130,8 +196,15 @@ private const val DOOR_REFUSAL_STATUS = HttpStatus.BAD_REQUEST
 private const val NO_DOOR_KEY =
     "Splice credentials expired or invalid · this session's key is not one the door holds: a new `claude` session " +
         "carries the terminal's, and `splice desktop on` gives Claude Desktop its own"
+
+// The header a gateway client may present its key in, in place of Authorization.
+private const val DOOR_API_KEY_HEADER = "x-api-key"
+
 private const val NOT_JSON = "the request body is not a JSON object"
 
-private const val REQUEST_MODEL = "model"
-private const val REQUEST_MAX_TOKENS = "max_tokens"
-private const val REQUEST_STREAM = "stream"
+// The query a `/v1/models` page is asked with (Claude Code's gateway discovery).
+private const val LIMIT_PARAM = "limit"
+private const val AFTER_ID = "after_id"
+private const val X_APP_HEADER = "x-app"
+private const val DESKTOP_CHAT_ONLY =
+    "runs in Claude Desktop Chat, or in the Code tab through seatd, not through Claude Code's HTTP loop"

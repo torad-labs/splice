@@ -18,6 +18,7 @@ import splice.core.util.WallClock
 import splice.core.wire.ControlFields.HEADS
 import splice.core.wire.ControlFields.KEY
 import splice.core.wire.ControlFields.LABEL
+import splice.core.wire.ControlFields.PROVIDER
 import splice.usage.UsageHeads
 import splice.usage.perf.query.PerfQueryHttp
 
@@ -56,6 +57,7 @@ public class PerfPayloads(
                     val folded = foldHead(m.sinks.perfRows, window, now)
                     addJsonObject {
                         put(KEY, m.key)
+                        put(PROVIDER, m.label)
                         folded.forEach { (k, v) -> put(k, v) }
                     }
                 }
@@ -85,6 +87,7 @@ public class PerfPayloads(
                 addJsonObject {
                     put(KEY, m.key)
                     put(LABEL, m.label)
+                    put(PROVIDER, m.label)
                     put("count", rows.size)
                     putJsonObject("stages") {
                         orderedPerfFields(rows).forEach { field ->

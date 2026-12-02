@@ -4,32 +4,77 @@
 // what the decode accepts here but no pool could serve is a boot finding beside every other.
 package splice.core.topology
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 
-/** One server of a provider's pool: the [name] an operator and a person's preference call it by, and its API root,
- *  as a provider's `base_url` spells one (`http://10.0.0.21:8080/v1`). */
+/** One server of a provider's pool: the [name] an operator and a person's preference call it by, its API root, as a
+ *  provider's `base_url` spells one (`http://10.0.0.21:8080/v1`), and an optional [healthPath] overriding `/health`. */
 @Serializable
-public data class UpstreamConfig(val name: String, val url: String) {
+public data class UpstreamConfig(
+    val name: String,
+    val url: String,
+    @SerialName("health_path") val healthPath: String? = null,
+) {
     /** [url] without a trailing slash: what a request's path is appended to. */
     val base: String get() = url.trimEnd('/')
 
-    /** Where this server says whether it can take a turn: `/health` beside its API root, which is where llama-server
-     *  and vLLM serve it (`http://10.0.0.21:8080/v1` is asked at `http://10.0.0.21:8080/health`). */
-    val healthUrl: String get() = base.removeSuffix(API_ROOT) + HEALTH_PATH
+    /** Where this server says whether it can take a turn: [healthPath] when set, else `/health` beside its API root,
+     *  which is where llama-server and vLLM serve it (`http://10.0.0.21:8080/v1` is asked at
+     *  `http://10.0.0.21:8080/health`). */
+    val healthUrl: String get() = base.removeSuffix(API_ROOT) + (healthPath ?: HEALTH_PATH)
 }
 
-/** What `[[providers.<p>.upstreams]]` and `health_seconds` hold that no pool could serve. */
-internal class UpstreamChecks(private val providers: Map<String, ProviderConfig>) {
+/** Shared validation rules for static `[[providers.<p>.upstreams]]` entries and dynamic upstream directories. */
+internal object UpstreamRules {
     private val nameShape = Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{0,$UPSTREAM_NAME_MAX}$""")
 
+    fun validName(name: String): Boolean = nameShape.matches(name)
+
+    /** Whether [url] is an http or https address with a host, no credentials, no query or fragment, and no control
+     *  characters, which is all a pooled request can safely be sent to. */
+    fun validUrl(url: String): Boolean {
+        val clean = url.isNotBlank() && url == url.trim() && url.none(Char::isISOControl)
+        val parsed = if (clean) parseUri(url) else null
+        return parsed != null && isHttpHost(parsed) && hasNoExtras(parsed)
+    }
+
+    /** Whether [path] is a single relative HTTP path such as `/health` or `/healthz`, with no authority or whitespace. */
+    fun validHealthPath(path: String): Boolean =
+        path.startsWith("/") && !path.startsWith("//") && path.none { it.isWhitespace() || it.isISOControl() }
+
+    private fun parseUri(url: String): URI? = try {
+        URI(url)
+    } catch (failure: URISyntaxException) {
+        HandledFailures.record("upstream_config.parse_url", failure)
+        null
+    }
+
+    private fun isHttpHost(uri: URI): Boolean =
+        (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
+
+    private fun hasNoExtras(uri: URI): Boolean =
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null
+}
+
+/** What `[[providers.<p>.upstreams]]` and `health_seconds` hold that no pool could serve. [dynamic] names providers
+ *  whose servers come from `[server.upstreams.<provider>]` at runtime, which may omit both `base_url` and static
+ *  `upstreams`. */
+internal class UpstreamChecks(
+    private val providers: Map<String, ProviderConfig>,
+    private val dynamic: Set<String> = emptySet(),
+) {
     fun findings(): List<TopologyFinding> = providers.flatMap { (key, provider) -> of(key, provider) }
 
     private fun of(key: String, provider: ProviderConfig): List<TopologyFinding> {
         val table = "providers.$key"
         val listed = provider.upstreams
+        val health = TopologyFinding("$table.health_seconds", "must be 1 or more: the seconds between health checks")
+            .takeIf { provider.healthSeconds < 1 }
         if (listed.isEmpty()) {
+            if (key in dynamic) return listOfNotNull(health)
             val none = "set base_url, or list this provider's servers under [[$table.upstreams]]"
             return listOfNotNull(TopologyFinding("$table.base_url", none).takeIf { provider.baseUrl.isBlank() })
         }
@@ -43,27 +88,17 @@ internal class UpstreamChecks(private val providers: Map<String, ProviderConfig>
                 .takeIf { names.distinct().size != names.size },
         ).map { TopologyFinding("$table.upstreams", it) }
         val each = listed.indices.flatMap { at -> entry("$table.upstreams[$at]", listed[at]) }
-        val health = TopologyFinding("$table.health_seconds", "must be 1 or more: the seconds between health checks")
-            .takeIf { provider.healthSeconds < 1 }
         return whole + each + listOfNotNull(health)
     }
 
     private fun entry(path: String, upstream: UpstreamConfig): List<TopologyFinding> = listOfNotNull(
         TopologyFinding("$path.name", "must be a letter or digit, then letters, digits, '.', '_' or '-'")
-            .takeUnless { nameShape.matches(upstream.name) },
+            .takeUnless { UpstreamRules.validName(upstream.name) },
         TopologyFinding("$path.url", "must be the server's API root, as in \"http://10.0.0.21:8080/v1\"")
-            .takeUnless { reachable(upstream.url) },
+            .takeUnless { UpstreamRules.validUrl(upstream.url) },
+        TopologyFinding("$path.health_path", "must be a path starting with '/', as in \"/health\"")
+            .takeIf { upstream.healthPath != null && !UpstreamRules.validHealthPath(upstream.healthPath) },
     )
-
-    /** Whether [url] is an http or https address with a host, which is all a request can be sent to. */
-    private fun reachable(url: String): Boolean {
-        val parsed = try {
-            URI(url)
-        } catch (_: URISyntaxException) {
-            return false
-        }
-        return (parsed.scheme == "http" || parsed.scheme == "https") && !parsed.host.isNullOrBlank()
-    }
 }
 
 /** How often a pool asks each of its servers `/health` when its provider sets no `health_seconds`. */

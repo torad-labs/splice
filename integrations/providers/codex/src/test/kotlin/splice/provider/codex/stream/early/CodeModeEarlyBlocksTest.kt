@@ -32,10 +32,12 @@ class CodeModeEarlyBlocksTest {
             run.sink.violations.forEach { fail -> throw AssertionError("seed $seed: $fail\n${run.log}") }
             run.sink.writes().forEach { block ->
                 assertEquals(1, block.stops, "seed $seed: a Write block closes once\n${run.log}")
-                val input = runCatching { Json.parseToJsonElement(block.input.toString()).jsonObject }.getOrNull()
+                val input = runCatching { Json.parseToJsonElement(block.input.toString()).jsonObject }.getOrElse {
+                    throw AssertionError("seed $seed: ${block.input} is not valid JSON\n${run.log}", it)
+                }
                 val claimed = run.finished[block.id]
                 assertTrue(
-                    input != null && (NOT_WRITTEN in input || input == claimed),
+                    NOT_WRITTEN in input || input == claimed,
                     "seed $seed: ${block.input} is neither refused nor the claimed call $claimed\n${run.log}",
                 )
                 assertTrue(!block.insideRound, "seed $seed: a Write block opened inside a round block\n${run.log}")

@@ -9,6 +9,7 @@ package splice.sessions.peer.helper
 
 import kotlinx.coroutines.CoroutineDispatcher
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.core.util.WallClock
@@ -82,14 +83,21 @@ public class PeerHelper(
         if (owner != null && !helpers.live(owner)) return HelperStart.Failed("the peer's native owner no longer runs")
         val peer = RecordPeer(config.name, config.sessionId, config.cwd, owner)
         val files = PeerStateFiles(setup.stateDir, setup.name)
+        val listed = !store.inboxRouting.usesReturnHelper(setup.name)
         return when (val lock = lock(files)) {
-            is LockTry.Held -> bind(config, peer, files, lock.lock)
+            is LockTry.Held -> bind(config, peer, files, lock.lock, listed)
             LockTry.Busy -> HelperStart.AlreadyRunning
             is LockTry.Refused -> HelperStart.Failed(lock.reason)
         }
     }
 
-    private fun bind(config: PeerConfig, peer: RecordPeer, files: PeerStateFiles, lock: HelperLock): HelperStart {
+    private fun bind(
+        config: PeerConfig,
+        peer: RecordPeer,
+        files: PeerStateFiles,
+        lock: HelperLock,
+        listed: Boolean,
+    ): HelperStart {
         val log = HelperLog(files.helperLog, clock)
         val self = setup.anchor?.let { helpers.of(it, clock()) } ?: helpers.self(clock())
         val socket = setup.sockets.pathFor(self.pid)
@@ -97,7 +105,8 @@ public class PeerHelper(
             is SocketBind.Bound -> {
                 if (!setup.sockets.inClientFolder(socket)) log.note("socket outside the client folder: no receipts")
                 val token = HexFormat.of().formatHex(ByteArray(PEER_TOKEN_BYTES).also(random::nextBytes))
-                val record = PeerRegistryRecord(PeerRegistryFiles(setup.registryDirs), peer, self, socket, clock)
+                val filesForRegistry = PeerRegistryFiles(setup.registryDirs)
+                val record = PeerRegistryRecord(filesForRegistry, peer, self, socket, clock, listed)
                 val parts = HelperParts(bound.channel, socket, token, record, log, peer.owner)
                 publish(RunningHelper(config, parts, files, setup, lock), self)
             }
@@ -135,7 +144,8 @@ public class PeerHelper(
             val channel = FileChannel.open(files.lock, options, mode)
             val held = try {
                 channel.tryLock()
-            } catch (_: OverlappingFileLockException) {
+            } catch (failure: OverlappingFileLockException) {
+                HandledFailures.record("peer_helper.try_lock", failure)
                 null
             }
             if (held == null) channel.close()
@@ -193,15 +203,21 @@ public class RunningHelper internal constructor(
 
     /** Whether peer.json or the webhook secret changed or went since the last look; a change re-reads [config]. A
      *  read that fails keeps the last answer, so a passing read error is never taken for a revoke. */
-    public fun look(): PeerFileState {
-        val reread = Cancellables.runCatchingCancellable { PeerStore(setup.settingsDir).get(setup.name) }
-        reread.exceptionOrNull()?.let { parts.log.error("peer.json", it) }
-        return reread.fold(onSuccess = ::changeTo, onFailure = { PeerFileState.SAME })
-    }
+    public fun look(): PeerFileState =
+        Cancellables.runCatchingCancellable { PeerStore(setup.settingsDir).get(setup.name) }.fold(
+            onSuccess = ::changeTo,
+            onFailure = { failure ->
+                parts.log.error("peer.json", failure)
+                PeerFileState.SAME
+            },
+        )
 
     /** Stops accepting, then removes the record, the key file, the socket and helper.json, and releases the lock. */
     public fun close() {
-        Cancellables.discard(Cancellables.runCatchingCancellable { parts.server.close() }, "the socket is removed next")
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable { parts.server.close() },
+            "peer_helper.close_server",
+        )
         parts.record.withdraw()?.let { parts.log.note("withdraw failed", it) }
         val removed = Cancellables.runCatchingCancellable {
             Files.deleteIfExists(parts.socket)
@@ -226,6 +242,12 @@ public class RunningHelper internal constructor(
     private fun fingerprint(peer: PeerConfig): String {
         val secret = peer.webhook?.secretFile?.let(peerDir::resolve)?.takeIf { Files.isRegularFile(it) }
         val secretAt = Cancellables.runCatchingCancellable { secret?.let { Files.getLastModifiedTime(it).toMillis() } }
-        return "$peer\n" + secretAt.fold(onSuccess = { it ?: 0L }, onFailure = { 0L })
+        return "$peer\n" + secretAt.fold(
+            onSuccess = { it ?: 0L },
+            onFailure = { failure ->
+                HandledFailures.record("peer_helper.secret_mtime", failure)
+                0L
+            },
+        )
     }
 }

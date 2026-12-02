@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
+import splice.core.util.HandledFailures
 import java.io.InputStream
 import java.net.InetSocketAddress
 import java.nio.file.Path
@@ -105,7 +106,8 @@ class OAuthPasteReaderTest {
     /** The next prompt's read, the prompter's own call, or null when no line reaches it in time. */
     private fun nextPromptLine(): String? = try {
         prompter.submit<String?> { readlnOrNull() }.get(NEXT_LINE_MS, TimeUnit.MILLISECONDS)
-    } catch (_: TimeoutException) {
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("test.oauth_paste_reader.next_line_timeout", failure)
         null
     }
 

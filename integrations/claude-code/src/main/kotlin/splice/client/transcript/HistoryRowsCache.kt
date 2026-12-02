@@ -12,6 +12,7 @@ import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
 import splice.core.util.FileIdentity
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.channels.Channels
 import java.nio.file.Files
@@ -184,7 +185,8 @@ internal class HistoryRowsCache(private val heap: HeapReservations? = null) {
     private fun row(line: String): HistoryRow? {
         val record = try {
             json.parseToJsonElement(line) as? JsonObject
-        } catch (_: SerializationException) {
+        } catch (failure: SerializationException) {
+            HandledFailures.record("history_rows_cache.parse_line", failure)
             null
         } ?: return null
         val id = JsonScalars.str(record, "sessionId")

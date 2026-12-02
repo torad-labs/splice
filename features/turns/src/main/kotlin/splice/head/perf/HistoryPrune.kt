@@ -26,6 +26,7 @@ import splice.core.perf.PerfFiles
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -57,7 +58,7 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
         if (!AsyncFileIo.awaitDirectory(stateDir)) stop("pending turn-statistics writes did not settle")
         val ready = CountDownLatch(1)
         val result = AtomicReference<Result<Unit>?>(null)
-        val queued = AsyncFileIo.submit {
+        val queued = AsyncFileIo.submit(owner = stateDir) {
             try {
                 result.set(Cancellables.runCatchingCancellable { sweep(momentMs, stateDir, archiveDir) })
             } finally {
@@ -157,12 +158,16 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
         return stamp == null || stamp >= momentMs
     }
 
-    private fun records(dir: Path): List<Path> = try {
-        Files.newDirectoryStream(dir).use { entries ->
-            entries.filter { PerfFiles.isRecord(it.fileName.toString()) }.toList()
+    private fun records(dir: Path): List<Path> {
+        if (!Files.exists(dir)) return emptyList()
+        return try {
+            Files.newDirectoryStream(dir).use { entries ->
+                entries.filter { PerfFiles.isRecord(it.fileName.toString()) }.toList()
+            }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("history_prune.list_dir", failure, log)
+            emptyList()
         }
-    } catch (_: NoSuchFileException) {
-        emptyList()
     }
 
     private data class Weighed(val turns: Long, val bytes: Long, val kept: Long)

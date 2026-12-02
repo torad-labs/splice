@@ -6,6 +6,7 @@ package splice.app.sources
 import kotlinx.serialization.Serializable
 import splice.core.perf.PerfArchiveName
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -34,7 +35,8 @@ internal class PerfFileMarks {
             val size = Files.size(path)
             PerfFileMark(path, key, size, checksum(path, size))
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_file_marks.read", failure)
         null
     }
 
@@ -73,7 +75,8 @@ internal class PerfSourceStamp(
                 else -> now.size == mark.size && now.checksum == mark.checksum
             }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("perf_source_stamp.holds", failure)
         false
     }
 
@@ -93,9 +96,11 @@ internal class PerfSourceStamp(
                 now.any { file -> file.path != growing && brings(file, now) } -> PerfFilesSince.ADDED
                 else -> PerfFilesSince.KEPT
             }
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_source_stamp.since_missing", failure)
             null
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_source_stamp.since_io", failure)
             PerfFilesSince.REWRITTEN
         }
     }
@@ -146,17 +151,22 @@ internal class PerfReadFiles(
 
     /** Every file the source reads right now, or null when the archive directory cannot be listed. */
     fun list(): List<Path>? {
-        val archives = archiveDir?.let { dir ->
-            try {
-                Files.newDirectoryStream(dir).use { stream -> stream.toList() }
-                    .filter { archiveName.rotatedAt(it.fileName.toString()) != null }
-            } catch (_: NoSuchFileException) {
-                emptyList()
-            } catch (_: IOException) {
-                return null
-            }
-        }.orEmpty()
+        val archives = archiveDir?.let { dir -> listArchives(dir) ?: return null }.orEmpty()
         return archives + generations.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+    }
+
+    private fun listArchives(dir: Path): List<Path>? {
+        if (!Files.exists(dir)) return emptyList()
+        return try {
+            Files.newDirectoryStream(dir).use { stream -> stream.toList() }
+                .filter { archiveName.rotatedAt(it.fileName.toString()) != null }
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("perf_read_files.list_missing", failure)
+            emptyList()
+        } catch (failure: IOException) {
+            HandledFailures.record("perf_read_files.list_io", failure)
+            null
+        }
     }
 
     /** A stamp taken earlier, from its [marks], judged against this source's live file. */
@@ -205,7 +215,16 @@ internal class PerfReadFiles(
      *  null is the normal reading and rotation is judged by comparing the SAME two reads before and after, so a null
      *  on both passes correctly reports 'no rotation'. */
     fun keys(): List<Any?> = generations.map { generation ->
-        try { Files.getAttribute(generation, "fileKey") } catch (_: IOException) { null }
+        if (!Files.exists(generation)) {
+            null
+        } else {
+            try {
+                Files.getAttribute(generation, "fileKey")
+            } catch (failure: IOException) {
+                HandledFailures.record("perf_read_files.file_key", failure)
+                null
+            }
+        }
     }
 }
 

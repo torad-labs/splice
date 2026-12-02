@@ -18,6 +18,7 @@
 // end reads only what was appended after it.
 package splice.core.storage
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -142,7 +143,8 @@ internal class BackwardLines {
     fun <T : Any> open(file: Path, visit: FileVisit<T>): T? {
         val channel = try {
             FileChannel.open(file, StandardOpenOption.READ)
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("backward_lines.file_absent", failure)
             return null
         }
         return channel.use { visit.file(LineFile(ChannelReads(it, file))) }

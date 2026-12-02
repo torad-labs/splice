@@ -35,6 +35,7 @@ import splice.head.perf.PerfFailure
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.head.perf.PerfTranscriptIds
+import splice.head.perf.TurnObserverRows
 import splice.head.perf.UsageObservation
 import splice.head.usage.RetiredTurns
 import splice.head.usage.ServedTurnReport
@@ -94,6 +95,9 @@ internal class TurnTelemetry(
         try {
             drive.channel.finishPacing(clock = clock)
         } finally {
+            // reply-stream: every ending goes through here once, so the live turn is closed here. A row written ahead of
+            // its error frame (DR-128) leaves the end to that frame, or to the slot's release when it never comes.
+            drive.channel.live?.close(errorFollows = ending != null)
             if (!drive.collectPerf.hold(this@TurnTelemetry, outcomeTag, rateLimited, failure, ending)) {
                 recordSnapshot(drive, outcomeTag, rateLimited, failure, ending)
             }
@@ -176,7 +180,7 @@ internal class TurnTelemetry(
                 outcomeTag,
                 drive.meta.compact,
                 session,
-                PerfAccount(accountLabel, account?.cacheCold == true),
+                PerfAccount(accountLabel, account?.cacheCold == true, spend.price),
                 // V4-117: the cause and the loop's own attempt count ride the row beside the tag. The
                 // outcome TAG is not replaced — it is what the operator already greps — so this is an
                 // addition to the row, never a change to the string that identifies it.
@@ -206,7 +210,9 @@ internal class TurnTelemetry(
         }
         // V4-134: the turn's end goes to the console only once its row exists, carrying that row's
         // key, so the stream never names a row /api/perf/turns has not been handed.
-        served?.ended(drive.meta, outcomeTag, snap, ServedWay(drive.route?.served(), drive.speed))
+        val way = ServedWay(drive.route?.served(), drive.speed, drive.watchdog.timedOut)
+        served?.ended(drive.meta, outcomeTag, snap, way)
+        TurnObserverRows.complete(drive.perf, outcomeTag, snap, drive.emitter.stopReason)
         events.turnEnded(rowTs.toString(), outcomeTag, drive.meta.scope.sessionId)
         toolsOpened(drive)
         spend.spend(rowTs, drive.upstreamModel, snap.counters, accountLabel, outcomeTag)
@@ -272,7 +278,7 @@ internal class TurnTelemetry(
             tag,
             meta.compact,
             session,
-            account = PerfAccount(refusal.account),
+            account = PerfAccount(refusal.account, price = spend.price),
             transcript = PerfTranscriptIds(
                 turns = PerfTurnIds(trace = trace?.turnId),
                 sessionId = meta.scope.sessionId,
@@ -283,6 +289,7 @@ internal class TurnTelemetry(
         val rowTs = perfStats.record(rowMeta, snap)
         served?.ended(meta, tag, snap)
         // V4-134: a local refusal is a turn that ended too — it has a perf row, so it has a turn.end.
+        TurnObserverRows.complete(perf, tag, snap)
         events.turnEnded(rowTs.toString(), tag, meta.scope.sessionId)
         // The tag is printed VERBATIM, the same spelling the perf row carries
         // (kt-outcome-tag-single-source, V4-99). It used to be `substringAfter("error:")`, which

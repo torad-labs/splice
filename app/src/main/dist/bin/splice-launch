@@ -14,9 +14,9 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-27"
+SPLICE_SHIM_VERSION="shim-33"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
-SPLICE_GATEWAY_VERSION="0.6.4"
+SPLICE_GATEWAY_VERSION="0.7.0"
 
 NL='
 '
@@ -201,6 +201,17 @@ terminal_pane() {
       ;;
   esac
   return 1
+}
+
+# shim-28: a launch is recorded at the address Claude Code sends its turns to, by Claude Code's own precedence: the
+# Mantle base URL when CLAUDE_CODE_USE_MANTLE=1 (the door, whose recipe unsets ANTHROPIC_BASE_URL), else
+# ANTHROPIC_BASE_URL. Head recipes clear the Mantle switch, so a head's launch records what it did before.
+turns_base_url() {
+  if [ "${CLAUDE_CODE_USE_MANTLE-}" = 1 ]; then
+    printf '%s' "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL-}"
+  else
+    printf '%s' "${ANTHROPIC_BASE_URL-}"
+  fi
 }
 
 # record_launch HEAD BASE_URL KIND — ownership by this process's pid, which exec keeps.
@@ -480,6 +491,112 @@ supervise_daemon() {
   done
 }
 
+# With a container-owned socket set, the selection is a release ID, not a pathname or a mutable jar.
+# The parent holds the descriptors even if a candidate fails before becoming the active worker.
+co_selection() {
+  co_choice=$SPLICE_CONTAINER_RELEASES/selected
+  if [ ! -f "$co_choice" ] || [ -L "$co_choice" ]; then
+    warn "splice: container releases require a regular selected file"
+    return 1
+  fi
+  co_name=$(cat "$co_choice") || return 1
+  case "$co_name" in ''|.|..|*[!a-zA-Z0-9._-]*) warn "splice: invalid container release ID"; return 1 ;; esac
+  co_dir=$SPLICE_CONTAINER_RELEASES/$co_name
+  if [ -L "$co_dir" ] || [ -L "$co_dir/splice.jar" ] || [ -L "$co_dir/splice.toml" ] ||
+     [ ! -f "$co_dir/splice.jar" ] || [ ! -r "$co_dir/splice.jar" ] ||
+     [ ! -f "$co_dir/splice.toml" ] || [ ! -r "$co_dir/splice.toml" ]; then
+    warn "splice: container release '$co_name' must hold a regular splice.jar and splice.toml"
+    return 1
+  fi
+  printf '%s\n' "$co_dir"
+}
+
+co_spawn() {
+  co_pending_release=$1
+  co_recovery=${2-}
+  co_ticket=$((co_ticket + 1))
+  eval "set -- $sd_argv"
+  SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$co_active \
+  SPLICE_CONFIG=$co_pending_release/splice.toml SPLICE_CONTAINER_RUN=$co_run SPLICE_CONTAINER_TICKET=$co_ticket \
+  SPLICE_CONTAINER_PREDECESSOR=$co_active_ticket SPLICE_CONTAINER_RECOVERY=$co_recovery \
+    sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" \
+      -jar "$co_pending_release/splice.jar" socket-worker-v3 &
+  co_pending=$!
+  sd_all="$sd_all $co_pending"
+  warn "splice: starting container release ${co_pending_release##*/} (pid $co_pending)"
+}
+
+co_promote() {
+  [ -n "$co_pending" ] && [ -f "$co_run/$co_ticket.ready" ] || return 0
+  co_active=$co_pending
+  co_active_ticket=$co_ticket
+  co_good=$co_pending_release
+  co_rollback=""
+  co_pending=""
+  warn "splice: container release ${co_good##*/} is ready"
+}
+
+co_roll() {
+  [ -n "$co_active" ] && [ -z "$co_pending" ] || return 0
+  co_next=$(co_selection) || return 0
+  [ "$co_next" != "$co_good" ] || return 0
+  co_spawn "$co_next"
+}
+
+co_failed() {
+  [ -n "$co_good" ] && [ -z "$co_rollback" ] || return 1
+  if [ ! -f "$co_run/$co_ticket.requested" ] && sd_ours "$co_active"; then
+    warn "splice: candidate did not reach handover; the active container worker was left serving"
+    co_pending=""
+    return 0
+  fi
+  warn "splice: candidate did not become ready; starting the last ready release"
+  co_rollback=yes
+  co_spawn "$co_good" yes
+}
+
+co_stop() {
+  trap '' HUP TERM INT USR1
+  sd_signal_all
+  wait
+}
+
+supervise_container() {
+  case "$SPLICE_CONTAINER_RELEASES" in /*) ;; *) fail "splice: SPLICE_CONTAINER_RELEASES must be absolute" ;; esac
+  [ "$(uname -s)" = Linux ] && [ "${LISTEN_PID-}" = "$$" ] && [ -n "${LISTEN_FDS-}" ] &&
+    [ -n "${LISTEN_FDNAMES-}" ] && command -v ps >/dev/null 2>&1 &&
+    [ "${SPLICE_HANDOVER-}" != off ] || fail "splice: container handover requires Linux and named inherited sockets"
+  co_initial=$(co_selection) || exit 1
+  co_run=$(mktemp -d) || exit 1
+  sd_argv=$(quote_words "$@")
+  sd_all=""
+  co_active=""
+  co_active_ticket=""
+  co_pending=""
+  co_good=""
+  co_rollback=""
+  co_ticket=0
+  trap 'co_roll' HUP
+  trap 'co_promote' USR1
+  trap 'co_stop; exit 143' TERM INT
+  trap 'rm -rf -- "$co_run"' EXIT
+  co_spawn "$co_initial"
+  while :; do
+    co_promote
+    co_watched=${co_pending:-$co_active}
+    wait "$co_watched"
+    co_status=$?
+    # A trap can interrupt wait before the watched worker exits. Only a departed worker is a failure.
+    if sd_ours "$co_watched"; then continue; fi
+    if [ "$co_watched" = "$co_pending" ] && co_failed; then continue; fi
+    # If no known-good worker can start, do not cut any retiring worker's accepted connections.
+    warn "splice: no ready container worker (exit $co_status)"
+    trap '' HUP USR1
+    wait
+    exit 1
+  done
+}
+
 # Required daemon diagnostics follow the caller's options, so a custom heap does not disable them. The resolved dump
 # and GC log paths are one argv item each, never split with the caller's whitespace-delimited options. Runs in a
 # function: it rebuilds the positional parameters, and the caller's are not its own.
@@ -488,6 +605,13 @@ exec_cli() {
     ec_gc=$(gc_log_flag)
     set -f
     # shellcheck disable=SC2086
+    if [ -n "${SPLICE_CONTAINER_RELEASES-}" ]; then
+      [ "$#" -eq 1 ] || fail "splice: container owner must start with just 'daemon'"
+      set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
+        -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"}
+      set +f
+      supervise_container "$@"
+    fi
     set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
       -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"} -jar "$JAR" "$@"
     set +f
@@ -511,10 +635,12 @@ exec_cli() {
 
 # ---- the admin command, and sign-in ------------------------------------------------------------------------
 
-# Invoked as `splice` (the admin command): pass every subcommand straight to the CLI
-# (setup, status, dashboard, login <head>, install, …). The CLI self-manages the daemon.
+# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
+# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
+# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
+# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
 if [ "$HEAD" = splice ]; then
-  need_jar
+  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
   if [ "${1-}" = login ]; then
     shift
     head=$(login_head "$@")
@@ -533,7 +659,7 @@ head_login() {
   set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" -jar "$JAR" login "$HEAD" "$@"
   exec_argv "$JAVA" "$@"
 }
-if [ "${1-}" = login ] && [ "$HEAD" != claude ]; then head_login "$@"; fi
+if [ "${1-}" = login ] && [ "$HEAD" != claude ] && [ "$HEAD" != claude-splice ]; then head_login "$@"; fi
 
 # ---- talking to the daemon ---------------------------------------------------------------------------------
 
@@ -600,7 +726,14 @@ auth_config() {
 # A listener is valid only when it is splice and its version matches the installed JAR/shim. New daemons can shut
 # themselves down cleanly for an automatic upgrade. Legacy daemons without that route fail loudly instead of
 # silently serving an incompatible API forever.
+#
+# The supervising unit's own daemon is replaced by its unit (restart_through_unit): systemd stops it, which drains
+# its turns, and starts the next at once with the restart counter reset. Asked to shut itself down, with the unit
+# started after, the start reached a unit still active in its shutdown tail, a no-op, and the daemon's exit then
+# waited out the unit's restart backoff: V4-243 for `splice restart`, and on Nov 21, 2026 an install's first launch,
+# 46 s at the sixth restart.
 replace_stale_daemon() {
+  # replace_stale_daemon UNIT MANAGER_HOME PRESENT
   rsd_running=$(health_field version)
   [ -n "$rsd_running" ] || fail "splice: port $CONTROL_PORT is occupied by a non-splice or malformed health endpoint"
   [ "$rsd_running" = "$SPLICE_GATEWAY_VERSION" ] && return 0
@@ -608,6 +741,10 @@ replace_stale_daemon() {
   [ -n "$rsd_key" ] || fail "splice: daemon version $rsd_running is stale, but $KEY_FILE is unavailable; stop it and retry"
   refuse_unbootable_config "$rsd_running"
   warn "splice: replacing stale daemon $rsd_running with $SPLICE_GATEWAY_VERSION…"
+  if [ "${3-}" = 1 ] && same_home "${2-}" && unit_defaults; then
+    restart_through_unit "$1"
+    return 0
+  fi
   rsd_status=$(auth_config "$rsd_key" | curl -s -m 3 -K - -X POST -o /dev/null -w '%{http_code}' "$CONTROL/api/daemon/shutdown" 2>/dev/null) || rsd_status=000
   case $rsd_status in
     000 | [45]??) fail "splice: stale daemon cannot self-stop; terminate it once, then retry" ;;
@@ -679,6 +816,28 @@ $rue_text
 EOF
   blank "$MANAGED_HOME" && MANAGED_HOME=$(passwd_home)
   return 0
+}
+
+# The unit restarted whole, and the daemon it then runs waited for: HEALTH_JSON is that daemon's answer when this
+# returns, so start_through_unit after it has nothing to start.
+restart_through_unit() {
+  SUPERVISOR_UNIT=$1
+  (
+    if [ -z "${XDG_RUNTIME_DIR-}" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ] && [ -d "/run/user/$(id -u)" ]; then
+      XDG_RUNTIME_DIR=/run/user/$(id -u)
+      export XDG_RUNTIME_DIR
+    fi
+    systemctl --user restart "$SUPERVISOR_UNIT" >/dev/null 2>&1
+  ) || true # the wait below reports the outcome; a failed restart never answers with the installed version
+  rtu_wait=${SPLICE_UNIT_WAIT_SECONDS:-30}
+  case $rtu_wait in '' | *[!0-9]*) rtu_wait=30 ;; esac
+  rtu_deadline=$(($(date +%s) + rtu_wait))
+  while [ "$(date +%s)" -lt "$rtu_deadline" ]; do
+    HEALTH_JSON=$(health)
+    [ -n "$HEALTH_JSON" ] && [ "$(health_field version)" = "$SPLICE_GATEWAY_VERSION" ] && return 0
+    nap 0.2
+  done
+  fail "splice: $1 did not come back answering /health with $SPLICE_GATEWAY_VERSION within ${rtu_wait}s. See: systemctl --user status $1; journalctl --user -u $1 -n 50"
 }
 
 start_through_unit() {
@@ -830,6 +989,19 @@ request_launch() {
   # shim-20, MCP hub step 6: this shell's pid, which exec keeps for Claude Code, names the launch to the hub.
   set -- --data-urlencode "launch=$$" "$@"
   if [ -n "${CLAUDE_CONFIG_DIR+x}" ]; then set -- --data-urlencode "inheritedConfigDir=$CLAUDE_CONFIG_DIR" "$@"; fi
+  # shim-30 (#791): this shell's NO_PROXY and no_proxy, which the launch keeps beside loopback in what it sets
+  # (LaunchAmbient): the daemon's own environment is not this shell's.
+  if [ -n "${NO_PROXY-}" ]; then set -- --data-urlencode "noProxy=$NO_PROXY" "$@"; fi
+  if [ -n "${no_proxy-}" ]; then set -- --data-urlencode "noProxy=$no_proxy" "$@"; fi
+  # Only read shell identifiers with the label prefix, and never evaluate their values as code.
+  for rl_name in $(export -p | LC_ALL=C sed -n 's/^export \(SPLICE_LABEL_[A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C sort -u); do
+    eval 'rl_present=${'"$rl_name"'+set}'
+    [ "$rl_present" = set ] || continue
+    eval 'rl_value=${'"$rl_name"'}'
+    set -- "$@" --data-urlencode "label=${rl_name#SPLICE_LABEL_}=$rl_value"
+  done
+  if [ -n "${SPLICE_MODS_OFF-}" ]; then set -- "$@" --data-urlencode "modsOff=$SPLICE_MODS_OFF"; fi
+  if [ -n "${SPLICE_NO_HOLD-}" ]; then set -- "$@" --data-urlencode "noHold=$SPLICE_NO_HOLD"; fi
   rl_try=0
   rl_delays=$LAUNCH_BUSY_DELAYS
   while :; do
@@ -896,6 +1068,33 @@ drop_own_token() {
   dot_mgmt=""
 }
 
+# The caller's ANTHROPIC_CUSTOM_HEADERS without blank lines or LaunchAmbient's planted headers, which an
+# outer session leaves behind and the recipe names again for this one. Keep a wrapper's x-splice-wrapper.
+# Read here, not sent: a caller header can hold a secret. Answered in CALLER_HEADERS.
+caller_headers() {
+  CALLER_HEADERS=""
+  ch_rest=${ANTHROPIC_CUSTOM_HEADERS-}
+  while [ -n "$ch_rest" ]; do
+    case $ch_rest in
+      *"$NL"*) ch_line=${ch_rest%%"$NL"*}; ch_rest=${ch_rest#*"$NL"} ;;
+      *) ch_line=$ch_rest; ch_rest="" ;;
+    esac
+    ch_name=$(printf '%s' "${ch_line%%:*}" | tr -d ' \t' | tr '[:upper:]' '[:lower:]')
+    case $ch_name in
+      '' | x-splice-client | x-splice-client-wall-ms | x-splice-client-window | x-splice-launch-proof | x-splice-launch-owner) ;;
+      x-splice-no-hold) blank "${SPLICE_NO_HOLD-}" && CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
+      *) CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
+    esac
+  done
+}
+
+# The headers a launched session sends: the caller's (CALLER_HEADERS), then [$1], the recipe's. Answered in
+# MERGED_HEADERS, empty when both are.
+merged_headers() {
+  MERGED_HEADERS=$CALLER_HEADERS
+  [ -z "$1" ] || MERGED_HEADERS=${MERGED_HEADERS:+$MERGED_HEADERS$NL}$1
+}
+
 # Reads LAUNCH_RECIPE into the environment (exports and unsets, by name) and the positional parameters (the argv), and
 # runs it: a function's positional parameters are its own, so the argv has to be exec'd from in here.
 # Claude Code's own subcommands, as `claude --help` lists them under Commands on 2.1.296. One of these as the first
@@ -917,7 +1116,9 @@ native_subcommand() {
 # its thinking keeps that bound, and a launch with none set gets the recipe's value.
 apply_recipe() {
   drop_own_token
+  caller_headers
   ar_thinking=${MAX_THINKING_TOKENS-}
+  ar_cache_ttl=${CLAUDE_CODE_PROMPT_CACHE_TTL-}
   ar_argc=0
   ar_warning=""
   ar_end=0
@@ -939,6 +1140,12 @@ apply_recipe() {
         case $ar_name in
           '' | [0-9]* | *[!A-Za-z0-9_]*) warn "splice: ignoring malformed env key from daemon: '$ar_name'" ;;
           MAX_THINKING_TOKENS) [ -n "$ar_thinking" ] || { unescape "${ar_rest#*=}"; export "$ar_name=$UNESCAPED"; } ;;
+          CLAUDE_CODE_PROMPT_CACHE_TTL) [ -n "$ar_cache_ttl" ] || { unescape "${ar_rest#*=}"; export "$ar_name=$UNESCAPED"; } ;;
+          ANTHROPIC_CUSTOM_HEADERS)
+            unescape "${ar_rest#*=}"
+            merged_headers "$UNESCAPED"
+            if [ -n "$MERGED_HEADERS" ]; then export "$ar_name=$MERGED_HEADERS"; else unset "$ar_name"; fi
+            ;;
           *) unescape "${ar_rest#*=}"; export "$ar_name=$UNESCAPED" ;;
         esac
         ;;
@@ -960,7 +1167,7 @@ EOF
   [ "$ar_end" -eq 1 ] && [ "$ar_argc" -gt 0 ] || fail "splice: launch failed: the recipe from the daemon is cut short"
   [ -z "$ar_warning" ] || warn "splice: $ar_warning"
   [ "$ar_native" = 1 ] && exec_argv "$ar_bin" "$@"
-  record_launch "$HEAD" "${ANTHROPIC_BASE_URL-}" session
+  record_launch "$HEAD" "$(turns_base_url)" session
   exec_argv "$@"
 }
 
@@ -1071,8 +1278,9 @@ main() {
   fi
   need_curl
   HEALTH_JSON=$(health)
-  [ -z "$HEALTH_JSON" ] || replace_stale_daemon
-  if [ "$managed" = 1 ]; then start_through_unit "$unit" "$MANAGED_HOME" "$present"; else start_through_unit "$unit" "" "$present"; fi
+  if [ "$managed" = 1 ]; then rsd_home=$MANAGED_HOME; else rsd_home=""; fi
+  [ -z "$HEALTH_JSON" ] || replace_stale_daemon "$unit" "$rsd_home" "$present"
+  start_through_unit "$unit" "$rsd_home" "$present"
   cold_start
   handshake
   warnings

@@ -10,6 +10,8 @@
 package splice.lifecycle.upgrade
 
 import splice.core.terminal.TerminalOutput
+import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
+import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import java.nio.file.Path
 
 private const val MAX_WAIT_MS = 30L * 60 * 1000
@@ -116,9 +118,17 @@ internal class UpgradeDaemon(
      *  V4-220: the release activated AFTER [waitIdle], and a compaction that started meanwhile is the one
      *  turn a restart must not cut, so either path first takes the wait the console's restart and `splice
      *  restart` take (CompactionWait). [now] skips it, as `--now` skips [waitIdle]. */
-    fun restart(liveJar: Path, version: String, now: Boolean): DaemonRestarted {
-        if (!now) CompactionWait(output, inflight, pacing.pollMs).await()
-        if (unit.supervises(liveJar)) {
+    fun restart(liveJar: Path, version: String, now: Boolean, waitAll: Boolean = false): DaemonRestarted {
+        val supervises = unit.supervises(liveJar)
+        if (!now) {
+            val mode = when {
+                waitAll -> CompactionWaitMode.ALL_REQUESTED
+                supervises -> CompactionWaitMode.STOPS_WHOLE_ONLY
+                else -> CompactionWaitMode.ALL_NO_UNIT
+            }
+            CompactionWait(output, inflight, pacing.pollMs).await(mode)
+        }
+        if (supervises) {
             unit.restart()
         } else {
             restartVerb(version)
@@ -144,4 +154,17 @@ internal class UpgradeDaemon(
     /** The release's own doctor, on the live jar: true only when it finds nothing red. */
     fun doctor(java: String, jar: Path): Boolean =
         process(listOf(java, "-jar", jar.toString(), "doctor"), true).code == 0
+
+    /** The release's own aftercare (UpgradeAftercare), on the live jar: its lines are said when it ran; a jar that has
+     *  no aftercare (an older release, after `--to` went back) answers with its usage and nothing is said. */
+    fun aftercare(java: String, jar: Path, auto: Boolean, interactive: Boolean = System.console() != null) {
+        val command = listOf(java, "-jar", jar.toString(), "upgrade", AFTERCARE_FLAG) +
+            listOfNotNull(AFTERCARE_AUTO_FLAG.takeIf { auto })
+        val inherit = !auto && interactive
+        val ran = process(command, inherit)
+        if (!inherit) {
+            val said = ran.stdout.trimEnd('\n')
+            if (ran.code == 0 && said.isNotEmpty()) said.lines().forEach(output::line)
+        }
+    }
 }

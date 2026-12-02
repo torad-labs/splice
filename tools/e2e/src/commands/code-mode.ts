@@ -2255,8 +2255,8 @@ export function finalizeReceipt(receipt: string, artifactSha256: string, phase: 
     let text: string;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(receipt));
-    } catch {
-      const e = new SyntaxError("'utf-8' codec can't decode bytes"); // UnicodeDecodeError is a ValueError
+    } catch (err) {
+      const e = new SyntaxError("'utf-8' codec can't decode bytes", { cause: err }); // UnicodeDecodeError is a ValueError
       e.name = "UnicodeDecodeError";
       throw e;
     }

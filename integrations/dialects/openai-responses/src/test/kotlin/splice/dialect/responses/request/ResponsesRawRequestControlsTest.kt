@@ -22,12 +22,12 @@ class ResponsesRawRequestControlsTest {
     @Test
     fun `raw sampling controls survive alongside token and effort controls`() {
         val request = build(
-            ""","max_tokens":73,"temperature":0.35,"top_p":0.8,"output_config":{"effort":"low"}""",
+            ""","max_tokens":7300,"temperature":0.35,"top_p":0.8,"output_config":{"effort":"low"}""",
         )
 
         assertEquals("0.35", request["temperature"]?.jsonPrimitive?.content)
         assertEquals("0.8", request["top_p"]?.jsonPrimitive?.content)
-        assertEquals("73", request["max_output_tokens"]?.jsonPrimitive?.content)
+        assertEquals("7300", request["max_output_tokens"]?.jsonPrimitive?.content)
         assertNull(request["max_tokens"])
         assertEquals("low", request["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
     }

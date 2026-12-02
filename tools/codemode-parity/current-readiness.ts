@@ -16,6 +16,7 @@ import { cliControlFindings } from "./current-cli-proof";
 import { currentHistoryFindings } from "./current-history";
 import { sourceCliWitnessFindings, type CliSourceCaseWitness } from "./current-cli-source-profile";
 import type { CompilerScopeIdentity } from "./current-compiler-scope";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 const directory = import.meta.dir, repo = resolve(directory, "../..");
 export type CurrentReference = {
@@ -100,7 +101,7 @@ export async function observeCurrentReference(lock: CurrentReference): Promise<C
 async function evidenceFindings(entry: Artifact | undefined, label: string): Promise<string[]> {
   if (!entry || typeof entry.path !== "string") return [`${label}: evidence is missing`];
   try { const actual = await artifact(entry.path); return actual.sha256 === entry.sha256 && actual.bytes === entry.bytes ? [] : [`${label}: raw bytes changed`]; }
-  catch { return [`${label}: raw evidence is unavailable`]; }
+  catch (err) { recordHandledError("parity.readiness.verify-evidence", err); return [`${label}: raw evidence is unavailable`]; }
 }
 export async function currentSealKey(create: boolean): Promise<Uint8Array> {
   const git = Bun.spawnSync(["git", "rev-parse", "--git-common-dir"], { cwd: repo });
@@ -127,7 +128,7 @@ export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined,
   findings.push(...await evidenceFindings(receipt.nativeProvenance, "native provenance"), ...await evidenceFindings(receipt.regressionFloor, "current regression floor"));
   for (const execution of receipt.executions ?? []) for (const entry of execution.artifacts ?? []) findings.push(...await evidenceFindings(entry, execution.id));
   for (const [label, entry] of [["candidate jar", receipt.candidateJar], ["candidate native host", receipt.candidateNativeHost]] as const) {
-    try { if ((await identity(entry.path)).sha256 !== entry.sha256) findings.push(`${label}: artifact changed`); } catch { findings.push(`${label}: artifact is unavailable`); }
+    try { if ((await identity(entry.path)).sha256 !== entry.sha256) findings.push(`${label}: artifact changed`); } catch (err) { recordHandledError("parity.readiness.verify-artifact", err); findings.push(`${label}: artifact is unavailable`); }
   }
   try {
     const floor: Receipt = JSON.parse(await readFile(receipt.regressionFloor.path, "utf8"));
@@ -173,7 +174,7 @@ export async function currentReadiness(options: Map<string, string>): Promise<vo
     catch (error: any) { if (error.code === "ENOENT") findings.push("no current execution receipt; the historical 24-family receipt is only a bounded regression floor"); else throw error; }
     let key: Uint8Array;
     try { key = await currentSealKey(false); }
-    catch { findings.push("current qualification seal key is unavailable; execute candidate conformance first"); key = Buffer.alloc(32); }
+    catch (err) { recordHandledError("parity.readiness.seal-key", err); findings.push("current qualification seal key is unavailable; execute candidate conformance first"); key = Buffer.alloc(32); }
     findings.push(...await inspectCurrentReceipt(receipt, inputs, options, key));
   } catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
   if (locationValid) await writeCurrentProgress(receipt, [...new Set(findings)], evidence, inputs);

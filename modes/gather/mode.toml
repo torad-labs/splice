@@ -1,0 +1,14 @@
+# Request-lifecycle-only workspace context gatherer (modes/README.md): zero tools, zero UI, runs on session_start.
+name = "gather"
+summary = "Gathers compact project context from the workspace on a session's first turn (request lifecycle only, no UI or tools)."
+handler = "splice.modes.gather.GatherMode"
+kind = "door"
+tools = []
+on = false
+
+[hooks]
+order = 10
+
+[hooks.session_start]
+timeout_s = 5
+on_failure = "open"

@@ -24,7 +24,10 @@ import splice.client.mcp.PluginMcpJsonReader
 import splice.client.mcp.ProjectMcpServersReader
 import splice.client.mcp.RepoMcpJsonReader
 import splice.control.mcp.GlobalMcpServers
+import splice.core.config.StatePaths
+import splice.core.mcp.McpUserRegistry
 import splice.core.topology.DaemonConfig
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.launch.LaunchSpec
 import java.io.IOException
@@ -50,6 +53,7 @@ internal class McpGlobalRead(
     private val home: Path,
     private val log: LogSink = LogSink(System.err::print),
     private val temple: splice.client.mcp.TempleMcpEntry = splice.client.mcp.TempleMcpEntry(home),
+    private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
 ) : GlobalMcpServers {
     private val json = Json { ignoreUnknownKeys = true }
     private var lastFailure: String? = null
@@ -59,20 +63,15 @@ internal class McpGlobalRead(
 
     @Synchronized
     override fun inputs(): List<McpServerInput> {
+        val imported = registry.entries().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = declared().map { (name, entry) -> McpServerInput(name, entry) }
-        return (declared + temple.inputs()).associateBy(McpServerInput::name).values.toList()
+        return (imported + declared + temple.inputs()).associateBy(McpServerInput::name).values.toList()
     }
 
     private fun declared(): JsonObject {
         val file = home.resolve(".claude.json")
-        val text = try {
-            Files.readString(file)
-        } catch (_: NoSuchFileException) {
-            val present = Files.exists(file, LinkOption.NOFOLLOW_LINKS)
-            return empty(if (present) "global MCP configuration is unreadable" else null)
-        } catch (_: IOException) {
-            return empty("global MCP configuration is unreadable")
-        }
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return empty(null)
+        val text = readFileText(file) ?: return buildJsonObject {}
         val parsed = parse(text)
         val servers = parsed?.get("mcpServers") as? JsonObject
         return when {
@@ -83,9 +82,23 @@ internal class McpGlobalRead(
         }
     }
 
+    private fun readFileText(file: Path): String? = try {
+        Files.readString(file)
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("mcp_global_read.read_missing", failure)
+        val present = Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+        empty(if (present) "global MCP configuration is unreadable" else null)
+        null
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_global_read.read_config", failure)
+        empty("global MCP configuration is unreadable")
+        null
+    }
+
     private fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp_global_read.parse_config", failure)
         null
     }
 

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.PerfArchiveName
+import splice.core.testing.ChangeClock
 import splice.usage.perf.PerfRow
 import java.nio.file.Files
 import java.nio.file.Path
@@ -183,6 +184,8 @@ class PerfRowsCacheIntegrityTest {
         val modified = Files.getLastModifiedTime(file)
         val source = PerfRowsFileSource(file)
         assertEquals(listOf(1L, 2L), source.window(0).rows.map { it.ts })
+        // a same-size repair shows only in the file's change time, which two changes inside one tick share
+        ChangeClock.tickAfter(file)
         Files.writeString(file, "{\"ts\":9}\n{\"ts\":8}\n")
         Files.setLastModifiedTime(file, modified)
         assertEquals(listOf(9L, 8L), source.window(0).rows.map { it.ts })
@@ -198,6 +201,7 @@ class PerfRowsCacheIntegrityTest {
         val modified = Files.getLastModifiedTime(file)
         val source = PerfRowsFileSource(file)
         assertEquals(listOf(1L), source.window(0).rows.map { it.ts })
+        ChangeClock.tickAfter(file)
         Files.writeString(file, "{\"ts\":9}")
         Files.setLastModifiedTime(file, modified)
         assertEquals(listOf(9L), source.window(0).rows.map { it.ts })

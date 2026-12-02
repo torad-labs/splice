@@ -14,6 +14,7 @@ import splice.codemode.nativehost.NativeRequests
 import splice.codemode.nativehost.sessions.NativeLogicalCell
 import splice.codemode.nativehost.sessions.NativeLogicalSessions
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.NativeCodeModeCell
@@ -79,10 +80,13 @@ internal class NativeCellStarter(
         } else {
             scope.launch {
                 try {
-                    Cancellables.runCatchingBestEffort {
-                        NativeFrames.value(started.operation.response.await())
-                        started.host.send(NativeRequests.control("operation/abandon", started.operation.id))
-                    }
+                    HandledFailures.recordResult(
+                        Cancellables.runCatchingBestEffort {
+                            NativeFrames.value(started.operation.response.await())
+                            started.host.send(NativeRequests.control("operation/abandon", started.operation.id))
+                        },
+                        "codemode.nativeCellStarter.abandon",
+                    )
                 } finally {
                     lease.close()
                 }

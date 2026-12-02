@@ -1,4 +1,5 @@
 import { control, counter, runtimeIdentity, type OwnedDesk, type RuntimeIdentity } from './control';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 const counters = ['queries', 'cacheMisses', 'rowsScanned', 'bytesScanned', 'queryMs', 'busy', 'warmProjections', 'coldProjections'] as const;
 const gauges = ['activeQueries', 'historyBytes', 'retainedBytes'] as const;
 export type SourceCost = Record<typeof counters[number] | typeof gauges[number], number>;
@@ -14,7 +15,7 @@ export async function readSourceCosts(desk: OwnedDesk): Promise<SourceCosts | nu
       sources[owner] = cost;
     }
     return { identity: runtimeIdentity(value.identity, value.schema_version), process_id: value.process_id, as_of_ms: value.as_of_ms, sources, retained_bytes_scope: 'process_shared_work_pool' };
-  } catch { return null; }
+  } catch (err) { recordHandledError('bench.costs.read-source-costs', err); return null; }
 }
 export function sourceCostDelta(first: SourceCosts | null, last: SourceCosts | null) {
   if (!first || !last || first.process_id !== last.process_id || JSON.stringify(first.identity) !== JSON.stringify(last.identity) || last.as_of_ms < first.as_of_ms) return { status: 'unavailable', reason: 'source_cost_missing_or_identity_changed', sources: null };

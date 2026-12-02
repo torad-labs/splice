@@ -55,7 +55,7 @@ private val MODELS = listOf("gpt-5.6", "grok-4.20", "glm-5.3", "qwen3:32b", "dee
 
 private sealed class Said(val text: String) {
     class Plain(text: String) : Said(text)
-    class Overflow(text: String, val limit: Long?) : Said(text)
+    class Overflow(text: String, val limit: Long?, val input: Long? = null) : Said(text)
     class Model(text: String, val name: String) : Said(text)
 }
 
@@ -125,10 +125,11 @@ private fun duration(ms: Long): String = when {
 private fun said(random: Random): Said = when (random.nextInt(4)) {
     0 -> {
         val limit = random.nextLong(8_000, 2_000_000)
+        val input = limit + random.nextLong(1, 9_000)
         Said.Overflow(
-            "This model's maximum context length is $limit tokens. However, your messages resulted in " +
-                "${limit + random.nextLong(1, 9_000)} tokens.",
+            "This model's maximum context length is $limit tokens. However, your messages resulted in $input tokens.",
             limit,
+            input,
         )
     }
     1 -> Said.Overflow("the request exceeds the context window for this model", null)
@@ -167,7 +168,7 @@ private fun expected(c: Case): FailureCause.Provider {
         c.status == 429 && c.names("insufficient_quota") ->
             FailureCause.Provider.NeedsPayment(Lift.Unstated, false, words)
         c.status == 429 ->
-            FailureCause.Provider.Limited(statedRetry(c) ?: statedReset(c) ?: Lift.Unstated, null, words)
+            FailureCause.Provider.Limited(limitLift(c), null, words)
         c.status >= 500 -> serverRow(c, words)
         else -> requestRow(c, words)
     }
@@ -192,7 +193,7 @@ private fun badRequestRow(c: Case, words: ProviderWords?): FailureCause.Provider
     val overflow = (c.said as? Said.Overflow)?.takeIf { c.json }
     return when {
         c.names("context_length_exceeded") || overflow != null ->
-            FailureCause.Provider.TooLong(overflow?.limit, false, words)
+            FailureCause.Provider.TooLong(overflow?.limit, false, words, inputTokens = overflow?.input)
         c.names("model_not_found") -> FailureCause.Provider.ModelMissing(modelNamed(c), words)
         POLICY.any(c::names) -> FailureCause.Provider.Refused(RefusedBy.POLICY, words)
         else -> FailureCause.Provider.Rejected(false, words)
@@ -205,7 +206,7 @@ private fun modelNamed(c: Case): String = (c.said as? Said.Model)?.name?.takeIf 
 /** The rows about the provider's own side. A capacity code is an overload on any 5xx: kept from the shared
  *  classifier, a row the table does not list. */
 private fun serverRow(c: Case, words: ProviderWords?): FailureCause.Provider = when {
-    c.status == 503 || CAPACITY.any(c::names) ->
+    isOverloaded(c) ->
         FailureCause.Provider.Overloaded(statedRetry(c) ?: Lift.Unstated, false, words)
     c.status == 500 -> FailureCause.Provider.ServerError(ServerFault.INTERNAL, words)
     c.status == 502 -> FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, words)
@@ -213,12 +214,22 @@ private fun serverRow(c: Case, words: ProviderWords?): FailureCause.Provider = w
     else -> FailureCause.Provider.Unrecognized(false, words)
 }
 
+private fun isOverloaded(c: Case): Boolean =
+    c.status == 503 || CAPACITY.any(c::names) || (c.status == 529 && statedRetry(c) != null)
+
 /** Retry-After, then OpenAI's retry-after-ms. */
 private fun statedRetry(c: Case): Lift? =
-    (c.pushback.retryAfterS?.times(1_000) ?: c.pushback.retryAfterMs)
+    (c.pushback.retryAfterS?.times(1_000) ?: c.pushback.retryAfterMs?.let { (it + 999) / 1_000 * 1_000 })
         ?.let { Lift.At(c.answeredAt.plusMillis(it), true, LiftSource.RETRY_AFTER) }
 
 /** The reset of the buckets the reply says are spent, or of every bucket it states when it says none is. */
+private fun limitLift(c: Case): Lift =
+    if (c.pushback.resets.values.any { it.second }) {
+        requireNotNull(statedReset(c))
+    } else {
+        statedRetry(c) ?: statedReset(c) ?: Lift.Unstated
+    }
+
 private fun statedReset(c: Case): Lift? {
     val stated = c.pushback.resets.values
     val spent = stated.filter { it.second }.ifEmpty { stated }
@@ -282,7 +293,11 @@ class ChatRepliesPropertyTest {
             val c = case(random, UNNAMED_STATUSES, UNKNOWN_CODES, listOf("", "requests", "gateway"))
             val words = ProviderWordsFilter.of(if (c.json) c.said.text else c.body)
             assertEquals(
-                FailureCause.Provider.Unrecognized(c.status in 400..499, words),
+                if (c.status == 529 && statedRetry(c) != null) {
+                    FailureCause.Provider.Overloaded(statedRetry(c)!!, false, words)
+                } else {
+                    FailureCause.Provider.Unrecognized(c.status in 400..499, words)
+                },
                 ChatReplies.http(c.reply()),
                 c.toString(),
             )

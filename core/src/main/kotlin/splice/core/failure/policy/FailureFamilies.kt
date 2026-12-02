@@ -12,7 +12,8 @@ import splice.core.failure.StoppedBy
 internal object FailureFamilies {
     fun of(cause: FailureCause): ClientWire.Family = when (cause) {
         is FailureCause.Provider -> provider(cause)
-        is FailureCause.Path -> ClientWire.Family.R
+        // cp-tls: a certificate nothing trusts meets the same refusal on every re-send, so the client is told to stop
+        is FailureCause.Path -> if (cause.permanent) ClientWire.Family.P else ClientWire.Family.R
         is FailureCause.Splice -> splice(cause)
     }
 
@@ -21,13 +22,12 @@ internal object FailureFamilies {
         is FailureCause.Provider.AuthRejected ->
             if (cause.owner == LoginOwner.CLIENT) ClientWire.Family.CLIENT_LOGIN else ClientWire.Family.HELD_LOGIN
         is FailureCause.Provider.Forbidden, is FailureCause.Provider.Rejected, is FailureCause.Provider.ModelMissing,
-        is FailureCause.Provider.Refused,
+        is FailureCause.Provider.Refused, is FailureCause.Provider.NeedsPayment,
         -> ClientWire.Family.P
         is FailureCause.Provider.Unrecognized -> if (cause.clientError) ClientWire.Family.P else ClientWire.Family.R
         is FailureCause.Provider.Limited, is FailureCause.Provider.Empty -> again(heals(cause))
         is FailureCause.Provider.Overloaded, is FailureCause.Provider.ServerError,
-        is FailureCause.Provider.NeedsPayment, is FailureCause.Provider.ToolTear,
-        is FailureCause.Provider.ReasoningCut,
+        is FailureCause.Provider.ToolTear, is FailureCause.Provider.ReasoningCut,
         -> ClientWire.Family.R
     }
 
@@ -53,8 +53,11 @@ internal object FailureFamilies {
     }
 
     /** A hold that ended takes its family from the cause it held (section 11): a held limit ends H, a held overload R,
-     *  a held spent account P. A hold the session's wall cannot hold is handed to the client, L. */
+     *  a held spent account P. A hold the session's wall cannot hold is handed to the client, L. A hold refused by the
+     *  caller's no-hold opt-out stops immediately (P for payment, H otherwise) so persistent retry does not loop. */
     private fun outlasted(cause: FailureCause.Splice.HoldOutlasted): ClientWire.Family = when {
+        cause.why == Outlast.NO_HOLD ->
+            if (cause.held is FailureCause.Provider.NeedsPayment) ClientWire.Family.P else ClientWire.Family.H
         cause.why == Outlast.WALL -> ClientWire.Family.L
         // Its re-send goes on under a model with room, so the client sends it again at once (R's 529).
         cause.why == Outlast.MOVES -> ClientWire.Family.R
@@ -67,7 +70,7 @@ internal object FailureFamilies {
     private fun again(heals: Boolean): ClientWire.Family = if (heals) ClientWire.Family.R else ClientWire.Family.P
 
     private fun declined(why: Decline): ClientWire.Family = when (why) {
-        Decline.HeapBusy -> ClientWire.Family.R
+        Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.ModelUnavailable -> ClientWire.Family.R
         // The caller's own credential at splice's door is a login cause: its 401 is what makes the session read its
         // key helper again, so a rotated key strands nobody (ClientWire.KEPT, record http-401).
         Decline.ReadTimeout, Decline.BadLocalKey, Decline.NotLaunched, is Decline.SpliceKeyAsLogin ->
@@ -75,7 +78,7 @@ internal object FailureFamilies {
         is Decline.Preflight -> ClientWire.Family.T
         is Decline.TooLarge, is Decline.Unfit, is Decline.Budget, is Decline.BadBody, is Decline.UnknownModel,
         Decline.ForeignHost, Decline.LivenessProbe, Decline.NoSharedLogin, is Decline.Untranslatable,
-        is Decline.CapabilityRefused, is Decline.CapabilityFailed,
+        is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> ClientWire.Family.P
     }
 }

@@ -3,7 +3,6 @@
 package splice.sessions.manager
 
 import splice.sessions.http.SessionArrival
-import splice.sessions.http.SessionContinue
 import splice.sessions.http.SessionDrive
 import splice.sessions.http.StartCommands
 import splice.sessions.http.TranscriptRoots
@@ -31,14 +30,13 @@ public data class ManagerTranscripts(
     val suffix: String,
 )
 
-/** The machinery the manager is found, started and moved with, the same instances Sessions and Teams use: the one
- *  drive every pane is reached through, each head's launch command, the registry's word that a session came up, the
- *  registry itself, the transcript trees a resume is looked for in, and Continue on. */
+/** The machinery the manager is found and started with, the same instances Sessions and Teams use: the one drive
+ *  every pane is reached through, each head's launch command, the registry's word that a session came up, the
+ *  registry itself, and the transcript trees a resume is looked for in. */
 public data class ManagerDrive(
     val drive: SessionDrive,
     val commands: StartCommands,
     val arrival: SessionArrival,
     val registry: SessionSource?,
     val transcripts: ManagerTranscripts,
-    val continueOn: SessionContinue,
 )

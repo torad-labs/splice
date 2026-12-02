@@ -4,27 +4,64 @@
 // when the turn has none left, is the pool's one walk (PoolWalk), which the server listener's OpenAI route takes too.
 package splice.provider.openai
 
+import splice.core.failure.Decline
+import splice.core.failure.FailureCause
 import splice.core.pool.PoolWalk
+import splice.core.pool.UpstreamCandidates
+import splice.core.pool.UpstreamLease
+import splice.core.pool.UpstreamLeaseSource
+import splice.core.pool.UpstreamOffer
 import splice.core.pool.UpstreamPool
 import splice.core.turn.Usage
 import splice.upstream.Reroute
 import splice.upstream.RoundBody
 import splice.upstream.VendorRoute
 import splice.upstream.failure.FailedReply
+import splice.upstream.transport.NoPlaceLeft
+import splice.upstream.transport.TurnDeclined
+import splice.upstream.transport.UpstreamEnding
+import java.net.ConnectException
+
+/** Live evidence for an authoritative Chat pool: null is uncertain, a known empty set proves absence. */
+public fun interface ChatPoolModels {
+    public fun candidates(model: String): UpstreamCandidates?
+}
+
+internal data class PoolTurnModel(val id: String, val observation: ChatPoolModels)
 
 /** A turn's route into [pool]: on the server that served its [session]'s last turn while that one is healthy, else on
  *  [preferred] while a server of that name is healthy, and otherwise on the healthy server with the least in flight.
  *  The turn counts as in flight on its server from its first request until it ends. [path] is the route its requests
- *  are sent to under the server's API root. */
+ *  are sent to under the server's API root. A turn server mode admitted is [served], the id its listener named it by,
+ *  and takes the place server mode reserved for it in the pool. */
 internal class PoolRoute(
     private val pool: UpstreamPool,
     preferred: String?,
     session: String?,
     private val path: String,
+    served: String? = null,
+    model: PoolTurnModel? = null,
 ) : VendorRoute {
-    private val walk = PoolWalk(pool, preferred, session)
+    private val eligible = model?.let { ModelLeaseSource(pool, preferred, session, served, it) }
+    private val walk = PoolWalk(pool, preferred, session, served, source = eligible)
 
-    override fun target(): String = walk.server().url + path
+    /** Each transport attempt must still target a current eligible member, without rerouting a sent request. */
+    override fun noPlace(): UpstreamEnding? {
+        val lease = walk.server()
+        return if (eligible == null) ordinaryRefusal(lease) else eligible.refusal(lease)
+    }
+
+    private fun ordinaryRefusal(lease: UpstreamLease?): UpstreamEnding? = when {
+        lease != null -> null
+        pool.up -> TurnDeclined(FailureCause.Splice.Declined(pool.full()))
+        else -> NoPlaceLeft(ConnectException("no upstream of ${pool.provider} is up"), places())
+    }
+
+    // Asked only after [noPlace] found the turn a place, which it keeps until it moves or ends.
+    override fun target(): String {
+        val server = checkNotNull(walk.server()) { "a pooled turn was sent before it had a place" }
+        return server.url + path
+    }
 
     override fun unreachable(): Reroute = if (walk.moved()) Reroute.MOVED else Reroute.NOWHERE
 
@@ -46,5 +83,33 @@ internal class PoolRoute(
 
     override fun turnEnded() {
         walk.end()
+    }
+}
+
+/** Only supplies slots the existing pool allocated for this model, including a server relay's reserved slot. */
+private class ModelLeaseSource(
+    private val pool: UpstreamPool,
+    private val preferred: String?,
+    private val session: String?,
+    private val served: String?,
+    private val model: PoolTurnModel,
+) : UpstreamLeaseSource {
+    private var decline: Decline? = null
+
+    override fun take(): UpstreamLease? {
+        val allowed = model.observation.candidates(model.id)
+        val offered = allowed?.let { pool.offer(it, preferred, session = session, turn = served) }
+        decline = when {
+            offered == UpstreamOffer.Full -> pool.full()
+            allowed?.isEmpty == true -> Decline.UnknownModel(model.id)
+            else -> null
+        }
+        return (offered as? UpstreamOffer.Held)?.lease
+    }
+
+    fun refusal(lease: UpstreamLease?): UpstreamEnding? {
+        if (lease != null && model.observation.candidates(model.id)?.stillAllows(lease) == true) return null
+        val why = decline.takeIf { lease == null } ?: Decline.ModelUnavailable(model.id)
+        return TurnDeclined(FailureCause.Splice.Declined(why))
     }
 }

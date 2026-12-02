@@ -7,6 +7,10 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.parse.AnthropicParse
+import splice.launch.LaunchModelSelection
+import splice.upstream.BuiltTurn
+import splice.upstream.Provider
 
 // why: a minimal probe still needs an answer longer than a one-line ack to be useful to read.
 private const val PLAYGROUND_MAX_TOKENS = 1024
@@ -17,6 +21,12 @@ private const val PLAYGROUND_SYSTEM = "You are a helpful assistant."
 
 /** The one-message turn Claude Code sends with a prompt: what the head's provider builds the upstream request from. */
 internal object PlaygroundTurn {
+    fun model(provider: Provider, requested: String?): String? =
+        requested ?: LaunchModelSelection.pinned(provider.pinnedModel, provider.catalog.live())
+
+    suspend fun build(provider: Provider, model: String, prompt: String): BuiltTurn =
+        provider.buildTurn(AnthropicParse.parseAnthropicBody(of(model, prompt)), false, null)
+
     /** The turn with [prompt] on [model], as the JSON text Claude Code posts. */
     fun of(model: String, prompt: String): String = buildJsonObject {
         put("model", model)

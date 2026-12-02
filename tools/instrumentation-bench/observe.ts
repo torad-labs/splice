@@ -172,7 +172,7 @@ export async function observe(m: Manifest, target: string, bytes: Uint8Array, sa
         const abort = () => { socket.close(); reject(new Error('aborted')); };
         controller.signal.addEventListener('abort', abort, { once: true });
         socket.onopen = () => { sample.accepted = true; socket.send(bytes); };
-        socket.onmessage = event => { try { observer.chunk(typeof event.data === 'string' ? new TextEncoder().encode(event.data) : new Uint8Array(event.data), true); } catch { socket.close(); reject(new Error('wire_invalid')); } };
+        socket.onmessage = event => { try { observer.chunk(typeof event.data === 'string' ? new TextEncoder().encode(event.data) : new Uint8Array(event.data), true); } catch (err) { socket.close(); reject(new Error('wire_invalid', { cause: err })); } };
         socket.onerror = () => reject(new Error('network_error'));
         socket.onclose = event => { controller.signal.removeEventListener('abort', abort); event.code === 1000 ? resolve() : reject(new Error('websocket_close')); };
       });

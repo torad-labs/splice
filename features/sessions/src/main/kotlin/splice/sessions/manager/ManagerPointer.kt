@@ -6,6 +6,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -34,7 +35,13 @@ public class ManagerPointerStore(stateDir: Path) {
         if (!Files.isRegularFile(file)) return null
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(ManagerPointer.serializer(), Files.readString(file))
-        }.fold({ it }, { null })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("manager_pointer.read", failure)
+                null
+            },
+        )
     }
 
     public fun write(pointer: ManagerPointer) {

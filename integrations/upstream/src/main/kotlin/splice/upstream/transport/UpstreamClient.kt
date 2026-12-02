@@ -31,6 +31,7 @@ import io.ktor.client.HttpClient
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshOutcome
 import splice.core.failure.FailureEvidence
+import splice.core.perf.UpstreamAttemptTiming
 import splice.core.usage.PlanLimit
 import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
@@ -47,6 +48,7 @@ import splice.upstream.retry.MAX_ATTEMPTS_OUTSIDE_HOLDS
 import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.RetryLedger
+import splice.upstream.retry.UpstreamCooldowns
 
 public class UpstreamClient(
     private val totalTimeoutMs: Long,
@@ -65,6 +67,8 @@ public class UpstreamClient(
     /** V4-412: where this head's provider hold (its reset, the plan window it named spent) survives a
      *  restart; null keeps it in memory only. Pool accounts each carry their own. */
     holdStore: ProviderHoldStore? = null,
+    /** Live cooldowns shared across routes serving the same single-login upstream credential. */
+    cooldowns: UpstreamCooldowns? = null,
 ) {
     // The stateless collaborators the loop delegates to. Constructed once per client (not per call)
     // so the transport/request/failure/retry rules cost nothing per attempt. [cooldown] is the one
@@ -82,8 +86,12 @@ public class UpstreamClient(
     public val retryWaiter: Waiter = Waiter { ms -> pacing.wait(ms) }
 
     // Legacy files have no proved credential owner. Keep them untouched, never attribute their hold to a caller.
-    private val cooldown = RateLimitCooldown(clock, pacing.wall)
-    private val credentialCooldowns = CredentialCooldowns(clock, holdStore, pacing.wall)
+    private val sharedCooldowns = cooldowns ?: UpstreamCooldowns(clock, pacing.wall, holdStore)
+    private val cooldown: RateLimitCooldown get() = sharedCooldowns.cooldown
+    private val credentialCooldowns: CredentialCooldowns get() = sharedCooldowns.credentials
+
+    /** True when another route shares this client's live cooldowns, so restarting one head must not clear them. */
+    public val sharedAcrossRoutes: Boolean get() = sharedCooldowns.sharedAcrossRoutes
 
     /** Resolves the actual credential's hold, never the aggregate head pressure reported by status. */
     public fun credentialCooldown(headers: Map<String, String>, declaredCarrier: String? = null): RateLimitCooldown? =
@@ -202,22 +210,34 @@ public class UpstreamClient(
         val looked = Cancellables.runCatchingCancellable { ctx.requireAuth() }
             .getOrElse { LoginAnswer.Unrenewed(RefreshOutcome.ReadFailed(it)) }
         return when (val answer = looked) {
-            is LoginAnswer.Granted -> {
-                val auth = state.credentials(ctx, answer.credentials, credentialCooldowns, cooldown)
-                val cause = state.cooldown.terminalLimit
-                if (cause == null) {
-                    // The vendor's body route moves with the place credentials just chose (VendorRoute.body).
-                    attempt(ctx, state.routedBody(ctx, body, request::body), state, block, auth)
-                } else {
-                    steps.retainedLimit(cause, ctx, state)
-                }
-            }
+            is LoginAnswer.Granted -> granted(ctx, body, state, block, answer)
             LoginAnswer.Missing -> LoopStep.Done(UpstreamPost.Ended(UpstreamAuthMissing()))
+            is LoginAnswer.Unavailable -> LoopStep.Done(UpstreamPost.Ended(UpstreamAuthMissing(answer.why)))
             is LoginAnswer.Refused -> {
                 val evidence = FailureEvidence(LOGIN_REFUSED, said = answer.cause.said?.text)
                 LoopStep.Done(UpstreamPost.Ended(UpstreamFailed(answer.cause, evidence, state.ledger.attempts)))
             }
             is LoginAnswer.Unrenewed -> steps.unrenewed(answer, ctx, state)
+        }
+    }
+
+    /** A login granted: the credentials it holds, and the attempt they make, or the terminal limit a cooldown kept. */
+    private suspend fun <T> granted(
+        ctx: PostContext,
+        body: RequestBody,
+        state: RetryState,
+        block: UpstreamHandler<T>,
+        answer: LoginAnswer.Granted,
+    ): LoopStep<T> {
+        // A vendor whose servers have no place under server mode's cap sends the turn nowhere (VendorRoute.noPlace).
+        ctx.recovery.route?.noPlace()?.let { return LoopStep.Done(UpstreamPost.Ended(it)) }
+        val auth = state.credentials(ctx, answer.credentials, credentialCooldowns, cooldown)
+        val cause = state.cooldown.terminalLimit
+        // The vendor's body route moves with the place credentials just chose (VendorRoute.body).
+        return if (cause == null) {
+            attempt(ctx, state.routedBody(ctx, body, request::body), state, block, auth)
+        } else {
+            steps.retainedLimit(cause, ctx, state)
         }
     }
 
@@ -238,7 +258,13 @@ public class UpstreamClient(
             state.markResend(ctx)
             request.execute(
                 ctx,
-                AttemptWire(auth.credentials, auth.headers, body.bytes, recorder),
+                AttemptWire(
+                    auth.credentials,
+                    auth.headers,
+                    body.bytes,
+                    recorder,
+                    ctx.observers.perf?.let(::UpstreamAttemptTiming),
+                ),
                 auth,
                 onStreamStart = {
                     streamHandedOff = true

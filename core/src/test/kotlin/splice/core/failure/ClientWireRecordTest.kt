@@ -39,6 +39,7 @@ private val DECLINES: List<Decline> = listOf(
     Decline.BadBody(readBytes = 12L, declaredBytes = 40L),
     Decline.ReadTimeout,
     Decline.UnknownModel("not-served"),
+    Decline.ModelUnavailable("team-model"),
     Decline.ForeignHost,
     Decline.BadLocalKey,
     Decline.LivenessProbe,
@@ -109,7 +110,8 @@ private enum class Fam { R, P, LOGIN, T, L, H }
 private object Section11 {
     fun of(cause: FailureCause): Fam? = when (cause) {
         is FailureCause.Provider -> provider(cause)
-        is FailureCause.Path -> Fam.R
+        // custom-provider (cp-tls): a certificate no root trusts meets the same refusal on every re-send.
+        is FailureCause.Path -> permanent(cause.permanent)
         is FailureCause.Splice -> splice(cause)
     }
 
@@ -117,12 +119,12 @@ private object Section11 {
         is FailureCause.Provider.TooLong -> Fam.T
         is FailureCause.Provider.AuthRejected -> Fam.LOGIN
         is FailureCause.Provider.Forbidden, is FailureCause.Provider.Rejected, is FailureCause.Provider.ModelMissing,
-        is FailureCause.Provider.Refused,
+        is FailureCause.Provider.Refused, is FailureCause.Provider.NeedsPayment,
         -> Fam.P
         is FailureCause.Provider.Unrecognized -> permanent(cause.clientError)
         is FailureCause.Provider.ReasoningCut -> null
         is FailureCause.Provider.Limited -> limited(cause)
-        is FailureCause.Provider.NeedsPayment, is FailureCause.Provider.Overloaded,
+        is FailureCause.Provider.Overloaded,
         is FailureCause.Provider.ServerError, is FailureCause.Provider.Empty, is FailureCause.Provider.ToolTear,
         -> Fam.R
     }
@@ -144,7 +146,7 @@ private object Section11 {
     }
 
     private fun declined(why: Decline): Fam? = when (why) {
-        Decline.HeapBusy -> Fam.R
+        Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.ModelUnavailable -> Fam.R
         Decline.ReadTimeout -> null
         is Decline.Preflight -> Fam.T
         // The credential the session sent splice itself: a login cause, answered 401 so the client reads its key
@@ -153,14 +155,18 @@ private object Section11 {
         is Decline.TooLarge, is Decline.Unfit, is Decline.Budget, is Decline.BadBody, is Decline.UnknownModel,
         Decline.ForeignHost, Decline.LivenessProbe, Decline.NoSharedLogin,
         is Decline.Untranslatable, is Decline.CapabilityRefused, is Decline.CapabilityFailed,
+        is Decline.ModeRefused,
         -> Fam.P
     }
 
     private fun permanent(stops: Boolean): Fam = if (stops) Fam.P else Fam.R
 
     /** A hold that ended takes its held cause's family, and one the session's wall cut short is handed to the client.
-     *  One that never began because another model has room is sent again at once, and its re-send goes on there. */
+     *  One that never began because another model has room is sent again at once, and its re-send goes on there.
+     *  One refused by the caller's no-hold opt-out stops immediately (P for payment, H otherwise). */
     private fun outlasted(cause: FailureCause.Splice.HoldOutlasted): Fam = when {
+        cause.why == Outlast.NO_HOLD ->
+            if (cause.held is FailureCause.Provider.NeedsPayment) Fam.P else Fam.H
         cause.why == Outlast.WALL -> Fam.L
         cause.why == Outlast.MOVES -> Fam.R
         cause.held is FailureCause.Provider.Limited -> Fam.H

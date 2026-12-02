@@ -1,5 +1,6 @@
 package splice.app.mcp
 
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.InvalidPathException
@@ -27,15 +28,20 @@ internal class NativeCodexDaemonSocketDiscovery {
 
     fun find(home: Path): NativeCodexSocketEndpoint? = try {
         findOwnedSocket(home)
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("native_codex_socket_discovery.find_io", failure)
         null
-    } catch (_: SecurityException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("native_codex_socket_discovery.find_security", failure)
         null
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("native_codex_socket_discovery.find_path", failure)
         null
-    } catch (_: DirectoryIteratorException) {
+    } catch (failure: DirectoryIteratorException) {
+        HandledFailures.record("native_codex_socket_discovery.find_dir", failure)
         null
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("native_codex_socket_discovery.find_unsupported", failure)
         null
     }
 

@@ -9,6 +9,32 @@ grew, and update this page.
 A peak here is the memory high-water mark of the run's own processes (cgroup `memory.peak`, or what systemd logs as
 "memory peak" when the unit stops), not the machine's.
 
+## Where gradle runs
+
+With `on-box` or `on-mac` on PATH, the Gradle slot sends runs off-host. Linux uses `on-box` and macOS uses
+`on-mac`; for platform-specific work the slot verifies both the remote OS and architecture. The runner copies the current
+tree, serializes runs in its remote checkout, and needs Bun and JDK 21 there. Pre-push sends the clean pushed
+commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
+
+A standalone fat-jar build can use either platform (preferring the Mac). Unless you choose otherwise with
+`-Psplice.allPlatforms`, it packs every platform's code-mode engine. The slot streams
+`app/build/libs/app-all.jar` back before releasing the remote checkout and replaces the local jar only after
+the build and transfer succeed. CI and machines without either runner build in place. With a runner installed,
+tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
+
+If a tier requires the matching platform and only the other runner is installed, pre-push reports
+`PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. An installed runner's failed
+connection, setup, or Gradle command fails the push; there is no local fallback. A busy runner waits for its
+checkout lock.
+
+A console-asset-only push sends Chromium, the JVM tests that read or serve the assets, and the law suites to
+one runner. Either platform can judge this exact set. Install the locked Playwright browser on the runner
+(`bunx --no-install playwright install --only-shell chromium` after installing the locked Bun dependencies).
+A missing browser fails the push. In PR CI the browser worker installs Chromium and runs the same browser task.
+
+Pre-push runs commit-reading direct legs locally. It names any other direct checks it leaves to the PR
+(`PRE-PUSH: SENT, n CHECK(S) NOT RUN`); Chromium travels with Gradle rather than being deferred.
+
 ## The pre-push gate
 
 The pre-push hook judges the pushed sha in a build tree checked out clean from it (`bun tools/gate hook`). One push

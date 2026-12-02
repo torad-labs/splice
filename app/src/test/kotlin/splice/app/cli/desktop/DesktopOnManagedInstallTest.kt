@@ -1,0 +1,195 @@
+// `splice desktop on` and `splice launch claude-desktop` automatic Code-tab wrapper installation:
+// merges managed settings without a separate 3-option menu, writes directly when writable (even non-interactively),
+// and falls back to exact manual commands when privileges are unavailable without blocking on sudo.
+package splice.app.cli.desktop
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.app.cli.hook.StreamTerminal
+import splice.app.cli.setup.SetupAgyCheck
+import splice.app.cli.setup.SetupManagedPolicy
+import splice.app.cli.setup.SetupRecovery
+import splice.app.desktop.setup.DesktopProcessStarter
+import splice.app.desktop.setup.SideBySideDesktop
+import splice.app.desktop.setup.SideBySideUi
+import splice.app.desktop.setup.TerminalClaudeFallback
+import splice.client.ManagedSettings
+import splice.client.PlatformPolicy
+import splice.core.config.MgmtKey
+import splice.core.config.StatePaths
+import splice.core.config.UserHome
+import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
+import splice.lifecycle.seatd.SeatdInstaller
+import splice.lifecycle.seatd.SeatdRehearsal
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+
+class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
+    private val state = home.resolve("state")
+    private val share = home.resolve("share")
+    private val platformDir = home.resolve("etc/claude-code")
+    private val managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
+    private val env = EnvReader { key ->
+        when (key) {
+            "HOME" -> home.toString()
+            "XDG_CONFIG_HOME" -> home.resolve("config").toString()
+            "SPLICE_STATE_DIR" -> state.toString()
+            "SPLICE_SHARE_DIR" -> share.toString()
+            else -> null
+        }
+    }
+
+    @Test
+    fun `desktop on installs and merges Code-tab wrapper automatically without a separate menu`() = inHome {
+        Files.createDirectories(platformDir)
+        Files.writeString(platformDir.resolve("managed-settings.json"), """{"orgPolicyKey":"keep"}""")
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val cmd = onCommand(portEnv, out, directWritable = true, isTerminal = true)
+            assertEquals(0, cmd.run(listOf("on")), out.toString())
+            val merged = Files.readString(platformDir.resolve("managed-settings.json"))
+            assertTrue("\"orgPolicyKey\": \"keep\"" in merged, merged)
+            assertTrue("\"processWrapper\"" in merged, merged)
+            assertTrue("\"parentSettingsBehavior\": \"merge\"" in merged, merged)
+            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json.splice-backup-20261129-050000")))
+            assertFalse(out.any { "Skip for now" in it }, out.toString())
+        }
+    }
+
+    @Test
+    fun `desktop on --yes non-interactive prints manual commands without sudo when locked`() = inHome {
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val cmd = onCommand(portEnv, out, directWritable = false, isTerminal = false)
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertFalse(Files.exists(platformDir.resolve("managed-settings.json")))
+            assertTrue(out.any { "splice desktop wrapper --install" in it }, out.toString())
+        }
+    }
+
+    @Test
+    fun `desktop on --yes non-interactive installs directly when managed settings path is writable`() = inHome {
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val cmd = onCommand(portEnv, out, directWritable = true, isTerminal = false)
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
+        }
+    }
+
+    @Test
+    fun `SideBySideDesktop installs Code-tab wrapper automatically without a separate menu`() = inHome {
+        val binDir = Files.createDirectories(home.resolve("bin"))
+        val claudeBin = binDir.resolve("claude-desktop").also { Files.writeString(it, "#!/bin/sh\n") }
+        assertTrue(claudeBin.toFile().setExecutable(true))
+        val pathEnv = EnvReader { key -> if (key == "PATH") binDir.toString() else env(key) }
+        val out = mutableListOf<String>()
+        val output = TerminalOutput { out += it }
+        val failOnPrompt = SetupRecovery(output, StreamTerminal { true }) {
+            error("side-by-side wrapper install must not show a separate menu")
+        }
+        val seatd = installedSeatd(pathEnv)
+        var started = false
+        val sideBySide = SideBySideDesktop(
+            env = pathEnv,
+            out = output,
+            err = output,
+            daemon = DaemonUp { true },
+            osName = "Linux",
+            starter = DesktopProcessStarter { _, _ -> 0.also { started = true } },
+            ui = SideBySideUi(
+                stdin = StreamTerminal { true },
+                recovery = failOnPrompt,
+                managedPolicy = SetupManagedPolicy(
+                    pathEnv,
+                    output,
+                    failOnPrompt,
+                    managed,
+                    policyInstaller(pathEnv, directWritable = true),
+                ),
+                terminalFallback = TerminalClaudeFallback { error("not expected") },
+                seatd = seatd,
+            ),
+        )
+        assertEquals(0, sideBySide.launch(emptyList()), out.toString())
+        assertTrue(started)
+        assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
+        assertFalse(out.any { "Skip for now" in it }, out.toString())
+    }
+
+    private fun onCommand(
+        portEnv: EnvReader,
+        out: MutableList<String>,
+        directWritable: Boolean,
+        isTerminal: Boolean,
+    ): DesktopCommand {
+        val output = TerminalOutput { out += it }
+        val recovery = SetupRecovery(output, StreamTerminal { isTerminal }) {
+            error("wrapper install must not prompt with a separate menu")
+        }
+        val seatd = installedSeatd(portEnv)
+        val installer = policyInstaller(portEnv, directWritable)
+        return DesktopCommand(
+            env = portEnv,
+            out = output,
+            err = output,
+            daemon = DaemonUp { true },
+            stdin = StreamTerminal { isTerminal },
+            confirm = DesktopConfirm { true },
+            seatd = seatd,
+        ).also {
+            it.hooks = DesktopCommandHooks(
+                recovery = recovery,
+                managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
+                agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
+                sideBySide = SideBySideFallback { error("not expected") },
+                setup = SetupFallback { error("not expected") },
+            )
+        }
+    }
+
+    private fun installedSeatd(reader: EnvReader) = SeatdRehearsal(reader).installer().also {
+        assertTrue(it.install() is SeatdInstaller.Result.Installed)
+    }
+
+    private fun policyInstaller(reader: EnvReader, directWritable: Boolean): ManagedSettingsInstaller =
+        ManagedSettingsInstaller(
+            env = reader,
+            osName = "Linux",
+            managed = managed,
+            runner = PrivilegeRunner { error("unexpected sudo call: $it") },
+            timestamp = BackupTimestamp { "20261129-050000" },
+            directWritable = DirectWritableProbe { directWritable },
+            stateDir = state,
+        )
+
+    private suspend fun withMockOnServer(block: suspend (EnvReader) -> Unit) {
+        val body = """{"said":"Claude Desktop is set up","default_from":"claude-sonnet"}"""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/desktop/on") { ex ->
+            val bytes = body.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val portEnv = EnvReader { key ->
+                if (key == "SPLICE_CONTROL_PORT") server.address.port.toString() else env(key)
+            }
+            MgmtKey(StatePaths(baseOverride = state, envReader = portEnv)).get()
+            block(portEnv)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun inHome(block: suspend () -> Unit) = UserHome.within(home) { runTest { block() } }
+}

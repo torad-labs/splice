@@ -7,6 +7,7 @@ import splice.core.perf.runtime.PerfProfileRead
 import splice.core.perf.runtime.PerfProfileRequest
 import splice.core.perf.runtime.PerfProfiles
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.nio.file.Path
 import java.util.concurrent.RejectedExecutionException
@@ -114,8 +115,9 @@ public class ProfileManager(
             if (closed || active != null) return
             try {
                 execution.enqueueMaintenance { synchronized(lock) { archive.prune(active?.record) } }
-            } catch (_: RejectedExecutionException) {
+            } catch (failure: RejectedExecutionException) {
                 // A new capture acquired the single worker; it performs the same pruning before setup.
+                HandledFailures.record("observability.profileManager.maintenanceRejected", failure)
                 return
             }
         }

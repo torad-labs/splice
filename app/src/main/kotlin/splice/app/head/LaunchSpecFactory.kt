@@ -9,6 +9,7 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
 import splice.client.ClaudePolicy
 import splice.client.login.LoginOutcomeFile
+import splice.core.config.HeadConfigDirs
 import splice.core.config.MgmtKey
 import splice.core.config.SpliceConfig
 import splice.core.config.StatePaths
@@ -23,10 +24,7 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.ModelTiers
-import splice.upstream.retry.CLIENT_WALL_GRACE_MS
-import splice.upstream.retry.MAX_HOLD_MS
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /** A session starts at high when nothing sets its head's effort (Oct 28, 2026: the default effort is high). */
 private const val DEFAULT_LAUNCH_EFFORT = "high"
@@ -102,11 +100,8 @@ internal class LaunchSpecFactory(
                 // launch-spec assembly; direct synthetic calls still consume this resolved flag without
                 // reinterpreting the declaration. See ManagedHeadFactory.forwardClientAuth.
                 forwardClientAuth = forwardClientAuth,
-                // The client's request timeout is DERIVED from the head's whole-turn cap (never a
-                // second hand-maintained number): the proxy's wall is the one that names the verdict. Failure-handling
-                // slice 5: and from the longest hold, so a turn held in its own request until a reset up to seven days
-                // away is still the client's request when the reset comes.
-                apiTimeoutMs = ctx.faultPlan.watchdog.totalCap.inWholeMilliseconds + MAX_HOLD_MS + CLIENT_WALL_GRACE_MS,
+                // The client's request timeout, from the head's whole-turn cap and the longest hold (clientWallMs).
+                apiTimeoutMs = ctx.faultPlan.clientWallMs,
                 // The bearer rides in a 0600 header FILE curl reads (`-H @file`), never inline: an inline
                 // header sat in settings.json and in curl's argv, which /proc shows every local user.
                 statuslineCommand = "curl -sS -H ${shellSingleQuote("@${turnKey.headerFile()}")} " +
@@ -123,12 +118,12 @@ internal class LaunchSpecFactory(
 
     /** What the head's session may run on: its pinned row, roster, labels, tier slots and launch window. */
     private fun modelsOf(ctx: ProviderBuild): LaunchModels = LaunchModels(
-        pinnedModel = ctx.head.pinnedModel,
+        pinnedModel = ctx.catalog.pinnedModel,
         discoveryPrefix = ctx.head.discoveryPrefix,
         availableModelIds = ctx.catalog.availableModelIds(),
         modelLabels = ctx.catalog.models.associate { it.id to it.label.ifEmpty { it.id } },
         tiers = ModelTiers(
-            byTier = ctx.head.tierModels(),
+            byTier = ctx.catalog.client.tierModels,
             candidates = ctx.catalog.tierModelIds(),
             // V4-232: the rows the client resolves as a Claude model it knows (their `client_model`).
             modelOverrides = ctx.catalog.presented.overrides,
@@ -183,20 +178,4 @@ internal class LaunchSpecFactory(
         topology.heads.mapValues { (key, head) -> configDirOf(key, head.claude.configDir) }
 
     private fun configDirOf(headKey: String, declared: String?): Path = HeadConfigDirs.of(headKey, declared)
-}
-
-/** The wrapped Claude Code's per-head CLAUDE_CONFIG_DIR default is this prefix plus the head key. */
-internal const val HEAD_CONFIG_DIR_PREFIX: String = "~/.claude-"
-
-/** One head's CLAUDE_CONFIG_DIR: the declared path, else this tree's `~/.claude-<key>` default.
- *  The prefix is one const, and keeping the join in ONE member is what stops a second spelling appearing
- *  when a second caller needs it. V4-276: an object, because `splice login <claude-head> --label` is
- *  that second caller and has no factory. */
-internal object HeadConfigDirs {
-    fun of(headKey: String, declared: String?): Path = of(headKey, declared, UserHome.dir())
-
-    fun of(headKey: String, declared: String?, home: Path): Path {
-        val selected = declared ?: (HEAD_CONFIG_DIR_PREFIX + headKey)
-        return Paths.get(if (selected.startsWith("~/")) home.toString() + selected.substring(1) else selected)
-    }
 }

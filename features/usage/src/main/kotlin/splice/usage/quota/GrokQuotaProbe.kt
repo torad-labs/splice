@@ -11,6 +11,7 @@ import splice.core.usage.QuotaSlots
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAYS_SECONDS
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.time.DateTimeException
 import java.time.OffsetDateTime
@@ -58,7 +59,8 @@ internal class GrokQuotaParser : QuotaParse {
         if (text == null) return null
         return try {
             OffsetDateTime.parse(text).toEpochSecond()
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("grok_quota.parse_reset", failure)
             null
         }
     }

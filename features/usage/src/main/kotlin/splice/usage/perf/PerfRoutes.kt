@@ -37,6 +37,7 @@ import kotlinx.serialization.json.putJsonArray
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.SpeedCounters
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHead
@@ -167,7 +168,8 @@ public class PerfRoutes(
         val zoneText = call.request.queryParameters["time_zone"] ?: "UTC"
         val zone = try {
             ZoneId.of(zoneText)
-        } catch (_: DateTimeException) {
+        } catch (failure: DateTimeException) {
+            HandledFailures.record("perf_routes.parse_time_zone", failure)
             refuse(call, "unknown time_zone: $zoneText", HttpStatusCode.BadRequest)
             return null
         }
@@ -349,6 +351,10 @@ public class PerfRoutes(
         put("turn", row.turn)
         put("turn_id", row.turnId)
         put("session_id", row.transcript.sessionId)
+        // desktop-full (df-turn-headers): the Claude Code subagent that sent the turn and the agent that started it,
+        // null on a session's own turns
+        put("agent_id", row.transcript.agent.id)
+        put("parent_agent_id", row.transcript.agent.parent)
         // Requests links a request splice cut on a restart to the client's re-send: same session, same messages
         put("messages_hash", row.transcript.messagesHash)
         // desktop-door (decision 7): `desktop` on a turn that came through Claude Desktop's door, null on every other

@@ -16,16 +16,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import splice.core.config.KnobWords
-import splice.core.topology.PersonEmails
+import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.server.ServerAnswer
+import splice.server.audit.CONTROL_ACTOR
+import splice.server.audit.ServerAudit
+import splice.server.state.ServerStateWrite
 
 public class BudgetApi internal constructor(
     private val book: BudgetBook,
     private val gate: BudgetGate,
     private val log: LogSink,
+    private val audit: ServerAudit? = null,
 ) {
     /** Every budget set, with what was spent against it. */
     public fun list(): ServerAnswer {
@@ -34,14 +38,23 @@ public class BudgetApi internal constructor(
         return ServerAnswer.Done(HttpStatusCode.OK, body)
     }
 
+    internal suspend fun sealForHandover() = book.sealForHandover()
+
     /** Sets the budget [body] names. */
-    public suspend fun set(body: JsonObject?): ServerAnswer = when (val read = read(body)) {
+    public suspend fun set(
+        body: JsonObject?,
+        actor: String = CONTROL_ACTOR,
+    ): ServerAnswer = when (val read = read(body)) {
         is BudgetAsk.Unread -> refused(read.why)
-        is BudgetAsk.Read -> {
-            val set = book.set(read.setting)
-            log("[server] budget of ${set.scope} ${LogSafe.str(set.name)} set\n")
-            ServerAnswer.Done(HttpStatusCode.OK, row(gate.readings().first { it.setting == set }))
-        }
+        is BudgetAsk.Read -> save(read.setting, actor)
+    }
+
+    private suspend fun save(setting: BudgetSetting, actor: String): ServerAnswer {
+        val set = book.set(setting) ?: return ServerStateWrite.retired
+        log("[server] budget of ${set.scope} ${LogSafe.str(set.name)} set\n")
+        val reply = row(gate.readings().first { it.setting == set })
+        audit?.record(actor, "budget.set", "${set.scope}:${set.name}", reply)
+        return ServerAnswer.Done(HttpStatusCode.OK, reply)
     }
 
     /** The budget [body] asks for, or why it is none. */
@@ -49,7 +62,7 @@ public class BudgetApi internal constructor(
         val scope = SpendScope.entries.firstOrNull { it.wire == JsonScalars.str(body, "scope") }
             ?: return BudgetAsk.Unread("scope must be person or team")
         val name = nameOf(scope, JsonScalars.str(body, "name"))
-            ?: return BudgetAsk.Unread(if (scope == SpendScope.PERSON) NAME_NOT_AN_EMAIL else "name must be a team")
+            ?: return BudgetAsk.Unread(if (scope == SpendScope.PERSON) INVALID_OWNER_NAME else "name must be a team")
         return settingOf(scope, name, body)
     }
 
@@ -68,7 +81,7 @@ public class BudgetApi internal constructor(
     }
 
     private fun nameOf(scope: SpendScope, name: String?): String? = when (scope) {
-        SpendScope.PERSON -> name?.let(PersonEmails::read)
+        SpendScope.PERSON -> name?.let(ServerOwnerIds::read)
         SpendScope.TEAM -> name?.trim()?.takeIf(String::isNotEmpty)
     }
 
@@ -109,4 +122,4 @@ private const val DAILY = "daily_usd"
 private const val MONTHLY = "monthly_usd"
 private val ACTIONS = setOf(KnobWords.BUDGET_BLOCK, KnobWords.BUDGET_WARN)
 private const val NOT_A_LIMIT = "daily_usd and monthly_usd must each be a positive number"
-private const val NAME_NOT_AN_EMAIL = "name must be an email, as in ada@team.example"
+private const val INVALID_OWNER_NAME = "name must be an email or a plain owner ID such as docs-bot"

@@ -6,6 +6,7 @@ package splice.core.config
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -30,15 +31,20 @@ public class SavedSettings(private val file: Path) {
         return true
     }
 
-    private fun text(): String? = try {
-        Files.readString(file)
-    } catch (_: IOException) {
-        null
+    private fun text(): String? {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readString(file)
+        } catch (failure: IOException) {
+            HandledFailures.record("saved_settings.read", failure)
+            null
+        }
     }
 
     private fun parse(text: String): JsonObject? = try {
         Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("saved_settings.parse", failure)
         null
     }
 }

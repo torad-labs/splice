@@ -4,10 +4,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.control.mcp.JsonRpcCodec
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SecureFile
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -168,7 +170,8 @@ internal class HubDrainPins(dir: Path) {
         Files.createDirectories(pins)
         SecureFile.writeAtomic0600(file(pin.request), JsonWire.string(body(pin)))
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_drain_pins.write", failure)
         false
     }
 
@@ -210,9 +213,14 @@ private class HubDrainPinSnapshot(private val pins: Path) {
         if (Files.notExists(path)) return PinRead.Missing
         if (!Files.isRegularFile(path)) return PinRead.Unreadable
         JsonRpcCodec().parse(Files.readString(path))?.let(::decode)?.let(PinRead::Present) ?: PinRead.Unreadable
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_drain_pins.read_io", failure)
         PinRead.Unreadable
-    } catch (_: RuntimeException) {
+    } catch (failure: SecurityException) {
+        HandledFailures.record("mcp.hub_drain_pins.read_security", failure)
+        PinRead.Unreadable
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("mcp.hub_drain_pins.read_arg", failure)
         PinRead.Unreadable
     }
 
@@ -224,9 +232,14 @@ private class HubDrainPinSnapshot(private val pins: Path) {
                 paths.filter { named.matches(it.fileName.toString()) }.toList()
             }
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_drain_pins.list_io", failure)
         null
-    } catch (_: RuntimeException) {
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("mcp.hub_drain_pins.list_unchecked_io", failure)
+        null
+    } catch (failure: SecurityException) {
+        HandledFailures.record("mcp.hub_drain_pins.list_security", failure)
         null
     }
 

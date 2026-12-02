@@ -43,8 +43,15 @@
       "dependsOn": [":app:shadowJar"]
     },
     {
+      "task": "envE2eMatrix",
+      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","install.sh","app/src/main/dist/bin/splice-launch"],
+      "why": "Hermetic Tier 1 Environment E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery.",
+      "command": ["bun", "test", "tools/e2e/test/env-e2e.test.ts"],
+      "dependsOn": [":app:shadowJar"]
+    },
+    {
       "task": "e2eTypecheck",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/shim.ts","package.json","bun.lock"],
+      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","package.json","bun.lock"],
       "why": "94 strict TypeScript errors accumulated in tools/e2e because its older per-file debt baseline masked the project. Check the whole project without a baseline so new drift fails CI immediately.",
       "command": ["bun", "node_modules/@typescript/native/bin/tsc", "--noEmit", "--project", "tools/e2e/tsconfig.json"]
     },
@@ -86,13 +93,13 @@
     },
     {
       "task": "consoleTests",
-      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
+      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/console-own/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
       "why": "The console's own tests, through the real pages in Chromium against a stub daemon (tools/console): every page loads its nine classic scripts without an error, the pilot's ticking rule, and each page's reads, controls and words as a person sees them. Until Nov 3, 2026 no row ran them: a console script reached dev checked by `node --check` alone, and kit.js shipped a regex tag-stripper CodeQL then flagged (PR 450). Every job that runs the gate installs Playwright's Chromium for this row (ci.yml's ladder, release.yml's build, and tools/gate/test/console-browser.test.ts holds them to it); locally the tests use the browser Playwright installed, or SCREEN_REVIEW_BROWSER.",
       "command": ["bun", "test", "tools/console"]
     },
     {
       "task": "gateTests",
-      "inputs": ["tools/gate/**","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore"],
+      "inputs": ["tools/gate/**","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","tools/console-own/**/*.ts","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore"],
       "why": "Every red-green arm of the gate CLI: the slot, the JDK resolver, the title preflight, rule routing, the config guard, the no-python wall (every census RED on its mutation, and the write guard still refusing a synthetic event), the write-time hook and the coverage proof.",
       "command": ["bun", "test", "tools/gate"]
     },
@@ -101,6 +108,12 @@
       "inputs": ["tools/release/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","install.sh",".github/workflows/release.yml","CHANGELOG.md","app/build.gradle.kts","app/src/main/dist/bin/splice-launch","package.json","core/src/main/kotlin/splice/core/Versions.kt","core/src/main/kotlin/splice/core/perf/HistoryWindow.kt","core/src/main/kotlin/splice/core/topology/LanShareConfig.kt","app/src/main/kotlin/splice/app/cli/share/ShareCommand.kt","app/src/main/kotlin/splice/app/cli/share/RemoteCommand.kt","app/src/main/kotlin/splice/app/cli/share/RemoteAdd.kt"],
       "why": "The release tooling's own red-green arms, which shipped with no row and so ran in nothing: dist's disposition law (an undispositioned file, a directory and a blank reason each fail BY NAME, with a placeholder-word positive control so the reason check is not vacuous), accept's semantic floor (a zero-byte artifact is EMPTY rather than present, a checksum that is not the file's own fails, the launcher and the jar must agree on a version, and an unmutated bundle passes every leg and still reds on the SBOM), the launch shim's arms measured against the SHIPPED shim (no fake curl survives \u2014 it speaks node:http, so PATH mocks are java and systemctl only), promote's abort paths (mismatched confirmation, EOF, main moving under the prompt, an existing tag, a missing or failing gh, each named rather than a silent exit 1), release.yml's legs (the gated stage command spelled exactly once, a comment decoy that passes a text check and fails this one, the asset list checked in both directions), verify's verb surface and zip's STORED/DEFLATED reads. Hermetic: every fixture is an mkdtemp under the OS temp dir, so the row needs no slot and no jar.",
       "command": ["bun", "test", "tools/release"]
+    },
+    {
+      "task": "modContractTests",
+      "inputs": ["mods/**","package.json","bun.lock"],
+      "why": "Checks the contract's JSON examples and example mod against their types, and drives the installed Bun host over its stdio pipe.",
+      "command": ["bun", "test", "mods"]
     },
     { "task": "prTitle", "fresh": true, "on": "push", "why": "The commit subject against the conventional-type vocabulary; in CI the org gate judges the PR title instead.", "command": ["bun", "tools/gate", "title"] },
     {

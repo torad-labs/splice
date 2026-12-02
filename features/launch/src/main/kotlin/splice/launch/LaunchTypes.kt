@@ -11,11 +11,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.ClaudePolicy
+import splice.client.SessionHelpers
 import splice.client.login.TokenCaptureSpec
 import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.config.TurnKey
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
-import splice.core.model.CLIENT_TABLE_WINDOW
 import splice.core.model.ClientSpelling
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
@@ -65,15 +65,8 @@ public data class ModelTiers(
      *  client-auth one. */
     val spelled: Map<String, String> = emptyMap(),
 ) {
-    /** V4-232: the client's window for the presented rows, [CLIENT_TABLE_WINDOW], or 0 when there are
-     *  none. The client compacts at min(window, CLAUDE_CODE_AUTO_COMPACT_WINDOW), so the launch plants
-     *  that env no lower (LaunchService.buildEnv), or a presented row on a small runtime would compact
-     *  at a fraction of its window. */
-    val presentedWindow: Long get() = if (modelOverrides.isEmpty()) 0L else CLIENT_TABLE_WINDOW
-
-    /** V4-358: the client's window for the spelled rows, 1e6, or 0 when there are none: the same cap on
-     *  the auto-compact env as [presentedWindow], for the same reason. Without it a row spelled 1M on an
-     *  872k head would compact at min(1e6, 872k) reported tokens, 13% early once scaled. */
+    /** V4-358: the client's window for the spelled rows, 1e6, or 0 when there are none: caps the auto-compact env
+     *  so a row spelled 1M on an 872k head does not compact early once scaled. */
     val spelledWindow: Long get() = if (spelled.isEmpty()) 0L else CLAUDE_CODE_ONE_MILLION
 
     /** The id the client is handed for row [id]. */
@@ -93,17 +86,40 @@ public data class LaunchSpec(
      *  Claude Code's /effort changes it from there, and every adapter sends what Claude Code's request names. Null
      *  for a spec that names none, such as a command another machine serves. */
     val effort: LaunchEffort? = null,
-    /** Whether a team's server serves this command (server mode, F9): its launch then names this laptop's splice to
-     *  that server, so an older one is told what to upgrade to. False for every other command. */
-    val teamServer: Boolean = false,
+    /** A command a team's server serves (server mode): what its launch tells that server, and where its telemetry goes.
+     *  Null for every other command. */
+    val teamServer: TeamServerLaunch? = null,
 ) {
+    /** The helpers the session's settings carry: the key helper of a head that checks the turn key, and the headers
+     *  helper of a session whose telemetry goes to its server's relay. */
+    public val helpers: SessionHelpers
+        get() = SessionHelpers(gateway.keyHelper, teamServer?.telemetry?.headersHelper)
+
+    /** head-catalog: whether this head's command starts its session on the Splice gateway, in Claude Code's gateway
+     *  mode. Every head does but one that forwards the caller's own Claude login, which the gateway never carries
+     *  (door-default, "Not in this change"). Read without launching: `splice claude check` says what a launch does. */
+    public val startsOnGateway: Boolean get() = !gateway.forwardClientAuth
+
     /** This boot-assembled spec with the current catalog's roster, labels, picker and windows.
      *  Read per launch: provider discoveries and accepted TOML window edits need no daemon restart.
      *  Discovered rows join the picker, never the positional tiers; client spellings follow their windows. */
     public fun withWindows(catalog: ModelCatalog): LaunchSpec {
         val current = catalog.live()
+        return refreshed(current, LaunchModelSelection.pinned(models.pinnedModel, current).orEmpty())
+    }
+
+    /** The same current selection for launch and resume. A required but unavailable pin cannot start either. */
+    public fun currentFor(catalog: ModelCatalog?): LaunchSpec? {
+        val current = catalog?.live() ?: return this
+        val pinned = LaunchModelSelection.pinned(models.pinnedModel, current) ?: return null
+        return refreshed(current, pinned)
+    }
+
+    private fun refreshed(current: ModelCatalog, pinned: String): LaunchSpec {
+        val liveSlots = current.client.firstModel != null || current.client.publishedOnly
         val refreshed = copy(
             models = models.copy(
+                pinnedModel = pinned,
                 availableModelIds = current.availableModelIds(),
                 modelLabels = current.models.associate {
                     it.id to it.label.ifBlank { models.modelLabels[it.id] ?: it.id }
@@ -111,6 +127,7 @@ public data class LaunchSpec(
                 contextWindow = current.clientLaunchWindow,
                 modelOptionsCache = pickerRows(current),
                 tiers = models.tiers.copy(
+                    byTier = if (liveSlots) current.client.tierModels else models.tiers.byTier,
                     candidates = models.tiers.candidates?.let { current.tierModelIds() },
                     modelOverrides = current.presented.overrides,
                 ),
@@ -190,7 +207,11 @@ public data class LaunchModels(
      *  is planted under this wrapped spelling so the picker's allowlist hides its row (see
      *  LaunchService.buildEnv). Blank keeps the duplicate row. */
     val discoveryPrefix: String = "",
-)
+) {
+    /** The selector the head's pinned model runs as in `claude`'s list (its discovery prefix and the model), or null
+     *  when the head pins none. */
+    public val pinnedSelector: String? get() = pinnedModel.takeIf { it.isNotEmpty() }?.let { discoveryPrefix + it }
+}
 
 /** The effort a launch starts its session at, read when the launch asks: one of Claude Code's --effort words, or null
  *  for none of splice's. */

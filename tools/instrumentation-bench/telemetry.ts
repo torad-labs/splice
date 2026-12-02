@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { control, counter, runtimeIdentity, type OwnedDesk, type RuntimeIdentity } from './control';
 import { hash, type Manifest } from './manifest';
 import { sleep } from './fixture';
+import { recordHandledError } from '../gate/src/lib/handled-error';
 
 export interface SinkRejection { reason: string; atEpochMs: number; requestedBytes: number | null; targetBytes: number | null; leasedBytes: number | null }
 export interface SinkRejections { snapshotMemory: number; serializationSize: number; historyMemory: number; phaseUnavailable: number; writerUnavailable: number; asyncEnqueue: number; unclassified: number; last: SinkRejection | null }
@@ -90,7 +91,7 @@ export function reconcileSinks(first: TelemetryPoint, last: TelemetryPoint) {
   const missing = (reason: string) => ({ status: 'unavailable', value: null, reason, sinks: [] as object[] });
   if (!first.identity || !last.identity || JSON.stringify(first.identity) !== JSON.stringify(last.identity) || first.process_id !== last.process_id || first.artifact_sha256 !== last.artifact_sha256 || first.config_sha256 !== last.config_sha256) return missing('sink_identity_changed');
   if (first.status !== 'ok' || last.status !== 'ok' || !first.sinks || !last.sinks) return missing('sink_boundary_partial');
-  try { sinks(first.sinks); sinks(last.sinks); runtimeIdentity(first.identity, first.identity.schemaVersion); runtimeIdentity(last.identity, last.identity.schemaVersion); } catch { return missing('sink_boundary_malformed'); }
+  try { sinks(first.sinks); sinks(last.sinks); runtimeIdentity(first.identity, first.identity.schemaVersion); runtimeIdentity(last.identity, last.identity.schemaVersion); } catch (err) { recordHandledError('bench.telemetry.reconcile-sinks', err); return missing('sink_boundary_malformed'); }
   if (first.as_of_ms === null || last.as_of_ms === null || last.as_of_ms <= first.as_of_ms) return missing('sink_time_not_advancing');
   if (JSON.stringify(first.sinks.map(s => s.sink).sort()) !== JSON.stringify(last.sinks.map(s => s.sink).sort())) return missing('sink_population_changed');
   const result: object[] = []; let loss = 0;
@@ -138,13 +139,13 @@ export async function startTelemetry(m: Manifest, desk: OwnedDesk, repetition: n
       const result = await control(desk, '/api/perf/runtime'); point.read_bytes += result.bytes;
       if (!point.identity || JSON.stringify(runtimeIdentity(result.value.identity, result.value.schema_version)) !== JSON.stringify(point.identity) || counter(result.value.as_of_ms) === null || Date.now() - result.value.as_of_ms > 15000) throw new Error('runtime_status_stale_or_mismatched');
       point.runtime = { as_of_ms: result.value.as_of_ms, age_ms: result.value.age_ms, capabilities: capabilities(result.value.capabilities), issues: codes(result.value.issues), measurements: numericProjection(result.value.measurements), owner_readings: numericProjection(result.value.owner_readings), owner_coverage: 'registered_owners_only_partial' };
-    } catch { addIssue(point, 'runtime_status_unavailable'); }
-    if (m.collection.exports) try { const result = await control(desk, '/api/perf/export/status'); point.read_bytes += result.bytes; point.exports = numericProjection(result.value); } catch { addIssue(point, 'export_status_unavailable'); }
+    } catch (err) { recordHandledError('bench.telemetry.runtime-status', err); addIssue(point, 'runtime_status_unavailable'); }
+    if (m.collection.exports) try { const result = await control(desk, '/api/perf/export/status'); point.read_bytes += result.bytes; point.exports = numericProjection(result.value); } catch (err) { recordHandledError('bench.telemetry.export-status', err); addIssue(point, 'export_status_unavailable'); }
     try {
       await desk.assertIdentity(); const root = await realpath(desk.state); if (!root.startsWith('/tmp/splice-instrumentation-')) throw new Error('managed_disk_root');
       for (const [owner, path] of Object.entries({ aggregate: 'perf-aggregates', evidence: 'perf-evidence', cursor: 'perf-evidence-cursors', profile: 'perf-profiles', configuration: 'perf-configuration.json', legacy_trace: 'bench-perf.jsonl', legacy_archive: 'perf-archive' })) point.disk[owner] = await diskSize(join(root, path), root);
       await desk.assertIdentity();
-    } catch { addIssue(point, 'managed_disk_unavailable'); }
+    } catch (err) { recordHandledError('bench.telemetry.managed-disk', err); addIssue(point, 'managed_disk_unavailable'); }
     point.sampled_until_ms = Date.now(); point.elapsed_ms = performance.now() - start; points.push(point); return point;
   };
   const start = () => { active = true; task = (async () => { while (active) { await sleep(1000); if (active) await sample(); } })(); };

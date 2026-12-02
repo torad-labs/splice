@@ -45,6 +45,7 @@ internal class InstallLinker(
     private val heads: InstallHeads = InstallHeads(output),
     private val claim: WrapperClaim = ExclusiveSymlinkClaim,
 ) {
+    private val retired = InstallRetired(output)
 
     internal fun install(headArg: String?, env: EnvReader): InstallResult {
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
@@ -52,7 +53,8 @@ internal class InstallLinker(
         shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
         val bin = layout.localBin(env)
         Files.createDirectories(bin)
-        val selected = selected(topology, headArg) ?: return InstallResult.Declined
+        val selected = selected(topology, headArg)?.let { retired.kept(it, topology, env) }
+            ?: return InstallResult.Declined
         val refusal = unwrappedClaude(topology, headArg, env)
             ?: collisionRefusal(topology)
             ?: linkRefusal(bin, selected, launchShim)
@@ -62,13 +64,16 @@ internal class InstallLinker(
         return if (refusal == null) InstallResult.Linked else InstallResult.Refused(refusal)
     }
 
-    /** Link the `splice` admin command itself (so `splice dashboard/status/...` work as commands). */
-    internal fun installSelf(env: EnvReader): InstallResult {
+    /** Link `splice` itself into `~/.local/bin/splice` so the CLI stays on PATH. */
+    internal fun installSelf(env: EnvReader): InstallResult = installShortcut(SELF_COMMAND, env)
+
+    /** Link a standalone command (such as `splice` or `claude-splice`) directly to the launch shim. */
+    internal fun installShortcut(command: String, env: EnvReader): InstallResult {
         val launchShim = layout.launchShimPath(env)
         shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
         val bin = layout.localBin(env)
         Files.createDirectories(bin)
-        val refusal = linkOne(bin, SELF_COMMAND, SELF_COMMAND, launchShim)
+        val refusal = linkOne(bin, command, launchShim)
         return if (refusal == null) InstallResult.Linked else InstallResult.Refused(refusal)
     }
 
@@ -95,6 +100,8 @@ internal class InstallLinker(
         headArg == null || headArg == "--all" -> commands(topology)
         // A remote `claude` is reached through the wrapped `claude`, so it has no link to make (Topology.remoteLinks).
         headArg in topology.remote -> listOf(headArg to headArg).filter { it.first in topology.remoteLinks }
+        // custom-provider (cp-command): a door command is linked by its own name, like a remote command
+        headArg in topology.door.commands -> listOf(headArg to headArg)
         else -> heads.resolveSpecificHead(topology, headArg)
             ?.let { key -> commands(topology).filter { it.first == key } }
     }
@@ -106,7 +113,7 @@ internal class InstallLinker(
             // `claude` is Claude Code's own link: only the wrap points it at the shim, recording the real binary
             // first. A head keyed `claude` with no command of its own is reached through that wrap, never linked here.
             .filterNot { (_, command) -> command == CLAUDE_COMMAND } +
-            topology.remoteLinks.map { it to it }
+            topology.remoteLinks.map { it to it } + topology.door.commands.keys.map { it to it }
 
     /** Validate the WHOLE topology's commands (+ `splice`) on EVERY install, not just this
      *  invocation — otherwise sequential single-head installs silently retarget an existing
@@ -128,27 +135,26 @@ internal class InstallLinker(
     private fun linkRefusal(bin: Path, requested: List<Pair<String, String>>, launchShim: Path): String? {
         val commands = requested.map { it.second } + SELF_COMMAND
         return commands.firstNotNullOfOrNull { command -> replaceableRefusal(bin, command) }
-            ?: requested.firstNotNullOfOrNull { (key, command) -> linkOne(bin, key, command, launchShim) }
-            ?: linkOne(bin, SELF_COMMAND, SELF_COMMAND, launchShim)
+            ?: requested.firstNotNullOfOrNull { (_, command) -> linkOne(bin, command, launchShim) }
+            ?: linkOne(bin, SELF_COMMAND, launchShim)
     }
 
     /** DR-169: [InstallLayout.wrapperLinkOrNull]'s refusal as the sentence install already uses for a bad
      *  topology — the same shape as the command-collision check above, and for the same reason: install.sh
      *  must not print success over a topology it could not honour. Null when the name can be linked. */
     private fun replaceableRefusal(bin: Path, command: String): String? {
-        val link = layout.wrapperLinkOrNull(bin, command) ?: return bareNameRefusal(bin, command)
+        val link = layout.wrapperLinkOrNull(bin, command)
+            ?: return "wrapper command '$command' must be a bare name directly under $bin"
         return notSymlinkRefusal(link)
     }
-
-    private fun bareNameRefusal(bin: Path, command: String): String =
-        "wrapper command '$command' must be a bare name directly under $bin"
 
     private fun notSymlinkRefusal(link: Path): String? =
         if (Files.exists(link, NOFOLLOW_LINKS) && !link.isSymbolicLink()) "$link exists and is not a symlink" else null
 
     /** Links one wrapper; the sentence for why it could not be, or null when it is linked. */
-    private fun linkOne(bin: Path, headKey: String, command: String, launchShim: Path): String? {
-        val link = layout.wrapperLinkOrNull(bin, command) ?: return bareNameRefusal(bin, command)
+    private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
+        val link = layout.wrapperLinkOrNull(bin, command)
+            ?: return "wrapper command '$command' must be a bare name directly under $bin"
         notSymlinkRefusal(link)?.let { return it }
         return try {
             // DR-67: delete only a CONFIRMED symlink, then claim exclusively — a foreign file that
@@ -162,7 +168,7 @@ internal class InstallLinker(
             // `splice` itself is relinked beside every wrapper, so it is announced when its link is made or changed
             // and not each time: a setup that added three commands said "installed 'splice'" five times.
             if (command != SELF_COMMAND || previous != launchShim) {
-                output.line("splice: installed '$command' -> $launchShim (head=$headKey)")
+                output.line("splice: installed '$command' -> $launchShim")
             }
             null
         } catch (e: java.io.IOException) {

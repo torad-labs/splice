@@ -9,21 +9,29 @@ package splice.topology
 
 import kotlinx.serialization.SerializationException
 import splice.core.capability.CapabilityDeclarations
-import splice.core.capability.CapabilityToml
 import splice.core.config.retiredKnobsByKey
+import splice.core.mode.FoundModes
+import splice.core.mode.ModeSettingsReader
 import splice.core.model.HeadDiscoveredModels
 import splice.core.topology.Dialect
 import splice.core.topology.Topology
+import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyRuleViolation
+import splice.core.topology.gateway.ServingBoundMove
+import splice.core.topology.mods.ModsConfig
+import splice.core.topology.toml.TomlLines
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyTypeFailure
 import java.nio.file.Path
 
 /** What reading splice.toml for boot produced: the topology, or every reason it cannot serve. */
 public sealed class ConfigRead {
-    public data class Ready(val topology: Topology) : ConfigRead()
+    /** [warnings] boot says and serves past (upgrade-compat, Nov 23, 2026): what a 0.6.4 file left on a head that its
+     *  provider should hold, and a retired knob splice ignores. Each names a key path and never a value, as a finding
+     *  does, and `splice check-config --fix` offers each one's fix. */
+    public data class Ready(val topology: Topology, val warnings: List<TopologyFinding> = emptyList()) : ConfigRead()
 
     /** [findings] is never empty. */
     public data class Refused(val findings: List<TopologyFinding>) : ConfigRead()
@@ -36,6 +44,16 @@ public fun interface LocalRowFindings {
     public fun of(topology: Topology): List<TopologyFinding>
 }
 
+/** What boot reads beside splice.toml's own text: each retired knob splice's environment or saved settings still set
+ *  ([retired], said as warnings: splice ignores them), and the modes splice carries ([modes]: their names, which a
+ *  `[modes.<name>]` table must name, and the findings of any that are broken). Null leaves each out. */
+public data class BootSettings(val retired: RetiredSettings? = null, val modes: ModeFindings? = null)
+
+/** Resolves the catalog after reading mod declarations, even when other settings prevent a topology decode. */
+public fun interface ModeFindings {
+    public fun of(mods: ModsConfig, configDir: Path, topology: Topology?): FoundModes
+}
+
 /** Reads splice.toml text the way boot does and collects EVERY finding instead of throwing the first.
  *
  *  Three layers, in the order a reader meets them: the structural guards ktoml lacks (all of them), then the
@@ -45,9 +63,9 @@ public fun interface LocalRowFindings {
  *  check is left out: it needs the models a runtime discovers, which boot does not have yet, so it stays a per-head
  *  DEGRADED, never a refusal.
  *
- *  [stateBase] only satisfies the knob check's constructor; nothing here reads state but [retired], which adds a
- *  retired knob still set in splice's environment or saved in its state folder, in every layer, since a file the
- *  decode refuses would otherwise hide them until a second boot. */
+ *  [stateBase] only satisfies the knob check's constructor; nothing here reads state but [retired], which warns of a
+ *  retired knob still set in splice's environment or saved in its state folder. Neither refuses boot: splice reads
+ *  neither, and the daemon clears a saved one at its start (SavedSettingsPrune). */
 public object ConfigFindings {
     /** [configDir] is the topology's directory, so a head's relative `system_prompt_file` is read where the daemon
      *  reads it; null leaves the prompt check out. [runtimes] adds what each local runtime that is up refuses. */
@@ -56,24 +74,32 @@ public object ConfigFindings {
         stateBase: Path,
         configDir: Path? = null,
         runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
-        retired: RetiredSettings? = null,
+        beside: BootSettings = BootSettings(),
     ): ConfigRead {
-        // The capability tables are read apart, so each wrong one is its own finding beside the schema's
-        // (docs/specs/harness.md, decision 1); every other layer reads the file with them blanked out.
-        val split = CapabilityToml.split(source)
-        val text = split.rest
-        val declared = { topology: Topology? ->
-            val messages = topology?.headsSpeaking(Dialect.ANTHROPIC_PASSTHROUGH)
-            CapabilityDeclarations(topology?.heads?.keys, messages = messages).read(split.tables)
-        }
+        // Read the extensions apart so their findings are reported alongside the schema's.
+        val parts = TopologyFileParts(source)
+        val mods = parts.mods
+        val desktop = parts.desktop.read
+        val text = parts.rest
         // A structural finding is answered BEFORE any decode: a head roster written as an array of strings sends the
         // decoder into the loop the preflight exists to prevent, so the decoder never sees such a file.
         val structural = TomlStructurePreflight.failures(text).map { finding(it) }
-        val elsewhere = { topology: Topology? -> declared(topology).findings + retired?.findings(topology).orEmpty() }
-        if (structural.isNotEmpty()) return refused(structural + TopologyTypeMismatch.all(text) + elsewhere(null))
-        val decoded = decode(text)
-        val topology = decoded.getOrNull()
-            ?: return refused(undecodable(text, requireNotNull(decoded.exceptionOrNull())) + elsewhere(null))
+        val decoded = if (structural.isEmpty()) decode(text) else null
+        val topology = decoded?.getOrNull()
+        val messages = topology?.headsSpeaking(Dialect.ANTHROPIC_PASSTHROUGH)
+        val declared = CapabilityDeclarations(topology?.heads?.keys, messages = messages)
+            .read(parts.capabilities.tables)
+        val found = beside.modes?.of(mods.config, configDir ?: stateBase, topology)
+        // `[modes.<name>] heads.<key>` names a provider (0.7.0), or a head an upgraded file still holds: a switch the
+        // console wrote for a head before 0.7.0 keeps working, and never stops the daemon booting after an upgrade.
+        val known = topology?.let { it.providers.keys + it.heads.keys }
+        val modes = ModeSettingsReader(known, found?.names, served(topology))
+            .read(parts.modes.tables)
+        val elsewhere = declared.findings + modes.findings + mods.findings + desktop.findings +
+            found?.findings.orEmpty()
+        if (decoded == null) return refused(structural + TopologyTypeMismatch.all(text) + elsewhere)
+        if (topology == null) return refused(undecodable(text, requireNotNull(decoded.exceptionOrNull())) + elsewhere)
+        val moves = ServingBoundMove(topology)
         val checks = TopologyFindings.of(
             topology,
             HeadDiscoveredModels { emptyList() },
@@ -81,11 +107,30 @@ public object ConfigFindings {
             rosters = false,
             configDir = configDir,
         )
-            .map { it.copy(message = withFix(it), line = lineOf(text, it.path)) }
+            .map { it.copy(message = withFix(it), line = lineOf(text, it.path), move = it.move ?: moves.of(it)) }
         val local = runtimes.of(topology).distinct()
             .map { it.copy(line = rows.of(text, it.path) ?: lineOf(text, it.path)) }
-        val ready = topology.copy(capabilities = declared(topology).capabilities)
-        return refused(checks + OperatorTelemetryFindings.of(topology) + local + elsewhere(topology), ready)
+        val extensions = TopologyExtensions(
+            capabilities = declared.capabilities,
+            modes = modes.settings,
+            mods = mods.config,
+            desktop = desktop.config,
+        )
+        val ready = topology.copy(extensions = extensions)
+        val warnings = TopologyFindings.warnings(topology)
+            .map { it.copy(line = lineOf(text, it.path)) } + beside.retired?.warnings(topology).orEmpty()
+        return refused(checks + OperatorTelemetryFindings.of(topology) + local + elsewhere, ready, warnings)
+    }
+
+    /** The first path segments the server's listener serves its commands at: each `[server] commands` entry, and the
+     *  key and the command of every head the listener serves by the same rule (ServerConfig.serves), either of which
+     *  reaches that head there; null without a topology. */
+    private fun served(topology: Topology?): Set<String>? = topology?.let { read ->
+        val heads = read.heads.flatMap { (key, head) ->
+            val command = head.claude.command ?: key
+            if (read.server.serves(key, command)) listOf(key, command) else emptyList()
+        }
+        (read.server.commands + heads).toSet()
     }
 
     /** A knob finding keeps boot's own reason as written (the console writer pins its exact text); the boot
@@ -135,9 +180,13 @@ public object ConfigFindings {
             TopologyFinding(FINDING_FILE, SYNTAX, found.groupValues[1].toInt())
         }
 
-    private fun refused(findings: List<TopologyFinding>, topology: Topology? = null): ConfigRead = when {
+    private fun refused(
+        findings: List<TopologyFinding>,
+        topology: Topology? = null,
+        warnings: List<TopologyFinding> = emptyList(),
+    ): ConfigRead = when {
         findings.isNotEmpty() -> ConfigRead.Refused(findings)
-        topology != null -> ConfigRead.Ready(topology)
+        topology != null -> ConfigRead.Ready(topology, warnings)
         else -> error("a read with neither findings nor a topology")
     }
 
@@ -153,29 +202,9 @@ public object ConfigFindings {
         }
     }
 
-    /** The line a finding's key path sits on: its own `key =` line inside its table, else its table's header, else
-     *  nothing. A path like heads.x.port is table heads.x, key port; a dotted key under a table is matched by its
-     *  leaf. */
-    private fun lineOf(text: String, path: String): Int? {
-        val segments = path.split('.')
-        val table = segments.dropLast(1).joinToString(".")
-        val leaf = segments.last()
-        var current = ""
-        var header: Int? = null
-        text.lineSequence().forEachIndexed { index, raw ->
-            val line = raw.trim()
-            if (line.startsWith("[") && !line.startsWith("[[")) {
-                current = line.removePrefix("[").substringBefore("]").trim().replace("\"", "")
-                if (current == table && header == null) header = index + 1
-            } else if (current == table && keyOf(line) == leaf) {
-                return index + 1
-            }
-        }
-        return header
-    }
-
-    /** The key a `key = value` line assigns, or null when the line assigns nothing. */
-    private fun keyOf(line: String): String? = line.takeIf { it.contains('=') }?.substringBefore("=")?.trim()
+    /** The line a finding's key path sits on: its own `key =` line, else its table's header, else nothing. A path
+     *  like heads.x.port is table heads.x, key port. A line inside a multi-line string is never either (TomlLines). */
+    private fun lineOf(text: String, path: String): Int? = TomlLines(text).of(path.split('.'))
 
     private val rows = ModelRowLine()
     private const val FINDING_FILE = "splice.toml"

@@ -29,9 +29,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.app.provider.LiveRosterCatalog
-import splice.app.provider.LocalProbeInputs
-import splice.app.provider.LocalRowsCheck
 import splice.app.provider.ProviderBuild
+import splice.app.provider.local.LocalProbeInputs
+import splice.app.provider.local.LocalRowsCheck
 import splice.core.compaction.CompactionInstructions
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
@@ -40,6 +40,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
@@ -134,8 +135,7 @@ internal class TopologyWindows(
     /** [ctx] with its catalog's windows following splice.toml from now on. */
     fun attach(ctx: ProviderBuild, legacyKnobsGovern: Boolean): ProviderBuild {
         heads[ctx.key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal)
-        val live = LiveRosterCatalog(ctx, LiveWindows { current(ctx.key) })
-        return ctx.copy(catalog = ctx.catalog.copy(windows = ctx.catalog.windows.copy(liveWindows = live)))
+        return LiveRosterCatalog(ctx, LiveWindows { current(ctx.key) }).attached()
     }
 
     override fun digest(): String {
@@ -180,7 +180,8 @@ internal class TopologyWindows(
         // editor's rename-save in flight) keeps the windows in force, so null IS the whole reading.
         try {
             Stamp(Files.getLastModifiedTime(file), Files.size(file))
-        } catch (_: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("topology_windows.stat", failure, log)
             null
         }
 
@@ -211,11 +212,11 @@ internal class TopologyWindows(
         share = declared.daemon.mcpShare
         // A table that breaks a rule leaves the rules in force and says why.
         compaction?.let { rules ->
-            Cancellables.discard(
-                Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
-                    .onFailure { log("[topology] [compaction] unchanged: ${SafeFailureText.render(it)}\n") },
-                "a rejected table is logged here, and the rules in force keep serving",
-            )
+            val reloaded = Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
+            reloaded.exceptionOrNull()?.let { failure ->
+                HandledFailures.record("topology_windows.compaction_reload", failure, log)
+                log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")
+            }
         }
         apply(stamp, digest, declared)
     }

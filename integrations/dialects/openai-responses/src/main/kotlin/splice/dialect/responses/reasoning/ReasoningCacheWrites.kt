@@ -14,6 +14,7 @@
 // power loss what the kernel had not yet written out (ReasoningCacheFiles.force says what that costs).
 package splice.dialect.responses.reasoning
 
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -129,8 +130,8 @@ internal class ReasoningCacheWrites(private val files: ReasoningCacheFiles?) {
         }
         return try {
             landed.await(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        } catch (failure: InterruptedException) {
+            HandledFailures.record("reasoning_cache.drain_interrupted", failure)
             false
         }
     }

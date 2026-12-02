@@ -81,6 +81,12 @@ class ModelsProbeTest {
     }
 
     @Test
+    fun `configured auth still overrides resolved auth for standalone discovery`() {
+        roster(provider().copy(extraHeaders = mapOf("authorization" to "Bearer configured-key")), ok(EMPTY_LIST))
+        assertEquals("Bearer configured-key", asked.single().second["Authorization"])
+    }
+
+    @Test
     fun `models_url outranks the dialect path`() {
         roster(
             provider(dialect = Dialect.ANTHROPIC_PASSTHROUGH, baseUrl = "$TEST_BASE/anthropic")

@@ -12,6 +12,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
 import splice.core.config.InstallPaths
+import splice.core.retired.CommandRetirement
+import splice.core.retired.CommandRetirements
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -55,6 +57,37 @@ class DoctorOrphanWrapperTest {
         assertEquals("rm ${bin.resolve("claudeor")}", row.fix, "one line safe to paste, no trailing note")
         assertEquals(FixKind.COMMAND, row.fixKind)
         assertTrue(row.detail.contains("or give that command a head again in the topology"), row.detail)
+    }
+
+    // `splice setup` links `claude-splice` (the side-by-side launcher) onto the shim. No head names it, and
+    // doctor told the operator to rm it right after setup installed it.
+    @Test
+    fun `the claude-splice launcher setup installs is never an orphan`(@TempDir tmp: Path) {
+        install(tmp, "claude-splice", "claude-openrouter", "splice")
+        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter")))
+    }
+
+    // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects).
+    // Doctor failed it as "not linked"; then said it as retired. Nov 30, 2026: a head's launcher is not shown at all,
+    // so this test, which pinned the retired row, was rewritten: no row names the command.
+    @Test
+    fun `a retired command is neither failed as unlinked nor shown`(@TempDir tmp: Path) {
+        install(tmp, "splice")
+        val state = Files.createDirectories(tmp.resolve("state"))
+        CommandRetirements(state).retire(
+            CommandRetirement("openrouter", "claude-openrouter", "claude-openrouter--m1", backup = "b"),
+        )
+        val env = EnvReader { name ->
+            mapOf(
+                "SPLICE_SHARE_DIR" to tmp.resolve("share").toString(),
+                "SPLICE_BIN_DIR" to tmp.resolve("bin").toString(),
+                "SPLICE_STATE_DIR" to state.toString(),
+            )[name]
+        }
+        val rows = DoctorInstallProbes(DoctorTestPorts.probes(), DoctorTestPorts.noJar)
+            .installationChecks(parsed(command = "claude-openrouter"), env)
+        assertTrue(rows.none { "claude-openrouter" in it.detail || it.notes.command == "claude-openrouter" }, "$rows")
+        assertTrue(rows.none { it.name == "wrapper" && it.status == CheckStatus.FAIL }, "$rows")
     }
 
     @Test

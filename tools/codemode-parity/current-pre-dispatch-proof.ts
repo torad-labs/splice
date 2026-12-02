@@ -11,6 +11,7 @@ import { executePreDispatchSource, assertPreDispatchSourceControls, type PreDisp
 import { executePreDispatchCandidate, type PreDispatchCandidate, type PreDispatchKotlinCompiler } from "./current-pre-dispatch-candidate";
 import { executePreDispatchProfile } from "./current-pre-dispatch-profile";
 import { preDispatchArtifact, preDispatchChecked, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
+import { isErrno } from "../gate/src/lib/handled-error";
 
 export type PreDispatchOptions = {
   sourceBuild: Artifact; inventory: CurrentInventory; candidateJar: Identity; nativeHost: Identity;
@@ -79,7 +80,7 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   assert.equal(process.exeSha256, preDispatchControl.nativeHostSha256);
   const startTicks = process.stat.slice(process.stat.lastIndexOf(")") + 2).split(" ")[19];
   let sameLifetime = false;
-  try { const current = await readFile(`/proc/${process.pid}/stat`, "utf8"); sameLifetime = current.slice(current.lastIndexOf(")") + 2).split(" ")[19] === startTicks; } catch {}
+  try { const current = await readFile(`/proc/${process.pid}/stat`, "utf8"); sameLifetime = current.slice(current.lastIndexOf(")") + 2).split(" ")[19] === startTicks; } catch (err) { if (!isErrno(err, "ENOENT", "ESRCH")) throw err; }
   assert.equal(sameLifetime, false, "owned candidate native process leaked");
   return { durableNoticeCount };
 }

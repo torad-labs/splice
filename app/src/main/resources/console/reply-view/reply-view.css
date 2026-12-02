@@ -1,0 +1,666 @@
+/* reply-view: the reader's stylesheet. Every rule sits under .rv, and every colour, the code font and the radius come from
+   a --rv-* custom property READ here with a default and never declared here: a host sets any of them on its container (or
+   any ancestor) and wins. The defaults are made only of system colours (CanvasText, Canvas, LinkText, VisitedText,
+   ActiveText, Mark) mixed with color-mix() and light-dark(), so they follow the host's colour scheme: a host that sets
+   `color-scheme: light dark` (or `dark`, or `light`) gets the matching palette with no styling of its own, and the
+   reader brings no palette of its own. Text keeps the host's font. README.md in this folder lists every property. */
+
+/* ---------- the root ---------- */
+
+.rv {
+  color: var(--rv-text, CanvasText);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.rv .rv-history > :first-child { margin-top: 0; }
+.rv .rv-live:not(:empty) { margin-top: 0.9rem; }
+
+/* ---------- turn groups & depth rhythm ---------- */
+
+.rv .rv-turn-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transition: opacity 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rv .rv-turn-group + .rv-turn-group { margin-top: 1.75rem; }
+.rv .rv-turn-group > :first-child { margin-top: 0; }
+.rv .rv-turn-group:not(.is-latest) { opacity: var(--rv-past-opacity, 0.78); }
+.rv .rv-turn-group:not(.is-latest):hover,
+.rv .rv-turn-group:not(.is-latest):focus-within {
+  opacity: 1;
+  transition-duration: 140ms;
+}
+
+/* ---------- rows: generous between turns, tight within one ---------- */
+
+.rv .rv-row { margin-top: 0.55rem; min-width: 0; }
+.rv .rv-row-user { display: flex; flex-direction: column; align-items: flex-end; margin-top: 1.75rem; }
+.rv .rv-turn-group > .rv-row-user:first-child { margin-top: 0; }
+.rv .rv-row-user + .rv-row,
+.rv .rv-row-user + .rv-tool-strip { margin-top: 1.15rem; }
+.rv .rv-row-peer, .rv .rv-row-note { margin-top: 1rem; }
+.rv .rv-row-note + .rv-row-note { margin-top: 0.5rem; }
+
+/* user message: right-aligned lifted glass bubble with crisp hairline rim and subtle top sheen */
+.rv .rv-user {
+  max-width: 78%;
+  box-sizing: border-box;
+  padding: 0.62rem 1rem;
+  border: 1px solid var(--rv-bubble-border, var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas)));
+  border-radius: var(--rv-radius, 18px);
+  background: var(--rv-bubble, light-dark(color-mix(in srgb, CanvasText 5%, Canvas), color-mix(in srgb, CanvasText 11%, Canvas)));
+  box-shadow: inset 0 1px 0 var(--rv-bubble-sheen, color-mix(in srgb, CanvasText 8%, transparent));
+  color: var(--rv-text, CanvasText);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv .rv-command { font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.9em; }
+.rv .rv-taken { opacity: 0.55; }
+.rv .rv-tag { margin-top: 0.25rem; font-size: 0.75rem; color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas)); }
+
+.rv .rv-model {
+  margin: 0.2rem 0 0.35rem;
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.75rem;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+
+.rv .rv-note {
+  padding: 0.3rem 0 0.3rem 0.75rem;
+  border-left: 2px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  font-size: 0.875em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  white-space: pre-wrap;
+}
+.rv .rv-row-user .rv-note { align-self: stretch; margin-top: 0.375rem; }
+.rv .rv-note.rv-error { color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); border-left-color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); }
+
+.rv .rv-peer {
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 12px;
+  font-size: 0.925em;
+}
+.rv .rv-peer-from { font-size: 0.8rem; font-weight: 600; color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas)); }
+.rv .rv-peer-text { white-space: pre-wrap; }
+
+/* ---------- the model's text: Markdown ---------- */
+
+.rv .rv-assistant {
+  max-width: 68ch;
+  color: var(--rv-text, CanvasText);
+  min-width: 0;
+}
+.rv .rv-assistant.is-fresh {
+  animation: rv-fresh 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.rv .rv-md > :first-child { margin-top: 0; }
+.rv .rv-md > :last-child { margin-bottom: 0; }
+.rv .rv-md p, .rv .rv-md ul, .rv .rv-md ol, .rv .rv-md blockquote, .rv .rv-md table { margin: 0.65em 0; }
+.rv .rv-md h1, .rv .rv-md h2, .rv .rv-md h3, .rv .rv-md h4, .rv .rv-md h5, .rv .rv-md h6 { margin: 1.1em 0 0.45em; line-height: 1.3; font-weight: 650; }
+.rv .rv-md h1 { font-size: 1.4em; }
+.rv .rv-md h2 { font-size: 1.22em; }
+.rv .rv-md h3 { font-size: 1.08em; }
+.rv .rv-md h4, .rv .rv-md h5, .rv .rv-md h6 { font-size: 1em; }
+.rv .rv-md ul, .rv .rv-md ol { padding-left: 1.5em; }
+.rv .rv-md li { margin: 0.2em 0; }
+.rv .rv-md li > ul, .rv .rv-md li > ol { margin: 0.2em 0; }
+.rv .rv-md li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.3em; }
+.rv .rv-md input[type="checkbox"] { margin: 0 0.45em 0 0; vertical-align: -0.1em; }
+.rv .rv-md a { color: var(--rv-link, LinkText); text-decoration: underline; text-underline-offset: 0.15em; }
+.rv .rv-md strong { font-weight: 650; }
+.rv .rv-md blockquote {
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 3px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+.rv .rv-md hr { border: 0; border-top: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas)); margin: 1.25em 0; }
+.rv .rv-md table {
+  display: block;
+  max-width: 100%;
+  width: max-content;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.925em;
+}
+.rv .rv-md th, .rv .rv-md td {
+  padding: 0.35em 0.75em;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  text-align: left;
+  overflow-wrap: normal;
+}
+.rv .rv-md th { font-weight: 600; background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas))); }
+.rv .rv-md :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas)));
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- code blocks ---------- */
+
+.rv .rv-code {
+  margin: 0.8em 0;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 10px;
+  background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas)));
+  overflow: hidden;
+}
+.rv .rv-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.85rem;
+  border-bottom: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+}
+.rv .rv-code-lang {
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.75rem;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+.rv .rv-copy {
+  appearance: none;
+  margin: 0;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.rv .rv-copy:hover { color: var(--rv-text, CanvasText); background: var(--rv-hover, color-mix(in srgb, CanvasText 6%, transparent)); }
+.rv .rv-code pre {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.85em;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.rv .rv-code code { color: var(--rv-code-text, CanvasText); background: none; font: inherit; }
+
+.rv .hljs-keyword, .rv .hljs-selector-tag, .rv .hljs-built_in, .rv .hljs-doctag { color: var(--rv-code-keyword, color-mix(in oklab, VisitedText 85%, CanvasText)); }
+.rv .hljs-string, .rv .hljs-regexp, .rv .hljs-addition, .rv .hljs-symbol, .rv .hljs-template-tag { color: var(--rv-code-string, color-mix(in oklab, color-mix(in oklch, LinkText, Mark) 72%, CanvasText)); }
+.rv .hljs-number, .rv .hljs-literal, .rv .hljs-bullet { color: var(--rv-code-number, color-mix(in oklab, color-mix(in oklch, ActiveText, Mark) 75%, CanvasText)); }
+.rv .hljs-comment, .rv .hljs-quote, .rv .hljs-meta { color: var(--rv-code-comment, color-mix(in srgb, CanvasText 55%, Canvas)); font-style: italic; }
+.rv .hljs-title, .rv .hljs-section, .rv .hljs-name, .rv .hljs-selector-id { color: var(--rv-code-title, color-mix(in oklab, LinkText 85%, CanvasText)); }
+.rv .hljs-type, .rv .hljs-title.class_, .rv .hljs-class .hljs-title, .rv .hljs-selector-class { color: var(--rv-code-type, color-mix(in oklab, Mark 50%, CanvasText)); }
+.rv .hljs-attr, .rv .hljs-attribute, .rv .hljs-variable, .rv .hljs-template-variable, .rv .hljs-params, .rv .hljs-property { color: var(--rv-code-attr, color-mix(in oklab, color-mix(in oklch, LinkText 35%, Mark) 65%, CanvasText)); }
+.rv .hljs-deletion { color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); }
+.rv .hljs-emphasis { font-style: italic; }
+.rv .hljs-strong { font-weight: 650; }
+
+/* ---------- tool strip, glass chips & shared detail drawer ---------- */
+
+.rv .rv-tool-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  min-width: 0;
+}
+.rv .rv-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+}
+.rv .rv-tool-row > .rv-row-call {
+  margin-top: 0;
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+.rv .rv-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.3rem 0.68rem;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 10px;
+  background: var(--rv-chip-bg, var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas))));
+  color: var(--rv-text, CanvasText);
+  font: inherit;
+  font-size: 0.84em;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.rv .rv-chip:hover {
+  background: var(--rv-hover, color-mix(in srgb, CanvasText 8%, transparent));
+  border-color: var(--rv-border-strong, color-mix(in srgb, CanvasText 26%, Canvas));
+}
+.rv .rv-chip.is-open {
+  background: var(--rv-chip-open, var(--rv-hover, color-mix(in srgb, CanvasText 11%, Canvas)));
+  border-color: var(--rv-border-strong, color-mix(in srgb, CanvasText 30%, Canvas));
+}
+.rv .rv-chip:focus-visible,
+.rv .rv-drawer-close:focus-visible {
+  outline: 2px solid var(--rv-focus, LinkText);
+  outline-offset: 2px;
+}
+.rv .rv-chip.is-arriving {
+  animation: rv-chip-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* semantic tool family icon tinting */
+.rv .rv-chip-read { --rv-hue: var(--rv-tool-read, LinkText); }
+.rv .rv-chip-search { --rv-hue: var(--rv-tool-search, Mark); }
+.rv .rv-chip-edit { --rv-hue: var(--rv-tool-edit, VisitedText); }
+.rv .rv-chip-shell { --rv-hue: var(--rv-tool-shell, LinkText); }
+.rv .rv-chip-web { --rv-hue: var(--rv-tool-web, LinkText); }
+.rv .rv-chip-agent { --rv-hue: var(--rv-tool-agent, VisitedText); }
+.rv .rv-chip-other { --rv-hue: var(--rv-tool-other, var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas))); }
+
+.rv .rv-chip-icon,
+.rv .rv-chip-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.rv .rv-chip-icon { color: var(--rv-hue, var(--rv-muted, CanvasText)); }
+.rv .rv-chip-icon svg,
+.rv .rv-chip-state svg,
+.rv .rv-drawer-icon svg,
+.rv .rv-drawer-close svg {
+  width: 0.95em;
+  height: 0.95em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rv .rv-chip-name {
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 24ch;
+}
+.rv .rv-chip-cmd .rv-chip-name {
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.92em;
+  font-weight: 450;
+  max-width: 34ch;
+}
+.rv .rv-chip-subj {
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.9em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 22ch;
+}
+.rv .rv-chip-spin {
+  width: 0.8em;
+  height: 0.8em;
+  border: 1.6px solid color-mix(in srgb, var(--rv-done, LinkText) 28%, transparent);
+  border-top-color: var(--rv-done, LinkText);
+  border-radius: 50%;
+  animation: rv-spin 700ms linear infinite;
+}
+.rv .rv-chip-ok {
+  display: inline-flex;
+  color: var(--rv-done, color-mix(in oklab, color-mix(in oklch, LinkText, Mark) 72%, CanvasText));
+}
+.rv .rv-chip-fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText));
+  font-weight: 550;
+  font-size: 0.92em;
+}
+
+/* shared tool detail drawer directly below its chip strip */
+.rv .rv-tool-drawer {
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 12px;
+  background: var(--rv-drawer-bg, var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas))));
+  overflow: hidden;
+  min-width: 0;
+  animation: rv-drawer-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.rv .rv-tool-drawer[hidden] { display: none; }
+.rv .rv-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.48rem 0.6rem 0.48rem 0.8rem;
+  border-bottom: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  font-size: 0.82em;
+}
+.rv .rv-drawer-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--rv-hue, var(--rv-muted, CanvasText));
+}
+.rv .rv-drawer-title {
+  font-weight: 600;
+  color: var(--rv-text, CanvasText);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rv .rv-drawer-status {
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.88em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+.rv .rv-drawer-status.is-ok { color: var(--rv-done, color-mix(in oklab, color-mix(in oklch, LinkText, Mark) 72%, CanvasText)); }
+.rv .rv-drawer-status.is-err { color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); }
+.rv .rv-drawer-acts {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+.rv .rv-drawer-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  cursor: pointer;
+}
+.rv .rv-drawer-close:hover {
+  background: var(--rv-hover, color-mix(in srgb, CanvasText 6%, transparent));
+  color: var(--rv-text, CanvasText);
+}
+.rv .rv-drawer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  padding: 0.72rem 0.85rem 0.85rem;
+  min-width: 0;
+}
+.rv .rv-drawer-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  min-width: 0;
+}
+.rv .rv-drawer-sec-h {
+  margin: 0;
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+
+/* ---------- folds: one line that opens (thinking, compaction, lone results, subagents) ---------- */
+
+.rv details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  list-style: none;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  border-radius: 8px;
+  user-select: none;
+}
+.rv details > summary::-webkit-details-marker { display: none; }
+.rv details > summary::before {
+  content: "";
+  flex: none;
+  width: 0.38em;
+  height: 0.38em;
+  margin: 0 0.2em 0 0.1em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: 0.65;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+.rv details[open] > summary::before { transform: rotate(45deg); }
+.rv details > summary:hover { background: var(--rv-hover, color-mix(in srgb, CanvasText 6%, transparent)); }
+.rv summary:focus-visible, .rv .rv-copy:focus-visible { outline: 2px solid var(--rv-focus, LinkText); outline-offset: 2px; }
+
+/* a lone result whose call was on an earlier page */
+.rv .rv-lone {
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 10px;
+  font-size: 0.875em;
+}
+.rv .rv-lone > summary { padding: 0.35rem 0.7rem; border-radius: 9px; }
+.rv .rv-lone[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.rv .rv-tool-name { flex: none; font-weight: 600; }
+.rv .rv-tool-arg {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.92em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+.rv .rv-lone > .rv-pre, .rv .rv-lone > .rv-fields, .rv .rv-lone > .rv-field-none {
+  border-top: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  display: block;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0 0 9px 9px;
+}
+.rv .rv-lone > .rv-fields { display: grid; }
+.rv .rv-label {
+  margin-bottom: 0.2rem;
+  font-size: 0.75rem;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+
+/* fields: an input or a JSON result read as labelled rows */
+.rv .rv-fields {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 0.3rem 0.85rem;
+  margin: 0;
+  min-width: 0;
+}
+.rv .rv-field { display: contents; }
+.rv .rv-fields dt {
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.84em;
+  line-height: 1.8;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  overflow-wrap: anywhere;
+}
+.rv .rv-fields dd { margin: 0; min-width: 0; }
+.rv .rv-field-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.92em; }
+.rv .rv-field-none { color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas)); font-style: italic; font-size: 0.9em; }
+.rv .rv-field-list { margin: 0; padding-left: 1.2em; }
+.rv .rv-pre {
+  margin: 0.15rem 0;
+  padding: 0.55rem 0.75rem;
+  max-height: 22rem;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas)));
+  color: var(--rv-code-text, CanvasText);
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.86em;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.rv .rv-pre.rv-error { color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* an edit: removed and added lines, by sign as well as by colour */
+.rv .rv-diff {
+  margin: 0.4rem 0 0.15rem;
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 8px;
+  font-family: var(--rv-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.86em;
+  line-height: 1.5;
+}
+.rv .rv-diff > div { display: flex; min-width: max-content; padding: 0 0.6rem 0 0; }
+.rv .rv-diff-sign { flex: none; width: 1.6em; text-align: center; user-select: none; }
+.rv .rv-diff-text { white-space: pre; }
+.rv .rv-diff-same { color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas)); }
+.rv .rv-diff-del { background: var(--rv-diff-del, color-mix(in srgb, ActiveText 13%, Canvas)); }
+.rv .rv-diff-add { background: var(--rv-diff-add, color-mix(in srgb, color-mix(in oklch, LinkText, Mark) 18%, Canvas)); }
+.rv .rv-diff-del .rv-diff-sign { color: var(--rv-error, color-mix(in oklab, ActiveText 78%, CanvasText)); }
+.rv .rv-diff-add .rv-diff-sign { color: var(--rv-code-string, color-mix(in oklab, color-mix(in oklch, LinkText, Mark) 72%, CanvasText)); }
+
+/* thinking: quiet glass toggle pill opening into a bounded scrollable well */
+.rv .rv-thinking { margin: 0 0 0.5rem; max-width: 68ch; }
+.rv .rv-thinking > summary {
+  display: inline-flex;
+  padding: 0.24rem 0.68rem 0.24rem 0.52rem;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.82em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.rv .rv-thinking > summary:hover,
+.rv .rv-thinking[open] > summary {
+  color: var(--rv-text, CanvasText);
+  background: var(--rv-hover, color-mix(in srgb, CanvasText 6%, transparent));
+}
+.rv .rv-thinking-text {
+  margin: 0.45rem 0 0.55rem;
+  padding: 0.68rem 0.88rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 10px;
+  background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas)));
+  font-size: 0.88em;
+  line-height: 1.55;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  white-space: pre-wrap;
+}
+
+/* a compaction: a divider whose summary opens */
+.rv .rv-compaction { margin: 1.75rem 0 1rem; }
+.rv .rv-compaction > summary {
+  padding: 0.15rem 0.2rem;
+  font-size: 0.8rem;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+}
+.rv .rv-compaction > summary::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+}
+.rv .rv-compaction-text {
+  margin: 0.4rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  background: var(--rv-code-bg, light-dark(color-mix(in srgb, CanvasText 3.5%, Canvas), color-mix(in srgb, CanvasText 7%, Canvas)));
+  font-size: 0.875em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  white-space: pre-wrap;
+}
+
+/* ---------- a reply being written ---------- */
+
+.rv .rv-turn { margin-top: 0.55rem; min-width: 0; }
+.rv .rv-turn .rv-assistant + .rv-assistant { margin-top: 0.65em; }
+.rv .rv-turn .rv-assistant + .rv-tool-strip,
+.rv .rv-turn .rv-tool-strip + .rv-assistant { margin-top: 0.7rem; }
+.rv .rv-thinking-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.24rem 0.68rem;
+  border: 1px solid var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 999px;
+  font-size: 0.82em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  animation: rv-pulse 1.6s ease-in-out infinite;
+}
+.rv .rv-turn-tail:not(:empty) { margin-top: 0.5rem; }
+.rv .rv-subagent, .rv details.rv-turn.rv-compaction {
+  border: 1px dashed var(--rv-border, color-mix(in srgb, CanvasText 15%, Canvas));
+  border-radius: 10px;
+}
+.rv details.rv-turn.rv-compaction { margin: 0.75rem 0 0; }
+.rv details.rv-turn.rv-compaction > summary::after { display: none; }
+.rv .rv-subagent > summary, .rv details.rv-turn.rv-compaction > summary {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.85em;
+  color: var(--rv-muted, color-mix(in srgb, CanvasText 64%, Canvas));
+  border-radius: 9px;
+}
+.rv .rv-turn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rv .rv-working {
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  border-radius: 50%;
+  background: currentColor;
+  animation: rv-pulse 1.6s ease-in-out infinite;
+}
+.rv .rv-turn-body { padding: 0.25rem 0.8rem 0.7rem; min-width: 0; }
+
+/* ---------- keyframes & reduced motion ---------- */
+
+@keyframes rv-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+@keyframes rv-fresh {
+  from { color: color-mix(in oklab, var(--rv-fresh, Mark) 45%, var(--rv-text, CanvasText)); }
+  to { color: var(--rv-text, CanvasText); }
+}
+@keyframes rv-chip-in {
+  from { opacity: 0; transform: translateX(-8px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rv-drawer-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes rv-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rv .rv-thinking-live,
+  .rv .rv-working,
+  .rv .rv-assistant.is-fresh,
+  .rv .rv-chip.is-arriving,
+  .rv .rv-tool-drawer,
+  .rv .rv-chip-spin { animation: none; }
+  .rv details > summary::before,
+  .rv .rv-turn-group,
+  .rv .rv-chip,
+  .rv .rv-thinking > summary { transition: none; }
+}

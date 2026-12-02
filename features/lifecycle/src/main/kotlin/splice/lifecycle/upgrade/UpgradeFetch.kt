@@ -6,6 +6,7 @@
 package splice.lifecycle.upgrade
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -59,7 +60,7 @@ internal class QuietDownload : DownloadProgress {
 }
 
 /** [why] is authored here (a status class, an exception class), never response bytes. */
-internal class UpgradeFetchFailed(val why: String) : IOException(why)
+internal class UpgradeFetchFailed(val why: String, cause: Throwable? = null) : IOException(why, cause)
 
 internal class JdkUpgradeFetch(
     private val pacing: DownloadPacing = DownloadPacing(),
@@ -88,21 +89,31 @@ internal class JdkUpgradeFetch(
 
     private fun local(url: String): ByteArray? =
         Cancellables.runCatchingCancellable { Files.readAllBytes(Paths.get(URI(url))) }.getOrElse { e ->
-            if (e is NoSuchFileException) null else throw UpgradeFetchFailed("the file could not be read")
+            if (e is NoSuchFileException) {
+                HandledFailures.record("upgrade_fetch.read_local_absent", e)
+                null
+            } else {
+                throw UpgradeFetchFailed("the file could not be read", e)
+            }
         }
 
     /** A file:// asset, streamed into [part] like a remote one; false when there is no such file. */
-    private fun copied(url: String, part: PartFile): Boolean = try {
-        Files.newInputStream(Paths.get(URI(url))).use { input ->
-            val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
-            var read = input.read(buffer)
-            while (read >= 0) {
-                part.write(buffer, read)
-                read = input.read(buffer)
+    private fun copied(url: String, part: PartFile): Boolean {
+        val path = Paths.get(URI(url))
+        if (!Files.exists(path)) return false
+        return try {
+            Files.newInputStream(path).use { input ->
+                val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+                var read = input.read(buffer)
+                while (read >= 0) {
+                    part.write(buffer, read)
+                    read = input.read(buffer)
+                }
             }
+            true
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("upgrade_fetch.copy_local_absent", failure)
+            false
         }
-        true
-    } catch (_: NoSuchFileException) {
-        false
     }
 }

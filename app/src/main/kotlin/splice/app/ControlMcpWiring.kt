@@ -3,9 +3,15 @@
 // four values the console and /health read once the host is built. ControlPlane holds one and asks it at start.
 package splice.app
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Mutex
 import splice.app.control.McpServiceRefresh
 import splice.app.control.api.McpHubVerdict
+import splice.app.mcp.McpHarnessAutoSync
+import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.TempleMcpStartup
+import splice.app.modes.ModeMcp
+import splice.app.modes.ModesNow
 import splice.app.sources.mcp.McpAttached
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpInventory
@@ -20,6 +26,8 @@ import splice.control.mcp.McpIdleBudget
 import splice.control.mcp.McpRequestBudget
 import splice.control.mcp.McpServerCeiling
 import splice.core.config.Knob
+import splice.core.config.StateDirOrigin
+import splice.core.config.UserHome
 import splice.core.mcp.McpToolResultStore
 import splice.launch.LaunchSpec
 import splice.upstream.codemode.ProcessDispatchers
@@ -32,6 +40,9 @@ internal class ControlMcpWiring(
     /** v0.4.0 shared MCP hosting knobs ([daemon] mcp_hosting / mcp_hosting_exclude). */
     private val mcpHosting: McpHostingSettings,
 ) {
+    /** The modes the daemon holds, assigned by the control plane: the mcp ones are servers this host answers. */
+    internal var modes: ModesNow = ModesNow { null }
+
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
     private val config get() = daemon.config
@@ -71,7 +82,12 @@ internal class ControlMcpWiring(
      *  ControlPlane.start to keep that budget; the census only WIDENS what `/api/mcp` can report, it never
      *  changes what [sharing] rewrites (see McpHostingWiring.kt's header). */
     fun host(home: Path, sharing: McpSharing, launchSpecs: List<LaunchSpec>): McpHost {
-        val globalRead = McpGlobalRead(home, log, TempleMcpEntry(home, paths = statePaths))
+        val globalRead = McpGlobalRead(
+            home,
+            log,
+            TempleMcpEntry(home, paths = statePaths),
+            splice.core.mcp.McpUserRegistry(statePaths),
+        )
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
         this.inventory = inventory
         this.sharing = sharing
@@ -94,12 +110,36 @@ internal class ControlMcpWiring(
             log = log,
             inventory = inventory,
             hub = hub,
-        )
+        ).also {
+            // the mcp modes, read at each request: boot assigns the modes after this host is built
+            it.inProcess = ModeMcp { modes.held() }
+        }
     }
 
     fun services(host: McpHost, home: Path): McpServiceRefresh = McpServiceRefresh {
         val frontPort = MCP_HUB_FRONT_PORT.takeIf { hubLive.live() }
         TempleMcpStartup(statePaths, log).refresh(host, home, frontPort)
+    }
+
+    /** Refreshes registered MCP services and starts opt-in background harness sync once the control port is bound. */
+    suspend fun onControlBound(
+        services: McpServiceRefresh,
+        scope: CoroutineScope,
+        home: Path,
+        controlPort: Int,
+        syncLock: Mutex? = null,
+    ) {
+        services.refresh()
+        val syncHome = if (statePaths.origin == StateDirOrigin.OVERRIDE) home else UserHome.dir(statePaths.envReader)
+        val seams = McpHarnessSyncSeams(controlPortOverride = controlPort.takeIf { it > 0 })
+        McpHarnessAutoSync(
+            home = syncHome,
+            paths = statePaths,
+            env = statePaths.envReader,
+            log = log,
+            seams = seams,
+            syncLock = syncLock ?: Mutex(),
+        ).watch(scope)
     }
 
     /** V4-110: the shared MCP host's four lifecycle values, each a READER over the knob layer (daemon-global)

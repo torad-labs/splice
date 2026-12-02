@@ -28,7 +28,7 @@ class SessionsCommandTest {
     private val now = 1_789_312_411_660L
 
     @Test
-    fun `live sessions get a send line, gone ones never read as active, unknown heads are named`(@TempDir dir: Path) {
+    fun `live sessions get a send line, gone ones never read as active, unplaced ones are named`(@TempDir dir: Path) {
         Files.writeString(
             dir.resolve("11.json"),
             """{"pid":11,"name":"alpha","status":"busy","updatedAt":${now - 120_000},"cwd":"/w/a",""" +
@@ -52,7 +52,7 @@ class SessionsCommandTest {
         val send = lines.first { it.contains("SendMessage(to=\"alpha\")") }
         assertTrue(send.contains("uds:/run/user/1000/cc-socks/11.sock"), send)
         val bare = lines.first { it.contains("pid 12") }
-        assertTrue(bare.contains("unknown head") && bare.contains("stale"), bare)
+        assertTrue(bare.contains("unknown") && bare.contains("stale"), bare)
         assertFalse(lines.any { it.contains("SendMessage(to=\"uds:") }, "a session without a socket gets no address")
         val gamma = lines.first { it.contains("gamma") }
         assertTrue(gamma.contains("gone"), gamma)
@@ -61,9 +61,9 @@ class SessionsCommandTest {
         assertTrue(out.contains("claude -p"))
     }
 
-    // V4-293: a session that never went through splice printed "unknown head", like one splice cannot place.
+    // V4-293: a session that never went through splice printed "unknown", like one splice cannot place.
     @Test
-    fun `a direct session prints direct and one splice cannot place prints unknown head`(@TempDir dir: Path) {
+    fun `a direct session prints direct and one splice cannot place prints unknown`(@TempDir dir: Path) {
         Files.writeString(dir.resolve("21.json"), """{"pid":21,"name":"direct-one","status":"idle","updatedAt":$now}""")
         Files.writeString(dir.resolve("22.json"), """{"pid":22,"name":"lost-one","status":"idle","updatedAt":$now}""")
         val registry = SessionRegistry(
@@ -76,8 +76,8 @@ class SessionsCommandTest {
         val lines = capture { sessionsCommand().sessions({ null }, registry) { now } }.lines()
 
         val direct = lines.first { "direct-one" in it }
-        assertTrue("direct" in direct.substringAfter("direct-one") && "unknown head" !in direct, direct)
-        assertTrue("unknown head" in lines.first { "lost-one" in it }, "$lines")
+        assertTrue("direct" in direct.substringAfter("direct-one") && "unknown" !in direct, direct)
+        assertTrue("unknown" in lines.first { "lost-one" in it }, "$lines")
     }
 
     @Test
@@ -167,7 +167,7 @@ class SessionsCommandTest {
         val out = UserHome.within(home) {
             capture { sessionsCommand().sessions(env) { now } }
         }
-        val expected = if (System.getenv("SPLICE") == "1") "unknown head" else "direct"
+        val expected = if (System.getenv("SPLICE") == "1") "unknown" else "direct"
         assertTrue(out.lines().any { "self" in it && expected in it }, out)
         assertEquals("not = [toml", Files.readString(bad), "the malformed file is untouched")
         val entries = Files.list(home).use { it.map { p -> p.fileName.toString() }.toList().toSet() }
@@ -245,7 +245,7 @@ class SessionsCommandTest {
         val out = capture { SessionsCommand(TerminalOutput(::println), TerminalOutput {}).sessions(env) }
 
         val row = out.lines().first { it.contains("joined") }
-        assertTrue(row.contains("claudex") && !row.contains("unknown head"), row)
+        assertTrue(row.contains("claudex") && !row.contains("unknown"), row)
     }
 
     /** The verb as app wires it — stdout and stderr — so capture() reads what an operator sees. */
@@ -313,6 +313,28 @@ class SessionsCommandTest {
         val beta = lines.first { it.contains("beta") }
         assertTrue(beta.contains("grok on team"), beta)
         assertFalse(beta.contains("pinned"), beta)
+    }
+
+    @Test
+    fun `sessions appends concise provider availability footer when daemon reports it`(@TempDir dir: Path) {
+        val registry = SessionRegistry(
+            sessionsDir = dir,
+            routeOf = { SessionRoute.Unknown },
+            pidAlive = { true },
+            clock = { now },
+        )
+        val availability = object : SessionProviderAvailability {
+            override fun summaryLine(envReader: EnvReader): String =
+                "Providers: available: codex (claude-codex--gpt-6.2-sol) | exhausted: claude"
+        }
+        val command = SessionsCommand(
+            TerminalOutput(::println),
+            TerminalOutput(System.err::println),
+            providerAvailability = availability,
+        )
+
+        val out = capture { command.sessions({ null }, registry) { now } }
+        assertTrue(out.contains("Providers: available: codex (claude-codex--gpt-6.2-sol) | exhausted: claude"), out)
     }
 
     private fun sessionsCommand() = SessionsCommand(TerminalOutput(::println), TerminalOutput(System.err::println))

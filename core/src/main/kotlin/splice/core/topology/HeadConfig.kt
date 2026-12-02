@@ -6,9 +6,11 @@ package splice.core.topology
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import splice.core.model.ModelRates
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.util.TopologySlotsFailure
 import java.nio.file.Path
 
@@ -24,7 +26,8 @@ public data class HeadConfig(
     val port: Int,
     @SerialName("discovery_prefix") val discoveryPrefix: String,
     /** Required on every head except one whose provider forwards the client's own Claude login, where
-     *  the client picks its models; a pin there selects only the launch default, never the roster. */
+     *  the client picks its models; a pin there selects only the launch default, never the roster.
+     *  `@first` selects the first currently published model that this head may serve. */
     @SerialName("pinned_model") val pinnedModel: String = "",
     val models: List<HeadModel>? = null,
     /** Tier mappings without a serving allowlist. [models] still restricts the roster; its entries
@@ -55,6 +58,13 @@ public data class HeadConfig(
      *  catalog is what the statusline already receives: the head's card then reaches the cost
      *  segment without a new field on the runtime head handle or a second wiring path. */
     val rates: Map<String, ModelRates>? = null,
+    /** custom-provider (issue #680): whether this head is in the door's /model. Wins over its provider's `picker`;
+     *  absent on both = the door's own rule. */
+    val picker: Boolean? = null,
+    /** gateway-no-heads: this head is the stand-in a provider is built under when the gateway serves it with no head block
+     *  (never read from splice.toml). A real head must name its pinned model and carry a picker model; the gateway's
+     *  provider takes its pin from its own config, else its first row, and a roster that is empty boots and says so. */
+    @Transient val servedByGateway: Boolean = false,
 ) {
     init {
         val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
@@ -66,7 +76,31 @@ public data class HeadConfig(
         }
     }
 
-    /** The tier-to-id map the launcher consumes, independent of the provider's discovered roster.
+    /** custom-provider (cp-picker): whether this head lists every model its endpoint lists beside the declared ones, by
+     *  its own `picker = true`, else its [provider]'s. */
+    public fun listsEvery(provider: ProviderConfig): Boolean = (picker ?: provider.picker) == true
+
+    /** This head as it is served, with what its [provider] says where the head says nothing: the window, the tiers'
+     *  models and the standing prompt (the same values the gateway serves the provider with), so a value written once
+     *  on the provider serves the head too and one the head states wins. A head that names its tiers on its models
+     *  carries its own. */
+    public fun servedOn(provider: ProviderConfig): HeadConfig {
+        val ownTiers = modelSlots.isNotEmpty() || models.orEmpty().any { it.slot != null }
+        val ownPrompt = systemPrompt != null || systemPromptFile != null
+        return copy(
+            contextWindow = contextWindow ?: provider.contextWindow,
+            modelSlots = if (ownTiers) modelSlots else provider.modelSlots,
+            systemPrompt = if (ownPrompt) systemPrompt else provider.systemPrompt,
+            systemPromptFile = if (ownPrompt) systemPromptFile else provider.systemPromptFile,
+            systemPromptMode = systemPromptMode ?: provider.systemPromptMode,
+        )
+    }
+
+    /** An explicit default or tier that must come from the provider's live list. */
+    public val selectsFirstModel: Boolean
+        get() = pinnedModel == FIRST_PUBLISHED_MODEL || FIRST_PUBLISHED_MODEL in modelSlots.values
+
+    /** The declared tier-to-id map, independent of the provider's discovered roster.
      *  Several tiers may name one model; each keeps the same allowlisted client selector. */
     public fun tierModels(): Map<String, String> = if (modelSlots.isNotEmpty()) {
         modelSlots.entries.associate { (slot, id) -> slot.trim('"', '\'').lowercase() to id }

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.capability.CapabilityWorker
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.harness.wire.McpHttpWire
@@ -54,7 +55,8 @@ internal class McpWorker(
             conversed(entry, folder, McpCallOf(worker.tool, what, progress))
         } catch (failed: McpWireFailure) {
             WorkerEnd.Failed(failed.message.orEmpty())
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_worker.start", failure)
             WorkerEnd.Failed("it could not be started")
         }
     }
@@ -83,8 +85,8 @@ internal class McpWorker(
 
     private fun uri(url: String): URI = try {
         URI(url)
-    } catch (_: URISyntaxException) {
-        throw McpWireFailure("its url is not a URL")
+    } catch (failure: URISyntaxException) {
+        throw McpWireFailure("its url is not a URL", failure)
     }
 
     private fun strings(element: JsonElement?): List<String> =

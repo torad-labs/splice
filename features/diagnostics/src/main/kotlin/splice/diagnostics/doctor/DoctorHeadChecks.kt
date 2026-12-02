@@ -1,15 +1,14 @@
-// NEW: (JW-02, split from DoctorCommand.kt, which sits at detekt's 14-function file budget) the
-// per-head verdict inside the daemon section: the heads/readyHeads/failedHeads counters and the
-// per-head TCP probe. headSummary lives HERE, with headChecks, its only caller — deliberately not
-// in DoctorRuntime.kt, which already reads over the 1.8 concentration gate and would take the mass
-// into an existing offender.
+// NEW: (JW-02, split from DoctorCommand.kt, which sits at detekt's 14-function file budget) the daemon section's
+// verdicts beyond the daemon line: the turn path, what the gateway serves, whether the running config is the file on
+// disk, and the management key. Nov 30, 2026: the per-head rows (the heads counters and each head's port probe) were
+// removed with heads; set up is what the gateway serves.
 package splice.diagnostics.doctor
 
 import splice.core.config.StatePaths
-import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
-import splice.daemonclient.DaemonHealth
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayRead
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -22,61 +21,63 @@ import java.nio.file.Path
 internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
 
     private val mgmtKeyCheckName = "mgmt-key"
-    private val headCheckName = "heads"
+    private val gatewayCheckName = "gateway"
 
-    /** JW-02: the degraded-boot rows doctor was structurally blind to. /health has carried
-     *  heads/readyHeads/failedHeads since the shim's converge-wait; a green "daemon running" over
-     *  dead heads plus "Everything checks out." was the exact lie this command exists to prevent.
-     *  Per-head TCP probes distinguish a bound-but-unassembled head from an unbound one; probed only
-     *  while the daemon runs (a stopped daemon's closed ports are expected, not findings). */
-    internal fun headChecks(snapshot: DaemonSnapshot, topology: Topology?): List<DoctorCheck> {
-        val h = snapshot.health ?: return emptyList()
-        val perHead = topology?.heads.orEmpty().map { (key, cfg) ->
-            val listening = DaemonHealth().controlPortBound(cfg.port)
+    /** JW-02: the turn path's verdict while the daemon answers: a daemon that accepts requests and never answers them
+     *  is wedged, whatever else it reports. */
+    internal fun turnPath(snapshot: DaemonSnapshot): List<DoctorCheck> =
+        listOfNotNull(snapshot.health?.let(doctorRuntime::turnPathCheck))
+
+    /** What the gateway serves (Nov 30, 2026): an install is set up when the gateway serves at least one provider,
+     *  and has no heads. Each provider it leaves out is a row with the gateway's own reason, and each it could not
+     *  start a warning with why. With the daemon not answering, what it serves is unknown, and the row says so rather
+     *  than guessing from files. */
+    internal fun gatewayChecks(snapshot: DaemonSnapshot): List<DoctorCheck> = when (val read = snapshot.gateway) {
+        null -> listOfNotNull(
+            snapshot.unanswered?.let { DoctorCheck(gatewayCheckName, CheckStatus.INFO, "unknown: $it") },
+        )
+        is GatewayRead.Unknown -> listOf(
             DoctorCheck(
-                "head $key",
-                if (listening) CheckStatus.INFO else CheckStatus.WARN,
-                ":${cfg.port} ${if (listening) "listening" else "not listening"}",
-            )
-        }
-        return listOfNotNull(doctorRuntime.turnPathCheck(h), headSummary(h)) + perHead
+                gatewayCheckName,
+                CheckStatus.WARN,
+                "unknown: ${read.reason}",
+                FIX_LOGS,
+                fixKind = FixKind.COMMAND,
+            ),
+        )
+        is GatewayRead.Read -> lineupChecks(read.lineup)
     }
 
-    /** The heads/readyHeads/failedHeads verdict; null on a foreign/ancient listener without the
-     *  counters (a real daemon always sends all three) — nothing honest to report then. */
-    private fun headSummary(h: HealthView): DoctorCheck? {
-        val heads = h.heads.total
-        val ready = h.heads.ready
-        val failed = h.heads.failed
-        val countersPresent = listOf(heads, ready, failed).none { it == null }
-        if (!countersPresent) return null
-        checkNotNull(heads)
-        checkNotNull(ready)
-        checkNotNull(failed)
-        return when {
-            failed > 0 -> DoctorCheck(
-                headCheckName,
-                CheckStatus.FAIL,
-                "$failed of $heads head(s) FAILED to start; after a restart, " +
-                    "`splice logs --head <key> --tail 50` says why",
-                "splice restart",
+    private fun lineupChecks(lineup: GatewayLineup): List<DoctorCheck> {
+        val served = lineup.served
+        val summary = when {
+            served.isNotEmpty() -> {
+                val models = served.sumOf { it.servedModels }
+                val names = served.joinToString(", ") { it.key }
+                DoctorCheck(gatewayCheckName, CheckStatus.OK, "serves $models model(s) from ${served.size}: $names")
+            }
+            lineup.unbuilt.isEmpty() -> DoctorCheck(
+                gatewayCheckName,
+                CheckStatus.INFO,
+                "not set up yet: the gateway serves no provider",
+                "splice setup",
                 fixKind = FixKind.COMMAND,
             )
-            ready + failed < heads -> DoctorCheck(
-                headCheckName,
+            else -> DoctorCheck(
+                gatewayCheckName,
                 CheckStatus.WARN,
-                "still converging: $ready ready + $failed failed of $heads",
+                "serves no provider",
+                FIX_LOGS,
+                fixKind = FixKind.COMMAND,
             )
-            heads == 0 && ready == 0 ->
-                DoctorCheck(
-                    headCheckName,
-                    CheckStatus.INFO,
-                    "not set up yet: no heads configured",
-                    "splice setup",
-                    fixKind = FixKind.COMMAND,
-                )
-            else -> DoctorCheck(headCheckName, CheckStatus.OK, "$ready of $heads head(s) ready")
         }
+        val leftOut = lineup.providers.mapNotNull { provider ->
+            provider.leftOut?.let { DoctorCheck("provider ${provider.key}", CheckStatus.INFO, "left out: $it") }
+        }
+        val unbuilt = lineup.unbuilt.map { (key, why) ->
+            DoctorCheck("provider $key", CheckStatus.WARN, "not running: $why", FIX_LOGS, fixKind = FixKind.COMMAND)
+        }
+        return listOf(summary) + leftOut + unbuilt
     }
 
     /** JW-04: is the file on disk still the one the daemon runs? Compared digest-to-digest (the

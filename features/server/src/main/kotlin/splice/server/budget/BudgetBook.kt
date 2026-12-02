@@ -33,6 +33,7 @@ internal class BudgetBook(
 ) {
     private val store = StateFile(file, BudgetsFile.serializer())
     private val mutation = Mutex()
+    private var sealed = false
 
     @Volatile
     private var budgets: List<BudgetSetting> = store.read()?.budgets.orEmpty()
@@ -44,8 +45,11 @@ internal class BudgetBook(
     fun of(scope: SpendScope, name: String): BudgetSetting? =
         budgets.firstOrNull { it.scope == scope.wire && it.name == name }
 
+    suspend fun sealForHandover() = mutation.withLock { sealed = true }
+
     /** Sets [setting] in place of the one of its scope and name, and answers it. */
-    suspend fun set(setting: BudgetSetting): BudgetSetting = mutation.withLock {
+    suspend fun set(setting: BudgetSetting): BudgetSetting? = mutation.withLock {
+        if (sealed) return@withLock null
         val next = if (budgets.none { same(it, setting) }) {
             budgets + setting
         } else {

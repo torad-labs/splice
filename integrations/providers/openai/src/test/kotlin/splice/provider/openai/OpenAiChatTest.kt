@@ -30,7 +30,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.ChatRequestBuilder
 import splice.head.HeadDeps
@@ -88,8 +88,8 @@ private class MockChatUpstream {
         sse(ex, CONTENT_FRAME)
         sse(ex, FINISH_FRAME)
         ex.responseBody.write("data: [DONE]\n\n".toByteArray())
-        Cancellables.discard(runCatching { ex.responseBody.close() }, "test-server teardown")
-        Cancellables.discard(runCatching { ex.close() }, "test-server teardown")
+        HandledFailures.recordResult(runCatching { ex.responseBody.close() }, "test.openai_chat.close_body")
+        HandledFailures.recordResult(runCatching { ex.close() }, "test.openai_chat.close_exchange")
     }
 }
 
@@ -145,7 +145,7 @@ class OpenAiChatTest {
         val sse = client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
             setBody(
-                """{"model":"claude-openrouter--meta/llama-4","stream":true,"max_tokens":500,
+                """{"model":"claude-openrouter--meta/llama-4","stream":true,"max_tokens":5000,
                     "messages":[{"role":"user","content":"hi"}]}""",
             )
         }.bodyAsText()
@@ -158,7 +158,7 @@ class OpenAiChatTest {
         assertTrue(sse.contains("claude-openrouter--meta/llama-4")) // original model echoed
         // api key rode as the bearer; max_tokens honored (unlike the ChatGPT backend);
         // discovery prefix unwrapped for the upstream
-        assertTrue(mock.lastBody.contains("\"max_tokens\":500"))
+        assertTrue(mock.lastBody.contains("\"max_tokens\":5000"))
         assertTrue(mock.lastBody.contains("\"model\":\"meta/llama-4\""))
         assertTrue(mock.lastBody.contains("\"messages\""))
     }
@@ -166,7 +166,7 @@ class OpenAiChatTest {
     @Test
     fun `request builder maps messages, tools, and tool results to chat shape`() {
         val parsed = AnthropicParse.parseAnthropicBody(
-            """{"model":"m","system":"be brief","max_tokens":100,
+            """{"model":"m","system":"be brief","max_tokens":10000,
                 "tools":[{"name":"run","input_schema":{"type":"object"}}],
                 "messages":[
                   {"role":"user","content":"do it"},
@@ -187,7 +187,7 @@ class OpenAiChatTest {
         assertEquals("tool", toolMsg["role"]?.jsonPrimitive?.content)
         assertEquals("t1", toolMsg["tool_call_id"]?.jsonPrimitive?.content)
         assertEquals("done", toolMsg["content"]?.jsonPrimitive?.content)
-        assertEquals("100", req["max_tokens"]?.jsonPrimitive?.content)
+        assertEquals("10000", req["max_tokens"]?.jsonPrimitive?.content)
         assertTrue(req["tools"]!!.jsonArray.isNotEmpty())
     }
 }

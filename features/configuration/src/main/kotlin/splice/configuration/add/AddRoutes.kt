@@ -1,17 +1,16 @@
 // NEW: V4-220 item 3 (2026-09-25) — the console's add over HTTP, one route per step of `splice add`:
 //
 //   GET    /api/add/profiles     the catalogue, with what each profile still needs from the operator
-//   POST   /api/add              open an add: {profile, name?, base_url?, command?, models?: [{id, context_window?}], key?}
-//                                key: "own" gives a second command on a provider a key of its own (AddPrepare)
+//   POST   /api/add              open an add: {profile, name?, base_url?, models?: [{id, context_window?}]}
 //   GET    /api/add/{id}         the add as it stands (the credential re-read, the sign-in polled)
 //   POST   /api/add/{id}/login   start the sign-in, or answer the one already running
 //   POST   /api/add/{id}/verify  run the checks: {live?} adds the one short turn an api-key profile allows
-//   POST   /api/add/{id}/save    the checks again, the write, the wrapper, then the restart
+//   POST   /api/add/{id}/save    the checks again, the write, then the restart
 //   DELETE /api/add/{id}         close an add that will not be saved
 //
 // Every answer is the session view (AddViews) or a refusal {error} whose status says which: 400 for a
 // request that cannot mean an add, 404 for no such profile or add, 409 for a refusal the daemon's state
-// causes (a taken key, a failed check, a file changed under the add, a head signed in another way), 503
+// causes (a taken key, a failed check, a file changed under the add, a provider signed in another way), 503
 // when the add is not wired. Opening refusals name an editable field when one can correct them.
 // A failed check's 409 carries the check rows beside its sentence.
 //
@@ -38,9 +37,6 @@ import splice.http.JsonReply
 private const val ID_PARAM = "id"
 private const val UNWIRED = "Adding a backend is not wired on this daemon."
 private const val NO_SUCH_ADD = "No add with that id is open."
-
-// why: the body value of `key` that asks a second command on a provider for a key of its own, not the provider's.
-private const val OWN_KEY = "own"
 
 public class AddRoutes(
     private val console: AddConsoleSource,
@@ -95,7 +91,7 @@ public class AddRoutes(
         view(call, adds, s)
     }
 
-    /** POST /api/add/{id}/login: 200 with the view once a flow runs; 409 for a head that signs in another way. */
+    /** POST /api/add/{id}/login: 200 with the view once a flow runs; 409 for a provider that signs in another way. */
     public suspend fun signIn(call: ApplicationCall) {
         val (adds, s) = session(call) ?: return
         val key = s.candidate.key
@@ -108,7 +104,7 @@ public class AddRoutes(
             )
             AddSignInOutcome.NoSignIn -> refuse(
                 call,
-                "'$key' has no sign-in of its own: your Claude login is forwarded at launch.",
+                "'$key' has no sign-in of its own: add a Claude account to it on the Accounts page.",
                 HttpStatusCode.Conflict,
             )
             AddSignInOutcome.NoKeyRequired -> refuse(
@@ -225,17 +221,11 @@ internal class AddRequestReader {
                     name = JsonScalars.str(body, "name"),
                     baseUrl = JsonScalars.str(body, "base_url"),
                     models = specs.filterNotNull(),
-                    command = JsonScalars.str(body, "command"),
-                    // the console asks whose key on its own form, so its answer always comes with the add
-                    options = AddOptions(yes = true, key = keyOf(body)),
+                    options = AddOptions(yes = true),
                 ),
             )
         }
     }
-
-    /** `key: "own"` is a key of the command's own; anything else, or no key at all, is the provider's. */
-    private fun keyOf(body: JsonObject): AddKeyChoice =
-        if (JsonScalars.str(body, "key") == OWN_KEY) AddKeyChoice.NEW else AddKeyChoice.PROVIDER
 
     private fun spec(row: JsonObject): String? {
         val id = JsonScalars.str(row, "id")?.takeIf { it.isNotBlank() } ?: return null

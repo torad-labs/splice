@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapWeights
+import splice.core.util.HandledFailures
 import splice.provider.codex.CodeModeBridgeConfig
 import splice.provider.codex.CodeModePersistenceException
 import splice.provider.codex.CodeModeRecord
@@ -181,7 +182,8 @@ object CodeModeRetainedHeapProbe {
                 check(registry.add(record)) { "synthetic retention must not reject through another policy" }
                 registry.complete(record, "done")
                 true
-            } catch (_: HeapCapacityException) {
+            } catch (failure: HeapCapacityException) {
+                HandledFailures.record("test.retained_heap.capacity_reached", failure)
                 false
             } catch (persistence: CodeModePersistenceException) {
                 if (persistence.cause !is HeapCapacityException) throw persistence

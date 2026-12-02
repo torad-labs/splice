@@ -25,7 +25,9 @@ import java.util.concurrent.TimeUnit
 private const val CONTROL_SOCKET = "splice-control.socket"
 private const val CLAUDEX_SOCKET = "splice-head-claudex.socket"
 private const val KIMI_SOCKET = "splice-head-claude-kimi.socket"
+private const val SERVER_SOCKET = "splice-server.socket"
 private val LISTENERS = linkedMapOf("control" to 3096, "head-claudex" to 3099, "head-claude-kimi" to 3102)
+private val LISTENER_TARGETS = LISTENERS.mapValues { ListenerSocketTarget(it.value) }
 
 class ListenerSocketsTest {
     @TempDir
@@ -44,7 +46,7 @@ class ListenerSocketsTest {
     private fun laid(name: String): List<String> = Files.readAllLines(manager.data.resolve(name))
 
     /** The state a machine is in once a restart has handed the ports to systemd for [listeners]. */
-    private fun handedOver(listeners: Map<String, Int>) {
+    private fun handedOver(listeners: Map<String, ListenerSocketTarget>) {
         manager.activate(DAEMON_UNIT_NAME)
         sockets().prepare(DAEMON_UNIT_NAME, listeners)
         manager.activate(DAEMON_UNIT_NAME)
@@ -72,7 +74,7 @@ class ListenerSocketsTest {
     fun `the first restart under the unit stops the daemon so systemd takes every port, and the restart starts it`() {
         manager.activate(DAEMON_UNIT_NAME)
 
-        sockets().prepare(DAEMON_UNIT_NAME, LISTENERS)
+        sockets().prepare(DAEMON_UNIT_NAME, LISTENER_TARGETS)
 
         val running = manager.running()
         assertEquals(setOf(CONTROL_SOCKET, CLAUDEX_SOCKET, KIMI_SOCKET), running, "systemd holds every port\n${said()}")
@@ -82,9 +84,9 @@ class ListenerSocketsTest {
 
     @Test
     fun `a restart where systemd already holds every port leaves the daemon running, so the restart queues requests`() {
-        handedOver(LISTENERS)
+        handedOver(LISTENER_TARGETS)
 
-        sockets().prepare(DAEMON_UNIT_NAME, LISTENERS)
+        sockets().prepare(DAEMON_UNIT_NAME, LISTENER_TARGETS)
 
         assertEquals(
             setOf(CONTROL_SOCKET, CLAUDEX_SOCKET, KIMI_SOCKET, DAEMON_UNIT_NAME),
@@ -95,9 +97,12 @@ class ListenerSocketsTest {
 
     @Test
     fun `under steady requests, a removed head loses its socket and a moved head is held on its new port`() {
-        handedOver(LISTENERS)
+        handedOver(LISTENER_TARGETS)
 
-        val moved = linkedMapOf("control" to 3096, "head-claudex" to 3199)
+        val moved = linkedMapOf(
+            "control" to ListenerSocketTarget(3096),
+            "head-claudex" to ListenerSocketTarget(3199),
+        )
         sockets().prepare(DAEMON_UNIT_NAME, moved)
 
         assertEquals(
@@ -113,10 +118,35 @@ class ListenerSocketsTest {
     fun `a restart through a unit other than splice's touches no socket`() {
         manager.activate("other-daemon.service")
 
-        sockets().prepare("other-daemon.service", LISTENERS)
+        sockets().prepare("other-daemon.service", LISTENER_TARGETS)
 
         assertEquals(setOf("other-daemon.service"), manager.running())
         assertFalse(Files.exists(manager.data.resolve(CONTROL_SOCKET)), "a socket was laid for another unit's daemon")
+    }
+
+    @Test
+    fun `a server listener gets a non-loopback IPv4 or IPv6 socket unit and is retired when removed`() {
+        val withServerV4 = LISTENER_TARGETS + ("server" to ListenerSocketTarget(3443, "0.0.0.0"))
+        val v4Templates = sockets().templatesFor(withServerV4)
+        assertTrue(SERVER_SOCKET in v4Templates.keys)
+        val v4Lines = v4Templates.getValue(SERVER_SOCKET).decodeToString().lines()
+        assertTrue("ListenStream=0.0.0.0:3443" in v4Lines, v4Lines.toString())
+        assertTrue("FileDescriptorName=server" in v4Lines, v4Lines.toString())
+
+        val withServerV6 = LISTENER_TARGETS + ("server" to ListenerSocketTarget(3443, "::"))
+        val v6Lines = sockets().templatesFor(withServerV6).getValue(SERVER_SOCKET).decodeToString().lines()
+        assertTrue("ListenStream=[::]:3443" in v6Lines, v6Lines.toString())
+
+        // A hostname is not a systemd ListenStream literal and gets no socket unit.
+        val withHostname = LISTENER_TARGETS + ("server" to ListenerSocketTarget(3443, "gateway.lan"))
+        assertFalse(SERVER_SOCKET in sockets().templatesFor(withHostname).keys)
+
+        // Removing [server] retires the stale splice-server.socket unit.
+        handedOver(withServerV4)
+        assertTrue(SERVER_SOCKET in manager.running())
+        sockets().prepare(DAEMON_UNIT_NAME, LISTENER_TARGETS)
+        assertFalse(SERVER_SOCKET in manager.running())
+        assertFalse(Files.exists(manager.data.resolve(SERVER_SOCKET)))
     }
 
     @Test

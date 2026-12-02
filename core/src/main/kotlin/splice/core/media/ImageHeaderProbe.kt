@@ -37,6 +37,7 @@
 // (ImageBytes.kt, ImageMagics.kt, WebpChunks.kt); the concentration wall split them out of here.
 package splice.core.media
 
+import splice.core.util.HandledFailures
 import java.util.Base64
 
 /** What a header says about an image. [format] is the family the MAGIC identified, which is not
@@ -95,7 +96,8 @@ public class ImageHeaderProbe {
         // Invalid base64 is "unknown" by contract (KDoc above), not a failure.
         val bytes = try {
             Base64.getDecoder().decode(aligned)
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("image_header_probe.decode_base64", failure)
             return null
         }
         return probe(bytes)

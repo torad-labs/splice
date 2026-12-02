@@ -12,6 +12,7 @@ import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -45,20 +46,21 @@ internal class DoctorProbes(
         return listOf(java, claudeHeadModeCheck()) + runProbes(tasks)
     }
 
-    /** V4-129: which of the two Claude head modes (FEATURES.md 4.12) is active right now, so
+    /** V4-129: whether the `claude` a shell runs is wrapped by splice's launcher right now, so
      *  `splice doctor` answers "why does `claude` behave like this" without a separate command.
+     *  Nov 30, 2026: said as what `claude` is, where it was the name of a Claude head mode.
      *  Internal (not private) so a test can pin it without paying for the real java/claude/gh
      *  probes [prerequisiteChecks] also runs. */
     internal fun claudeHeadModeCheck(): DoctorCheck {
         val status = wrappedHead.status()
         val detail = buildString {
-            append(status.mode)
-            status.resolvesTo?.let { append("; claude on PATH resolves to $it") }
+            append(if (status.mode == MODE_WRAPPED) "wrapped by splice's launcher" else NOT_WRAPPED)
+            status.resolvesTo?.let { append("; it resolves to $it") }
         }
-        return DoctorCheck("claude-head", CheckStatus.INFO, detail)
+        return DoctorCheck("claude on PATH", CheckStatus.INFO, detail)
     }
 
-    /** The command the claude-head prerequisite reports as wrapped, or null when `claude` is separate. Read from the same
+    /** The command the `claude on PATH` prerequisite reports as wrapped, or null when `claude` is separate. Read from the same
      *  [wrappedHead] status as [claudeHeadModeCheck], so the two rows cannot disagree: a link the prerequisite calls the
      *  wrapper is never an orphan (V4-445). */
     internal fun wrappedCommand(): String? = if (wrappedHead.status().mode == MODE_WRAPPED) CLAUDE_BINARY else null
@@ -74,7 +76,8 @@ internal class DoctorProbes(
 
     private fun binaryCheck(spec: BinarySpec, envReader: EnvReader): DoctorCheck {
         val found = Cancellables.runCatchingCancellable { path.binaryOnPath(spec.name, envReader) }
-            .getOrElse {
+            .getOrElse { failure ->
+                HandledFailures.record("doctor_probes.binary_on_path", failure)
                 return DoctorCheck(spec.name, CheckStatus.WARN, "user shell PATH could not be read; not checked")
             } ?: return DoctorCheck(
             spec.name,
@@ -125,7 +128,8 @@ internal class DoctorProbes(
     // PATH the same way and must skip the same entries — one parser, two readers.
     internal fun safePath(raw: String): Path? = try {
         Paths.get(raw)
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("doctor_probes.safe_path", failure)
         null
     }
 }
@@ -135,5 +139,6 @@ private const val PROBE_POOL_SIZE = 4
 
 /** ClaudeHeadStatus.mode when `claude` on PATH is the launch shim. */
 private const val MODE_WRAPPED = "wrapped"
+private const val NOT_WRAPPED = "Claude Code's own, not wrapped"
 private const val OVERALL_BOUND_SECONDS = PROBE_SECONDS * 3
 private const val FIX_REDOCTOR = "re-run: splice doctor"

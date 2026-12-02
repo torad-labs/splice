@@ -10,6 +10,8 @@
 package splice.sessions.registry
 
 import kotlinx.serialization.json.Json
+import splice.core.topology.DOOR_SEGMENT
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
@@ -34,7 +36,24 @@ public enum class SessionAvailability { LIVE, STALE, GONE }
 /** Every readable registration, and why the directory could not be enumerated when it could not:
  *  a missing directory is genuinely no sessions, a permission failure or a file in its place is
  *  not, and both callers say which (review 2026-09-14). */
-public data class SessionListing(val sessions: List<SessionRecord>, val error: String? = null)
+public data class SessionListing(val sessions: List<SessionRecord>, val error: String? = null) {
+    /** One row per id: the last process to start that is still here, otherwise the most recently updated ended row. */
+    public fun bySession(): List<SessionRecord> {
+        val selected = HashMap<String, SessionRecord>()
+        for (record in sessions) {
+            val id = record.sessionId ?: continue
+            val before = selected.putIfAbsent(id, record)
+            if (before != null && supersedes(record, before)) selected[id] = record
+        }
+        return sessions.filter { record -> record.sessionId == null || selected.remove(record.sessionId, record) }
+    }
+
+    private fun supersedes(record: SessionRecord, before: SessionRecord): Boolean = when {
+        record.availability == SessionAvailability.GONE -> false
+        before.availability == SessionAvailability.GONE -> true
+        else -> compareValues(record.process.startedAt, before.process.startedAt) > 0
+    }
+}
 
 /** Claude Code's own word for what a session is doing, when that last changed, and what a waiting session waits for:
  *  the status block of its registration, read as written. */
@@ -72,6 +91,8 @@ public data class SessionClient(
     val version: String?,
     /** The cross-session wire the client says it speaks (`peerProtocol`); a send needs 1 (peer messaging, spec 1.4). */
     val peerProtocol: Int? = null,
+    /** Non-null only for rows backed by a serving launch instead of a registration. */
+    val launchLabels: Map<String, String>? = null,
 )
 
 public data class SessionRecord(
@@ -88,11 +109,18 @@ public data class SessionRecord(
     /** The cross-session address a SendMessage can use when the session carries no name. */
     public val address: String? get() = process.messagingSocketPath?.let { "uds:$it" }
 
-    /** The splice head this session talks to, or null when [route] names none (direct or unknown). */
+    /** The splice head this session talks to, or null when [route] names none (a door, direct or unknown). */
     public val head: String? get() = (route as? SessionRoute.Head)?.key
 
-    /** A live session no head is known for yet: the only kind a head is joined to from what its requests showed. */
-    internal fun wantsHead(): Boolean = availability != SessionAvailability.GONE && route !is SessionRoute.Head
+    /** What this session was launched on, as one word: its head's key, or `door` for a session on a door; null when
+     *  splice launched it on neither (direct or unknown). */
+    public val launchedOn: String? get() = head ?: DOOR_SEGMENT.takeIf { route is SessionRoute.Door }
+
+    /** A live session no head is known for yet: the only kind a head is joined to from what its requests showed. A door
+     *  session is placed already: its turns run on whichever head their model names, so its last turn's head is not
+     *  its own. */
+    internal fun wantsHead(): Boolean = availability != SessionAvailability.GONE &&
+        route !is SessionRoute.Head && route !is SessionRoute.Door
 }
 
 /** The registry view consumed by session queries. Implementations read on every call so callers never
@@ -183,20 +211,25 @@ public class SessionRegistry(
 
     /** The registration files, and the failure that listing them met. Only a missing directory reads as empty with no
      *  failure; any other one becomes the listing's error. */
-    private fun registrations(): Pair<List<Path>, Throwable?> = try {
-        Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
-    } catch (_: NoSuchFileException) {
-        emptyList<Path>() to null
-    } catch (failure: IOException) {
-        emptyList<Path>() to failure
-    } catch (failure: DirectoryIteratorException) {
-        emptyList<Path>() to failure.cause
+    private fun registrations(): Pair<List<Path>, Throwable?> {
+        if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
+        return try {
+            Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("session_registry.list_dir", failure)
+            emptyList<Path>() to null
+        } catch (failure: IOException) {
+            emptyList<Path>() to failure
+        } catch (failure: DirectoryIteratorException) {
+            emptyList<Path>() to failure.cause
+        }
     }
 
     /** True when [file] is past the record cap, or its size cannot be read: either way it is no registration. */
     private fun oversized(file: Path): Boolean = try {
         Files.size(file) > MAX_RECORD_BYTES
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("session_registry.size", failure)
         true
     }
 

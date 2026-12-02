@@ -16,6 +16,7 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.runInterruptible
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -201,7 +202,7 @@ public class OAuthLoginFlow(
         }
         reader.execute {
             val read = Cancellables.runCatchingCancellable { readPastes(input, latch, stop, codeRef) }
-            Cancellables.discard(read, "the terminal closed or will not read; the loopback callback is still live")
+            HandledFailures.recordResult(read, "oauth.login_flow.read_pastes")
         }
         reader.shutdown()
         return PasteReading(stop, reader)
@@ -295,12 +296,12 @@ public class OAuthLoginFlow(
             // while the operator believed he had signed in (rehearsal-plans-1, 2026-09-25).
             val stale = params["state"] != null
             if (stale) output.line(STALE_CALLBACK_LINE)
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     val why = if (stale) STALE_CALLBACK_PAGE else "unexpected callback"
                     callbackPage.respond(ex, ok = false, head = spec.head, error = why)
                 },
-                "reply to a stray request is cosmetic; the flow keeps waiting either way",
+                "oauth.login_flow.stray_callback_reply",
             )
             return
         }
@@ -311,7 +312,7 @@ public class OAuthLoginFlow(
                 params["code"].isNullOrEmpty() -> errRef.set("no authorization code in callback")
                 else -> codeRef.set(params["code"])
             }
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     callbackPage.respond(
                         ex,
@@ -320,7 +321,7 @@ public class OAuthLoginFlow(
                         error = errRef.get(),
                     )
                 },
-                "browser page is cosmetic; code/error refs are already recorded for the flow",
+                "oauth.login_flow.callback_reply",
             )
         } finally {
             latch.countDown()
@@ -363,7 +364,10 @@ public class OAuthLoginFlow(
 
     private fun decode(s: String): String =
         Cancellables.runCatchingCancellable { URLDecoder.decode(s, Charsets.UTF_8) }
-            .onFailure { output.line("splice: a callback value is not valid percent-encoding; using it verbatim") }
+            .onFailure { failure ->
+                HandledFailures.record("oauth.login_flow.decode_param", failure)
+                output.line("splice: a callback value is not valid percent-encoding; using it verbatim")
+            }
             .getOrDefault(s)
 
     private fun queryParams(raw: String): Map<String, String> =

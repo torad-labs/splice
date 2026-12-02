@@ -112,8 +112,9 @@ class DoctorFixRouteTest {
         val answer = json.parseToJsonElement(body).jsonObject
         val error = answer.getValue("error").jsonPrimitive.content
         assertTrue(error.endsWith("claude-foreign exists and is not a symlink"), error)
-        // claude-fixme and `splice` itself: install refused before linking either.
-        assertEquals(listOf("installation/wrapper", "installation/wrapper"), rowsCalling(answer), body)
+        // `splice` itself: install refused before linking it. Nov 30, 2026: rewritten from two rows, the second being
+        // claude-fixme's, a head launcher doctor no longer checks.
+        assertEquals(listOf("installation/wrapper"), rowsCalling(answer), body)
         val foreign = Files.readString(tree.resolve("bin").resolve("claude-foreign"))
         assertEquals("#!/bin/sh\n# the operator's own\n", foreign, "a refused install replaces nothing")
     }

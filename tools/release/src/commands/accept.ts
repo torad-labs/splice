@@ -27,7 +27,9 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SUMS, readManifest } from "../lib/dist.ts";
+import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts";
 import { shimMarkers, stagedGatewayVersion } from "../lib/shim.ts";
 import {
   assertFailedWithoutSuccess,
@@ -44,7 +46,7 @@ import {
 import { zipEntry } from "../lib/zip.ts";
 
 export const usage =
-  "accept [distDir] [--version X]       accept a staged release bundle: assets, checksums, the jar's sidecars, and install.sh end to end";
+  "accept [distDir] [--version X] [--with-seatd]  accept a staged release bundle; --with-seatd requires the reviewed companion";
 
 /** stageRelease snapshots the same task output provider that shadowJar packages. */
 
@@ -75,8 +77,10 @@ function jarVersionOf(jar: string): string {
   return Bun.spawnSync(["java", "-jar", jar, "version"], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 }
 
-export async function accept(argv: readonly string[], repoRoot: string): Promise<number> {
+// The off-line rehearsal supplies a fixture pin in-process; the CLI always uses the checked-in pin.
+export async function accept(argv: readonly string[], repoRoot: string, rehearsalPin?: SeatdPin): Promise<number> {
   let dist: string | undefined;
+  let withSeatd = false;
   let expected = Bun.env.SPLICE_EXPECTED_VERSION ?? "";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -84,6 +88,8 @@ export async function accept(argv: readonly string[], repoRoot: string): Promise
       const value = argv[++i];
       if (!value) return fail("release accept: --version needs the version it expects");
       expected = value;
+    } else if (arg === "--with-seatd") {
+      withSeatd = true;
     } else if (arg.startsWith("-")) {
       return fail(`release accept: unknown argument ${arg}`);
     } else if (dist === undefined) {
@@ -99,13 +105,20 @@ export async function accept(argv: readonly string[], repoRoot: string): Promise
   // refusal is the same line the asset loop would have printed for it.
   const manifest = readManifest(distDir);
   if (manifest instanceof Error) return fail(manifest.message);
+  if (withSeatd) {
+    try {
+      requireSeatdAssets(distDir, manifest, rehearsalPin ?? readSeatdPin(repoRoot));
+    } catch (error) {
+      return fail(`release accept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   for (const asset of [...manifest.assets, SUMS]) {
     const path = join(distDir, asset);
     let size = -1;
     try {
       size = statSync(path).size;
-    } catch {
-      /* missing reports as EMPTY does */
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "ENOTDIR")) throw err;
     }
     if (size <= 0) return fail(`release accept: missing or EMPTY ${path}`);
   }
@@ -141,6 +154,10 @@ export async function accept(argv: readonly string[], repoRoot: string): Promise
     return fail("release accept: sha256sums.txt does not cover the exact asset set");
   }
 
+  if (!staged.has("THIRD_PARTY_NOTICES.md")) {
+    return fail("release accept: THIRD_PARTY_NOTICES.md is missing from the release");
+  }
+
   // ── the compliance documents, and the jar's own copies of them ───────────────────────────────
   const bom = JSON.parse(readFileSync(join(distDir, "bom.cdx.json"), "utf8")) as Record<string, unknown>;
   const licenses = JSON.parse(readFileSync(join(distDir, "dependency-licenses.json"), "utf8")) as Record<string, unknown>;
@@ -169,6 +186,20 @@ export async function accept(argv: readonly string[], repoRoot: string): Promise
       return fail(`release accept: ${sidecar} differs from ${entry} in splice.jar`);
     }
   }
+  // ── sign-in check over this exact jar, before the install rehearsal ──────────────────────────
+  const e2eCli = join(repoRoot, "tools", "e2e", "index.ts");
+  if (existsSync(e2eCli)) {
+    const signInRun = Bun.spawnSync(["bun", e2eCli, "signin", "--jar", jar], {
+      cwd: repoRoot,
+      env: Bun.env,
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    if (signInRun.exitCode !== 0) {
+      return fail("release accept: the sign-in check failed");
+    }
+  }
+
   // ── install.sh, against these exact bytes ────────────────────────────────────────────────────
   const first = makeSandbox();
   const localEnv = {
@@ -182,7 +213,9 @@ export async function accept(argv: readonly string[], repoRoot: string): Promise
   const isCommand = (() => {
     try {
       return lstatSync(command).isSymbolicLink() && existsSync(command);
-    } catch {
+    } catch (err) {
+      if (isErrno(err, "ENOENT", "ENOTDIR")) return false;
+      recordHandledError("release.accept.lstatCommand", err);
       return false;
     }
   })();

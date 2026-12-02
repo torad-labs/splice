@@ -11,10 +11,9 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondText
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.wire.HttpStatus
 import java.io.ByteArrayOutputStream
 
@@ -36,9 +35,8 @@ internal object StatuslineBodyRead {
      * (too large, torn) ride [StatuslineBody]; only the timeout, which `withTimeout` raises, is caught.
      */
     suspend fun readOrRespond(call: ApplicationCall): String? {
-        val body = try {
-            receive(call)
-        } catch (_: TimeoutCancellationException) {
+        val body = receive(call)
+        if (body == null) {
             call.respondText("statusline body timed out", ContentType.Text.Plain, HttpStatusCode.RequestTimeout)
             return null
         }
@@ -61,8 +59,8 @@ internal object StatuslineBodyRead {
         }
     }
 
-    private suspend fun receive(call: ApplicationCall): StatuslineBody =
-        withTimeout(STATUSLINE_READ_TIMEOUT_MS) {
+    private suspend fun receive(call: ApplicationCall): StatuslineBody? =
+        withTimeoutOrNull(STATUSLINE_READ_TIMEOUT_MS) {
             val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
             if (declared != null && declared > MAX_STATUSLINE_BYTES) {
                 StatuslineBody.TooLarge

@@ -3,6 +3,7 @@ package splice.provider.codex.history.durable
 import kotlinx.serialization.json.Json
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.provider.codex.CodeModePersistenceException
@@ -130,7 +131,8 @@ internal class CodeModeHistoryStorage(
     private fun appended(delta: CodeModeHistoryDelta, committedBytes: Long): Boolean {
         val committed = try {
             journal.append(path(delta.key), delta, committedBytes)
-        } catch (_: CodeModeStorageException.Limit) {
+        } catch (failure: CodeModeStorageException.Limit) {
+            HandledFailures.record("codex.history_storage.append_limit", failure)
             null
         } catch (failure: IOException) {
             journaled.remove(delta.key)

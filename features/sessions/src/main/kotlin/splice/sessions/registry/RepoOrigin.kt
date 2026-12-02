@@ -3,6 +3,7 @@ package splice.sessions.registry
 
 import splice.core.util.FileIdentity
 import splice.core.util.FileStat
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import java.io.IOException
 import java.net.URI
@@ -29,7 +30,8 @@ internal object RepoOrigin {
         // is exposed.
         try {
             PathProbe.spelled(root)?.let(::read)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("repo_origin.read", failure)
             null
         }
 

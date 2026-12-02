@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.harness.wire.McpWire
 import java.io.IOException
@@ -103,8 +104,9 @@ internal class McpConversation(private val wire: McpWire) {
                         )
                     },
                 )
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // the server is already gone
+                HandledFailures.record("mcp_conversation.notify_cancelled", failure)
             }
         }
     }

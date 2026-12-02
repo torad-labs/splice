@@ -1,6 +1,7 @@
 // NEW: read this process's Linux RSS only; never inspect environment, command line or another process.
 package splice.upstream.memory
 
+import splice.core.util.HandledFailures
 import java.io.BufferedReader
 import java.io.IOException
 import java.nio.file.Files
@@ -15,16 +16,19 @@ private const val RESIDENT_KIB_BYTES = 1024L
 internal object JvmResident {
     private val rss = Regex("""^VmRSS:\s*(\d+)\s+kB\s*$""")
 
-    fun bytes(): Long? = try {
-        if (System.getProperty("os.name") != "Linux") {
+    fun bytes(): Long? {
+        if (System.getProperty("os.name") != "Linux") return null
+        val path = Path.of("/proc/self/status")
+        if (!Files.exists(path)) return null
+        return try {
+            Files.newBufferedReader(path).use(::read)
+        } catch (failure: IOException) {
+            HandledFailures.record("upstream.jvm_resident.read_proc_status", failure)
             null
-        } else {
-            Files.newBufferedReader(Path.of("/proc/self/status")).use(::read)
+        } catch (failure: SecurityException) {
+            HandledFailures.record("upstream.jvm_resident.read_proc_status", failure)
+            null
         }
-    } catch (_: IOException) {
-        null
-    } catch (_: SecurityException) {
-        null
     }
 
     private fun read(reader: BufferedReader): Long? {

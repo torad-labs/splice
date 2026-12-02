@@ -33,6 +33,8 @@ import splice.core.config.DASHBOARD_PAGE
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
+import splice.core.head.TurnRouteLifetime
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -78,6 +80,13 @@ internal class LifecyclePorts {
      *  leaves a restart this daemon takes on as the drain it always was. */
     var handOver: HandOver? = null
 
+    /** The routes the gateway serves for each provider: a restart waits for their turns and compactions as for a
+     *  head's, and the heads route lists them beside the heads, so `splice upgrade` sees them. Null serves none. */
+    var gatewayRoutes: GatewayRoutes? = null
+
+    /** True when this daemon runs under systemd AND its launcher supervises side-by-side hand-overs. */
+    fun handsOver(): Boolean = supervised?.invoke() == true && handOver != null
+
     /** #523: what a restart this daemon takes on runs when its turn comes (the console's Restart, a save that needs
      *  one). Under the launcher's supervisor, in a unit systemd owns, that is a request for the next daemon, which
      *  takes over beside this one while the answers in progress finish. Anywhere else, or when the launcher could
@@ -93,6 +102,11 @@ internal class LifecyclePorts {
  *  this one: stop taking requests, release the daemon lock and finish the answers in progress. [next] asks the
  *  launcher to start that next daemon. */
 internal data class HandOver(val retire: ShutdownDaemon, val next: NextDaemon)
+
+/** The turn routes the gateway is serving now, one per provider, read when asked and never copied. */
+internal fun interface GatewayRoutes {
+    fun running(): List<TurnRouteLifetime>
+}
 
 /** Asks for the next daemon, and says whether it was asked. */
 internal fun interface NextDaemon {
@@ -156,7 +170,8 @@ internal class KeyRotation(
     /** Deletes [page] from the state folder when it is there. One that cannot be deleted stays, and is not named. */
     private fun deleted(page: String): Boolean = try {
         Files.deleteIfExists(statePaths.stateDir.resolve(page))
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("control.key_rotation.delete_page", failure, log)
         false
     }
 
@@ -165,7 +180,8 @@ internal class KeyRotation(
         MCP_REPLACED
     } catch (e: IOException) {
         SafeFailureText.render(e)
-    } catch (_: UnsupportedOperationException) {
+    } catch (failure: UnsupportedOperationException) {
+        HandledFailures.record("control.key_rotation.replace_mcp_access", failure, log)
         "MCP state requires owner-only filesystem permissions"
     }
 }

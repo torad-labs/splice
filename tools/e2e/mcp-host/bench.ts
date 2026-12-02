@@ -51,6 +51,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, dumpsIndent, floatRepr, isPyNum, isPyObj, loads, obj, type PyValue } from "../src/compat/python-json.ts";
 
 const PROMPT = "List the names of every MCP tool you have available, one per line, then stop. Do not call any tool.";
@@ -66,8 +67,8 @@ const MCP_SCOPE = "splice:mcp-access:v1";
 // `except X` arm catching exactly what it caught before, and nothing else.
 // ---------------------------------------------------------------------------------------------
 class PyError extends Error {
-  constructor(message = "") {
-    super(message);
+  constructor(message = "", options?: ErrorOptions) {
+    super(message, options);
     this.name = new.target.name;
   }
 }
@@ -368,7 +369,8 @@ export function procTable(procRoot = "/proc"): ProcRow[] {
     let cmd: string | null;
     try {
       cmd = pyStrip(lossyUtf8.decode(Buffer.from(readFileSync(join(p, "cmdline")).map((b) => (b === 0 ? 0x20 : b)))));
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.mcp-host.proc-cmdline", err);
       cmd = null;
     }
     let rss: number | null = null;
@@ -377,14 +379,14 @@ export function procTable(procRoot = "/proc"): ProcRow[] {
       if (line.startsWith("VmRSS:")) {
         try {
           rss = pyInt(pySplitWs(line)[1]);
-        } catch {
-          /* IndexError / ValueError */
+        } catch (err) {
+          recordHandledError("e2e.mcp-host.proc-vmrss-int", err);
         }
       } else if (line.startsWith("PPid:")) {
         try {
           ppid = pyInt(pySplitWs(line)[1]);
-        } catch {
-          /* IndexError / ValueError */
+        } catch (err) {
+          recordHandledError("e2e.mcp-host.proc-ppid-int", err);
         }
       }
     }
@@ -426,8 +428,8 @@ function getpgid(pid: number): number {
   let text: string;
   try {
     text = readFileSync(`/proc/${pid}/stat`, "latin1");
-  } catch {
-    throw new ProcessLookupError(`[Errno 3] No such process`);
+  } catch (err) {
+    throw new ProcessLookupError(`[Errno 3] No such process`, { cause: err });
   }
   return Number(text.slice(text.lastIndexOf(")") + 1).trim().split(/\s+/)[2]);
 }
@@ -559,7 +561,8 @@ export class Sampler {
         this.sample(seams.procTable());
         await seams.sleep(SAMPLE_S);
       }
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.mcp-host.sampler-run", err);
       this.failed = true;
     }
   }
@@ -596,7 +599,8 @@ export function findDaemonPid(): number | null {
 function resolveLoose(p: string): string {
   try {
     return realpathSync(p);
-  } catch {
+  } catch (err) {
+    recordHandledError("e2e.mcp-host.resolve-loose", err);
     return resolve(p);
   }
 }
@@ -647,7 +651,8 @@ export function initEvent(output: string): PyValue {
     let msg: PyValue;
     try {
       msg = loads(line);
-    } catch {
+    } catch (err) {
+      recordHandledError("e2e.mcp-host.init-event-json", err);
       continue;
     }
     if (get(msg, "type") === "system" && get(msg, "subtype") === "init") return msg;

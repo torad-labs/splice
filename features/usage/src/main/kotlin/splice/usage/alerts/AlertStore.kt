@@ -15,6 +15,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -46,7 +47,10 @@ public class AlertStore(private val file: Path) {
     private var cachedStamp: Long? = null
 
     @Synchronized
-    public fun settings(): AlertSettings = load().getOrElse { defaultAlertSettings }
+    public fun settings(): AlertSettings = load().getOrElse { failure ->
+        HandledFailures.record("alert_store.load", failure)
+        defaultAlertSettings
+    }
 
     @Synchronized
     public fun replace(settings: AlertSettings): AlertSettings {

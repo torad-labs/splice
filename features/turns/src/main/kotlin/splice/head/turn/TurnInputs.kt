@@ -5,10 +5,13 @@ package splice.head.turn
 
 import splice.core.failure.TurnVoice
 import splice.core.memory.HeapLease
+import splice.core.model.UsageSizing
 import splice.core.perf.TurnPerf
 import splice.head.admission.KeyNaming
+import splice.head.live.LiveReply
 import splice.head.port.HarnessRequest
 import splice.head.usage.QuotaTracker
+import splice.head.wire.NATIVE_CLIENT_PING_MS
 import splice.head.wire.TurnTrace
 import splice.upstream.BuiltTurn
 import splice.upstream.credentials.AccountSelection
@@ -51,9 +54,15 @@ internal data class TurnInputs(
     val voice: TurnVoice,
 ) {
     val clientWallMs: Long get() = slot.clientWallMs
+    val noHold: Boolean get() = slot.pace.noHold
     val heapLease: HeapLease? get() = slot.heapLease
-    val harness: HarnessRequest? get() = slot.harness
+    val harness: HarnessRequest? get() = slot.harness?.request
+    val rebuild: TurnRebuild? get() = slot.harness?.rebuild
+    val live: LiveReply? get() = slot.reply.live
 }
+
+/** Usage units and the live view of the reply a client receives. */
+internal data class TurnReply(val usage: UsageSizing = UsageSizing(), val live: LiveReply? = null)
 
 /** The admission slot a turn holds, the admission-time facts that travel with it, and the mark its drive calls when
  *  a detached compaction takes that slot with it. One value because the mark speaks only of this slot (grouped when slice 2's voice joined [TurnInputs]). */
@@ -61,10 +70,13 @@ internal data class TurnSlot(
     val held: InflightGate.Slot,
     /** The client deadline and retained request travel with this admission slot until it is released. */
     val clientWallMs: Long = OLD_CLIENT_WALL_MS,
+    /** How the client is paced while it waits and once it has seen content (ClientPace). */
+    val pace: ClientPace = ClientPace(),
     val heapLease: HeapLease? = null,
     /** What the harness's capabilities read of the request this slot was admitted for (docs/specs/harness.md,
      *  decision 2); null reads nothing. It travels with the slot as the client deadline and the retained request do. */
-    val harness: HarnessRequest? = null,
+    val harness: HarnessAsked? = null,
+    val reply: TurnReply = TurnReply(),
     /** Called by TurnStreamer when a detached compaction takes [held] with it: the drive releases
      *  the slot when the upstream turn ends, and HeadAdmission's finally must then leave it alone.
      *
@@ -80,6 +92,17 @@ internal data class TurnSlot(
      *
      *  REQUIRED, NO DEFAULT: the wiring IS the control. */
     val markHandedOff: HandoffMark,
+)
+
+/** How a turn's client is paced: [pingMs], how often it is pinged while it waits, the native disconnect probe unless a
+ *  listener in front of the gateway asked for a shorter keepalive (GatewayTurns.clientPingMs); [streamDeadlineMs],
+ *  the deadline such a listener set on a silence once the client has seen content (GatewayTurns.streamDeadlineMs,
+ *  #791), null on every other turn; and [noHold], whether the caller opted out of multi-hour/7-day holds. All are read
+ *  off the call at admission, so they travel together. */
+internal data class ClientPace(
+    val pingMs: Long = NATIVE_CLIENT_PING_MS,
+    val streamDeadlineMs: Long? = null,
+    val noHold: Boolean = false,
 )
 
 /** The login a turn runs on and the quota tracker that login's usage lands in. They are chosen together and

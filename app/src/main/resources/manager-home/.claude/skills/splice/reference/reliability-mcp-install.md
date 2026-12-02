@@ -124,7 +124,7 @@ so the loop ends.
 | the provider rejected a login splice holds, after a refresh | HTTP 403 `permission_error`, `x-should-retry: false` | Provider error. Credentials refused when it arrived inside the stream | `<head>'s login expired and could not be renewed.` `Run <the head's login command>, then send the message again.` splice renewed it once first (2 s and 4 s apart while the token endpoint could not answer), then moved the turn to another login if one was free. The person re-logs in (6.3) |
 | the provider rejected the login Claude Code forwarded | HTTP 401 `authentication_error`, `x-should-retry: false` | as the row above | `<provider or head> did not accept this session's login.` `Run /login, then send the message again.` splice never renews a login it only forwards |
 | the provider refuses this request: a 403, a rejected 400, a refusal, a content filter, a model it does not serve | HTTP 400 `invalid_request_error`, `x-should-retry: false` | Provider error. Invalid request when the verdict arrived inside the stream | `<head>'s account may not use this model: <the provider's words>.` / `<head> rejected the request as sent: <the provider's words>.` / `<head> could not use the earlier reasoning in this conversation: <the provider's words>.` / `The model on <head> declined to answer: <the provider's words>.` / `<head> declined this request under its usage policy: <the provider's words>.` / `<head>'s content filter stopped this answer: <the provider's words>.` / `<head> does not serve <model>.` A conversation the provider's safety monitor stopped (ChatGPT's `misalignment_policy_violation`) reads `<head>'s safety monitor stopped this conversation: <the provider's words>.` `Sending again meets the same stop, so check what this session did and continue in a new session.` The monitor reviews what the model reasoned and did, and every later message in that conversation meets the same stop, so splice sends it once and never under another login: the person decides whether to go on in a new session. A model server on this machine adds `Load it in the model server, then send the message again.` A login its provider blocked until its owner accepts new terms reads `<head>'s login <label> is blocked until its owner accepts updated terms.` `Accept them in <where> with that account, then send the message again.` A Claude login whose organization has turned subscription access off (Anthropic answers `OAuth authentication is currently not allowed for this organization`) reads `<head>'s login <label> is blocked until its organization allows subscription access.` `An admin allows it in the organization's settings first, then send the message again.` Either block holds the login out of later turns while another login can serve. Claude Code sends none of them again |
-| context overflow | HTTP 400 `invalid_request_error`, `x-should-retry: false` | Provider error. A request the size preflight refused reads off its tag, for example Compaction preflight compactable | `This prompt is too long for <head>.` and, where the window is known, `Its model holds 262,144 tokens.` That wording makes Claude Code compact. A compaction that is itself too long reads `This conversation is too long for <head> to summarize`, a first message, which cannot be compacted, `This first message is too long for <head>`, and an answer that filled the window `The answer filled <head>'s context window before it finished, so the prompt is too long to continue` |
+| context overflow | HTTP 400 `invalid_request_error`, `x-should-retry: false` | Provider error. A request the size preflight refused reads off its tag, for example Compaction preflight compactable | `This prompt is too long for <head>.` and, where the window is known, `Its model holds 262,144 tokens.` That wording makes Claude Code compact. A compaction that can fit after trimming reads `The summary prompt is too long: N tokens > M for a shorter retry.` Claude Code drops the oldest rounds and tries again. If the summary allowance alone fills the window, no shorter request can fit. The line says `This conversation is too long for <head> to summarize.` without asking the client to trim. A first exchange still reads `This first message is too long for <head>.` An ordinary answer that fills the window reads `The answer filled <head>'s context window before it finished, so the prompt is too long to continue.` If a summary fills the window, its error names the unfinished summary and gives the shorter target when one is available |
 | a failure no table names | a 4xx the provider answered: HTTP 400 `invalid_request_error`. Any other: `overloaded_error` | Provider error | `<head> refused this turn in a way splice does not recognize: <the provider's words>.` for the 4xx, not re-sent. `<head> failed in a way splice does not recognize: <the provider's words>.` and `Claude Code sends this turn again.` for the rest. splice sent it once more first (1.3) |
 | the model finished with nothing, or its tool call broke off | `overloaded_error`. A tool call that broke off: `api_error` after content | read off the tag (unverified) | `<head> finished without an answer.` or `<head> finished thinking without an answer.` splice asks again once first. A broken tool call reads `<head>'s answer broke off inside a tool call.` or `<head>'s answer grew larger than splice can hold.` Then `Claude Code sends this turn again.` |
 | over a daily budget set to block | HTTP 400 `invalid_request_error`, `x-should-retry: false` | Over budget | `<head> reached its daily budget of $2.00, which resets Oct 27, 12:00 AM CDT.` `Send the message again after that time.` Raise the budget or wait |
@@ -199,9 +199,11 @@ Source: `Knob.kt` (the header comment on which knobs are live, and the `MAX_INFL
 
 - There is one daemon JVM. `splice restart` cuts the turns in flight on every head and every session on the
   machine, the manager's own included.
-- `splice restart` first waits for running compactions, up to 30 minutes, unless `--now`. Then the daemon ends every
-  ordinary turn still running at once, each with the line "splice restarted during this turn.", and the next
-  daemon takes over.
+- Under splice's systemd unit, `splice restart` hands over at once: answers and compactions already arriving finish
+  on the running daemon, and only compactions on heads that stop whole (Muse or a local runtime with `slot_affinity`)
+  are waited on first. Outside the unit, it waits first for running compactions on every command. Pass `--wait` to wait
+  for compactions on every command even under the unit, or `--now` to skip every wait. Turns not yet answering end with
+  "splice restarted during this turn.", and the next daemon takes over.
 - systemd holds splice's ports (`splice-control.socket`, `splice-head-<key>.socket`, laid by `splice restart`), so a
   request that arrives during the restart waits in the kernel queue and the next daemon answers it. A head on its
   own port, with no such socket, closes the connection instead, and Claude Code retries on a new one.
@@ -218,7 +220,7 @@ Source: `Knob.kt` (the header comment on which knobs are live, and the `MAX_INFL
   work around it.
 
 Source: `features/lifecycle/.../restart/RestartCommand.kt` header; `features/lifecycle/.../restart/RestartAfterCompactions.kt`
-header; `features/lifecycle/.../start/DaemonLaunch.kt` line 157; `README.md` lines 374, 1018-1022; `CHANGELOG.md` 164-168,
+header; `features/lifecycle/.../start/DaemonLaunch.kt` line 157; `docs/wiki/architecture-and-troubleshooting.md#long-session-reliability`, `docs/wiki/mcp-hub-and-sync.md#the-hub-front-and-holders`; `CHANGELOG.md` 164-168,
 1208-1210; `docs/specs/mcp-hub.md` lines 61-65, 230-235.
 
 ## 2. MCP: the host and the hub
@@ -241,7 +243,7 @@ session starts its own MCP servers` and Claude Code runs its own.
 `docs/specs/mcp-hub.md` is the approved design plus proofs on Claude Code 2.1.296. Read it for the why.
 Where it says "will", trust the code and `CHANGELOG.md` 160-186. The hub port 3095 is a constant in the code.
 
-Source: `README.md` 809-832; `CHANGELOG.md` 232-258; `integrations/mcp/.../hub/McpHubGate.kt` 23-52;
+Source: `docs/wiki/mcp-hub-and-sync.md#where-the-hub-runs`; `CHANGELOG.md` 232-258; `integrations/mcp/.../hub/McpHubGate.kt` 23-52;
 `app/.../McpHubWiring.kt` 100-111; `app/.../ControlLaunchWiring.kt` 43; `features/diagnostics/.../DoctorClientVersion.kt` 28-62;
 `integrations/claude-code/.../mcp/McpHubLaunch.kt` 40.
 
@@ -266,7 +268,7 @@ To add a server, the person runs Claude Code's own command (`claude mcp add`; it
 Scope `user` reaches every session. Then the server appears under Settings > MCP once a session starts.
 Never read `~/.claude.json` into the conversation: server entries often carry API keys in `env`.
 
-Source: `app/.../McpHostingWiring.kt` 53-94; `README.md` 815-832, 675; `core/.../topology/Topology.kt` 140-148;
+Source: `app/.../McpHostingWiring.kt` 53-94; `docs/wiki/mcp-hub-and-sync.md#shared-mcp-hosting`; `core/.../topology/Topology.kt` 140-148;
 `app/.../control/mount/McpMount.kt` 32-77; `docs/specs/mcp-hub.md` lines 22-48.
 
 ### 2.3 The keys that govern hosting
@@ -282,7 +284,7 @@ Source: `app/.../McpHostingWiring.kt` 53-94; `README.md` 815-832, 675; `core/...
 | `[defaults] mcpSlice` | `app-mcp.slice` | the systemd slice servers spawn into. Restart |
 
 Source: `core/.../topology/Topology.kt` 140-148; `Knob.kt` (the shared MCP hosting entries and `MCP_SLICE`); `app/.../McpHostingWiring.kt` 36-48;
-`app/src/main/resources/splice.example.toml` lines 3-7, 29-42, 951-955; `README.md` 818-822, 847-852.
+`app/src/main/resources/splice.example.toml` lines 3-7, 29-42, 951-955; `docs/wiki/mcp-hub-and-sync.md#defaults-and-restarts`.
 
 ### 2.4 The hub's files
 
@@ -297,7 +299,7 @@ Source: `core/.../topology/Topology.kt` 140-148; `Knob.kt` (the shared MCP hosti
 `splice setup` with sharing on enables and starts `splice-mcp-front.socket`, but only over units splice itself
 wrote. Otherwise setup prints the command. Until the socket is on, each session starts its own servers.
 
-Source: `README.md` 659-661, 675-688, 743; `CHANGELOG.md` 154-156, 243-258; `app/.../InstallWiring.kt` 28-111;
+Source: `docs/wiki/mcp-hub-and-sync.md#systemd-units`, `docs/wiki/disk-and-privacy.md#settings-and-statistics`; `CHANGELOG.md` 154-156, 243-258; `app/.../InstallWiring.kt` 28-111;
 `install.sh` 504-510.
 
 ### 2.5 See an MCP server's state
@@ -364,7 +366,7 @@ never reruns lost source. `keepCodeModeWork = "false"` keeps the journal in memo
 scripts. A script splice cannot match to the conversation falls back to the client's own history, with one
 `[code-mode]` log line.
 
-Source: `README.md` 911-959; `core/.../topology/QuirksConfig.kt` 70-90; `core/.../topology/Topology.kt` 222-247;
+Source: `docs/wiki/modes-and-extensions.md#code-mode-for-chatgpt`; `core/.../topology/QuirksConfig.kt` 70-90; `core/.../topology/Topology.kt` 222-247;
 `app/src/main/resources/splice.example.toml` 145-169; `Knob.kt` (the `KEEP_CODE_MODE_WORK` entry).
 
 ## 4. Architecture brief
@@ -387,7 +389,7 @@ Source: `README.md` 911-959; `core/.../topology/QuirksConfig.kt` 70-90; `core/..
    failed or cut stream is never shown as a clean answer.
 7. Perf rows, the trace and usage are written to the state dir.
 
-Source: `app/src/main/dist/bin/splice-launch` header; `README.md` 998-1016; `features/launch/.../recipe/LaunchService.kt`
+Source: `app/src/main/dist/bin/splice-launch` header; `docs/wiki/architecture-and-troubleshooting.md#a-turn-step-by-step`; `features/launch/.../recipe/LaunchService.kt`
 339-392 (`buildEnv`); `features/turns/.../head/HeadServer.kt` 1-18; `AGENTS.md` lines 35-43 (honest failures).
 
 ### 4.2 The processes
@@ -417,7 +419,7 @@ Source: `ControlServer.kt` 1-8, 211-229, 305-336; `features/turns/.../head/HeadE
   `splice.example.toml`.
 - `quality/`: architecture laws. The module graph is law (`gradle/module-law.txt`).
 
-Source: `README.md` 1054-1081; `gradle/module-law.txt`; `settings.gradle.kts`.
+Source: `docs/wiki/architecture-and-troubleshooting.md#layout`; `gradle/module-law.txt`; `settings.gradle.kts`.
 
 ### 4.4 Where state lives
 
@@ -432,13 +434,13 @@ Source: `README.md` 1054-1081; `gradle/module-law.txt`; `settings.gradle.kts`.
 
 The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `console-open.html`, which carries the management key. Use `splice logs`, `splice status` and `splice doctor` instead. The paths here are for explanation.
 
-The example file's `state_dir` comment (lines 15-17) now says the same default, `~/.splice/state` (`StatePaths.kt` 202); logs sit in the folder beside it. Stale docs on this: `README.md` says other keys are read only at boot, but the code re-reads `mcp_share`, `update_channel`, `auto_update` and the `[compaction]` tables live.
+The example file's `state_dir` comment (lines 15-17) now says the same default, `~/.splice/state` (`StatePaths.kt` 202); logs sit in the folder beside it. `mcp_share`, `update_channel`, `auto_update` and the `[compaction]` tables are read live; see `docs/wiki/configuration-reference.md#which-changes-take-effect-live`.
 
 On this machine the state dir is `~/.claude-codex/state`, so the logs are in `~/.claude-codex/logs`. Run
 `splice doctor`: it reports which root is live and warns about a root it could not read.
 
 Source: `core/.../config/StatePaths.kt` 45-55, 153-258; `core/.../topology/Topology.kt` 130;
-`app/src/main/resources/splice.example.toml` 13-17, 1041-1045; `README.md` 562-574, 732-740.
+`app/src/main/resources/splice.example.toml` 13-17, 1041-1045; `docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk`.
 
 ## 5. Install, upgrade, rollback
 
@@ -467,13 +469,13 @@ Source: `install.sh` lines 7-16, 93-147, 273-352, 397-417, 488-521, 569-592.
 | verb | does |
 |---|---|
 | `splice init` | writes the starter `splice.toml` only if absent, on Linux writes `mcp-front.env`, and places the manager's folder (`CLAUDE.md`, `.claude/settings.json`, the skill) in `manager/` beside `splice.toml`. A file the person edited is kept as they left it. The daemon does the same at every start, because auto-update swaps the jar and never reruns init |
-| `splice install [<head>\|--all]` | links the wrapper symlinks in `~/.local/bin`, and with `--all` or no word on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
+| `splice install` | links `splice` and every command `splice.toml` names (door, remote, and old commands not retired) into `~/.local/bin`, and on Linux lays splice's systemd user units in `~/.local/share/systemd/user`: `splice.service` (the daemon) and the hub's units when the hub front is installed. Enables and starts nothing. Never prunes a link |
 | `splice setup` | guided, needs a terminal: which plans to connect (ticking Claude wraps plain `claude`), MCP sharing. Writes nothing until confirmed |
 | `splice doctor [--live] [--json [--with-logs] [--out FILE]]` | seven sections: prerequisites, installation, configuration, daemon, auth, accounts, runtime. Every failing check prints its fix. `--live` sends one tiny tool call per local-runtime row and nothing else. `--json` is a redacted, shareable report |
 | `splice check-config` | the boot findings pass, no daemon. Exit 0 clean, exit 3 on any finding, all listed |
 
 Source: `app/.../cli/CommandParser.kt` 77-201; `app/.../InstallWiring.kt` 92-111; `app/.../manager/ManagerHome.kt` 1-10; `features/diagnostics/.../doctor/DoctorCommand.kt`
-64-75, 239-251; `app/.../cli/ConfigPreflight.kt` 21-51; `README.md` 160, 352-360.
+64-75, 239-251; `app/.../cli/ConfigPreflight.kt` 21-51; `docs/wiki/getting-started.md#guided-setup`, `docs/wiki/configuration-reference.md#check-configuration`.
 
 ### 5.3 Upgrade, auto-update and the beta channel
 
@@ -503,8 +505,7 @@ the first moment no turn is in flight, or after the bounded wait (30 min). It ac
 exists. One try per version per daemon. Any other value of `update_channel` is a config finding.
 
 Source: `features/lifecycle/.../upgrade/UpgradeArgs.kt` 10-60; `UpgradeAuto.kt` 1-70; `UpgradeLayout.kt` 28-62;
-`UpgradeCommand.kt` 44-48; `core/.../topology/Topology.kt` 146-148; `TopologyWriter.kt` 386-391; `README.md` 104-120,
-738-740; `app/src/main/resources/splice.example.toml` 37-42.
+`UpgradeCommand.kt` 44-48; `core/.../topology/Topology.kt` 146-148; `TopologyWriter.kt` 386-391; `docs/wiki/upgrading-to-0.7.0.md#upgrade-step-by-step`; `app/src/main/resources/splice.example.toml` 37-42.
 
 ### 5.4 Backup and rollback
 
@@ -512,18 +513,18 @@ Source: `features/lifecycle/.../upgrade/UpgradeArgs.kt` 10-60; `UpgradeAuto.kt` 
   Or re-run the installer pinned to the older tag: `curl -fsSL <release>/install.sh | env SPLICE_VERSION=vX.Y.Z bash`.
 - A failed `install.sh` restores the old jar and shim by itself. If it cannot, it keeps the backups and prints the
   commands that finish the restore.
-- Operator convention, not in code or the README: copy the jar to a dated name before replacing it by hand,
+- Operator convention, not part of the supported rollback: copy the jar to a dated name before replacing it by hand,
   `cp -p ~/.local/share/splice/splice.jar ~/.local/share/splice/splice.jar.bak-<date>`. The person's own
   `splice.jar.bak-<stamp>-pre-<sha>` files on this machine follow it. Offer it; do not assume it exists.
 - `splice.toml` backups: console edits keep the ten newest in `<state>/config-backups/`. `splice add` keeps none.
   A hand copy beside the file is the manager's convention (`operations.md`).
 
-Source: `install.sh` 422-470, 529-569; `README.md` 114, 662-663; `UpgradeActivation.kt` 1-45.
+Source: `install.sh` 422-470, 529-569; `docs/wiki/upgrading-to-0.7.0.md#roll-back-to-064`; `UpgradeActivation.kt` 1-45.
 
 ### 5.5 Uninstall
 
-`splice uninstall [<head>|--all]` removes the wrapper symlinks. `--all` includes `splice` itself. It refuses
-a name that is not a bare link under `~/.local/bin`. On Linux, `--all` (or no argument) also stops, disables and
+`splice uninstall` removes `splice` and the old command symlinks an earlier release linked. It refuses
+a name that is not a bare link under `~/.local/bin`. On Linux it also stops, disables and
 removes every systemd user unit splice laid in `~/.local/share/systemd/user`, each one known by its
 `# splice-owned unit` first line: the daemon's, the MCP hub's and the listener sockets, sockets first so no request
 starts the daemon again. That stops the daemon. A unit of the same name in `~/.config/systemd/user` is the person's
@@ -538,19 +539,19 @@ Source: `features/launch/.../install/UninstallCommand.kt`, `features/lifecycle/.
 
 | source | how |
 |---|---|
-| daemon log | `splice logs [--head <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
+| daemon log | `splice logs [--provider <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
 | boot crashes | `<logs>/daemon-boot.log`: JVM output when splice started the daemon. Under a `splice.service` unit it is in the systemd journal instead |
 | status | `splice status`: one row per head, daemon line first |
 | sessions | `splice sessions`: each session, its head, live / stale / gone |
 | findings | `splice doctor`, `splice check-config` |
-| requests | the console's Requests page, outcome words from 1.5 |
+| requests | the console's Activity page, outcome words from 1.5 |
 | rates and failures | `splice perf --window 1h\|24h\|7d` |
 
 Never run `splice logs --follow` (it never returns). `splice trace` and `splice wire` print conversation
 content: ask first. A log line can quote up to 200 characters of an upstream error body. Never paste a key you
 find in output.
 
-Source: `features/diagnostics/.../logs/LogsCommand.kt` 1-45, 163-169; `README.md` 600-601, 362-365;
+Source: `features/diagnostics/.../logs/LogsCommand.kt` 1-45, 163-169; `docs/wiki/architecture-and-troubleshooting.md#logs-and-records`;
 `app/.../cli/status/StatusCommand.kt` 41-72.
 
 ### 6.2 What `splice status` says
@@ -573,12 +574,12 @@ their own terminal; you type nothing secret.
 | 401 from a provider | Requests word: Signed out (splice holds nothing) or Credentials refused (provider rejected it). `splice doctor` auth section | OAuth head: person types `splice login <head>` (add `--label <name>` for another account). API-key head: person types `splice key set <ENV_NAME>` or `<command> login`; a saved key applies on the next request, no restart. `splice key list` shows names only. If the line is `This session's splice key is not valid.`, relaunch that Claude Code session (1.5) |
 | Quota exhausted on an account | Status row `out of quota until <time>`; Requests shows the window's lock and reset; Sessions card says At limit; `splice doctor` accounts section | It clears at the reset by itself. A head with an account pool moves to a free login. Options for the person: add an account (`splice login <head> --label <name>`), use Continue on to move the session to another head on the Sessions page, or wait |
 | Over budget | Requests word Over budget (`error:budget-blocked`) | Budgets are set in the console. The person raises or clears it |
-| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --head <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
+| A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --provider <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
 | Console says Locked or unauthorized | the page shows `Locked` and `splice console` with a Copy button: the browser holds no key splice accepts | Person types `splice console`. It starts the daemon if needed and opens the console with the key in the address fragment. Do it again after the management key is rotated or deleted |
 | `splice console` cannot start the daemon | message `the daemon isn't running and couldn't be started`, or `the daemon has no management key yet; run splice restart` | read `<logs>/daemon-boot.log`, run `splice check-config`, then 6.3 first row |
 | Usage chart slow or half drawn | first open after idle reads each head's totals: chips read Not counted yet or Not read while a head is still being read | wait and reopen. A long `historyRetentionDays` (default 35 on a fresh install) makes the week read bigger; shorten it only on the person's yes, in Settings > Your data, because it asks before deleting. A head that errors keeps its chip: check that head |
 | A model is missing from the picker | `splice models [provider]` lists what the endpoint serves beside what is declared. Check the head's `models` allowlist, the provider's `discovery = { include/exclude }`, and `model_slots` | A `models` list is an allowlist: add the id, or use `model_slots` to map tiers without restricting. A discovery `exclude` hides it. The endpoint's list is read at start and hourly. A provider or head edit needs `splice check-config` and a restart; a pure `context_window` edit does not |
-| Claude Code shows the wrong context window or compacts early or late | the row's `context_window` in `splice.toml` (Models page shows it); the id spelling in the picker | Claude Code fixes one window per process (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, set from the pinned row) and compacts on counts splice reports, scaled by client window over declared window. So correct the row's `context_window` to the real ceiling: it is live, no restart. The bracket in an id, `[1m]` or `[500k]`, is a selector Claude Code reads: `[1m]` is always 1,000,000 to the client, so never put `[1m]` on a row whose real ceiling is lower; declare `1000000` for a `[1m]` row, not 1048576 |
+| Claude Code shows the wrong context window or compacts early or late | the row's `context_window` in `splice.toml` (Providers shows it, in the command's glass); the id spelling in the picker | Claude Code fixes one window per process (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, set from the pinned row) and compacts on counts splice reports, scaled by client window over declared window. So correct the row's `context_window` to the real ceiling: it is live, no restart. The bracket in an id, `[1m]` or `[500k]`, is a selector Claude Code reads: `[1m]` is always 1,000,000 to the client, so never put `[1m]` on a row whose real ceiling is lower; declare `1000000` for a `[1m]` row, not 1048576 |
 | `splice status` says `daemon stopped` | it starts on the first launch of any head command, `splice console` or `splice restart`. If it will not start: `<logs>/daemon-boot.log`, `splice check-config`, `splice doctor`. A daemon of another version is replaced by the next launch | Ask the person to run `splice restart` in their own terminal (a restart from the manager's pane carries the manager's environment). If the control port is held, see Port in use |
 | Tools vanish from a session | `splice doctor` MCP hub row, `systemctl --user status splice-mcp-front.socket` | 2.5. Without the hub, a daemon restart can need `/mcp` in the session |
 
@@ -586,15 +587,15 @@ Source: `app/.../head/HeadBoot.kt` 28-60; `core/.../topology/TopologyMessages.kt
 `app/.../cli/auth/KeyCommand.kt` 1-6; `app/.../cli/status/ConsoleCommand.kt` 49-72; `app/src/main/resources/console/api.js` 29-147;
 `CHANGELOG.md` 183-184, 274-280, 1211-1212, 1952-1955; `app/.../daemon/TopologyWindows.kt` 1-22;
 `core/.../model/ModelCatalog.kt` 6-30, 216-288; `app/src/main/resources/splice.example.toml` 460-469, 512-524;
-`README.md` 172-185, 372-376, 1024; `features/lifecycle/.../restart/RestartCommand.kt` 1-6.
+`docs/wiki/architecture-and-troubleshooting.md#common-problems`; `features/lifecycle/.../restart/RestartCommand.kt` 1-6.
 
 The example file's comment near `splice.example.toml` line 525 says a window edit needs `splice restart`. The
-header at lines 5-6, the README and `TopologyWindows.kt` say it does not. The code wins: no restart.
+header at lines 5-6 and `TopologyWindows.kt` say it does not. The code wins: no restart.
 
 ### 6.4 When the table does not answer
 
 1. Run `splice doctor` and read the failing row's fix.
-2. Run `splice logs --tail 200` and `splice logs --head <key> --tail 200`.
+2. Run `splice logs --tail 200` and `splice logs --provider <key> --tail 200`.
 3. Search this skill: `grep -rn "<words>" .claude/skills/splice/`.
 4. Say "I don't know", name what you checked, and offer `splice doctor --json --with-logs --out <file>` for the
    person to share. It is redacted, and nothing is uploaded.

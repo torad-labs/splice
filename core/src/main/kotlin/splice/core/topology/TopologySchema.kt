@@ -12,7 +12,22 @@ package splice.core.topology
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.GATEWAY_VERSION
+import splice.core.capability.Capability
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.mode.ModeSetting
+import splice.core.model.ReadableIds
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.desktop.DesktopConfig
+import splice.core.topology.mods.ModsConfig
+
+/** Operator-defined capability, mode, `[mods]` and `[desktop]` tables. The loader parses them separately
+ *  from the canonical TOML tree that the console edits and attaches them together once well-formed. */
+public data class TopologyExtensions(
+    val capabilities: List<Capability> = emptyList(),
+    val modes: Map<String, ModeSetting> = emptyMap(),
+    val mods: ModsConfig = ModsConfig(),
+    val desktop: DesktopConfig = DesktopConfig(),
+)
 
 /** V4-124: a `[projects."ROOT"]` table — standing instructions for every session whose working
  *  directory is ROOT or below it, whatever head serves it. The same three keys as a head's
@@ -58,9 +73,18 @@ public data class AuthConfig(
     val kind: String,
     val file: String? = null,
     val env: String? = null,
+    /** custom-provider (issue #680): with kind = "command", the shell command that prints the current credential, as
+     *  `{"token": "...", "expires_at": "<RFC 3339>"}` or one bare line. Required with that kind, refused on any other. */
+    @SerialName("credential_command") val credentialCommand: String? = null,
+    /** custom-provider: with kind = "command", the interactive sign-in a person runs (a team CLI's browser or device
+     *  OAuth). Optional, and refused on any other kind. */
+    @SerialName("login_command") val loginCommand: String? = null,
 ) {
     /** True for the api-key scheme — [API_KEY_WIRE], declared once beside the registered kinds. */
     public val isApiKey: Boolean get() = kind == API_KEY_WIRE
+
+    /** True for the command scheme — [COMMAND_AUTH_WIRE]: a command the team ships prints the key. */
+    public val isCommand: Boolean get() = kind == COMMAND_AUTH_WIRE
 
     /** The api-key env var a head actually reads: the explicit [env], else the derived
      *  `<KEY>_API_KEY` default the daemon synthesizes. One source for daemon wiring AND the CLI so a
@@ -81,6 +105,10 @@ public data class ClaudeWrapperConfig(
     val command: String? = null,
     @SerialName("config_dir") val configDir: String? = null,
     val isolate: List<String> = emptyList(),
+    /** The names a Claude client may give this head's models besides its selectors
+     *  (`readable = { prefix = "claude-xai--", strip = "grok-" }`), for one that refuses an id naming another lab
+     *  ([ReadableIds]). Null: the head has none. */
+    val readable: ReadableIds? = null,
 )
 
 @Serializable
@@ -110,6 +138,7 @@ private val NEVER_FORWARDED: Set<String> = setOf(
     "authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie",
     "host", "content-length", "content-type", "content-encoding", "transfer-encoding", "accept-encoding",
     "connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade", "via",
+    LAUNCH_OWNER_HEADER,
 )
 
 /** A provider's `forward_headers`: the caller's headers, by exact name, that ride on to this provider, on any head and
@@ -132,8 +161,7 @@ public class ForwardHeaders(configured: List<String>) {
     } else {
         TopologyFinding(
             "providers.$key.forward_headers",
-            "names a login or connection header (Authorization, x-api-key, Host, Content-Length and the like), " +
-                "which never rides on from a caller; remove it, or set a fixed value in extra_headers",
+            "names headers that never ride on from a caller: ${refused.joinToString()}; remove them",
         )
     }
 }

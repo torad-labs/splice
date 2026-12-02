@@ -6,6 +6,7 @@ package splice.sessions.peer.helper
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
@@ -41,7 +42,13 @@ public class HelperFiles(
         if (!Files.isRegularFile(files.helperJson)) return null
         return Cancellables.runCatchingCancellable {
             json.decodeFromString(HelperFile.serializer(), Files.readString(files.helperJson))
-        }.fold(onSuccess = { it }, onFailure = { null })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("helper_files.read", failure)
+                null
+            },
+        )
     }
 
     public fun write(files: PeerStateFiles, helper: HelperFile) {
@@ -69,12 +76,12 @@ public class HelperFiles(
 /** The file lock remains owned until the running helper has withdrawn its files and socket. */
 internal class HelperLock(private val channel: FileChannel, private val lock: FileLock) {
     fun release() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable {
                 lock.release()
                 channel.close()
             },
-            "the process is ending, and its exit releases the lock regardless",
+            "helper_lock.release",
         )
     }
 }

@@ -33,6 +33,9 @@ public data class SharedDoorLaunch(
     val window: Long,
     val model: String? = null,
     val rows: List<SharedDoorRow> = emptyList(),
+    /** #791: the client timeout a session there must outlive, the longest wall of that machine's providers; absent
+     *  from a machine before it, and null while it has none. */
+    val wallMs: Long? = null,
 )
 
 /** One row of the picker: the selector a pick sends, the model's label, and the command its head runs as there. */
@@ -46,6 +49,3 @@ public data class SharedDoorRow(
 /** What a door whose heads are still starting says it is waiting for, after the machine's name: `splice remote add`
  *  tells it from a machine that has no door. */
 public const val DOOR_STARTING: String = "opens once its heads are up"
-
-/** The path segment the door is answered under on the share listener: no head is offered under this name. */
-public const val DOOR_SEGMENT: String = "door"

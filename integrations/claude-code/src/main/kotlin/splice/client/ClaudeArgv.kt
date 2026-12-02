@@ -23,6 +23,24 @@
 package splice.client
 
 public object ClaudeArgv {
+    /** The options among [args], a person's arguments to Claude Code, read as the client reads them: each flag, past
+     *  the values it takes, up to the `--` that is no option's value (`--system-prompt --` takes it). A word that
+     *  cannot be placed is passed over alone. */
+    public fun options(args: List<String>): ClaudeOptions {
+        val names = mutableListOf<String>()
+        var at = 0
+        while (at < args.size && args[at] != END_OF_OPTIONS) {
+            val word = args[at]
+            val next = when {
+                !isFlag(word) -> at + 1
+                word.startsWith(LONG) -> longWords(args, at, emptySet())?.next ?: (at + 1)
+                else -> shortWords(args, at, emptySet())?.next ?: (at + 1)
+            }
+            if (isFlag(word)) names += word.substringBefore('=')
+            at = next
+        }
+        return ClaudeOptions(names)
+    }
 
     /** [argv] with every prompt's text, and every word it cannot place, replaced by its length. The
      *  program (argv[0]), every flag and every listed option's non-prompt value are kept verbatim, so
@@ -154,6 +172,17 @@ public object ClaudeArgv {
 
     /** Whether the word at [index] is there and is no flag, so an option before it may take it as a value. */
     private fun bare(args: List<String>, index: Int): Boolean = args.getOrNull(index)?.let { !isFlag(it) } ?: false
+}
+
+/** The options of a launch's words by name, in order ([ClaudeArgv.options]): each flag before an inline `=value`. */
+public data class ClaudeOptions(val names: List<String>) {
+    /** Whether an option named [name] is among them. */
+    public fun has(name: String): Boolean = name in names
+
+    /** Whether they name the model the session starts on: `--model X` or `--model=X` as an option, which outranks
+     *  ANTHROPIC_MODEL (#791). A `--model` that is another option's value (`--system-prompt --model`) or follows `--`
+     *  is not one. */
+    public val namesModel: Boolean get() = has(MODEL_FLAG)
 }
 
 /** The words read from one place in an argv, and where the next read starts. */

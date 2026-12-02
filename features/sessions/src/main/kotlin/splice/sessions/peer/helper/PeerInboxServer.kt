@@ -18,7 +18,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.sessions.note.PEER_MAX_LINE_BYTES
+import splice.sessions.note.PeerAuthLine
 import splice.sessions.note.PeerTargets
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.InboundFrame
@@ -72,7 +74,10 @@ public class PeerInboxServer(
                 try {
                     Connection(channel).serve()
                 } finally {
-                    Cancellables.discard(Cancellables.runCatchingCleanup { channel.close() }, "the connection is done")
+                    HandledFailures.recordResult(
+                        Cancellables.runCatchingCleanup { channel.close() },
+                        "peer_inbox_server.close_connection",
+                    )
                     slots.release()
                 }
             }
@@ -101,17 +106,23 @@ public class PeerInboxServer(
         }
 
         /** Whether the connected process runs as this user, read from SO_PEERCRED before any byte is read. */
-        private fun sameUser(): Boolean {
-            val peer = Cancellables.runCatchingCancellable { channel.getOption(ExtendedSocketOptions.SO_PEERCRED) }
-            peer.exceptionOrNull()?.let { log.error("peer credentials", it) }
-            return peer.fold(onSuccess = { it.user().name == user }, onFailure = { false })
-        }
+        private fun sameUser(): Boolean =
+            Cancellables.runCatchingCancellable { channel.getOption(ExtendedSocketOptions.SO_PEERCRED) }.fold(
+                onSuccess = { it.user().name == user },
+                onFailure = { failure ->
+                    log.error("peer credentials", failure)
+                    false
+                },
+            )
 
         /** Reads into [chunk]; false once the sender closed, failed, or was silent for [IDLE_CLOSE_MS]. */
         private suspend fun read(chunk: ByteBuffer): Boolean {
             val read = withTimeoutOrNull(IDLE_CLOSE_MS) {
                 val attempt = Cancellables.runCatchingCancellable { runInterruptible(io) { channel.read(chunk) } }
-                attempt.getOrElse { -1 }
+                attempt.getOrElse { failure ->
+                    HandledFailures.record("peer_inbox_server.read", failure)
+                    -1
+                }
             }
             if (read == null) log.count("closed idle")
             return read != null && read >= 0
@@ -153,12 +164,14 @@ public class PeerInboxServer(
     }
 
     private fun authOf(line: String): ConnectionAuth {
-        val claimed = PeerWire.authToken(line)
-        val auth = when {
-            claimed == null -> ConnectionAuth.NONE
-            MessageDigest.isEqual(claimed.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8)) ->
-                ConnectionAuth.TOKEN
-            else -> ConnectionAuth.BAD
+        val auth = when (val parsed = PeerWire.authLine(line)) {
+            PeerAuthLine.Absent -> ConnectionAuth.NONE
+            PeerAuthLine.Malformed -> ConnectionAuth.BAD
+            is PeerAuthLine.Token -> {
+                val expected = token.toByteArray(Charsets.UTF_8)
+                val given = parsed.token.toByteArray(Charsets.UTF_8)
+                if (MessageDigest.isEqual(given, expected)) ConnectionAuth.TOKEN else ConnectionAuth.BAD
+            }
         }
         log.count("auth: ${auth.name.lowercase()}")
         return auth
@@ -181,7 +194,7 @@ public class PeerInboxServer(
             inbox.onDenied(frame)
             return
         }
-        val answered = handler.onMessage(frame, targets.byAddress(frame.claimedAddress, frame.claimedName))
+        val answered = handler.onMessage(frame, targets.ofMessage(frame))
         log.count("message ${answered?.wire ?: "unanswered"}")
     }
 

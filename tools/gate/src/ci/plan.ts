@@ -5,11 +5,16 @@ export interface Worker { id: string; tasks: string[]; direct: string[]; }
 export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; }
 export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; }
 const HEAVY = new Set([":app:test", ":features-turns:test"]);
-const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
+const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":envE2eMatrix", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":gateTests", ":hookTests", ":releaseTests", ":codeModeQualificationGuards"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */
-export function partitionGraph(tasks: TaskNode[], direct: string[], count: number): Plan {
+export function partitionGraph(
+  tasks: TaskNode[],
+  direct: string[],
+  count: number,
+  unsharded: ReadonlySet<string> = new Set(),
+): Plan {
   if (!Number.isInteger(count) || count < 1 || count > 8) throw new Error("Invalid JVM worker count");
   const byPath = new Map(tasks.map((task) => [task.path, task]));
   if (byPath.size !== tasks.length) throw new Error("Duplicate task identity");
@@ -47,7 +52,7 @@ export function partitionGraph(tasks: TaskNode[], direct: string[], count: numbe
     return "source";
   };
   for (const task of obligations.sort((a,b) => (durations[b.path] ?? 30) - (durations[a.path] ?? 30) || a.path.localeCompare(b.path))) {
-    if (task.kind === "test" && HEAVY.has(task.path)) {
+    if (task.kind === "test" && HEAVY.has(task.path) && !unsharded.has(task.path)) {
       sharded.push(task.path);
       for (let i = 0; i < count; i++) { owner(`jvm-${i}`).tasks.push(task.path); loads[i]! += (durations[task.path] ?? 30) / count; }
     } else owner(group(task.path, task.kind)).tasks.push(task.path);

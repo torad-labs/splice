@@ -3,6 +3,7 @@
 // mode whether a connection comes from a proxy it trusts.
 package splice.core.listen
 
+import splice.core.util.HandledFailures
 import java.net.InetAddress
 import java.net.UnknownHostException
 
@@ -35,7 +36,8 @@ public object IpLiterals {
         // A literal of the right letters that still does not parse (an octet past 255) is no address at all.
         return try {
             InetAddress.getByName(bare)
-        } catch (_: UnknownHostException) {
+        } catch (failure: UnknownHostException) {
+            HandledFailures.record("ip_literals.parse", failure)
             null
         }
     }

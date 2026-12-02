@@ -29,6 +29,7 @@ import splice.control.mcp.hub.McpLaunchServers
 import splice.core.config.UserHome
 import splice.core.process.LaunchOwners
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -58,6 +59,7 @@ internal class McpHubWiring(
             UserHome.dir(),
             paths = splice.core.config.StatePaths(baseOverride = stateDir),
         ),
+        registry = splice.core.mcp.McpUserRegistry(splice.core.config.StatePaths(baseOverride = stateDir)),
     )
     private val darwin = DarwinPs()
 
@@ -120,7 +122,8 @@ internal class McpHubWiring(
         if (darwin.here) return DarwinCwd().of(pid)
         return try {
             Files.readSymbolicLink(procRoot.resolve(pid.toString()).resolve("cwd"))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_wiring.read_proc_cwd", failure)
             null
         }
     }
@@ -132,7 +135,8 @@ internal class McpHubWiring(
                 .split(NUL_SEPARATOR)
                 .filter { it.contains('=') }
                 .associate { it.substringBefore('=') to it.substringAfter('=') }
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_hub_wiring.read_proc_environ", failure)
             emptyMap()
         }
     }
@@ -156,7 +160,8 @@ private class DarwinCwd {
         val exited = process.waitFor(LSOF_WAIT_MS, TimeUnit.MILLISECONDS)
         if (!exited) process.destroyForcibly()
         out.takeIf { exited }?.lineSequence()?.firstOrNull { it.startsWith("n/") }?.let { Paths.get(it.substring(1)) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_hub_wiring.darwin_lsof_cwd", failure)
         null
     }
 }

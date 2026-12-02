@@ -5,8 +5,10 @@ package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -66,10 +68,12 @@ internal class UninstallCommand(
         }
         // The failure is NOT dropped here: [attempt] itself is handed to allTargets below, which
         // refuses --all on an unreadable topology rather than silently shrinking it (DR-101).
-        val topology = attempt.getOrElse { null }
+        if (headArg == null || headArg == "--all") return allTargets(attempt, configPath)
+        val topology = attempt.getOrElse { failure ->
+            HandledFailures.record("uninstall_command.read_topology", failure)
+            return listOf(headArg)
+        }
         return when {
-            headArg == null || headArg == "--all" -> allTargets(attempt, configPath)
-            topology == null -> listOf(headArg)
             // A remote `claude`'s link is Claude Code's own, which no remote command removes (Topology.remoteLinks).
             headArg in topology.remote -> listOf(headArg).filter { it in topology.remoteLinks }
             else -> heads.resolveSpecificHead(topology, headArg)?.let { key ->
@@ -89,17 +93,18 @@ internal class UninstallCommand(
     ): List<String>? {
         val topology = attempt.getOrNull()
         if (topology != null) {
-            val commands = topology.heads.map { (k, h) -> h.claude.command ?: k } + topology.remoteLinks
-            return (commands + SELF_COMMAND).distinct()
+            val commands = topology.heads.map { (k, h) -> h.claude.command ?: k } + topology.remoteLinks +
+                topology.door.commands.keys
+            return (commands + SELF_COMMAND + CLAUDE_SPLICE_COMMAND).distinct()
         }
         if (attempt.exceptionOrNull() is java.nio.file.NoSuchFileException) {
             output.line("splice: no config at $configPath, so only the '$SELF_COMMAND' link is removed")
-            return listOf(SELF_COMMAND)
+            return listOf(SELF_COMMAND, CLAUDE_SPLICE_COMMAND)
         }
         val reason = attempt.exceptionOrNull()?.let { splice.core.util.SafeFailureText.render(it) } ?: "unknown"
         errors.line(
             "splice uninstall --all: $configPath unreadable ($reason). " +
-                "Head wrappers NOT removed; fix or delete the config and re-run",
+                "Old command links NOT removed; fix or delete the config and re-run",
         )
         return null
     }

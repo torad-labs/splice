@@ -1,8 +1,9 @@
 // NEW: v0.4.0 FEATURES.md §1 — the profiles `splice add` knows — one per auth-kind/dialect pair
-// Topology already validates — as DATA: the wire shape, the default head and wrapper command, the
-// starter models. The command asks the operator only for what a profile cannot know (a base URL
-// for a generic OpenAI-compatible endpoint, models where the profile ships none), and this class
-// renders the two TOML tables that are APPENDED to the operator's file, never merged into it.
+// Topology already validates — as DATA: the wire shape, the default provider key, the starter models.
+// The command asks the operator only for what a profile cannot know (a base URL for a generic
+// OpenAI-compatible endpoint, models where the profile ships none), and this class renders the provider
+// table that is APPENDED to the operator's file, never merged into it. Nov 30, 2026 (0.7.0): heads are not
+// supported, so an add writes the provider alone and the gateway serves it in `claude`'s /model.
 package splice.configuration.add
 
 import splice.core.model.ModelRates
@@ -16,7 +17,7 @@ import splice.core.model.ModelRates
 // read out of its deserializer by POSTing an unknown variant: it answers `unknown variant X,
 // expected one of ...` and names all nine. Re-probe rather than edit from docs.
 
-/** In a profile's extra provider lines, where the head's key goes: a second head on the same provider is
+/** In a profile's extra provider lines, where the provider's key goes: a second provider from the same profile is
  *  named by the operator, so a table header cannot spell the catalogue's own key. */
 internal const val KEY_SLOT = "{key}"
 
@@ -98,14 +99,11 @@ public data class AddProviderSpec internal constructor(
     internal val extra: List<String> = emptyList(),
 )
 
-/** The head a profile adds: the [key] it is known by (provider AND head key) and the wrapper [command] that
- *  launches it. Only this module constructs one. */
+/** The [key] a profile's provider is written under. Only this module constructs one. */
 @ConsistentCopyVisibility
 public data class AddHeadSpec internal constructor(
-    /** Default provider AND head key; empty when the operator must name it (`--name`). */
+    /** Default provider key; empty when the operator must name it (`--name`). */
     public val key: String,
-    /** Default wrapper command; empty means `claude-<key>`. */
-    internal val command: String,
 )
 
 /** How a profile describes itself: the [summary] line the wizard lists and the [origin] its TOML comment and the
@@ -124,8 +122,6 @@ internal data class AddModelPolicy(
      *  ANY model id (llama-server lists a file path, not the id a row sends): there an unlisted row
      *  is trusted and reported as such, the rule LocalRuntimeProbe applies at boot. */
     val listAuthoritative: Boolean = true,
-    /** The endpoint supplies the serving roster; declared rows supply only pinned models and tiers. */
-    val discoverRoster: Boolean = false,
     /** The client shows its own models and picks among them, as Claude Code does on its own login: the head names
      *  no launch default and no roster, so a model the vendor ships tomorrow is there without a line changing. */
     val clientRoster: Boolean = false,
@@ -135,11 +131,8 @@ public class AddProfiles {
 
     private val profiles = AddProfileCatalog().rows
 
-    /** The profile named [name], else the one whose wrapper command it is: a person types the command they launch
-     *  (`splice add claudex`) as often as the profile's name (`codex`), and both add the same row. */
-    public fun find(name: String): AddProfile? =
-        profiles.firstOrNull { profile -> profile.name == name }
-            ?: profiles.firstOrNull { profile -> profile.head.command.isNotEmpty() && profile.head.command == name }
+    /** The profile named [name]. */
+    public fun find(name: String): AddProfile? = profiles.firstOrNull { profile -> profile.name == name }
 
     internal fun describe(): List<String> = profiles.map { "${it.name.padEnd(NAME_PAD)} ${it.labels.summary}" }
 
@@ -149,82 +142,48 @@ public class AddProfiles {
     /** The env var an api-key provider reads: the key upper-cased with dashes as underscores. */
     public fun apiKeyEnv(key: String): String = key.uppercase().replace('-', '_') + "_API_KEY"
 
-    /** One provider table and one head table for [key], appended verbatim; every value quoted.
-     *  [profile] is the RESOLVED one: base URL, command and models already filled in by the command.
-     *  [shared] names a provider the file already holds: only the head is written, on that provider. [family] is the
-     *  family a provider of the head's own keeps when it copies another's (a second command with its own key). */
-    internal fun toml(
-        profile: AddProfile,
-        key: String,
-        port: Int,
-        shared: String? = null,
-        family: String? = null,
-    ): String {
-        val models = profile.models
-        val auth = if (profile.provider.authKind == API_KEY) {
+    /** The provider table for [key], appended verbatim; every value quoted. [profile] is the RESOLVED one: base URL and
+     *  models already filled in by the command. [family] is the family a second provider at another's address keeps
+     *  (a second API key on OpenRouter), so Accounts lists it beside the first. */
+    internal fun toml(profile: AddProfile, key: String, family: String? = null): String {
+        val origin = listOf("", "# Added by `${profile.origin}`.")
+        return (origin + providerTable(profile, key, family)).joinToString("\n") + "\n"
+    }
+
+    /** The model windows and tier bindings belong to the provider. */
+    private fun providerTable(profile: AddProfile, key: String, family: String?): List<String> {
+        val authKind = profile.provider.authKind
+        val auth = if (authKind == API_KEY) {
             """auth = { kind = "api-key", env = "${apiKeyEnv(key)}" }"""
         } else {
-            """auth = { kind = "${profile.provider.authKind}" }"""
+            """auth = { kind = "$authKind" }"""
         }
-        val on = shared?.let { ", a command on [providers.$it]" }.orEmpty()
-        val origin = listOf("", "# Added by `${profile.origin}`$on.")
-        val tables = listOf(
+        return listOfNotNull(
             "[providers.$key]",
             "dialect = \"${profile.provider.dialect}\"",
             "base_url = \"${profile.baseUrl.orEmpty()}\"",
             auth,
-        ) + profile.provider.extra.map { it.replace(KEY_SLOT, key) } + models.flatMap { m ->
-            listOf(
-                "[[providers.$key.models]]",
-                "id = \"${m.id}\"",
-                "label = \"${m.label}\"",
-                "context_window = ${m.contextWindow}",
-            ) + m.clientModel?.let { listOf("client_model = \"$it\"") }.orEmpty() + m.ratesLine()
-        }
-        val kin = family?.let { listOf("[providers.$key.discovery]", "family = \"$it\"") }.orEmpty()
-        val provider = origin + (tables + kin).takeIf { shared == null }.orEmpty()
-        val own = profile.policy.clientRoster
-        val mappings = if (own) emptyList() else models.flatMap { m -> m.slots.map { slot -> m.id to slot } }
-        val pinned = models.first()
-        val head = listOfNotNull(
-            "".takeIf { shared == null },
-            "[heads.$key]",
-            "provider = \"${shared ?: key}\"",
-            "port = $port",
-            "discovery_prefix = \"claude-$key--\"",
-            "pinned_model = \"${pinned.id}\"".takeUnless { own },
-            OWN_MODELS_NOTE.takeIf { own },
-        ) + headExtras(mappings, pinned.contextWindow, profile.policy.discoverRoster) + listOf(
-            "[heads.$key.claude]",
-            "command = \"${profile.head.command}\"",
-        )
-        return (provider + head).joinToString("\n") + "\n"
+            "pinned_model = \"${profile.models.first().id}\"".takeUnless { profile.policy.clientRoster },
+            tierLine(profile),
+        ) + profile.provider.extra.map { it.replace(KEY_SLOT, key) } + modelTables(profile.models, key) +
+            family?.let { listOf("[providers.$key.discovery]", "family = \"$it\"") }.orEmpty()
     }
 
-    /** Discovery profiles keep row windows and map tiers separately. Other profiles keep their
-     *  pinned window and their existing serving allowlist when they declare tiers. */
-    private fun headExtras(
-        mappings: List<Pair<String, String>>,
-        pinnedWindow: Long,
-        discoverRoster: Boolean,
-    ): List<String> {
-        if (discoverRoster) {
-            return listOf("model_slots = {" + mappings.joinToString { (id, slot) -> "$slot = \"$id\"" } + "}")
-        }
-        val window = listOf("context_window = $pinnedWindow")
-        return if (mappings.isEmpty()) {
-            window
-        } else {
-            listOf(
-                "models = [" +
-                    mappings.joinToString { (id, slot) -> "{ id = \"$id\", slot = \"$slot\" }" } + "]",
-            ) + window
-        }
+    private fun tierLine(profile: AddProfile): String? {
+        if (profile.policy.clientRoster) return null
+        val tiers = profile.models.flatMap { model -> model.slots.map { "$it = \"${model.id}\"" } }
+        return tiers.takeIf { it.isNotEmpty() }?.joinToString(prefix = "model_slots = { ", postfix = " }")
+    }
+
+    private fun modelTables(models: List<AddModel>, key: String): List<String> = models.flatMap { model ->
+        listOfNotNull(
+            "[[providers.$key.models]]",
+            "id = \"${model.id}\"",
+            "label = \"${model.label}\"",
+            "context_window = ${model.contextWindow}",
+            model.clientModel?.let { "client_model = \"$it\"" },
+        ) + model.ratesLine()
     }
 }
 
 private const val NAME_PAD = 12
-
-/** Written in a head whose client picks its own models, where a pin and a list would otherwise be expected. */
-private const val OWN_MODELS_NOTE =
-    "# No pinned_model and no models list: Claude Code shows its own models and starts on its own default."

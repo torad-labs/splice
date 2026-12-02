@@ -1,6 +1,6 @@
 // NEW: LAN share (docs/specs/lan-share.md). A request from another machine's Claude Code, handed to this machine's head
-// on loopback (a turn) or to its control plane (a statusline), with this machine's turn key in place of whatever the
-// other machine sent, and the answer streamed back as it arrives. A head that takes the caller's own login gets the
+// on loopback (a turn), with this machine's turn key in place of whatever the other machine sent, and the answer
+// streamed back as it arrives. A head that takes the caller's own login gets the
 // node's word instead of the turn key, and its pool sends a login it holds. The head runs the turn as for a session here:
 // its admission, account selection, cooldowns and honest failures all apply unchanged, and no credential of any
 // provider leaves this process. The answer goes back as HeadAnswers gives it: an event stream as it arrives, any other
@@ -34,26 +34,19 @@ package splice.share
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
-import io.ktor.server.request.receiveChannel
-import io.ktor.utils.io.readBuffer
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.io.readByteArray
 import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.config.TurnKey
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
 import splice.core.topology.SHARE_NODE_TOKEN
+import splice.core.turn.ASKED_MODEL_HEADER
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.TURN_DOOR_HEADER
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.wire.HttpStatus
 import splice.upstream.transport.TransportFailures
 import java.net.URI
 import java.net.http.HttpRequest
@@ -66,21 +59,21 @@ public data class RelaySpeaker(val errors: RefusalVoice, val tag: String)
 /** One request for a head: its [path] under the head (`/v1/messages?beta=true`), what the listener that relays it
  *  says about it in headers of its own ([named]), such as the upstream the caller's person prefers, how often its
  *  client is sent a [keepalive] while a streamed answer is silent (null: never, and the client waits on the head),
- *  and the caller's headers the listener keeps to itself ([held], lowercase names), which the head is never handed. */
+ *  the caller's headers the listener keeps to itself ([held], lowercase names), which the head is never handed, and
+ *  how long a streamed answer may fall silent after its first word before it is ended with an error event
+ *  ([streamIdleMs]; 0: however long). */
 public data class HeadTurn(
     val head: SharedHead,
     val path: String,
     val named: Map<String, String> = emptyMap(),
     val keepalive: Duration? = null,
     val held: Set<String> = emptySet(),
+    val streamIdleMs: Long = 0L,
 )
 
 public class ShareRelay(
     private val turnKey: TurnKey,
-    private val controlPort: Int,
     private val machine: String,
-    /** Blocking work runs here: what a statusline's admission reads. No wait on a head does (RelayClient). */
-    private val io: CoroutineDispatcher,
     private val log: LogSink,
     private val speaker: RelaySpeaker = RelaySpeaker(ShareErrors.voice, "share"),
     /** What a kept-alive client's silences are timed on. */
@@ -92,26 +85,15 @@ public class ShareRelay(
     private val streamed = StreamedBodies()
     private val failures = TransportFailures()
 
-    /** What a statusline's body passes before it is relayed: the listener pins the session it names to the login the
-     *  address chose, so the line shows that login from its first draw, before the session's first turn. */
-    internal fun interface StatuslineAdmission {
-        /** Why [body]'s statusline may not be drawn, or null once it may. */
-        fun refusal(body: ByteArray): String?
-    }
-
     /** This relay with [voice] for its refusals: the same machine and the same heads, for a client that reads errors
      *  in another shape. */
     public fun speaking(voice: RefusalVoice): ShareRelay =
-        ShareRelay(turnKey, controlPort, machine, io, log, speaker.copy(errors = voice), clock)
-
-    /** [call]'s body, read under [head]'s own limits: null once it is refused, the way the head would refuse it. */
-    public suspend fun sent(call: ApplicationCall, head: SharedHead): ByteArray? =
-        body(call, head.maxRequestBytes(), head.requestReadTimeoutMs())
+        ShareRelay(turnKey, machine, log, speaker.copy(errors = voice), clock)
 
     /** [ask] asked the way [call] asked it, of the first server of [way] that takes a connection, and that server's
      *  answer given to [call]; or, once none of them took one, what [way] says of that. */
     public suspend fun outward(call: ApplicationCall, ask: OutwardAsk, way: OutwardWay) {
-        val wait = ClientWait(ask.keepalive, ask.edit, ask.whole, outside = true)
+        val wait = ClientWait(ask.keepalive, ask.edit, ask.whole, outside = true, idleMs = ask.streamIdleMs)
         answered(call, wait) { held -> taken(call, ask, way, held) }
     }
 
@@ -144,7 +126,7 @@ public class ShareRelay(
         turn(call, turn, body)
     }
 
-    /** [turn] on its head with [body], read already ([sent]) and perhaps rewritten by the listener, in place of what
+    /** [turn] on its head with [body], read already and perhaps rewritten by the listener, in place of what
      *  the caller sent; an answer that is no stream is given as [whole] reads it (null: as it is). */
     public suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray, whole: WholeEdit? = null) {
         val head = turn.head
@@ -157,19 +139,8 @@ public class ShareRelay(
         val signed = mapOf(HttpHeaders.Authorization to "Bearer $bearer") + proof + turn.named
         val target = URI.create("http://127.0.0.1:${head.port}${turn.path}")
         val request = request(call, target, body, signed) { it !in turn.held }
-        forward(call, request, who, ClientWait(turn.keepalive?.takeIf { streamed.asks(body) }, whole = whole))
-    }
-
-    /** The control plane's statusline for [head], fed the session's JSON as Claude Code feeds its statusline, once
-     *  [admission] has read the body: a refusal it returns is answered instead. */
-    internal suspend fun statusline(call: ApplicationCall, head: SharedHead, admission: StatuslineAdmission) {
-        val body = body(call, STATUSLINE_BODY_MAX_BYTES, STATUSLINE_READ_MS) ?: return
-        val refusal = withContext(io) { admission.refusal(body) }
-        if (refusal != null) return errors.refuse(call, HttpStatus.BAD_REQUEST, refusal)
-        val who = "$machine's statusline for ${head.command}"
-        val signed = mapOf(HttpHeaders.Authorization to "Bearer ${turnKey.get()}")
-        val target = URI.create("http://127.0.0.1:$controlPort/statusline/${head.key}")
-        forward(call, request(call, target, body, signed), who)
+        val every = turn.keepalive?.takeIf { streamed.asks(body) }
+        forward(call, request, who, ClientWait(every, whole = whole, idleMs = turn.streamIdleMs))
     }
 
     /** [body] for [target], with the [signed] headers in place of whatever the other machine sent under those names:
@@ -244,37 +215,20 @@ public class ShareRelay(
             log("[${speaker.tag}] ${silent(who)} on :${request.uri().port}: ${SafeFailureText.render(failure)}\n")
         }
 
-    /** [call]'s body, or null once it is refused the way a head's own admission refuses one: 413 for a body declared
-     *  or read past [cap], 408 for one still arriving after [readTimeoutMs]. */
-    private suspend fun body(call: ApplicationCall, cap: Int, readTimeoutMs: Long): ByteArray? {
-        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0L }
-        val read = if (declared != null && declared > cap) {
-            null
-        } else {
-            try {
-                // One byte past the cap is enough to know the body is too large; no more is ever held.
-                withTimeout(readTimeoutMs) { call.receiveChannel().readBuffer(cap + 1L).readByteArray() }
-            } catch (_: TimeoutCancellationException) {
-                val why = "the request body was still arriving after ${readTimeoutMs}ms"
-                errors.refuse(call, HttpStatus.REQUEST_TIMEOUT, why)
-                return null
-            }
-        }
-        if (read != null && read.size <= cap) return read
-        errors.refuse(call, HttpStatus.CONTENT_TOO_LARGE, "request body exceeds $cap bytes")
-        return null
-    }
+    /** [call]'s body, or null once it is refused the way a head's own admission refuses one (CappedBodies). */
+    private suspend fun body(call: ApplicationCall, cap: Int, readTimeoutMs: Long): ByteArray? =
+        CappedBodies(errors).read(call, cap, readTimeoutMs)
 
     // Hop-by-hop, framing, the other machine's own token, and the names java.net.http refuses to set. Host becomes
     // 127.0.0.1, which the head's own DNS-rebinding guard requires. Which upstream a turn prefers is the relaying
     // listener's to say, from what the operator set for the person, and never the other machine's; and so is the id a
     // server listener names its turn by (SERVED_TURN_HEADER), and the notice it has a head answer a turn with
-    // (SERVED_NOTICE_HEADER).
+    // (SERVED_NOTICE_HEADER), and the model a door turn asked for (ASKED_MODEL_HEADER).
     private val notForwarded = setOf(
         "host", "connection", "content-length", "transfer-encoding", "upgrade", "expect", "keep-alive", "te",
         "trailer", "proxy-authorization", "proxy-connection", "authorization", "x-api-key", "date", "via",
         "warning", "from", "origin", "referer", LAUNCH_PROOF_HEADER, PREFERRED_UPSTREAM_HEADER, SERVED_TURN_HEADER,
-        TURN_DOOR_HEADER, SERVED_NOTICE_HEADER,
+        TURN_DOOR_HEADER, SERVED_NOTICE_HEADER, ASKED_MODEL_HEADER,
     )
 }
 
@@ -285,10 +239,3 @@ public class ShareRelay(
 // an OpenAI-style client is given the same second, for the same reasons. The second is for the first byte of an
 // answer, not for its response headers, which some model servers send before they prefill.
 private const val HEAD_SOON_MS = 1_000L
-
-// why: Claude Code's statusline input is one session's JSON, a few KiB; 256 KiB holds it with room, and nothing larger
-// is read before it is refused.
-private const val STATUSLINE_BODY_MAX_BYTES = 256 * 1024
-
-// why: that JSON arrives in one or two packets on a LAN; a statusline still unfinished after five seconds is refused.
-private const val STATUSLINE_READ_MS = 5_000L

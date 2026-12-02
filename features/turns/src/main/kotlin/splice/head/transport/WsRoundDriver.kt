@@ -200,10 +200,9 @@ internal class WsRoundDriver(
             if (!reported) runner.roundEnded(drive.meta, ok = false)
             if (traced) closeTrace(drive, inputs, ending, reported)
             poller?.cancel()
-            // Completes with no cause on every ordinary exit, so the handler above leaves a healthy
-            // connection alone; a no-op if the watchdog already cancelled it. Without this the job
-            // stays an incomplete child of turnJob and the turn cannot finish.
-            roundJob?.complete()
+            // The reader can unwind before its parent finishes notifying child jobs. Completing the
+            // round normally in that window would detach it before cancellation aborts its socket.
+            if (inputs.turnJob.isCancelled) roundJob?.cancel() else roundJob?.complete()
         }
     }
 

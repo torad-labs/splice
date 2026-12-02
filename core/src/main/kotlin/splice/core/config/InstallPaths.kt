@@ -5,7 +5,9 @@
 // tests (StatePaths idiom — JVM cannot setenv), since kt-no-system-getenv walls every direct read.
 package splice.core.config
 
+import splice.core.install.seatdPipePinDocument
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -28,4 +30,22 @@ public class InstallPaths(
     public val shareDir: Path = shareOverride
         ?: envReader("SPLICE_SHARE_DIR")?.let { Paths.get(it) }
         ?: UserHome.dir(envReader).resolve(".local/share/splice")
+
+    /** The seatd bundle store shared by the installer and launchers. */
+    public val seatdRoot: Path get() = shareDir.resolve("seatd").toAbsolutePath().normalize()
+
+    /** The bundled pin's main multi-call seatd binary path, even before installation. */
+    public val seatdBin: Path?
+        get() = seatdVersionDir()?.resolve("seatd")
+
+    /** The bundled pin's seatd-pipe symlink path, even before installation; the launchers test it when they run. */
+    public val desktopPipe: Path?
+        get() = seatdVersionDir()?.resolve("seatd-pipe")
+
+    private fun seatdVersionDir(): Path? = JsonScalars.str(seatdPipePinDocument, "version")
+        ?.takeIf(SEATD_VERSION_SEGMENT::matches)
+        ?.let(seatdRoot::resolve)
 }
+
+// The pin is trusted release data, but a version must still be one path segment.
+private val SEATD_VERSION_SEGMENT = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")

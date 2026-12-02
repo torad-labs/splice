@@ -16,6 +16,7 @@ import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -105,7 +106,7 @@ class DoctorSelfProbeTest {
         )
         assertEquals(
             CheckStatus.OK,
-            sections.getValue("runtime").single { it.name == "head codex errors" }.status,
+            sections.getValue("runtime").single { it.name == "provider codex errors" }.status,
             sections.getValue("runtime").toString(),
         )
         assertEquals(setOf("codex"), run.accountPools.keys)

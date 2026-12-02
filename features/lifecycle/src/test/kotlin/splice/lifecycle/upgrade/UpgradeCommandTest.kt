@@ -151,7 +151,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         pristine(home)
         val base = release(home)
         inflightAnswers = ArrayDeque(listOf(InflightRead.Count(2), InflightRead.Count(1), InflightRead.Count(0)))
-        val (ok, out) = captured { command(home, base).upgrade(listOf("--to", "v9.9.9")) }
+        val (ok, out) = captured { command(home, base).upgrade(listOf("--to", "v9.9.9", "--wait")) }
         assertTrue(ok, out)
         assertTrue(out.contains("edited since") && out.contains("+echo patched"), out)
         assertEquals(NEWER, read(home, "splice-launch"), "the new release's shim is live")
@@ -226,6 +226,41 @@ internal class UpgradeCommandTest : UpgradeRig() {
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--now")) }
         assertFalse(ok, out)
         assertTrue(out.contains("heads.one.provider (line 9)"), out)
+        assertTrue(out.contains("in a terminal"), "off a terminal it says where the fix session runs: $out")
+        assertTrue(calls.none { "--fix" in it }, "no fix session runs with nobody to answer it")
+        assertTrue(out.contains("nothing activated"), out)
+        assertFalse(Files.exists(home.resolve("share/releases/current")), "nothing became the live release")
+        assertEquals(0 to 0, unitRestarts to verbRestarts, "the running daemon is not restarted")
+    }
+
+    /** upgrade-compat: a person at a terminal is not left at a refusal: the candidate's own fix session runs there,
+     *  and the upgrade goes on once the candidate's check accepts the file. */
+    @Test
+    fun `at a terminal, a candidate that refuses the config runs its fix session and upgrades once it accepts`(
+        @TempDir home: Path,
+    ) {
+        flatInstall(home)
+        pristine(home)
+        configCheck = UpgradeExit(3, "splice: splice.toml has 1 finding: heads.one.provider (line 9)\n")
+        fixLeaves = UpgradeExit(0, "")
+        atTerminal = true
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--now")) }
+        assertTrue(ok, out)
+        assertTrue(out.contains("heads.one.provider (line 9)"), "the findings are shown first: $out")
+        assertTrue(calls.any { it.takeLast(2) == listOf("check-config", "--fix") }, "the fix session ran: $calls")
+        assertTrue(out.contains("accepts splice.toml now"), out)
+        assertEquals("9.9.9", link(home, "current"), "the candidate became the live release")
+    }
+
+    /** A fix session that leaves a finding is the same refusal as before: nothing activated, nothing restarted. */
+    @Test
+    fun `at a terminal, a fix session that leaves a finding activates nothing`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        configCheck = UpgradeExit(3, "splice: splice.toml has 1 finding: heads.one.provider (line 9)\n")
+        atTerminal = true
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--now")) }
+        assertFalse(ok, out)
         assertTrue(out.contains("nothing activated"), out)
         assertFalse(Files.exists(home.resolve("share/releases/current")), "nothing became the live release")
         assertEquals(0 to 0, unitRestarts to verbRestarts, "the running daemon is not restarted")
@@ -277,9 +312,8 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertTrue(out.contains("predates doctor --json"), out)
         assertTrue(calls.none { it.contains("--json") }, "no doctor --json for a jar that ignores the flag: $calls")
         assertEquals("0.3.9", link(home, "current"))
-        val release = UpgradeRelease(this.out, JdkUpgradeFetch(), process(), "java")
-        assertEquals(release.base("v0.4.0", null), release.base("0.4.0", null), "one tag, two spellings")
-        assertEquals("https://splice.torad.ai/download/v0.4.0", release.base("0.4.0", null))
+        assertEquals(ReleaseUrls.base("v0.4.0"), ReleaseUrls.base("0.4.0"), "one tag, two spellings")
+        assertEquals("https://splice.torad.ai/download/v0.4.0", ReleaseUrls.base("0.4.0"))
     }
 
     @Test
@@ -297,7 +331,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         val intact = flatInstall(home)
         inflightAfter = InflightRead.Count(2)
         maxWaitMs = 50
-        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--wait")) }
         assertFalse(ok, out)
         assertTrue(out.contains("in flight"), out)
         assertFalse(Files.isSymbolicLink(home.resolve("share/splice.jar")), "nothing was activated")
@@ -307,12 +341,23 @@ internal class UpgradeCommandTest : UpgradeRig() {
     }
 
     @Test
+    fun `default upgrade activates at once with turns in flight`(@TempDir home: Path) {
+        flatInstall(home)
+        inflightAfter = InflightRead.Count(3)
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
+        assertTrue(ok, out)
+        assertFalse(out.contains("in flight"), "default upgrade does not wait for turns: $out")
+        assertEquals(1, unitRestarts + verbRestarts)
+    }
+
+    @Test
     fun `--now activates at once with turns in flight and never reads the count`(@TempDir home: Path) {
         flatInstall(home)
         inflightAfter = InflightRead.Count(3)
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--now")) }
         assertTrue(ok, out)
         assertFalse(out.contains("in flight"), "no wait was printed: $out")
+        assertTrue(out.contains("--now is no longer needed"), out)
         assertEquals(1, unitRestarts + verbRestarts, "the daemon restarted under the turns")
     }
 
@@ -323,7 +368,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         inflightAfter = InflightRead.Unknown("timeout")
         maxWaitMs = 50
         val cmd = command(home, release(home))
-        val (ok, out) = captured { cmd.upgrade(listOf("--to", "v9.9.9")) }
+        val (ok, out) = captured { cmd.upgrade(listOf("--to", "v9.9.9", "--wait")) }
         assertFalse(ok, out)
         assertTrue(out.contains("in-flight count unknown"), out)
         assertFalse(Files.isSymbolicLink(home.resolve("share/splice.jar")), "nothing was activated")

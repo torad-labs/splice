@@ -13,6 +13,7 @@ import splice.control.mcp.APP_MCP_SLICE
 import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
@@ -44,7 +45,13 @@ internal class PeerBuild {
         val stamp = Cancellables.runCatchingCancellable {
             val path = Path.of(jar)
             "${Files.size(path)}-${Files.getLastModifiedTime(path).toMillis()}"
-        }.fold(onSuccess = { it }, onFailure = { "unknown" })
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                HandledFailures.record("peer.build.stat_jar", failure)
+                "unknown"
+            },
+        )
         return "$GATEWAY_VERSION+$stamp"
     }
 

@@ -3,6 +3,7 @@ package splice.app.sources.observability
 import splice.core.perf.observation.PerfHistoryRead
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfSinkStatus
+import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import java.io.IOException
 
@@ -67,7 +68,8 @@ internal class PerfHistoryScan(
                 rows += snapshot.points.size
             }
             true
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("perf_history_scan.malformed", failure)
             error("history_malformed")
             true
         } catch (failure: IOException) {

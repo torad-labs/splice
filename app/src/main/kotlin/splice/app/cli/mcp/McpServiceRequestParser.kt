@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
 import java.net.URI
 import java.nio.file.Files
@@ -117,9 +118,11 @@ internal class McpServiceRequestParser {
     private fun descriptor(file: Path): JsonObject? = if (Files.isRegularFile(file)) {
         try {
             Json.parseToJsonElement(Files.readString(file)) as? JsonObject
-        } catch (_: java.io.IOException) {
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("cli.mcp_service.read_descriptor", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("cli.mcp_service.parse_descriptor", failure)
             null
         }
     } else {
@@ -180,7 +183,8 @@ internal class McpServiceRequestParser {
     private fun validUrl(value: String): Boolean = try {
         val uri = URI(value)
         uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()
-    } catch (_: java.net.URISyntaxException) {
+    } catch (failure: java.net.URISyntaxException) {
+        HandledFailures.record("cli.mcp_service.parse_url", failure)
         false
     }
 }

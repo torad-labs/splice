@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.control.mcp.JsonRpcCodec
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SecureFile
@@ -109,7 +110,8 @@ internal class HubHolderRetirements(dir: Path) {
             Files.createDirectories(outcomes)
             SecureFile.writeAtomic0600(file(replacement), JsonWire.string(body(replacement, state)))
             true
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp.hub_holder_retirements.write", failure)
             false
         }
     }
@@ -131,7 +133,8 @@ internal class HubHolderRetirements(dir: Path) {
                 ?.let(HubRetirementRead::Present)
                 ?: HubRetirementRead.Unreadable
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_holder_retirements.read", failure)
         HubRetirementRead.Unreadable
     }
 

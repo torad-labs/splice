@@ -12,7 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -34,9 +34,9 @@ class JdkWebSocketConnectorTest {
         val server = ServerSocket(0)
         val held = mutableListOf<Socket>()
         val accepter = thread(isDaemon = true) {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 runCatching { while (true) held += server.accept() },
-                "the accept loop ends when the finally below closes the server socket",
+                "test.ws_connector.accept_loop",
             )
         }
         try {
@@ -64,7 +64,10 @@ class JdkWebSocketConnectorTest {
         } finally {
             server.close()
             held.forEach { socket ->
-                Cancellables.discard(runCatching { socket.close() }, "fixture teardown is best-effort")
+                HandledFailures.recordResult(
+                    runCatching { socket.close() },
+                    "test.ws_connector.socket_close",
+                )
             }
             accepter.interrupt()
         }

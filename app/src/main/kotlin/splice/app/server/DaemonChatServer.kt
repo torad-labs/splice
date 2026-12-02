@@ -1,31 +1,57 @@
-// NEW: server mode (docs/specs/server-mode.md, F4, openai-route). The daemon's side of the server listener's OpenAI
-// route: one provider that speaks openai-chat, as the listener relays an OpenAI-style client's requests to it. Where
-// the provider's server is comes from splice.toml; what a request to it carries of the provider's own is what its
-// head's turns and health checks carry (UpstreamPools); and what the relay does to a chat request and to its stream
-// is the chat dialect's (ChatPassthrough): the listener's module knows neither the provider nor its wire. Which of a
-// caller's headers ride on to it (forward_headers) the daemon says of every head's provider (DaemonServer).
+// Native Chat wire, backed by the serving provider's credentials and live pool, not a Messages listener.
 package splice.app.server
 
-import splice.core.topology.ProviderConfig
+import splice.core.model.ModelCatalog
+import splice.core.model.TurnPrice
+import splice.core.perf.PerfKeys
+import splice.core.server.ServedTokens
 import splice.dialect.chat.ChatPassthrough
 import splice.dialect.chat.PassedChatStream
 import splice.server.ChatAsk
+import splice.server.ChatEndpoint
 import splice.server.ChatServer
 import splice.share.StreamEdit
 import splice.share.WholeAnswer
 import splice.share.WholeEdit
+import java.util.concurrent.ConcurrentHashMap
 
-internal class DaemonChatServer(
-    /** The provider's key in splice.toml. */
-    private val key: String,
-    private val provider: ProviderConfig,
-    private val pools: UpstreamPools,
-) : ChatServer {
+/** The provider's native endpoint, paired with the same live model catalog its runtime reads. */
+internal data class NativeChatProvider(val endpoint: ChatEndpoint, val catalog: ModelCatalog)
+
+internal class NativeChatProviders {
+    private val providers = ConcurrentHashMap<String, NativeChatProvider>()
+
+    fun register(key: String, provider: NativeChatProvider) {
+        providers[key] = provider
+    }
+
+    operator fun get(key: String): NativeChatProvider? = providers[key]
+}
+
+/** Prices a native Chat turn at the catalog of the scope that served it. */
+internal class DaemonTurnPricing {
+    fun usd(catalog: ModelCatalog?, model: String, tokens: ServedTokens): Double? {
+        if (catalog == null) return null
+        val billed = mapOf(
+            PerfKeys.IN_TOKENS to tokens.prompt,
+            PerfKeys.CACHED_TOKENS to tokens.cached,
+            PerfKeys.OUT_TOKENS to tokens.completion,
+            PerfKeys.CACHE_WRITE_TOKENS to 0L,
+        )
+        return TurnPrice(catalog).usd(model, billed)
+    }
+}
+
+internal fun interface ChatCredentials {
+    suspend fun headers(): Map<String, String>
+}
+
+internal class DaemonChatServer(base: String, private val credentials: ChatCredentials) : ChatServer {
     private val passthrough = ChatPassthrough()
 
-    override val base: String = provider.baseUrl.trimEnd('/')
+    override val base: String = base.trimEnd('/')
 
-    override fun headers(): Map<String, String> = pools.headers(key)
+    override suspend fun headers(): Map<String, String> = credentials.headers()
 
     override fun chat(sent: ByteArray): ChatAsk {
         val passed = passthrough.request(sent)

@@ -2,7 +2,9 @@
 // server under the bearer, the real candidate/checks/write, the real key store PUT /api/keys writes, a
 // local endpoint the checks reach over HTTP, and a head whose gate reports what V4-213's live rows carry,
 // so the save's restart can be seen waiting for a compaction exactly as the console's restart button does.
-// The config and the key store sit in a temp dir SPLICE_CONFIG names; no operator file is read.
+// The config and the key store sit in a temp dir SPLICE_CONFIG names; no operator file is read. Nov 30, 2026 (0.7.0):
+// heads are not supported, so a save writes `[providers.<key>]` alone and links no command; the head, wrapper and
+// command-conflict assertions were rewritten here.
 package splice.app.control.api.fleet
 
 import com.sun.net.httpserver.HttpServer
@@ -49,9 +51,7 @@ import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
 import splice.configuration.add.AddConsole
-import splice.configuration.add.AddLinked
 import splice.configuration.add.AddSignIn
-import splice.configuration.add.WrapperInstall
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.config.ConfigService
@@ -101,7 +101,6 @@ class AddBackendRouteTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val drains = AtomicInteger()
     private val logged = CopyOnWriteArrayList<String>()
-    private val linked = CopyOnWriteArrayList<String>()
     private val signIns = CopyOnWriteArrayList<Triple<String, ProviderConfig, Topology>>()
     private val vars = ConcurrentHashMap<String, String>()
     private lateinit var control: ControlServer
@@ -136,11 +135,7 @@ class AddBackendRouteTest {
             runtime = ControlRuntime(shutdownDaemon = { drains.incrementAndGet() }),
             auth = ControlAuth(mgmtKey = mgmt, log = { logged += it }),
         )
-        val install = WrapperInstall { k, _ ->
-            linked.add(k)
-            AddLinked.Linked
-        }
-        control.ports.add = AddConsole(FakeSignIn(), install, env, TerminalOutput { })
+        control.ports.add = AddConsole(FakeSignIn(), env, TerminalOutput { })
         runBlocking { control.start() }
     }
 
@@ -156,7 +151,6 @@ class AddBackendRouteTest {
         inFlight = null
         drains.set(0)
         logged.clear()
-        linked.clear()
         signIns.clear()
         vars.clear()
         vars["SPLICE_CONFIG"] = tempDir.resolve("splice.toml").toString()
@@ -209,7 +203,8 @@ class AddBackendRouteTest {
         val saved = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
         assertEquals("local-runtime-no-auth", store.read("BONSAI_API_KEY"))
-        assertTrue("[heads.bonsai]" in Files.readString(config))
+        val written = Files.readString(config)
+        assertTrue("[providers.bonsai]" in written && "[heads." !in written, written)
         assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
     }
 
@@ -273,14 +268,12 @@ class AddBackendRouteTest {
             val saved = post("/api/add/$id/save")
             assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
             val result = body(saved)["saved"]!!.jsonObject
-            assertEquals("true", result["wrapper"]!!.jsonObject["linked"]!!.jsonPrimitive.content)
-            assertEquals(listOf("fw"), linked)
             val restart = result["restart"]!!.jsonObject
             assertEquals("waiting", restart["status"]!!.jsonPrimitive.content, saved.bodyAsText())
             val waitedOn = restart["compactions"]!!.jsonArray.single().jsonObject
             assertEquals(HEAD_KEY, waitedOn["head"]!!.jsonPrimitive.content)
             val written = Files.readString(config)
-            assertTrue("[providers.fw]" in written && "[heads.fw]" in written, written)
+            assertTrue("[providers.fw]" in written && "[heads." !in written, written)
 
             // The same restart the console's button takes: its status shows the add's wait, and the drain
             // follows the compaction, not the save.
@@ -309,7 +302,7 @@ class AddBackendRouteTest {
     }
 
     @Test
-    fun `a daemon with no successor wired saves the head and names restart refusal`() = runBlocking {
+    fun `a daemon with no successor wired saves the provider and names restart refusal`() = runBlocking {
         vars["FW_API_KEY"] = "k"
         control.ports.lifecycle.supervised = DaemonSupervised { false }
         val id = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
@@ -319,7 +312,7 @@ class AddBackendRouteTest {
         assertEquals("refused", restart["status"]!!.jsonPrimitive.content)
         assertTrue(restart["error"]!!.jsonPrimitive.content.startsWith("nothing will restart this daemon"), "$restart")
         assertEquals(0, drainsAfter(SETTLE_MS))
-        assertTrue("[heads.fw]" in Files.readString(config))
+        assertTrue("[providers.fw]" in Files.readString(config))
     }
 
     /** The CLI's reread-then-rename (AddWrite): an edit made while the add was open is never overwritten. */
@@ -338,7 +331,7 @@ class AddBackendRouteTest {
 
     /** Two console forms open on one file: the first save's tables are never renamed over by the second. */
     @Test
-    fun `a second form saved after the first refuses instead of dropping the first's head`() = runBlocking {
+    fun `a second form saved after the first refuses instead of dropping the first's provider`() = runBlocking {
         vars["FW_API_KEY"] = "k"
         vars["FX_API_KEY"] = "k"
         val first = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
@@ -349,7 +342,7 @@ class AddBackendRouteTest {
         assertEquals(HttpStatusCode.Conflict, late.status, late.bodyAsText())
         assertEquals("$config changed while this add was open, so nothing was saved; open the add again.", error(late))
         val written = Files.readString(config)
-        assertTrue("[heads.fw]" in written && "[heads.fx]" !in written, written)
+        assertTrue("[providers.fw]" in written && "[providers.fx]" !in written, written)
         assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
     }
 
@@ -363,7 +356,7 @@ class AddBackendRouteTest {
         val (started, provider, topology) = signIns.single()
         assertEquals("cx", started)
         assertEquals("chatgpt-oauth", provider.auth.kind)
-        assertTrue("cx" in topology.heads, "the flow must see the head the add would write")
+        assertTrue("cx" in topology.providers, "the flow must see the provider the add would write")
         assertEquals(HttpStatusCode.OK, post("/api/add/$id/login").status, "a second click answers the running flow")
         assertEquals(1, signIns.size)
     }
@@ -391,7 +384,7 @@ class AddBackendRouteTest {
         val bare = post("/api/add", "{}")
         assertEquals(HttpStatusCode.BadRequest, bare.status)
         assertEquals("Name the profile to add.", error(bare))
-        // A fresh home has no head. Reserve this provider key explicitly to test the collision.
+        // A fresh home has no provider. Reserve this provider key explicitly to test the collision.
         Files.writeString(
             config,
             """
@@ -411,7 +404,7 @@ class AddBackendRouteTest {
         val forwarded = post("/api/add", """{"profile":"claude"}""")
         val login = post("/api/add/${body(forwarded)["id"]!!.jsonPrimitive.content}/login")
         assertEquals(HttpStatusCode.Conflict, login.status)
-        val forwardedLogin = "'claude' has no sign-in of its own: your Claude login is forwarded at launch."
+        val forwardedLogin = "'claude' has no sign-in of its own: add a Claude account to it on the Accounts page."
         assertEquals(forwardedLogin, error(login))
         assertEquals(HttpStatusCode.NotFound, get("/api/add/no-such-id").status)
         val stranger = withTimeout(TIMEOUT_MS) { client.post("$url/api/add") { setBody(fw) } }
@@ -419,7 +412,7 @@ class AddBackendRouteTest {
     }
 
     @Test
-    fun `a taken terminal command names its editable field and accepts an override`() = runBlocking {
+    fun `an older file's head commands no longer stand in the way of an add`() = runBlocking {
         val original = """
             [providers.openrouter]
             dialect = "openai-chat"
@@ -437,13 +430,10 @@ class AddBackendRouteTest {
             command = "claude"
         """.trimIndent() + "\n"
         Files.writeString(config, original)
-        val taken = post("/api/add", """{"profile":"claude"}""")
-        assertEquals(HttpStatusCode.Conflict, taken.status, taken.bodyAsText())
-        assertEquals("command", body(taken)["field"]?.jsonPrimitive?.content)
-        assertEquals(original, Files.readString(config), "a conflict writes nothing")
-        val renamed = post("/api/add", """{"profile":"claude","command":"claude-another"}""")
-        assertEquals(HttpStatusCode.OK, renamed.status, renamed.bodyAsText())
-        assertEquals("claude-another", body(renamed).getValue("command").jsonPrimitive.content)
+        val opened = post("/api/add", """{"profile":"claude"}""")
+        assertEquals(HttpStatusCode.OK, opened.status, opened.bodyAsText())
+        assertEquals("claude", body(opened).getValue("key").jsonPrimitive.content)
+        assertEquals(original, Files.readString(config), "opening an add writes nothing")
     }
 
     /** Records the flow a login would start and announces it waiting, as a browser flow does. */

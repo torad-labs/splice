@@ -63,7 +63,7 @@ jobs:
 
       - name: setup java
         # Cache derives from reviewed main code; the attestation chain is the integrity control.
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.1.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.1.0 # zizmor: ignore[cache-poisoning]
         with:
           distribution: temurin
           java-version: '21'
@@ -148,6 +148,9 @@ jobs:
         # integrations/mcp-hub is no longer the tree the pair was built from (tools/release/mcp-hub.tree).
         run: bun tools/release hub place
 
+      - name: fetch the reviewed seatd archives
+        run: bun tools/release seatd fetch "$RUNNER_TEMP/seatd"
+
       - name: stage exact release bundle
         # DR-19: thread the resolved version in as the tag so the SemVer + tag/version equality
         # block runs on the PROMOTION path too (a real pushed tag still wins inside the task via
@@ -155,12 +158,13 @@ jobs:
         # The two -x flags skip linking the hub: the placed, qualified pair above is what ships, not a build of it.
         env:
           RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+          SPLICE_SEATD_ASSETS: ${{ runner.temp }}/seatd
         run: SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel -x :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 -x :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64
 
       - name: accept exact release bundle
         env:
           RESOLVED_VERSION: ${{ steps.version.outputs.version }}
-        run: SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept
+        run: SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd
 
       - name: hub pair matches the qualified hashes
         # The MCP hub's two binaries ship only as the qualified bytes: each staged one must hash to its

@@ -1,0 +1,34 @@
+id: kt-no-swallowed-catch
+valid:
+  - 'fun f() { try { work() } catch (e: IOException) { HandledFailures.record("work", e) } }'
+  - 'fun f() { try { work() } catch (e: IOException) { throw IllegalStateException("failed", e) } }'
+  - 'fun f(): Result<Int> = try { Result.success(work()) } catch (e: IOException) { Result.failure(e) }'
+  - 'fun f() { try { work() } catch (e: IOException) { val (_, second) = pair; log(second, e) } }'
+  - 'fun f() { try { work() } catch (e: IOException) { HandledFailures.record("work", e); val _ = Files.deleteIfExists(tmp) } }'
+  - 'fun f() { try { work() } catch (e: IOException) { e.let { log(it) } } }'
+  - 'fun f() { try { work() } catch (e: IOException) { run { log(e) } } }'
+invalid:
+  - 'fun f() { try { work() } catch (_: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (ignored: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (ignore: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (expected: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (expectedFailure: IOException) { fallback() } }'
+  - 'fun f() { try { work() } catch (e: IOException) {} }'
+  - 'fun f() { try { work() } catch (e: IOException) { /* intentionally empty */ } }'
+  - |
+    fun f() {
+        try {
+            work()
+        } catch (e: IOException) {
+            // comment only
+        }
+    }
+  - 'fun f() { try { work() } catch (e: IOException) { val _ = e } }'
+  - 'fun f() { try { work() } catch (e: IOException) { var _ = e } }'
+  - 'fun f() { try { work() } catch (e: IOException) { val _ = e.message } }'
+  - 'fun f() { try { work() } catch (e: IOException) { val _ = e.toString() } }'
+  - 'fun f() { try { work() } catch (e: IOException) { e.let { } } }'
+  - 'fun f() { try { work() } catch (e: IOException) { e.also { /* noop */ } } }'
+  - 'fun f() { try { work() } catch (e: IOException) { Unit.also { e } } }'
+  - 'fun f() { try { work() } catch (e: IOException) { Unit.let { e } } }'
+  - 'fun f() { try { work() } catch (e: IOException) { run { e } } }'

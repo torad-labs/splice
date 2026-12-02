@@ -3,6 +3,7 @@ package splice.control.mcp.hub.records
 import kotlinx.serialization.json.JsonObject
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.hub.HubFields
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.SecureFile
@@ -50,7 +51,8 @@ internal class HubRecordFiles(private val dir: Path) {
 
     fun read(record: Path): JsonObject? = try {
         record.takeIf(Files::isRegularFile)?.let { JsonRpcCodec().parse(Files.readString(it)) }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_record_files.read", failure)
         null
     }
 
@@ -61,20 +63,23 @@ internal class HubRecordFiles(private val dir: Path) {
         Files.createDirectories(gate(claim).parent)
         SecureFile.writeAtomic0600(gate(claim), claim.generation)
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_record_files.release_gate", failure)
         false
     }
 
     fun gateReleased(claim: HubHolderScopeClaim): Boolean = try {
         gate(claim).takeIf(Files::isRegularFile)?.let(Files::readString) == claim.generation
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_record_files.read_gate", failure)
         false
     }
 
     fun write(path: Path, body: JsonObject): Boolean = try {
         SecureFile.writeAtomic0600(path, JsonWire.string(body))
         true
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_record_files.write", failure)
         false
     }
 
@@ -84,7 +89,8 @@ internal class HubRecordFiles(private val dir: Path) {
             !Files.isDirectory(dir) -> HubRecordScan.Unreadable
             else -> listed()
         }
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp.hub_record_files.scan", failure)
         HubRecordScan.Unreadable
     }
 

@@ -21,7 +21,11 @@ import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.DaemonSettings
-import splice.lifecycle.hub.HubUnits
+import splice.lifecycle.units.UpgradeDaemonUnit
+import splice.lifecycle.units.UpgradeUnits
+import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
+import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
+import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -39,13 +43,24 @@ public class UpgradeVerb(
     private val errors: TerminalOutput,
     private val env: EnvReader,
     private val restart: VersionedRestart,
-    /** The MCP hub's systemd units, for the front's reload after the hub's programs are swapped in; null off Linux. */
-    private val units: HubUnits? = null,
+    /** The systemd units on Linux: the MCP hub's (for front reload) and splice's own folder (for `splice.service`). */
+    private val units: UpgradeUnits = UpgradeUnits(),
     /** splice.toml's update channel, which `--check` follows. */
     private val channel: AutoUpdateSettings = AutoUpdateSettings { null },
+    /** What the NEW jar does once its upgrade passed (`splice upgrade --aftercare`): the executable's maintenance and
+     *  its list of what is not set up yet. */
+    private val aftercare: UpgradeAftercare = UpgradeAftercare(output),
 ) {
     public fun upgrade(args: List<String>): Boolean {
         if (args == listOf("--check")) return UpgradeCheckLine(output, env, channel).answer()
+        // Run by the upgrade that just activated this jar, never by hand: `--auto` keeps it to the maintenance alone.
+        // Exactly `--aftercare` or `--aftercare --auto`: any other word after it is a command line nothing wrote.
+        val aftercareAuto = when (args) {
+            listOf(AFTERCARE_FLAG) -> false
+            listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG) -> true
+            else -> null
+        }
+        if (aftercareAuto != null) return aftercare.run(auto = aftercareAuto)
         val settings = DaemonSettings(errors)
         val daemon = UpgradeDaemon(
             output,
@@ -57,7 +72,8 @@ public class UpgradeVerb(
             },
             userUnit = settings.supervisorUnit(env),
         )
-        return UpgradeCommand(output, env, daemon, layout = UpgradeLayout(env, units = units)).upgrade(args)
+        val layout = UpgradeLayout(env, units = units.hub, daemonUnits = units.daemon)
+        return UpgradeCommand(output, env, daemon, layout = layout).upgrade(args)
     }
 }
 
@@ -68,11 +84,13 @@ internal class UpgradeCommand(
     // The JVM that runs the candidate's `version` and `doctor`: this one, unless SPLICE_UPGRADE_JAVA names another
     // (a test points it at a script, so the upgrade can be driven as a process without a second real release).
     private val java: String = env("SPLICE_UPGRADE_JAVA") ?: ProcessHandle.current().info().command().orElse("java"),
-    private val release: UpgradeRelease = UpgradeRelease(output, JdkUpgradeFetch(), JdkUpgradeProcess(), java),
+    private val release: UpgradeRelease =
+        UpgradeRelease(output, JdkUpgradeFetch(), JdkUpgradeProcess(), java, terminal = System.console() != null),
     private val wrapper: UpgradeWrapper = UpgradeWrapper(output, JdkUpgradeProcess()),
     private val layout: UpgradeLayout = UpgradeLayout(env),
 ) {
     private val activation = UpgradeActivation(output, layout, wrapper)
+    private val daemonUnit = UpgradeDaemonUnit(env, output, layout.daemonUnits)
     private val lock = UpgradeLock(layout)
     private val parser = UpgradeArgParser(output)
 
@@ -80,6 +98,7 @@ internal class UpgradeCommand(
         val parsed = parser.parse(args) ?: return parser.usage()
         // --check is answered by the verb (UpgradeCheckLine) before an upgrade is built; here it has nothing to run.
         if (parsed.check) return parser.usage()
+        if (parsed.now) output.line("splice: --now is no longer needed; upgrading without waiting")
         val answer = if (parsed.rollback && parsed.to != null) {
             Upgraded.Refused("--rollback takes no --to: it repoints at the previous release only")
         } else {
@@ -98,7 +117,7 @@ internal class UpgradeCommand(
     private fun upgradeTo(a: UpgradeArgs): Upgraded<Boolean> {
         val requested = a.to?.let { layout.versionDir(it.removePrefix("v")) }
         if (requested is Upgraded.Refused) return requested
-        val base = release.base(a.to, env("SPLICE_RELEASE_BASE_URL"))
+        val base = ReleaseUrls.base(a.to, env("SPLICE_RELEASE_BASE_URL"))
         output.line("${BOLD}splice upgrade$RESET$DIM: from $base$RESET")
         val staging = layout.stagingDir()
         return staged(base, staging, a).then { candidate -> promote(a, staging, candidate) }
@@ -144,23 +163,31 @@ internal class UpgradeCommand(
             listOf(JAR_ASSET, SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(dir::resolve).filter { Files.exists(it) }
                 .forEach { output.line("      ${release.verifyLater(it)}") }
         }
-        if (!daemon.waitIdle(a.now)) {
-            if (!a.auto) {
-                output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; the candidate stays staged")
-                return Upgraded.Ok(false)
-            }
-            // The updater restarts at the first moment no turn is in flight, or once the wait is spent.
-            val label = "waiting".padEnd(UPGRADE_PAD)
-            output.line("  $YELLOW!$RESET $label the wait for turns is spent; auto-update restarts now")
-        }
+        if (!waitIfRequested(a)) return Upgraded.Ok(false)
         return activation.activate(version, installed).then {
             layout.markManaged()
             layout.prunable().forEach(layout::discard)
-            when (val verdict = finish(version, installed, a.now)) {
-                is Finished.Passed -> Upgraded.Ok(true).also { layout.rejected.forgive(version) }
+            daemonUnit.refresh(layout.liveJar)
+            when (val verdict = finish(version, installed, a.now, a.wait)) {
+                is Finished.Passed -> Upgraded.Ok(true).also {
+                    layout.rejected.forgive(version)
+                    daemon.aftercare(java, layout.liveJar, a.auto)
+                }
                 is Finished.Failed -> putBack(version, installed, verdict)
             }
         }
+    }
+
+    private fun waitIfRequested(a: UpgradeArgs): Boolean {
+        if (!a.wait || daemon.waitIdle(a.now)) return true
+        if (!a.auto) {
+            output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; the candidate stays staged")
+            return false
+        }
+        // The updater restarts at the first moment no turn is in flight, or once the wait is spent.
+        val label = "waiting".padEnd(UPGRADE_PAD)
+        output.line("  $YELLOW!$RESET $label the wait for turns is spent; auto-update restarts now")
+        return true
     }
 
     /** [version] was activated and failed its checks: [installed] is activated again and restarted at once, since the
@@ -170,7 +197,8 @@ internal class UpgradeCommand(
         output.line("  $RED✗$RESET ${"putting back".padEnd(UPGRADE_PAD)} $installed, since $version failed its checks")
         return activation.activate(installed, version).then {
             if (verdict.releaseAtFault) refuse(version)
-            restarted(installed, now = true)
+            daemonUnit.refresh(layout.liveJar)
+            restarted(installed, now = true, waitAll = false)
             Upgraded.Ok(false)
         }
     }
@@ -204,13 +232,14 @@ internal class UpgradeCommand(
         }
 
     private fun rollBackTo(previous: String, installed: String, a: UpgradeArgs): Upgraded<Boolean> {
-        if (!daemon.waitIdle(a.now)) {
+        if (a.wait && !daemon.waitIdle(a.now)) {
             output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; nothing changed")
             return Upgraded.Ok(false)
         }
         return activation.activate(previous, installed).then {
             refuse(installed)
-            Upgraded.Ok(finish(previous, installed, a.now) is Finished.Passed)
+            daemonUnit.refresh(layout.liveJar)
+            Upgraded.Ok(finish(previous, installed, a.now, a.wait) is Finished.Passed)
         }
     }
 
@@ -220,7 +249,7 @@ internal class UpgradeCommand(
         val requested = a.to
         // runCatchingCancellable folds I/O and parse failures into a refusal; a refusal the verifier itself
         // answers is already a value, so the cleanup below sees either one.
-        val answer = Cancellables.runCatchingCancellable { release.stage(base, staging, attest = !a.auto) }.fold(
+        val answer = Cancellables.runCatchingCancellable { release.stage(base, staging, !a.auto, !a.auto) }.fold(
             onSuccess = { staged ->
                 staged.then { candidate ->
                     layout.confirmVersion(candidate.version, requested)
@@ -235,8 +264,8 @@ internal class UpgradeCommand(
 
     /** Restarts on [version], then runs the live jar's doctor: it passes only when /health serves [version] with its
      *  heads ready AND the doctor is green. Both verdicts count; neither is only printed. */
-    private fun finish(version: String, from: String, now: Boolean): Finished {
-        val restart = restarted(version, now)
+    private fun finish(version: String, from: String, now: Boolean, waitAll: Boolean): Finished {
+        val restart = restarted(version, now, waitAll)
         output.line("")
         val green = daemon.doctor(java, layout.liveJar)
         if (!green) output.line("  $RED✗$RESET ${"doctor".padEnd(UPGRADE_PAD)} red on $version (from $from)")
@@ -245,8 +274,8 @@ internal class UpgradeCommand(
     }
 
     /** Restarts the daemon on [version] and says what /health answered. */
-    private fun restarted(version: String, now: Boolean): DaemonRestarted {
-        val restart = daemon.restart(layout.liveJar, version, now)
+    private fun restarted(version: String, now: Boolean, waitAll: Boolean): DaemonRestarted {
+        val restart = daemon.restart(layout.liveJar, version, now, waitAll)
         val glyph = if (restart is DaemonRestarted.Serving) "$GREEN✓$RESET" else "$RED✗$RESET"
         val outcome = when (restart) {
             DaemonRestarted.Serving -> "restarted, serving $version"

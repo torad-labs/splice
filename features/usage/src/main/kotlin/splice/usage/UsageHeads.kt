@@ -56,7 +56,9 @@ public data class UsageHeadStatusline(
     val held: HeldSayings? = null,
 )
 
-/** Every configured head, in topology order, read at CALL time. */
+/** Every provider the gateway serves, read at CALL time: each row is keyed by the key its books are kept under (the
+ *  provider's own unless a legacy head took that name) and labelled with the provider's name, which the payloads carry
+ *  as `provider`. */
 public fun interface UsageHeads {
     public fun all(): List<UsageHead>
 

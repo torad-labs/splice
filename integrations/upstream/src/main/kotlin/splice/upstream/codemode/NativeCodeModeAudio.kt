@@ -1,5 +1,6 @@
 package splice.upstream.codemode
 
+import splice.core.util.HandledFailures
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.HexFormat
@@ -50,7 +51,8 @@ internal object NativeCodeModeAudio {
         if (metadata.drop(1).none { it.equals("base64", ignoreCase = true) }) return null
         return try {
             metadata.first().lowercase(Locale.ROOT) to Base64.getDecoder().decode(url.substring(comma + 1))
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("upstream.codemode_audio.decode", failure)
             null
         }
     }

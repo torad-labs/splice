@@ -7,11 +7,12 @@
 // no session can do for the shell or the service it runs under.
 package splice.app.cli
 
-import splice.core.config.RetiredKnob
 import splice.core.config.SavedSettings
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.GatewayMove
 import splice.core.topology.TopologyFileLock
 import splice.core.topology.TopologyFinding
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,12 +49,25 @@ internal class ConfigFixSession(
     private val prompter: FixPrompter,
     private val check: ConfigFindingsOf,
     private val backup: ConfigBackup,
+    /** A session over warnings splice boots past (`check-config --fix`), not findings that keep it from starting. */
+    private val advisory: Boolean = false,
 ) {
+    /** What quitting, or leaving one as it is, means for splice's start. */
+    private val leaving: String = if (advisory) "splice starts as it is" else "splice does not start"
+
+    /** What the session works through. */
+    private val noun: String = if (advisory) "warning(s)" else "finding(s)"
+
     /** The link's TARGET, never the link: a splice.toml linked into a dotfiles checkout is edited where it lives,
      *  so an atomic write cannot replace the link with a regular file and leave the target unfixed. */
-    private val file: Path = try {
-        requested.toRealPath()
-    } catch (_: java.io.IOException) {
+    private val file: Path = if (Files.exists(requested)) {
+        try {
+            requested.toRealPath()
+        } catch (failure: java.io.IOException) {
+            HandledFailures.record("cli.config_fix_session.real_path", failure)
+            requested
+        }
+    } else {
         requested
     }
 
@@ -75,11 +89,11 @@ internal class ConfigFixSession(
             val finding = findings.firstOrNull { it.text() !in skipped }
             if (finding == null) {
                 output.line("")
-                output.line("${findings.size} finding(s) left as they are; splice does not start until fixed.")
+                output.line("${findings.size} $noun left as they are; $leaving.")
                 return false
             }
             output.line("")
-            output.line("${findings.size} finding(s) left. Fixing: ${finding.text()}")
+            output.line("${findings.size} $noun left. Fixing: ${finding.text()}")
             val changed = fix(finding) ?: return false
             if (changed) {
                 checked = Files.readString(file)
@@ -89,7 +103,8 @@ internal class ConfigFixSession(
         return true
     }
 
-    /** null = the person quit; true = a file changed; false = nothing changed (the same finding is offered again). A
+    /** null = the person quit; true = a file changed; false = nothing changed (the same finding is offered again, as
+     *  after an editor that could not start; a key not on offer never gets here, [chosen] asks again). A
      *  variable set in the environment this session runs in can be unset only by the shell profile or service that
      *  sets it, so the session names it and where it was read, and moves on to the next finding. */
     private fun fix(finding: TopologyFinding): Boolean? = when (val origin = finding.origin) {
@@ -99,6 +114,11 @@ internal class ConfigFixSession(
             skip(finding)
         }
         is TopologyFinding.Origin.Saved -> clearOffered(finding, origin)
+        is TopologyFinding.Origin.Mode -> {
+            output.line("  mode ${origin.name} is part of splice's own build: it is fixed in its folder,")
+            output.line("  modes/${origin.name}, and a new build of splice.")
+            skip(finding)
+        }
         TopologyFinding.Origin.File -> fixInFile(finding)
     }
 
@@ -108,8 +128,8 @@ internal class ConfigFixSession(
     private fun clearOffered(finding: TopologyFinding, origin: TopologyFinding.Origin.Saved): Boolean? {
         output.line("  [c] clear the saved setting from ${origin.file}")
         output.line("  [s] skip this one for now")
-        output.line("  [q] quit; splice does not start")
-        return when (prompter.ask("> ")?.trim()?.lowercase()) {
+        output.line("  [q] quit; $leaving")
+        return when (chosen(listOf("c", "s", "q"))) {
             "c" -> {
                 val saved = origin.file
                 if (savedBackedUp.add(saved)) output.line("backed up ${saved.fileName} to ${backup(saved)}")
@@ -118,48 +138,59 @@ internal class ConfigFixSession(
                 true
             }
             "s" -> skip(finding)
-            "q", null -> null
-            else -> false
+            else -> null
         }
+    }
+
+    /** The key the person answered among [keys], asked again with the keys on offer when the answer, a bare Enter
+     *  included, is not one of them, so the warning is not shown a second time as if it were new. Null when input has
+     *  ended: that quits, as `q` does. */
+    private fun chosen(keys: List<String>): String? {
+        var answer = prompter.ask("> ")?.trim()?.lowercase()
+        while (answer != null && answer !in keys) {
+            output.line("  not on offer here; the keys are " + keys.joinToString(" ") { "[$it]" })
+            answer = prompter.ask("> ")?.trim()?.lowercase()
+        }
+        return answer
     }
 
     private fun fixInFile(finding: TopologyFinding): Boolean? {
         val line = finding.line
         val editable = line?.takeIf { assignmentAt(it) != null }
-        showMenu(line, editable?.takeIf { removable(finding) } != null, editable != null, settable(finding))
-        return when (prompter.ask("> ")?.trim()?.lowercase()) {
-            "d" -> editable?.takeIf { removable(finding) }?.let(::removeLine) ?: false
-            "v" -> editable?.takeIf { settable(finding) }?.let(::setValue) ?: false
+        val offers = FixOffers(finding, editable != null) { move -> MoveFix(check, checked).candidate(move, line) }
+        showMenu(line, offers)
+        return when (chosen(offers.letters.toList() + listOf("e", "s", "q"))) {
             "e" -> edit(line)
             "s" -> skip(finding)
             "q", null -> null
-            else -> false
+            // m, d or v, which [chosen] found on offer; d and v are offered only on a line the session can change.
+            "m" -> moveValue(requireNotNull(offers.move), requireNotNull(offers.moved))
+            "d" -> removeLine(requireNotNull(line))
+            else -> setValue(requireNotNull(line))
         }
     }
-
-    /** A value can be set on any finding but an unknown key or a retired knob, which have no value to set. */
-    private fun settable(finding: TopologyFinding): Boolean =
-        !finding.message.contains("is not a splice.toml setting") &&
-            RetiredKnob.entries.none { finding.message.startsWith(it.retired) }
-
-    /** A model row's setting cannot be removed: the row's id and context_window are required, so removing either would
-     *  only trade this finding for a decode one (a runtime finding names a row as `providers.<p>.models[<id>]`). */
-    private fun removable(finding: TopologyFinding): Boolean = !finding.path.contains(".models[")
 
     private fun skip(finding: TopologyFinding): Boolean {
         skipped.add(finding.text())
         return false
     }
 
-    private fun showMenu(line: Int?, removable: Boolean, editable: Boolean, settable: Boolean) {
+    private fun showMenu(line: Int?, offers: FixOffers) {
         val choices = listOfNotNull(
-            "[d] remove the line".takeIf { removable },
-            "[v] set a new value".takeIf { editable && settable },
+            offers.move?.let { move ->
+                if (move.companions.isEmpty()) {
+                    "[m] move it to [${move.table}], where the gateway reads it"
+                } else {
+                    "[m] move ${move.named} to [${move.table}] together, where the gateway reads them as one"
+                }
+            },
+            "[d] remove the line".takeIf { offers.removable },
+            "[v] set a new value".takeIf { offers.settable },
         )
         if (choices.isNotEmpty()) output.line("  " + choices.joinToString("  "))
         output.line("  [e] open your editor${line?.let { " at line $it" }.orEmpty()}")
         output.line("  [s] skip this one for now")
-        output.line("  [q] quit; splice does not start")
+        output.line("  [q] quit; $leaving")
     }
 
     /** The key assigned on [line] of the bytes the findings came from ([checked]), when that line holds one
@@ -168,6 +199,16 @@ internal class ConfigFixSession(
     private fun assignmentAt(line: Int): String? = checked.lines().getOrNull(line - 1)
         ?.takeIf { it.contains('=') && !it.trimStart().startsWith("#") }
         ?.substringBefore('=')?.trim()
+
+    /** [move]'s value put where the gateway reads it, and, unless the head keeps it, taken off its line, as the file
+     *  [moved] that was worked out before the move was offered, while the file still holds the bytes the finding came
+     *  from ([rewrite]). */
+    private fun moveValue(move: GatewayMove, moved: List<String>): Boolean {
+        backupOnce()
+        output.line("moving ${move.named} to [${move.table}]")
+        rewrite { moved }
+        return true
+    }
 
     private fun removeLine(line: Int): Boolean {
         backupOnce()
@@ -199,7 +240,8 @@ internal class ConfigFixSession(
     /** [change] applied to the file under the lock the console's and `splice add`'s saves take, and only while the
      *  file still holds the bytes the finding came from: a save that moved a line while he typed would put this
      *  edit on another setting, so nothing is written, and the findings are read again from what is there now. An
-     *  edit one of them had prepared from the older bytes is refused at its own re-read instead. */
+     *  edit one of them had prepared from the older bytes is refused at its own re-read instead. The file keeps the
+     *  line ends it was written with, `\r\n` or `\n`. */
     private inline fun rewrite(change: (List<String>) -> List<String>) {
         backupOnce()
         TopologyFileLock.held(file) {
@@ -208,7 +250,8 @@ internal class ConfigFixSession(
                 output.line("${file.fileName} changed meanwhile; nothing was written, and its findings are read again")
             } else {
                 val lines = now.lines().let { if (now.endsWith("\n")) it.dropLast(1) else it }
-                SecureFile.writeAtomic0600(file, change(lines).joinToString("\n", postfix = "\n"))
+                val end = if (now.contains("\r\n")) "\r\n" else "\n"
+                SecureFile.writeAtomic0600(file, change(lines).joinToString(end, postfix = end))
             }
         }
     }

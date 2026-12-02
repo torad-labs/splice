@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import splice.codemode.SharedWorkerChannel
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.failure.CodeModeCapacityException
 import splice.upstream.failure.CodeModeWorkerLostException
@@ -98,8 +99,9 @@ internal class CodeModeHostDrains(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 // Host death confirms that no native engine remains.
+                HandledFailures.record("codemode.hostDrains.closeWhenDrained", failure, log)
             }
         }
     }

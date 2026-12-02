@@ -13,7 +13,7 @@ internal class SpliceSentences(private val spoken: Spoken) {
     private val holds = HoldSentences(spoken)
 
     fun said(cause: FailureCause.Splice, facts: LineFacts): Said = when (cause) {
-        is FailureCause.Splice.NoLogin -> noLogin(cause.loginCommand ?: facts.loginCommand, facts.head)
+        is FailureCause.Splice.NoLogin -> noLogin(cause, facts)
         is FailureCause.Splice.AtCapacity -> Said(
             "${facts.head} is already running ${spoken.count(cause.limit.toLong(), "turn")}, its limit",
             next = Next.Resend("Send the message again in a moment."),
@@ -26,8 +26,16 @@ internal class SpliceSentences(private val spoken: Spoken) {
         -> stopped(cause, facts)
     }
 
+    /** A head with nothing to sign its turns with: a provider whose key a command supplies says why it has none
+     *  (custom-provider, cp-credential), any other was never signed in. */
+    private fun noLogin(cause: FailureCause.Splice.NoLogin, facts: LineFacts): Said {
+        val command = cause.loginCommand ?: facts.loginCommand
+        return cause.why?.let { why -> CommandKeySentences.noKey(why, command, facts) }
+            ?: neverSignedIn(command, facts.head)
+    }
+
     /** A head that was never signed in names the command that signs it in, where the head has one. */
-    private fun noLogin(command: String?, head: String): Said = Said(
+    private fun neverSignedIn(command: String?, head: String): Said = Said(
         "$head has no login yet",
         next = Next.Then(
             command?.takeIf(String::isNotBlank)?.let { "Run $it, then send the message again." }
@@ -82,38 +90,51 @@ internal class DeclineSentences(private val spoken: Spoken) {
     fun said(why: Decline, facts: LineFacts): Said {
         val head = facts.head
         return when (why) {
-            is Decline.TooLarge -> tooLarge(why)
             is Decline.Budget -> Said(
                 "$head reached its daily budget of ${why.limit}, which resets ${spoken.at(why.resetsAt)}",
                 next = Next.Then(SEND_AFTER),
             )
             is Decline.Preflight -> preflight(why, head)
             is Decline.UnknownModel -> Said("$head does not serve ${spoken.model(why.model)}")
+            is Decline.ModelUnavailable -> Said(
+                "No eligible upstream is available for ${spoken.model(why.model)} right now",
+                next = Next.Resend(SEND_AGAIN),
+            )
             is Decline.Untranslatable -> Said(untranslatable(why.what, head))
-            Decline.HeapBusy, Decline.ReadTimeout -> Said(busy(why), next = Next.Resend(SEND_AGAIN))
-            is Decline.BadBody, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin,
-            Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
+            Decline.HeapBusy, Decline.ReadTimeout, is Decline.UpstreamsFull ->
+                Said(busy(why), next = Next.Resend(SEND_AGAIN))
+            is Decline.BadBody, is Decline.TooLarge, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey,
+            is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
             -> local(why, facts)
-            is Decline.CapabilityRefused, is Decline.CapabilityFailed -> capability(why, facts)
+            is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused -> refused(why, facts)
         }
     }
 
-    /** The two refusals splice makes when it cannot take the request right now; the client sends it again. */
-    private fun busy(why: Decline): String = if (why == Decline.HeapBusy) {
+    /** The refusals splice makes when it cannot take the request right now; the client sends it again. A provider
+     *  whose servers each hold all server mode lets them (#791) names them and the cap. */
+    private fun busy(why: Decline): String = if (why is Decline.UpstreamsFull) {
+        "Every upstream of ${why.provider} already holds ${spoken.count(why.each.toLong(), "turn")}, the most " +
+            "each takes at once (inflight_per_upstream = ${why.each})"
+    } else if (why == Decline.HeapBusy) {
         "splice is short of memory right now"
     } else {
         "This request took too long to reach splice"
     }
 
-    /** A capability refused the turn, or failed closed (docs/specs/harness.md, decision 6): its name, and why. */
-    private fun capability(why: Decline, facts: LineFacts): Said = when (why) {
+    /** A capability refused the turn or failed closed (docs/specs/harness.md, decision 6), or a mode's hook refused
+     *  it (modes/README.md, "Hooks"): its name, and why. */
+    private fun refused(why: Decline, facts: LineFacts): Said = when (why) {
         // The sentence ends with its own full stop, so a reason the worker ended with one does not get two.
         is Decline.CapabilityRefused ->
             Said("${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.CapabilityFailed ->
             Said("${why.name} could not finish its work (${why.why}), so the turn was not sent")
+        is Decline.ModeRefused ->
+            Said("mode ${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
-        is Decline.Untranslatable, Decline.HeapBusy, Decline.ReadTimeout, is Decline.BadBody, is Decline.Unfit,
+        is Decline.ModelUnavailable,
+        is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout, is Decline.BadBody,
+        is Decline.Unfit,
         Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
         Decline.NoSharedLogin, Decline.NotLaunched,
         -> said(why, facts)
@@ -121,7 +142,9 @@ internal class DeclineSentences(private val spoken: Spoken) {
 
     /** The head's door: a splice key that is not this head's, or a session that proved nothing on a head holding logins
      *  (PR #247 review, Oct 29), which sent no splice key at all and must not be told its key is bad. */
-    private fun door(why: Decline, head: String): Said = if (why == Decline.NotLaunched) {
+    private fun door(why: Decline, head: String): Said = if (why == Decline.ForeignHost) {
+        Said("splice answers only requests addressed to this machine")
+    } else if (why == Decline.NotLaunched) {
         Said(
             "$head serves the logins it holds only to sessions splice started, and this session was started " +
                 "another way",
@@ -134,18 +157,18 @@ internal class DeclineSentences(private val spoken: Spoken) {
     /** Refusals about the request itself, its arrival and its caller. */
     private fun local(why: Decline, facts: LineFacts): Said = when (why) {
         is Decline.BadBody -> Said(arrived(why))
+        is Decline.TooLarge -> tooLarge(why)
         is Decline.Unfit -> Said("This request needs more memory than splice can give one request")
-        Decline.ForeignHost -> Said("splice answers only requests addressed to this machine")
-        Decline.BadLocalKey, Decline.NotLaunched -> door(why, facts.head)
+        Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched -> door(why, facts.head)
         is Decline.SpliceKeyAsLogin -> ownKey(why, facts)
         Decline.LivenessProbe -> Said("This request was a liveness probe, so no turn was started")
         Decline.NoSharedLogin -> Said(
             "${facts.head} on this machine has no free login for a turn shared from another machine, " +
                 "so the turn was not sent",
         )
-        is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
-        is Decline.Untranslatable, Decline.HeapBusy, Decline.ReadTimeout, is Decline.CapabilityRefused,
-        is Decline.CapabilityFailed,
+        is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel, is Decline.ModelUnavailable,
+        is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout,
+        is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> said(why, facts)
     }
 
@@ -181,15 +204,17 @@ internal class DeclineSentences(private val spoken: Spoken) {
         )
     }
 
-    /** Only a compactable prompt says the words that make Claude Code compact. */
-    private fun preflight(why: Decline.Preflight, head: String): Said = Said(
-        when (why.kind) {
-            PreflightKind.COMPACTABLE -> "This prompt is too long for $head"
-            PreflightKind.COMPACT_OVERFLOW -> "This conversation is too long for $head to summarize"
-            PreflightKind.FIRST_EXCHANGE -> "This first message is too long for $head"
-        },
-        next = Next.Then("Its model holds ${spoken.tokens(why.windowTokens)} tokens."),
-    )
+    private fun preflight(why: Decline.Preflight, head: String): Said {
+        val window = spoken.tokens(why.windowTokens)
+        return why.compactionFit?.refusal("The model on $head holds $window tokens.") ?: Said(
+            when (why.kind) {
+                PreflightKind.COMPACTABLE -> "This prompt is too long for $head"
+                PreflightKind.COMPACT_OVERFLOW -> "This conversation is too long for $head to summarize"
+                PreflightKind.FIRST_EXCHANGE -> "This first message is too long for $head"
+            },
+            next = Next.Then("Its model holds $window tokens."),
+        )
+    }
 
     /** Output contracts and timeline semantics, with all other features delegated explicitly. */
     private fun untranslatable(what: RequestFeature, head: String): String = when (what) {

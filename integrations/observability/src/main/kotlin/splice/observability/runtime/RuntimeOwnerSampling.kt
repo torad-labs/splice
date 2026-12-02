@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 
 /** Failure retains only the previous bounded metric keys and success timestamp, never stale numeric readings. */
 internal object RuntimeOwnerSampling {
@@ -22,6 +23,7 @@ internal object RuntimeOwnerSampling {
         var failed = false
         val data = Cancellables.runCatchingBestEffort { source.runtime() }.getOrElse { error ->
             propagateTermination(error)
+            HandledFailures.record("observability.runtimeOwnerSampling.sample", error)
             failed = true
             unknown(previous)
         }

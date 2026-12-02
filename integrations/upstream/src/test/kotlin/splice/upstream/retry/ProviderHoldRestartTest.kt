@@ -81,6 +81,24 @@ class ProviderHoldRestartTest {
     }
 
     @Test
+    fun `a pooled retry hint excludes locally without creating or replacing a persisted reset`(@TempDir dir: Path) {
+        val delay = 61_000_000L
+        val hint = Lift.At(Instant.ofEpochMilli(wall + delay), true, LiftSource.RETRY_AFTER)
+        val left = LimitLeft(hint, delay, planLimit = null, native = null, pooled = true)
+        val first = boot(dir)
+
+        first.limitLeft(left, RetryNotice {})
+        assertEquals(120_000L, first.unavailableForMs())
+        assertEquals(0L, boot(dir).providerUnavailableForMs())
+
+        first.refused(weeklyLift(wall / MS + SIX_DAYS_S))
+        first.limitLeft(left, RetryNotice {})
+        val restored = boot(dir)
+        assertEquals(SIX_DAYS_S * MS, restored.providerUnavailableForMs())
+        assertEquals(0L, restored.unavailableForMs())
+    }
+
+    @Test
     fun `holds whose instant has passed load as none and leave no file`(@TempDir dir: Path) {
         val resetAt = wall / MS + 600
         val first = boot(dir)

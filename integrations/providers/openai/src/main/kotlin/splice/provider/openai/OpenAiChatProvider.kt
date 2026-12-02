@@ -5,6 +5,7 @@
 // Responses). This proves the dialect axis: one new dialect unlocks a whole family of backends.
 package splice.provider.openai
 
+import splice.core.model.OutputCap
 import splice.core.parse.AnthropicTurnBody
 import splice.core.pool.UpstreamPool
 import splice.core.turn.ReasoningDisplay
@@ -43,11 +44,14 @@ public class OpenAiChatProvider(
     override val replies: Replies = Replies(ChatReplies),
     /** Server mode (F4): set for a provider that lists upstreams, whose turns each go to one of [pool]'s servers. */
     private val pool: UpstreamPool? = null,
+    /** Set only when this provider's catalog is authoritative from live pool members. */
+    private val poolModels: ChatPoolModels? = null,
 ) : Provider, ProviderIdentity by tuning, RequestPlacements by ChatPlacements() {
 
     /** A provider that is several servers names its first here, for what asks the provider where it is; each turn
      *  is sent where its [route] says. */
-    override val upstreamUrl: String = "${tuning.locations.baseUrl}$CHAT_PATH"
+    override val upstreamUrl: String
+        get() = "${pool?.upstreams?.firstOrNull()?.base ?: tuning.locations.baseUrl}$CHAT_PATH"
     override val replayReasoning: Boolean = false // chat dialect has no encrypted-reasoning replay
     override val showReasoning: ReasoningDisplay get() = display()
 
@@ -60,7 +64,8 @@ public class OpenAiChatProvider(
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
         val upstreamModel = catalog.stripSuffixes(body.typed.model)
-        val built = builder.build(body.typed, upstreamModel, compact, sessionId, body.raw)
+        val capped = body.withOutputCap(OutputCap(catalog).of(upstreamModel))
+        val built = builder.build(capped.typed, upstreamModel, compact, sessionId, capped.raw)
         // The slot is held until the gateway says the turn is over (BuiltTurn.onEnd); the slot id
         // routes the turn and is no part of what it asks (BuiltTurn.routingFields).
         return BuiltTurn(
@@ -75,7 +80,11 @@ public class OpenAiChatProvider(
      *  that is healthy (F11), else its person's preferred one while that is healthy, else the healthy one with the least
      *  in flight (server mode, F4). Null for a provider that is one server. */
     override fun route(meta: TurnMeta): VendorRoute? =
-        pool?.let { PoolRoute(it, meta.route.relay.preferredUpstream, meta.scope.sessionId, CHAT_PATH) }
+        pool?.let {
+            val relay = meta.route.relay
+            val model = poolModels?.let { observation -> PoolTurnModel(meta.route.upstreamModel, observation) }
+            PoolRoute(it, relay.preferredUpstream, meta.scope.sessionId, CHAT_PATH, relay.servedTurn, model)
+        }
 
     /** An unknown vendor error code before any content is sent once more (retry totality); nothing else re-anchors. */
     override fun reanchorPolicy(meta: TurnMeta): ReanchorPolicy = ChatResendOnce

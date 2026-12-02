@@ -3,6 +3,7 @@ package splice.codemode.engine
 
 import org.graalvm.polyglot.Engine
 import splice.codemode.CodeModeHeap
+import splice.core.util.HandledFailures
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,7 +39,8 @@ internal class HostWorkerSession(val engine: Engine, private val factory: HostEn
         return try {
             executor.execute(task)
             true
-        } catch (_: RejectedExecutionException) {
+        } catch (failure: RejectedExecutionException) {
+            HandledFailures.record("codemode.hostWorkerSession.executeRejected", failure)
             false
         }
     }

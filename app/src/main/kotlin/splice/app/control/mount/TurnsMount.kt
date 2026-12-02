@@ -12,6 +12,7 @@ import splice.app.control.ConsolePorts
 import splice.app.control.HoldTryNowRoute
 import splice.app.control.ManagedHead
 import splice.app.control.TurnsHeadAdapter
+import splice.app.control.UsageHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.control.codemode.CodeModeInterruptRoute
 import splice.core.config.ConfigService
@@ -33,14 +34,17 @@ internal class TurnsMount(
     private val guard: ControlGuard,
 ) {
     private val turnsLookup = TurnsHeadAdapter.lookup(resolver)
+
+    // usage-gateway-turns: a key's live turns are its provider's, read by the key its books are kept under.
+    private val books = UsageHeadAdapter.consoleBooks(ports)
     private val codeModeInterrupt = CodeModeInterruptRoute(resolver, ports, guard)
     private val compactPayloads = CompactPayloads(TurnsHeadAdapter.heads(heads))
     private val compactionRoute = CompactionInstructionsRoute(turnsLookup)
     private val captureRoutes = CaptureRoutes(turnsLookup, config, TopologyWriterSource { ports.topology })
     private val liveTurnsRoutes = LiveTurnsRoutes(
-        turnsLookup,
+        TurnsHeadAdapter.providerLookup(books),
         LiveTurnsSource { ports.turns.live },
-        LiveGateSource { key -> heads[key]?.head?.healthSnapshot()?.gate },
+        LiveGateSource { key -> books().firstOrNull { it.key == key }?.runtime?.health()?.gate },
     )
 
     fun register(route: Route) {

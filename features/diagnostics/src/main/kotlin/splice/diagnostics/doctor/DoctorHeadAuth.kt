@@ -5,14 +5,14 @@ package splice.diagnostics.doctor
 import splice.core.auth.CredentialVerdict
 import splice.core.head.ProviderAnswer
 
+internal enum class DoctorAuthScheme { OAUTH, CLIENT, COMMAND, API_KEY }
+
 internal data class DoctorHeadAuth(
     val key: String,
     val command: String,
     val envVar: String?,
-    val isOAuth: Boolean,
+    val scheme: DoctorAuthScheme,
     val present: Boolean,
-    /** The CALLER supplies the credential; splice holds none, so there is nothing to configure. */
-    val selfManaged: Boolean = false,
     val observed: HeadAuthObserved = HeadAuthObserved(),
 )
 

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import splice.core.util.HandledFailures
 
 /** Words the provider said about a failure, cut to what a person may read. */
 @JvmInline
@@ -73,6 +74,7 @@ public object ProviderWordsFilter {
 
     private val SPACE_BEFORE_MARK = Regex("""\s+([,.;:!?])""")
     private val EMPTY_PARENS = Regex("""\(\s*\)""")
+    private val LEADING_CLAUSE_MARK = Regex("""^(?:[,;:-]\s+)+""")
 
     /** The words a person may read out of [raw], or null when none are left. */
     public fun of(raw: String?): ProviderWords? {
@@ -83,11 +85,24 @@ public object ProviderWordsFilter {
         return ProviderWords(fitted(kept))
     }
 
+    /** custom-provider (cp-errors): [raw] as the provider wrote it, for a provider whose table sets
+     *  `error_messages = "whole"`: trimmed, at most [MAX_READ] characters, its explanation and URLs kept rather than
+     *  cut to one sentence; null when it is empty or is still JSON as a whole. Still [DROP]ped: a provider asking for
+     *  its own words never gets to echo an id, a key or a masked credential back onto a line splice writes or stores
+     *  (ProviderErrors) — that boundary holds for every provider, not only the filtered ones. */
+    public fun whole(raw: String?): ProviderWords? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() && json(it) == null } ?: return null
+        val capped = text.take(MAX_READ).trim()
+        val safe = DROP.fold(capped) { body, rule -> rule.replace(body, " ") }
+        return SPACES.replace(safe, " ").trim().takeIf { it.isNotEmpty() }?.let(::ProviderWords)
+    }
+
     /** [text] read as JSON, or null when it is not JSON as a whole. The parser takes any unquoted token as a value, so
      *  a single word (a refusal's category given alone) is read as a sentence unless it is one of JSON's own values. */
     private fun json(text: String): JsonElement? = try {
         Json.parseToJsonElement(text).takeUnless { it is JsonPrimitive && bareWord(it) }
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("provider_words.parse_json_probe", failure)
         null
     }
 
@@ -103,7 +118,9 @@ public object ProviderWordsFilter {
         val dropped = DROP.fold(sentence) { text, rule -> rule.replace(text, " ") }
         if (DUMP.containsMatchIn(dropped)) return null
         val tidy = SPACE_BEFORE_MARK.replace(EMPTY_PARENS.replace(SPACES.replace(dropped, " "), ""), "$1").trim()
-        val body = COLON_CLAUSE.replace(tidy.trimEnd(':', ' '), ", ").trimEnd('.', '!', '?', ',', ';', ':', '-', ' ')
+        val trimmed = LEADING_CLAUSE_MARK.replace(tidy, "").trimEnd(':', ' ')
+        val body = LEADING_CLAUSE_MARK.replace(COLON_CLAUSE.replace(trimmed, ", "), "")
+            .trimEnd('.', '!', '?', ',', ';', ':', '-', ' ')
         return body.takeIf { it.any(Char::isLetter) }
     }
 

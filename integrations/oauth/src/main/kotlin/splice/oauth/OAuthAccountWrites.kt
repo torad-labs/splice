@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.topology.AuthKind
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -153,11 +154,16 @@ private class ExistingIdentity(
     fun holds(file: Path): Boolean = jsonObjectOrNull(file)?.let(identity::invoke) == expected
 
     /** [path] parsed as a JSON object; null when it cannot be read or is not one. */
-    private fun jsonObjectOrNull(path: Path): JsonObject? = try {
-        json.parseToJsonElement(Files.readString(path)) as? JsonObject
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun jsonObjectOrNull(path: Path): JsonObject? {
+        if (!Files.exists(path)) return null
+        return try {
+            json.parseToJsonElement(Files.readString(path)) as? JsonObject
+        } catch (failure: IOException) {
+            HandledFailures.record("oauth.account_writes.read_existing", failure)
+            null
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("oauth.account_writes.parse_existing", failure)
+            null
+        }
     }
 }

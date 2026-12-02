@@ -3,6 +3,8 @@ package splice.upstream.transport.notes
 import splice.core.failure.FailureCause
 import splice.core.util.ERR_SNIPPET
 import splice.upstream.retry.MAX_ATTEMPTS_OUTSIDE_HOLDS
+import splice.upstream.retry.MAX_RATE_LIMIT_COOLDOWN_MS
+import splice.upstream.retry.Probes
 import splice.upstream.retry.RetryStep
 import splice.upstream.transport.HeaderRedaction
 import splice.upstream.transport.PostContext
@@ -41,7 +43,11 @@ internal object RetryNotes {
     private fun stepWords(step: RetryStep): String = when (step) {
         is RetryStep.Again -> "sent again"
         RetryStep.SwitchLogin -> "moved to another login"
-        is RetryStep.Hold -> "held for its reset"
+        is RetryStep.Hold -> if (step.probes == Probes.RETRY_AFTER) {
+            "Retry-After: one shared probe per login every ${MAX_RATE_LIMIT_COOLDOWN_MS}ms"
+        } else {
+            "held for its reset"
+        }
         is RetryStep.End -> "ended"
         RetryStep.Keep -> "kept"
     }

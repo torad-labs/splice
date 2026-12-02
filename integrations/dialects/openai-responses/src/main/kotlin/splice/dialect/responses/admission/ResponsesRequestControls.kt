@@ -9,6 +9,7 @@ import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.RequestFeature
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.dialect.responses.ResponsesQuirks
@@ -85,7 +86,10 @@ internal class ResponsesRequestControls(private val quirks: ResponsesQuirks) {
         val envelope = Cancellables.runCatchingBestEffort {
             JsonWire.requireRequestNesting(sourceId)
             Json.parseToJsonElement(sourceId)
-        }.getOrNull() as? JsonObject ?: return null
+        }.getOrElse { failure ->
+            HandledFailures.record("responses.user_id_envelope", failure)
+            null
+        } as? JsonObject ?: return null
         return JsonScalars.str(envelope["device_id"]).orEmpty() to JsonScalars.str(envelope["account_uuid"]).orEmpty()
     }
 

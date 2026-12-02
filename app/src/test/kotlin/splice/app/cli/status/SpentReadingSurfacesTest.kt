@@ -32,6 +32,7 @@ import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.healthFor
+import splice.app.control.providerBooks
 import splice.app.control.readinessFor
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
@@ -60,14 +61,14 @@ import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.head.usage.QuotaTracker
 import splice.usage.quota.UsagePayloads
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.seconds
@@ -157,44 +158,26 @@ class SpentReadingSurfacesTest {
         return QuotaSnapshot(sevenDay = week, plan = "plus", updatedAt = now) to resets
     }
 
-    private val topology = Topology(
-        providers = mapOf(
-            "codex" to ProviderConfig(
-                dialect = Dialect.OPENAI_RESPONSES,
-                baseUrl = "https://example.invalid",
-                auth = AuthConfig(kind = "api-key", env = "TEST_CODEX_KEY"),
-            ),
-        ),
-        heads = mapOf(
-            KEY to HeadConfig(
-                provider = "codex",
-                port = 3099,
-                discoveryPrefix = "claude-codex--",
-                pinnedModel = "m",
-                claude = ClaudeWrapperConfig(command = "claudex"),
-            ),
-        ),
+    // Nov 30, 2026: the row is the provider's, and the readings kept under its books key are read on it.
+    private val lineup = GatewayLineup(
+        listOf(GatewayProvider("codex", "ChatGPT", servedModels = 1, booksKey = KEY)),
     )
 
     private val chicago = LocalTimeText(ZoneId.of("America/Chicago"))
 
     /** The status row the CLI prints from what the daemon's /health said. */
-    private fun statusLine(tmp: Path, health: String): String {
-        val bin = Files.createDirectory(tmp.resolve("bin"))
+    private fun statusLine(health: String): String {
         val view = DaemonProbe.parseHealth(health)
-        Files.createSymbolicLink(bin.resolve("claudex"), bin.resolve("target"))
-        val env = EnvReader(mapOf("SPLICE_BIN_DIR" to bin.toString(), "TEST_CODEX_KEY" to "synthetic-key")::get)
         val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock(System::currentTimeMillis), chicago)
         return table.lines(
-            topology,
-            env,
+            lineup,
             StatusReadings(quotaResetAtEpochSeconds = view.quota.refusedUntil, quotaFull = view.quota.full),
         )[1]
     }
 
     private fun warn(head: ManagedHead): JsonObject {
         val payloads = UsagePayloads(
-            UsageHeadAdapter.heads(mapOf(KEY to head)),
+            UsageHeadAdapter.providers(providerBooks(mapOf(KEY to head))),
             WallClock(System::currentTimeMillis),
         )
         val row = Json.parseToJsonElement(payloads.usageJson()).jsonObject.getValue("heads").jsonArray.single()
@@ -218,7 +201,7 @@ class SpentReadingSurfacesTest {
         assertEquals("seven_day", full.getValue("window").jsonPrimitive.content, health)
         assertEquals(resets, full.getValue("resetsAtEpochSeconds").jsonPrimitive.content.toLong(), health)
 
-        val line = statusLine(tmp, health)
+        val line = statusLine(health)
         assertTrue(line.trimEnd().endsWith("ready · week at 100%, resets ${chicago.at(resets)}"), line)
         assertFalse(line.contains("out of quota"), line)
 
@@ -238,19 +221,19 @@ class SpentReadingSurfacesTest {
         assertNull(Json.parseToJsonElement(health).jsonObject["quotaResetAtEpochSeconds"], health)
         assertNull(Json.parseToJsonElement(health).jsonObject["quotaFull"], health)
 
-        val line = statusLine(tmp, health)
+        val line = statusLine(health)
         assertTrue(line.trimEnd().endsWith("ready"), line)
         assertNotEquals("provider_reset", warn(head).getValue("source").jsonPrimitive.content)
     }
 
     @Test
-    fun `a refusal the head holds still reads out of quota, whatever the reading beside it`(@TempDir tmp: Path) {
+    fun `a refusal the head holds still reads out of quota, whatever the reading beside it`() {
         val refusedUntil = System.currentTimeMillis() / MS + SIX_DAYS_S
         val health = """{"version":"x","heads":1,"readyHeads":1,"failedHeads":0,
             "quotaResetAtEpochSeconds":{"$KEY":$refusedUntil},
             "quotaFull":{"$KEY":{"window":"seven_day","resetsAtEpochSeconds":$refusedUntil}}}"""
 
-        val line = statusLine(tmp, health)
+        val line = statusLine(health)
         assertTrue(line.trimEnd().endsWith("out of quota until ${chicago.at(refusedUntil)}"), line)
         assertFalse(line.contains("ready"), line)
     }

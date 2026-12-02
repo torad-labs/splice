@@ -10,6 +10,17 @@
 
 const API = (() => {
   const STORE = "splice-console-access-key";
+  const handledErrors = [];
+  function recordError(operation, err) {
+    const message = err instanceof Error ? (err.message || err.name) : String(err);
+    const entry = { operation, message, at: Date.now() };
+    if (handledErrors.length >= 128) handledErrors.shift();
+    handledErrors.push(entry);
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn("[splice] %s: %s", operation, message, err);
+    }
+    return entry;
+  }
   localStorage.removeItem("splice-console-key"); // where a page before Oct 26 kept the management key itself
   const handed = /^#([ck])=([^&/]*)$/.exec(location.hash);
   if (handed) history.replaceState(history.state, "", `${location.pathname}${location.search}`); // not left in view or history
@@ -22,57 +33,64 @@ const API = (() => {
       });
       const key = res.ok ? (await res.json())?.key : null;
       if (typeof key === "string" && key) localStorage.setItem(STORE, key);
-    } catch {
+    } catch (err) {
       // A daemon that did not answer signs nothing in, as a refused code does: the key this browser held stays.
+      recordError("api.tradeConsoleKey", err);
     }
   }
   // A 401 means this browser holds no key splice takes: every page is locked the same way, its body set aside for the
   // one way back, `splice console` with Copy, which signs this browser in again whatever lost it.
   // THE LOCK SHOWS WHAT IS HAPPENING, IN ORDER (Oct 29): the lock and its state, a ring turning beside "Waiting for sign-in"
   // while no key has arrived, the command to run with Copy, and the three things that follow it as three cards in a row, so
-  // the page needs no sentence. Copy says what it did beside itself (DRAW.result) instead of renaming the button, and stays
+  // the page needs no sentence. Copy says what it did beside itself instead of renaming the button, and stays
   // pressable after a failure. The moment this browser's key is kept (the tab the command opens trades its code and stores
   // the key, which every other tab of this browser hears as a storage event) the lock lifts and the page reads again where it
   // stood, with no reload.
-  const GLYPH = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const LOCK_PATH = '<rect x="5" y="10.8" width="14" height="9.7" rx="2.2"/><path d="M8.2 10.8V8a3.8 3.8 0 0 1 7.6 0v2.8"/>';
-  const STEP_ICON = {
-    run: GLYPH('<rect x="3" y="4.5" width="18" height="15" rx="2.2"/><path d="M7.5 9.5l3 2.5-3 2.5M12.8 14.8h4"/>'),
-    tab: GLYPH('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9.5h18M7 5v4.5"/>'),
-    lift: GLYPH('<rect x="5" y="10.8" width="14" height="9.7" rx="2.2"/><path d="M8.2 10.8V7.6a3.8 3.8 0 0 1 7.6 0"/>'),
-  };
+  // The page is read again in place: it hears splice:signed-in and reads, as it does on its own clock (deck-common.js
+  // reads its providers again on it). A page with no field (none of the console's) reloads.
   function unlock(box) {
     box.remove();
     document.body.classList.remove("locked");
-    if (typeof CONSOLE !== "undefined") CONSOLE.navigate(location.href, { restore: true }); else location.reload();
+    if (document.querySelector("main.field")) dispatchEvent(new CustomEvent("splice:signed-in"));
+    else location.reload();
   }
-  function lock() {
-    const main = document.querySelector("main.page");
-    if (!main || main.querySelector(".lockedby")) return;
-    document.body.classList.add("locked");
+  /** The lock, in the kit's glass on the field, under the page's own header. */
+  function deckLock(field) {
     const box = document.createElement("section");
-    box.className = "lockedby";
+    box.className = "glass lock-glass";
+    box.setAttribute("data-lens", "");
     box.setAttribute("role", "alert");
-    // one row across the plate: the lock with its word and what it waits on, then the three steps joined by dashed arrows
-    box.innerHTML = `<div class="shl-hero"><svg class="shl-ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="shl-r0" cx="60" cy="60" r="56"/><circle class="shl-arc" cx="60" cy="60" r="56"/>`
-      + `<g class="shl-glyph" transform="translate(60 60) scale(3.6) translate(-12 -12)">${LOCK_PATH}</g></svg>`
-      + `<div><p class="shl-word">Locked</p><p class="shl-wait">Waiting for sign-in</p></div></div>`
-      + `<div class="shl-path"><div class="shl-node"><div class="way shl-row">${STEP_ICON.run}<p class="kicker">Run in a terminal</p><code>splice console</code>`
-      // the one act left on the page stands at the console's own act height, never the small one
-      + `<button class="act quiet" type="button">Copy</button></div></div><span class="shl-link" aria-hidden="true"></span>`
-      + `<div class="shl-node"><div class="shl-row">${STEP_ICON.tab}<p class="kicker">A tab opens</p></div><p class="shl-say">Signs this browser in</p></div><span class="shl-link" aria-hidden="true"></span>`
-      + `<div class="shl-node"><div class="shl-row">${STEP_ICON.lift}<p class="kicker">The lock lifts</p></div><p class="shl-say pending">Page reads again</p></div></div>`;
-    const copy = box.querySelector("button"), way = box.querySelector(".way");
+    box.innerHTML = `<div class="lock-state"><span class="lamp ring live"></span><div><p class="lock-word">Locked</p><p class="lock-wait">Waiting for sign-in</p></div></div>`
+      + `<ol class="lock-steps"><li class="lock-step"><span class="eyebrow">Run in a terminal</span><span class="lock-way"><code class="lock-cmd">splice console</code>`
+      + `<button class="btn press" type="button">Copy</button></span></li>`
+      + `<li class="lock-step"><span class="eyebrow">A tab opens</span><span class="lock-say">Signs this browser in</span></li>`
+      + `<li class="lock-step"><span class="eyebrow">The lock lifts</span><span class="lock-say">Page reads again</span></li></ol>`;
+    const copy = box.querySelector("button"), way = box.querySelector(".lock-way");
     copy.addEventListener("click", async (e) => {
       e.stopPropagation();
-      let said = DRAW.result("Copied", "good");
+      const said = document.createElement("span");
+      said.className = "lock-said";
+      said.textContent = "Copied";
       // one phrase for a copy that did not land, the one the request pane uses
-      try { await navigator.clipboard.writeText("splice console"); } catch { said = DRAW.result("Could not copy", "bad"); }
-      way.querySelector(".result")?.remove();
-      copy.insertAdjacentHTML("afterend", said);
-      setTimeout(() => way.querySelector(".result")?.remove(), 1600);
+      try { await navigator.clipboard.writeText("splice console"); } catch (err) { recordError("api.copyCommand", err); said.textContent = "Could not copy"; said.dataset.tone = "bad"; }
+      way.querySelector(".lock-said")?.remove();
+      way.append(said);
+      setTimeout(() => said.remove(), 1600);
     });
-    (main.querySelector(":scope > .head") || main.firstChild)?.after(box);
+    const centre = field.querySelector(".centre") || field;
+    const head = centre.querySelector(":scope > .head");
+    if (head) head.after(box); else centre.prepend(box);
+
+    return box;
+  }
+  function lock() {
+    const field = document.querySelector("main.field");
+    if (!field || field.querySelector(".lock-glass")) return;
+    document.body.classList.add("locked");
+    held(deckLock(field));
+  }
+  /** The lock lifts the moment another tab of this browser stores the console key. */
+  function held(box) {
     addEventListener("storage", function lifted(e) {
       if (e.key !== STORE || !e.newValue) return;
       removeEventListener("storage", lifted);
@@ -83,7 +101,7 @@ const API = (() => {
   // it did. The pilot's own calls are not counted: its ask is always open.
   let pending = 0;
   // WHAT THE SHELL READS, IT READS ONCE WITH THE PAGE (Oct 27). The top bar's links carry what waits behind them
-  // (kit.js markNav), which takes the sessions and the commands' live turns, and the page beside it often has just
+  // (the need float), which takes the sessions and the commands' live turns, and the page beside it often has just
   // read the same. The newest answer to each of those reads is kept here, and any of them landing is announced, so the
   // bar redraws off the page's own read the moment it lands, and reads for itself only when no page has lately.
   const KEPT = /^\/api\/(?:sessions|heads|heads\/[^/]+\/turns\/live)$/;
@@ -195,7 +213,7 @@ const API = (() => {
       const res = await fetch(listing && goneMark ? `${SESSIONS}?gone=${goneMark}` : path, init);
       const text = await res.text();
       let parsed = null;
-      try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+      try { parsed = text ? JSON.parse(text) : null; } catch (err) { if (!(err instanceof SyntaxError)) throw err; parsed = null; }
       if (listing && res.ok) {
         const whole = wholeSessions(parsed);
         // The daemon left out rows this page no longer holds: ask once more with no mark, which sends them all.
@@ -205,9 +223,9 @@ const API = (() => {
       if (res.status === 401 && !signal?.aborted) lock();
       const answer = { ok: res.ok, status: res.status, body: parsed };
       if (method === "GET") hear(path, answer);
-      if (method === "GET" && res.ok && path === "/api/accounts" && typeof DRAW !== "undefined") DRAW.loginRoster(parsed?.accounts);
       return answer;
-    } catch {
+    } catch (err) {
+      recordError(`api.${method}.${path}`, err);
       return { ok: false, status: 0, body: null };
     } finally {
       if (counted) pending--;
@@ -229,7 +247,7 @@ const API = (() => {
       for (const item of pending) {
         if (!canStart()) break;
         let answer;
-        try { answer = await resend(item, retryClient, canStart); } catch { break; }
+        try { answer = await resend(item, retryClient, canStart); } catch (err) { recordError("api.retryCapacity", err); break; }
         if (!current() || inheritedSignal?.aborted || parentSignal?.aborted) break;
         if (!Number.isInteger(answer?.status) || answer.status <= 0) break;
         completed.push({ item, answer });
@@ -254,7 +272,7 @@ const API = (() => {
       }
       const reason = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)))?.reason;
       return typeof reason === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(reason) && allowed.slice(0, 16).includes(reason) ? { reason } : null;
-    } catch { return null; }
+    } catch (err) { recordError("api.blobRefusal", err); return null; }
     finally { reader.releaseLock(); }
   }
   const client = (signal, maySend = () => true) => ({
@@ -269,7 +287,7 @@ const API = (() => {
         const res = await fetch(path, { signal, headers: { Authorization: `Bearer ${localStorage.getItem(STORE) || ""}` } });
         if (res.status === 401 && !signal?.aborted) lock();
         return { ok: res.ok, status: res.status, body: res.ok ? await res.blob() : await blobRefusal(res, options) };
-      } catch { return { ok: false, status: 0, body: null }; }
+      } catch (err) { recordError(`api.blob.${path}`, err); return { ok: false, status: 0, body: null }; }
       finally { pending--; }
     },
     // a read that answers at once with what is ready, marking what splice is still reading, rather than waiting on it
@@ -286,6 +304,8 @@ const API = (() => {
     scoped: (nextSignal) => client(signal ? AbortSignal.any([signal, nextSignal]) : nextSignal, maySend),
     retryCapacity: (refusals, current, resend, parentSignal, phase) => retryCapacity(refusals, current, resend, parentSignal, signal, phase),
     recent,
+    recordError,
+    handledErrors,
   });
   return client();
 })();
@@ -297,10 +317,10 @@ const API = (() => {
 // for five minutes over a sign-in a restarted splice no longer held; and only Accounts said in what way one had
 // failed (the whole login state machine was reported broken). The steps are here once. A page brings what
 // is its own: where its sign-in starts (how), the object it draws from (s), and what it does as the sign-in changes (on).
-//   how: { start: the POST that begins it, body, poll: the head its status is read under, native: Claude Code's own
-//          sign-in, which takes a pasted code; an add's sign-in is carried by its add instead: watch, the GET that
-//          answers it as sign_in, and end, the DELETE that ends it }
-//   s:   { how, state: "wait" | "ending" | "fail", id, url, code, by: "code" | "paste" | "browser", swapped, fail, why }
+//   how: { start: the POST that begins it, body, poll: the head its status is read under; whether
+//          the sign-in takes a pasted code is splice's to say. An add's sign-in is carried by its add instead:
+//          watch, the GET that answers it as sign_in, and end, the DELETE that ends it }
+//   s:   { how, state: "wait" | "ending" | "fail", id, url, code, by: "code" | "paste" | "browser" | "restart", swapped, fail, why }
 //   on:  { held(): the page still shows this sign-in, draw(), done(status), failed(status) }
 const SIGNIN = (() => {
   // A failed sign-in says its kind in a word or two where it was pressed, with splice's own sentence beside the word:
@@ -312,9 +332,17 @@ const SIGNIN = (() => {
     file: { word: "File error" }, config: { word: "Config error" }, expired: { word: "Expired", retry: true },
     stopped: { word: "Stopped", retry: true }, cancelled: { word: "Cancelled", retry: true },
     already_added: { word: "Already added", pulse: true }, other_account: { word: "Other account", retry: true },
+    needs_restart: { word: "Restart splice" }, // signed in, and a Try again would sign in a second time
   };
   // splice holds no sign-in under this id: it restarted since, and the sign-in ended with the daemon that ran it
   const STOPPED = { failure_kind: "stopped", failure_reason: "splice restarted, and this sign-in ended with it" };
+  // A login the running command does not hold is read when splice starts, so splice restarts for it (LoginSessions.kt
+  // landNew) and the sign-in reads restarting. It has landed once the next splice answers, which knows no such sign-in
+  // and so answers 404. Until Nov 19, 2026 a ChatGPT login added here closed its tile as done while the command went on
+  // without it, neither listed nor used, until someone restarted splice by hand. One that has not answered for this
+  // many seconds says so: a restart by hand takes a few.
+  const BACK_WAIT = 90;
+  const NOT_BACK = { failure_kind: "needs_restart", failure_reason: "You are signed in, and splice stopped to restart for the login and has not answered since. Run splice restart in a terminal." };
   const NOT_CANCELLED = "splice did not answer, so the sign-in may still be open. Try again starts a new one in its place.";
   // one sign-in on splice: read with GET, ended with DELETE (LoginRoutes.kt)
   const at = (s, id) => `/api/auth/${encodeURIComponent(s.how.poll)}/login/${encodeURIComponent(id)}`;
@@ -322,6 +350,7 @@ const SIGNIN = (() => {
   // An add's answer carries its sign-in inside it (AddViews.kt:63); a command's sign-in answers as itself.
   const read = (s, body) => (s.how.watch ? body?.sign_in || {} : body);
   const quiet = (s) => clearTimeout(s?.timer);
+  const stopTabWatch = (s) => { clearInterval(s?.tabTimer); if (s) s.tabTimer = null; };
   // A sign-in the page stopped showing without ending it (its card, pane or form went) ends on splice too, so none
   // stays open there with nobody to finish or cancel it. Nobody waits on that answer.
   function gone(s, on, gen) {
@@ -331,14 +360,57 @@ const SIGNIN = (() => {
   }
   function leave(s, id = s.id) {
     quiet(s);
+    stopTabWatch(s);
+    unopened(s);
     const path = s.state === "wait" ? endPath(s, id) : null;
     Object.assign(s, { state: "left", gen: (s.gen || 0) + 1 });
     if (path) API.del(path);
   }
+  // The provider's page opens by itself. A browser lets a page open a tab only while the press that asked for it is
+  // being handled, and splice names the page's address a moment later, so the tab opens on the press, empty, and goes
+  // to the page once splice says it (seen). A browser that refuses the tab leaves Open sign-in to do it, as before.
+  // A sign-in that ends before it has a page closes its empty tab (unopened). Closing the provider's tab while the
+  // sign-in is still waiting sets tabClosed so the console names what happened and offers to open the page again.
+  function checkTabClosed(s, on) {
+    if (s.state !== "wait" || !s.tab || !s.tabAt) return;
+    if (s.tab.closed) {
+      stopTabWatch(s);
+      s.tab = null;
+      if (!s.tabClosed) { s.tabClosed = true; if (on.held()) on.draw(); }
+    }
+  }
+  function watchTab(s, on) {
+    stopTabWatch(s);
+    if (!s.tab || !s.tabAt || s.state !== "wait") return;
+    const gen = s.gen;
+    s.tabTimer = setInterval(() => {
+      if (s.state !== "wait" || s.gen !== gen || !s.tab) { stopTabWatch(s); return; }
+      checkTabClosed(s, on);
+    }, 250);
+  }
+  function opened(s, on) {
+    if (!s.tab || s.tab.closed || !s.url || s.tabAt === s.url) return;
+    try { s.tab.location.href = s.url; s.tabAt = s.url; s.tabClosed = false; watchTab(s, on); } catch (err) { API.recordError("signin.navigateTab", err); s.tab = null; }
+  }
+  function reopen(s, on) {
+    if (!s.url || s.state !== "wait") return;
+    let tab = null;
+    try { tab = window.open(s.url, "_blank"); if (tab) tab.opener = null; } catch (err) { API.recordError("signin.reopenTab", err); tab = null; }
+    if (tab) { s.tab = tab; s.tabAt = s.url; s.tabClosed = false; watchTab(s, on); }
+    if (on.held()) on.draw();
+  }
+  function unopened(s) {
+    stopTabWatch(s);
+    if (s.tab && !s.tabAt && !s.tab.closed) s.tab.close();
+    s.tab = null; s.tabAt = null;
+  }
   /** Starts the sign-in, or starts it again in place after one that failed. */
   async function start(s, on) {
     quiet(s);
-    Object.assign(s, { state: "wait", by: s.how.native ? "paste" : "browser", code: null, url: null, id: null, fail: null, why: "", gen: (s.gen || 0) + 1 });
+    unopened(s);
+    let tab = null;
+    try { tab = window.open("about:blank", "_blank"); if (tab) tab.opener = null; } catch (err) { API.recordError("signin.openTab", err); tab = null; }
+    Object.assign(s, { state: "wait", by: "browser", code: null, url: null, id: null, label: null, fail: null, why: "", back: null, down: 0, gen: (s.gen || 0) + 1, tab, tabAt: null, tabClosed: false, tabTimer: null });
     on.draw();
     const gen = s.gen, res = await API.post(s.how.start, s.how.body || {});
     if (!on.held() || s.gen !== gen) {
@@ -355,27 +427,44 @@ const SIGNIN = (() => {
   }
   /** Takes up a sign-in splice already holds (GET /api/auth/logins), as a page opened after it began. */
   function adopt(s, on, status) {
-    Object.assign(s, { state: "wait", by: s.how.native ? "paste" : "browser", code: null, url: null, id: status.id, gen: (s.gen || 0) + 1 });
+    Object.assign(s, { state: "wait", by: "browser", code: null, url: null, id: status.id, label: null, back: null, down: 0, tabClosed: false, gen: (s.gen || 0) + 1 });
     seen(s, on, status);
   }
   // one status answer: show its step, land, fail, or ask again in a second
   function seen(s, on, st) {
     if (s.state !== "wait") return;
     if (st?.state === "failed") { fail(s, on, st); return; }
-    if (st?.state === "signed_in" || st?.state === "live_after_restart") { quiet(s); s.state = "done"; on.done(st); return; }
+    if (st?.state === "signed_in" || st?.state === "live_after_restart") { land(s, on, st); return; }
+    if (st?.state === "restarting") { // signed in, and splice is restarting for it: nothing is left to open, type or cancel
+      const first = !s.back;
+      unopened(s);
+      Object.assign(s, { back: st, down: 0, by: "restart", url: null, code: null, tabClosed: false });
+      if (first) on.draw();
+      ask(s, on);
+      return;
+    }
     const url = st?.verification_uri || st?.browser_url || null, code = st?.user_code || null;
     // The step is splice's to say: a code to type on the provider's page, a code that page shows to paste back here
     // (paste_code: Claude Code's own sign-in, whichever card started it), or a page that finishes by itself. Until
     // Nov 11, 2026 the page decided the paste step from which card was pressed, and only a command's own Claude Code
     // login had the field: an added Claude login signed in again, and + Add account, opened the same page and left
     // its code with nowhere to go. An add's sign-in takes no code (code, below).
-    const paste = !s.how.watch && (st?.paste_code || s.how.native);
+    const paste = !s.how.watch && !!st?.paste_code;
     const by = code ? "code" : paste ? "paste" : "browser";
     const changed = url !== s.url || by !== s.by || code !== s.code;
-    s.swapped = !!(s.code && code && code !== s.code); // a device code that expired is replaced (DeviceLoginFlow.kt:88-93)
+    s.swapped = !!(s.code && code && code !== s.code); // a device code that expired is replaced (Kimi, Muse: DeviceLoginFlow)
     Object.assign(s, { url, by, code });
+    opened(s, on);
     if (changed) { on.draw(); s.swapped = false; }
     ask(s, on);
+  }
+  function land(s, on, st) {
+    quiet(s);
+    unopened(s);
+    s.label = typeof st?.label === "string" && st.label ? st.label : null;
+    s.tabClosed = false;
+    s.state = "done";
+    on.done(st);
   }
   // Asks splice how the sign-in stands, a second from now. Only splice's answer ends it here: a read splice does not
   // answer keeps the page waiting, and a splice that restarted, and so knows no such sign-in, says that. Until Nov 11,
@@ -389,13 +478,15 @@ const SIGNIN = (() => {
       const res = await API.get(s.how.watch || at(s, s.id));
       if (gone(s, on, gen) || s.turn !== turn) return;
       if (res.ok) { seen(s, on, read(s, res.body)); return; }
-      if (res.status === 404) { fail(s, on, STOPPED); return; }
+      if (res.status === 404) { if (s.back) land(s, on, s.back); else fail(s, on, STOPPED); return; }
+      if (s.back && ++s.down > BACK_WAIT) { fail(s, on, NOT_BACK); return; }
       ask(s, on);
     }, 1000);
   }
   /** Ends the sign-in here as failed, in splice's words: its status, or the answer of a call splice refused. */
   function fail(s, on, st = null) {
     quiet(s);
+    unopened(s);
     const why = st?.failure_reason ?? st?.error;
     Object.assign(s, { state: "fail", fail: FAILS[st?.failure_kind] || FAILS.not_completed, why: typeof why === "string" ? why.trim() : "" });
     on.failed(st);
@@ -407,6 +498,7 @@ const SIGNIN = (() => {
   async function cancel(s, on) {
     if (s.state === "ending") return false;
     quiet(s);
+    unopened(s);
     const path = s.state === "wait" ? endPath(s, s.id) : null;
     // a start still on its way is ended when it answers (start)
     Object.assign(s, { state: path ? "ending" : "left", gen: (s.gen || 0) + 1 });
@@ -427,5 +519,5 @@ const SIGNIN = (() => {
     if (!res.ok) { API.del(at(s, s.id)); fail(s, on, res.body); return; }
     seen(s, on, res.body);
   }
-  return { FAILS, start, adopt, cancel, code, fail, quiet };
+  return { FAILS, start, adopt, reopen, cancel, code, fail, quiet };
 })();

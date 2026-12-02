@@ -213,9 +213,10 @@ private class CacheHead(cache: ReasoningCache) {
 /** [work]'s result, or a failure saying [what] waited on the disk. */
 private fun <T> finished(work: Future<T>, what: String): T = try {
     work.get(BOUND_SECONDS, TimeUnit.SECONDS)
-} catch (_: TimeoutException) {
+} catch (failure: TimeoutException) {
     throw AssertionError(
         "$what did not finish within ${BOUND_SECONDS}s while a reasoning-cache record was held on the disk",
+        failure,
     )
 }
 

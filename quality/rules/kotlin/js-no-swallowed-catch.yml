@@ -1,0 +1,47 @@
+# NO SWALLOWED EXCEPTIONS — JavaScript catch clauses in app/src/main/resources/.
+# Every catch clause must bind an error parameter (no bare `catch {}`), must not name it `_`/`_*`/
+# `ignore*`/`expected*`, must have at least one non-comment statement, and must not use a disguised
+# no-op (`void e`, `const _ = e`, `let _ = e`).
+id: js-no-swallowed-catch
+language: javascript
+severity: error
+message: "Swallowed or bare catch block in JavaScript — bind and genuinely handle, propagate, or log the caught error."
+note: >
+  Replace bare `catch { ... }`, `catch (_e) { ... }`, and empty/comment-only catch blocks with a
+  named error binding that logs, surfaces, or rethrows the failure.
+files:
+  - "app/src/main/resources/**/*.js"
+rule:
+  kind: catch_clause
+  any:
+    # (a) bare `catch { ... }` with no parameter
+    - not:
+        has:
+          field: parameter
+          pattern: $_
+    # (b) ignored parameter name: _, _e, ignored, expected
+    - has:
+        field: parameter
+        regex: '^(_.*|[Ii]gnore.*|[Ee]xpected.*)$'
+    # (c) empty or comment-only catch body
+    - has:
+        field: body
+        kind: statement_block
+        not:
+          has:
+            pattern: $_
+            not:
+              kind: comment
+    # (d) disguised no-ops discarding the bound catch parameter $E
+    - all:
+        - has:
+            field: parameter
+            pattern: $E
+        - has:
+            field: body
+            has:
+              stopBy: end
+              any:
+                - pattern: void $E
+                - pattern: const _ = $E
+                - pattern: let _ = $E

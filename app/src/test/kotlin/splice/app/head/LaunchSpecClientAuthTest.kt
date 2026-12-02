@@ -103,16 +103,17 @@ class LaunchSpecClientAuthTest {
 
     // Failure-handling slice 5 (2026-10-27): a turn that meets a limit holds in its own request, up to seven days,
     // so the client's request timeout outlives the head's whole-turn cap (600 s here) and the longest hold together.
-    // Every request names that timeout to the head in its wall header, so a hold fits inside it; the person's own
-    // custom headers ride along, and a wall header of theirs gives way to the launch's.
+    // Every request names that timeout to the head in its wall header, so a hold fits inside it. #791: the recipe
+    // names splice's own headers alone; the launcher puts the caller's before them in the shell (ShimHeadersTest), so
+    // the daemon's own environment never stands in for the caller's.
     @Test
     fun `every launch plants a client timeout longer than the longest hold, and the wall`(@TempDir tmp: Path) {
         val built = factory(tmp).launchSpecFor(build(tmp, Dialect.OPENAI_RESPONSES), 3099, forwardClientAuth = false)
         val spec = built.copy(trees = HeadTrees(tmp.resolve(".claude-held")))
-        val ambient = "x-team: blue\nx-splice-client-wall-ms: 5"
+        val daemonOwn = "x-team: blue\nx-splice-client-wall-ms: 5"
         val service = LaunchService(
             ClaudeConfigMaterializer(tmp.resolve("home")),
-            envReader = EnvReader { name -> ambient.takeIf { name == "ANTHROPIC_CUSTOM_HEADERS" } },
+            envReader = EnvReader { name -> daemonOwn.takeIf { name == "ANTHROPIC_CUSTOM_HEADERS" } },
         )
 
         val launched = service.launchOutcome(spec, emptyList(), dangerouslySkipPermissions = false)
@@ -120,8 +121,16 @@ class LaunchSpecClientAuthTest {
 
         val timeout = env.getValue("API_TIMEOUT_MS").toLong()
         assertTrue(timeout > 600_000L + 7.days.inWholeMilliseconds, "timeout $timeout")
+        // #706: every request also names the window this process was launched with, since a resumed session id
+        // can carry another launch's window in the head's registry.
+        val window = env.getValue("CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+        val owner = env.getValue("SPLICE_FOREGROUND_OWNER")
         assertEquals(
-            listOf("x-team: blue", "x-splice-client-wall-ms: $timeout"),
+            listOf(
+                "x-splice-client-wall-ms: $timeout",
+                "x-splice-client-window: $window",
+                "x-splice-launch-owner: $owner",
+            ),
             env.getValue("ANTHROPIC_CUSTOM_HEADERS").lines(),
         )
     }
@@ -129,24 +138,19 @@ class LaunchSpecClientAuthTest {
     // PR #247 review, Oct 29 (security): a head that forwards the caller's own login and holds logins of its own
     // serves only a caller proven splice's. A session launched on it names the head's turn key in the launch proof
     // header, among its custom headers. A translated head's session, whose bearer is the turn key already, names
-    // none, and a proof an outer session passes down never rides along, on either.
+    // none. A proof an outer session passes down is dropped by the launcher (ShimHeadersTest).
     @Test
     fun `a session on a head that forwards its own login names the turn key as its proof, and no other`(
         @TempDir tmp: Path,
     ) {
         val mgmt = MgmtKey(StatePaths(baseOverride = tmp))
-        val ambient = "x-team: blue\nx-splice-launch-proof: from-an-outer-session"
-        val service = LaunchService(
-            ClaudeConfigMaterializer(tmp.resolve("home")),
-            envReader = EnvReader { name -> ambient.takeIf { name == "ANTHROPIC_CUSTOM_HEADERS" } },
-        )
+        val service = LaunchService(ClaudeConfigMaterializer(tmp.resolve("home")))
         val proofs = { forward: Boolean ->
             val spec = factory(tmp, mgmtKey = mgmt)
                 .launchSpecFor(build(tmp, Dialect.ANTHROPIC_PASSTHROUGH), 3099, forwardClientAuth = forward)
                 .copy(trees = HeadTrees(tmp.resolve(".claude-held")))
             val launched = service.launchOutcome(spec, emptyList(), dangerouslySkipPermissions = false)
             val headers = (launched as LaunchOutcome.Ready).recipe.env.getValue("ANTHROPIC_CUSTOM_HEADERS").lines()
-            assertTrue("x-team: blue" in headers, "the person's own headers ride along: $headers")
             headers.filter { it.startsWith("x-splice-launch-proof", ignoreCase = true) }
         }
 
@@ -223,22 +227,24 @@ class LaunchSpecClientAuthTest {
     fun `launch spec exposes labels only for the head catalog`(@TempDir tmp: Path) {
         val shown = ModelEntry(id = "shown", label = "Shown", contextWindow = 500_000)
         val hidden = ModelEntry(id = "hidden", label = "Hidden", contextWindow = 256_000)
-        val base = build(tmp, Dialect.ANTHROPIC_PASSTHROUGH)
-        val ctx = base.copy(
-            head = base.head.copy(
-                pinnedModel = shown.id,
-                models = listOf(HeadModel(shown.id, slot = "opus")),
-            ),
-            providerCfg = base.providerCfg.copy(models = listOf(hidden, shown)),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-splice--",
-                models = listOf(shown),
-                defaultContextWindow = shown.contextWindow,
-                pinnedModel = shown.id,
-            ),
+        val base = build(tmp, Dialect.OPENAI_CHAT)
+        val head = base.head.copy(
+            pinnedModel = shown.id,
+            models = listOf(HeadModel(shown.id, slot = "opus")),
+            claude = base.head.claude.copy(configDir = "$tmp/.claude-labels"),
         )
+        val provider = base.providerCfg.copy(
+            auth = AuthConfig(kind = "api-key", env = "FIXTURE_KEY"),
+            models = listOf(hidden, shown),
+        )
+        val inputs = HeadBuildInputs(ConfigService(StatePaths(baseOverride = tmp)), SignInPlanner())
+        val ctx = inputs.providerContext(base.key, head, provider, legacyKnobsGovern = false)
+        val spec = factory(tmp).launchSpecFor(ctx, 3099, forwardClientAuth = false)
+        val launch = LaunchService(ClaudeConfigMaterializer(tmp.resolve("home")))
+            .launchOutcome(spec, emptyList(), dangerouslySkipPermissions = false) as LaunchOutcome.Ready
 
-        val spec = factory(tmp).launchSpecFor(ctx, 3099, forwardClientAuth = true)
+        assertEquals(shown.id, launch.recipe.env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
+        assertEquals(shown.label, launch.recipe.env["ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"])
 
         assertEquals(listOf(shown.id), spec.models.availableModelIds)
         assertEquals(mapOf(shown.id to shown.label), spec.models.modelLabels)

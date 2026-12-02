@@ -11,7 +11,7 @@ internal class BudgetLines {
     /** Every budget as a table, amounts in USD. */
     fun budgets(reply: JsonObject): String {
         val rows = (reply["budgets"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        if (rows.isEmpty()) return "no budgets; `splice server budget set --person <email> --daily-usd N` sets one"
+        if (rows.isEmpty()) return "no budgets; `splice server budget set --person <owner-id> --daily-usd N` sets one"
         return TextTable(COLUMNS.keys.toList()).of(rows.map { row -> COLUMNS.values.map { cell(row, it) } })
     }
 

@@ -75,26 +75,28 @@ launch_recipe() { # head port
     --data '{"dangerouslySkipPermissions":"","args":[]}' "http://127.0.0.1:$CONTROL_PORT/launch/$1" \
     | bun "$TOPOLOGY_CHECKS" launch-recipe "$2"
 }
-step "launch recipe: claudex base URL + API_TIMEOUT_MS > 900s" launch_recipe claudex "$CODEX_HEAD_PORT"
-step "launch recipe: mockchat base URL + API_TIMEOUT_MS > 900s" launch_recipe mockchat "$CHAT_HEAD_PORT"
+step "launch recipe: claudex base URL + API_TIMEOUT_MS > 900s" launch_recipe claudex "$CONTROL_PORT"
+step "launch recipe: mockchat base URL + API_TIMEOUT_MS > 900s" launch_recipe mockchat "$CONTROL_PORT"
 
 # ── 7b. per-head model roster + window, packaging, the turn key (head_contract in lib.sh) ─────
-step "head contract + packaging: claudex (gpt-5-codex @272k, status line, /login)" head_contract claudex gpt-5-codex 272000 "gpt-5-codex:272000"
-step "head contract + packaging: mockchat (mock-chat @128k, status line, /login)" head_contract mockchat mock-chat 128000 "mock-chat:128000"
-step "head contract + packaging: mockchat2 (mock-chat-2 @64k + a 128k row, status line, /login)" head_contract mockchat2 mock-chat-2 64000 "mock-chat-2:64000,mock-chat-2-big:128000"
+step "head contract + packaging: claudex (claude-codex--gpt-5-codex @272k, status line, /login)" head_contract claudex claude-codex--gpt-5-codex 272000 "gpt-5-codex:272000"
+step "head contract + packaging: mockchat (claude-mockchat--mock-chat @128k, status line, /login)" head_contract mockchat claude-mockchat--mock-chat 128000 "mock-chat:128000"
+step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, status line, /login)" head_contract mockchat2 claude-mockchat2--mock-chat-2 64000 "mock-chat-2:64000"
 
 # ── 7c. the daemon's status line on a SCALED row ─────────────────────────────────────────────
 # Claude Code fixes its context window per process (the pinned row's) and splice scales the counts
 # it reports so any other row compacts at its own window, so the blob Claude Code pipes back is in
-# client units. On the 128k row of the 64k mockchat2 session, 32000 reported tokens are 64000
-# real ones: the bar must read the row's label and "64k/128k", not "32k/64k". The pinned row is the
-# control: nothing changes. Posted with the management bearer, as the installed status-line command does.
-statusline_row() { # head model expected-fragment...
-  local head="$1" model="$2" line; shift 2
+# client units. The daemon reads a post back to real units only from a reply it served, so the
+# scaled check drives a real turn on the 128k row of the 64k mockchat2 session first: the mock bills
+# 12 input tokens, the reply reports 6 (64k client / 128k row), and posting those 6 back must read
+# "12/128k" under the row's label, not the client's 6/64k. A post that matches no served reply
+# carries no factor the daemon can trust and is shown as sent: the pinned row is that control.
+# Posted with the management bearer, as the installed status-line command does.
+statusline_row() { # head model session usage-json expected-fragment...
+  local head="$1" model="$2" session="$3" usage="$4" line; shift 4
   line="$(curl_mgmt --data-binary @- "http://127.0.0.1:$CONTROL_PORT/statusline/$head" <<EOF | strip_ansi
-{"model":{"id":"$model","display_name":"$model"},
- "context_window":{"context_window_size":64000,"used_percentage":50,
-   "current_usage":{"input_tokens":2000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}}}
+{"session_id":"$session","model":{"id":"$model","display_name":"$model"},
+ "context_window":{"context_window_size":64000,"used_percentage":50,"current_usage":$usage}}
 EOF
 )"
   printf '%s\n' "$line"
@@ -103,8 +105,19 @@ EOF
     grep -qF -- "$frag" <<<"$line" || { echo "status line lacks '$frag'"; return 1; }
   done
 }
-step "status line: the scaled 128k row shows its label and real window" statusline_row mockchat2 mock-chat-2-big "Chat 2 big (mock)" "64k/128k" "50%"
-step "status line: the pinned 64k row is untouched" statusline_row mockchat2 mock-chat-2 "Chat 2 (mock)" "32k/64k" "50%"
+scaled_row() {
+  local session="statusline-scaled-row" usage
+  usage="$(curl_mgmt -f -X POST "http://127.0.0.1:$CHAT2_HEAD_PORT/v1/messages" \
+    -H 'Content-Type: application/json' -H "x-claude-code-session-id: $session" \
+    -d '{"model":"claude-mockchat2--mock-chat-2-big","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}' |
+    bun -e 'const u = JSON.parse(await Bun.stdin.text()).usage ?? {}; console.log(JSON.stringify({input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0}))')" || {
+    echo "no turn on the 128k row"; return 1; }
+  echo "reply usage: $usage"
+  statusline_row mockchat2 mock-chat-2-big "$session" "$usage" "Chat 2 big (mock)" "12/128k"
+}
+step "status line: a scaled 128k row reads its served reply back as its label, real count and real window" scaled_row
+step "status line: the pinned 64k row shows an unmatched post as sent" statusline_row mockchat2 mock-chat-2 statusline-pinned-row \
+  '{"input_tokens":2000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0}' "Chat 2 (mock)" "32k/64k" "50%"
 
 # ── 8. the real wrapper: Claude Code itself, print mode, through the head, to the mock ───────
 daemon_down() {
@@ -254,8 +267,8 @@ step "cross-head ListAgents: claude-mockchat2 lists a session held on claude-moc
 example_heads() { # example.toml
   for _ in $(seq 1 60); do curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" >/dev/null 2>&1 && break; sleep 1; done
   curl -s -m 3 "http://127.0.0.1:$CONTROL_PORT/health"; echo
-  curl_mgmt "http://127.0.0.1:$CONTROL_PORT/api/heads" > "$OUT/example-heads.json" || return 1
-  MGMT_KEY="$(mgmt)" bun "$TOPOLOGY_CHECKS" example-heads "$1" "$OUT/example-heads.json" "$CONTROL_PORT" "$HOME"
+  curl_mgmt "http://127.0.0.1:$CONTROL_PORT/api/gateway" > "$OUT/example-gateway.json" || return 1
+  MGMT_KEY="$(mgmt)" bun "$TOPOLOGY_CHECKS" example-heads "$1" "$OUT/example-gateway.json" "$CONTROL_PORT" "$HOME"
 }
 example_topology() {
   local example="$REPO/app/src/main/resources/splice.example.toml" live="$HOME/.config/splice/splice.toml" rc=0
@@ -303,9 +316,9 @@ add_second_step() {
   out="$(splice add api-key --name mockchat3 --base-url "http://127.0.0.1:$CHAT_MOCK_PORT" --model mock-chat:128000 --yes </dev/null 2>&1 | strip_ansi)" || {
     printf '%s\n' "$out" | tail -20; return 1; }
   printf '%s\n' "$out" | tail -12
-  grep -q '^\[heads\.mockchat3\]' "$HOME/.config/splice/splice.toml" || { echo "no mockchat3 head saved"; return 1; }
-  grep -q '^\[heads\.mockchat\]' "$HOME/.config/splice/splice.toml" || { echo "the first mockchat head was lost"; return 1; }
-  [ -x "$HOME/.local/bin/claude-mockchat3" ] || { echo "claude-mockchat3 wrapper not linked"; return 1; }
+  grep -q '^\[providers\.mockchat3\]' "$HOME/.config/splice/splice.toml" || { echo "no mockchat3 provider saved"; return 1; }
+  grep -q '^\[providers\.mockchat\]' "$HOME/.config/splice/splice.toml" || { echo "the first mockchat provider was lost"; return 1; }
+  [ ! -e "$HOME/.local/bin/claude-mockchat3" ] || { echo "deprecated claude-mockchat3 wrapper unexpectedly linked"; return 1; }
 }
 step "splice add api-key --name <second> on a provider that already has a head" add_second_step
 
@@ -324,7 +337,7 @@ upgrade_noop_step() {
   ver="$(splice --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1)"
   [ -n "$ver" ] || ver="$(splice status </dev/null 2>&1 | strip_ansi | grep -oE 'splice [0-9][^ ]*' | head -1 | cut -d' ' -f2)"
   rm -rf "$rel"; mkdir -p "$rel"
-  cp "$ARTIFACTS/splice.jar" "$ARTIFACTS/splice-launch" "$rel/"
+  cp "$CANDIDATE_JAR" "$rel/splice.jar" && cp "$ARTIFACTS/splice-launch" "$rel/" || return 1
   (cd "$rel" && sha256sum splice.jar splice-launch > sha256sums.txt)
   before="$(sha256sum "$HOME/.local/share/splice/splice.jar" 2>/dev/null | cut -d' ' -f1)"
   out="$(SPLICE_RELEASE_BASE_URL="file://$rel" splice upgrade --to "v$ver" --now </dev/null 2>&1 | strip_ansi)"; local rc=$?
@@ -354,7 +367,7 @@ pin_step() {
   printf 'pin: %s\n' "$out"
   grep -q '"ok":true' <<<"$out" || { echo "the pin was refused"; return 1; }
   out="$(splice status </dev/null 2>&1 | strip_ansi)"
-  printf '%s\n' "$out" | grep -E 'claudex|pinned' | head -4
+  printf '%s\n' "$out" | grep -E 'codex|pinned' | head -4
   grep -q 'pinned to work' <<<"$out" || { echo "splice status does not say pinned to work"; return 1; }
   out="$(curl_mgmt -X DELETE "$url")" || return 1
   printf 'unpin: %s\n' "$out"
@@ -380,4 +393,46 @@ logs_step() {
 }
 step "splice logs --tail 5: non-empty tail" logs_step
 step "splice status: daemon running, every head listed" status_step
+
+# ── 9b. managed policy installer on real /etc/claude-code/managed-settings.json ────────────────
+# Verifies real 0644 creation with processWrapper + parentSettingsBehavior:"merge", non-destructive
+# merge preserving pre-existing admin keys with a timestamped backup, and idempotent re-runs.
+managed_settings_step() {
+  local target="/etc/claude-code/managed-settings.json" state launch out mode backup
+  state="$(resolve_state_dir)"
+  launch="$state/desktop-launch"
+  rm -f /etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.json.splice-backup-* 2>/dev/null || true
+
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  printf '%s\n' "$out"
+  [ -f "$target" ] || { echo "missing $target after --install"; return 1; }
+  mode="$(stat -c %a "$target")"
+  [ "$mode" = "644" ] || { echo "$target mode is $mode, want 644"; return 1; }
+  bun -e '
+    const obj = JSON.parse(await Bun.file(process.argv[1]).text());
+    if (obj.processWrapper !== process.argv[2]) throw new Error("unexpected processWrapper: " + obj.processWrapper);
+    if (obj.parentSettingsBehavior !== "merge") throw new Error("unexpected parentSettingsBehavior: " + obj.parentSettingsBehavior);
+  ' "$target" "$launch" || return 1
+
+  printf '{"orgPolicyKey":"keep-me","parentSettingsBehavior":"first-wins"}\n' > "$target"
+  chmod 0644 "$target"
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  printf '%s\n' "$out"
+  mode="$(stat -c %a "$target")"
+  [ "$mode" = "644" ] || { echo "merged $target mode is $mode, want 644"; return 1; }
+  bun -e '
+    const obj = JSON.parse(await Bun.file(process.argv[1]).text());
+    if (obj.orgPolicyKey !== "keep-me") throw new Error("orgPolicyKey was not preserved: " + JSON.stringify(obj));
+    if (obj.processWrapper !== process.argv[2]) throw new Error("processWrapper missing after merge");
+    if (obj.parentSettingsBehavior !== "merge") throw new Error("parentSettingsBehavior not updated to merge");
+  ' "$target" "$launch" || return 1
+  backup="$(ls -1 /etc/claude-code/managed-settings.json.splice-backup-* 2>/dev/null | head -1)"
+  [ -n "$backup" ] && grep -q '"orgPolicyKey":"keep-me"' "$backup" || { echo "missing managed-settings backup"; return 1; }
+
+  out="$(splice desktop wrapper --install </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
+  grep -q 'already hold both Splice keys' <<<"$out" || { echo "second --install was not idempotent: $out"; return 1; }
+  echo "managed-settings.json verified at $target (0644, merge + backup ok)"
+}
+step "managed policy: splice desktop wrapper --install creates 0644 /etc/claude-code/managed-settings.json and preserves existing keys on merge" managed_settings_step
+
 step "splice uninstall removes the wrappers" uninstall_step

@@ -7,6 +7,7 @@ package splice.oauth.kimi
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.oauth.AUTO
 import splice.oauth.DeviceAuthEndpoint
 import splice.oauth.DeviceAuthForm
@@ -73,9 +74,9 @@ public class LoginKimi {
             return spec
         } finally {
             if (!handedOff) {
-                Cancellables.discard(
+                HandledFailures.recordResult(
                     Cancellables.runCatchingCleanup { reservation?.close() },
-                    "a Kimi ordinal reservation is released when login spec construction fails",
+                    "oauth.kimi.release_reservation",
                 )
             }
         }

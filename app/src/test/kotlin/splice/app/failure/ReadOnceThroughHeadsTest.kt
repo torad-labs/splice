@@ -12,7 +12,9 @@ package splice.app.failure
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -28,9 +30,6 @@ import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
 import java.nio.file.Path
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** The prefix every line a person reads opens with. */
 private const val PREFIX = "[splice] "
@@ -65,7 +64,7 @@ private const val MUSE_LIMIT_BODY =
     """{"error":{"code":"rate_limit_exceeded","message":"Subscription quota exhausted. Your usage window resets """ +
         """at 2026-10-26T05:25:35Z.","resets_at":1792992335}}"""
 
-/** The Retry-After that 429 carried, in seconds: 2 h 8 min 48 s, a firm wait to a head that reads only the header. */
+/** The Retry-After that 429 carried, in seconds: 2 h 8 min 48 s. */
 private const val MUSE_RETRY_AFTER_S = 7728L
 
 /** The reset that body names, as a line says it in Chicago. */
@@ -73,11 +72,6 @@ private const val MUSE_RESET_LINE = "Oct 26, 12:25 AM"
 
 /** Muse's own reset is 2 hours out, so the clock starts before it: the window of Oct 25. */
 private val MUSE_WINDOW_START: Instant = Instant.parse("2026-10-26T03:00:00Z")
-
-/** How a line says a time, without its zone's abbreviation: month, day and clock time in Chicago, every scripted
- *  head's zone (ScriptedHeads' LINE_ZONE). */
-private val LINE_TIME: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US).withZone(ZoneId.of("America/Chicago"))
 
 /** codex's spent weekly window: its 429 names the reset and the window's own length (V4-377). */
 private const val CODEX_WEEKLY_LIMIT =
@@ -98,9 +92,15 @@ private const val MUSE_NAME = "Muse"
 
 /** llama-server's 503 while it loads the model, and its 400 for a prompt past the context it has. */
 private const val LLAMA_LOADING = """{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"""
+private val COMPACTION_TURN = buildJsonObject {
+    put("system", "Your task is to create a detailed summary of this conversation.")
+    put("messages", Json.parseToJsonElement(LATER_EXCHANGE).jsonObject.getValue("messages"))
+}
+
 private const val LLAMA_CONTEXT =
     """{"error":{"code":400,"message":"the request exceeds the available context size. try increasing the """ +
-        """context size or enable context shift","type":"exceed_context_size_error","n_ctx":4096}}"""
+        """context size or enable context shift","type":"exceed_context_size_error","n_ctx":4096,""" +
+        """"n_prompt_tokens":4608}}"""
 
 class ReadOnceThroughHeadsTest {
     // Slice 2 finding 21: in 105 of 120 runs of a cut that landed before its text, the client saw no text and the line
@@ -198,11 +198,12 @@ class ReadOnceThroughHeadsTest {
             val answer = muse.client.send()
 
             assertLine(answer, MUSE_RESET_LINE)
-            // A standard head reads the same 429 as firm from its Retry-After: the reset is that long after the answer
-            // it ended on came, whatever the body says.
-            val sibling = responses().client.send()
-            val answered = MUSE_WINDOW_START.plusMillis(provider.requests.last().at.inWholeMilliseconds)
-            assertLine(sibling, LINE_TIME.format(answered.plusSeconds(MUSE_RETRY_AFTER_S)))
+            // Without a stated quota reset, the standard reader leaves the login eligible for a recovery probe.
+            provider.script(
+                reply { status(429); header("retry-after", "$MUSE_RETRY_AFTER_S"); body(MUSE_LIMIT_BODY) },
+                reply { responsesAnswer("already recovered") },
+            )
+            assertEquals("already recovered", responses().client.send().text)
         }
     }
 
@@ -255,10 +256,69 @@ class ReadOnceThroughHeadsTest {
         }
     }
 
+    @Test
+    fun `a local runtime tells the client its input size and leaves room for a summary`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { status(400); body(LLAMA_CONTEXT) })
+            val local = localChat(replies = HeadReplies.localChat)
+
+            val answer = local.client.send(ClientRequest(maxTokens = 256, extra = COMPACTION_TURN))
+
+            assertEquals(400, answer.status)
+            assertEquals("false", answer.shouldRetry)
+            assertLine(answer, "prompt is too long: 4608 tokens > 3840")
+        }
+    }
+
+    @Test
+    fun `a summary budget that cannot fit does not ask the client to trim rounds`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            val refusal = reply { status(400); body(LLAMA_CONTEXT) }
+            provider.script(refusal, refusal)
+            val local = localChat(replies = HeadReplies.localChat)
+
+            for (maxTokens in listOf(4096, 8192)) {
+                val answer = local.client.send(ClientRequest(maxTokens = maxTokens, extra = COMPACTION_TURN))
+
+                assertEquals(400, answer.status)
+                assertEquals("false", answer.shouldRetry)
+                val line = lineOf(answer)
+                assertTrue("to summarize. Its model holds 4,096 tokens." in line, line)
+                assertFalse("prompt is too long" in line, line)
+            }
+        }
+    }
+
+    @Test
+    fun `DeepSeek on Messages reports its window and reserves the provider's larger summary allowance`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            val refusal = reply {
+                status(400)
+                body(
+                    """{"error":{"message":"This model's maximum context length is 131072 tokens. """ +
+                        """However, you requested 131074 tokens (99074 in the messages, 32000 in the completion).",""" +
+                        """"type":"invalid_request_error","param":null,"code":"invalid_request_error"}}""",
+                )
+            }
+            provider.script(refusal, refusal)
+            val client = anthropic(replies = HeadReplies.deepSeek).client
+
+            val ordinary = client.send(ClientRequest(extra = Json.parseToJsonElement(LATER_EXCHANGE).jsonObject))
+            assertEquals(400, ordinary.status)
+            assertLine(ordinary, "Its model holds 131,072 tokens.")
+
+            val compact = client.send(ClientRequest(maxTokens = 16_000, extra = COMPACTION_TURN))
+            assertEquals(400, compact.status)
+            assertLine(compact, "prompt is too long: 99074 tokens > 99072")
+        }
+    }
+
     // Muse mints a key from the login before each turn, and a mint that grants nothing is the login's own refusal, with
     // the reason it gave (MuseMintVerdict): the person reads that reason instead of being told to sign in, which is
-    // what a signed-in person was told until slice 3 (final-design.md section 12, defect 24). Until slice 5's credit
-    // hold, whose line says to renew with Muse, the line ends as today's retry does (the interim credit line).
+    // what a signed-in person was told until slice 3 (final-design.md section 12, defect 24). NeedsPayment is permanent
+    // (Family.P), so the line tells the person to renew with Muse rather than promising an automatic resend.
     @Test
     fun `an inactive Muse subscription says so and never names the login command`(
         @TempDir tmp: Path,
@@ -269,8 +329,9 @@ class ReadOnceThroughHeadsTest {
             val answer = muse.client.send()
 
             assertLine(answer, "$MUSE_NAME subscription is not active")
-            assertLine(answer, RESENDS)
+            assertLine(answer, "Renew it with $MUSE_NAME, then send the message again.")
             val line = lineOf(answer)
+            assertFalse(RESENDS in line, "a permanent subscription refusal must not promise a resend: $line")
             assertFalse(MUSE_LOGIN in line, "a signed-in person is never told to sign in again: $line")
             assertEquals(0, provider.requests.size, "a login its own mint refused sends no request")
         }

@@ -4,6 +4,8 @@
 package splice.app
 
 import splice.app.cli.AdminSupport
+import splice.app.desktop.setup.DesktopRetire
+import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.manager.ManagerHome
 import splice.client.login.DoorLogin
 import splice.core.config.InstallPaths
@@ -30,11 +32,10 @@ internal object InstallWiring {
     /** The install verbs against the operator's terminal: stdout for progress, stderr for refusals. */
     fun command(): InstallCommand = InstallCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
 
-    /** After `splice install --all` on Linux: splice's own systemd user units, laid where systemd looks for a user's
+    /** After `splice install` on Linux: splice's own systemd user units, laid where systemd looks for a user's
      *  installed units (SpliceUnits). The daemon's runs the `splice` link this install made on the JDK it ran on, and
      *  the MCP hub's are laid when its front is installed beside the jar. */
-    fun layUnits(target: String?, env: EnvReader) {
-        if (target != null && target != "--all") return
+    fun layUnits(env: EnvReader) {
         if (!linux()) return
         val output = TerminalOutput(::println)
         val folder = unitFolder(env, output)
@@ -48,26 +49,35 @@ internal object InstallWiring {
         folder.lay(if (unit == null) hub else hub + (DAEMON_UNIT_NAME to unit))
     }
 
-    /** After `splice uninstall --all` on Linux: the units splice laid are stopped, disabled and removed (UninstallUnits),
-     *  so neither the daemon nor the MCP hub starts again from the jar left on disk, and no socket holds splice's ports.
-     *  Uninstalling one head's command leaves them, since splice.toml still names that head. */
-    fun retireUnits(target: String?, env: EnvReader) {
-        if (target != null && target != "--all") return
+    /** After `splice uninstall` on Linux: the units splice laid are stopped, disabled and removed (UninstallUnits),
+     *  so neither the daemon nor the MCP hub starts again from the jar left on disk, and no socket holds splice's
+     *  ports. */
+    fun retireUnits(env: EnvReader) {
         if (!linux()) return
         val output = TerminalOutput(::println)
         UninstallUnits(unitFolder(env, output), output).retire()
     }
 
-    /** After `splice uninstall --all`: splice's /login taken out of the person's Claude folder, and only splice's
+    /** After `splice uninstall`: splice's /login taken out of the person's Claude folder, and only splice's
      *  (docs/specs/door-default.md, decision 5). A /login they wrote stays. */
-    fun retireLogin(target: String?, env: EnvReader) {
-        if (target != null && target != "--all") return
+    fun retireLogin(env: EnvReader) {
         val login = DoorLogin(UserHome.claudeDir(env), StatePaths(envReader = env).doorLoginDir)
         val output = TerminalOutput(::println)
         Cancellables.runCatchingCancellable { login.remove() }.fold(
             onSuccess = { if (it) output.line("splice: removed splice's /login from ${UserHome.claudeDir(env)}") },
             onFailure = { output.line("splice: failed to remove splice's /login: ${SafeFailureText.render(it)}") },
         )
+    }
+
+    /** After `splice uninstall`: Claude Desktop put back as it was before `splice desktop on` (DesktopRetire),
+     *  and only what splice changed there. The daemon is stopped by then, so this needs none. */
+    fun retireDesktop(env: EnvReader) {
+        val out = TerminalOutput(::println)
+        DesktopRetire(env, out).retire()
+        val launchers = SideBySideLaunchers(env)
+        Cancellables.runCatchingCancellable { launchers.removeIfManaged() }.onSuccess { removed ->
+            if (removed) out.line("splice: removed Claude (Splice) app launcher (${launchers.desktopLauncherPath()})")
+        }
     }
 
     /** The daemon's listening sockets as systemd units, which `splice restart` lays and starts so systemd holds
@@ -78,12 +88,37 @@ internal object InstallWiring {
         return ListenerSockets(unitFolder(env, output), output)
     }
 
+    /** An upgrade's aftercare, on Linux with the hub's front installed: the hub's units laid again where splice's own
+     *  differ from this release's, and `mcp-front.env` written again, as `splice install` and `splice init` lay
+     *  them. Nothing is enabled, started or restarted. Answers a line per thing that changed. */
+    fun refreshHub(env: EnvReader): List<String> {
+        if (!linux() || !frontInstalled(env)) return emptyList()
+        val said = mutableListOf<String>()
+        val output = TerminalOutput { said += it.removePrefix("splice: ") }
+        val folder = unitFolder(env, output)
+        folder.lay(HubUnits(folder, output).templates())
+        // Read, never made: an upgrade writes no splice.toml, so a missing or broken one reads as none.
+        val path = TopologyLoader.configPath(env)
+        val topology = Cancellables.runCatchingBestEffort {
+            if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)) else null
+        }.getOrNull()
+        McpFrontEnv(path.resolveSibling("mcp-front.env"))
+            .write(StatePaths(envReader = env).stateDir.resolve("mcp-hub"), AdminSupport.controlPort(topology, env))
+            ?.let { said += it.removePrefix("splice: ") }
+        return said
+    }
+
     /** The MCP hub's units, on Linux with the hub's front installed beside the jar; null anywhere else. */
     fun units(env: EnvReader): HubUnits? {
         if (!linux() || !frontInstalled(env)) return null
         val output = TerminalOutput(::println)
         return HubUnits(unitFolder(env, output), output)
     }
+
+    /** Splice's own systemd user units folder on Linux, for `splice upgrade` to refresh `splice.service`; null off
+     *  Linux (#525). */
+    fun daemonUnits(env: EnvReader): SpliceUnits? =
+        if (linux()) unitFolder(env, TerminalOutput(::println)) else null
 
     /** Splice's units folder under the user's data home, beneath the user's own folder under the config home, whose
      *  units override splice's. The record of the copies splice once wrote into the latter lives in splice's state,

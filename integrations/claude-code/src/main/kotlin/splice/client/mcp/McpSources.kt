@@ -74,8 +74,8 @@ public fun interface McpSourceReader {
 // (checks/const-single-source.ts).
 internal const val PLUGINS_DIR: String = "plugins"
 internal const val MCP_JSON_FILE: String = ".mcp.json"
-internal const val PLUGIN_JSON_FILE: String = "plugin.json"
-internal const val CLAUDE_PLUGIN_DIR: String = ".claude-plugin"
+public const val PLUGIN_JSON_FILE: String = "plugin.json"
+public const val CLAUDE_PLUGIN_DIR: String = ".claude-plugin"
 internal const val GIT_DIR: String = ".git"
 
 // Deep enough to reach plugins/cache/<marketplace>/<plugin>/<version>/.claude-plugin/plugin.json

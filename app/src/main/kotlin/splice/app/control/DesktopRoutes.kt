@@ -3,17 +3,26 @@
 //
 //   POST /door/v1/messages[?beta=true]                  a turn, behind Desktop's key or the terminal's and no other
 //   POST /door/v1/messages/count_tokens[?beta=true]     a count, behind the same two keys
-//   POST /desktop/v1/messages[...]                      the same two routes at the door's path before 0.6.4, for a
-//                                                       Desktop set up then and a `claude` session started then
+//   GET  /door/v1/models[?limit=&after_id=]             the Splice gateway's model list, as Claude Desktop's and
+//                                                       Claude Code's discovery read it (DoorCatalog/GatewayModels),
+//                                                       behind the same two keys
+//   ... /desktop/v1/...                                 the same three routes at the door's path before it had two
+//                                                       callers, for a Desktop set up then
 //   GET  /api/desktop                                   what `splice desktop` says, behind the management key
-//   POST /api/desktop/on                                `splice desktop on`, answered with what to set in Desktop's
-//                                                       environment store (desktop_env); a "model" is refused
+//   POST /api/desktop/on                                {"model"?}: `splice desktop on [--model]`, which puts
+//                                                       splice's configuration in Claude Desktop (desktop-full)
 //   POST /api/desktop/off                               `splice desktop off`
-//   POST /api/desktop/rotate-key                        `splice desktop rotate-key`, with desktop_env while on
-//   GET  /api/claude                                    what `splice claude` says (docs/specs/door-default.md)
-//   POST /api/claude/door                               {"model"?}: `splice claude door [--model]`, linking
-//                                                       `claude` to splice where it is not yet (ClaudeLink)
-//   POST /api/claude/head                               `splice claude head`
+//   POST /api/desktop/rotate-key                        `splice desktop rotate-key`
+//   POST /api/desktop/publish                           re-publish inferenceModels into every Desktop library on the
+//                                                       door, including newly created side-by-side folders
+//   GET | PATCH /api/desktop/policy                     the Desktop policy keys the console sets, and setting them
+//                                                       (DesktopPolicyRoutes)
+//   GET | PATCH /api/desktop/harnesses                 which program each Desktop session runs on, by model family,
+//                                                       and choosing it (DesktopHarnessRoutes)
+//   GET  /api/claude                                   what `splice claude` says (docs/specs/door-default.md)
+//   POST /api/claude/door                               {"model"?, "path"?}: `splice claude door [--model]`,
+//                                                       linking `claude` to splice where it is not yet, for the
+//                                                       shell whose PATH `path` is (ClaudeLink)
 //
 // The door is on the control port, whose number splice.toml fixes, so its address is the same at every start. The
 // desktop key and the terminal's key each open only the door's routes, and the management and turn keys do not open
@@ -24,20 +33,23 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.api.ControlBodies
+import splice.app.control.api.desktop.DesktopHarnessRoutes
+import splice.app.control.api.desktop.DesktopPolicyRoutes
+import splice.app.control.api.desktop.HarnessTargetSource
+import splice.app.control.api.desktop.PolicyTargetSource
 import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DESKTOP_ERROR_PREFIX
 import splice.app.desktop.DESKTOP_PATH
 import splice.app.desktop.DOOR_PATH
-import splice.app.desktop.DesktopAct
 import splice.app.desktop.DesktopService
+import splice.app.desktop.setup.DesktopAct
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.http.JsonBody
@@ -48,9 +60,15 @@ internal class DesktopRoutes(
     private val ports: ConsolePorts,
     private val guard: ControlGuard,
     private val link: ClaudeLink,
+    /** Where the Desktop policy routes find the daemon's Desktop part: the daemon's own, but a test's fixture. */
+    policyTargets: PolicyTargetSource = PolicyTargetSource { ports.desktop },
+    /** Where the harness routes find the daemon's harness map: the daemon's own, but a test's fixture. */
+    harnessTargets: HarnessTargetSource = HarnessTargetSource { ports.desktop },
 ) {
     private val jsonBody = JsonBody()
     private val voice = RefusalVoice(DESKTOP_ERROR_PREFIX)
+    private val policy = DesktopPolicyRoutes(policyTargets)
+    private val harnesses = DesktopHarnessRoutes(harnessTargets)
 
     fun register(route: Route) {
         listOf(DOOR_PATH, DESKTOP_PATH).forEach { at ->
@@ -62,14 +80,22 @@ internal class DesktopRoutes(
                 val desktop = atDoor(call) ?: return@post
                 desktop.door.countTokens(call)
             }
+            route.get("$at/v1/models") {
+                val desktop = atDoor(call) ?: return@get
+                desktop.door.models(call)
+            }
         }
         route.get("/api/desktop") { guard.guarded(call) { state(call) } }
         route.post("/api/desktop/on") { guard.guarded(call) { on(call) } }
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
+        route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }
+        route.patch("/api/desktop/policy") { guard.guarded(call) { policy.patch(call) } }
+        route.get("/api/desktop/harnesses") { guard.guarded(call) { harnesses.read(call) } }
+        route.patch("/api/desktop/harnesses") { guard.guarded(call) { harnesses.patch(call) } }
         route.get("/api/claude") { guard.guarded(call) { claudeState(call) } }
         route.post("/api/claude/door") { guard.guarded(call) { toDoor(call) } }
-        route.post("/api/claude/head") { guard.guarded(call) { act(call, CLAUDE) { it.claude.toHead() } } }
     }
 
     private suspend fun state(call: ApplicationCall) {
@@ -82,44 +108,63 @@ internal class DesktopRoutes(
         JsonReply(HttpStatusCode.OK, desktop.claudeState().toString()).send(call)
     }
 
+    /** The model is checked, then `claude` linked for the caller's shell (`path`, its PATH), then the lane moved, so a
+     *  refusal at either step changes nothing. */
     private suspend fun toDoor(call: ApplicationCall) {
-        val model = JsonScalars.str(jsonBody.parse(call), "model")?.ifEmpty { null }
+        val body = jsonBody.parse(call)
+        val model = JsonScalars.str(body, "model")?.ifEmpty { null }
+        val path = JsonScalars.str(body, "path")
         act(call, CLAUDE) { desktop ->
-            when (val done = desktop.claude.toDoor(model)) {
-                is DesktopAct.Done -> done.copy(said = link.linked(done.said))
-                is DesktopAct.Refused -> done
+            desktop.claude.refusal(model) ?: when (val linked = link.link(path)) {
+                is DesktopAct.Refused -> linked
+                is DesktopAct.Done -> when (val done = desktop.claude.toDoor(model)) {
+                    is DesktopAct.Done -> done.copy(
+                        said = listOf(done.said, linked.said).filter(String::isNotEmpty).joinToString("; "),
+                    )
+                    is DesktopAct.Refused -> done
+                }
             }
         }
     }
 
     private suspend fun on(call: ApplicationCall) {
-        val model = JsonScalars.str(jsonBody.parse(call), "model")?.ifEmpty { null }
-        act(call) { it.switch.on(model) }
+        val body = jsonBody.parse(call)
+        val model = JsonScalars.str(body, "model")?.ifEmpty { null }
+        val allowWithoutSeatd = JsonScalars.str(body, "allow_without_seatd") == "true"
+        act(call) { it.switch.on(model, allowWithoutSeatd) }
+    }
+
+    private suspend fun publish(call: ApplicationCall) {
+        if (opened(call) == null) return
+        ports.desktop?.publishAgain()
+        JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
     }
 
     /** [doing] done, answered with what changed and the state after it ([of]'s), or refused with nothing changed. */
     private suspend fun act(call: ApplicationCall, of: DoorState = DESKTOP, doing: DesktopDoing) {
         val desktop = opened(call) ?: return
         when (val done = doing(desktop)) {
-            is DesktopAct.Refused ->
-                JsonReply(HttpStatusCode.fromValue(done.status), ControlBodies.errorJson(done.why)).send(call)
+            is DesktopAct.Refused -> {
+                val payload = refusalPayload(done)
+                JsonReply(HttpStatusCode.fromValue(done.status), payload).send(call)
+            }
             is DesktopAct.Done -> {
                 val said = mapOf("said" to JsonPrimitive(done.said), "default_from" to JsonPrimitive(done.default))
-                val env = done.env?.let { mapOf(DESKTOP_ENV to envJson(it)) }.orEmpty()
-                JsonReply(HttpStatusCode.OK, JsonObject(of(desktop) + said + env).toString()).send(call)
+                JsonReply(HttpStatusCode.OK, JsonObject(of(desktop) + said).toString()).send(call)
             }
         }
     }
 
-    /** What to set in Desktop's environment store, each variable as `{name, value}`, in order. */
-    private fun envJson(env: List<Pair<String, String>>): JsonArray = buildJsonArray {
-        env.forEach { (name, value) ->
-            addJsonObject {
-                put("name", name)
-                put("value", value)
-            }
+    private fun refusalPayload(refused: DesktopAct.Refused): String =
+        if (refused.code != null || refused.remediation != null) {
+            buildJsonObject {
+                put("error", refused.why)
+                refused.code?.let { put("code", it) }
+                refused.remediation?.let { put("remediation", it) }
+            }.toString()
+        } else {
+            ControlBodies.errorJson(refused.why)
         }
-    }
 
     /** The door a caller knocks at, or null with a 401 answered where this control plane has none. No key opens a door
      *  that is not there, so the caller is refused as one without the desktop key is at an open door: a route that
@@ -153,11 +198,8 @@ internal fun interface DesktopDoing {
     suspend operator fun invoke(desktop: DesktopService): DesktopAct
 }
 
-/** The key an act's answer carries what to set in Desktop's environment store under. */
-internal const val DESKTOP_ENV = "desktop_env"
-
-// What the routes answer before the daemon has opened the door: its heads are still starting.
-private const val NOT_OPEN = "splice desktop: the door opens once the daemon's heads are up"
+// What the routes answer before the daemon has opened the door: it is still starting.
+private const val NOT_OPEN = "splice desktop: the door opens once the daemon has finished starting"
 
 // What a caller at a door that is not there is told, after the door's own prefix.
 private const val NO_DOOR = "no door is open here; `splice desktop` says whether Desktop is on"

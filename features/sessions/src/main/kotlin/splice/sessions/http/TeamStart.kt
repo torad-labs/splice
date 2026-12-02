@@ -42,6 +42,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
 import splice.sessions.prompt.ScreenChoices
 import splice.sessions.registry.SessionAvailability
@@ -227,6 +228,7 @@ public class TeamStart(
         repeat(ARRIVAL_SECONDS.toInt()) {
             if (arrival.arrived(session, 1)) return JsonReply(HttpStatusCode.OK, "{}")
             val asked = Cancellables.runCatchingCleanup { choices.on(driving.terminal.screen(pane)).offering }
+                .onFailure { HandledFailures.record("team_start.probe_screen", it) }
             if (asked.getOrDefault(false)) {
                 return JsonReply(HttpStatusCode.Accepted, "{}")
             }

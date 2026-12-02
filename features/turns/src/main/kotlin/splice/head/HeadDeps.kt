@@ -31,6 +31,9 @@ import splice.head.compact.ShadowClassifier
 import splice.head.compaction.CompactionRecordings
 import splice.head.compaction.CompactionTail
 import splice.head.compaction.SessionProjectLookup
+import splice.head.live.LiveReplies
+import splice.head.observe.NoTurnObservers
+import splice.head.observe.TurnObservers
 import splice.head.perf.PerfStats
 import splice.head.port.TurnHarness
 import splice.head.turn.LiveTurns
@@ -41,6 +44,7 @@ import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
 import splice.sessions.prompt.SlotInstructions
+import splice.upstream.Provider
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessTicker
@@ -96,6 +100,14 @@ public data class HeadDeps(
     /** The single resolver for which quota tracker a turn reads (V4-99): the SELECTED account's
      *  tracker, else the primary's. Read through the bundle, which alone holds the trackers. */
     internal val turnQuota: TurnQuota get() = quotaBundle.turnQuota
+
+    /** Milliseconds until [provider] stops refusing turns, 0 when it is not refusing or names no instant (V4-398). The one
+     *  reading a head and the gateway's route over the same books both answer with: a route with a login of its own
+     *  holds that login's refusal alone (the file of a token it renewed since is restored at every boot and no send can
+     *  answer it, claudex, Nov 5), and a route that forwards its callers' logins reads every caller's. */
+    public fun providerResetForMs(provider: Provider): Long = quotaBundle.activePool?.providerResetForMs
+        ?: provider.auth.observedCredentialKey()?.let { traffic.upstream.providerResetForMs(it) }
+        ?: traffic.upstream.providerResetForMs
 
     init {
         require(tokens.inferenceToken.isNotBlank()) { "inferenceToken must not be blank" }
@@ -210,6 +222,10 @@ public data class HeadDeps(
          *  [wireTap]: no default. */
         val trace: TraceStore?,
         val observations: PerfRecorder = PerfRecorders.disabled(),
+        /** reply-stream: the daemon's one hub of live replies, which this head's turns tap the frames they write to their
+         *  client into and GET /api/sessions/{id}/live reads. Not opt-in like the two above: it holds nothing for a
+         *  session nobody follows. Null (tests, tools) is a head whose turns no one can follow. */
+        val replies: LiveReplies? = null,
     )
 
     /** Which account a turn spends, and the trackers that decide eligibility. */
@@ -237,7 +253,7 @@ public data class HeadDeps(
         /** Every tracker of this head hears a reading turn allowed through [listener]: the head's held turns may go on
          *  (failure-handling slice 5). */
         internal fun onAllowed(listener: Runnable) {
-            (listOfNotNull(quota) + accountQuotas.values).forEach { it.onAllowed = listener }
+            (listOfNotNull(quota) + accountQuotas.values).forEach { it.whenAllowed(listener) }
         }
     }
 
@@ -275,6 +291,7 @@ public data class HeadDeps(
         /** Server mode (F5): where a turn the server listener relayed is told how it went. A head no listener relays
          *  to has a board nobody waits on, which drops what it is told. */
         val served: ServedTurns = ServedTurnBoard(),
+        val observers: TurnObservers = NoTurnObservers,
     )
 
     /** Separate ticking consumers keep the pinger's cadence independent of watchdog progress. */

@@ -5,15 +5,16 @@
 // directory the daemon had never written.
 package splice.topology
 
+import splice.core.config.ConfigService
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.topology.Topology
+import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
-import java.nio.file.Paths
 
 public class TopologyStatePaths(
     private val envReader: EnvReader = EnvReader(System::getenv),
@@ -29,17 +30,8 @@ public class TopologyStatePaths(
      *  daemon's working directory. */
     public fun of(topology: Topology?): StatePaths {
         val declared = topology?.daemon?.stateDir?.takeIf { it.isNotBlank() } ?: return fromEnvironment()
-        // The parameter is `_` because the exception is DELIBERATELY unused: an unparseable path is
-        // the documented fallback above, not a swallowed failure.
-        val path = try {
-            when {
-                declared == "~" -> homeDir
-                declared.startsWith("~/") -> homeDir.resolve(declared.removePrefix("~/"))
-                else -> Paths.get(declared)
-            }
-        } catch (_: InvalidPathException) {
-            return fromEnvironment()
-        }
+        // an unparseable path is the documented fallback above, not a swallowed failure
+        val path = UserHome.declared(declared, homeDir) ?: return fromEnvironment()
         return StatePaths(baseOverride = path)
     }
 
@@ -49,13 +41,29 @@ public class TopologyStatePaths(
      *  on a file it cannot parse, and on an absent one it writes the starter, which declares none. */
     public fun current(): StatePaths = of(onDisk())
 
+    /** The effective control port for [topology] (null: no file, or one that could not be read), by the daemon's exact
+     *  TOML < state < env precedence: the CLI's DaemonSettings asks it, and so does `splice sessions`, which names this
+     *  machine's door on that port (LaunchDoors) without reaching the daemon. No topology still resolves through the
+     *  layered config: the old null-branch returned the hardcoded default, silently IGNORING the state config.json and
+     *  SPLICE_CONTROL_PORT layers, which broke hermetic test rigs and diverged from the launch shim's own resolution
+     *  (JW-05 discovery, 2026-08-07). */
+    public fun controlPort(topology: Topology?): Int = ConfigService(
+        // V4-109: the state config layer lives in the daemon's RESOLVED state dir.
+        of(topology),
+        headOverrides = topology?.let { TopologyKnobLayer(it).configOverrides() } ?: emptyMap(),
+        envReader = envReader,
+    ).getConfig().controlPort
+
     private fun onDisk(): Topology? {
         val path = TopologyLoader.configPath(envReader)
+        if (!Files.exists(path)) return null
         return try {
             TopologyLoader.parse(Files.readString(path))
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("topology.statePaths.readConfig", failure)
             null
-        } catch (_: IllegalArgumentException) {
+        } catch (failure: IllegalArgumentException) {
+            HandledFailures.record("topology.statePaths.parseConfig", failure)
             null
         }
     }

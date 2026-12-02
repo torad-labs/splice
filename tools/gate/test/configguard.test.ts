@@ -104,6 +104,36 @@ describe("the config guard", () => {
       rmSync(join(tmp, "app"), { recursive: true });
     }
   });
+  test("weakening SwallowedException, EmptyCatchBlock, or ForbiddenSuppress in detekt.yml is refused", () => {
+    withDetekt(
+      (t) => t.replace(/SwallowedException:\n\s+active:\s*true/, "SwallowedException:\n    active: false"),
+      (p) => expect(names(p, "SwallowedException must be active: true")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/ignoredExceptionTypes:\s*\[\]/, "ignoredExceptionTypes:\n      - 'NumberFormatException'"),
+      (p) => expect(names(p, "ignoredExceptionTypes must be []")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/SwallowedException:(\n\s+active:\s*true\n\s+ignoredExceptionTypes:\s*\[\]\n\s+)allowedExceptionNameRegex:\s*'\^\$'/, "SwallowedException:$1allowedExceptionNameRegex: '_|(ignore|expected).*'"),
+      (p) => expect(names(p, "SwallowedException.allowedExceptionNameRegex must be '^$'")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/EmptyCatchBlock:\n\s+active:\s*true/, "EmptyCatchBlock:\n    active: false"),
+      (p) => expect(names(p, "EmptyCatchBlock must be active: true")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/EmptyCatchBlock:(\n\s+active:\s*true\n\s+)allowedExceptionNameRegex:\s*'\^\$'/, "EmptyCatchBlock:$1allowedExceptionNameRegex: '_|(ignore|expected).*'"),
+      (p) => expect(names(p, "EmptyCatchBlock.allowedExceptionNameRegex must be '^$'")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/\s*- 'SwallowedException'\n/, "\n"),
+      (p) => expect(names(p, "ForbiddenSuppress.rules must include 'SwallowedException'")).toBe(true),
+    );
+    withDetekt(
+      (t) => t.replace(/\s*- 'EmptyCatchBlock'\n/, "\n"),
+      (p) => expect(names(p, "ForbiddenSuppress.rules must include 'EmptyCatchBlock'")).toBe(true),
+    );
+  });
 
   // ── the Dependabot Kotlin scope (checks/config/dependabot-kotlin-scope.ts's arms until PR 6) ──
   const dependabot = () => join(tmp, ".github", "dependabot.yml");

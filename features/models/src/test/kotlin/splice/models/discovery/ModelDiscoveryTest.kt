@@ -1,8 +1,9 @@
 // NEW: 2026-09-22 — the daemon's half of model discovery: what a head's endpoint answer becomes, and
-// the list kept across starts for when the endpoint does not answer. No socket: the HTTP seam is a
-// lambda, and the cache lives under a temporary state directory.
+// the list kept across starts for when the endpoint does not answer. The local opt-in is also
+// exercised against a loopback model endpoint.
 package splice.models.discovery
 
+import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -15,12 +16,15 @@ import splice.core.model.LongContextRates
 import splice.core.model.ModelRates
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
+import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.models.list.ModelCredentialSource
+import splice.models.list.ModelList
 import splice.models.list.ProbedProvider
 import splice.models.list.UpstreamRoster
 import splice.models.list.UpstreamRosterParser
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -56,8 +60,25 @@ class ModelDiscoveryTest {
         assertTrue(found is Discovery.Found, "got $found")
         found as Discovery.Found
         assertEquals(LIST_URL, found.url)
-        assertEquals(listOf(DiscoveredModel("m-chat", "Chat", 256_000, listOf("m-chat-latest"))), found.models)
+        val model = found.models.single()
+        assertEquals("m-chat", model.id)
+        assertEquals("Chat", model.label)
+        assertEquals(256_000L, model.contextWindow)
+        assertEquals(listOf("m-chat-latest"), model.aliases)
         assertEquals(2, found.ruledOut, "the image and hidden rows are counted, so daemon.log can say so")
+    }
+
+    @Test
+    fun `member list facts keep endpoint order, metadata and the same usable filter as discovery`() {
+        val wire = """{"data":[{"id":"image","output_modalities":["image"]},
+            {"id":"new","display_name":"New Model","aliases":["new-latest"],"context_length":64000},
+            {"id":"another"}]}"""
+        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire)))
+        val discovered = (answered(wire) as Discovery.Found).models
+        assertEquals(listOf("new", "another"), projected.map { it.id })
+        assertEquals(discovered, projected)
+        assertEquals("New Model", projected.first().label)
+        assertEquals(64000L, projected.first().contextWindow)
     }
 
     @Test
@@ -92,6 +113,53 @@ class ModelDiscoveryTest {
     }
 
     @Test
+    fun `opted-in local discovery reads vendor ids through the same endpoint as hosted discovery`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/models") { request ->
+            val body = """{"data":[{"id":"endpoint-model"}]}""".encodeToByteArray()
+            request.sendResponseHeaders(200, body.size.toLong())
+            request.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val local = remote.copy(baseUrl = "http://127.0.0.1:${server.address.port}/v1")
+            val explicit = local.copy(discovery = ModelDiscoveryConfig(local = true))
+            val picker = local.copy(picker = true)
+            for (provider in listOf(explicit, picker)) {
+                val found = discovery.discover("test", provider, env) as Discovery.Found
+                assertEquals(listOf("endpoint-model"), found.models.map { it.id })
+            }
+            val off = picker.copy(discovery = ModelDiscoveryConfig(local = false))
+            assertTrue(discovery.discover("test", off, env) is Discovery.Unavailable)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `a hosted declared-only catalog still reads the service tiers its runtime uses`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/models") { request ->
+            val body = """{"data":[{"id":"endpoint-model","service_tiers":[{"id":"priority","name":"Fast"}]}]}"""
+                .encodeToByteArray()
+            request.sendResponseHeaders(200, body.size.toLong())
+            request.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val hosted = remote.copy(
+                modelsUrl = "http://127.0.0.1:${server.address.port}/models",
+                discovery = ModelDiscoveryConfig(exclude = listOf("*")),
+            )
+            assertFalse(hosted.discovery.admits("endpoint-model"))
+            val found = discovery.discover("test", hosted, env) as Discovery.Found
+            assertEquals(listOf("priority"), found.metadata.single().serviceTiers.map { it.id })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `the kept list round-trips, and only for the url that produced it`(@TempDir tmp: Path) {
         val cache = RosterCache(StatePaths(baseOverride = tmp))
         val models = listOf(DiscoveredModel("m-chat", "Chat", 256_000, listOf("m-chat-latest")), DiscoveredModel("m-2"))
@@ -115,7 +183,8 @@ class ModelDiscoveryTest {
         """.trimIndent()
         val found = answered(body) as Discovery.Found
         val card = ModelRates(input = 2.0, cacheRead = 2.0, output = 10.0)
-        assertEquals(listOf(DiscoveredModel("m-priced", rates = card), DiscoveredModel("m-router")), found.models)
+        assertEquals(listOf("m-priced", "m-router"), found.models.map { it.id })
+        assertEquals(listOf(card, null), found.models.map { it.rates })
     }
 
     @Test

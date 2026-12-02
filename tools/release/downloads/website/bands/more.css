@@ -338,17 +338,5 @@
 .mo-back path{vector-effect:non-scaling-stroke}
 .mo-back path:last-child{stroke-dasharray:none}
 
-/* the drawings from a 1,280 px container: the head column stands beside the window (as the page's own split does from 2,200 px), the
-   head's drawing runs a cable down to a rack of two units, and a lamp row stands in the gutter */
+/* More band spans the full 108rem width cleanly without an empty left sidebar. */
 .mo-band .pg-art>.mo-rack,.mo-gut{display:none}
-@container pg (min-width:1280px){
-  .mo-band .pg-split{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--pg-cg);align-items:start}
-  .mo-band .pg-split>.mo-head{display:flex;flex-direction:column;align-self:stretch;grid-column:1/span 4;grid-row:1;margin-bottom:0;padding-right:clamp(0px,1vw,32px);padding-left:0;contain:size}
-  .mo-band .pg-split>.mo-win{grid-column:5/-1;grid-row:1;margin-top:0}
-  .mo-band .pg-split>.mo-head>.pg-art{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;justify-self:stretch;align-self:stretch;width:auto;margin-top:var(--pg-sp-5)}
-  .mo-band .pg-split>.mo-head>.pg-art>svg{flex:0 1 auto;min-height:0}
-  .mo-band .pg-split>.mo-head>.pg-art .pg-stub{display:inline}
-  .mo-band .pg-split>.mo-head>.pg-art::after{content:"";flex:1 1 auto;min-height:0;width:8px;margin-left:calc(var(--pg-ax,9%) - 4px);background:linear-gradient(var(--pg-cable),var(--pg-cable)) 50% 0 / 1.5px 100% no-repeat,radial-gradient(circle,var(--pg-dot,var(--claude)) 0 2.6px,transparent 3.2px) 50% 0 / 8px 8px no-repeat}
-  .mo-band .pg-split>.mo-head>.pg-art>.mo-rack{display:block;order:2}
-  .mo-gut{display:block;position:absolute;z-index:0;left:calc(var(--pg-m) / 2 - 14px);top:calc(var(--pg-sp-7) + 120px);width:28px;pointer-events:none}
-}

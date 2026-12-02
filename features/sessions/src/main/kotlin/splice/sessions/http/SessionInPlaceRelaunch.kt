@@ -3,10 +3,30 @@ package splice.sessions.http
 import io.ktor.http.HttpStatusCode
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.http.JsonReply
+import splice.sessions.registry.SessionRecord
 
+private const val RELAUNCH_NONE = "this Continue on relaunches nothing; relaunch it from Sessions"
 private const val RELAUNCH_UNHELD =
     "its pane could not be kept open, so it would not come back where it runs; nothing was ended"
+
+/** How a running session is started again as it was: the model its row reports and the command it was started with. */
+public interface SessionRelaunches {
+    /** The model [record]'s row reports it runs on, read before its client ends: what it goes on with. */
+    public fun model(record: SessionRecord): String?
+
+    /** The argv that starts [record]'s session again as it was started, resumed by its id on [model] when known, or
+     *  why splice cannot start it that way. */
+    public fun command(record: SessionRecord, model: String?): StartCommand
+}
+
+/** A Continue on that only moves sessions, such as the manager's: it relaunches none. */
+internal object NoRelaunches : SessionRelaunches {
+    override fun model(record: SessionRecord): String? = null
+
+    override fun command(record: SessionRecord, model: String?): StartCommand = StartCommand.Refused(RELAUNCH_NONE)
+}
 
 /** Keeps a relaunch in the session's existing pane while its client is replaced. */
 internal class SessionInPlaceRelaunch(
@@ -34,10 +54,9 @@ internal class SessionInPlaceRelaunch(
         try {
             return then.run()
         } finally {
-            Cancellables.discard(
+            HandledFailures.recordResult(
                 Cancellables.runCatchingCleanup { driving.terminal.release(pane) },
-                "the relaunch has already answered, and a pane that could not be given back is still his own: " +
-                    "it keeps the end it was held with until it is closed",
+                "session_relaunch.release_pane",
             )
         }
     }
@@ -46,7 +65,10 @@ internal class SessionInPlaceRelaunch(
     suspend fun restartIn(driving: SessionDriver, pane: SessionPane, move: Move): JsonReply? {
         val restarted = Cancellables.runCatchingCleanup {
             driving.terminal.restart(pane, move.argv, move.folder)
-        }.getOrElse { return openNew.open(move, pane) } ?: return null
+        }.getOrElse { failure ->
+            HandledFailures.record("session_relaunch.restart_in_pane", failure)
+            return openNew.open(move, pane)
+        } ?: return null
         driving.panes.remember(move.session, restarted)
         return arrival.await(driving, Attempt(restarted, Ran.RESTARTED), move)
     }

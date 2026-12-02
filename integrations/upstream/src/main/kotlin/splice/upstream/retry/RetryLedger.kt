@@ -16,8 +16,13 @@ internal enum class Spend {
     UNRECOGNIZED, CODE_MODE, FOLD, UNREACHABLE, WARM, ROTATION, NONE,
 }
 
+/** Last send on the held login's shared probe schedule, on the wall clock. */
+public fun interface LoginProbeClock {
+    public fun lastSendMs(login: String): Long?
+}
+
 /** What one turn has spent on its failures. Not thread-safe: a turn's posts and rounds run one at a time. */
-public class RetryLedger {
+public class RetryLedger(private val probes: LoginProbeClock? = null) {
     private val spent = IntArray(Spend.entries.size)
     private val waitedMs = LongArray(Spend.entries.size)
     private val exchanges = mutableMapOf<String, Int>()
@@ -56,8 +61,16 @@ public class RetryLedger {
     /** The provider fact behind the current stated hold, retained without turning a probe deadline into a reset. */
     public val heldCause: FailureCause? get() = heldFailure.takeIf { holding && heldUntil != null }
 
-    /** The stated reset retained while a held turn is interrupted, so restart recovery can wake its session. */
-    public val resumeAt: Instant? get() = heldUntil.takeIf { holding }
+    private var transientSinceMs: Long? = null
+
+    /** Read the login clock at interruption: a peer may have probed since this turn last entered the hold. */
+    public val resumeAt: Instant?
+        get() {
+            if (!holding) return null
+            val since = transientSinceMs ?: return heldUntil
+            val lastSend = probes?.lastSendMs(login) ?: since
+            return Instant.ofEpochMilli(lastSend + ProbeSchedule.firstMs(Probes.RETRY_AFTER))
+        }
 
     /** An accepted response proves the held cause lifted; a later restart must not wake the old reset. */
     public fun served() {
@@ -107,10 +120,11 @@ public class RetryLedger {
     /** True from a hold until the turn takes any other step. */
     private var holding = false
 
-    /** A hold until [until] began at [nowMs]. */
-    internal fun held(until: Instant?, nowMs: Long, cause: FailureCause? = null) {
+    /** Record the advertised deadline and the independent restart wake when this hold begins. */
+    internal fun held(step: RetryStep.Hold, nowMs: Long, cause: FailureCause) {
         if (heldSinceMs == null) heldSinceMs = nowMs
-        heldUntil = until
+        heldUntil = step.until
+        transientSinceMs = nowMs.takeIf { step.probes == Probes.RETRY_AFTER }
         heldFailure = cause
         holding = true
     }

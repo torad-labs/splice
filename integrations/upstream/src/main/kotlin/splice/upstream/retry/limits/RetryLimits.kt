@@ -3,6 +3,7 @@ package splice.upstream.retry.limits
 
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
+import splice.core.failure.LiftSource
 import splice.core.failure.Moment
 import splice.core.failure.Outlast
 import splice.upstream.retry.BURST_FIRST_WAIT_MS
@@ -11,6 +12,7 @@ import splice.upstream.retry.BURST_WAIT_CAP_MS
 import splice.upstream.retry.LOADING_PATIENCE_MS
 import splice.upstream.retry.LOADING_WAIT_MS
 import splice.upstream.retry.MAX_HOLD_MS
+import splice.upstream.retry.MAX_RATE_LIMIT_COOLDOWN_MS
 import splice.upstream.retry.OVERLOAD_FIRST_WAIT_MS
 import splice.upstream.retry.OVERLOAD_LAST_WAIT_MS
 import splice.upstream.retry.OVERLOAD_WAITS
@@ -84,9 +86,18 @@ internal object RetryLimits {
     private fun stated(turn: RetryTurn, lift: Lift.At): RetryStep {
         val waitMs = turn.waitFor(lift)
         return when {
+            waitMs > MAX_RATE_LIMIT_COOLDOWN_MS && transientHint(turn.cause, lift) ->
+                turn.switchOr(RetryStep.Hold(lift.at, Probes.RETRY_AFTER))
             waitMs > MAX_HOLD_MS -> turn.switchOr(turn.outlasted(Outlast.TOO_FAR, lift.at))
             turn.facts.warmWaitLeftMs >= waitMs -> turn.wait(waitMs)
             else -> turn.switchOr(turn.hold(lift))
         }
     }
+
+    private fun transientHint(cause: FailureCause, lift: Lift.At): Boolean =
+        lift.source == LiftSource.RETRY_AFTER &&
+            (
+                cause is FailureCause.Provider.Overloaded ||
+                    (cause is FailureCause.Provider.Limited && cause.window == null)
+                )
 }

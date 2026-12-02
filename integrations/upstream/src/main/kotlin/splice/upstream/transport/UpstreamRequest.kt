@@ -28,7 +28,6 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import splice.core.failure.FailureEvidence
 import splice.core.perf.OutcomeTag
-import splice.core.perf.UpstreamAttemptTiming
 import splice.core.turn.TurnOutcome
 import splice.core.util.WallClock
 import splice.upstream.RoundBody
@@ -87,7 +86,7 @@ internal class UpstreamRequest(
         block: UpstreamHandler<T>,
     ): RetryOutcome<T> {
         val postedAtMs = auth.postedAtMs
-        val timing = ctx.observers.perf?.let(::UpstreamAttemptTiming)
+        val timing = wire.timing
         val route = ctx.recovery.route
         // The vendor's route hears the write and the headers the timing hears, perf observed or not.
         val marks = if (timing == null && route == null) null else AttemptMarks(timing, route)
@@ -142,7 +141,7 @@ internal class UpstreamRequest(
         val recorder = wire.recorder
         ctx.markHeaders()
         val answeredAt = wallClock()
-        ctx.providerAnswerObserver.observed(resp.status.value, answeredAt)
+        ctx.providerAnswerObserver.observed(resp.status.value, answeredAt, wire.timing?.attempt)
         // V4-220 item 6b: every answer reaches the provider, so a forwarded credential's verdict is known.
         ctx.auth.upstreamAnswered(resp.status.value, resp.status.isSuccess())
         recorder?.response(resp.status.value, resp.headers.entries().associate { (k, v) -> k to v.joinToString() })
@@ -152,14 +151,15 @@ internal class UpstreamRequest(
             RetryOutcome.Done(block(UpstreamResponse(resp)))
         } else {
             val text = UpstreamResponse(resp).bodyTextLimited(MAX_ERROR_BODY_BYTES)
-            recorder?.errorText(text)
+            val sent = ForeignCredential.sentKey(wire.creds)
+            recorder?.errorText(sent.mask(text))
             // Failure-handling slice 3: ONE reply, read ONCE, where its status, headers and body are all in hand.
             val reply = FailedReply(
                 status = resp.status.value,
                 headers = resp.headers.entries().associate { (name, values) -> name to values.joinToString() },
                 body = text,
                 owner = ctx.auth.owner,
-                sent = ForeignCredential.sentKey(wire.creds),
+                sent = sent,
                 answeredAt = Instant.ofEpochMilli(answeredAt),
                 // The Responses WebSocket peer already refused these exact bytes as too big (RFC 6455 1009), so a
                 // 4xx for them is the second refusal of the same body and its reader reads an overflow.
@@ -186,16 +186,17 @@ internal class UpstreamRequest(
         wire: AttemptWire,
     ): RetryOutcome.Failed {
         val cause = ctx.replies.http(reply)
+        val rawMessage = ErrorMessage.of(reply.body)
         return RetryOutcome.Failed(
             cause = cause,
             evidence = FailureEvidence(
-                // The provider's own message for the journal, as today's evidence kept it; its body rides whole below.
-                message = ErrorMessage.of(reply.body) ?: reply.body,
+                // The provider's own message for the journal, with any echoed sent credential masked out.
+                message = reply.sent.mask(rawMessage ?: reply.body),
                 status = reply.status,
                 // The perf row's provider_message (V4-444): the provider's own sentence whole, with the credential this
                 // attempt sent masked out. A line a person reads quotes the cause's filtered words instead.
-                said = ForeignCredential.upstreamsWords(ErrorMessage.of(reply.body), wire.creds),
-                body = reply.body,
+                said = ForeignCredential.upstreamsWords(rawMessage, wire.creds),
+                body = reply.sent.mask(reply.body),
                 // Read against the instant the answer came, as the reply's reader reads it.
                 retryAfterMs = ReplyFacts.retryAfterMs(reply),
             ),

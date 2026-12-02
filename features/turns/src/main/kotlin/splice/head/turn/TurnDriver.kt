@@ -39,6 +39,7 @@ import splice.head.usage.ServedTurnReport
 import splice.head.usage.TurnSpend
 import splice.head.usage.TurnStreamAnswers
 import splice.head.wire.DetachOwner
+import splice.head.wire.TurnWiring
 import splice.upstream.Provider
 import splice.upstream.RetryNotice
 
@@ -58,15 +59,23 @@ internal class TurnDriver(
 ) {
     private val log get() = deps.log
 
+    /** What this route prices its own turns at, whatever books it counts them into. */
+    private val price = TurnPrice(provider.catalog)
+
     private val telemetry =
         TurnTelemetry(
             provider.key,
             deps.stores.perfStats,
             deps.log,
             deps.seams.clock,
-            TurnSpend(deps.stores.economicsStore, deps.quotaBundle.budget, deps.stores.perfStats.retired),
+            TurnSpend(
+                deps.stores.economicsStore,
+                deps.quotaBundle.budget,
+                deps.stores.perfStats.retired,
+                price,
+            ),
             deps.seams.events,
-            ServedTurnReport(deps.seams.reports.served, TurnPrice(provider.catalog)),
+            ServedTurnReport(deps.seams.reports.served, price),
         )
     private val health = HeadHealthCounters()
     private val failures = TurnFailures(provider)
@@ -153,8 +162,8 @@ internal class TurnDriver(
         sealedDrive,
         deps.turnQuota,
         detachOwner,
-        deps.stores.clientWindows,
         deps.traffic.upstream.retryWall,
+        TurnWiring(replies = deps.stores.clientWindows.replies),
     )
 
     /** G20: passive health snapshot for HeadServer.healthSnapshot() — the control-plane's

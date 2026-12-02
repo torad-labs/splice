@@ -6,6 +6,7 @@ package splice.accounts.pool
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.auth.AccountRef
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -64,9 +65,13 @@ public class AccountNameStore(private val file: Path) {
 
     private fun write(document: NamesDocument) = SecureFile.writeAtomic0600(file, json.encodeToString(document))
 
-    private fun read(): NamesDocument = try {
-        json.decodeFromString(Files.readString(file))
-    } catch (_: NoSuchFileException) {
-        NamesDocument()
+    private fun read(): NamesDocument {
+        if (!Files.exists(file)) return NamesDocument()
+        return try {
+            json.decodeFromString(Files.readString(file))
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("account_names.read", failure)
+            NamesDocument()
+        }
     }
 }

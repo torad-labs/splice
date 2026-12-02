@@ -52,6 +52,16 @@ public sealed class Command {
         override suspend fun run(): Int = success { println("splice $GATEWAY_VERSION") }
     }
 
+    /** Install, inspect, switch or remove a TypeScript mod on the local daemon. */
+    public data class Mod(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.mod.ModCommand().run(args)
+    }
+
+    /** Offline management of the bundled Splice Claude Code plugin and standalone agent skills. */
+    public data class Plugin(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.plugin.PluginCommand().run(args)
+    }
+
     public data class Mcp(val args: List<String>) : Command() {
         override suspend fun run(): Int = splice.app.cli.mcp.McpServiceCommand().run(args)
     }
@@ -78,6 +88,16 @@ public sealed class Command {
         override suspend fun run(): Int = splice.app.cli.desktop.DesktopCommand().run(args)
     }
 
+    /** Launches Claude Code or Claude Desktop side-by-side on Splice without wrapping default `claude`. */
+    public data class Launch(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.launch.LaunchCommand().run(args)
+    }
+
+    /** `splice session <list|read|screen|stop|resume>`: inspect and control seatd-backed Splice sessions. */
+    public data class Session(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.session.SessionCommand().run(args)
+    }
+
     /** `splice claude [<verb>]`: put the terminal's `claude` on the door, or back on its head
      *  (docs/specs/door-default.md). */
     public data class Claude(val args: List<String>) : Command() {
@@ -89,9 +109,11 @@ public sealed class Command {
         override suspend fun run(): Int = splice.app.cli.share.RemoteCommand().run(args)
     }
 
-    /** The boot findings pass of this build against the person's splice.toml (ConfigPreflight). */
-    public data object CheckConfig : Command() {
-        override suspend fun run(): Int = ConfigPreflight(EnvReader(System::getenv)).check()
+    /** The boot findings pass of this build against the person's splice.toml (ConfigPreflight); with [fix], the fix
+     *  session over its findings and warnings first, on a terminal (ConfigFixOffer.fixAll). */
+    public data class CheckConfig(val fix: Boolean) : Command() {
+        override suspend fun run(): Int =
+            if (fix) ConfigFixOffer().fixAll() else ConfigPreflight(EnvReader(System::getenv)).check()
     }
 
     /** The ports this build would listen on, for a socket manager to hold (ListenerInventory). */
@@ -107,11 +129,20 @@ public sealed class Command {
     public data object Init : Command() {
         override suspend fun run(): Int = success { InstallWiring.init(EnvReader(System::getenv)) }
     }
-    public data class Install(val target: String?) : Command() {
+    public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
+        override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().run(showOnly)
+    }
+    public data class OfferDesktop(val showOnly: Boolean) : Command() {
+        override suspend fun run(): Int = splice.app.cli.setup.DesktopOfferCommand().run(showOnly)
+    }
+    public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
-            val result = InstallWiring.command().install(target, env)
-            if (result == InstallResult.Linked) InstallWiring.layUnits(target, env)
+            val result = InstallWiring.command().install(null, env)
+            if (result == InstallResult.Linked) {
+                InstallWiring.layUnits(env)
+                splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)
+            }
             return when (result) {
                 InstallResult.Linked -> 0
                 InstallResult.Declined -> 1
@@ -119,12 +150,14 @@ public sealed class Command {
             }
         }
     }
-    public data class Uninstall(val target: String?) : Command() {
+    public data object Uninstall : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
-            val removed = InstallWiring.command().uninstall(target, env)
-            if (removed) InstallWiring.retireUnits(target, env)
-            if (removed) InstallWiring.retireLogin(target, env)
+            val removed = InstallWiring.command().uninstall(null, env)
+            if (removed) InstallWiring.retireUnits(env)
+            if (removed) InstallWiring.retireLogin(env)
+            if (removed) splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(env)
+            if (removed) InstallWiring.retireDesktop(env)
             return outcomeExitCode(removed)
         }
     }
@@ -138,13 +171,14 @@ public sealed class Command {
         val label: String? = null,
         val discard: Boolean = false,
         val keyStdin: Boolean = false,
+        val noBrowser: Boolean = false,
     ) : Command() {
         override suspend fun run(): Int {
             val server = ServerLogin()
             val named = head != null && server.names(head)
             return when {
                 keyStdin && !named -> refusal("--key-stdin keeps a key a server issued; name the server it is for")
-                !named -> outcomeExitCode(LoginCommand().login(head, label, discard))
+                !named -> outcomeExitCode(LoginCommand().login(head, label, discard, openBrowser = !noBrowser))
                 label != null -> refusal("--label names another login of a head; a server signs in one person")
                 keyStdin -> server.keep(head, readlnOrNull().orEmpty())
                 else -> server.login(head)
@@ -157,8 +191,11 @@ public sealed class Command {
     public data class Logout(val server: String) : Command() {
         override suspend fun run(): Int = ServerLogin().logout(server)
     }
-    public data object Setup : Command() {
-        override suspend fun run(): Int = outcomeExitCode(SetupCommand().setup())
+
+    /** `splice setup [--update]`: the wizard, or with [update] the checkup of an existing install that offers only
+     *  what a new release adds. */
+    public data class Setup(val update: Boolean = false) : Command() {
+        override suspend fun run(): Int = outcomeExitCode(SetupCommand().setup(update))
     }
 
     /** v0.4.0 (FEATURES.md §1): `splice add <profile> [...]` — a second provider without editing TOML. */
@@ -183,7 +220,21 @@ public sealed class Command {
 
     /** v0.4.0 (FEATURES.md §5): `splice upgrade [--to vX] [--now] [--rollback]`. */
     public data class Upgrade(val args: List<String>) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
+        override suspend fun run(): Int {
+            if (args == listOf("--aftercare")) {
+                splice.app.cli.setup.DesktopOfferCommand().run(showOnly = false, quietWhenUnattended = true)
+            }
+            return outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
+        }
+    }
+
+    /** `splice accounts [--available] [--json]`: live availability of logged-in providers and ready models. */
+    public data class Accounts(
+        val availableOnly: Boolean = false,
+        val json: Boolean = false,
+    ) : Command() {
+        override suspend fun run(): Int =
+            outcomeExitCode(splice.app.cli.accounts.AccountsCommand().run(availableOnly, json))
     }
 
     public data object Status : Command() { override suspend fun run(): Int = success { StatusCommand().status() } }
@@ -199,9 +250,12 @@ public sealed class Command {
         }
     }
 
-    /** `splice restart [--now]`: waits for compactions in flight unless [now] (V4-216). */
-    public data class Restart(val now: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(LifecycleWiring.restart(waitForCompactions = !now))
+    /** `splice restart [--wait] [--now]`: hands over at once under the unit (waiting only for compactions on
+     *  commands that stop whole), or waits for all compactions with [wait] or off the unit; [now] skips the wait. */
+    public data class Restart(val now: Boolean = false, val wait: Boolean = false) : Command() {
+        override suspend fun run(): Int = outcomeExitCode(
+            LifecycleWiring.restart(waitForCompactions = !now, now = now, waitAll = wait),
+        )
     }
     public data class Key(val args: List<String>) : Command() {
         override suspend fun run(): Int = outcomeExitCode(KeyCommand().key(args))
@@ -218,6 +272,7 @@ public sealed class Command {
                 TerminalOutput(::println),
                 TerminalOutput(System.err::println),
                 DaemonSessionAccounts(),
+                DaemonSessionAvailability(),
             )
             return outcomeExitCode(verb.sessions(EnvReader(System::getenv)))
         }
@@ -237,8 +292,10 @@ public sealed class Command {
     /** Oct 27, 2026: `splice sessions --json`, the same sessions as one JSON document, for a program to read. */
     internal data object SessionsAsJson : Command() {
         override suspend fun run(): Int {
-            val registry = LocalSessions(TerminalOutput(System.err::println)).joined(EnvReader(System::getenv))
-            return outcomeExitCode(SessionsJson(TerminalOutput(::println)).print(registry))
+            val env = EnvReader(System::getenv)
+            val registry = LocalSessions(TerminalOutput(System.err::println)).joined(env)
+            val availability = DaemonSessionAvailability().availabilityJson(env)
+            return outcomeExitCode(SessionsJson(TerminalOutput(::println)).print(registry, availability))
         }
     }
 
@@ -265,6 +322,15 @@ public sealed class Command {
         override suspend fun run(): Int {
             val verb = LimitResetCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
             return outcomeExitCode(verb.run(args, EnvReader(System::getenv)))
+        }
+    }
+
+    /** `splice feed <name>`: the JSON value on standard input becomes the visual mode's feed of that name; with
+     *  `--follow`, each line of it is one value, written as it arrives. */
+    internal data class Feed(val name: String, val follow: Boolean = false) : Command() {
+        override suspend fun run(): Int {
+            val verb = FeedCommand(TerminalOutput(::println), TerminalOutput(System.err::println))
+            return outcomeExitCode(verb.run(name, follow, EnvReader(System::getenv)))
         }
     }
 

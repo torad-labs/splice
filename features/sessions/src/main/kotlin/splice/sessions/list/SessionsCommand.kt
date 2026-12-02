@@ -36,6 +36,7 @@ public class SessionsCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
     private val accounts: SessionAccounts = SessionAccounts { emptyMap() },
+    private val providerAvailability: SessionProviderAvailability? = null,
 ) {
     private val local = LocalSessions(errors)
 
@@ -58,6 +59,10 @@ public class SessionsCommand(
         output.line("")
         output.line("  ${DIM}gone = the process exited · stale = alive, no registry update for 30 min · $RESET")
         output.line("  ${DIM}headless `claude -p` runs never register here$RESET")
+        providerAvailability?.summaryLine(envReader)?.let { line ->
+            output.line("")
+            output.line("  $line")
+        }
         return listing.error == null
     }
 
@@ -84,12 +89,10 @@ public class SessionsCommand(
         return on + pin
     }
 
-    /** V4-293: a session that never went through splice is "direct", not a routing fault. */
-    private fun headLabel(route: SessionRoute): String = when (route) {
-        is SessionRoute.Head -> clean(route.key)
-        SessionRoute.Direct -> "direct"
-        SessionRoute.Unknown -> "unknown head"
-    }
+    /** V4-293: a session that never went through splice is "direct", not a routing fault. A door session reads `door`
+     *  on this machine's door and `door on <machine>` on another's (door-sessions). */
+    private fun headLabel(route: SessionRoute): String =
+        local.placed(route) ?: if (route == SessionRoute.Direct) "direct" else "unknown"
 
     private fun glyph(availability: SessionAvailability): String = when (availability) {
         SessionAvailability.LIVE -> "$GREEN●$RESET"

@@ -58,10 +58,14 @@ public data class FailedEvent(val type: String, val payload: JsonObject, val own
  *  zero-event page) is read under it by whichever reader its head declares. */
 public const val ERROR_EVENT: String = "error"
 
-/** Whether a masked key a reply names could be the credential this attempt sent (head and tail of the mask).
+/** Whether a masked key a reply names could be the credential this attempt sent (head and tail of the mask), and exact
+ *  masking of that sent credential out of reply text before it reaches client quotes or diagnostics.
  *  In process only: never stored, logged or carried past the reader. A login splice does not hold could be any key. */
 public fun interface SentKey {
     public fun couldBe(head: String, tail: String): Boolean
+
+    /** [text] with the exact credential this attempt sent masked out, or [text] unchanged when none is held. */
+    public fun mask(text: String): String = text
 }
 
 /** How much of a body a reply's own text shows: enough to tell replies apart in a failed assertion, no more. */

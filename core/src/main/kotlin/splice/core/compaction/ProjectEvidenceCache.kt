@@ -6,6 +6,7 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,14 +31,18 @@ internal data class ProjectEvidence(val attributes: Map<String, Any?>) {
 }
 
 internal object ProjectEvidenceReader {
-    fun read(file: Path): ProjectEvidence? = try {
-        val unix = "unix" in file.fileSystem.supportedFileAttributeViews()
-        val view = if (unix) "unix:dev,ino,ctime," else "basic:"
-        ProjectEvidence(
-            Files.readAttributes(file, view + "size,lastModifiedTime,creationTime,isRegularFile,isDirectory"),
-        )
-    } catch (_: IOException) {
-        null
+    fun read(file: Path): ProjectEvidence? {
+        if (!Files.exists(file)) return null
+        return try {
+            val unix = "unix" in file.fileSystem.supportedFileAttributeViews()
+            val view = if (unix) "unix:dev,ino,ctime," else "basic:"
+            ProjectEvidence(
+                Files.readAttributes(file, view + "size,lastModifiedTime,creationTime,isRegularFile,isDirectory"),
+            )
+        } catch (failure: IOException) {
+            HandledFailures.record("project_evidence.read_attributes", failure)
+            null
+        }
     }
 }
 

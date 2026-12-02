@@ -4,6 +4,7 @@ package splice.sessions.peer.journal
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonlSink
 import java.nio.file.Files
@@ -22,7 +23,8 @@ internal object JournalLines {
 
     fun parse(line: String): JsonObject? = try {
         JournalRecords.codec.parseToJsonElement(line) as? JsonObject
-    } catch (_: SerializationException) {
+    } catch (failure: SerializationException) {
+        HandledFailures.record("journal_lines.parse", failure)
         null
     }
 
@@ -38,16 +40,24 @@ internal object JournalLines {
         ?.let { JsonScalars.str(it, PEER_KEY_OUTCOME) }
 
     /** The whole lines in the last megabyte of [file], oldest first; none when the file is not there. */
-    fun tail(file: Path): List<String> = try {
-        JsonlSink.readTail(file, PEER_JOURNAL_TAIL_BYTES)
-    } catch (_: NoSuchFileException) {
-        emptyList()
+    fun tail(file: Path): List<String> {
+        if (!Files.exists(file)) return emptyList()
+        return try {
+            JsonlSink.readTail(file, PEER_JOURNAL_TAIL_BYTES)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("journal_lines.tail", failure)
+            emptyList()
+        }
     }
 
     /** [file]'s size and age as one string, or `-` when it is not there. */
-    fun stat(file: Path): String = try {
-        "${Files.size(file)}/${Files.getLastModifiedTime(file).toMillis()}"
-    } catch (_: NoSuchFileException) {
-        "-"
+    fun stat(file: Path): String {
+        if (!Files.exists(file)) return "-"
+        return try {
+            "${Files.size(file)}/${Files.getLastModifiedTime(file).toMillis()}"
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("journal_lines.stat", failure)
+            "-"
+        }
     }
 }

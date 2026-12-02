@@ -6,8 +6,8 @@
 // management key, or by a rotation of the MCP key alone. A head's file is rewritten at each launch, so what it says now
 // is what the next session gets, not what a running one holds: that is the key published when it started. No key is
 // read. An entry is splice's by the header splice writes beside its bearer (X-Splice-Head, or the hub's
-// X-Splice-Launch), and the key's age is its publication file's, which is written only when the key changes
-// (McpAccessPublication).
+// X-Splice-Launch), or by being in a file of the daemon's own servers (OwnMcpLaunch), and the key's age is its
+// publication file's, which is written only when the key changes (McpAccessPublication).
 package splice.client.mcp
 
 import kotlinx.serialization.json.Json
@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
+import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -57,9 +58,11 @@ public class McpKeyHolders(stateDir: Path) {
     private fun startedBefore(started: Instant?): Boolean? {
         val published = try {
             Files.getLastModifiedTime(publication, NOFOLLOW_LINKS).toInstant()
-        } catch (_: NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mcp_key_holders.publication_absent", failure)
             return false
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            HandledFailures.record("mcp_key_holders.publication_mtime", failure)
             return null
         }
         return started?.isBefore(published)
@@ -77,26 +80,33 @@ public class McpKeyHolders(stateDir: Path) {
 
     private fun inState(value: String): Path? = try {
         Path.of(value).takeIf { it.isAbsolute }?.normalize()?.takeIf { it.startsWith(state) }
-    } catch (_: InvalidPathException) {
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("mcp_key_holders.invalid_path", failure)
         null
     }
 
     /** Whether [file] carries an entry splice wrote: [missing] when there is no file, null when it can't be read. */
     private fun carries(file: Path, missing: Boolean?): Boolean? = try {
         val servers = Json.parseToJsonElement(Files.readString(file)).jsonObject[Keys.MCP_SERVERS] as? JsonObject
-        servers?.values?.any(::spliceWrote) ?: false
-    } catch (_: NoSuchFileException) {
+        val own = file.fileName?.toString().orEmpty().startsWith(OWN_MCP_FILE_PREFIX)
+        servers?.values?.any { spliceWrote(it, own) } ?: false
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("mcp_key_holders.config_absent", failure)
         missing
-    } catch (_: IOException) {
+    } catch (failure: IOException) {
+        HandledFailures.record("mcp_key_holders.config_read", failure)
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (failure: IllegalArgumentException) {
         // not JSON, or not an object: kotlinx's SerializationException is one
+        HandledFailures.record("mcp_key_holders.config_parse", failure)
         null
     }
 
-    /** An entry splice wrote: its bearer beside the header that names the head, or the hub launch, it was written for. */
-    private fun spliceWrote(entry: JsonElement): Boolean {
+    /** An entry splice wrote: its bearer beside the header that names the head, or the hub launch, it was written for;
+     *  in a file of the daemon's [own] servers, every bearer, since `claude` on the door asks for them with no head. */
+    private fun spliceWrote(entry: JsonElement, own: Boolean): Boolean {
         val headers = (entry as? JsonObject)?.get("headers") as? JsonObject ?: return false
-        return AUTHORIZATION_HEADER in headers && (MCP_HEAD_HEADER in headers || HUB_LAUNCH_HEADER in headers)
+        val named = own || MCP_HEAD_HEADER in headers || HUB_LAUNCH_HEADER in headers
+        return AUTHORIZATION_HEADER in headers && named
     }
 }

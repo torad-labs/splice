@@ -22,7 +22,7 @@ export async function observeLegacyBaseline(java: string, jar: string): Promise<
       if (bytes.length < length + 4) return;
       let frame: any;
       try { frame = JSON.parse(bytes.subarray(4, length + 4).toString("utf8")); }
-      catch { fail(new Error("malformed legacy worker response")); child.kill(); return; }
+      catch (err) { fail(new Error("malformed legacy worker response", { cause: err })); child.kill(); return; }
       bytes = bytes.subarray(length + 4);
       transcript.push({ at: performance.now() - started, direction: "received", frame });
       if (pending) { const waiter = pending; pending = undefined; clearTimeout(waiter.timer); waiter.resolve(frame); }

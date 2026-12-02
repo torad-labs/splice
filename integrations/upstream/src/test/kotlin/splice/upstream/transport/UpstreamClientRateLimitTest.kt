@@ -65,7 +65,8 @@ class NativeRateLimitHeadersTest {
                 val horizon = cooldown.remainingMs()
                 val selection = cooldown.unavailableForMs()
                 val reset = cooldown.providerUnavailableForMs()
-                assertTrue(horizon > 0L && selection > 0L && reset > 0L, "the newer refusal holds all horizons")
+                assertTrue(horizon > 0L && selection > 0L, "the newer refusal holds the login locally")
+                assertEquals(0L, reset, "no quota reset was stated")
                 release.complete(Unit)
                 assertEquals("ok", older.await())
 

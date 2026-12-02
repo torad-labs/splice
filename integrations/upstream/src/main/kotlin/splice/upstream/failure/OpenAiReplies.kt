@@ -17,6 +17,7 @@ import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
 import splice.core.wire.HttpStatus
 import java.time.Duration
+import kotlin.math.ceil
 
 /** Reads an OpenAI-shaped failure by its status, refined by its error object's code: the rows OpenAI's two APIs
  *  share, which each of their standards reads before adding its own, and the reading a provider that declared none of
@@ -88,22 +89,45 @@ public object OpenAiReplies {
     /** A 400: an overflow by code or by its words, a missing model, a content-policy code, else a rejected request. */
     private fun badRequest(error: OpenAiError, said: ProviderWords?): FailureCause.Provider = when {
         error.names(CONTEXT_LENGTH_EXCEEDED) || ReplyFacts.overflows("${error.code} ${error.message.orEmpty()}") ->
-            FailureCause.Provider.TooLong(ReplyFacts.contextLimit(error.message), whileAnswering = false, said)
+            overflow(error.message.orEmpty(), said)
         error.names(MODEL_NOT_FOUND) -> missing(error, said)
         CONTENT_POLICY.any(error::names) -> FailureCause.Provider.Refused(RefusedBy.POLICY, said)
         else -> FailureCause.Provider.Rejected(staleReasoning = false, said)
     }
 
+    private fun overflow(message: String, said: ProviderWords?): FailureCause.Provider.TooLong =
+        FailureCause.Provider.TooLong(
+            CONTEXT_LIMIT.find(message)?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull(),
+            whileAnswering = false,
+            said,
+            inputTokens = INPUT_SIZE.find(message)?.let { it.groups[1] ?: it.groups[2] }
+                ?.value?.replace(",", "")?.toLongOrNull(),
+            outputTokens = OUTPUT_SIZE.find(message)?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull(),
+        )
+
     /** A 5xx. A capacity code (the backend's server_is_overloaded and slow_down, codex-rs PR #31058, or any code
-     *  spelling an overload) is an overload whatever the 5xx, as the shared classifier read it; 503 is one too. */
+     *  spelling an overload) is an overload whatever the 5xx, as the shared classifier read it; 503 is one too, and a
+     *  529 that carries a pushback. */
     private fun serverSide(
         status: Int,
         error: OpenAiError,
         said: ProviderWords?,
         stated: Stated,
-    ): FailureCause.Provider = when {
-        status == HttpStatus.SERVICE_UNAVAILABLE || CAPACITY.containsMatchIn(key(error)) ->
-            FailureCause.Provider.Overloaded(stated.pushback() ?: Lift.Unstated, loading = false, said)
+    ): FailureCause.Provider {
+        val pushback = stated.pushback()
+        return when {
+            status == HttpStatus.SERVICE_UNAVAILABLE || CAPACITY.containsMatchIn(key(error)) ->
+                FailureCause.Provider.Overloaded(pushback ?: Lift.Unstated, loading = false, said)
+            // custom-provider (cp-errors): a 529 that says when to come back is an overload, so Claude Code gets it
+            // at once and waits; one that says nothing keeps today's handling
+            status == HttpStatus.OVERLOADED && pushback != null ->
+                FailureCause.Provider.Overloaded(pushback, loading = false, said)
+            else -> failed(status, said)
+        }
+    }
+
+    /** A 5xx that is not an overload. */
+    private fun failed(status: Int, said: ProviderWords?): FailureCause.Provider = when {
         status == HttpStatus.INTERNAL_SERVER_ERROR -> FailureCause.Provider.ServerError(ServerFault.INTERNAL, said)
         status == HttpStatus.BAD_GATEWAY -> FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, said)
         status == HttpStatus.GATEWAY_TIMEOUT -> FailureCause.Provider.ServerError(ServerFault.GATEWAY_TIMEOUT, said)
@@ -120,26 +144,33 @@ public object OpenAiReplies {
 
 /** What a reply states about when to come back. An in-band event, with no [reply], states nothing. */
 private class Stated(private val reply: FailedReply?) {
-    /** Retry-After, then OpenAI's retry-after-ms: the pushback an overload or a limit asks for. */
+    /** Retry-After, then OpenAI's retry-after-ms: the pushback an overload or a limit asks for. A wait in
+     *  milliseconds is rounded up to whole seconds here, where it is read, since a client is told whole seconds and
+     *  is never told to come back sooner than the provider asked (custom-provider, cp-errors: 1 ms is 1 s, 1001 ms
+     *  is 2 s). */
     fun pushback(): Lift.At? {
         val reply = reply ?: return null
         return ReplyFacts.retryAfterLift(reply)
             ?: reply.header("retry-after-ms")?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
-                ?.let { ReplyFacts.liftAfter(reply, it.toLong(), LiftSource.RETRY_AFTER) }
+                ?.let { ReplyFacts.liftAfter(reply, wholeSeconds(it), LiftSource.RETRY_AFTER) }
     }
 
-    /** When a rate limit lifts: the pushback, else the reset of each bucket OpenAI's x-ratelimit-reset-requests and
-     *  -tokens say is empty, or of both when they say neither is, since a request needs both. */
-    fun limitLift(): Lift = pushback() ?: resetLift() ?: Lift.Unstated
+    /** [ms] rounded up to whole seconds, in milliseconds. */
+    private fun wholeSeconds(ms: Double): Long =
+        Duration.ofSeconds(ceil(ms / Duration.ofSeconds(1).toMillis()).toLong()).toMillis()
 
-    private fun resetLift(): Lift.At? {
-        val reply = reply ?: return null
+    /** An explicitly exhausted bucket has a quota reset, not just a suggested retry time. With no
+     *  exhausted bucket, prefer the pushback and use the bucket times only when it is absent. */
+    fun limitLift(): Lift {
+        val reply = reply ?: return Lift.Unstated
         val buckets = listOf("requests", "tokens").mapNotNull { bucket ->
             val resetMs = reply.header("x-ratelimit-reset-$bucket")?.let(::durationMs) ?: return@mapNotNull null
             resetMs to (reply.header("x-ratelimit-remaining-$bucket")?.trim() == "0")
         }
-        val spent = buckets.filter { it.second }.ifEmpty { buckets }
-        return spent.maxOfOrNull { it.first }?.let { ReplyFacts.liftAfter(reply, it, LiftSource.RESET_HEADER) }
+        val spent = buckets.filter { it.second }
+        if (spent.isEmpty()) pushback()?.let { return it }
+        return spent.ifEmpty { buckets }.maxOfOrNull { it.first }
+            ?.let { ReplyFacts.liftAfter(reply, it, LiftSource.RESET_HEADER) } ?: Lift.Unstated
     }
 
     /** A Go-style duration ("1h2m3.5s", "20ms") in milliseconds; null when [text] is not one. */
@@ -160,6 +191,13 @@ private class Stated(private val reply: FailedReply?) {
 
 private const val MODEL_NOT_FOUND = "model_not_found"
 private const val CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded"
+private val CONTEXT_LIMIT = Regex("""(?i)maximum context length is\s*([\d,]{1,12})""")
+
+// Read the messages, not the total including completion, so the reply allowance is not counted twice.
+private val INPUT_SIZE = Regex(
+    """(?i)messages resulted in\s+([\d,]{1,12})\s+tokens?|\b([\d,]{1,12})(?:\s+tokens?)?\s+in (?:the )?messages""",
+)
+private val OUTPUT_SIZE = Regex("""(?i)\b(\d[\d,]*)\s+in (?:the )?completion\b""")
 private const val INSUFFICIENT_QUOTA = "insufficient_quota"
 
 // why: the last status in the 5xx class, so the range below covers every failure status an HTTP reply can carry.

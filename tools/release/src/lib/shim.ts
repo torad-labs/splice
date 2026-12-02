@@ -7,6 +7,7 @@
 // both callers then compared "" to "". One reader, and it refuses on no match.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 
 /** The shipped shim, relative to the repository root. `bin/` is gone as of PR 6. */
 export const SHIM_RELATIVE = "app/src/main/dist/bin/splice-launch";
@@ -35,8 +36,8 @@ export function shimMarkers(path: string): ShimMarkers | Error {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
-    return new Error(`launcher test: could not read version markers from ${path}`);
+  } catch (err) {
+    return new Error(`launcher test: could not read version markers from ${path}`, { cause: err });
   }
   const gateway = MARKERS.gateway.exec(text)?.[1];
   const shim = MARKERS.shim.exec(text)?.[1];
@@ -48,7 +49,8 @@ export function shimMarkers(path: string): ShimMarkers | Error {
 export function stagedGatewayVersion(path: string): string | undefined {
   try {
     return MARKERS.gateway.exec(readFileSync(path, "utf8"))?.[1];
-  } catch {
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) recordHandledError("release.shim.readStagedGatewayVersion", err);
     return undefined;
   }
 }

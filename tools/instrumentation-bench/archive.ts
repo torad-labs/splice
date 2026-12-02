@@ -5,6 +5,7 @@ import { createGunzip, createGzip, constants as zlibConstants } from 'node:zlib'
 import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { isErrno, recordHandledError } from '../gate/src/lib/handled-error';
 
 type Artifact = { path: string; sha256: string };
 export type ArchiveOptions = { artifact: Artifact; processGroup: number };
@@ -246,7 +247,8 @@ export async function archiveRun(directory: string, options: ArchiveOptions): Pr
   const artifact = await artifactInfo(options.artifact);
   const verified = await verifyRunRoot(runDirectory, artifact);
   const finalArchive = join(runDirectory, ARCHIVE_NAME), finalReceipt = join(runDirectory, RECEIPT_NAME);
-  demand(!(await lstat(finalArchive).then(() => true).catch(() => false)) && !(await lstat(finalReceipt).then(() => true).catch(() => false)), 'archive_already_exists');
+  const pathExists = (target: string) => lstat(target).then(() => true).catch((err) => { if (isErrno(err, 'ENOENT')) return false; throw err; });
+  demand(!(await pathExists(finalArchive)) && !(await pathExists(finalReceipt)), 'archive_already_exists');
   const scanned = await scanDesk(runDirectory), tempArchive = join(runDirectory, `.desk-archive-${randomUUID()}`);
   await requireArchiveWorkspace(runDirectory, scanned.files, artifact);
   await mkdir(tempArchive, { mode: 0o700 }); await mkdir(join(tempArchive, 'files'), { mode: 0o700 });
@@ -302,7 +304,7 @@ export async function archiveRun(directory: string, options: ArchiveOptions): Pr
     await syncDirectory(runDirectory);
     return done;
   } catch (error) {
-    await rm(tempArchive, { recursive: true, force: true }).catch(() => {});
+    await rm(tempArchive, { recursive: true, force: true }).catch((cleanupErr) => { recordHandledError('bench.archive.cleanup-temp-archive', cleanupErr); });
     throw error;
   }
 }
@@ -351,7 +353,7 @@ export async function restoreArchive(directory: string, options: { artifact: Art
     for (const row of roots) await rename(safeDestination(staging, row.path), join(destination, row.path));
     await rm(staging, { recursive: true, force: true });
     return await verifyArchive(runDirectory);
-  } catch (error) { await rm(staging, { recursive: true, force: true }).catch(() => {}); throw error; }
+  } catch (error) { await rm(staging, { recursive: true, force: true }).catch((cleanupErr) => { recordHandledError('bench.archive.cleanup-restore-staging', cleanupErr); }); throw error; }
 }
 async function freshTaskDirectory(path: string) {
   const absolute = resolve(path);
@@ -367,4 +369,4 @@ function safeDestination(root: string, path: string) {
   demand(safeRelative(path) && /^desk-\d+(?:\/.*)?$/.test(path), 'archive_restore_path_invalid');
   const result = resolve(root, path); demand(result.startsWith(root + sep), 'archive_restore_path_escape'); return result;
 }
-function existsSync(path: string) { try { lstatSync(path); return true; } catch { return false; } }
+function existsSync(path: string) { try { lstatSync(path); return true; } catch (err) { if (isErrno(err, 'ENOENT')) return false; throw err; } }

@@ -2,12 +2,14 @@
 // pick profile -> authenticate (the login verb's own flows) -> models -> local checks ALWAYS
 // (candidate TOML parses, credential present, base URL answers, models listed where the dialect
 // has a list) -> atomic save (a temp file next to splice.toml, then one rename) -> restart handling
-// -> ONE optional short live turn through the written head -> the doctor + launch line. Anything that
-// stops the flow before the save leaves the previous file byte-identical. In features/configuration
-// since LAYOUT-01: every line goes to [output], and app hands in the login flow, the wrapper linker,
-// the daemon probe and the restart (AddWiring).
+// -> ONE optional short live turn through the Splice gateway -> the doctor + the model to pick in claude. Anything
+// that stops the flow before the save leaves the previous file byte-identical. In features/configuration
+// since LAYOUT-01: every line goes to [output], and app hands in the login flow, the daemon probe, the restart and
+// the live turn (AddWiring). Nov 30, 2026 (0.7.0): heads are not supported, so the add writes `[providers.<key>]`
+// alone; it links no command, and its live turn runs on the gateway as a `claude` session's turn does.
 package splice.configuration.add
 
+import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
@@ -17,7 +19,7 @@ import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
 import splice.core.topology.AuthKind
-import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.gateway.GatewaySelectorPrefixes
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
@@ -26,7 +28,7 @@ import splice.daemonclient.DaemonSettings
 internal const val ADD_PAD = 11
 
 /** [output] is every line the verb prints; [errors] takes only what resolving the control port says
- *  about a broken splice.toml. */
+ *  about a broken splice.toml. [bindable] is for the heads a team's provider definition declares. */
 internal class AddCommand(
     private val output: TerminalOutput,
     errors: TerminalOutput,
@@ -34,38 +36,44 @@ internal class AddCommand(
     private val ports: AddPorts,
     bindable: HeadPortBindable = jdkPortBindable,
 ) {
-    private val prepare = AddPrepare(output, checks, ports.prompt, bindable)
+    private val prepare = AddPrepare(output, checks, ports.prompt)
     private val settings = DaemonSettings(errors)
     private val texts = AddRefusalText()
 
-    suspend fun add(args: List<String>, env: EnvReader): Boolean {
+    /** custom-provider (cp-install): `splice add provider <file|url>`, a team's published definition. */
+    private val definitions = AddProviderCommand(output, errors, ports, bindable)
+
+    suspend fun add(args: List<String>, env: EnvReader): Boolean =
+        if (args.firstOrNull() == PROVIDER_WORD) definitions.add(args.drop(1), env) else profile(args, env)
+
+    /** `splice add <profile>`: a provider from one of splice's own profiles. */
+    private suspend fun profile(args: List<String>, env: EnvReader): Boolean {
         val parsed = AddArgParser().parse(args) ?: return AddArgParser().usage(output)
         val candidate = prepare.candidate(parsed, env) ?: return false
         return added(candidate, env)
     }
 
-    /** A head a local runtime described (RuntimeHeadAdd): no command line, the same everything else. */
+    /** A provider a local runtime described (RuntimeHeadAdd): no command line, the same everything else. */
     suspend fun addDescribed(profile: AddProfile, env: EnvReader): Boolean {
         val candidate = prepare.described(profile, env) ?: return false
         return added(candidate, env)
     }
 
     private suspend fun added(candidate: AddCandidate, env: EnvReader): Boolean {
-        val title = "$BOLD${candidate.resolved.origin}$RESET"
-        output.line("$title$DIM: '${candidate.key}' as $CYAN${candidate.command}$RESET")
+        output.line("$BOLD${candidate.resolved.origin}$RESET$DIM: provider '${candidate.key}'$RESET")
         val ok = authenticate(candidate, env) && verified(candidate, env) && save(candidate)
         if (!ok) output.line("${YELLOW}nothing written$RESET: ${candidate.file.path} is unchanged")
         if (!ok) return false
         val options = candidate.args.options
         val live = options.live ||
-            (!options.yes && confirm("Run one short live turn against '${candidate.key}' now?", default = false))
+            (!options.yes && confirm("Run one short live turn on '${candidate.key}' through splice now?", false))
         return finish(candidate, env, live)
     }
 
     private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean = when {
         c.provider.auth.kind == AuthKind.Client.wire ->
-            true.also { output.line("  ${"auth".padEnd(ADD_PAD)} your own Claude login is forwarded at launch") }
-        checks.credential(c.providerKey, c.provider, env).ok ->
+            true.also { output.line("  ${"auth".padEnd(ADD_PAD)} $CLAUDE_ACCOUNTS") }
+        checks.credential(c.key, c.provider, env).ok ->
             true.also { output.line("  ${"auth".padEnd(ADD_PAD)} credential already present") }
         c.args.options.yes || confirm("Sign in to '${c.key}' now?", default = true) ->
             ports.login(c.key, c.provider, c.topology)
@@ -89,61 +97,65 @@ internal class AddCommand(
                 output.line("  $RED✗$RESET $label ${c.file.path} ${texts.cliStale(written)}")
             }
             AddWritten.Written -> true.also {
-                // a second command on a provider the file holds appends only its head (AddPrepare.sharedProvider)
-                val tables = if (c.providerKey == c.key) {
-                    "+[providers.${c.key}], +[heads.${c.key}]"
-                } else {
-                    "+[heads.${c.key}] on [providers.${c.providerKey}]"
-                }
-                output.line("  $GREEN✓$RESET $label ${c.file.path} ($tables)")
+                output.line("  $GREEN✓$RESET $label ${c.file.path} (+[providers.${c.key}])")
             }
         }
     }
 
-    /** True when the head is reachable as printed: not running (comes up on first launch), restarted,
-     *  or deliberately left for `splice restart`. A restart that was asked for and failed is false, and
-     *  the footer says what to run instead of a Launch line that would not work yet. */
+    /** True when the provider is reachable as printed: the daemon not running (it serves the provider when it starts),
+     *  restarted, or deliberately left for `splice restart`. A restart that was asked for and failed is false, and the
+     *  footer says what to run instead of a model that would not be served yet. */
     private fun finish(c: AddCandidate, env: EnvReader, live: Boolean): Boolean {
-        val linked = linkWrapper(c, env)
         val port = settings.controlPort(c.topology, env)
         val daemonLabel = "daemon".padEnd(ADD_PAD)
         val activated = when {
             !ports.daemonUp(port) -> true.also {
-                output.line("  $daemonLabel not running; '${c.key}' comes up on first launch")
+                output.line("  $daemonLabel not running; it serves '${c.key}' when it starts")
             }
-            c.args.options.yes || confirm("Restart the daemon so '${c.key}' comes up now?", default = true) ->
+            c.args.options.yes || confirm("Restart the daemon so it serves '${c.key}' now?", default = true) ->
                 ports.restart()
-            // Needed (V4-227 sweep): the daemon reads splice.toml at start, so a new head waits for one.
+            // Needed (V4-227 sweep): the daemon reads splice.toml at start, so a new provider waits for one.
             else -> true.also {
-                output.line("  $daemonLabel '${c.key}' comes up at the next start: ${CYAN}splice restart$RESET")
+                output.line("  $daemonLabel serves '${c.key}' from its next start: ${CYAN}splice restart$RESET")
             }
         }
         output.line("")
-        launchLine(c, activated, linked, daemonLabel)
-        if (live) checkWrittenHead(c, env, activated, linked)
+        useLine(c, activated, daemonLabel)
+        if (live) liveCheck(c, env, activated)
         output.line("  ${"checkup".padEnd(ADD_PAD)} ${CYAN}splice doctor$RESET")
         ports.doctor(env)
         return activated
     }
 
-    /** How to run the head now, or what to run first when the restart failed. */
-    private fun launchLine(c: AddCandidate, activated: Boolean, linked: Boolean, daemonLabel: String) {
-        when {
-            !activated -> {
-                val then = "run ${CYAN}splice restart$RESET, then $CYAN${c.command}$RESET"
-                output.line("  $RED✗$RESET $daemonLabel restart failed. The head is saved; $then")
-            }
-            // an unwrapped `claude` runs Claude Code directly, which the wrapper line above already said
-            linked || c.command != CLAUDE_COMMAND -> output.line("  Launch      $CYAN${c.command}$RESET")
+    /** How to reach the provider's models now, or what to run first when the restart failed. */
+    private fun useLine(c: AddCandidate, activated: Boolean, daemonLabel: String) {
+        if (!activated) {
+            val then = "run ${CYAN}splice restart$RESET, then $CYAN$LAUNCH_CLAUDE$RESET"
+            output.line("  $RED✗$RESET $daemonLabel restart failed. '${c.key}' is saved; $then")
+            return
         }
+        val pick = if (c.resolved.ownModels) {
+            "Claude's models are in /model"
+        } else {
+            "/model $CYAN${selector(c)}$RESET"
+        }
+        output.line("  ${"use".padEnd(ADD_PAD)} $CYAN$LAUNCH_CLAUDE$RESET, then $pick")
     }
 
-    private fun checkWrittenHead(c: AddCandidate, env: EnvReader, activated: Boolean, linked: Boolean) {
-        val result = if (!activated || !linked) {
-            AddLiveResult(false, "the saved head needs its command linked and the daemon restarted first")
+    /** The model the live turn and the use line name: the gateway's selector for the provider's pinned model, or a
+     *  Claude model's own id where Claude Code picks among Claude's models. */
+    private fun selector(c: AddCandidate): String {
+        val model = c.models.first()
+        if (c.resolved.ownModels) return model
+        return ConfiguredHeadSelector.forProvider(c.key, c.provider) ?: GatewaySelectorPrefixes.canonical(c.key) + model
+    }
+
+    private fun liveCheck(c: AddCandidate, env: EnvReader, activated: Boolean) {
+        val result = if (!activated) {
+            AddLiveResult(false, "the daemon must be restarted before the gateway serves '${c.key}'")
         } else {
             Cancellables.runCatchingBestEffort {
-                ports.liveTurn(c.command, c.models.first(), env)
+                ports.liveTurn(c.key, selector(c), env)
             }.getOrElse { failure ->
                 AddLiveResult(false, "the check could not run: ${SafeFailureText.render(failure)}")
             }
@@ -151,20 +163,8 @@ internal class AddCommand(
         val glyph = if (result.ok) "$GREEN✓$RESET" else "$RED✗$RESET"
         output.line("  $glyph ${"live turn".padEnd(ADD_PAD)} ${result.detail}")
         if (!result.ok) {
-            val fix = "run ${CYAN}${c.command}$RESET or ${CYAN}splice doctor$RESET to check it."
-            output.line("  The head is saved; $fix")
+            output.line("  '${c.key}' is saved; ${CYAN}splice doctor$RESET says what it needs.")
         }
-    }
-
-    private fun linkWrapper(c: AddCandidate, env: EnvReader): Boolean {
-        val link = AddWrapperLink(ports.install).link(c.key, env)
-        if (link is AddLinked.NotLinked) {
-            // `claude` is Claude Code's own command, linked by the wrap the reason names, never by `splice install`
-            val fix = if (c.command == CLAUDE_COMMAND) "" else "; run: ${CYAN}splice install ${c.key}$RESET"
-            val why = link.why?.let { " ($it)" }.orEmpty()
-            output.line("  $YELLOW!$RESET ${"wrapper".padEnd(ADD_PAD)} not linked$why$fix")
-        }
-        return link is AddLinked.Linked
     }
 
     private fun confirm(question: String, default: Boolean): Boolean {
@@ -172,3 +172,14 @@ internal class AddCommand(
         return answer.lowercase().startsWith("y")
     }
 }
+
+/** The `add` word that installs a published provider definition rather than a profile. */
+private const val PROVIDER_WORD = "provider"
+
+/** The command that starts Claude Code on the Splice gateway, beside the person's own `claude`: what `splice add` and
+ *  `splice setup` tell a person to run. */
+public const val LAUNCH_CLAUDE: String = "splice launch claude"
+
+/** What the add says of a provider whose models run on Claude accounts: the gateway never sends a person's own Claude
+ *  login, so it serves the accounts added to splice. */
+private const val CLAUDE_ACCOUNTS = "add a Claude account on splice's accounts page (splice console) to use it"

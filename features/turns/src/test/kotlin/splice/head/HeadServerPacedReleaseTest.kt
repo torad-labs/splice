@@ -37,7 +37,9 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.wire.PACE_TICK_MS
@@ -161,7 +163,9 @@ private class PacedUpstream : AutoCloseable {
 
     private fun acceptTurns() {
         while (!server.isClosed) {
-            val socket = runCatching { server.accept() }.getOrNull() ?: return
+            val socket = runCatching { server.accept() }
+                .onFailure { HandledFailures.record("paced_upstream.accept", it, LogSink {}) }
+                .getOrNull() ?: return
             socket.tcpNoDelay = true
             pool.execute { socket.use { answerTurn(it) } }
         }

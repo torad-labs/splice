@@ -1,0 +1,1383 @@
+/* Accounts: the Night Deck multi-provider timeline, on splice's live reads. The field is a time axis:
+   each account is a lane sitting where it becomes usable again (now, the days ahead, or needs sign-in). Drag a
+   lane within its provider pool to change the order splice moves through them; press its name to inspect it in glass.
+   The provider mixer bar lets you view all providers together or mix and match any subset. The left rail holds who is
+   serving now, today's activity across active providers and who comes back next; the right rail keeps the other
+   providers and their Desktop harness controls. The composer asks the manager.
+
+   Reads, every minute and again after each act: /api/accounts, /api/auth/{head}/order (per multi-login head),
+   /api/sessions (who is on which account, and the moves onto it), /api/keys, each provider's /api/perf/turns since midnight by its key (today by hour), and
+   proactive /api/auth/{head}/resets for signed-in Claude logins. Writes go to: order (PUT …/order), Use now
+   (POST …/switch), rename (PUT /api/accounts/names/{ref}, or PATCH …/accounts/{label}), Sign out
+   (DELETE …/accounts/{label}), limit resets (POST …/reset), and sign-in through api.js's SIGNIN steps (POST …/login). */
+(() => {
+  'use strict';
+  const { $, h, fmt, money, pct, px, iconBtn } = Deck, DH = window.DESKTOP_HARNESSES;
+  const READ_MS = 60000, HOUR = 3600000, DAY = 24 * HOUR;
+  const AXIS_T = 0.8;                                 /* share of the centre given to time; the rest is "needs sign-in" */
+  const TIMELINE_KEY = 'splice.accounts.timeline';
+  const enc = encodeURIComponent;
+  const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
+  const STATE = Deck.STATES;
+  const lamp = st => Deck.lamp(st);
+  const clockOf = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+  const whenOf = d => d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + clockOf(d);
+  const stateWord = a => a.state === 'limit' ? (a.until ? 'back ' + whenOf(a.until) : 'at a limit') : STATE[a.state].word;
+  const lim = (a, w) => (a.limits || []).find(l => l.window === w) || null;
+  const rawIdOf = r => r.selector_key || r.label;
+  const isClaude = r => r.provider === 'anthropic' || (SPLICE.providerOf((r.heads || [])[0]) || {}).family === 'anthropic';
+  // a login is signed in on a provider's route (/api/auth/{route}/login, SPLICE), so a provider with none takes none here
+  const canLogin = p => !!p && (p.family === 'anthropic' ? !/key/i.test(p.auth || '') : !!(p.route && p.auth && !/key/i.test(p.auth) && p.auth !== 'client'));
+  const loginProviders = () => SPLICE.providers.filter(canLogin);
+  /** the provider a login pool's head runs; a head the gateway names no provider for stands as its own */
+  const providerOfHead = hd => SPLICE.providerOf(hd) || { id: 'local', key: hd, name: 'Another provider', head: hd, heads: [hd], family: null, auth: null, color: 'var(--p-local)', models: [] };
+  const anthropicHead = () => (SPLICE.providers.find(p => p.family === 'anthropic' && p.route) || {}).route || null;
+  const rowHead = r => (r.heads || [])[0] || (r.provider === 'anthropic' ? anthropicHead() : null) || r.provider || 'claude';
+  /** the provider a login row belongs to: its head's, else the one it names */
+  const providerOfRow = r => ((r.heads || []).length ? providerOfHead(r.heads[0]) : SPLICE.providers.find(p => p.key === r.provider) || providerOfHead(rowHead(r)));
+  /** a provider by its key, as the mixer and its filter hold it */
+  const providerByKey = k => SPLICE.providers.find(p => p.key === k) || [...pools.values()].map(x => x.provider).find(p => p.key === k) || providerOfHead(k);
+  const labelOn = (r, hd) => (r.account_labels && r.account_labels[hd]) || r.label;
+
+  /* ---------- persisted timeline filter: null = All providers, Set<providerKey> = custom mix ---------- */
+  function loadFilter() {
+    try {
+      const raw = localStorage.getItem(TIMELINE_KEY);
+      if (!raw || raw === 'all') return null;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return new Set(arr.filter(x => typeof x === 'string' && x));
+    } catch (err) { API.recordError('accounts.loadTimelineFilter', err); }
+    return null;
+  }
+  function saveFilter(set) {
+    try { localStorage.setItem(TIMELINE_KEY, set && set.size ? JSON.stringify([...set]) : 'all'); } catch (err) { API.recordError('accounts.saveTimelineFilter', err); }
+  }
+  let timelineFilter = loadFilter();
+
+  /* ---------- live state: all accounts grouped by head, active timeline, and right rail ---------- */
+  let rows = [], sessions = [], keys = [], econ = [], econRead = null, readOk = null, head = null;
+  let pools = new Map();                 /* headKey -> { head, provider, accounts, order }: a pool is one command's logins */
+  /** the heads whose login pools belong to [p] */
+  const poolsOf = p => [...pools.keys()].filter(hd => pools.get(hd).provider.key === p.key);
+  let timeline = { accounts: [], activeHeads: [], multiProvider: false, today: { requests: 0, dollars: 0, value: 0, hours: [] } };
+  let byId = {}, order = [];
+  /* the other providers' logins, by their place in the right rail, and the row each is drawn as */
+  let railById = {};
+  const railRefs = {};
+  const acct = id => byId[id] || railById[id];
+  const headOf = a => (a && (a.head || (a.row && rowHead(a.row)))) || head;
+  const adding = id => (id === 'add' ? { p: null } : typeof id === 'string' && id.startsWith('add:') ? { p: SPLICE.providers.find(x => x.key === id.slice(4)) || null } : null);
+  const signKeyOf = id => { const ad = adding(id); if (ad) return id; const a = acct(id); return a ? a.key : id; };
+
+  function windows(r) {
+    const out = [], at = s => (s ? new Date(s * 1000) : null);
+    if (r.five_hour_used_percent != null) out.push({ window: '5 hours', used: r.five_hour_used_percent / 100, reset: at(r.five_hour_reset_epoch_seconds) });
+    if (r.seven_day_used_percent != null) out.push({ window: 'Week', used: r.seven_day_used_percent / 100, reset: at(r.seven_day_reset_epoch_seconds) });
+    for (const m of r.seven_day_models || []) out.push({ window: m.model, used: m.used_percent / 100, reset: at(m.resets_at) });
+    return out;
+  }
+  function accountOf(r, hd, serving, next, poolSize, prov, prefix) {
+    const rawId = rawIdOf(r), key = hd + '/' + rawId, id = prefix + ':' + key, limits = windows(r);
+    const full = limits.filter(l => l.used >= 1 && l.reset && l.reset > new Date());
+    const blocked = r.blocked_until_epoch_seconds ? new Date(r.blocked_until_epoch_seconds * 1000) : null;
+    const signedOut = r.credential_present === false || (r.last_read_failure && r.last_read_failure.reason === 'signed_out');
+    const until = full.length ? new Date(Math.max(...full.map(l => +l.reset))) : blocked && blocked > new Date() ? blocked : null;
+    const state = signedOut ? 'out' : until || r.available === false ? 'limit' : rawId === serving ? 'serving' : rawId === next ? 'next' : 'ready';
+    const on = sessions.filter(x => (r.heads || []).includes(x.head) && x.account === labelOn(r, x.head));
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const moves = sessions.filter(x => x.account_switch && x.account_switch.to === labelOn(r, x.head) && (x.account_switch.at_epoch_millis || 0) >= +today)
+      .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(x.head, x.account_switch.from)]);
+    return { id, key, rawId, head: hd, pool: poolSize, of: prov, row: r, name: nameOf(r), login: r.email || r.label || '', state, until, limits,
+      sessions: on.length, sessionNames: on.map(x => x.name || x.title || x.session_id.slice(0, 8)), moves: moves.length ? moves : null };
+  }
+  /** who a login is, for the line under its name: its provider where several show, then the login itself */
+  const whereOf = (a, withProvider) => [withProvider ? a.of.name : null, a.login].filter(Boolean).join(' · ');
+  /** a login as /api/accounts names it; logins nobody named, when there are two or more of them anywhere in the list, are
+   *  told apart by one ordinal in the list's order (Account 1, Account 2), the same on every page */
+  function nameOf(r) {
+    const base = r.display_name || r.email || r.label;
+    if (r.label_default !== true) return base;
+    const unnamed = rows.filter(x => x.label_default === true);
+    return unnamed.length > 1 ? base + ' ' + (unnamed.indexOf(r) + 1) : base;
+  }
+  function nameOfLabel(hd, label) {
+    const r = rows.find(x => (x.heads || []).includes(hd) && labelOn(x, hd) === label);
+    return r ? nameOf(r) : String(label || '').startsWith('native:') ? "Claude Code's own sign-in" : 'another login';
+  }
+  /** providers eligible for the timeline mixer: any provider with logins or login capability, and a pool whose head the
+   *  gateway names no provider for */
+  function mixerProviders() {
+    const out = [], seen = new Set();
+    for (const p of SPLICE.providers) {
+      if (poolsOf(p).length || canLogin(p)) { out.push(p); seen.add(p.key); }
+    }
+    for (const pool of pools.values()) {
+      if (!seen.has(pool.provider.key)) { out.push(pool.provider); seen.add(pool.provider.key); }
+    }
+    return out;
+  }
+  function effectiveFilter(mp) {
+    if (!timelineFilter) return null;
+    const valid = new Set(mp.map(p => p.key));
+    const kept = [...timelineFilter].filter(k => valid.has(k));
+    if (!kept.length) return null;
+    return new Set(kept);
+  }
+  function computeTimeline() {
+    const mp = mixerProviders(), filter = effectiveFilter(mp);
+    const activeProvs = mp.filter(p => poolsOf(p).length && (!filter || filter.has(p.key)));
+    const activeHeads = activeProvs.flatMap(poolsOf);
+    const accounts = [];
+    const nextOrder = [];
+    for (const hd of activeHeads) {
+      const pool = pools.get(hd);
+      for (const id of pool.order) {
+        const a = pool.byId[id];
+        if (a) { accounts.push(a); nextOrder.push(id); }
+      }
+    }
+    // today's requests on the active providers, or on every provider where none is active
+    const econProvs = new Set((filter ? mp.filter(p => filter.has(p.key)) : activeProvs.length ? activeProvs : SPLICE.providers).map(p => p.key));
+    const today = todayOf(k => econProvs.has(k));
+    timeline = { accounts, activeHeads, activeProvs, multiProvider: activeProvs.length > 1, today, filter, mp };
+    byId = Object.fromEntries(accounts.map(a => [a.id, a]));
+    order = nextOrder;
+  }
+
+  async function read() {
+    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), todayRows(), DH.read()]);
+    readOk = ac.ok;
+    if (!ac.ok) { paintHead(); return; }
+    rows = (ac.body && ac.body.accounts) || [];
+    if (ss.ok) sessions = ((ss.body && ss.body.sessions) || []).filter(x => x.availability === 'live' && x.account && x.head);
+    if (ks.ok) keys = (ks.body && ks.body.keys) || [];
+    econ = ec; econRead = true;
+
+    const byHead = new Map();
+    for (const r of rows) {
+      const hd = rowHead(r);
+      if (!byHead.has(hd)) byHead.set(hd, []);
+      byHead.get(hd).push(r);
+    }
+    head = anthropicHead() || (rows.length ? rowHead(rows[0]) : null);
+
+    // a command with one login has no pool to order, and its order route refuses that with a 409
+    const multiHeads = [...byHead.entries()].filter(([, list]) => list.length > 1).map(([hd]) => hd);
+    const orderEntries = await Promise.all(multiHeads.map(async hd => {
+      const o = await API.get('/api/auth/' + enc(hd) + '/order');
+      return [hd, o.ok ? o.body : null];
+    }));
+    const orderByHead = new Map(orderEntries);
+
+    const nextPools = new Map();
+    for (const [hd, hRows] of byHead) {
+      const prov = providerOfHead(hd);
+      const oRead = orderByHead.get(hd) || null;
+      const rawByLabel = label => { const r = hRows.find(x => labelOn(x, hd) === label); return r ? rawIdOf(r) : null; };
+      const sel = hRows.find(r => r.selected === true);
+      const picked = oRead && rawByLabel(oRead.next_target), after = oRead && rawByLabel(oRead.following_target);
+      const serving = sel ? rawIdOf(sel) : picked;
+      const next = sel && picked !== serving ? picked : after;
+      const list = hRows.map(r => accountOf(r, hd, serving, next, hRows.length, prov, 'lane'));
+      const poolById = Object.fromEntries(list.map(a => [a.id, a]));
+      const ranked = ((oRead && oRead.effective_order) || []).map(rawByLabel).filter(Boolean).map(rid => 'lane:' + hd + '/' + rid).filter(id => poolById[id]);
+      const poolOrder = [...new Set(ranked), ...list.map(a => a.id).filter(id => !ranked.includes(id))];
+      // where splice names no login to serve, the one serving is the first in its order with room
+      if (!list.some(a => a.state === 'serving')) {
+        const first = poolOrder.map(id => poolById[id]).find(a => a.state === 'ready' || a.state === 'next');
+        if (first) first.state = 'serving';
+      }
+      nextPools.set(hd, { head: hd, provider: prov, accounts: list, byId: poolById, order: poolOrder });
+    }
+    pools = nextPools;
+    computeTimeline();
+    if (!drag) rebuild();
+    prefetchResets();
+  }
+  /** today's requests per provider, by its key (/api/perf/turns since this browser's midnight), folded by hour as
+   *  [{ key, buckets: [{ hour, turns, cost_usd, plan_value_usd }], not_read_hours }]: a provider whose newest requests
+   *  do not reach back to midnight marks its hours not read. Only the providers that answered are listed. */
+  async function todayRows() {
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const mine = SPLICE.providers.filter(p => p.route);
+    const got = await Promise.all(mine.map(p => API.perfRequest('perf:accounts:today:' + p.route, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: p.route, since: String(+from), n: '2000', usage: '0', local: '0' }))));
+    return mine.flatMap((p, i) => {
+      const hd = got[i] && got[i].ok && got[i].body && (got[i].body.heads || [])[0];
+      if (!hd) return [];
+      const byHour = new Map();
+      for (const r of hd.rows || []) {
+        if (!Number.isFinite(r.ts)) continue;
+        const hour = Math.floor(r.ts / HOUR) * HOUR, b = byHour.get(hour) || { hour, turns: 0, cost_usd: 0, plan_value_usd: 0 };
+        b.turns++; b.cost_usd += r.cost_usd || 0; b.plan_value_usd += r.plan_value_usd || 0; byHour.set(hour, b);
+      }
+      return [{ key: p.key, buckets: [...byHour.values()], not_read_hours: hd.truncated ? [+from] : [] }];
+    });
+  }
+  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
+  function todayOf(pick) {
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const hours = new Array(24).fill(0);
+    let requests = 0, dollars = 0, value = 0, notRead = false;
+    for (const hd of econ) {
+      if (!pick(hd.key)) continue;
+      if ((hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
+      for (const b of hd.buckets || []) {
+        if (b.hour < +from) continue;
+        const i = Math.floor((b.hour - +from) / HOUR);
+        if (i >= 0 && i < 24) hours[i] += b.turns || 0;
+        requests += b.turns || 0; dollars += b.cost_usd || 0; value += b.plan_value_usd || 0;
+      }
+    }
+    const max = Math.max(1, ...hours);
+    return { requests, dollars, value, notRead, counts: hours, hours: hours.map(v => v / max), upTo: Math.floor((Date.now() - +from) / HOUR) + 1 };
+  }
+
+  /* ---------- time: the field is a time axis, from now to the end of the furthest day an account comes back ---------- */
+  let AXIS_H = 96;
+  function axis() {
+    const now = Date.now(), backs = timeline.accounts.filter(a => a.state === 'limit' && a.until).map(a => +a.until);
+    const end = new Date(Math.max(now + 4 * DAY, ...backs)); end.setHours(23, 59, 0, 0);
+    AXIS_H = (end - now) / HOUR;
+  }
+  const hoursUntil = d => (d - Date.now()) / HOUR;
+  const tOfHours = hr => (hr / AXIS_H) * AXIS_T;
+  const tOf = a => a.state === 'out' ? AXIS_T + 0.025 : a.state === 'limit' && a.until ? tOfHours(hoursUntil(a.until)) : 0;
+  const nowHour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+
+  const refs = {};
+  const field = $('#field'), centre = $('#centre'), lanesEl = $('#lanes'), marks = $('#marks');
+  const scaleEl = $('#scale'), mixerEl = $('#mixer'), starterEl = $('#starter'), addBtn = $('#addBtn');
+
+  /* ---------- the field's marks: what the glass bends ---------- */
+  function drawMarks() {
+    marks.textContent = '';
+    if (scaleEl.hidden || !order.length) return;
+    const f = field.getBoundingClientRect(), c = centre.getBoundingClientRect();
+    if (!c.width) return;
+    const x0 = c.left - f.left, W = c.width, NOWH = nowHour();
+    const pph = (AXIS_T * W) / AXIS_H;
+    const xAt = hrs => x0 + hrs * pph;
+    const add = (cls, x, text) => { const n = h('span', cls, text); n.style.setProperty('--x', x + 'px'); marks.append(n); return n; };
+    const first = Math.ceil((-x0 / pph + NOWH) / 6) * 6 - NOWH, last = (f.width - x0) / pph;
+    for (let hr = first; hr < last; hr += 6) {
+      const clock = Math.round(NOWH + hr) % 24;
+      const x = xAt(hr);
+      if (hr > AXIS_H && x < x0 + W) continue;          /* the sign-in zone carries no time */
+      add(clock === 0 ? 'mk day' : 'mk', x);
+    }
+    /* the past, left of now: today's requests by hour, drawn on the field under the rail's edge */
+    const base = lanesEl.offsetTop + centre.offsetTop + lanesEl.offsetHeight;
+    const done = timeline.today.hours.slice(0, timeline.today.upTo);
+    done.forEach((v, i, all) => {
+      const hr = i - all.length + (NOWH % 1), b = h('span', 'past');
+      b.style.setProperty('--x', (xAt(hr) + 1) + 'px'); b.style.setProperty('--w', Math.max(1, pph - 2) + 'px');
+      b.style.setProperty('--y', base + 'px'); b.style.setProperty('--v', v); marks.append(b);
+    });
+    add('mk now', x0);
+    add('zone', x0 + AXIS_T * W);
+    const lt = lanesEl.offsetTop + centre.offsetTop, lh = px('--lane-h');
+    order.forEach((id, i) => { const n = h('span', 'laneline'); n.style.setProperty('--y', (lt + i * lh + lh / 2) + 'px'); marks.append(n); });
+    /* the lines matter only where the accounts are read: fade them above and below, and soften them under the rails */
+    const sc = scaleEl.offsetTop + centre.offsetTop;
+    marks.style.setProperty('--fade-top', sc + 'px');
+    marks.style.setProperty('--fade-bot', (lt + order.length * lh) + 'px');
+    marks.style.setProperty('--c-left', x0 + 'px');
+    marks.style.setProperty('--c-right', (x0 + W) + 'px');
+  }
+  function drawScale() {
+    scaleEl.textContent = '';
+    if (scaleEl.hidden) return;
+    const put = (t, text, cls) => { const n = h('span', cls || '', text); n.style.setProperty('--t', t); scaleEl.append(n); };
+    put(0, 'now');
+    const day = new Date(); day.setHours(24, 0, 0, 0);
+    for (; hoursUntil(day) < AXIS_H; day.setDate(day.getDate() + 1)) put(tOfHours(hoursUntil(day)), day.toLocaleDateString('en-US', { weekday: 'short' }));
+    put(AXIS_T, 'needs sign-in', 'zone-label');
+  }
+
+  /* ---------- provider mixer bar ---------- */
+  function renderMixer() {
+    const mp = timeline.mp || [], filter = timeline.filter;
+    const show = readOk !== false && rows.length > 0 && mp.length > 1;
+    mixerEl.hidden = !show;
+    mixerEl.textContent = '';
+    if (!show) return;
+    const allBtn = h('button', 'pm-pill press' + (!filter ? ' is-on' : ''));
+    allBtn.type = 'button'; allBtn.dataset.prov = 'all'; allBtn.setAttribute('aria-pressed', String(!filter));
+    allBtn.append(h('span', '', 'All'), h('span', 'pm-n', String(rows.length)));
+    mixerEl.append(allBtn);
+    for (const p of mp) {
+      const cnt = poolsOf(p).reduce((s, hd) => s + pools.get(hd).accounts.length, 0);
+      const on = !!(filter && filter.has(p.key));
+      const b = h('button', 'pm-pill press' + (on ? ' is-on' : ''));
+      b.type = 'button'; b.dataset.prov = p.key; b.setAttribute('aria-pressed', String(on));
+      b.style.setProperty('--pc', p.color);
+      b.append(h('i', 'pdot'), h('span', '', p.name), h('span', 'pm-n', String(cnt)));
+      mixerEl.append(b);
+    }
+  }
+  function toggleProviderFilter(key) {
+    const mp = timeline.mp || [];
+    if (key === 'all') {
+      timelineFilter = null;
+    } else {
+      const cur = effectiveFilter(mp);
+      if (!cur) {
+        timelineFilter = new Set([key]);
+      } else if (cur.has(key)) {
+        cur.delete(key);
+        timelineFilter = cur.size ? cur : null;
+      } else {
+        cur.add(key);
+        timelineFilter = mp.every(p => cur.has(p.key)) ? null : cur;
+      }
+    }
+    saveFilter(timelineFilter);
+    computeTimeline();
+    rebuild();
+  }
+
+  /* ---------- starter onboarding & filter-empty views ---------- */
+  function renderStarter() {
+    const isFirstRun = readOk === true && rows.length === 0;
+    const isFilterEmpty = readOk !== false && rows.length > 0 && timeline.accounts.length === 0;
+    const showStarter = isFirstRun || isFilterEmpty;
+    scaleEl.hidden = showStarter;
+    lanesEl.hidden = showStarter;
+    starterEl.hidden = !showStarter;
+    starterEl.textContent = '';
+    if (!showStarter) return;
+
+    if (isFilterEmpty) {
+      const filter = timeline.filter;
+      const onlyKey = filter && filter.size === 1 ? [...filter][0] : null;
+      const onlyProv = onlyKey ? providerByKey(onlyKey) : null;
+      const box = h('div', 'filter-empty');
+      box.append(
+        h('h2', '', onlyProv ? 'No ' + onlyProv.name + ' accounts yet' : 'No accounts in selected providers'),
+        h('p', '', onlyProv ? 'Sign in to connect a ' + onlyProv.name + ' account, or view all connected providers.' : 'Switch back to all providers to see your connected accounts.')
+      );
+      const acts = h('div', 'filter-empty-acts');
+      if (onlyProv && canLogin(onlyProv)) {
+        const add = h('button', 'btn primary press', 'Add ' + onlyProv.name + ' account');
+        add.type = 'button'; add.dataset.emptyAdd = onlyProv.key;
+        acts.append(add);
+      }
+      const all = h('button', 'btn press', 'Show all providers');
+      all.type = 'button'; all.dataset.act = 'show-all';
+      acts.append(all);
+      box.append(acts);
+      starterEl.append(box);
+      return;
+    }
+
+    const intro = h('div', 'st-intro');
+    intro.append(
+      h('div', 'eyebrow', 'Getting started'),
+      h('h2', '', 'Welcome to Splice'),
+      h('p', '', 'Connect your first provider account to track usage limits, rotate logins automatically, and route your coding tools.')
+    );
+
+    const step1 = h('div', 'st-step');
+    const h1 = h('div', 'st-step-h');
+    h1.append(h('span', 'st-num', '01'), h('h3', '', 'Sign in to a provider'));
+    step1.append(h1);
+    const grid = h('div', 'st-grid');
+    const lp = loginProviders();
+    if (lp.length) {
+      for (const p of lp) {
+        const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = p.key;
+        card.style.setProperty('--pc', p.color);
+        const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', p.name));
+        card.append(top, h('span', 'st-card-cmd', 'OAuth login'), h('span', 'st-card-go', 'Sign in'));
+        grid.append(card);
+      }
+    } else {
+      const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = '';
+      card.style.setProperty('--pc', 'var(--p-claude)');
+      const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', 'Claude'));
+      card.append(top, h('span', 'st-card-cmd', 'OAuth login'), h('span', 'st-card-go', 'Sign in'));
+      grid.append(card);
+    }
+    const apiCard = h('a', 'st-card press'); apiCard.href = 'providers.html';
+    apiCard.style.setProperty('--pc', 'var(--prussian)');
+    const apiTop = h('div', 'st-card-top'); apiTop.append(h('i'), h('b', '', 'API keys & local models'));
+    apiCard.append(apiTop, h('span', 'st-card-cmd', 'Keys, Ollama, custom endpoints'), h('span', 'st-card-go', 'Open Providers'));
+    grid.append(apiCard);
+    step1.append(grid);
+
+    const step2 = h('div', 'st-step');
+    const h2 = h('div', 'st-step-h');
+    h2.append(h('span', 'st-num', '02'), h('h3', '', 'Connect your coding tools'));
+    step2.append(h2);
+    const tools = h('div', 'st-tools');
+
+    const term = h('div', 'st-tool');
+    const termP = h('p');
+    termP.append('Run ', h('code', '', 'claude'), ' (or ', h('code', '', 'splice setup'), ') in your terminal to route sessions through Splice.');
+    term.append(h('b', '', 'Terminal'), termP);
+
+    const desk = h('div', 'st-tool');
+    const deskP = h('p');
+    deskP.append('Run ', h('code', '', 'splice desktop on'), ' to connect Claude Desktop’s Code tab to your gateway.');
+    desk.append(h('b', '', 'Claude Desktop'), deskP);
+
+    const cfg = h('div', 'st-tool');
+    const links = h('div', 'st-links');
+    const lProv = h('a', '', 'Providers'); lProv.href = 'providers.html';
+    const lSet = h('a', '', 'Settings'); lSet.href = 'settings.html';
+    links.append(lProv, lSet);
+    cfg.append(h('b', '', 'Routing & policies'), h('p', '', 'Configure model routing, fallback order, and desktop harnesses.'), links);
+
+    tools.append(term, desk, cfg);
+    step2.append(tools);
+    starterEl.append(intro, step1, step2);
+  }
+
+  /* ---------- lanes ---------- */
+  function figure(label, l, pc) {
+    const f = h('div', 'fig' + (l.used >= 1 ? ' full' : ''));
+    const row = h('div', 'row'), m = h('span', 'meter'), i = h('i');
+    row.append(h('span', 'lbl', label));
+    i.style.setProperty('--u', Math.min(1, l.used)); if (pc) m.style.setProperty('--pc', pc);
+    m.append(i); row.append(m, h('span', 'pct', pct(l.used)));
+    f.append(row);
+    return { el: f, fill: i, pct: row.lastChild };
+  }
+  function resetSummary(a) {
+    if (!hasResets(a)) return null;
+    const r = resetsOf.get(a.key);
+    if (!r || r.state !== 'read' || !r.login) return null;
+    const kinds = (r.login.kinds || []).filter(k => k.left > 0);
+    if (!kinds.length) return null;
+    const usable = kinds.filter(k => k.usable_now).reduce((n, k) => n + k.left, 0);
+    const total = kinds.reduce((n, k) => n + k.left, 0);
+    return { usable, total };
+  }
+  function resetSummaryKey(a) {
+    const rs = resetSummary(a);
+    return rs ? rs.usable + '/' + rs.total : '';
+  }
+  function resetBadgeEl(a) {
+    const rs = resetSummary(a);
+    if (!rs) return null;
+    const usable = rs.usable > 0;
+    const n = usable ? rs.usable : rs.total;
+    const b = h('button', 'reset-badge press' + (usable ? ' is-usable' : ''));
+    b.type = 'button'; b.dataset.act = 'resets'; b.dataset.usable = String(usable);
+    const detail = usable
+      ? Deck.count(rs.usable, 'limit reset') + ' usable now' + (rs.total > rs.usable ? ' (' + rs.total + ' total)' : '') + ' — inspect'
+      : Deck.count(rs.total, 'limit reset') + ' available (not usable yet) — inspect';
+    b.title = detail;
+    b.setAttribute('aria-label', a.name + ': ' + detail);
+    b.append(h('i'), h('span', '', Deck.count(n, 'reset')));
+    return b;
+  }
+  function buildLane(a) {
+    const lane = h('div', 'lane'); lane.dataset.id = a.id; lane.dataset.head = a.head; lane.tabIndex = 0; lane.setAttribute('role', 'listitem');
+    lane.style.setProperty('--pc', a.of.color);
+    lane.setAttribute('aria-label', a.name + ', ' + stateWord(a));
+    const mark = h('div', 'mark'); mark.style.setProperty('--t', tOf(a));
+    const lp = lamp(a.state), who = h('div', 'who'), top = h('div', 'who-top'), sub = h('div', 'who-sub'), nm = h('span', 'nm', a.name), st = h('span', 'st', stateWord(a));
+    st.style.setProperty('--c', STATE[a.state].c);
+    top.append(nm);
+    if (timeline.multiProvider) {
+      const tag = h('span', 'prov-tag'); tag.style.setProperty('--pc', a.of.color);
+      tag.append(h('i'), h('span', '', a.of.name));
+      top.append(tag);
+    }
+    sub.append(st);
+    const r = { lane, mark, nm, st, sub, lamp: lp, resetSlot: null };
+    if (a.state !== 'out') {
+      const badge = resetBadgeEl(a);
+      if (badge) { r.resetSlot = badge; sub.append(badge); }
+    }
+    who.append(top, sub);
+    mark.append(lp, who);
+    if (a.state === 'out') {
+      const b = h('button', 'btn press', 'Sign in'); b.type = 'button'; b.dataset.act = 'signin';
+      mark.append(b);
+    } else {
+      const figs = h('div', 'figs');
+      const w = lim(a, 'Week'), model = a.limits.find(l => l.window !== 'Week' && l.window !== '5 hours');
+      if (w) { r.week = figure('Week', w, a.of.color); figs.append(r.week.el); }
+      if (model) { r.model = figure(model.window, model, a.of.color); figs.append(r.model.el); }
+      if (figs.childElementCount) mark.append(figs);
+    }
+    const tools = h('div', 'lane-tools');
+    const more = iconBtn('more', 'More for ' + a.name); more.dataset.act = 'menu';
+    tools.append(more);
+    if (a.pool > 1) {
+      const grip = iconBtn('grip', 'Drag to reorder'); grip.classList.add('grip'); grip.dataset.act = 'grip';
+      tools.append(grip);
+    }
+    if ((a.state === 'next' || a.state === 'ready') && a.pool > 1) { const u = h('button', 'btn press', 'Use now'); u.type = 'button'; u.dataset.act = 'use'; tools.append(u); }
+    /* what a change on this lane did: Saving, then what splice answered, in the kit's one place for it */
+    r.sv = Deck.saveState({ rest: () => '' }); r.sv.classList.add('lane-sv');
+    const told = TOLD.get(a.key);
+    if (told && (!told.until || told.until > Date.now())) { r.sv.set(told.state, told.word); lane.classList.add('is-saving'); }
+    tools.append(r.sv);
+    mark.append(tools);
+    lane.append(mark);
+    refs[a.id] = r;
+    return lane;
+  }
+  function placeFlips() {
+    if (lanesEl.hidden) return;
+    const W = centre.clientWidth, lampW = px('--lamp');
+    for (const id of order) {
+      const r = refs[id]; if (!r) continue;
+      r.mark.classList.remove('flip');
+      r.mark.style.removeProperty('--mark-dx');
+      const x = tOf(byId[id]) * W, w = r.mark.getBoundingClientRect().width;
+      const flip = x + w > W && x > W - x;
+      if (flip) {
+        r.mark.classList.add('flip');
+        const overLeft = (w - lampW) - x;
+        if (overLeft > 0) r.mark.style.setProperty('--mark-dx', Math.ceil(overLeft) + 'px');
+      } else if (x + w > W) {
+        r.mark.style.setProperty('--mark-dx', -Math.ceil(Math.min(x, x + w - W)) + 'px');
+      }
+    }
+  }
+  function renderLanes() {
+    for (const k of Object.keys(refs)) delete refs[k];
+    lanesEl.textContent = '';
+    if (lanesEl.hidden) return;
+    order.forEach(id => lanesEl.append(buildLane(byId[id])));
+  }
+  /** surgically updates inline reset badges on the lane and left rail when a background reset read lands */
+  function paintResetIndicators(aKey) {
+    const id = 'lane:' + aKey, a = byId[id], r = refs[id];
+    if (a && r && a.state !== 'out') {
+      if (r.resetSlot) { r.resetSlot.remove(); r.resetSlot = null; }
+      const badge = resetBadgeEl(a);
+      if (badge) { r.resetSlot = badge; r.sub.append(badge); }
+      placeFlips();
+    }
+    renderServing();
+    renderBack();
+  }
+  /** a change on a lane says what splice answered: Saving, then Applied, or Not saved with why */
+  // what splice last answered for each account key, kept across redraws until read
+  const TOLD = new Map();
+  async function said(id, send) {
+    const a = acct(id), key = a ? a.key : id;
+    const r = refs[id] || (a && refs['lane:' + a.key]);
+    TOLD.set(key, { state: 'saving' });
+    if (r) { r.lane.classList.add('is-saving'); r.sv.set('saving'); }
+    const res = await send();
+    const ms = px('--dur') * (res.ok ? 8 : 24);
+    TOLD.set(key, res.ok ? { state: 'applied', until: Date.now() + ms } : { state: 'refused', word: why(res), until: Date.now() + ms });
+    const now = refs[id] || (a && refs['lane:' + a.key]) || r;
+    if (now && now.sv) {
+      if (res.ok) now.sv.set('applied'); else now.sv.set('refused', why(res));
+      setTimeout(() => { const l = refs[id] || (a && refs['lane:' + a.key]); l && l.lane.classList.remove('is-saving'); }, ms);
+    }
+    if (railById[id]) {
+      // a login in the right rail also reports its result on the composer line
+      composer.note(res.ok ? 'idle' : 'stalled', res.ok ? 'Applied to ' + railById[id].name : 'Not saved: ' + why(res), ms);
+    }
+    return res;
+  }
+
+  /* ---------- left rail ---------- */
+  const left = {};
+  function scopeLabel() {
+    const ap = timeline.activeProvs || [], filter = timeline.filter;
+    if (ap.length === 1) return ap[0].name;
+    if (filter && filter.size === 1) return providerByKey([...filter][0]).name;
+    return null;
+  }
+  function renderServing() {
+    const servingAll = timeline.accounts.filter(x => x.state === 'serving');
+    const a = servingAll.slice().sort((x, y) => y.sessions - x.sessions)[0] || null;
+    const s = $('#serving');
+    s.textContent = '';
+    s.append(h('h2', 'eyebrow', 'Serving now'));
+    if (!a) {
+      const sc = scopeLabel();
+      const emptyMsg = readOk === false ? 'splice is not answering' : rows.length === 0 ? 'No account connected yet.' : sc ? 'No ' + sc + ' account is serving.' : 'No account is serving.';
+      s.append(h('p', 'faint small', emptyMsg));
+      return;
+    }
+    const lede = h('div', 'lede'); lede.append(lamp('serving'), h('span', '', a.name)); s.append(lede);
+    const where = whereOf(a, timeline.multiProvider);
+    if (where) s.append(h('div', 'mono small quiet', where));
+    left.lims = {};
+    for (const l of a.limits) {
+      const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
+      const top = h('div', 'top'); top.append(h('span', '', l.window + (l.reset ? ' · resets ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
+      const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.style.setProperty('--pc', a.of.color); m.append(i);
+      box.append(top, m); s.append(box);
+      left.lims[l.window] = { box, pct: top.lastChild, fill: i };
+    }
+    const kv = h('div', 'kv'); kv.append(h('span', 'quiet', 'Sessions on it'), h('span', 'mono', String(a.sessions)));
+    s.append(kv);
+    const rs = resetSummary(a);
+    if (rs) {
+      const rkv = h('div', 'kv');
+      const rb = h('button', 'serving-rs' + (rs.usable > 0 ? ' is-usable' : ''), Deck.count(rs.usable > 0 ? rs.usable : rs.total, 'reset'));
+      rb.type = 'button'; rb.dataset.openAcct = a.id;
+      rkv.append(h('span', 'quiet', 'Limit resets'), rb);
+      s.append(rkv);
+    }
+    const others = servingAll.filter(x => x.id !== a.id);
+    if (others.length) {
+      const box = h('div', 'serving-others');
+      for (const o of others) {
+        const b = h('button', 'serving-other'); b.type = 'button'; b.dataset.openAcct = o.id;
+        b.style.setProperty('--pc', o.of.color);
+        b.append(h('i'), h('span', 'so-nm', o.name), h('span', 'so-prov', o.of.name));
+        box.append(b);
+      }
+      s.append(box);
+    }
+  }
+  function renderToday() {
+    const s = $('#today'), t = timeline.today, n = timeline.accounts.length;
+    const sc = scopeLabel();
+    s.textContent = '';
+    s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
+    const shown = econ.length && !t.notRead;
+    left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
+    left.bars = [];
+    for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
+    const atLim = timeline.accounts.filter(a => a.state === 'limit').length, out = timeline.accounts.filter(a => a.state === 'out').length;
+    const k1 = h('div', 'kv'); k1.append(h('span', 'quiet', 'Logins at a limit'), h('span', 'mono', atLim + ' of ' + n));
+    const k2 = h('div', 'kv'); k2.append(h('span', 'quiet', 'Signed out'), h('span', 'mono', out + ' of ' + n));
+    s.append(left.req, left.spend, bars, h('div'), k1, k2);
+  }
+  function renderBack() {
+    const ul = $('#backList'); ul.textContent = '';
+    const rank = a => a.state === 'serving' ? -2 : a.state === 'next' ? -1 : a.state === 'ready' ? 0 : a.state === 'limit' ? (a.until ? hoursUntil(a.until) : 1e8) : 1e9;
+    [...timeline.accounts].sort((x, y) => rank(x) - rank(y)).forEach(a => {
+      const li = h('li'); li.dataset.id = a.id; li.tabIndex = 0;
+      const nmWrap = h('span', 'back-nm');
+      if (timeline.multiProvider) {
+        const dot = h('i', 'back-pdot'); dot.style.setProperty('--pc', a.of.color); dot.title = a.of.name;
+        nmWrap.append(dot);
+      }
+      nmWrap.append(h('span', '', a.name));
+      const end = h('span', 'back-end');
+      const rs = resetSummary(a);
+      if (rs) {
+        const rEl = h('span', 'back-rs' + (rs.usable > 0 ? ' is-usable' : ''), Deck.count(rs.usable > 0 ? rs.usable : rs.total, 'reset'));
+        rEl.title = rs.usable > 0 ? Deck.count(rs.usable, 'limit reset') + ' usable now' : Deck.count(rs.total, 'limit reset') + ' available';
+        end.append(rEl);
+      }
+      end.append(h('span', 'when', a.state === 'limit' && a.until ? whenOf(a.until) : STATE[a.state].word));
+      li.append(lamp(a.state), nmWrap, end);
+      ul.append(li);
+    });
+  }
+
+  /* ---------- right rail: other providers ---------- */
+  function renderProviders() {
+    const rail = $('.rail-r'); rail.textContent = '';
+    railById = {}; for (const k of Object.keys(railRefs)) delete railRefs[k];
+    const others = SPLICE.providers.filter(p => p.family !== 'anthropic');
+    // a provider whose Desktop sessions take the Antigravity harness carries that harness's switch in its own section
+    const agyFam = DH.family('antigravity');
+    const agyOwn = !!agyFam && others.some(p => { const dh = DH.of(p.key, p.family); return dh && dh.family === agyFam; });
+    const agy = agyOwn ? null : antigravity();
+    if (!others.length && !agy) { const s = h('section', 'sec'); s.append(h('p', 'faint small', 'No other provider.')); rail.append(s); return; }
+    for (const p of others) {
+      const s = h('section', 'sec prov'); s.style.setProperty('--pc', p.color);
+      // what the gateway serves of it
+      const served = p.unbuilt ? 'Could not start' : p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
+      const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', SPLICE.label(p)), h('span', 'cmd', served));
+      s.append(hd);
+      const mine = rows.filter(r => providerOfRow(r) === p);
+      if (econ.some(x => x.key === p.key)) {
+        const t = todayOf(k => k === p.key);
+        s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
+      }
+      // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
+      if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
+      else if (!mine.length && !p.heads.length) { const d = h('div', 'small faint'); d.append(SPLICE.sentence(p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported')); s.append(d); }
+      const sel = mine.length > 1 ? mine.find(r => r.selected === true) : null;
+      for (const r of mine) {
+        const a = accountOf(r, rowHead(r), sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');
+        railById[a.id] = a;
+        row.dataset.id = a.id; row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Inspect ' + a.name);
+        const word = a.state === 'limit' && a.until ? 'back ' + whenOf(a.until) : a.state === 'out' ? 'needs sign-in' : a.state === 'serving' ? 'serving' : 'ready';
+        const st = h('span', 'st', word); st.style.setProperty('--c', STATE[a.state === 'ready' || a.state === 'next' ? 'ready' : a.state].c);
+        const who = h('span', '', a.name + (r.plan ? ' · ' + r.plan : '')); who.title = who.textContent; row.append(who, st);
+        railRefs[a.id] = { row, nm: who, plan: r.plan ? ' · ' + r.plan : '' };
+        if (openId === a.id) row.classList.add('is-open');
+        s.append(row);
+        if (!a.limits.length) s.append(h('div', 'small faint', 'No limits reported'));
+        for (const l of a.limits) {
+          const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
+          const top = h('div', 'top'); top.append(h('span', 'small quiet', l.window + (l.reset ? ' · ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
+          const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.append(i);
+          box.append(top, m); s.append(box);
+        }
+      }
+      const own = [p.key, ...p.heads];
+      for (const k of keys.filter(x => (x.heads || []).some(k2 => own.includes(k2)) || own.includes(x.head))) {
+        const row = h('div', 'acct'), st = h('span', 'st', k.source === 'missing' ? 'no key' : 'key set');
+        st.style.setProperty('--c', STATE[k.source === 'missing' ? 'out' : 'ready'].c);
+        row.append(h('span', '', 'API key · ' + k.name), st);
+        s.append(row);
+      }
+      const dh = DH.of(p.key, p.family);
+      if (dh) s.append(harnessRow(dh, dh.family));
+      // a provider that signs in with a login takes another one here; a key is added on Providers
+      if (p.auth && !/key/i.test(p.auth) && p.auth !== 'client') {
+        const add = h('button', 'btn quiet press rail-add', 'Add login'); add.type = 'button'; add.dataset.add = p.key;
+        add.setAttribute('aria-label', 'Add a ' + p.name + ' login');
+        railRefs['add:' + p.key] = { row: add };
+        s.append(add);
+      }
+      rail.append(s);
+    }
+    if (agy) rail.append(agy);
+  }
+
+  /* ---------- a provider's Desktop harness (deck-desktop-harnesses.js) ---------- */
+  let harnessSaving = false;
+  function harnessRow(dh, fam) {
+    const box = h('div', 'harness');
+    const row = h('div', 'acct'), st = h('span', 'st', dh.enabled ? dh.name : 'Off');
+    st.style.setProperty('--c', dh.enabled ? 'var(--ink-quiet)' : STATE.out.c);
+    row.append(h('span', 'quiet small', 'Desktop sessions'), st);
+    box.append(row);
+    const acts = h('div', 'harness-acts');
+    if (fam && fam.toggleable) acts.append(harnessBtn(fam.family, { enabled: !fam.enabled }, fam.enabled ? 'Turn off' : 'Turn on', fam.title));
+    else if (fam && fam.choices.length > 1) {
+      const other = fam.choices.find(id => id !== fam.harness);
+      acts.append(harnessBtn(fam.family, { harness: other }, 'Use ' + DH.name(other), fam.title));
+    }
+    const go = h('a', 'quiet small', 'Desktop harnesses'); go.href = 'settings.html#harnesses';
+    acts.append(go);
+    box.append(acts);
+    const said = fam && DH.error(fam.family);
+    if (said) box.append(h('div', 'small harness-why', said));
+    else if (fam && fam.toggleable && DH.data && DH.data.restart_required) box.append(h('div', 'small faint', 'Restart splice to apply, then reopen Claude Desktop'));
+    return box;
+  }
+  function harnessBtn(family, change, word, title) {
+    const b = h('button', 'btn quiet press', harnessSaving ? 'Saving…' : word); b.type = 'button';
+    b.dataset.harness = family; b.dataset.change = JSON.stringify(change);
+    b.setAttribute('aria-label', word + ' · ' + title + ' in Claude Desktop');
+    b.disabled = harnessSaving || DH.busy();
+    return b;
+  }
+  function antigravity() {
+    const fam = DH.family('antigravity');
+    const held = (DH.data && DH.data.restart_required) || DH.error(fam ? fam.family : 'antigravity');
+    if (!fam || !(fam.configured === true || !fam.enabled || held)) return null;
+    const s = h('section', 'sec prov'); s.style.setProperty('--pc', 'var(--ink-faint)');
+    const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', fam.title), h('span', 'cmd', 'Desktop only'));
+    s.append(hd, harnessRow({ harness: fam.harness, name: DH.name(fam.harness), enabled: fam.enabled }, fam));
+    return s;
+  }
+  async function pressHarness(b) {
+    if (harnessSaving || DH.busy()) return;
+    harnessSaving = true; rebuild();
+    try { await DH.save({ [b.dataset.harness]: JSON.parse(b.dataset.change) }); } finally { harnessSaving = false; rebuild(); }
+  }
+
+  /* ---------- inspection lens: the kit's glass, placed beside the account it opened from ---------- */
+  const lens = Deck.glass('lens', field); lens.setAttribute('aria-label', 'Account'); lens.setAttribute('role', 'dialog');
+  let openId = null, lensOff = null, addPick = null, addAnchor = null;
+  const signs = new Map();             /* canonical key -> SIGNIN state */
+
+  /* ---------- a Claude login's limit resets ----------
+     Anthropic gives some plans a few resets to spend, and splice lists and spends them (GET …/resets, POST …/reset).
+     We proactively prefetch resets for signed-in Claude logins (throttled by RESET_REASK_MS) so usable resets show
+     directly on the main timeline without opening the glass. Spending still requires two presses inside the glass. */
+  const RESET_REASK_MS = 10 * 60000, RESET_RETRY_MS = 60000, RESET_CONCURRENCY = 3;
+  const resetsOf = new Map();          /* account key -> { state, login, why, arm, spending, said, again } */
+  const hasResets = a => !!(a && a.row && isClaude(a.row) && a.state !== 'out' && headOf(a));
+  async function readResets(a, said, force, quiet) {
+    const hd = headOf(a); if (!hd) return;
+    const seen = resetsOf.get(a.key);
+    if (seen && (seen.state === 'reading' || seen.spending || (!force && Date.now() < seen.again))) return;
+    const prevSummary = resetSummaryKey(a);
+    resetsOf.set(a.key, { state: 'reading' });
+    const res = await API.get('/api/auth/' + enc(hd) + '/resets?label=' + enc(labelOn(a.row, hd)));
+    const now = Date.now();
+    // a daemon that answers and lists nothing for this login (or lacks the resets route during prefetch) has no resets to show
+    const unsupported = quiet && !res.ok && (res.status === 404 || res.status === 405 || res.status === 501);
+    const login = res.ok ? (res.body && (res.body.logins || [])[0]) || { kinds: [] } : unsupported ? { kinds: [] } : null;
+    resetsOf.set(a.key, login ? { state: 'read', login, said, again: now + (login.refusal ? RESET_RETRY_MS : RESET_REASK_MS) }
+      : { state: 'failed', why: why(res), said, again: now + RESET_RETRY_MS });
+    const openAcct = openId && acct(openId);
+    if (openAcct && openAcct.key === a.key) refill();
+    if (resetSummaryKey(a) !== prevSummary) paintResetIndicators(a.key);
+  }
+  let prefetchRunning = false;
+  function prefetchResets() {
+    if (prefetchRunning) return;
+    const queue = [];
+    for (const pool of pools.values()) {
+      for (const a of pool.accounts) {
+        if (!hasResets(a)) continue;
+        const seen = resetsOf.get(a.key);
+        if (seen && (seen.state === 'reading' || seen.spending || Date.now() < seen.again)) continue;
+        queue.push(a);
+      }
+    }
+    if (!queue.length) return;
+    prefetchRunning = true;
+    const workers = Array.from({ length: Math.min(RESET_CONCURRENCY, queue.length) }, async () => {
+      while (queue.length) {
+        const next = queue.shift();
+        if (next) await readResets(next, undefined, false, true);
+      }
+    });
+    Promise.all(workers).finally(() => { prefetchRunning = false; });
+  }
+  function resetsPart(a) {
+    const r = resetsOf.get(a.key), part = h('div', 'resets');
+    part.append(h('div', 'eyebrow', 'Limit resets'));
+    if (!r || r.state === 'reading') { part.append(h('div', 'mono small faint', 'Reading')); return part; }
+    if (r.said) part.append(h('div', r.said.ok ? 'rs-said' : 'lr-why', r.said.text));
+    if (r.state === 'failed') { part.append(h('div', 'lr-why', 'Not read: ' + r.why)); return part; }
+    const kinds = r.login.kinds || [];
+    if (!kinds.length) part.append(h('div', 'mono small faint', r.login.refusal || r.login.not_offered || 'None on this login'));
+    for (const k of kinds) {
+      // splice names a kind "Fable reset", "weekly reset", "full reset" or "5-hour reset" (ResetKinds.name)
+      const row = h('div', 'rs');
+      row.append(h('span', 'rs-nm', k.name.charAt(0).toUpperCase() + k.name.slice(1)), h('span', 'rs-left', k.left > 0 ? k.left + ' of ' + k.total + ' left' : 'None left'));
+      const can = k.left > 0 && k.usable_now, spending = r.spending === k.kind, asking = can && r.arm === k.kind && !spending;
+      if (can && !asking) {
+        const b = h('button', 'btn press', spending ? 'Resetting' : 'Use one'); b.type = 'button'; b.dataset.act = 'reset-arm'; b.dataset.k = k.kind;
+        b.disabled = !!r.spending; row.append(b);
+      } else if (k.left > 0 && !can) row.append(h('div', 'rs-why', k.not_now || 'Not usable now'));
+      if (asking) {
+        const ask = h('div', 'lr-ask'), limit = k.kind === 'full' ? 'every limit' : 'the ' + k.name.replace(/ reset$/i, '') + ' limit';
+        ask.append(h('span', '', 'Clears ' + limit + ' now, ' + (k.left - 1) + ' left after. It cannot be undone.'));
+        const no = h('button', 'btn quiet press', 'Cancel'), yes = h('button', 'btn primary press', 'Reset now');
+        no.type = yes.type = 'button'; no.dataset.act = 'reset-keep'; yes.dataset.act = 'reset-use'; yes.dataset.k = k.kind;
+        ask.append(no, yes); row.append(ask);
+      }
+      part.append(row);
+    }
+    return part;
+  }
+  async function useReset(id, kind) {
+    const a = acct(id), r = a && resetsOf.get(a.key);
+    if (!a || !r || r.state !== 'read' || r.spending || r.arm !== kind) return;
+    const hd = headOf(a);
+    r.spending = kind; refill();
+    const res = await API.post('/api/auth/' + enc(hd) + '/reset', { label: labelOn(a.row, hd), kind });
+    const text = res.body && typeof res.body.said === 'string' && res.body.said ? res.body.said : res.ok ? 'Reset' : 'Not reset: ' + why(res);
+    r.spending = null;
+    await readResets(acct(id) || a, { text, ok: res.ok }, true, false);
+    if (res.ok) read();
+  }
+
+  function fillLens(a) {
+    lens.textContent = '';
+    const hd = h('div', 'hd'), title = h('div');
+    title.append(h('h3', '', a.name));
+    const st = h('div', 'mono small', stateWord(a)); st.style.setProperty('color', STATE[a.state].c); title.append(st);
+    const x = iconBtn('close', 'Close'); x.dataset.act = 'close';
+    hd.append(lamp(a.state), title, x);
+    lens.append(hd);
+    if (whereOf(a, false)) lens.append(h('div', 'login', whereOf(a, false)));
+    // while splice signs the login in, its glass holds the sign-in's steps and nothing to press twice
+    const s = signs.get(a.key), signing = !!s && s.state !== 'left' && s.state !== 'done';
+    if (signing) {
+      lens.append(Deck.signRows(s));
+      const acts = h('div', 'acts');
+      const mk = (t, act) => { const b = h('button', 'btn press', t); b.type = 'button'; b.dataset.act = act; return b; };
+      acts.append(mk('Rename', 'rename'), mk('Copy login', 'copy'), mk('Sign out', 'signout'));
+      lens.append(acts);
+      return;
+    }
+    if (a.limits.length) {
+      const two = h('div', 'two');
+      for (const l of a.limits) {
+        const f = h('div', 'fig2' + (l.used >= 1 ? ' full' : ''));
+        f.append(h('div', 'eyebrow', l.window), h('div', 'v', pct(l.used)));
+        const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.style.setProperty('--pc', a.of.color); m.append(i); m.classList.add('full-w');
+        f.append(m, h('div', 'mono small faint', l.reset ? 'resets ' + whenOf(l.reset) : 'reset not reported'));
+        two.append(f);
+      }
+      lens.append(two);
+    }
+    if (hasResets(a)) lens.append(resetsPart(a));
+    const ses = h('div'); ses.append(h('div', 'eyebrow', 'Sessions on it · ' + a.sessions));
+    const ul = h('ul');
+    a.sessionNames.slice(0, 5).forEach(n => { const li = h('li'); li.append(h('span', '', n)); ul.append(li); });
+    if (!a.sessions) ul.append(h('li', '', 'None running'));
+    else if (a.sessionNames.length > 5) { const li = h('li'); li.append(h('span', 'faint', '+ ' + (a.sessionNames.length - 5) + ' more')); ul.append(li); }
+    ses.append(ul); lens.append(ses);
+    if (a.moves) {
+      const mv = h('div'); mv.append(h('div', 'eyebrow', 'Moved onto it today'));
+      const ul2 = h('ul');
+      a.moves.forEach(m => { const li = h('li'); li.append(h('span', '', m[1] + ' ' + m[2]), h('span', 'faint', m[0])); ul2.append(li); });
+      mv.append(ul2); lens.append(mv);
+    }
+    const acts = h('div', 'acts');
+    const mk = (t, act, cls) => { const b = h('button', 'btn press' + (cls ? ' ' + cls : ''), t); b.type = 'button'; b.dataset.act = act; return b; };
+    if (a.state === 'out') acts.append(mk('Sign in', 'signin', 'primary'));
+    // a command with one login has nothing to switch to: Use now is for a pool of two or more
+    else if ((a.state === 'ready' || a.state === 'next') && a.pool > 1) acts.append(mk('Use now', 'use', 'primary'));
+    acts.append(mk('Rename', 'rename'), mk('Copy login', 'copy'));
+    // every login can be signed out on one press, one that needs a sign-in included: removing it asks for none
+    acts.append(mk('Sign out', 'signout', 'quiet'));
+    lens.append(acts);
+  }
+  function openLens(id) {
+    const a = acct(id); if (!a) return;
+    unmark();
+    openId = id; addAnchor = null; lens.dataset.id = id;
+    mark(id);
+    if (hasResets(a)) readResets(a, undefined, false, false);
+    fillLens(a);
+    lens.hidden = false;
+    Deck.show(lens, placeLens());
+    lensOff && lensOff();
+    lensOff = Deck.layer(lens, closeLens, [id.startsWith('rail:') ? $('.rail-r') : lanesEl]);
+  }
+  /** the open glass's anchor: its account's mark, its row in the right rail, or the Add control it opened from */
+  const anchorOf = () => {
+    if (openId === 'add') return (addAnchor && addAnchor.isConnected) ? addAnchor : addBtn;
+    if (openId && openId.startsWith('add:')) return (addAnchor && addAnchor.isConnected) ? addAnchor : (railRefs[openId] && railRefs[openId].row) || addBtn;
+    return refs[openId] ? refs[openId].mark : railRefs[openId] && railRefs[openId].row;
+  };
+  /** the lane or the rail row the glass is open for says so, and stops saying so */
+  const marked = id => (refs[id] ? refs[id].lane : railRefs[id] && railRefs[id].row);
+  function mark(id) { const el = marked(id); el && el.classList.add('is-open'); }
+  function unmark() { const el = openId && marked(openId); el && el.classList.remove('is-open'); }
+  /** places the glass by what it opened from, and answers the point it grows out of */
+  function placeLens() {
+    const an = anchorOf(); if (!an) return [0, 0];
+    const bottom = innerHeight - px('--comp-clear');
+    const floor = () => Math.max(px('--top-clear'), scaleEl.hidden ? 0 : scaleEl.getBoundingClientRect().top);
+    lens.style.setProperty('--lens-room', (bottom - px('--top-clear')) + 'px');
+    const need = lens.offsetHeight - (bottom - floor());
+    if (need > 0) scrollBy({ top: Math.min(need, Math.max(0, document.documentElement.scrollHeight - innerHeight - scrollY)), behavior: 'instant' });
+    lens.style.setProperty('--lens-room', (bottom - floor()) + 'px');
+    const f = field.getBoundingClientRect(), c = centre.getBoundingClientRect(), m = an.getBoundingClientRect();
+    const lw = lens.offsetWidth, lh = lens.offsetHeight, gap = px('--gap');
+    const right = m.right + gap, left = m.left - gap - lw, top = floor();
+    const inView = v => Math.max(top, Math.min(v, bottom - lh));
+    let x, y, from;
+    if (right + lw <= c.right || left >= c.left) {
+      x = right + lw <= c.right ? right : left;
+      y = inView(m.top + m.height / 2 - lh / 2);
+      from = [x > m.left ? m.right - x : m.left - x, m.top + m.height / 2 - y];
+    } else {
+      x = Math.min(c.right - lw, Math.max(c.left, m.left));
+      y = m.top - gap - lh >= top ? m.top - gap - lh : m.bottom + gap + lh <= bottom ? m.bottom + gap : inView(m.top - gap - lh);
+      from = [m.left + m.width / 2 - x, (y > m.top ? m.bottom : m.top) - y];
+    }
+    lens.style.setProperty('left', (x - f.left) + 'px'); lens.style.setProperty('top', (y - f.top) + 'px');
+    return from;
+  }
+  function closeLens() {
+    if (!openId) return;
+    unmark();
+    const id = openId, sKey = signKeyOf(id); openId = null; addAnchor = null;
+    if (signs.get(sKey)?.state === 'done') signs.delete(sKey);
+    lensOff && lensOff(); lensOff = null;
+    Deck.hide(lens).then(() => { const el = marked(id); el && el.isConnected && el.focus({ preventScroll: true }); });
+  }
+
+  /** starts splice's sign-in for [a] (or a new login for [p] under [openKey]), held in the glass while it runs */
+  function signIn(a, p, openKey) {
+    const account = a || null;
+    const key = a ? a.key : openKey || (p ? 'add:' + p.key : 'add');
+    const viewId = a ? openId : key;
+    const s = signs.get(key) || {};
+    const hd = a ? headOf(a) : (p && p.route) || head || anthropicHead() || 'claude';
+    s.how = { start: '/api/auth/' + enc(hd) + '/login', body: a ? { label: labelOn(a.row, hd) } : {}, poll: hd };
+    s.on = {
+      held: () => signs.get(key) === s,
+      draw: () => { if (openId && signKeyOf(openId) === key) refill(); },
+      // an added login that came back through a restart closes the Add glass onto its row;
+      // a sign-in that landed directly keeps "Signed in as <label>" visible without a reload
+      done: () => {
+        if (!account && s.back) {
+          signs.delete(key);
+          read().then(() => (openId === viewId ? closeLens() : refill()));
+          return;
+        }
+        read().then(() => refill());
+      },
+      failed: () => refill(),
+    };
+    signs.set(key, s);
+    SIGNIN.start(s, s.on);
+  }
+  function refill() { if (openId && acct(openId)) fillLens(acct(openId)); else if (adding(openId)) fillAdd(adding(openId).p); else return; placeLens(); }
+  function chosenAddProvider() {
+    const lp = loginProviders();
+    if (!lp.length) return null;
+    return lp.find(x => x.key === addPick) || lp.find(x => x.family === 'anthropic') || lp[0];
+  }
+  /** the add glass: a new login for [p], or for any login-capable provider via the inline provider picker */
+  function fillAdd(p) {
+    lens.textContent = '';
+    const lp = loginProviders();
+    const target = p || chosenAddProvider();
+    const sKey = p ? 'add:' + p.key : 'add';
+    const s = signs.get(sKey);
+    const activeSign = !!(s && s.state !== 'left');
+    const hd = h('div', 'hd'), title = h('div'), x = iconBtn('close', 'Close'); x.dataset.act = 'close';
+    const forOf = x => 'A ' + x.name + ' login';
+    const sub = p ? forOf(p) : target ? forOf(target) : 'A Claude login splice can move to';
+    title.append(h('h3', '', p ? 'Add login' : 'Add account'), h('div', 'mono small quiet', sub));
+    hd.append(lamp('out', target ? target.color : undefined), title, x);
+    lens.append(hd);
+    if (!p && lp.length > 1 && !activeSign) {
+      const pick = h('div', 'add-pick'); pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', 'Provider');
+      const nameCounts = {};
+      for (const prov of lp) nameCounts[prov.name] = (nameCounts[prov.name] || 0) + 1;
+      for (const prov of lp) {
+        const b = h('button', 'add-pill press'); b.type = 'button'; b.dataset.act = 'add-pick'; b.dataset.key = prov.key;
+        b.setAttribute('aria-pressed', String(target && prov.key === target.key));
+        b.style.setProperty('--pc', prov.color);
+        const lbl = nameCounts[prov.name] > 1 ? prov.name + ' · ' + prov.key : prov.name;
+        b.append(h('i'), h('span', '', lbl));
+        pick.append(b);
+      }
+      lens.append(pick);
+    }
+    if (activeSign) {
+      lens.append(Deck.signRows(s));
+    } else {
+      const acts = h('div', 'acts'), b = h('button', 'btn press primary', 'Sign in');
+      b.type = 'button'; b.dataset.act = 'signin';
+      acts.append(b); lens.append(acts);
+      if (!p) {
+        const foot = h('div', 'add-foot');
+        const go = h('a', '', 'Providers'); go.href = 'providers.html';
+        foot.append(h('span', '', 'Need an API key or local model?'), go);
+        lens.append(foot);
+      }
+    }
+  }
+  function openAdd(p, anchorEl) {
+    unmark();
+    if (!p) {
+      const lp = loginProviders();
+      const filter = timeline.filter;
+      const single = filter && filter.size === 1 ? [...filter][0] : null;
+      if (single && lp.some(x => x.key === single)) addPick = single;
+      else if (!addPick || !lp.some(x => x.key === addPick)) addPick = (lp.find(x => x.family === 'anthropic') || lp[0] || {}).key || null;
+    }
+    openId = p ? 'add:' + p.key : 'add';
+    addAnchor = anchorEl || (p ? (railRefs['add:' + p.key] && railRefs['add:' + p.key].row) : addBtn) || addBtn;
+    lens.dataset.id = openId;
+    fillAdd(p); lens.hidden = false;
+    Deck.show(lens, placeLens());
+    lensOff && lensOff();
+    lensOff = Deck.layer(lens, closeLens, [addAnchor, addBtn, $('.rail-r'), starterEl]);
+  }
+
+  /* ---------- actions, each written to splice and said on its lane ---------- */
+  function headBounds(hd) {
+    let lo = -1, hi = -1;
+    order.forEach((id, i) => {
+      if (byId[id] && byId[id].head === hd) {
+        if (lo < 0) lo = i;
+        hi = i;
+      }
+    });
+    return { lo, hi };
+  }
+  async function setServing(id) {
+    const a = acct(id); if (!a || a.state === 'serving' || a.state === 'limit' || a.state === 'out') return;
+    await said(id, () => API.post('/api/auth/' + enc(headOf(a)) + '/switch', { label: labelOn(a.row, headOf(a)) }));
+    read();
+  }
+  async function saveOrder(id, before) {
+    const a = byId[id]; if (!a) return;
+    const hd = a.head;
+    const headOrder = order.filter(x => byId[x] && byId[x].head === hd).map(x => labelOn(byId[x].row, hd));
+    const res = await said(id, () => API.put('/api/auth/' + enc(hd) + '/order', { order: headOrder }));
+    if (!res.ok) { order = before; renderLanes(); placeFlips(); drawMarks(); }
+    read();
+  }
+  function moveTop(id) {
+    const a = byId[id]; if (!a || a.pool <= 1) return;
+    const { lo } = headBounds(a.head); if (lo < 0) return;
+    const before = order.slice();
+    order = order.filter(x => x !== id);
+    order.splice(lo, 0, id);
+    const pool = pools.get(a.head);
+    if (pool) pool.order = order.filter(x => byId[x] && byId[x].head === a.head);
+    rebuild();
+    saveOrder(id, before);
+  }
+  function rename(id) {
+    const r = refs[id] || railRefs[id]; if (!r) return;
+    // a rail row shows the login's plan after its name: the name alone is what is typed over
+    if (r.plan != null) r.nm.textContent = acct(id).name;
+    r.nm.contentEditable = 'true'; r.nm.focus();
+    document.getSelection().selectAllChildren(r.nm);
+    const done = e => {
+      if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== 'Escape') return;
+      if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); }
+      r.nm.removeEventListener('keydown', done); r.nm.removeEventListener('blur', done);
+      r.nm.contentEditable = 'false';
+      const a = acct(id), v = r.nm.textContent.trim();
+      if (!a) return;
+      if (e.type === 'keydown' && e.key === 'Escape' || !v || v === a.name) { r.nm.textContent = a.name + (r.plan || ''); return; }
+      const t = a.row.edit_target, hd = headOf(a);
+      const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label)
+        + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
+      said(id, () => (a.row.ref ? API.put('/api/accounts/names/' + enc(a.row.ref), { name: v }) : API.patch(path, { label: v }))).then(res => {
+        if (!res.ok) r.nm.textContent = a.name + (r.plan || '');
+        read();
+      });
+    };
+    r.nm.addEventListener('keydown', done); r.nm.addEventListener('blur', done);
+  }
+  async function signOut(id) {
+    const a = acct(id), t = a.row.edit_target, hd = headOf(a);
+    const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label) + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
+    const res = await said(id, () => API.del(path));
+    if (res.ok) closeLens();
+    read();
+  }
+  const copyLogin = id => navigator.clipboard && navigator.clipboard.writeText(acct(id).login).then(() => composer.note('idle', 'Copied ' + acct(id).login, 2500), () => composer.note('stalled', 'Could not copy here', 2500));
+  function laneMenu(btn, id) {
+    const a = byId[id]; if (!a) return;
+    const items = [];
+    if (a.state === 'out') items.push({ label: 'Sign in', run: () => { openLens(id); signIn(a); } });
+    else if (a.state !== 'serving' && a.state !== 'limit' && a.pool > 1) items.push({ label: 'Use now', run: () => setServing(id) });
+    items.push({ label: 'Inspect', run: () => openLens(id) }, { label: 'Rename', run: () => rename(id) });
+    if (a.pool > 1) items.push({ label: 'Move to the top', run: () => moveTop(id) });
+    if (a.login) items.push({ label: 'Copy login', sub: a.login, run: () => copyLogin(id) });
+    items.push('-',
+      { label: 'Sign out', danger: true, run: () => { openLens(id); signOut(id); } });
+    Deck.openMenu(btn, items);
+  }
+
+  /* ---------- drag to reorder (within a provider's own pool along the vertical) ---------- */
+  let drag = null;
+  lanesEl.addEventListener('pointerdown', e => {
+    const g = e.target.closest('[data-act="grip"]'); if (!g || e.button !== 0) return;
+    const lane = g.closest('.lane'), id = lane.dataset.id, a = byId[id];
+    if (!a || a.pool <= 1) return;
+    const { lo, hi } = headBounds(a.head);
+    if (lo < 0 || hi <= lo) return;
+    e.preventDefault();
+    closeLens(); Deck.closeMenu();
+    drag = { lane, id, head: a.head, lo, hi, y0: e.clientY, from: order.indexOf(id), to: order.indexOf(id), lh: lane.offsetHeight };
+    lane.classList.add('is-dragging'); g.setPointerCapture(e.pointerId);
+  });
+  lanesEl.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dy = e.clientY - drag.y0;
+    drag.lane.style.setProperty('transform', 'translateY(' + dy + 'px)');
+    drag.to = Math.max(drag.lo, Math.min(drag.hi, drag.from + Math.round(dy / drag.lh)));
+    order.forEach((id, i) => {
+      if (id === drag.id) return;
+      let s = 0;
+      if (drag.from < drag.to && i > drag.from && i <= drag.to) s = -1;
+      if (drag.from > drag.to && i < drag.from && i >= drag.to) s = 1;
+      refs[id].lane.style.setProperty('transform', s ? 'translateY(' + s * drag.lh + 'px)' : '');
+    });
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    const { id, to, from, head: hd } = drag, before = order.slice();
+    drag.lane.classList.remove('is-dragging');
+    order = order.filter(x => x !== id); order.splice(to, 0, id);
+    const pool = pools.get(hd);
+    if (pool) pool.order = order.filter(x => byId[x] && byId[x].head === hd);
+    for (const k of order) { refs[k].lane.style.setProperty('transition', 'none'); refs[k].lane.style.removeProperty('transform'); }
+    order.forEach(k => lanesEl.append(refs[k].lane));
+    void lanesEl.offsetWidth;
+    for (const k of order) refs[k].lane.style.removeProperty('transition');
+    drag = null;
+    refs[id].lane.focus({ preventScroll: true });
+    if (to !== from) saveOrder(id, before);
+  };
+  lanesEl.addEventListener('pointerup', endDrag);
+  lanesEl.addEventListener('pointercancel', endDrag);
+
+  /* ---------- events ---------- */
+  addBtn.addEventListener('click', () => (openId === 'add' ? closeLens() : openAdd(null, addBtn)));
+  mixerEl.addEventListener('click', e => {
+    const b = e.target.closest('button[data-prov]'); if (!b) return;
+    closeLens();
+    toggleProviderFilter(b.dataset.prov);
+  });
+  starterEl.addEventListener('click', e => {
+    const all = e.target.closest('[data-act="show-all"]');
+    if (all) { toggleProviderFilter('all'); return; }
+    const em = e.target.closest('[data-empty-add]');
+    if (em) {
+      const p = SPLICE.providers.find(x => x.key === em.dataset.emptyAdd) || null;
+      openAdd(p, em);
+      return;
+    }
+    const st = e.target.closest('[data-start-add]');
+    if (st) {
+      const k = st.dataset.startAdd;
+      const p = k ? SPLICE.providers.find(x => x.key === k) || null : null;
+      openAdd(p, st);
+    }
+  });
+  lanesEl.addEventListener('click', e => {
+    const lane = e.target.closest('.lane'); if (!lane) return;
+    const id = lane.dataset.id, act = e.target.closest('[data-act]');
+    if (act) {
+      const k = act.dataset.act;
+      if (k === 'menu') return laneMenu(act, id);
+      if (k === 'use') return setServing(id);
+      if (k === 'signin') { openLens(id); return signIn(byId[id]); }
+      if (k === 'resets') { e.stopPropagation(); return openLens(id); }
+      if (k === 'grip') return;
+    }
+    if (e.target.closest('.lane-tools')) return;
+    if (refs[id].nm.isContentEditable) return;
+    if (e.target.closest('.mark')) openId === id ? closeLens() : openLens(id);
+  });
+  lanesEl.addEventListener('keydown', e => {
+    const lane = e.target.closest('.lane'); if (!lane || e.target !== lane) return;
+    const id = lane.dataset.id, i = order.indexOf(id), a = byId[id];
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLens(id); }
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      if (!a || a.pool <= 1) return;
+      const { lo, hi } = headBounds(a.head);
+      const j = Math.max(lo, Math.min(hi, i + (e.key === 'ArrowUp' ? -1 : 1)));
+      const before = order.slice();
+      order.splice(i, 1); order.splice(j, 0, id); order.forEach(k => lanesEl.append(refs[k].lane)); lane.focus();
+      if (j !== i) saveOrder(id, before);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); const n = refs[order[i + (e.key === 'ArrowUp' ? -1 : 1)]]; n && n.lane.focus();
+    }
+  });
+  lens.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]'); if (!act) return;
+    const k = act.dataset.act, id = lens.dataset.id;
+    if (k === 'close') closeLens();
+    if (k === 'use') { closeLens(); setServing(id); }
+    if (k === 'rename') rename(id);
+    if (k === 'copy') copyLogin(id);
+    if (k === 'signout') signOut(id);
+    if (k === 'add-pick') {
+      addPick = act.dataset.key;
+      if (signs.get('add')?.state === 'done') signs.delete('add');
+      refill();
+    }
+    if (k === 'signin') {
+      const add = adding(id);
+      if (add) signIn(null, add.p || chosenAddProvider(), id);
+      else signIn(acct(id));
+    }
+    if (k === 'reset-arm' || k === 'reset-keep') {
+      const a = acct(id), r = a && resetsOf.get(a.key);
+      if (r && r.state === 'read' && !r.spending) { r.arm = k === 'reset-arm' ? act.dataset.k : null; r.said = null; refill(); const yes = lens.querySelector('[data-act="reset-use"]'); yes && yes.focus(); }
+    }
+    if (k === 'reset-use') useReset(id, act.dataset.k);
+    if (k === 'reopen-signin') { const s = signs.get(signKeyOf(id)); if (s) SIGNIN.reopen(s, s.on); }
+    if (k === 'cancel-signin') { const sk = signKeyOf(id), s = signs.get(sk); if (s) SIGNIN.cancel(s, s.on).then(over => { if (over) signs.delete(sk); refill(); }); }
+  });
+  $('#serving').addEventListener('click', e => {
+    const b = e.target.closest('[data-open-acct]');
+    if (b && refs[b.dataset.openAcct]) openLens(b.dataset.openAcct);
+  });
+  $('#backList').addEventListener('click', e => { const li = e.target.closest('li'); if (li && refs[li.dataset.id]) { refs[li.dataset.id].lane.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => openLens(li.dataset.id), 350); } });
+  $('#backList').addEventListener('keydown', e => { if (e.key === 'Enter') { const li = e.target.closest('li'); li && openLens(li.dataset.id); } });
+
+  /* the right rail: a login opens its glass, and Add login starts a sign-in for that provider's command */
+  const railEl = $('.rail-r');
+  const railPress = e => {
+    const hb = e.target.closest('button[data-harness]');
+    if (hb) { if (!hb.disabled) pressHarness(hb); return true; }
+    const add = e.target.closest('[data-add]');
+    if (add) { const p = SPLICE.providers.find(x => x.key === add.dataset.add); if (p) openId === 'add:' + p.key ? closeLens() : openAdd(p, add); return true; }
+    const row = e.target.closest('.acct[data-id]'); if (!row) return false;
+    if (railRefs[row.dataset.id] && railRefs[row.dataset.id].nm.isContentEditable) return false;
+    openId === row.dataset.id ? closeLens() : openLens(row.dataset.id);
+    return true;
+  };
+  railEl.addEventListener('click', railPress);
+  railEl.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.acct[data-id]') && railPress(e)) e.preventDefault(); });
+
+  /* the floating alert: the accounts that need attention; pressing it dims the lanes that don't */
+  let dimmed = false;
+  function paintNeed() {
+    const need = a => ['limit', 'out'].includes(a.state);
+    Deck.setNeed(timeline.accounts.filter(need).length, 'need you', on => { dimmed = on; paintDim(); });
+  }
+  function paintDim() { for (const id of order) if (refs[id]) refs[id].lane.classList.toggle('is-dim', dimmed && !['limit', 'out'].includes(byId[id].state)); }
+
+  /* ---------- composer: the kit's, asking the manager ---------- */
+  const CMDS = [['use', 'Serve from an account'], ['move', 'Move sessions between accounts'], ['signin', 'Sign an account back in'], ['rename', 'Rename an account'], ['order', 'Change the rotation order'], ['limits', 'Explain the current limits']];
+  const composer = Deck.composer($('#compWrap'), {
+    providers: SPLICE.providers,
+    selected: { provider: 'claude', model: '' },
+    effort: 'high',
+    modes: SPLICE.MODES, mode: 'ask',
+    commands: CMDS,
+    mentions: () => timeline.accounts.map(a => ({ label: a.name, sub: (timeline.multiProvider ? a.of.name + ' · ' : '') + stateWord(a), state: a.state, insert: '@' + a.name + ' ' }))
+      .concat(SPLICE.providers.filter(p => !(timeline.activeProvs || []).includes(p)).map(p => ({ label: p.name, sub: 'provider', color: p.color, insert: '@' + p.name + ' ' }))),
+    context: () => { const s = timeline.accounts.find(a => a.state === 'serving'); return { state: 'serving', text: 'To the manager' + (s ? ' · runs on ' + s.name + ' · ' + s.of.name : '') }; },
+    placeholder: 'Ask the manager anything. @ accounts, / commands',
+    workingText: 'Sending to the manager',
+    onSend: msg => SPLICE.manager.say(msg.text.trim()),
+  });
+  $('#compWrap .comp').setAttribute('aria-label', 'Ask the manager');
+  SPLICE.ready.then(() => { const p = SPLICE.providers.find(x => x.family === 'anthropic') || SPLICE.providers[0]; if (p) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
+
+  /* ---------- build, and the reads on their own clock ---------- */
+  function paintHead() {
+    const n = timeline.accounts.length, ah = timeline.activeProvs || [], filter = timeline.filter;
+    const kickLamp = $('.kick-lamp'), heading = $('#heading'), sub = $('#sub');
+    if (readOk === true && rows.length === 0) {
+      $('#kick').textContent = 'Accounts';
+      kickLamp.style.setProperty('--c', 'var(--verdigris)');
+      heading.textContent = 'Set up your first account';
+      sub.textContent = 'Connect a provider login or API key to get started with Splice.';
+    } else if (ah.length === 1 || (filter && filter.size === 1)) {
+      const p = ah.length === 1 ? ah[0] : providerByKey([...filter][0]);
+      $('#kick').textContent = p.name + ' · ' + Deck.count(n, 'account');
+      kickLamp.style.setProperty('--c', p.color);
+      heading.textContent = 'When each account is usable again';
+      sub.textContent = timeline.accounts.some(a => a.pool > 1)
+        ? 'Drag a lane to change the order Splice moves through them.'
+        : 'Click an account to inspect its limits and sessions.';
+    } else {
+      const label = filter && filter.size === 2
+        ? [...filter].map(k => providerByKey(k).name).join(' + ')
+        : ah.length ? (filter ? ah.length + ' providers' : 'All providers') : 'Accounts';
+      $('#kick').textContent = label + ' · ' + Deck.count(n, 'account');
+      kickLamp.style.setProperty('--c', 'var(--verdigris)');
+      heading.textContent = 'When each account is usable again';
+      sub.textContent = timeline.accounts.some(a => a.pool > 1)
+        ? 'Drag a lane within its provider to change the order Splice moves through them.'
+        : 'Click an account to inspect its limits and sessions.';
+    }
+    const status = $('.head .status');
+    status.classList.toggle('is-off', readOk === false);
+    status.children[1].textContent = readOk === false ? 'Not answering' : 'Live';
+  }
+  function rebuild() {
+    const keep = openId;
+    axis();
+    renderMixer();
+    renderStarter();
+    renderLanes(); renderServing(); renderToday(); renderBack(); renderProviders(); paintHead(); paintNeed(); paintDim();
+    composer.refresh && composer.refresh();
+    drawScale(); placeFlips(); drawMarks();
+    const typing = lens.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+    if (adding(keep)) { if (!typing) fillAdd(adding(keep).p); }
+    else if (keep && acct(keep) && marked(keep)) { mark(keep); if (!typing) fillLens(acct(keep)); }
+    else if (keep) closeLens();
+    if (openId) placeLens();
+  }
+  addEventListener('resize', () => { placeFlips(); drawMarks(); });
+  const setClock = () => { const t = Deck.clock(), el = $('#clock'); if (el.textContent !== t) el.textContent = t; };
+  setClock(); setInterval(setClock, 15000);
+  let busy = false;
+  const readNow = async () => { if (busy || harnessSaving || document.hidden || document.body.classList.contains('locked')) return; busy = true; try { await read(); } finally { busy = false; } };
+  SPLICE.ready.then(readNow);
+  setInterval(readNow, READ_MS);
+  addEventListener('splice:signed-in', readNow);
+})();

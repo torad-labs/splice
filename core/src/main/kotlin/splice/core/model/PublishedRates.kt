@@ -8,6 +8,7 @@
 // (PriceRefresh), so a new model is priced and a changed price is right without waiting for a release.
 package splice.core.model
 
+import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.concurrent.atomic.AtomicReference
@@ -66,7 +67,8 @@ public object PublishedRates {
     internal fun of(baseUrl: String, model: String): ModelRates? {
         val host = try {
             URI(baseUrl).host?.lowercase()
-        } catch (_: URISyntaxException) {
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("published_rates.parse_base_url", failure)
             null
         } ?: return null
         val bare = ModelTierSuffix.strip(model)

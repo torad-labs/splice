@@ -20,6 +20,7 @@
 package splice.app.daemon
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -42,7 +43,12 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
      *  A second attempt from THIS process loses without opening anything (DR-162 — opening and
      *  closing a descriptor would drop the lock we already hold); another PROCESS holding it makes
      *  tryLock return null, and there closing our own fresh descriptor is harmless. */
-    public fun tryAcquire(): Boolean {
+    public fun tryAcquire(): Boolean = acquire { it.tryLock() }
+
+    /** A supervisor-authorized cold recovery waits for the owning process's actual release. */
+    internal fun awaitRelease(): Boolean = acquire { it.lock() }
+
+    private inline fun acquire(claim: (FileChannel) -> FileLock?): Boolean {
         val path = lockFile.toAbsolutePath().normalize()
         if (!heldPaths.add(path)) return false
         var won = false
@@ -53,18 +59,19 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
                 StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE,
             )
-            val fl = try {
-                ch.tryLock()
-            } catch (_: OverlappingFileLockException) {
-                null
-            }
-            if (fl == null) {
-                ch.close()
-            } else {
-                channel = ch
-                lock = fl
-                held = path
-                won = true
+            try {
+                val fl = claim(ch)
+                if (fl != null) {
+                    channel = ch
+                    lock = fl
+                    held = path
+                    won = true
+                }
+            } catch (failure: OverlappingFileLockException) {
+                // An overlapping holder in this JVM is not a successor.
+                HandledFailures.record("daemon_lock.overlapping", failure)
+            } finally {
+                if (!won) ch.close()
             }
         } finally {
             // Every non-winning exit — a peer process holds it, or the open itself threw — hands
@@ -75,13 +82,13 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
     }
 
     override fun close() {
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { lock?.release() },
-            "process-exit cleanup; the OS reclaims the lock regardless",
+            "daemon_lock.release",
         )
-        Cancellables.discard(
+        HandledFailures.recordResult(
             Cancellables.runCatchingCancellable { channel?.close() },
-            "process-exit cleanup; the OS reclaims the fd regardless",
+            "daemon_lock.close_channel",
         )
         // After the descriptor is gone the path is genuinely free again, so the reservation must go
         // with it — a stale entry would refuse every later acquire in this process.

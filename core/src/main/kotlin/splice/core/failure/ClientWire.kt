@@ -25,17 +25,21 @@ public data class WireAnswer(
     val afterContent: Boolean = false,
     /** The held wait handed to the client, with the reset and window its next request resumes. */
     val handoff: Handoff? = null,
+    /** desktop-full (df-wire-answers): a provider's Retry-After pushback on an overload, handed back as whole seconds. */
+    val retryAfterAt: Instant? = null,
 ) {
     public data class Handoff(
         val resetsAt: Instant? = null,
         val recheck: Boolean = false,
         val window: LimitWindow? = null,
+        val firmReset: Boolean = false,
     )
 
     /** Family L keeps its true reset beside a pooled head's earlier recheck. */
     public val resetsAt: Instant? get() = handoff?.resetsAt
     public val recheck: Boolean get() = handoff?.recheck == true
     public val window: LimitWindow? get() = handoff?.window
+    public val firmReset: Boolean get() = handoff?.firmReset == true
     public val handedOver: Boolean get() = handoff != null
 
     /** Whether Claude Code sends this answer again, from the 2.1.310 reaction record. In band it re-sends an overload
@@ -74,7 +78,7 @@ public object ClientWire {
     private val HELD_LOGIN_REFUSED = WireAnswer(HttpStatus.FORBIDDEN, ErrorType.PERMISSION, false)
 
     /** R's status: Claude Code sends a 529 again, streamed or not, without end (http-529-stream,
-     *  http-529-non-stream). A limit and a spent account keep today's 429, which it sends again too. */
+     *  http-529-non-stream). A limit keeps today's 429, which it sends again too. */
     private val RESEND = WireAnswer(HttpStatus.OVERLOADED, ErrorType.OVERLOADED, null)
     private val RESEND_LIMITED = WireAnswer(HttpStatus.TOO_MANY_REQUESTS, ErrorType.RATE_LIMIT, null)
 
@@ -107,11 +111,16 @@ public object ClientWire {
      *  the head. */
     private fun handedOver(cause: FailureCause, otherLogin: Boolean): WireAnswer =
         (cause as? FailureCause.Splice.HoldOutlasted).let { outlasted ->
+            val limited = outlasted?.held as? FailureCause.Provider.Limited
+            val firmReset = (limited?.lift as? Lift.At)?.let {
+                it.firm && it.source != LiftSource.RETRY_AFTER
+            } == true
             HANDED_OVER.copy(
                 handoff = WireAnswer.Handoff(
                     resetsAt = outlasted?.nextReset,
                     recheck = otherLogin,
-                    window = (outlasted?.held as? FailureCause.Provider.Limited)?.window,
+                    window = limited?.window,
+                    firmReset = firmReset,
                 ),
             )
         }
@@ -139,11 +148,15 @@ public object ClientWire {
     }
 
     /** R before commit is today's eager preamble: the stream opens and an overloaded_error follows, which the client
-     *  sends again (inband-overloaded-before-content). At admission and without streaming it is a status. */
-    private fun resend(cause: FailureCause, at: Position): WireAnswer = when {
-        at.moment == Moment.BEFORE_COMMIT -> inBand(ErrorType.OVERLOADED)
-        ownType(cause) == ErrorType.RATE_LIMIT -> RESEND_LIMITED
-        else -> RESEND
+     *  sends again (inband-overloaded-before-content). At admission and without streaming it is a status, carrying the
+     *  provider's Retry-After pushback when an overload named one (df-wire-answers). */
+    private fun resend(cause: FailureCause, at: Position): WireAnswer {
+        val pushback = (cause as? FailureCause.Provider.Overloaded)?.pushback
+        return when {
+            at.moment == Moment.BEFORE_COMMIT -> inBand(ErrorType.OVERLOADED)
+            ownType(cause) == ErrorType.RATE_LIMIT -> RESEND_LIMITED
+            else -> if (pushback != null) RESEND.copy(retryAfterAt = pushback) else RESEND
+        }
     }
 
     /** Committed with only splice's notice shown: overloaded_error is sent again after a notice, and
@@ -207,10 +220,11 @@ private object Kept {
     private fun refusalStatus(why: Decline): Int? = when (why) {
         is Decline.TooLarge, is Decline.Unfit -> HttpStatus.CONTENT_TOO_LARGE
         Decline.ReadTimeout -> HttpStatus.REQUEST_TIMEOUT
-        Decline.NoSharedLogin, Decline.HeapBusy, is Decline.Budget, is Decline.Preflight, is Decline.BadBody,
-        is Decline.UnknownModel, Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched,
+        Decline.NoSharedLogin, Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.Budget, is Decline.Preflight,
+        is Decline.BadBody, is Decline.UnknownModel, is Decline.ModelUnavailable, Decline.ForeignHost,
+        Decline.BadLocalKey, Decline.NotLaunched,
         is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, is Decline.Untranslatable,
-        is Decline.CapabilityRefused, is Decline.CapabilityFailed,
+        is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> null
     }
 
@@ -218,10 +232,11 @@ private object Kept {
      *  bound, which the client answers by compacting. */
     private fun refusalRetry(why: Decline): Boolean? = when (why) {
         is Decline.Preflight -> false
-        Decline.NoSharedLogin, is Decline.TooLarge, is Decline.Unfit, Decline.HeapBusy, is Decline.Budget,
-        is Decline.BadBody, Decline.ReadTimeout, is Decline.UnknownModel, Decline.ForeignHost, Decline.BadLocalKey,
-        Decline.NotLaunched, is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, is Decline.Untranslatable,
-        is Decline.CapabilityRefused, is Decline.CapabilityFailed,
+        Decline.NoSharedLogin, is Decline.TooLarge, is Decline.Unfit, Decline.HeapBusy, is Decline.UpstreamsFull,
+        is Decline.Budget, is Decline.BadBody, Decline.ReadTimeout, is Decline.UnknownModel,
+        is Decline.ModelUnavailable, Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched,
+        is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
+        is Decline.Untranslatable, is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> null
     }
 
@@ -297,11 +312,12 @@ private object OwnTypes {
      *  login here print with no login label (final-design.md section 11, ruling 4). The splice key a session sent
      *  where its provider login belongs stays authentication_error: that credential is the one being refused. */
     private fun declined(why: Decline): ErrorType = when (why) {
-        Decline.HeapBusy -> ErrorType.OVERLOADED
+        Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.ModelUnavailable -> ErrorType.OVERLOADED
         Decline.BadLocalKey, Decline.NotLaunched, is Decline.SpliceKeyAsLogin -> ErrorType.AUTHENTICATION
         is Decline.TooLarge, is Decline.Unfit, is Decline.Preflight, is Decline.BadBody, Decline.ReadTimeout,
         is Decline.UnknownModel, Decline.LivenessProbe, is Decline.Untranslatable, is Decline.Budget,
         Decline.ForeignHost, Decline.NoSharedLogin, is Decline.CapabilityRefused, is Decline.CapabilityFailed,
+        is Decline.ModeRefused,
         -> ErrorType.INVALID_REQUEST
     }
 }

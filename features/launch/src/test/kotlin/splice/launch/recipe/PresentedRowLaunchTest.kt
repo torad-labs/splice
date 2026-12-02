@@ -1,7 +1,5 @@
-// A launch of a head whose row the client resolves as a Claude model it knows (client_model). Claude
-// Code 2.1.283 compacts against min(its window for the row, CLAUDE_CODE_AUTO_COMPACT_WINDOW) (bundle fn
-// `CT`), and for a presented row that window is its own table's 200k, so the env must not cap below it:
-// in real tokens the client's ceiling must be the runtime's own window, whatever side of 200k it is on.
+// A presented row uses the named model's own window: 200k for an ordinary model, or 1M for a native-million
+// model. The launch's compaction cap must leave room for that window so the scaled usage can fill the row.
 // The head's rows reach its OWN settings.json only: a launch through the wrapped `claude` writes the
 // operator's ~/.claude, and that file keeps exactly the overrides the operator wrote.
 package splice.launch.recipe
@@ -12,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -20,8 +19,10 @@ import splice.client.ClaudePolicy
 import splice.client.wrap.WrapState
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
+import splice.core.model.ClientWindow
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.WindowUsage
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
@@ -74,27 +75,35 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
     private fun realCeiling(cat: ModelCatalog): Double {
         val env = service.launch(spec(cat), emptyList(), dangerouslySkipPermissions = false).env
         val compact = env.getValue("CLAUDE_CODE_AUTO_COMPACT_WINDOW").toLong()
-        return minOf(cat.clientContextWindowFor("bonsai-2-27b"), compact) / cat.usageScale("bonsai-2-27b")
+        val sizing = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint())
+        return minOf(checkNotNull(sizing.contextWindow), compact) / sizing.factor
     }
 
     @Test
-    fun `a presented runtime under 200k compacts near its own ceiling, not at a sixth of it`() {
+    fun `a legacy client_model runtime under 200k keeps its declared ceiling without hardcoded 200k scaling`() {
         assertEquals(32_768.0, realCeiling(catalog(32_768L)), 1e-6)
     }
 
     @Test
-    fun `a presented runtime over 200k compacts at its own ceiling too`() {
+    fun `a legacy client_model runtime over 200k keeps its declared ceiling without hardcoded 200k scaling`() {
         assertEquals(245_760.0, realCeiling(catalog(245_760L)), 1e-6)
     }
 
     @Test
-    fun `the head's settings json maps the presented Claude model to the row`() {
+    fun `a legacy client_model name never fabricates a hardcoded 1M auto-compact window`() {
+        val cat = catalog(500_000, clientModel = "claude-opus-5-5")
+        val env = service.launch(spec(cat), emptyList(), dangerouslySkipPermissions = false).env
+        assertEquals("500000", env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
+    }
+
+    @Test
+    fun `the head's settings json carries no mapping of the presented Claude model`() {
         service.launch(spec(catalog(245_760L)), emptyList(), dangerouslySkipPermissions = false)
 
-        assertEquals(
-            buildJsonObject { put("claude-sonnet-4-6", "bonsai-2-27b") },
-            settings(tmp.resolve(".claude-bonsai/settings.json"))["modelOverrides"],
-        )
+        // head-catalog: no modelOverrides. The presented spelling stays in the launch's tier env.
+        val written = settings(tmp.resolve(".claude-bonsai/settings.json"))
+        assertFalse("modelOverrides" in written, written.toString())
+        assertFalse("availableModels" in written)
     }
 
     @Test

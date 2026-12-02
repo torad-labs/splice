@@ -37,6 +37,7 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.upstream.Ticker
+import java.net.ConnectException
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val CODEX_BODY = """{"rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}}"""

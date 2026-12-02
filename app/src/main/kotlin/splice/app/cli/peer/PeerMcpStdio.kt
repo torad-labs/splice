@@ -1,0 +1,168 @@
+package splice.app.cli.peer
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import splice.app.cli.AdminSupport
+import splice.app.control.peer.PEER_MCP_ENDPOINT
+import splice.app.control.peer.PeerMcpWire
+import splice.client.mcp.PEER_MCP_SERVER
+import splice.control.mcp.inprocess.InProcessMcpHost
+import splice.control.mcp.inprocess.InProcessMcpServer
+import splice.core.mcp.McpHarness
+import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
+import splice.daemonclient.ControlPlaneClient
+import splice.daemonclient.PostReading
+import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.OwnedHarness
+import splice.sessions.peer.owner.PeerOwnerProcesses
+
+/** Owner ancestry and liveness source for [PeerMcpStdio]. */
+internal interface PeerStdioProcesses {
+    fun ancestors(): List<NativeProcess>
+
+    fun live(owner: NativeProcess): Boolean
+
+    fun agyHarness(): OwnedHarness? = null
+}
+
+/** Control-plane POST transport for [PeerMcpStdio]. */
+internal fun interface PeerMcpPost {
+    operator fun invoke(endpoint: String, bearer: String, body: String, timeoutMs: Int): PostReading
+}
+
+internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
+    PeerStdioProcesses {
+    override fun ancestors(): List<NativeProcess> = processes.ancestors()
+
+    override fun live(owner: NativeProcess): Boolean = processes.live(owner)
+
+    override fun agyHarness(): OwnedHarness? =
+        processes.harnessAncestor(enclosingOwners = agyBridgeOwner)
+            ?.takeIf { it.program == McpHarness.AGY.wire || it.program == DESKTOP_PEER_BRIDGE }
+}
+
+/** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */
+internal class PeerMcpStdio(
+    private val env: EnvReader,
+    private val processes: PeerStdioProcesses = LivePeerStdioProcesses(),
+    private val post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
+) {
+    private val protocol = InProcessMcpHost { _, _, _ -> UnboundPeerTools }
+    private val controlBase = "http://127.0.0.1:${AdminSupport.controlPort(env)}"
+    private val endpoint = "$controlBase$PEER_MCP_ENDPOINT"
+    private val owner = PeerStdioOwner(env, processes, post, "$controlBase/api/peers")
+    private var binding: OwnedPeer? = null
+
+    suspend fun run(args: List<String>): Int? {
+        if (args.isNotEmpty()) return null
+        System.`in`.bufferedReader(Charsets.UTF_8).use { input ->
+            while (true) answer(input.readLine() ?: break)?.let(::println)
+        }
+        return PeerExit.DONE
+    }
+
+    suspend fun answer(line: String): String? {
+        val request = JsonScalars.objectOrNull(Json, line)
+        if (JsonScalars.str(request, "method") != "tools/call") {
+            return protocol.post(PEER_MCP_SERVER, null, line, null, null)?.body
+        }
+        return forward(line, request?.get("id"))
+    }
+
+    private fun forward(line: String, id: JsonElement?): String? {
+        val hadCached = binding != null
+        val resolved = binding?.let { ResolvedPeer(it) } ?: owner.resolve()
+        binding = resolved.owned
+        val firstKey = liveKey(binding)
+        if (firstKey == null) {
+            binding = null
+            val failure = resolved.failure
+            return if (hadCached) {
+                retryResolved(line, id, rejectedKey = null, fallback = failure)
+            } else {
+                unavailable(id, failure)
+            }
+        }
+        val firstResult = post(endpoint, firstKey, line, CALL_TIMEOUT_MS)
+        val okBody = okBody(firstResult)
+        if (okBody != null) return okBody
+        val retry = firstResult is PostReading.Answered
+        if (retry) binding = null
+        return if (retry && hadCached) {
+            retryResolved(line, id, rejectedKey = firstKey, fallback = firstResult)
+        } else {
+            unavailable(id, firstResult)
+        }
+    }
+
+    private fun retryResolved(
+        line: String,
+        id: JsonElement?,
+        rejectedKey: String?,
+        fallback: PostReading?,
+    ): String? {
+        val resolved = owner.resolve()
+        binding = resolved.owned
+        val freshKey = liveKey(binding)
+        if (freshKey == null || freshKey == rejectedKey) {
+            binding = null
+            return unavailable(id, resolved.failure ?: fallback)
+        }
+        val retryResult = post(endpoint, freshKey, line, CALL_TIMEOUT_MS)
+        val okBody = okBody(retryResult)
+        if (okBody != null) return okBody
+        if (retryResult is PostReading.Answered) binding = null
+        return unavailable(id, retryResult)
+    }
+
+    private fun liveKey(owned: OwnedPeer?): String? =
+        owned?.takeIf { processes.live(it.owner) }?.key()
+
+    private fun okBody(result: PostReading): String? =
+        (result as? PostReading.Answered)?.reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.body
+
+    private fun unavailable(id: JsonElement?, result: PostReading?): String? {
+        val reason = when (result) {
+            PostReading.CutAfterSending -> "the control plane stopped answering; the message may have gone out"
+            PostReading.NotConnected -> "the control plane is not reachable"
+            is PostReading.Answered, null -> "no live auto-subscribed harness owns this MCP session"
+        }
+        return id?.let {
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", id)
+                put("result", UnboundPeerTools.unavailable(reason))
+            }.toString()
+        }
+    }
+}
+
+/** Discovery needs no peer credential and can finish before a harness's SessionStart hook runs. */
+private object UnboundPeerTools : InProcessMcpServer {
+    override fun tools(): JsonArray = PeerMcpWire.tools
+
+    override suspend fun call(tool: String, arguments: JsonObject, session: String?): JsonObject =
+        unavailable("no live auto-subscribed harness owns this MCP session")
+
+    override fun resources(): JsonArray = JsonArray(emptyList())
+
+    override fun read(uri: String): JsonArray? = null
+
+    fun unavailable(reason: String): JsonObject = buildJsonObject {
+        put("isError", true)
+        putJsonArray("content") {
+            add(
+                buildJsonObject {
+                    put("type", "text")
+                    put("text", buildJsonObject { put("status", "unavailable"); put("reason", reason) }.toString())
+                },
+            )
+        }
+    }
+}

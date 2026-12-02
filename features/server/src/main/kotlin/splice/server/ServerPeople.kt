@@ -63,12 +63,15 @@ public class ServerPeople(
 ) {
     private val store = StateFile(file, PeopleFile.serializer())
     private val mutation = Mutex()
+    private var sealed = false
 
     @Volatile
     private var settings: PeopleFile = store.read() ?: PeopleFile()
 
-    /** What the operator set for [person], a lowercased email; every setting null for someone never set. */
+    /** What the operator set for [person], or empty settings for an owner they have not configured. */
     public fun of(person: String): PersonSettings = settings.people[person] ?: PersonSettings()
+
+    internal fun configured(person: String): Boolean = person in settings.people
 
     /** What the operator set for [team]; every setting null for a team never set. */
     public fun ofTeam(team: String): TeamSettings = settings.teams[team] ?: TeamSettings()
@@ -76,21 +79,23 @@ public class ServerPeople(
     /** The team [person] is on now: the one the operator set, else the one [teams] puts their domain on. */
     public fun team(person: String, teams: ServerTeams): String? = of(person).ownTeam ?: teams.ofDomain(person)
 
-    /** Sets what [change] names for [person], keeps the rest, and answers their settings as they now stand. */
-    public suspend fun set(person: String, change: PersonSettings): PersonSettings = mutation.withLock {
+    /** Sets what [change] names for [person], or returns null when this worker has retired. */
+    public suspend fun set(person: String, change: PersonSettings): PersonSettings? = mutation.withLock {
         val now = of(person).with(change)
-        write(settings.copy(people = settings.people + (person to now)))
-        now
+        now.takeIf { write(settings.copy(people = settings.people + (person to now))) }
     }
 
-    /** Sets [team]'s settings to [now], and answers them. */
-    public suspend fun setTeam(team: String, now: TeamSettings): TeamSettings = mutation.withLock {
-        write(settings.copy(teams = settings.teams + (team to now)))
-        now
+    /** Sets [team]'s settings to [now], or returns null when this worker has retired. */
+    public suspend fun setTeam(team: String, now: TeamSettings): TeamSettings? = mutation.withLock {
+        now.takeIf { write(settings.copy(teams = settings.teams + (team to now))) }
     }
 
-    private suspend fun write(next: PeopleFile) {
+    internal suspend fun sealForHandover() = mutation.withLock { sealed = true }
+
+    private suspend fun write(next: PeopleFile): Boolean {
+        if (sealed) return false
         withContext(io) { store.write(next) }
         settings = next
+        return true
     }
 }

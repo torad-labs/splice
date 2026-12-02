@@ -83,7 +83,7 @@ This starts the installed app with a separate profile, leaving your regular Desk
 1. Checks for `seatd`. On a terminal, a missing `seatd` offers **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)** or **Cancel**; with no terminal it launches the basic app and says so.
 2. Starts the daemon if needed, offering a retry or the terminal `splice launch claude` command if it can't.
 3. Finds Claude Desktop: `claude-desktop` on your `PATH`, `/usr/bin/claude-desktop`, `/usr/local/bin/claude-desktop` or `/opt/Claude/claude-desktop` on Linux, and `/Applications/Claude.app` or `~/Applications/Claude.app` on macOS. If none is there it offers a retry or the terminal command.
-4. Writes splice's configuration (entry `splice-side-by-side`) into the profile's `Claude-3p/configLibrary/` and applies it, or refreshes it if the profile already points at the door, lays the helper scripts and the Desktop key, marks Desktop on in splice's record, and asks the daemon to publish the current model list into it.
+4. Writes splice's configuration (entry `splice`, under a UUID id, which is the only kind Desktop reads) into the profile's `Claude-3p/configLibrary/` and applies it, or refreshes it if the profile already points at the door, lays the helper scripts and the Desktop key, marks Desktop on in splice's record, and asks the daemon to publish the current model list into it.
 5. On a terminal, offers the [managed Code-tab launcher](#managed-code-tab-launcher) if it isn't installed.
 6. Starts the app. On Linux it runs with `XDG_CONFIG_HOME` set to the profile and `--class=ai.torad.claude-splice`; on macOS with `--user-data-dir=<profile>/Claude-3p`. It prints `splice: launching Claude (Splice) on <door> (profile <profile>)`.
 

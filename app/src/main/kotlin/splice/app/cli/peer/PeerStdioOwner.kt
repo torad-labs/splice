@@ -8,10 +8,11 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
+import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.store.PeerStore
 import java.nio.file.Path
 
-/** Resolves the harness owner and registers standalone agy before opening its peer credential. */
+/** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */
 internal class PeerStdioOwner(
     private val env: EnvReader,
     private val processes: PeerStdioProcesses,
@@ -26,10 +27,24 @@ internal class PeerStdioOwner(
         val agy = processes.agyHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
         val owner = agy.process
         return AgyDesktopInbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
-            ResolvedPeer(null)
+            desktopBridge(store, agy)
         } else {
             standalone(store, owner)
         }
+    }
+
+    /** Desktop `seatd-pipe` normally attaches in SessionStart; if that hook missed (daemon restart or resume overlap),
+     *  auto-attach the live bridge with its native inbox so `splice-peers` self-heals instead of staying unavailable. */
+    private fun desktopBridge(store: PeerStore, agy: OwnedHarness): ResolvedPeer {
+        val bridge = agy.process
+        if (!processes.live(bridge)) return ResolvedPeer(null)
+        return autoAttach(
+            store = store,
+            owner = bridge,
+            name = PeerAttachNames.build(DESKTOP_PEER_BRIDGE, bridge.pid.toString()),
+            nativeInbox = true,
+            desktop = agy,
+        )
     }
 
     private fun standalone(store: PeerStore, owner: NativeProcess): ResolvedPeer {
@@ -37,7 +52,13 @@ internal class PeerStdioOwner(
         return when {
             existing != null -> ResolvedPeer(existing)
             !processes.live(owner) -> ResolvedPeer(null)
-            else -> autoAttachStandaloneAgy(store, owner)
+            else -> autoAttach(
+                store = store,
+                owner = owner,
+                name = PeerAttachNames.build(McpHarness.AGY.wire, owner.pid.toString()),
+                nativeInbox = false,
+                desktop = null,
+            )
         }
     }
 
@@ -54,9 +75,13 @@ internal class PeerStdioOwner(
         return OwnedPeer(match.name, match.sessionId, owner, current)
     }
 
-    /** Standalone `agy` CLI has no SessionStart hook; auto-attach its live ancestor once so `splice-peers` works. */
-    private fun autoAttachStandaloneAgy(store: PeerStore, owner: NativeProcess): ResolvedPeer {
-        val name = PeerAttachNames.build(McpHarness.AGY.wire, owner.pid.toString())
+    private fun autoAttach(
+        store: PeerStore,
+        owner: NativeProcess,
+        name: String,
+        nativeInbox: Boolean,
+        desktop: OwnedHarness?,
+    ): ResolvedPeer {
         if (owner in store.nativeOwners.values || store.get(name) != null) return ResolvedPeer(null)
         val mgmtKey = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key ?: return ResolvedPeer(null)
         val cwd = Path.of("").toAbsolutePath().normalize().toString()
@@ -64,12 +89,13 @@ internal class PeerStdioOwner(
             name = name,
             values = mapOf("--cwd" to cwd),
             owner = owner,
-            nativeInbox = false,
+            nativeInbox = nativeInbox,
             harness = McpHarness.AGY.definition.wire,
         )
         val result = post(registerEndpoint, mgmtKey, body.toString(), CALL_TIMEOUT_MS)
         val registered = if (result is PostReading.Answered && result.reply.status in ControlPlaneClient.OK_RANGE) {
-            resolveExisting(PeerStore(settings), listOf(owner))
+            val fresh = PeerStore(settings)
+            if (desktop != null) AgyDesktopInbox.find(fresh, desktop)?.owned else resolveExisting(fresh, listOf(owner))
         } else {
             null
         }

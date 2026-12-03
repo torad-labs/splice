@@ -204,6 +204,93 @@ class PeerMcpStdioTest {
         }
     }
 
+    @Test
+    fun `unregistered seatd-pipe self-heals with nativeInbox once daemon answers and keeps existing hooks`() =
+        runBlocking {
+            val state = Files.createDirectories(dir.resolve("state"))
+            Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
+            val bridgeProc = ProcessBuilder("/bin/sh", "-c", "read _").start()
+            try {
+                val owners = PeerOwnerProcesses()
+                val bridge = checkNotNull(owners.capture(bridgeProc.pid()))
+                val store = PeerStore(dir)
+                val registeredBodies = mutableListOf<String>()
+                val seenBearers = mutableListOf<String>()
+                var daemonUp = false
+                val delegate = agyAttachPost(store, bridge, registeredBodies, seenBearers)
+                val processes = FakePeerStdioProcesses(
+                    ancestors = { listOf(bridge) },
+                    live = owners::live,
+                    agy = { OwnedHarness(DESKTOP_PEER_BRIDGE, bridge) },
+                )
+                val stdio = PeerMcpStdio(
+                    env = agyEnv(state),
+                    processes = processes,
+                    post = { endpoint, bearer, body, timeoutMs ->
+                        if (!daemonUp) PostReading.NotConnected else delegate(endpoint, bearer, body, timeoutMs)
+                    },
+                )
+
+                val whileDown = checkNotNull(stdio.answer(TOOL_CALL))
+                assertTrue("the control plane is not reachable" in whileDown, whileDown)
+                assertTrue(registeredBodies.isEmpty())
+
+                daemonUp = true
+                assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+                val name = "seatd-pipe-${bridge.pid}"
+                val body = Json.parseToJsonElement(registeredBodies.single()).jsonObject
+                assertEquals(name, JsonScalars.str(body, "name"))
+                assertEquals(McpHarness.AGY.definition.wire, JsonScalars.str(body, "harness"))
+                assertEquals(true, body["nativeInbox"]?.jsonPrimitive?.booleanOrNull)
+                assertEquals(listOf(Files.readString(store.keyFile(name)).trim()), seenBearers)
+
+                assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+                assertEquals(1, registeredBodies.size, "subsequent calls reuse the self-healed seatd-pipe peer")
+
+                bridgeProc.outputStream.close()
+                bridgeProc.waitFor()
+                val afterExit = checkNotNull(stdio.answer(TOOL_CALL))
+                assertTrue("no live auto-subscribed harness owns this MCP session" in afterExit, afterExit)
+            } finally {
+                bridgeProc.destroyForcibly().waitFor()
+            }
+        }
+
+    @Test
+    fun `already-registered seatd-pipe session peer is reused without re-registering`() = runBlocking {
+        val state = Files.createDirectories(dir.resolve("state"))
+        Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
+        val owners = PeerOwnerProcesses()
+        val bridge = checkNotNull(owners.capture(ProcessHandle.current().pid()))
+        val store = PeerStore(dir)
+        val hookReq = PeerRequest(
+            name = "seatd-pipe-ab12cd34",
+            cwd = dir.toString(),
+            sendTo = listOf("*"),
+            owner = bridge,
+            nativeInbox = true,
+            harness = McpHarness.AGY.definition.wire,
+        )
+        val registered = store.register(hookReq, emptySet()) as PeerRegistration.Registered
+        val expectedKey = Files.readString(registered.keyFile).trim()
+        val registeredBodies = mutableListOf<String>()
+        val seenBearers = mutableListOf<String>()
+        val processes = FakePeerStdioProcesses(
+            ancestors = { listOf(bridge) },
+            live = owners::live,
+            agy = { OwnedHarness(DESKTOP_PEER_BRIDGE, bridge) },
+        )
+        val stdio = PeerMcpStdio(
+            env = agyEnv(state),
+            processes = processes,
+            post = agyAttachPost(store, bridge, registeredBodies, seenBearers),
+        )
+
+        assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+        assertTrue(registeredBodies.isEmpty(), "existing SessionStart seatd-pipe peer must not trigger re-register")
+        assertEquals(listOf(expectedKey), seenBearers)
+    }
+
     private fun agyEnv(state: Path): EnvReader = EnvReader { key ->
         when (key) {
             "SPLICE_CONFIG" -> dir.resolve("splice.toml").toString()
@@ -342,12 +429,13 @@ class PeerMcpStdioTest {
         private val ancestors: () -> List<NativeProcess>,
         private val live: (NativeProcess) -> Boolean,
         private val standaloneAgy: () -> NativeProcess? = { null },
+        private val agy: () -> OwnedHarness? = { standaloneAgy.invoke()?.let { OwnedHarness("agy", it) } },
     ) : PeerStdioProcesses {
         override fun ancestors(): List<NativeProcess> = ancestors.invoke()
 
         override fun live(owner: NativeProcess): Boolean = live.invoke(owner)
 
-        override fun agyHarness(): OwnedHarness? = standaloneAgy.invoke()?.let { OwnedHarness("agy", it) }
+        override fun agyHarness(): OwnedHarness? = agy.invoke()
     }
 }
 

@@ -51,6 +51,7 @@ internal data class DesktopLineup(
     val desktopModels: List<DoorModel> = emptyList(),
 ) {
     private val discovery = GatewayDiscovery()
+    private val resolver = LineupResolver(this)
 
     /** The client timeout a session on the door must outlive, the longest of its providers' walls: a turn can run on
      *  any of them (#791). Null while none has one. */
@@ -124,17 +125,22 @@ internal data class DesktopLineup(
         )
     }
 
+    /** The one canonical id for [upstream] on [provider]: Claude's own id for Claude models, else the readable name. */
+    fun canonicalOf(provider: ServedProvider, upstream: String): String = resolver.canonicalOf(provider, upstream)
+
+    /** Like [find], plus bare Claude ids (`claude-opus-5-5`), for defaults, switches, and canonical id lookup. */
+    fun findAny(selector: String): Pair<ServedProvider, DoorModel>? = resolver.findAny(selector)
+
+    /** The one canonical id for any spelling [selector] (exact, `[1m]`, legacy prefix, readable name, or raw backend
+     *  id); returns [selector] unchanged when no provider in the door or Desktop lineup serves it. */
+    fun canonicalId(selector: String): String = resolver.canonicalId(selector)
+
     /** The provider and model of [selector], or null when no provider in the door lists it. An old selector (a head's
-     *  prefix the gateway owns, or one the person aliased) and a readable name (ReadableNames, `claude-xai--4.7`), the
-     *  id Claude Desktop lists another lab's model under, find the row of the selector they stand for. */
-    fun find(selector: String): Pair<ServedProvider, DoorModel>? {
-        val model = models.firstOrNull { it.model == selector }
-            ?: models.firstOrNull { ModelTierSuffix.strip(it.model) == selector }
-            // head-catalog: the gateway lists a selector Claude Code would drop with `claude-` before it (GatewayDiscovery.idOf)
-            ?: discovery.selectorOf(selector)?.let { listed -> models.firstOrNull { it.model == listed } }
-            ?: return standingFor(selector)?.takeIf { it != selector }?.let(::find)
-        return providers.firstOrNull { it.key == model.provider }?.let { it to model }
-    }
+     *  prefix the gateway owns, or one the person aliased), a readable name (`claude-xai--4.7`, `claude-oai--6.2-sol`),
+     *  a `[1m]`-suffixed form, or a non-Claude raw backend id (`gpt-6.2-sol`, `deepseek-flash`) all find the row they
+     *  stand for. Bare Claude ids stay with [DoorRouting]'s tier path so auto-mode review and `model_slots` keep their
+     *  precedence. */
+    fun find(selector: String): Pair<ServedProvider, DoorModel>? = resolver.find(selector)
 
     /** Resolves a qualified selector without claiming that its provider currently lists the model. */
     fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
@@ -143,21 +149,10 @@ internal data class DesktopLineup(
         return providers.firstOrNull { it.key == named.provider }?.let { it to model }
     }
 
-    private fun standingFor(selector: String): String? = aliases.canonical(selector).takeIf { it != selector }
-        ?: providers.firstNotNullOfOrNull { it.catalog.names.selectorOf(selector) }
-
-    /** The desktop-only provider and model for [selector] (e.g. `claude-antigravity--gem-4-neon`), or null when none
-     *  matches. Kept separate from [find] so terminal, network and team doors never route to desktop-only providers. */
-    fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? {
-        val model = desktopModels.firstOrNull { it.model == selector }
-            ?: desktopModels.firstOrNull { ModelTierSuffix.strip(it.model) == selector }
-            ?: discovery.selectorOf(selector)?.let { listed -> desktopModels.firstOrNull { it.model == listed } }
-            ?: desktopOnly.firstNotNullOfOrNull { it.catalog.names.selectorOf(selector) }
-                ?.takeIf { it != selector }
-                ?.let { canonical -> return findDesktopOnly(canonical) }
-            ?: return null
-        return desktopOnly.firstOrNull { it.key == model.provider }?.let { it to model }
-    }
+    /** The desktop-only provider and model for [selector] (e.g. `claude-antigravity--gem-4-neon`, its `[1m]` form, or
+     *  raw `gemini-4-neon`), or null when none matches. Kept separate from [find] so terminal, network and team doors
+     *  never route to desktop-only providers. */
+    fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? = resolver.findDesktopOnly(selector)
 }
 
 /** Which of the door's providers a caller may use. */

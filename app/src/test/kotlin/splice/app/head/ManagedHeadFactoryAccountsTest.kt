@@ -142,7 +142,7 @@ class ManagedHeadFactoryAccountsTest {
             GatewayAccountsHttp(paths, heads, desktop).use { http ->
                 http.start()
                 http.assertRoster()
-                assertRefusalCycle(http, backup.cooldown, refusal, selector)
+                assertRefusalCycle(http, backup.cooldown, refusal, requireNotNull(routed.canonicalId), routed.upstream)
                 if (heads.isNotEmpty()) return@use
                 desktop.modelPolicies.update {
                     val hidden = ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())
@@ -194,6 +194,7 @@ class ManagedHeadFactoryAccountsTest {
         cooldown: RateLimitCooldown,
         refusal: PlanLimit,
         selector: String,
+        upstream: String,
     ) {
         val before = http.report()
         assertEquals(listOf("codex"), before.providers.map { it.provider })
@@ -209,7 +210,7 @@ class ManagedHeadFactoryAccountsTest {
         assertEquals(refusal.resetEpochSeconds, held.unavailableProviders.single().earliestResetEpochSeconds)
         assertEquals(emptyList<String>(), held.availableModels)
 
-        cooldown.acceptance(selector.substringAfter("--")).invoke()
+        cooldown.acceptance(upstream).invoke()
         assertEquals(before, http.report())
     }
 

@@ -154,7 +154,11 @@ internal class DesktopDoor(
             caller.voice.refuse(call, HttpStatus.BAD_REQUEST, message)
             return null
         }
-        return DoorRoute(desktopHit.first, desktopHit.second.upstream)
+        return DoorRoute(
+            desktopHit.first,
+            desktopHit.second.upstream,
+            lineup.canonicalOf(desktopHit.first, desktopHit.second.upstream),
+        )
     }
 
     /** The caller whose key [call] presents, while its switch is on; null once [call] has been refused

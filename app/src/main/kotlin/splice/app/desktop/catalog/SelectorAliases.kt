@@ -30,11 +30,16 @@ internal class SelectorAliases(
         explicit.toList() +
             declared.map { GatewaySelectorPrefixes.canonical(it) to it } +
             heads.filter { it.discoveryPrefix.isNotEmpty() }.map { it.discoveryPrefix to it.provider } +
-            GatewaySelectorPrefixes.legacy.toList()
+            GatewaySelectorPrefixes.legacy.toList() +
+            anthropicCompat(declared)
         )
         .filter { (prefix, provider) -> prefix.isNotEmpty() && provider in declared }
         .distinctBy { it.first }
         .sortedByDescending { it.first.length }
+
+    /** Every prefix (canonical, legacy, or explicit) that resolves to [provider]. */
+    fun prefixesFor(provider: String): List<String> =
+        prefixes.filter { it.second == provider }.map { it.first }
 
     /** The provider and model id [selector] names, under the current naming or an old prefix; null when it names none
      *  of splice.toml's providers. */
@@ -45,4 +50,17 @@ internal class SelectorAliases(
     /** [selector] as the gateway names it now, or [selector] itself when it is under no prefix this table knows. */
     fun canonical(selector: String): String =
         of(selector)?.let { GatewaySelectorPrefixes.canonical(it.provider) + it.model } ?: selector
+
+    private fun anthropicCompat(declared: Set<String>): List<Pair<String, String>> = buildList {
+        val target = when {
+            "anthropic" in declared -> "anthropic"
+            "claude" in declared -> "claude"
+            else -> null
+        }
+        if (target != null) {
+            add("claude--" to target)
+            add("claude-anthropic--" to target)
+            add("claude-claude--" to target)
+        }
+    }
 }

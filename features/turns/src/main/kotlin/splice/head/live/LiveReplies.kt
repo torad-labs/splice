@@ -5,6 +5,7 @@
 package splice.head.live
 
 import splice.core.memory.HeapReservations
+import splice.core.model.ModelTierSuffix
 import splice.core.util.WallClock
 import splice.head.turn.Preparation
 import splice.upstream.memory.JvmHeap
@@ -34,7 +35,8 @@ public class LiveReplies(
                 session = session,
                 agent = prepared.harness?.request?.agentId,
                 // a door turn asks for the provider's own id; the door names what Claude Code asked for
-                model = meta.route.relay.askedModel ?: meta.route.originalModel,
+                model = meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
+                    ?: meta.route.originalModel,
                 head = head,
                 compact = meta.compact,
             ),

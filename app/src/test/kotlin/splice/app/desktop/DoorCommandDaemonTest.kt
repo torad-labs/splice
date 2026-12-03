@@ -94,12 +94,12 @@ class DoorCommandDaemonTest {
                 try {
                     awaitListening(controlPort, claudePort, grokPort)
                     val grokOnly = launch(mgmt, "acme")
-                    assertEquals("claude-xai--grok-4.7", grokOnly.first)
+                    assertEquals("claude-xai--4.7", grokOnly.first)
                     assertEquals(door, grokOnly.second)
                     assertEquals(grokOnly, launch(mgmt, "old"), "a command that names its head is read as its provider")
                     assertEquals(grokOnly, launch(mgmt, "everything"), "every door command runs the gateway's one list")
                     assertEquals(
-                        listOf("claude-opus-5-5", "claude-xai--grok-4.7", "claude-xai--grok-mini"),
+                        listOf("claude-opus-5-5", "claude-xai--4.7", "claude-xai--mini"),
                         listed(terminal).map { it.str("id") },
                     )
                     providers(mgmt)

@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.head.admission.TurnQuota
@@ -53,7 +54,8 @@ internal class CollectTurn(
     suspend fun collect(call: ApplicationCall, inputs: TurnInputs): Boolean {
         val built = inputs.built
         val terminal = CollectingTerminal(
-            built.meta.route.originalModel,
+            built.meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
+                ?: built.meta.route.originalModel,
             wiring.usagePayloadBuilder(
                 built.meta.route.originalModel,
                 inputs.slot.reply.usage,

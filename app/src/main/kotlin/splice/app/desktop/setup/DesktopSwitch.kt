@@ -82,7 +82,7 @@ internal class DesktopSwitch(
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named)?.let { return@withLock it }
         val (chosen, why) = starting.of(lineup, named)
-        chosen?.let(lineup::find) ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
+        chosen?.let { picked(lineup, it) } ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
         val tidied = settingsTidy.tidied()
         val replaced = app.putIn(door)
         records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
@@ -96,7 +96,7 @@ internal class DesktopSwitch(
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped
      *  for not being spelled as a selector. Null when it is no id Desktop lists. */
     private fun picked(lineup: DesktopLineup, model: String): String? =
-        lineup.find(model)?.second?.model
+        lineup.findAny(model)?.second?.model
             ?: DoorCatalog(lineup).served.firstOrNull { it.desktopId == model }?.rows?.firstOrNull()?.model
 
     /** Why `on` must change nothing: no provider in the door, a `--model` not in it, or Desktop's library can't take
@@ -169,10 +169,11 @@ internal class DesktopSwitch(
         }
         val named = picked(lineup, model) ?: model
         starting.refusal(lineup, named)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
-        records.update { it.copy(defaultModel = named) }
-        if (records.get().on) app.publish(door, lineup, named)
-        val (chosen, why) = starting.of(lineup, named)
-        DesktopAct.Done("desktop starting model set to $named", chosen?.let { "$it ($why)" } ?: why)
+        val canonical = lineup.canonicalId(named)
+        records.update { it.copy(defaultModel = canonical) }
+        if (records.get().on) app.publish(door, lineup, canonical)
+        val (chosen, why) = starting.of(lineup, canonical)
+        DesktopAct.Done("desktop starting model set to $canonical", chosen?.let { "$it ($why)" } ?: why)
     }
 }
 

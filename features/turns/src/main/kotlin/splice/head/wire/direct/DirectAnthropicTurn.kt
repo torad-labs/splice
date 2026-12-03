@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
+import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -62,7 +63,7 @@ public class DirectAnthropicTurn(
         drive: DirectTurnDrive,
     ) {
         val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, turn))
-        val replyModel = turn.asked ?: model
+        val replyModel = turn.asked?.let(ModelTierSuffix::strip) ?: model
         if (stream) {
             serveStream(call, replyModel, usagePayload, drive)
         } else {

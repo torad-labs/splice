@@ -14,6 +14,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.app.desktop.record.DesktopLastTurn
 import splice.core.client.AGENT_HEADER
+import splice.core.model.ModelTierSuffix
 import splice.core.parse.lenientJson
 import splice.core.speed.SessionSpeeds
 import splice.core.util.JsonScalars
@@ -28,12 +29,16 @@ internal class DoorRelay(
     /** [ask] served for [caller] on [route]'s provider as the model it runs there, or counted, to the window the
      *  caller's sessions hold. */
     suspend fun send(call: ApplicationCall, caller: DoorCaller, route: DoorRoute, ask: DoorAsk, counting: Boolean) {
-        // reply-stream: the body asks for the provider's own id, so the turn carries the model Claude Code named.
+        // reply-stream: the body asks for the provider's own id, so the turn carries the canonical door model id
+        // (preserving any `[1m]` hint for ClientWindowWitness while emitters strip it for transcript replies).
+        val askedModel = route.canonicalId?.let { canonical ->
+            if (ModelTierSuffix.isOneMillion(ask.model)) "$canonical[1m]" else canonical
+        } ?: ask.model
         val turn = GatewayTurn(
             ask.asking(route.upstream),
             caller.named,
             caller.window(),
-            asked = ask.model,
+            asked = askedModel,
             requestWindow = caller.requestWindowOf(ask),
         )
         if (counting) return route.provider.countTokens(call, turn)

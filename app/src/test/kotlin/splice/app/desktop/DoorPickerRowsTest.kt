@@ -279,9 +279,13 @@ internal class DoorPickerRowsTest {
         val desktop = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single().jsonObject
         val selector = desktop.getValue("id").jsonPrimitive.content
 
-        assertEquals("claude-codex--gpt-6.2-sol", gateway.getValue("id").jsonPrimitive.content)
+        assertEquals("claude-oai--6.2-sol", gateway.getValue("id").jsonPrimitive.content)
+        assertEquals(gateway.getValue("id"), desktop.getValue("id"))
         assertTrue(splice.core.model.ClientModelNames.kept(selector))
-        assertEquals(gateway - "id", desktop - "id")
+        val aliases = desktop.getValue("aliases").jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("claude-codex--gpt-6.2-sol" in aliases, "$aliases")
+        assertTrue(id in aliases, "$aliases")
+        assertEquals(gateway, desktop)
         assertEquals(id, DoorRouting().of(lineup, ask(selector), null, named = true)?.upstream)
     }
 
@@ -381,7 +385,7 @@ internal class DoorPickerRowsTest {
         )
         val catalog = DoorCatalog(lineup)
         val row = catalog.discovery().getValue("data").jsonArray
-            .single { it.jsonObject.getValue("id").jsonPrimitive.content.endsWith(glm) }.jsonObject
+            .single { it.jsonObject.getValue("id").jsonPrimitive.content.endsWith("zai-5.3-Flash") }.jsonObject
         val options = row.getValue("thinking").jsonObject.getValue("effort_options").jsonArray.map { it.jsonObject }
 
         assertEquals(listOf("low", "high", "max"), options.map { it.getValue("id").jsonPrimitive.content })

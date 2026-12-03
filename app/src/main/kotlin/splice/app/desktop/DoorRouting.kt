@@ -22,8 +22,8 @@ import splice.client.models.AnthropicTiers
 import splice.core.model.ModelTierSuffix
 import splice.core.util.LruSizing
 
-/** Where a door turn runs: its provider, and the ID that provider runs it as. */
-internal data class DoorRoute(val provider: ServedProvider, val upstream: String)
+/** Where a door turn runs: its provider, the ID that provider runs it as, and the one canonical door model ID. */
+internal data class DoorRoute(val provider: ServedProvider, val upstream: String, val canonicalId: String? = null)
 
 internal class DoorRouting {
     private val tiers = AnthropicTiers()
@@ -38,14 +38,19 @@ internal class DoorRouting {
     fun of(lineup: DesktopLineup, ask: DoorAsk, default: String?, named: Boolean): DoorRoute? {
         val (provider, model) = lineup.find(ask.model)
             ?: return tiered(lineup, ask, default, named)
-        return onProvider(ask, provider, model.upstream)
+        return onProvider(lineup, ask, provider, model.upstream)
     }
 
     /** [provider] running [ask] as [upstream], with [ask]'s session on [provider] from now unless [ask] is an
      *  auto-mode security review (side classifier calls never hijack the session's tracked provider). */
-    private fun onProvider(ask: DoorAsk, provider: ServedProvider, upstream: String): DoorRoute {
+    private fun onProvider(
+        lineup: DesktopLineup,
+        ask: DoorAsk,
+        provider: ServedProvider,
+        upstream: String,
+    ): DoorRoute {
         if (!ask.autoModeReview) ask.session?.let { sessions.put(it, provider.key) }
-        return DoorRoute(provider, upstream)
+        return DoorRoute(provider, upstream, lineup.canonicalOf(provider, upstream))
     }
 
     /** An Anthropic ID's tier: run on the session's provider as that provider runs the tier, or else as the default
@@ -110,7 +115,7 @@ internal class DoorRouting {
 
     /** The provider of the caller's [default] selector, when it is still in the door. */
     private fun defaultProvider(lineup: DesktopLineup, default: String?): ServedProvider? =
-        default?.let(lineup::find)?.first
+        default?.let(lineup::findAny)?.first
 
     /** The provider [ask]'s session is on, or null for a session on none. */
     private fun heldProvider(lineup: DesktopLineup, ask: DoorAsk): ServedProvider? =
@@ -123,7 +128,7 @@ internal class DoorRouting {
     private fun onHeld(lineup: DesktopLineup, provider: ServedProvider, native: String?, tier: String): DoorRoute? {
         val exact = native?.let { id -> lineup.models.firstOrNull { it.provider == provider.key && names(it, id) } }
         val upstream = exact?.upstream ?: lineup.modelForTier(provider, tier) ?: return null
-        return DoorRoute(provider, upstream)
+        return DoorRoute(provider, upstream, lineup.canonicalOf(provider, upstream))
     }
 
     /** A picker ID picks the same provider here that supplied it to discovery, even when another serves the ID.
@@ -135,7 +140,7 @@ internal class DoorRouting {
             ?: return null
         return lineup.providers
             .firstOrNull { it.key == row.provider && (!ask.autoModeReview || it.quotaFull() == null) }
-            ?.let { onProvider(ask, it, row.upstream) }
+            ?.let { onProvider(lineup, ask, it, row.upstream) }
     }
 
     private fun names(row: DoorModel, native: String, skipFull: Boolean = false): Boolean =
@@ -144,10 +149,10 @@ internal class DoorRouting {
     /** [tier] in a session that named no selector: the default's provider's model for [tier] when its `model_slots`
      *  names one, else the default model; the first provider's model for [tier] when the default is out of the door. */
     private fun defaulted(lineup: DesktopLineup, tier: String, default: String?): DoorRoute? {
-        val chosen = default?.let(lineup::find)
+        val chosen = default?.let(lineup::findAny)
         val provider = chosen?.first ?: lineup.providers.firstOrNull() ?: return null
         val upstream = lineup.modelForTier(provider, tier, fallback = chosen?.second?.upstream) ?: return null
-        return DoorRoute(provider, upstream)
+        return DoorRoute(provider, upstream, lineup.canonicalOf(provider, upstream))
     }
 }
 

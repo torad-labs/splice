@@ -77,6 +77,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Doctor(a.drop(1)) },
     ),
     "version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
+    "--version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
+    "-V" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
     "record-launch" to CommandRegistration(
         "<pid> <head> <base-url> <session|login> <hook|other> [<tmux-pane> <tmux-socket>]",
         CommandFactory { a ->

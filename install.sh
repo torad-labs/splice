@@ -848,7 +848,7 @@ if [ "$HAD_JAR" = 1 ]; then
 fi
 
 echo
-echo "splice: installed  (jar: $JAR_DST)"
+echo "splice: installed ${JAR_VERSION} (jar: $JAR_DST)"
 if [ -n "$PROVENANCE_DEFERRED" ]; then
   echo "splice: sha256 matched the release's sha256sums.txt; build provenance was not checked (gh ${PROVENANCE_DEFERRED})."
   echo "splice: to verify it later, with gh installed and signed in:"

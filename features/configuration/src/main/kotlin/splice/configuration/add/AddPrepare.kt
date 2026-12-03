@@ -71,8 +71,9 @@ internal class AddPrepare(
     /** V4-220: the same decisions as a value, for a caller that answers them rather than prints them. */
     fun prepare(asked: AddArgs, env: EnvReader): AddPrepared {
         val profile = asked.profile?.let(profiles::find) ?: return AddPrepared.UnknownProfile
+        val key = asked.name ?: profile.head.key
+        keyProblem(profile, key)?.let { return AddPrepared.Refused(it, conflict = false) }
         val args = discovered(asked, profile)
-        val key = args.name ?: profile.head.key
         return when (val rows = modelRows.resolve(args, profile)) {
             is AddRows.Resolved -> assembled(args, applied(args, profile, rows.models), key, env)
             is AddRows.Refused -> AddPrepared.Refused(AddRefusal.Models(rows.problem), conflict = false)

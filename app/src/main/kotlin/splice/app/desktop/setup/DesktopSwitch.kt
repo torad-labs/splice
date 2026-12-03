@@ -119,11 +119,13 @@ internal class DesktopSwitch(
      *  store. */
     suspend fun off(): DesktopAct = lock.withLock {
         val was = records.get().on
+        val beside = app.hasBeside()
         val tidied = settingsTidy.tidied()
         val tookOut = app.takeOut()
         records.update { it.copy(on = false, replaced = null) }
         val said = when {
             tookOut -> "Desktop is off: splice's configuration was taken out of Claude Desktop. $OFF_APP"
+            was && beside -> OFF_SIDE_BY_SIDE
             was -> "$OFF_OLD $LEAVE ${DesktopEnvironment().names.joinToString()} in $DESKTOP_ENV_PLACE"
             else -> "Desktop is already off"
         }
@@ -199,6 +201,10 @@ private const val NOT_CURRENT = "Claude Desktop's configuration could not be kep
 
 // What `off` says of a door an older splice opened through Desktop's environment variables.
 private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's turns."
+
+// What `off` says when the door was opened only by side-by-side Claude (Splice).
+private const val OFF_SIDE_BY_SIDE =
+    "Desktop is off: the door is closed. Run `splice launch claude-desktop` to reopen Claude (Splice)"
 
 internal const val SEATD_MISSING_CODE = "seatd_missing"
 private const val SEATD_MISSING_REASON =

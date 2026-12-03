@@ -53,7 +53,8 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
 
     /** What to do for Desktop to read what splice changed, when it has not yet. */
     private fun reopen(state: JsonObject): String = when {
-        JsonScalars.str(state, "relaunched") == "false" -> "; quit and reopen Claude Desktop to apply it"
+        JsonScalars.str(state, "relaunched") == "false" ->
+            "; no request from Claude Desktop yet; if it was already open, quit and reopen it"
         JsonScalars.str(state, "picker_current") == "false" ->
             "; the picker changed since Claude Desktop last read it, so quit and reopen Claude Desktop to see it"
         else -> ""

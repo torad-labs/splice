@@ -26,4 +26,5 @@ internal class DesktopLook(statePaths: StatePaths, env: EnvReader, log: LogSink)
     }
 }
 
-private const val REOPEN_TO_APPLY = "quit and reopen Claude Desktop to apply splice's configuration"
+private const val REOPEN_TO_APPLY =
+    "no request from Claude Desktop yet; if it was already open, quit and reopen it to apply splice's configuration"

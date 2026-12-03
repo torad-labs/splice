@@ -23,6 +23,7 @@ import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
 import splice.topology.TopologyLoader
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** The `setup` verb, and `setup --update` (SetupUpdate). Production constructs with defaults. */
@@ -105,8 +106,9 @@ internal class SetupCommand(
     ): WizardAnswer {
         val bin = InstallLayout().localBin(env)
         val launchers = effects.launchers()
-        val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop)
         val local = localModel.offer(path)
+        val hasProvider = selection.heads.isNotEmpty() || local || hasExistingProviders(path)
+        val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop, hasProvider)
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)
         val agyBinary = facts.capabilities?.harness?.agy
@@ -131,8 +133,19 @@ internal class SetupCommand(
         return WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras, agyBinary)
     }
 
-    private fun offerDesktopGateway(desktop: DesktopFacts?): Boolean {
-        val eligible = prompts.hasConsole() &&
+    private fun hasExistingProviders(path: Path): Boolean {
+        if (!Files.exists(path)) return false
+        return Cancellables.runCatchingBestEffort {
+            val topology = TopologyLoader.parse(Files.readString(path))
+            topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
+        }
+            .onFailure { HandledFailures.record("cli.setup.read_topology", it) }
+            .getOrDefault(false)
+    }
+
+    private fun offerDesktopGateway(desktop: DesktopFacts?, hasProvider: Boolean): Boolean {
+        val eligible = hasProvider &&
+            prompts.hasConsole() &&
             desktop?.program != null &&
             (desktop.mode == DesktopMode.OFF || desktop.mode == DesktopMode.STANDARD)
         if (!eligible) return false
@@ -164,7 +177,12 @@ internal class SetupCommand(
         headChoices.checkLive(landed, topology, env)
         effects.checkup(env)
         signIn.printNextSteps(topology, if (plan.launcherChoice.cliShortcut) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
-        frame.outro("You're set.")
+        val outro = if (topology.providers.isEmpty() && topology.heads.isEmpty()) {
+            "No provider configured yet. Run `splice setup` or `splice add <provider>` to connect one."
+        } else {
+            "You're set."
+        }
+        frame.outro(outro)
         return ok
     }
 

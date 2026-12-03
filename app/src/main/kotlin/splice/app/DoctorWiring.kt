@@ -11,7 +11,9 @@ import splice.app.desktop.lane.ClaudeLaneLook
 import splice.app.desktop.setup.DesktopLook
 import splice.app.provider.local.JdkLocalHttp
 import splice.app.provider.local.LocalProbeInputs
+import splice.client.wrap.WrappedHead
 import splice.core.config.RunningJar
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -39,7 +41,9 @@ internal object DoctorWiring {
         lane = ClaudeLaneRead { topology, env ->
             val paths = TopologyStatePaths(env).of(topology)
             val log = LogSink { System.err.print(it) }
-            ClaudeLaneLook(topology, paths, log).reading().copy(desktop = DesktopLook(paths, env, log).reading())
+            val wrapped = WrappedHead(UserHome.dir(env)).status().isWrapped
+            ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
+                .copy(desktop = DesktopLook(paths, env, log).reading())
         },
         // The optional programs splice works beside (Claude Desktop, agy, Codex, systemd for the MCP hub), read where the
         // executable keeps them.

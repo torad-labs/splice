@@ -5,7 +5,9 @@
 package splice.app.cli.status
 
 import splice.app.cli.AdminSupport
+import splice.client.wrap.WrappedHead
 import splice.core.GATEWAY_VERSION
+import splice.core.config.UserHome
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.topology.Topology
@@ -60,7 +62,7 @@ internal class StatusCommand(
         println()
         val lineup = lineup(health?.takeIf { up }, port, topology, envReader, palette)
         println()
-        println("  " + palette.paint(palette.live, start(lineup)))
+        println("  " + palette.paint(palette.live, start(lineup, launchCommand(envReader))))
         if (lineup != null) extras.printAccounts(port, envReader, lineup)
         extras.printCapabilities(topology)
         // The modes the door adds (modes/README.md), as the running daemon has them.
@@ -94,7 +96,8 @@ internal class StatusCommand(
         envReader: EnvReader,
         palette: CliPalette,
     ): GatewayLineup? {
-        val read = if (health != null) gateway.read(port, envReader) else GatewayRead.Unknown(DAEMON_STOPPED)
+        val stopped = "the daemon is not running; `${launchCommand(envReader)}` starts it"
+        val read = if (health != null) gateway.read(port, envReader) else GatewayRead.Unknown(stopped)
         if (read is GatewayRead.Unknown) {
             println("  " + palette.paint(palette.strain, "what the gateway serves is unknown: ${read.reason}"))
         }
@@ -114,12 +117,20 @@ internal class StatusCommand(
         return lineup
     }
 
-    /** How a person starts the models above: `claude` and /model, and Claude Desktop for a provider only Desktop runs. */
-    private fun start(lineup: GatewayLineup?): String {
-        val terminal = "start    `claude`, then /model to pick a model"
+    /** How a person starts the models above: the terminal launch command and /model, and Claude Desktop for a provider
+     *  only Desktop runs. */
+    private fun start(lineup: GatewayLineup?, claudeCommand: String): String {
+        val terminal = "start    `$claudeCommand`, then /model to pick a model"
         val desktop = lineup?.served?.filter { it.desktopOnly }.orEmpty().map { it.key }
         return if (desktop.isEmpty()) terminal else "$terminal; ${desktop.joinToString(", ")} in Claude Desktop"
     }
+
+    private fun launchCommand(envReader: EnvReader): String =
+        if (WrappedHead(UserHome.dir(envReader)).status().isWrapped) {
+            "claude"
+        } else {
+            "splice launch claude"
+        }
 
     /** The modes the door adds, each on a line of its own after a blank one, as the running daemon has them. */
     private fun modes(port: Int, envReader: EnvReader) {
@@ -129,6 +140,3 @@ internal class StatusCommand(
     /** DR-86 twin of doctor's jarCheck; lives on StatusExtras, kept here for the permanent arm's callers. */
     internal fun jarLine(): String = extras.jarLine()
 }
-
-// Why the lineup is unknown while no daemon of this version answers: it is the daemon's to say, and `claude` starts it.
-private const val DAEMON_STOPPED = "the daemon is not running; `claude` starts it"

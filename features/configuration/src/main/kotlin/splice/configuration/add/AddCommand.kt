@@ -9,6 +9,8 @@
 // alone; it links no command, and its live turn runs on the gateway as a `claude` session's turn does.
 package splice.configuration.add
 
+import splice.core.config.KeyStore
+import splice.core.config.KeyStorePath
 import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
@@ -61,7 +63,7 @@ internal class AddCommand(
 
     private suspend fun added(candidate: AddCandidate, env: EnvReader): Boolean {
         output.line("$BOLD${candidate.resolved.origin}$RESET$DIM: provider '${candidate.key}'$RESET")
-        val ok = authenticate(candidate, env) && verified(candidate, env) && save(candidate)
+        val ok = authenticate(candidate, env) && verified(candidate, env) && save(candidate, env)
         if (!ok) output.line("${YELLOW}nothing written$RESET: ${candidate.file.path} is unchanged")
         if (!ok) return false
         val options = candidate.args.options
@@ -70,14 +72,24 @@ internal class AddCommand(
         return finish(candidate, env, live)
     }
 
-    private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean = when {
-        c.provider.auth.kind == AuthKind.Client.wire ->
-            true.also { output.line("  ${"auth".padEnd(ADD_PAD)} $CLAUDE_ACCOUNTS") }
-        checks.credential(c.key, c.provider, env).ok ->
-            true.also { output.line("  ${"auth".padEnd(ADD_PAD)} credential already present") }
-        c.args.options.yes || confirm("Sign in to '${c.key}' now?", default = true) ->
+    private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean {
+        if (c.provider.auth.kind == AuthKind.Client.wire) {
+            output.line("  ${"auth".padEnd(ADD_PAD)} $CLAUDE_ACCOUNTS")
+            return true
+        }
+        val credential = checks.credential(c, env)
+        if (credential.ok) {
+            val detail = if (c.resolved.provider.requiresKey) "credential already present" else credential.detail
+            output.line("  ${"auth".padEnd(ADD_PAD)} $detail")
+            return true
+        }
+        val ask = c.args.options.yes || confirm("Sign in to '${c.key}' now?", default = true)
+        return if (ask) {
             ports.login(c.key, c.provider, c.topology)
-        else -> false.also { output.line("  ${"auth".padEnd(ADD_PAD)} sign-in is required to add '${c.key}'") }
+        } else {
+            output.line("  ${"auth".padEnd(ADD_PAD)} sign-in is required to add '${c.key}'")
+            false
+        }
     }
 
     private fun verified(c: AddCandidate, env: EnvReader): Boolean {
@@ -89,12 +101,17 @@ internal class AddCommand(
         return results.all { it.ok }
     }
 
-    /** The only write (AddWrite): the file re-read first, then one rename. */
-    private fun save(c: AddCandidate): Boolean {
+    /** The only write (AddWrite): the file re-read first, then one rename. For a local runtime that takes no operator
+     *  key, plants the non-secret placeholder in keys.toml only when absent and takes it back if the write is refused. */
+    private fun save(c: AddCandidate, env: EnvReader): Boolean {
         val label = "saved".padEnd(ADD_PAD)
+        val placeholder = LocalKeyPlaceholder(output, env, c)
+        val planted = placeholder.plant(label) ?: return false
         return when (val written = AddWrite().write(c)) {
-            is AddWritten.Refused -> false.also {
+            is AddWritten.Refused -> {
+                if (planted) placeholder.unplant()
                 output.line("  $RED✗$RESET $label ${c.file.path} ${texts.cliStale(written)}")
+                false
             }
             AddWritten.Written -> true.also {
                 output.line("  $GREEN✓$RESET $label ${c.file.path} (+[providers.${c.key}])")
@@ -183,3 +200,38 @@ public const val LAUNCH_CLAUDE: String = "splice launch claude"
 /** What the add says of a provider whose models run on Claude accounts: the gateway never sends a person's own Claude
  *  login, so it serves the accounts added to splice. */
 private const val CLAUDE_ACCOUNTS = "add a Claude account on splice's accounts page (splice console) to use it"
+
+/** Plants and rolls back the non-secret placeholder key in keys.toml for a local runtime that takes no operator key. */
+private class LocalKeyPlaceholder(
+    private val output: TerminalOutput,
+    env: EnvReader,
+    candidate: AddCandidate,
+) {
+    private val needed = candidate.provider.auth.kind == API_KEY && !candidate.resolved.provider.requiresKey
+    private val envVar = candidate.provider.auth.effectiveApiKeyEnv(candidate.key)
+    private val store = if (needed) KeyStore(KeyStorePath.defaultPath(env)) else null
+
+    fun plant(label: String): Boolean? {
+        val target = store ?: return false
+        return Cancellables.runCatchingCancellable {
+            target.placeholders.writeIfAbsent(envVar, RUNTIME_KEY_PLACEHOLDER)
+        }.fold(
+            onSuccess = { it },
+            onFailure = { failure ->
+                output.line(
+                    "  $RED✗$RESET $label could not store $envVar placeholder in ${target.path}: " +
+                        SafeFailureText.render(failure),
+                )
+                null
+            },
+        )
+    }
+
+    fun unplant() {
+        val target = store ?: return
+        Cancellables.runCatchingCancellable { target.placeholders.unsetIfValue(envVar, RUNTIME_KEY_PLACEHOLDER) }
+            .onFailure { failure ->
+                output.line("  $envVar placeholder left in ${target.path}: ${SafeFailureText.render(failure)}")
+            }
+    }
+}

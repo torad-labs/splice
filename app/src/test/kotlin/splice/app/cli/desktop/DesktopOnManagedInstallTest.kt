@@ -75,6 +75,46 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
     }
 
     @Test
+    fun `desktop on exits 1 and warns about missing Code-tab wrapper when interactive sudo fails`() = inHome {
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val output = TerminalOutput { out += it }
+            val recovery = SetupRecovery(output, StreamTerminal { true }) {
+                error("wrapper install must not prompt with a separate menu")
+            }
+            val failingInstaller = ManagedSettingsInstaller(
+                env = portEnv,
+                osName = "Linux",
+                managed = managed,
+                runner = PrivilegeRunner { PrivilegeExit(1, "sudo declined") },
+                timestamp = BackupTimestamp { "20261129-050000" },
+                directWritable = DirectWritableProbe { false },
+                stateDir = state,
+            )
+            val cmd = DesktopCommand(
+                env = portEnv,
+                out = output,
+                err = output,
+                daemon = DaemonUp { true },
+                stdin = StreamTerminal { true },
+                confirm = DesktopConfirm { true },
+                seatd = installedSeatd(portEnv),
+            ).also {
+                it.hooks = DesktopCommandHooks(
+                    recovery = recovery,
+                    managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, failingInstaller),
+                    agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
+                    sideBySide = SideBySideFallback { error("not expected") },
+                    setup = SetupFallback { error("not expected") },
+                )
+            }
+            assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(out.any { "Code-tab wrapper was not installed" in it }, out.toString())
+            assertTrue(out.any { "splice desktop wrapper --install" in it }, out.toString())
+        }
+    }
+
+    @Test
     fun `desktop on --yes non-interactive installs directly when managed settings path is writable`() = inHome {
         withMockOnServer { portEnv ->
             val out = mutableListOf<String>()

@@ -36,20 +36,30 @@ internal data class ServedModel(
     /** The big Code-tab window of splice.toml's `[desktop]`, which [supports1m] is read against: the window a
      *  1M variant promises the model can fill. Claude Code's own million where no desktop table speaks. */
     val millionWindow: Long = CLAUDE_CODE_ONE_MILLION,
+    /** Whether `[desktop] code_window_1m` explicitly asks Desktop to advertise a 1M variant for non-Claude models. */
+    val explicitMillionBar: Boolean = false,
 ) {
-    /** The id the gateway lists it under: Claude's own id for Claude's models, else the provider's selector. */
-    val gatewayId: String get() = claude ?: provider.catalog.wrap(fact.id)
-
-    /** The selector Desktop receives for this model. */
+    /** The one canonical selector every door surface lists for this model. */
     val desktopId: String get() = claude ?: provider.catalog.names.nameOf(fact.id)
 
-    /** Desktop offers the big window only when the provider's ceiling can fill it. */
-    val supports1m: Boolean get() = fact.contextWindow >= millionWindow
+    /** Backward-compatible alias for [desktopId]. */
+    val gatewayId: String get() = desktopId
+
+    /** Desktop offers the `[1m]` variant for Claude models (and non-Claude models only when `code_window_1m` is
+     *  explicitly configured): non-Claude 1M models (`gem-4-*`, `dseek--*`) already advertise `max_input_tokens`
+     *  natively and otherwise get a mismatched `[1m]` suffix under `modelPrefer1mContext: true`. */
+    val supports1m: Boolean get() = (claude != null || explicitMillionBar) && fact.contextWindow >= millionWindow
     val prefer1m: Boolean get() = supports1m && hintedOnly
 
     /** Terminal discovery still recognizes the provider's explicit picker variants. */
     val terminalSupports1m: Boolean get() = supports1m || rows.any(::millionRow)
     val hintedOnly: Boolean get() = rows.all(::millionRow)
+
+    /** Canonical picker id for [row], keeping any explicit window hint (`[1m]`). */
+    fun pickerId(row: DoorModel): String {
+        val hint = row.upstream.removePrefix(ModelTierSuffix.strip(row.upstream))
+        return if (hint.isEmpty()) desktopId else desktopId + hint
+    }
 
     private fun millionRow(row: DoorModel): Boolean = row.upstream.endsWith(ONE_MILLION, ignoreCase = true)
 }
@@ -92,7 +102,16 @@ internal class DoorCatalog(
             .filter { it.provider == fact.provider && ModelTierSuffix.strip(it.upstream) == id }
         lineup.desktopOnly.firstOrNull { it.key == fact.provider }
             ?.takeIf { rows.isNotEmpty() }
-            ?.let { ServedModel(fact, it, rows, null, codeWindows.millionVariantBar) }
+            ?.let {
+                ServedModel(
+                    fact = fact,
+                    provider = it,
+                    rows = rows,
+                    claude = null,
+                    millionWindow = codeWindows.millionVariantBar,
+                    explicitMillionBar = codeWindows.codeWindow1m != null,
+                )
+            }
     }
 
     /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. Unconfigured
@@ -113,16 +132,17 @@ internal class DoorCatalog(
 
     /** Claude Desktop's list: the door's, then the models of the providers only Desktop runs (desktop-antigravity),
      *  which are in this list alone. */
-    private val desktop: List<ServedModel> =
+    val desktop: List<ServedModel> =
         (door + lineup.catalog.modelPolicy.filterServed(discoveredDesktopOnly)).distinctBy { it.desktopId }
 
-    /** Both paths use the same model-list format, with each caller's selector for each model. */
+    /** Both paths use the same model-list format, with the one canonical id and deduplicated aliases per model. */
     fun discovery(
         first: String? = null,
         surface: ModelDiscovery = ModelDiscovery.GATEWAY,
     ): JsonObject = buildJsonObject {
         val rows = ordered(first, if (surface == ModelDiscovery.DESKTOP) desktop else door)
-        put("data", JsonArray(rows.map { wire.discovered(it, surface.id(it), surface) }))
+        val aliases = DoorModelAliases(lineup, rows)
+        put("data", JsonArray(rows.map { wire.discovered(it, surface.id(it), surface, aliases.of(it)) }))
         put("has_more", false)
         put("first_id", rows.firstOrNull()?.let(surface::id))
         put("last_id", rows.lastOrNull()?.let(surface::id))
@@ -140,27 +160,36 @@ internal class DoorCatalog(
      *  default, `splice desktop on --model`) when it is another lab's, then the rest in their order. Desktop opens a
      *  new session on the first model it lists, so with a Claude model in the door that is the newest one. */
     private fun ordered(first: String?, list: List<ServedModel> = desktop): List<ServedModel> {
-        val lead = first?.let { picked -> list.firstOrNull { model -> model.rows.any { it.model == picked } } }
+        val canonical = first?.let(lineup::canonicalId)
+        val lead = first?.let { picked ->
+            list.firstOrNull { model ->
+                model.desktopId == canonical || model.rows.any { it.model == picked }
+            }
+        }
             ?.takeIf { it.claude == null }
             ?: return list
         val (claude, others) = list.partition { it.claude != null }
         return claude + lead + others.filterNot { it === lead }
     }
 
-    /** A terminal session's picker, and another machine's: each served model's rows under its provider's name for it,
+    /** A terminal session's picker, and another machine's: each served model's rows under its one canonical id,
      *  a row with a window hint beside one without named for its window too. A model whose account reads a plan window
      *  fully used stays listed, with the window marked beside its name as `splice status` writes it (`7d 100%`, Nov 17,
      *  2026): its provider still serves it, and the person sees before picking it that the account is spent. */
     fun picker(): List<DoorPickerRow> = served.flatMap { model ->
-        model.rows.map { row -> DoorPickerRow(row.model, labelOf(model, row), row.provider, model.fact.description) }
+        model.rows.map { row ->
+            DoorPickerRow(model.pickerId(row), labelOf(model, row), row.provider, model.fact.description)
+        }
     }
 
     /** Claude Desktop's list as `splice desktop --json` gives it: each model's id there, name and provider. */
     fun desktopJson(): JsonArray = rowsJson(desktop.map { Listed(it.desktopId, it.fact.label, it.provider.key) })
 
-    /** The picker as `splice claude --json` gives it: each row's id, name and provider. */
+    /** The picker as `splice claude --json` gives it: each row's canonical id, name and provider. */
     fun pickerJson(): JsonArray = rowsJson(
-        served.flatMap { model -> model.rows.map { Listed(it.model, labelOf(model, it), model.provider.key) } },
+        served.flatMap { model ->
+            model.rows.map { Listed(model.pickerId(it), labelOf(model, it), model.provider.key) }
+        },
     )
 
     private fun rowsJson(rows: List<Listed>): JsonArray = buildJsonArray {
@@ -180,7 +209,14 @@ internal class DoorCatalog(
             provider.key == fact.provider && picker.any { it.provider == provider.key }
         } ?: return null
         val rows = picker.filter { it.provider == provider.key }
-        return ServedModel(fact, provider, rows, tiers.modelOf(id), codeWindows.millionVariantBar)
+        return ServedModel(
+            fact = fact,
+            provider = provider,
+            rows = rows,
+            claude = tiers.modelOf(id),
+            millionWindow = codeWindows.millionVariantBar,
+            explicitMillionBar = codeWindows.codeWindow1m != null,
+        )
     }
 
     /** [row]'s name: its provider's name for the model, with the window its hint names when the model has a row

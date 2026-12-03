@@ -113,15 +113,14 @@ class ModelCatalogDaemonTest {
         // shape at either path, with the same ids in the same order.
         val discovery = get(desktop, "/desktop/v1/models")
         val rows = discovery.getValue("data").jsonArray.map { it.jsonObject }
-        // Desktop lists another lab's model under the name Claude's clients keep for it; the gateway's own list
-        // (Claude Code's /model) spells it as its selector. One catalog, each surface in its own spelling.
+        // Desktop and terminal discovery agree on the one canonical model id for every model.
         assertEquals(
             listOf("claude-opus-5-5", "claude-xai--4.7", "claude-xai--mini"),
             rows.map { it.str("id") },
         )
         val listed = get(terminal, "/door/v1/models").getValue("data").jsonArray.map { it.jsonObject }
         assertEquals(
-            listOf("claude-opus-5-5", "claude-xai--grok-4.7", "claude-xai--grok-mini"),
+            listOf("claude-opus-5-5", "claude-xai--4.7", "claude-xai--mini"),
             listed.map { it.str("id") },
         )
         assertEquals(rows.map { it.str("display_name") }, listed.map { it.str("display_name") })

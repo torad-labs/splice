@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import splice.core.model.ModelTierSuffix
 import splice.core.perf.PerfKeys
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.HeadDeps
@@ -100,7 +101,8 @@ internal class TurnStreamer(
                 ending = pending::ending,
                 observed = perf.observed,
             ),
-            model = meta.route.originalModel,
+            model = meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
+                ?: meta.route.originalModel,
             usagePayload = wiring.usagePayloadBuilder(
                 meta.route.originalModel,
                 inputs.slot.reply.usage,

@@ -57,7 +57,7 @@ internal class ClaudeLane(
      *  variable is honoured (200000 held 200k, 400000 held 400k), and with it unset the session holds 1M, Claude Code's
      *  default for a model it does not know. */
     fun window(lineup: DesktopLineup): Long = records.get().window ?: run {
-        val found = starting(lineup).first?.let(lineup::find)
+        val found = starting(lineup).first?.let(lineup::findAny)
         val window = found?.let { (provider, model) -> provider.catalog.contextWindowFor(model.upstream) }
             ?: NO_HEAD_WINDOW
         records.update { it.copy(window = it.window ?: window) }.window ?: window
@@ -74,11 +74,13 @@ internal class ClaudeLane(
     /** `splice claude door [--model]`. */
     suspend fun toDoor(model: String?): DesktopAct = lock.withLock {
         val lineup = lineup()
-        chain.refusal(lineup, model)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
+        val named = model?.let { resolveDoorModel(lineup, it) ?: it }
+        chain.refusal(lineup, named)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
+        val canonical = named?.let(lineup::canonicalId)
         val was = lane()
-        records.update { it.copy(lane = DOOR_LANE, defaultModel = model ?: it.defaultModel) }
+        records.update { it.copy(lane = DOOR_LANE, defaultModel = canonical ?: it.defaultModel) }
         window(lineup)
-        val (chosen, why) = chain.of(lineup, model)
+        val (chosen, why) = chain.of(lineup, canonical)
         val said = if (was == DOOR_LANE) "claude is on the door" else "claude is on the door now"
         // decision 9: the door sends no Claude login, so a person whose `claude` ran Claude on its head is told the
         // cost
@@ -95,13 +97,17 @@ internal class ClaudeLane(
             return@withLock DesktopAct.Done("terminal starting model reset to default")
         }
         val lineup = lineup()
-        val resolved = lineup.find(model)?.second?.model ?: model
+        val resolved = resolveDoorModel(lineup, model) ?: model
         chain.refusal(lineup, resolved)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
-        records.update { it.copy(defaultModel = resolved) }
+        val canonical = lineup.canonicalId(resolved)
+        records.update { it.copy(defaultModel = canonical) }
         window(lineup)
-        val (chosen, why) = chain.of(lineup, resolved)
-        DesktopAct.Done("terminal starting model set to $resolved", chosen?.let { "$it ($why)" } ?: why)
+        val (chosen, why) = chain.of(lineup, canonical)
+        DesktopAct.Done("terminal starting model set to $canonical", chosen?.let { "$it ($why)" } ?: why)
     }
+
+    private fun resolveDoorModel(lineup: DesktopLineup, model: String): String? =
+        lineup.findAny(model)?.second?.model
 }
 
 /** What `splice claude door` adds on a machine whose `claude` still runs Claude's models on an old head (decision 9). */

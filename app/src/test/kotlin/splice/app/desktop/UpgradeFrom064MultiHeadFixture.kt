@@ -47,16 +47,16 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
     )
 
     val heads = listOf(
-        Head("claudex", codex, "claude-codex--gpt-6-sol", "gpt-6-sol", "claude-codex--gpt-6-sol", "codex-ok"),
-        Head("claude-grok", xai, "claude-grok--grok-4.7", "grok-4.7", "claude-xai--grok-4.7", "grok-ok"),
-        Head("claude-kimi", kimi, "claude-kimi--k3-256k", "k3-256k", "claude-kimi--k3-256k", "kimi-ok"),
-        Head("claude-realinfer", realinfer, "realinfer--glm-5.3", "glm-5.3", "claude-realinfer--glm-5.3", RI_SAYS),
+        Head("claudex", codex, "claude-codex--gpt-6-sol", "gpt-6-sol", "claude-oai--6-sol", "codex-ok"),
+        Head("claude-grok", xai, "claude-grok--grok-4.7", "grok-4.7", "claude-xai--4.7", "grok-ok"),
+        Head("claude-kimi", kimi, "claude-kimi--k3-256k", "k3-256k", "claude-moon--k3-256k", "kimi-ok"),
+        Head("claude-realinfer", realinfer, "realinfer--glm-5.3", "glm-5.3", "claude-realinfer--zai-5.3", RI_SAYS),
         Head(
             "claude-realinfer-fast",
             realinfer,
             "realinfer-fast--glm-5.3-flash",
             "glm-5.3-flash",
-            "claude-realinfer--glm-5.3-flash",
+            "claude-realinfer--zai-5.3-flash",
             RI_SAYS,
         ),
     )

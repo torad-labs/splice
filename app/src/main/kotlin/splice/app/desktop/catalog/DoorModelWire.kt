@@ -16,18 +16,20 @@ internal class DoorModelWire(private val tiers: AnthropicTiers, private val newe
         model: ServedModel,
         id: String,
         surface: ModelDiscovery = ModelDiscovery.GATEWAY,
+        aliases: List<String> = emptyList(),
     ): JsonObject = buildJsonObject {
         model.fact.source.orEmpty().forEach { (key, value) ->
             if (surface != ModelDiscovery.DESKTOP || key != "prefer_1m") put(key, value)
         }
-        identity(this, model, id)
+        identity(this, model, id, aliases)
         windows(this, model, surface)
         reasoning(this, model)
     }
 
-    private fun identity(into: JsonObjectBuilder, model: ServedModel, id: String) {
+    private fun identity(into: JsonObjectBuilder, model: ServedModel, id: String, aliases: List<String>) {
         into.put("type", "model")
         into.put("id", id)
+        if (aliases.isNotEmpty()) into.put("aliases", JsonArray(aliases.map(::JsonPrimitive)))
         into.put("display_name", model.fact.label)
         if (model.fact.description.isNotBlank()) into.put("description", model.fact.description)
         model.claude?.let(tiers::tierOf)?.let { tier ->

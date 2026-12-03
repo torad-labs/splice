@@ -144,6 +144,24 @@ public sealed class DesktopPolicyKind(public val wire: String) {
         override fun refusal(value: JsonElement): String? = AutoModeRulesPolicy.refusal(value)
     }
 
+    /** Plugin references spelled `name@marketplace` (e.g. `brand-kit@acme-marketplace`). */
+    public data object PluginRefs : DesktopPolicyKind("plugin_refs") {
+        override fun refusal(value: JsonElement): String? {
+            val list = value as? JsonArray ?: return "expected a list of plugin references (name@marketplace)"
+            val bad = list.firstOrNull { !pluginRef(it) }
+            return when {
+                list.size > MAX_LIST_ENTRIES -> "expected at most $MAX_LIST_ENTRIES plugin references"
+                bad != null -> "$bad is not a plugin reference such as name@marketplace"
+                else -> null
+            }
+        }
+
+        private fun pluginRef(entry: JsonElement): Boolean {
+            val raw = text(entry)?.takeIf { it.length <= MAX_PLUGIN_REF_CHARS } ?: return false
+            return PLUGIN_REF.matches(raw)
+        }
+    }
+
     /** [value] as a JSON boolean, or null when it is none (a string "true" is none). */
     protected fun flag(value: JsonElement): Boolean? =
         (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
@@ -180,3 +198,7 @@ private const val MAX_MODEL_ID_CHARS = 256
 
 // The scheme whose user is only a login name (`ssh://git@host`).
 private const val SSH_SCHEME = "ssh://"
+
+// The longest plugin reference (`name@marketplace`) a policy list entry accepts.
+private const val MAX_PLUGIN_REF_CHARS = 256
+private val PLUGIN_REF = Regex("""^[\w.-]+@[\w.-]+$""")

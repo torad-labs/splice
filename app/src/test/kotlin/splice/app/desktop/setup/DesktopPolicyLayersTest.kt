@@ -44,6 +44,9 @@ class DesktopPolicyLayersTest {
         assertEquals("gateway", written.str("inferenceProvider"))
         assertEquals("3p", written.str("deploymentMode"))
         assertEquals("standard", written.str("desktopHome"), "a key the console leaves alone keeps the default")
+        assertEquals("true", written.str("artifactsEnabled"))
+        assertEquals("true", written.str("artifactsDesignEnabled"))
+        assertEquals("true", written.str("artifactsSlidesEnabled"))
     }
 
     @Test

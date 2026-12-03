@@ -52,6 +52,15 @@ public class DesktopPolicyCatalog {
             switch("projectsEnabled", "Projects", "Chat and Cowork projects"),
             switch("scheduledTasksEnabled", "Scheduled tasks", "Tasks that run on a schedule"),
             switch("skillCreationEnabled", "Skill creation", "Desktop may write new skills"),
+            switch("artifactsEnabled", "Artifacts", "Allow interactive Artifacts in Chat"),
+            switch("artifactsDesignEnabled", "Design", "Allow local Design canvases (requires Artifacts)"),
+            switch("artifactsSlidesEnabled", "Slides", "Allow local Slides decks (requires Artifacts)"),
+            of(
+                "artifactsDesignSystemPlugins",
+                DesktopPolicyKind.PluginRefs,
+                "Design systems",
+                DESIGN_SYSTEMS_ABOUT,
+            ),
         )
     }
 
@@ -132,3 +141,4 @@ private const val TIMEOUT_ABOUT = "How long one MCP tool call may run"
 
 private const val CLASSIFIER_MODEL_ABOUT = "Gateway model ID for auto mode security checks"
 private const val AUTO_MODE_RULES_ABOUT = "Allow, soft deny, hard deny, environment, and shell check rules"
+private const val DESIGN_SYSTEMS_ABOUT = "Design system plugins for Design canvases (name@marketplace)"

@@ -34,6 +34,7 @@ const KEYS: Key[] = [
   },
   { key: "mcpToolTimeoutSec", label: "MCP tool timeout", description: "How long one MCP tool call may run", type: "integer", min: 60, max: 3600, def: 1800 },
   { key: "coworkEgressAllowedHosts", label: "Cowork hosts", description: "Hosts Cowork may reach", type: "hosts", def: ["*"] },
+  { key: "artifactsDesignSystemPlugins", label: "Design systems", description: "Design system plugins for Design canvases (name@marketplace)", type: "plugin_refs", def: null },
   { key: "keepAwakeEnabled", label: "Keep awake", description: "Keep the computer awake", type: "boolean", def: true },
 ];
 let held: Record<string, unknown> = {};
@@ -302,6 +303,20 @@ test("background reads do not blink or rebuild an open Desktop Policy lens when 
     await expect(page.locator('[data-part="desktop"] .pt-fig')).toHaveText("1 override");
     await expect(row(page, "keepAwakeEnabled").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
     bunExpect(await page.evaluate(() => (window as unknown as { __enters: number }).__enters)).toBe(0);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("plugin_refs list renders name@marketplace placeholder and saves entries on Enter", async () => {
+  const page = await glass();
+  try {
+    const field = row(page, "artifactsDesignSystemPlugins").locator("input");
+    await expect(field).toHaveAttribute("placeholder", "name@marketplace");
+    await field.fill("brand-kit@acme-marketplace");
+    await field.press("Enter");
+    await expect(row(page, "artifactsDesignSystemPlugins").locator(".kvs b")).toHaveText(["brand-kit@acme-marketplace"]);
+    bunExpect(patches()[0]!.body).toEqual({ artifactsDesignSystemPlugins: ["brand-kit@acme-marketplace"] });
   } finally {
     await page.close();
   }

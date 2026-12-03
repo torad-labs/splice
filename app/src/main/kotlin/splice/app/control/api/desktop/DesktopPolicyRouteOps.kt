@@ -113,6 +113,7 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
             DesktopPolicyKind.Switch,
             DesktopPolicyKind.Hosts,
             DesktopPolicyKind.Marketplaces,
+            DesktopPolicyKind.PluginRefs,
             DesktopPolicyKind.Import,
             -> Unit
         }

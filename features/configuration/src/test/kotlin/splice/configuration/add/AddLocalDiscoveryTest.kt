@@ -1,6 +1,8 @@
 package splice.configuration.add
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -47,5 +49,54 @@ class AddLocalDiscoveryTest {
     fun `a local add with nothing answering still asks for the address`(@TempDir home: Path) {
         val refused = assertInstanceOf(AddPrepared.Refused::class.java, prepare(home, emptySet()))
         assertEquals(AddRefusal.BaseUrlRequired("local"), refused.refusal)
+    }
+
+    @Test
+    fun `local profile adds without a key, plants placeholder, and checks name before prompting models`(
+        @TempDir home: Path,
+    ) = UserHome.within(home) {
+        val config = home.resolve(".config/splice/splice.toml")
+        Files.createDirectories(config.parent)
+        Files.writeString(config, "[daemon]\ncontrol_port = 31400\n")
+        val env = EnvReader { if (it == "HOME") home.toString() else null }
+        val http = AddHttp { method, url, _, _ ->
+            when ("$method $url") {
+                "GET http://127.0.0.1:8104/v1" -> AddHttpReply(200, "{}")
+                "GET http://127.0.0.1:8104/v1/models" -> AddHttpReply(200, """{"data":[{"id":"local-m"}]}""")
+                else -> null
+            }
+        }
+        var promptedModels = false
+        val localLines = mutableListOf<String>()
+        val terminal = TerminalOutput(localLines::add)
+        val ports = AddPorts(
+            login = { _, _, _ -> error("local profile must not prompt for login") },
+            restart = { true },
+            daemonUp = { false },
+            prompt = { _, default ->
+                promptedModels = true
+                default
+            },
+        )
+        val cmd = AddCommand(terminal, terminal, AddChecks(terminal, http), ports)
+        assertFalse(runBlocking { cmd.add(listOf("local", "--base-url", "http://127.0.0.1:8104/v1"), env) })
+        assertFalse(promptedModels, "missing --name must refuse before prompting for models")
+
+        localLines.clear()
+        val localArgs = listOf(
+            "local",
+            "--name",
+            "box",
+            "--base-url",
+            "http://127.0.0.1:8104/v1",
+            "--model",
+            "local-m:8192",
+            "--yes",
+        )
+        assertTrue(runBlocking { cmd.add(localArgs, env) }, localLines.joinToString("\n"))
+        val keysFile = home.resolve(".config/splice/keys.toml")
+        assertTrue(Files.exists(keysFile), "placeholder key must be stored in keys.toml")
+        val keys = Files.readString(keysFile)
+        assertTrue("BOX_API_KEY" in keys && RUNTIME_KEY_PLACEHOLDER in keys, keys)
     }
 }

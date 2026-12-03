@@ -41,6 +41,7 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
     /** Claude Desktop's mode in the words the rest of the wizard uses. */
     private fun mode(desktop: DesktopFacts): String = when (desktop.mode) {
         DesktopMode.APP -> "all of it on splice"
+        DesktopMode.SIDE_BY_SIDE -> "Claude (Splice) beside it"
         DesktopMode.STANDARD -> "on splice's older Code-tab door"
         DesktopMode.OTHER -> "on another configuration"
         DesktopMode.OFF -> if (desktop.sideBySideApp) "Claude (Splice) beside it" else "not on splice"

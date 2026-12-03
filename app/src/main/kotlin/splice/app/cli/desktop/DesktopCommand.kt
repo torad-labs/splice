@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import splice.app.LifecycleWiring
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
+import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.desktop.acp.DesktopAcpCommand
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
@@ -121,7 +122,7 @@ internal class DesktopCommand(
         out.line(SeatdAdvice.about)
         out.line(SeatdAdvice.WITHOUT)
         if (!stdin.isTerminal()) return false
-        val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [Y/n] ")
+        val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [y/N] ")
         val choice = if (accepted) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
         SeatdConsent(env).save(choice)?.let(err::line)
         return accepted
@@ -152,8 +153,8 @@ internal class DesktopCommand(
         JsonScalars.str(state, "said")?.let { out.line("splice: $it.") }
         JsonScalars.str(state, "default_from")?.let { out.line("splice: a session starts on $it.") }
         said.acted(state)
-        hooks.afterEnabled(allowSudo = stdin.isTerminal())
-        return 0
+        val policyOutcome = hooks.afterEnabled(allowSudo = stdin.isTerminal())
+        return if (policyOutcome == ManagedPolicyOutcome.FAILED) 1 else 0
     }
 
     private sealed class CompanionGate {

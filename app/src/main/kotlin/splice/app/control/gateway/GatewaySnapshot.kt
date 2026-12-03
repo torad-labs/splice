@@ -106,7 +106,7 @@ internal class GatewaySnapshot {
         val wrapper = WrapperSettings(managedSettings.reading(env), launch)
         val (policyStatus, policyDetail) = managedPolicySummary(wrapper)
         return buildJsonObject {
-            put("enabled", mode == DesktopMode.APP || mode == DesktopMode.STANDARD)
+            put("enabled", mode == DesktopMode.APP || mode == DesktopMode.STANDARD || mode == DesktopMode.SIDE_BY_SIDE)
             put("mode", mode.wire)
             put("mode_said", mode.said(other))
             put("starting_model", startingId)

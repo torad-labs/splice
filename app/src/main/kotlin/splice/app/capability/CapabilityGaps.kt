@@ -47,7 +47,9 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
      *  as wanted, or the launcher is not laid: what was found, the places it did not read, and the file to edit. Only
      *  root writes those files, so the item says what to do. */
     private fun managed(): Gap? {
-        val managed = facts.desktop.managed?.takeIf { facts.desktop.mode == DesktopMode.APP } ?: return null
+        val managed = facts.desktop.managed
+            ?.takeIf { facts.desktop.mode == DesktopMode.APP || facts.desktop.mode == DesktopMode.SIDE_BY_SIDE }
+            ?: return null
         if (managed.right && managed.laid) return null
         val step = managed.pointed()?.let { "what to do: $it" }
         return Gap(GapKind.MANAGED_SETTINGS, listOfNotNull(managed.said(), step).joinToString("; "))

@@ -2,6 +2,7 @@
 package splice.app.cli.desktop
 
 import splice.app.cli.hook.StreamTerminal
+import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupCommand
@@ -55,10 +56,11 @@ internal data class DesktopCommandHooks(
     }
 
     /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
-    suspend fun afterEnabled(allowSudo: Boolean = true) {
-        managedPolicy.install(allowSudo = allowSudo)
+    suspend fun afterEnabled(allowSudo: Boolean = true): ManagedPolicyOutcome {
+        val outcome = managedPolicy.install(allowSudo = allowSudo)
         agyCheck.check()
         agyMcpSync.sync()
+        return outcome
     }
 
     /** Reverts Splice's managed wrapper right after Desktop is disabled; never blocks `desktop off`. */

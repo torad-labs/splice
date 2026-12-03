@@ -52,6 +52,47 @@ class SetupCommandTest {
     }
 
     @Test
+    fun `setup with no providers skips Desktop question and does not claim You are set`(@TempDir home: Path) {
+        val out = StringBuilder()
+        val questions = mutableListOf<String>()
+        val desktopOff = splice.app.capability.DesktopFacts(
+            Path.of("/usr/bin/claude-desktop"),
+            splice.app.desktop.setup.DesktopMode.OFF,
+            sideBySideCli = false,
+            sideBySideApp = false,
+        )
+        val caps = splice.app.capability.Capabilities(
+            desktopOff,
+            splice.app.capability.HarnessFacts(null, null, geminiShim = false, synced = emptySet()),
+            splice.app.capability.HubFacts(linux = true, on = false, systemd = false),
+            autoUpdate = false,
+        )
+        withHome(home) {
+            seedShim(home)
+            runBlocking {
+                val prompts = SetupPrompts(
+                    frame = WizardFrame(out, ConfirmPrompt { q, d -> d.also { questions += q } }),
+                    pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
+                    pickLaunchers = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
+                    pickMcpHarnesses = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
+                    spinner = Spinner(tty = false),
+                    hasConsole = { true },
+                )
+                val facts = SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps)
+                SetupCommand(
+                    loginHead = NO_REAL_LOGIN,
+                    prompts = prompts,
+                    detect = { facts },
+                    effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
+                ).setup()
+            }
+        }
+        assertFalse(questions.any { "Claude Desktop" in it }, "must not offer Desktop before a provider: $questions")
+        assertFalse("You're set." in out, out.toString())
+        assertTrue("No provider configured yet" in out, out.toString())
+    }
+
+    @Test
     fun `declining confirm leaves the topology file absent`(@TempDir home: Path) {
         val path = home.resolve(".config").resolve("splice").resolve("splice.toml")
         var asked = 0

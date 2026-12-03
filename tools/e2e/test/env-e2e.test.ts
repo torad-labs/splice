@@ -155,7 +155,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         { match: "Put Claude Desktop on splice? [y/N] ", reply: "y\n" },
       ],
       timeoutMs: 45_000,
@@ -327,7 +327,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         { match: "Choose [1-3] (default 1): ", reply: "3\n" },
       ],
       timeoutMs: 45_000,
@@ -351,7 +351,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         {
           match: "Choose [1-3] (default 1): ",
           onMatch: () => {

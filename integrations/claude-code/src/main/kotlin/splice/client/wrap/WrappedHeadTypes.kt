@@ -121,7 +121,10 @@ public data class ClaudeHeadStatus(
     public val resolvesTo: String?,
     public val shimPath: String,
     public val realBinaryPath: String?,
-)
+) {
+    /** True when `claude` on PATH is currently wrapped by Splice's launcher shim. */
+    public val isWrapped: Boolean get() = mode == "wrapped"
+}
 
 public sealed class WrapResult {
     public data class Ok(val status: ClaudeHeadStatus) : WrapResult()

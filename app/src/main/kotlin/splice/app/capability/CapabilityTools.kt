@@ -26,6 +26,7 @@ internal class CapabilityTools(private val facts: Capabilities) {
         val d = facts.desktop
         val uses = listOfNotNull(
             "`splice desktop on`".takeIf { d.mode == DesktopMode.APP || d.mode == DesktopMode.STANDARD },
+            "`splice launch claude-desktop`".takeIf { d.mode == DesktopMode.SIDE_BY_SIDE },
             "the Claude (Splice) app launcher".takeIf { d.sideBySideApp },
         )
         val program = d.program
@@ -49,7 +50,9 @@ internal class CapabilityTools(private val facts: Capabilities) {
     /** Claude Code's managed settings for the Code tab, said while Desktop runs on splice in app mode: which file
      *  splice read holds each key, the places it could not read, and the file to edit (WrapperSettings). */
     private fun managed(): ToolReading? {
-        val managed = facts.desktop.managed?.takeIf { facts.desktop.mode == DesktopMode.APP } ?: return null
+        val managed = facts.desktop.managed
+            ?.takeIf { facts.desktop.mode == DesktopMode.APP || facts.desktop.mode == DesktopMode.SIDE_BY_SIDE }
+            ?: return null
         return ToolReading(MANAGED_ROW, managed.level(), managed.said(), managed.pointed())
     }
 

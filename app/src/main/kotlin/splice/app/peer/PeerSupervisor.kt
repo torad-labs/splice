@@ -87,9 +87,9 @@ internal class PeerSupervisor(
     private val seatd: SeatdPeerBridge? = null,
 ) : PeerHelpers {
     private val clock = WallClock { System.currentTimeMillis() }
-    private val launcher = HelperLaunch(places, env)
-    private val helpers = HelperFiles()
     private val build = PeerBuild()
+    private val launcher = HelperLaunch(places, env, build)
+    private val helpers = HelperFiles()
     private val restarts = ConcurrentHashMap<String, Restarts>()
     private val ends = CodexEnds(store, places.stateDir, log)
     private val owners = PeerOwnerRetirement(store, log, seatd)

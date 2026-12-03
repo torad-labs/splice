@@ -15,6 +15,7 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import java.io.File
@@ -37,11 +38,28 @@ internal data class PeerPlaces(
     val slice: String = APP_MCP_SLICE,
 )
 
-/** The build a daemon or helper runs: the release and the jar it was started from. The release alone stays 0.4.0
- *  across every beta, so the jar's size and time are what tell one install from the next. */
-internal class PeerBuild {
-    fun current(): String {
-        val jar = classPath().split(File.pathSeparator).firstOrNull().orEmpty()
+/** Identifies the daemon's build and the classpath used to spawn `peer-host`. */
+internal interface PeerBuildSource {
+    fun current(): String
+
+    fun classPath(): String
+}
+
+/** The build a daemon or helper runs: the release and the jar it was started from. Snapshotted once at construction
+ *  so replacing `splice.jar` on disk while a daemon is still running does not invalidate its own live `peer-host`
+ *  before the daemon restarts. */
+internal class PeerBuild(
+    private val jarClassPath: String = System.getProperty("java.class.path").orEmpty(),
+) : PeerBuildSource {
+    private val snapshot: String = compute()
+
+    override fun current(): String = snapshot
+
+    /** The jar this process runs from, for a helper's class path. */
+    override fun classPath(): String = jarClassPath
+
+    private fun compute(): String {
+        val jar = jarClassPath.split(File.pathSeparator).firstOrNull().orEmpty()
         val stamp = Cancellables.runCatchingCancellable {
             val path = Path.of(jar)
             "${Files.size(path)}-${Files.getLastModifiedTime(path).toMillis()}"
@@ -54,23 +72,48 @@ internal class PeerBuild {
         )
         return "$GATEWAY_VERSION+$stamp"
     }
+}
 
-    /** The jar this process runs from, for a helper's class path. */
-    fun classPath(): String = System.getProperty("java.class.path").orEmpty()
+/** Sends a graceful or forced termination signal to an older-build `peer-host` pid. */
+internal fun interface HostSignaller {
+    fun signal(pid: Long, force: Boolean)
+}
+
+/** Spawns the detached `peer-host` process command. */
+internal fun interface HostProcessStarter {
+    fun start(command: List<String>): Process
 }
 
 /** Asks the peer host for peers, and starts the host, detached from the daemon. */
 internal class HelperLaunch(
     private val places: PeerPlaces,
     private val env: EnvReader,
-    private val build: PeerBuild = PeerBuild(),
+    private val build: PeerBuildSource = PeerBuild(),
+    private val clock: WallClock = WallClock { System.currentTimeMillis() },
+    private val signaller: HostSignaller = HostSignaller { pid, force ->
+        ProcessHandle.of(pid).ifPresent { process ->
+            if (force) process.destroyForcibly() else process.destroy()
+        }
+    },
+    private val starter: HostProcessStarter = HostProcessStarter { command ->
+        ProcessBuilder(command)
+            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+    },
 ) {
     private val files = PeerHostFiles(places.stateDir)
     private val helpers = HelperFiles()
 
-    /** The host this launcher last started, so starts in a row start one host, not one each. */
+    /** The host this launcher last started and its build, so starts in a row start one host per build, and an
+     *  older-build host started earlier never suppresses a newer build's takeover. */
     @Volatile
-    private var started: Process? = null
+    private var started: StartedHost? = null
+
+    /** The older-build host pid we already asked to exit via SIGTERM, and when, so a stuck host escalates to SIGKILL. */
+    @Volatile
+    private var signalled: SignalledHost? = null
 
     /** Asks the host of this build to serve [name], starting that host when none runs; why it could not, or null. */
     fun launch(name: String): String? {
@@ -78,16 +121,28 @@ internal class HelperLaunch(
         return Cancellables.runCatchingCancellable {
             files.request(name, current)
             val host = running()
-            if (host?.version != current && started?.isAlive != true) {
-                // A host of an older build makes way; the new one waits for its lock until it has.
-                host?.let { ProcessHandle.of(it.pid).ifPresent { process -> process.destroy() } }
-                started = ProcessBuilder(detach() + hostCommand(current))
-                    .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start()
+            if (host?.version == current) {
+                signalled = null
+                return@runCatchingCancellable
+            }
+            if (host != null) stopOlderHost(host.pid) else signalled = null
+            if (!startingCurrent(current)) {
+                started = StartedHost(starter.start(detach() + hostCommand(current)), current)
             }
         }.exceptionOrNull()?.let { SafeFailureText.render(it) }
+    }
+
+    private fun startingCurrent(current: String): Boolean {
+        val pending = started ?: return false
+        return pending.version == current && pending.process.isAlive
+    }
+
+    private fun stopOlderHost(pid: Long) {
+        val now = clock()
+        val prior = signalled
+        val force = prior != null && prior.pid == pid && now - prior.atMs >= HOST_TERM_GRACE_MS
+        if (prior == null || prior.pid != pid) signalled = SignalledHost(pid, now)
+        signaller.signal(pid, force)
     }
 
     /** The host's pid while host.json names a host that runs, for the supervisor's SIGHUP. */
@@ -128,3 +183,11 @@ internal class HelperLaunch(
     private fun onPath(binary: String): Boolean = env("PATH").orEmpty().split(File.pathSeparator)
         .any { dir -> dir.isNotEmpty() && Files.isExecutable(Path.of(dir, binary)) }
 }
+
+private data class StartedHost(val process: Process, val version: String)
+
+private data class SignalledHost(val pid: Long, val atMs: Long)
+
+// why: a healthy older-build peer-host drains and releases host.lock within 5 s; if it is still alive past 10 s,
+// escalate from SIGTERM to SIGKILL so the newer build's host never starves on host.lock.
+internal const val HOST_TERM_GRACE_MS: Long = 10_000L

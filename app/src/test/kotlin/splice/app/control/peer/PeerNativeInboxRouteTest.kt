@@ -526,6 +526,61 @@ class PeerHelperInboxRouteTest {
         assertEquals(helperSocket, outbox.sent.last().first.process.messagingSocketPath)
     }
 
+    @Test
+    fun `nativeInbox target resolves by pinned owner PID even when another live session shares its sessionId`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val self = checkNotNull(PeerOwnerProcesses().capture(ProcessHandle.current().pid()))
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val senderOwner = checkNotNull(PeerOwnerProcesses().capture(parentPid))
+        val sharedSessionId = "c86bdf83-e09d-48b6-9d81-c4dfcbc3816d"
+        val desktopSocket = "/tmp/cc-socks/desktop-${self.pid}.sock"
+        val oldCliSocket = "/tmp/cc-socks/old-cli-${self.pid + 100}.sock"
+        val senderSocket = "/tmp/cc-socks/sender-$parentPid.sock"
+        var records = listOf(
+            sessionRecord(sharedSessionId, "llama-lead", self.pid + 100, oldCliSocket),
+            sessionRecord(sharedSessionId, "llama-lead", self.pid, desktopSocket, procStart = self.procStart),
+            sessionRecord("s-sender", "tpu-carbon", parentPid, senderSocket, procStart = senderOwner.procStart),
+        )
+        val store = PeerStore(dir.resolve("settings"))
+        val outbox = RecordingOutbox()
+        val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
+        val parts = PeerParts(
+            store = store,
+            registry = object : SessionSource {
+                override fun read(): List<SessionRecord> = records
+                override fun list(): SessionListing = SessionListing(records)
+            },
+            outbox = outbox,
+            services = PeerServiceSource {
+                PeerServices(RecordingHelpers(), PeerMailbox(store, dir.resolve("state"), log))
+            },
+            log = log,
+        )
+        application { routing { PeersMount(parts, guard(key, store)).register(this) } }
+
+        val targetReg = postPeer(client, key.get(), ownedPeerBody("seatd-pipe-c86bdf83", dir, self, nativeInbox = true))
+        assertEquals(HttpStatusCode.Created, targetReg.first, targetReg.second)
+        val senderReg = postPeer(
+            client,
+            key.get(),
+            ownedPeerBody("seatd-pipe-fbd1e184", dir, senderOwner, nativeInbox = true),
+        )
+        assertEquals(HttpStatusCode.Created, senderReg.first, senderReg.second)
+        val senderKey = Files.readString(store.keyFile("seatd-pipe-fbd1e184")).trim()
+
+        val sent = sendAsPeer(client, senderKey, """{"to":"seatd-pipe-c86bdf83","text":"benchmark request"}""")
+        assertEquals(HttpStatusCode.Accepted, sent.first, sent.second)
+        assertEquals(desktopSocket, outbox.sent.single().first.process.messagingSocketPath)
+        assertEquals(self.pid, outbox.sent.single().first.process.pid)
+
+        // A second live process sharing the exact same socket path must still be refused as SharedSocket.
+        records = records + sessionRecord("s-other", "clash", self.pid + 200, desktopSocket)
+        val shared = sendAsPeer(client, senderKey, """{"to":"seatd-pipe-c86bdf83","text":"blocked"}""")
+        assertEquals(HttpStatusCode.Conflict, shared.first, shared.second)
+        assertTrue("answers on the socket" in shared.second, shared.second)
+    }
+
     private fun ownedPeerBody(
         name: String,
         dir: Path,
@@ -634,7 +689,13 @@ private suspend fun sendAsPeer(
     return reply.status to reply.bodyAsText()
 }
 
-private fun sessionRecord(id: String, name: String?, pid: Long, socket: String): SessionRecord = SessionRecord(
+private fun sessionRecord(
+    id: String,
+    name: String?,
+    pid: Long,
+    socket: String,
+    procStart: String? = null,
+): SessionRecord = SessionRecord(
     sessionId = id,
     name = name,
     status = SessionStatus(state = "idle"),
@@ -646,6 +707,7 @@ private fun sessionRecord(id: String, name: String?, pid: Long, socket: String):
         startedAt = 1L,
         updatedAt = 1L,
         messagingSocketPath = socket,
+        procStart = procStart,
     ),
     client = SessionClient(kind = "interactive", version = "2.1.328", peerProtocol = 1),
 )

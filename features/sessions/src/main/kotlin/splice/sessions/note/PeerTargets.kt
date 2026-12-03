@@ -37,14 +37,28 @@ public class PeerTargets(private val registry: SessionSource) {
         if (named.isEmpty()) return PeerTarget.None("no session or peer is called $query")
         val running = named.filter { it.availability != SessionAvailability.GONE }
         val record = running.singleOrNull()
-        val socket = record?.process?.messagingSocketPath
-        val live = all.filter { it.availability != SessionAvailability.GONE }
         return when {
             running.isEmpty() -> PeerTarget.NotRunning("$query is not running")
             record == null -> PeerTarget.Ambiguous("more than one running session or peer answers to $query")
-            socket == null -> PeerTarget.NoSocket("$query has no messaging socket")
+            else -> validateSocket(record, query, all)
+        }
+    }
+
+    /** Validates an already-identified live [record] (for example, a native-inbox peer owner already pinned by PID and
+     *  procStart): verifies it is live, has a messaging socket, and is alone on that socket without re-querying by
+     *  sessionId, which fails when another live process resumed the same session UUID. */
+    public fun resolveRecord(record: SessionRecord, label: String): PeerTarget {
+        if (record.availability == SessionAvailability.GONE) return PeerTarget.NotRunning("$label is not running")
+        return validateSocket(record, label, registry.read())
+    }
+
+    private fun validateSocket(record: SessionRecord, label: String, all: List<SessionRecord>): PeerTarget {
+        val socket = record.process.messagingSocketPath
+        val live = all.filter { it.availability != SessionAvailability.GONE }
+        return when {
+            socket == null -> PeerTarget.NoSocket("$label has no messaging socket")
             live.count { it.process.messagingSocketPath == socket } > 1 ->
-                PeerTarget.SharedSocket("more than one running session answers on the socket of $query")
+                PeerTarget.SharedSocket("more than one running session answers on the socket of $label")
             else -> PeerTarget.One(record)
         }
     }

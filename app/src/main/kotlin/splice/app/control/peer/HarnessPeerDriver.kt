@@ -96,13 +96,8 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
 
     private fun inboxTarget(name: String): PeerTarget {
         val inbox = ownerRecord(name) ?: return PeerTarget.NoSocket("the peer's harness has no live inbox")
-        val resolved = targets.resolve(inbox.sessionId.orEmpty())
-        if (resolved !is PeerTarget.One) return resolved
-        return if (resolved.record.process == inbox.process) {
-            PeerTarget.One(inbox.copy(name = name))
-        } else {
-            PeerTarget.NotRunning("the peer's session moved")
-        }
+        val checked = targets.resolveRecord(inbox, name)
+        return if (checked is PeerTarget.One) PeerTarget.One(inbox.copy(name = name)) else checked
     }
 
     fun ownerRecord(name: String): SessionRecord? {

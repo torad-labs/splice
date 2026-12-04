@@ -34,7 +34,9 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
     esac
   fi
 fi
+apply_windows=0
 if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE_URL:-}"; then
+  if [ -f "$windows" ]; then apply_windows=1; fi
   [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
   if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
     case "$*" in
@@ -48,6 +50,10 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
   fi
 fi
 if [ -f "$pipe" ] && [ -x "$pipe" ]; then
+  if [ "$apply_windows" = 1 ]; then
+    exec "$code_launch" "$windows" "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
+  fi
   exec "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"
 fi
+if [ "$apply_windows" = 1 ]; then exec "$code_launch" "$windows" -- "$@"; fi
 exec "$@"

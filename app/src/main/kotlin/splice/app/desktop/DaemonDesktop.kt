@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
+import splice.app.desktop.catalog.DesktopCodeWindows
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
@@ -246,8 +247,10 @@ internal class DaemonDesktop(
     /** The model list and splice's policy given to every Claude Desktop whose applied configuration points at [door]:
      *  the person's own, and each one run beside it on a config folder of its own. */
     private suspend fun publish(door: String, lineup: DesktopLineup) {
-        val models = app.models(lineup, records.get().defaultModel)
+        val catalog = DoorCatalog(lineup, topology.desktop)
+        val models = catalog.inferenceModels(records.get().defaultModel)
         withContext(io) {
+            DesktopCodeWindows(statePaths.stateDir).publish(catalog)
             (listOf(library) + library.beside()).forEach { desktop ->
                 Cancellables.runCatchingCancellable { desktop.publish(door, models) }
                     .onFailure { log("[desktop] the configuration was not written: ${SafeFailureText.render(it)}\n") }

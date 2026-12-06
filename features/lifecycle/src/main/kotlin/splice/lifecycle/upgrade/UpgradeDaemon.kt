@@ -223,6 +223,13 @@ internal object RollbackBuild {
     // Classfile CONSTANT_Utf8 tag, two-byte big-endian length, and the generator's SHA-256 literal.
     private val stamp = Regex("\u0001\u0000@([0-9a-f]{64})")
 
+    fun target(jar: Path, version: String, fromVersion: String?): Upgraded<RestartTarget> =
+        if (fromVersion == null || version == fromVersion) {
+            expected(jar).then { Upgraded.Ok(RestartTarget(version, it)) }
+        } else {
+            Upgraded.Ok(RestartTarget(version))
+        }
+
     fun expected(jar: Path): Upgraded<String> {
         val value = try {
             JarFile(jar.toFile()).use(::readStamp)

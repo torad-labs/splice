@@ -188,21 +188,32 @@ internal class UpgradeCommand(
         version: String,
         installed: String,
         displaced: DisplacedSlot,
-    ): Upgraded<Boolean> = when (val activated = activation.activate(version, installed)) {
-        is Upgraded.Refused -> activated.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
-        is Upgraded.Ok -> {
-            daemonUnit.refresh(layout.liveJar)
-            when (val verdict = finish(RestartTarget(version), installed, a.now, a.wait)) {
-                is Finished.Passed -> Upgraded.Ok(true).also {
-                    layout.markManaged()
-                    // Settled and pruned only now: until the new release is confirmed serving and healthy, any
-                    // displaced slot and the old previous stay intact so putBack can restore them whole.
-                    layout.settleAside(displaced.dir, displaced.aside, activated = true)
-                    layout.rejected.forgive(version)
-                    layout.prunable().forEach(layout::discard)
-                    daemon.aftercare(java, layout.liveJar, a.auto)
+    ): Upgraded<Boolean> {
+        // A rollback slot carries build metadata (e.g. 0.7.0+rollback.ABC) while its jar still reports the plain
+        // version, so read the live jar's reported version when switching out of one (null falls back to build check).
+        val from = if ('+' in installed) {
+            (release.reportedVersion(layout.liveJar) as? Upgraded.Ok)?.value
+        } else {
+            installed
+        }
+        val ready = RollbackBuild.target(displaced.dir.resolve(JAR_ASSET), version, from)
+            .then { restart -> activation.activate(version, installed).then { Upgraded.Ok(restart) } }
+        return when (ready) {
+            is Upgraded.Refused -> ready.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
+            is Upgraded.Ok -> {
+                daemonUnit.refresh(layout.liveJar)
+                when (val verdict = finish(ready.value, installed, a.now, a.wait)) {
+                    is Finished.Passed -> Upgraded.Ok(true).also {
+                        layout.markManaged()
+                        // Settled and pruned only now: until the new release is confirmed serving and healthy, any
+                        // displaced slot and the old previous stay intact so putBack can restore them whole.
+                        layout.settleAside(displaced.dir, displaced.aside, activated = true)
+                        layout.rejected.forgive(version)
+                        layout.prunable().forEach(layout::discard)
+                        daemon.aftercare(java, layout.liveJar, a.auto)
+                    }
+                    is Finished.Failed -> putBack(version, installed, displaced, verdict)
                 }
-                is Finished.Failed -> putBack(version, installed, displaced, verdict)
             }
         }
     }
@@ -260,13 +271,7 @@ internal class UpgradeCommand(
     }
 
     private fun target(jar: Path, fromVersion: String?): Upgraded<RestartTarget> =
-        release.reportedVersion(jar).then { version ->
-            if (fromVersion == null || version == fromVersion) {
-                RollbackBuild.expected(jar).then { Upgraded.Ok(RestartTarget(version, it)) }
-            } else {
-                Upgraded.Ok(RestartTarget(version))
-            }
-        }
+        release.reportedVersion(jar).then { version -> RollbackBuild.target(jar, version, fromVersion) }
 
     private fun rollBackTo(
         previous: String,

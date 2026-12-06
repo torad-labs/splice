@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
@@ -93,6 +94,61 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         assertFalse(ok, out)
         assertEquals(saved, link(home, "current"))
         assertTrue("restarted, serving $INSTALLED\n" in out, out)
+    }
+
+    @Test
+    fun `upgrading out of a same-version rollback slot requires a new PID serving the candidate build`(
+        @TempDir home: Path,
+    ) {
+        flatInstall(home)
+        val share = home.resolve("share")
+        val saved = "$INSTALLED+rollback.ABC12345"
+        val dir = Files.createDirectories(share.resolve("releases/$saved"))
+        Files.copy(share.resolve("splice.jar"), dir.resolve("splice.jar"))
+        Files.copy(share.resolve("splice-launch"), dir.resolve("splice-launch"))
+        Files.createSymbolicLink(dir.resolveSibling("current"), Path.of(saved))
+        val stampClass = requireNotNull(javaClass.getResourceAsStream("FixtureBuildStamp.class")).use { it.readBytes() }
+        val candidateJar = ByteArrayOutputStream().apply {
+            JarOutputStream(this).use { archive ->
+                archive.putNextEntry(JarEntry("splice/app/ApplicationArtifactFingerprint.class"))
+                archive.write(stampClass)
+            }
+        }.toByteArray()
+        val releaseDir = Files.createDirectories(home.resolve("release"))
+        val assets = mapOf("splice.jar" to candidateJar, "splice-launch" to NEWER.toByteArray())
+        assets.forEach { (name, bytes) -> Files.write(releaseDir.resolve(name), bytes) }
+        Files.writeString(
+            releaseDir.resolve("sha256sums.txt"),
+            assets.entries.joinToString("") { (name, bytes) -> "${sha(bytes)}  $name\n" },
+        )
+        val base = releaseDir.toUri().toString().trimEnd('/')
+        reportedVersion = INSTALLED
+        servingVersion = { INSTALLED }
+
+        // Unchanged PID cannot confirm a same-version upgrade even if the fingerprint matches.
+        fixedServingPid = 71L
+        servingBuild = "compiled-artifact-inputs-sha256:${FixtureBuildStamp.VALUE}"
+        val (unchangedOk, unchangedOut) = captured {
+            command(home, base).upgrade(listOf("--to", "v$INSTALLED", "--now"))
+        }
+        assertFalse(unchangedOk, unchangedOut)
+        assertTrue("could not confirm the saved build" in unchangedOut, unchangedOut)
+        assertEquals(saved, link(home, "current"))
+
+        // A new PID serving the wrong build stamp is also rejected and put back.
+        fixedServingPid = null
+        servingBuild = "compiled-artifact-inputs-sha256:${"f".repeat(64)}"
+        val (wrongOk, wrongOut) = captured { command(home, base).upgrade(listOf("--to", "v$INSTALLED", "--now")) }
+        assertFalse(wrongOk, wrongOut)
+        assertTrue("could not confirm the saved build" in wrongOut, wrongOut)
+        assertEquals(saved, link(home, "current"))
+
+        // A new PID serving the candidate's build stamp confirms and activates the upgrade.
+        servingBuild = "compiled-artifact-inputs-sha256:${FixtureBuildStamp.VALUE}"
+        val (ok, out) = captured { command(home, base).upgrade(listOf("--to", "v$INSTALLED", "--now")) }
+        assertTrue(ok, out)
+        assertEquals(INSTALLED, link(home, "current"))
+        assertEquals(saved, link(home, "previous"))
     }
 }
 

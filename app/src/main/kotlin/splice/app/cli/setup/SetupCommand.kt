@@ -147,13 +147,15 @@ internal class SetupCommand(
         val eligible = hasProvider &&
             prompts.hasConsole() &&
             desktop?.program != null &&
-            (desktop.mode == DesktopMode.OFF || desktop.mode == DesktopMode.STANDARD)
+            desktop.mode in setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
         if (!eligible) return false
         frame.step(DESKTOP_REASSURANCE)
-        val wantsDesktop = frame.confirm(
-            "Turn on Claude Desktop support now (`splice desktop on`)?",
-            false,
-        )
+        val question = if (desktop.mode == DesktopMode.SIDE_BY_SIDE) {
+            "Move Claude Desktop from side-by-side to full Splice gateway mode now (`splice desktop on`)?"
+        } else {
+            "Turn on Claude Desktop support now (`splice desktop on`)?"
+        }
+        val wantsDesktop = frame.confirm(question, false)
         if (!wantsDesktop) return false
         frame.step(APP_COSTS)
         return frame.confirm("Confirm putting Claude Desktop on splice?", true)

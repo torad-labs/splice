@@ -65,17 +65,19 @@ internal class DesktopOfferCommand(
         }
         prompts.frame.step(DESKTOP_REASSURANCE)
         return if (providersProbe.hasProviders()) {
-            offerEnableNow(desktop.mode == DesktopMode.STANDARD)
+            offerEnableNow(desktop.mode)
         } else {
             offerSetupForDesktop()
         }
     }
 
-    private suspend fun offerEnableNow(fromStandard: Boolean): Int {
-        val question = if (fromStandard) {
-            "Move Claude Desktop to full Splice support now (`splice desktop on`)?"
-        } else {
-            "Turn on Claude Desktop support now (`splice desktop on`)?"
+    private suspend fun offerEnableNow(mode: DesktopMode): Int {
+        val question = when (mode) {
+            DesktopMode.STANDARD -> "Move Claude Desktop to full Splice support now (`splice desktop on`)?"
+            DesktopMode.SIDE_BY_SIDE ->
+                "Move Claude Desktop from side-by-side to full Splice gateway mode now (`splice desktop on`)?"
+            DesktopMode.OFF, DesktopMode.APP, DesktopMode.OTHER ->
+                "Turn on Claude Desktop support now (`splice desktop on`)?"
         }
         if (!prompts.frame.confirm(question, false)) {
             prompts.frame.step(
@@ -118,4 +120,4 @@ internal class DesktopOfferCommand(
     }
 }
 
-private val OFFERABLE_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)
+private val OFFERABLE_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)

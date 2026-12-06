@@ -135,11 +135,12 @@ public class DesktopAppConfig(
         entries(meta).firstOrNull { JsonScalars.str(it, ENTRY_ID) == id }?.let { JsonScalars.str(it, ENTRY_NAME) }
 
     /** [meta] (or a new one, when there is none) with splice's entry [id] listed once and applied. Every other entry
-     *  and field is kept as it was. An [id] Desktop does not read is refused: applying it would leave Desktop off the
-     *  door with nothing said. */
+     *  and field is kept as it was, except any stale `hybridPointer`, which Claude Desktop prefers over `appliedId`
+     *  and clears itself when applying a library entry. An [id] Desktop does not read is refused: applying it would
+     *  leave Desktop off the door with nothing said. */
     public fun withSplice(meta: JsonObject?, id: String): JsonObject {
-        require(DESKTOP_CONFIG_ID.matches(id)) { "Claude Desktop does not read a configuration named $id" }
-        val before = meta ?: JsonObject(emptyMap())
+        require(DesktopConfigId.valid(id)) { "Claude Desktop does not read a configuration named $id" }
+        val before = JsonObject((meta ?: JsonObject(emptyMap())) - HYBRID_POINTER_KEY)
         val listed = entries(before).any { JsonScalars.str(it, ENTRY_ID) == id }
         val entry = buildJsonObject {
             put(ENTRY_ID, id)
@@ -210,11 +211,19 @@ private const val INFERENCE_MODELS = "inferenceModels"
 internal const val MODEL_DISCOVERY: String = "modelDiscoveryEnabled"
 private const val APPLIED_ID = "appliedId"
 
+/** `_meta.json` key Claude Desktop prefers over `appliedId` and removes when applying a local configuration. */
+public const val HYBRID_POINTER_KEY: String = "hybridPointer"
+
 // The ids Desktop reads, as its own library code tests them: 36 characters of lowercase hex and dashes, a UUID's shape.
 // It opens an applied configuration only when its id has this shape, and a library that applies any other id is to it
 // a library that applies none: Desktop then starts on the claude.ai sign-in, not on the door (seen on Desktop 6.28899
 // and 18.19841, Dec 2, 2026).
-private val DESKTOP_CONFIG_ID = Regex("[a-f0-9-]{36}")
+public object DesktopConfigId {
+    private val pattern = Regex("[a-f0-9-]{36}")
+
+    /** Whether [id] matches the 36-character lowercase UUID shape Claude Desktop accepts for `appliedId`. */
+    public fun valid(id: String): Boolean = pattern.matches(id)
+}
 private const val ENTRIES = "entries"
 private const val ENTRY_ID = "id"
 private const val ENTRY_NAME = "name"

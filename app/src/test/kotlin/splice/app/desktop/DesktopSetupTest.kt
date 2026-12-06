@@ -110,6 +110,20 @@ class DesktopSetupTest {
     }
 
     @Test
+    fun `putIn clears hybridPointer while splice is on and takeOut restores meta byte-for-byte`() = managedHere {
+        Files.createDirectories(library)
+        val meta = library.resolve("_meta.json")
+        val original = """{  "hybridPointer": {"bootstrapUrl": "https://corp.example"}, "entries": [] }"""
+        Files.writeString(meta, original)
+
+        app.putIn("http://127.0.0.1:3096/door")
+        assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
+
+        app.takeOut()
+        assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
+    }
+
+    @Test
     fun `publishing catalog models keeps discovery and only updates the applied gateway configuration`() = managedHere {
         val door = "http://127.0.0.1:3096/door"
         app.putIn(door)

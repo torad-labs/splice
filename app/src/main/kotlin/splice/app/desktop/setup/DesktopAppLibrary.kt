@@ -25,7 +25,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class DesktopAppLibrary(
-    private val config: DesktopAppConfig = DesktopAppConfig(),
+    internal val config: DesktopAppConfig = DesktopAppConfig(),
     /** The policy the build ships, which what the person set up in Claude Code is laid over. */
     private val defaults: DesktopPolicyDefaults = DesktopPolicyDefaults(),
     private val profileSync: DesktopProfileSync = DesktopProfileSync(config.env, config.osName),
@@ -86,7 +86,8 @@ internal class DesktopAppLibrary(
             val out = config.withoutSplice(meta, id, held.replacedApplied)
             val before = held.metaBefore
             when {
-                before != null && files.parsed(before) == out -> files.writeText(config.meta, before)
+                before != null && LegacyBesideRepair(files).matchesBefore(files.parsed(before), out) ->
+                    files.writeText(config.meta, before)
                 before == null && config.empty(out) -> Files.deleteIfExists(config.meta)
                 else -> files.write(config.meta, out)
             }

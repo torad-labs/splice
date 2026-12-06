@@ -110,6 +110,7 @@ internal class SideBySideDesktop(
     private fun startDesktop(executable: Path, port: Int, extraArgs: List<String>): Int {
         val door = "http://127.0.0.1:$port$DOOR_PATH"
         val profile = prepareProfile(door)
+        if (mac) ensureMacAppLauncher()
         val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
         if (daemonOutcome != null) return daemonOutcome
         publishBestEffort(port)
@@ -128,6 +129,13 @@ internal class SideBySideDesktop(
         }
         out.line("splice: launching Claude (Splice) on $door (profile $profile)")
         return starter.start(command, extraEnv)
+    }
+
+    private fun ensureMacAppLauncher() {
+        val launchers = SideBySideLaunchers(env, osName)
+        Cancellables.runCatchingBestEffort {
+            if (!launchers.isInstalled()) launchers.installDesktopApp()
+        }.onFailure { HandledFailures.record("desktop.side_by_side.install_launcher", it) }
     }
 
     private fun resolveDesktopBinary(): BinaryResolution {

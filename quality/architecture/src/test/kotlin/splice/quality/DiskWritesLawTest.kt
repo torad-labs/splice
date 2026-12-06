@@ -341,7 +341,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/desktop/record/StateRecords.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopSettingsFile.kt" to
         mapOf("writeAtomic0600(" to 1, "writeAtomic(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopAppLibrary.kt" to mapOf(".writeText(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/LegacyBesideRepair.kt" to mapOf(".writeText(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopLibraryFiles.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
     // The Desktop policy values set in the console, in the desktop-policy-overrides.json disk page row.
@@ -361,8 +361,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // An extension or skill copied whole into Desktop's gateway profile: staged beside it, then moved into place.
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopTreeCopy.kt" to
         mapOf("Files.copy(" to 1, "Files.createSymbolicLink(" to 1, "Files.move(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/SideBySideLaunchers.kt" to
-        mapOf("Files.copy(" to 1, "Files.writeString(" to 4),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppBundleFiles.kt" to mapOf(
+        "Files.copy(" to 1,
+        "Files.createTempFile(" to 2,
+        "Files.move(" to 2,
+        "Files.writeString(" to 1,
+    ),
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "core/src/main/kotlin/splice/core/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),

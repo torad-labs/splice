@@ -1367,8 +1367,8 @@ if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/
   CLAUDE_SPLICE_READY=1
   echo
   echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): runs Claude Code on Splice's gateway"
-  echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude"
-  echo "        and its Anthropic login untouched."
+  echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
+  echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
 fi
 if [ "$(uname -s)" = Darwin ] && { [ -d /Applications/Claude.app ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
   if [ -d "/Applications/Claude (Splice).app" ] || [ -d "$HOME/Applications/Claude (Splice).app" ]; then

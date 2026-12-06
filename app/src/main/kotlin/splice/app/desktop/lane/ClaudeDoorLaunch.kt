@@ -169,6 +169,8 @@ private val LEGACY_HEAD_PROVIDERS: Map<String, List<String>> = mapOf(
     "claude-kimi" to listOf("kimi", "moonshot"),
     "claude-openrouter" to listOf("openrouter"),
     "claudeor" to listOf("openrouter"),
+    "claudefw" to listOf("fireworks"),
+    "claude-fireworks" to listOf("fireworks"),
     "claude-muse" to listOf("muse"),
     "claude-deepseek" to listOf("deepseek"),
     "claude-glm" to listOf("glm", "zai", "zhipu"),

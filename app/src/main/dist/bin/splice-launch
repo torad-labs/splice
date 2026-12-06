@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-33"
+SPLICE_SHIM_VERSION="shim-34"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.1"
 
@@ -182,7 +182,10 @@ control_port_for() {
 # Replaces this process: the launched program is the terminal's foreground job, not a child of the shim. The
 # recipe's environment is already exported, so exec's PATH search is the recipe's.
 exec_argv() {
-  if ! command -v "$1" >/dev/null 2>&1; then fail "splice: $1: command not found on PATH"; fi
+  ea_resolved=$(command -v "$1" 2>/dev/null) || fail "splice: $1: command not found on PATH"
+  if [ -n "${SELF-}" ] && [ "$ea_resolved" -ef "$SELF" ]; then
+    fail "splice: '$1' resolved to this launcher ($ea_resolved); remove the stray PATH link or run 'splice doctor'"
+  fi
   exec "$@"
 }
 
@@ -1016,18 +1019,66 @@ request_launch() {
   done
   case $rl_body in
     "splice-launch 1"*) LAUNCH_RECIPE=$rl_body ;;
-    *)
-      rl_msg=$(printf '%s' "$rl_body" | sed -n 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' | head -n 1)
-      if [ -z "$rl_msg" ]; then
-        rl_msg=$(printf '%s' "$rl_body" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' | head -n 1)
+    "splice-launch-error 1"*)
+      rl_err=""
+      while IFS= read -r rl_line; do
+        case $rl_line in
+          "E "*) unescape "${rl_line#E }"; rl_err=$UNESCAPED; break ;;
+        esac
+      done <<EOF
+$rl_body
+EOF
+      if [ -n "$rl_err" ]; then
+        fail "splice: $rl_err"
+      else
+        fail "splice: launch failed (HTTP ${rl_status:-unknown})"
       fi
+      ;;
+    *)
+      rl_msg=$(extract_json_error "$rl_body")
       if [ -n "$rl_msg" ]; then
         fail "splice: $rl_msg"
       else
-        fail "splice: launch failed (no recipe from daemon): ${rl_body:-<empty>}"
+        fail "splice: launch failed (HTTP ${rl_status:-unknown})"
       fi
       ;;
   esac
+}
+
+# Fallback JSON string decoder for older daemons that answer launch errors in JSON rather than splice-launch-error 1.
+extract_json_error() {
+  printf '%s' "$1" | awk '
+    { buf = buf (NR > 1 ? "\n" : "") $0 }
+    END {
+      for (k = 1; k <= 2; k++) {
+        key = (k == 1) ? "\"error\"" : "\"message\""
+        idx = index(buf, key)
+        if (idx == 0) continue
+        rest = substr(buf, idx + length(key))
+        sub(/^[[:space:]]*:[[:space:]]*/, "", rest)
+        if (substr(rest, 1, 1) != "\"") continue
+        rest = substr(rest, 2)
+        out = ""
+        n = length(rest)
+        for (i = 1; i <= n; i++) {
+          c = substr(rest, i, 1)
+          if (c == "\\" && i < n) {
+            i++
+            nc = substr(rest, i, 1)
+            if (nc == "n") out = out "\n"
+            else if (nc == "r") out = out "\r"
+            else if (nc == "t") out = out "\t"
+            else out = out nc
+          } else if (c == "\"") {
+            print out
+            exit
+          } else {
+            out = out c
+          }
+        }
+      }
+    }
+  '
 }
 
 # What the daemon wrote for one value: \\, \n and \r (LaunchRecipeLines.escape), answered in UNESCAPED and not printed:

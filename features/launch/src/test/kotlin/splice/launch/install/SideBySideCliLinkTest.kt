@@ -163,4 +163,88 @@ class SideBySideCliLinkTest {
             )
         }
     }
+
+    @Test
+    fun `same-basename foreign splice-launch symlink is never claimed or deleted`(@TempDir home: Path) {
+        UserHome.within(home) {
+            seedEmptyInstall(home)
+            val otherCheckout = Files.createDirectories(home.resolve("other-checkout/share"))
+            val otherShim = Files.writeString(otherCheckout.resolve("splice-launch"), "#!/bin/sh\n")
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val foreignLink = Files.createSymbolicLink(bin.resolve("claude-splice"), otherShim)
+            val lines = mutableListOf<String>()
+            val cmd = InstallCommand(TerminalOutput { lines += it }, TerminalOutput { })
+
+            assertTrue(cmd.install("--all", env = noEnv) is InstallResult.Linked)
+            assertEquals(otherShim, foreignLink.readSymbolicLink(), "must not claim another checkout's splice-launch")
+            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+
+            assertTrue(cmd.uninstall("--all", env = noEnv))
+            assertTrue(foreignLink.isSymbolicLink(), "must not delete another checkout's splice-launch on uninstall")
+            assertEquals(otherShim, foreignLink.readSymbolicLink())
+        }
+    }
+
+    @Test
+    fun `legacy topology mapping claude-splice never overwrites a foreign symlink`(@TempDir home: Path) {
+        UserHome.within(home) {
+            val cfg = Files.createDirectories(home.resolve(".config/splice"))
+            Files.writeString(
+                cfg.resolve("splice.toml"),
+                """
+                [daemon]
+                control_port = 3096
+
+                [providers.claude]
+                dialect = "anthropic-passthrough"
+                base_url = "https://x"
+                auth = { kind = "client" }
+
+                [heads.legacy-side]
+                provider = "claude"
+                port = 3099
+                discovery_prefix = "claude-splice--"
+                pinned_model = "m"
+                [heads.legacy-side.claude]
+                command = "claude-splice"
+                """.trimIndent(),
+            )
+            val share = Files.createDirectories(home.resolve(".local/share/splice"))
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val foreignTarget = Files.writeString(home.resolve("custom-claude-splice"), "#!/bin/sh\n")
+            val foreignLink = Files.createSymbolicLink(bin.resolve("claude-splice"), foreignTarget)
+
+            val lines = mutableListOf<String>()
+            val result = InstallCommand(TerminalOutput { lines += it }, TerminalOutput { })
+                .install("--all", env = noEnv)
+
+            assertTrue(result is InstallResult.Linked, "$result")
+            assertEquals(foreignTarget, foreignLink.readSymbolicLink(), "legacy topology must not clobber foreign link")
+            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+        }
+    }
+
+    @Test
+    fun `uninstall --all leaves a replaced splice admin symlink alone`(@TempDir home: Path) {
+        UserHome.within(home) {
+            seedEmptyInstall(home)
+            val cmd = InstallCommand(TerminalOutput { }, TerminalOutput { })
+            assertTrue(cmd.install("--all", env = noEnv) is InstallResult.Linked)
+
+            val bin = home.resolve(".local/bin")
+            val foreignAdmin = Files.writeString(home.resolve("other-splice"), "#!/bin/sh\n")
+            val adminLink = bin.resolve("splice")
+            Files.delete(adminLink)
+            Files.createSymbolicLink(adminLink, foreignAdmin)
+
+            val lines = mutableListOf<String>()
+            val uninstaller = InstallCommand(TerminalOutput { lines += it }, TerminalOutput { })
+            assertTrue(uninstaller.uninstall("--all", env = noEnv))
+            assertTrue(adminLink.isSymbolicLink(), "replaced splice admin symlink must survive uninstall")
+            assertEquals(foreignAdmin, adminLink.readSymbolicLink())
+            assertFalse(Files.exists(bin.resolve("claude-splice"), NOFOLLOW_LINKS))
+            assertTrue(lines.any { "left foreign 'splice' alone" in it }, "$lines")
+        }
+    }
 }

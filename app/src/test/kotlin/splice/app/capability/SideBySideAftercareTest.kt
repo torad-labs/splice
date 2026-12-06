@@ -10,6 +10,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.lane.ClaudeLaneLook
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.retired.CommandRetirement
+import splice.core.retired.CommandRetirements
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
@@ -90,6 +92,50 @@ class SideBySideAftercareTest {
             assertTrue("claude-splice" in reading.said, reading.said)
             assertTrue("claude on PATH stays untouched" in reading.said, reading.said)
             assertEquals(null, reading.fix)
+        }
+    }
+
+    @Test
+    fun `upgrade aftercare respects explicit claude-splice retirement`(@TempDir home: Path) {
+        UserHome.within(home) {
+            val env = EnvReader { null }
+            val share = Files.createDirectories(home.resolve(".local/share/splice"))
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            val stateDir = StatePaths(envReader = env).stateDir
+            CommandRetirements(stateDir).retire(
+                CommandRetirement("claude-splice", "claude-splice", null, backup = "backup-1"),
+            )
+
+            CapabilityAftercare(
+                env,
+                AftercareStep { emptyList() },
+                seatd = SeatdRehearsal(env).installer(),
+                osName = "Linux",
+            ).aftercare(TerminalOutput { }).run(auto = false)
+
+            assertFalse(Files.exists(home.resolve(".local/bin/claude-splice"), NOFOLLOW_LINKS))
+        }
+    }
+
+    @Test
+    fun `upgrade aftercare surfaces claude-splice link failure with splice launch claude alternative`(
+        @TempDir home: Path,
+    ) {
+        UserHome.within(home) {
+            val env = EnvReader { null }
+            val lines = mutableListOf<String>()
+
+            CapabilityAftercare(
+                env,
+                AftercareStep { emptyList() },
+                seatd = SeatdRehearsal(env).installer(),
+                osName = "Linux",
+            ).aftercare(TerminalOutput { lines += it }).run(auto = false)
+
+            assertTrue(
+                lines.any { "could not link claude-splice" in it && "splice launch claude" in it },
+                "$lines",
+            )
         }
     }
 }

@@ -6,6 +6,7 @@ package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -56,14 +57,21 @@ internal class InstallLinker(
         Files.createDirectories(bin)
         val requested = selected(topology, headArg) ?: return InstallResult.Declined
         val selected = retired.kept(requested, topology, env)
+        val nonSideBySide = selected.filterNot { (_, command) -> command == CLAUDE_SPLICE_COMMAND }
         val refusal = unwrappedClaude(topology, headArg, env)
             ?: collisionRefusal(topology)
-            ?: linkRefusal(bin, selected, launchShim)
-        if (refusal == null) sideBySide.ensureForWholeInstall(headArg, requested, bin, launchShim, output)
-        // Said only when it is true: doctor, a few lines later, grades the same fact.
-        val onPath = env("PATH").orEmpty().split(':').any { it == bin.toString() }
-        if (refusal == null && !onPath) output.line("splice: add $bin to your PATH to use the wrappers")
-        return if (refusal == null) InstallResult.Linked else InstallResult.Refused(refusal)
+            ?: linkRefusal(bin, nonSideBySide, launchShim)
+        return if (refusal != null) {
+            InstallResult.Refused(refusal)
+        } else {
+            val sideBySideRetired = retired.isCommandRetired(CLAUDE_SPLICE_COMMAND, env, topology)
+            val request = SideBySideInstallRequest(headArg, requested, selected, sideBySideRetired)
+            sideBySide.ensureAfterInstall(request, env, output)
+            if (bin.toString() !in env("PATH").orEmpty().split(':')) {
+                output.line("splice: add $bin to your PATH to use the wrappers")
+            }
+            InstallResult.Linked
+        }
     }
 
     /** Link `splice` itself into `~/.local/bin/splice` so the CLI stays on PATH. */
@@ -157,24 +165,19 @@ internal class InstallLinker(
     private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
         val link = layout.wrapperLinkOrNull(bin, command)
             ?: return "wrapper command '$command' must be a bare name directly under $bin"
-        notSymlinkRefusal(link)?.let { return it }
-        return try {
-            // DR-67: delete only a CONFIRMED symlink, then claim exclusively — a foreign file that
-            // appears between the check and the claim wins, and the install fails loud.
-            // DR-84: remember the old target first — the delete used to run OUTSIDE this try, so a
-            // failed claim (concurrent install, ENOSPC) left NOTHING at a command name that held a
-            // working wrapper. A failed claim now puts the previous target back.
-            val previous = if (link.isSymbolicLink()) Files.readSymbolicLink(link) else null
-            if (previous != null) Files.deleteIfExists(link)
-            claimOrRestore(link, launchShim, previous)
-            // `splice` itself is relinked beside every wrapper, so it is announced when its link is made or changed
-            // and not each time: a setup that added three commands said "installed 'splice'" five times.
-            if (command != SELF_COMMAND || previous != launchShim) {
+        val nonSymlink = notSymlinkRefusal(link)
+        return when {
+            nonSymlink != null -> nonSymlink
+            sideBySide.isOwnedBySplice(link, launchShim) -> null
+            else -> try {
+                val previous = if (link.isSymbolicLink()) Files.readSymbolicLink(link) else null
+                previous?.let { Files.deleteIfExists(link) }
+                claimOrRestore(link, launchShim, previous)
                 output.line("splice: installed '$command' -> $launchShim")
+                null
+            } catch (e: java.io.IOException) {
+                "failed to link $command: $link was not claimable (${SafeFailureText.render(e)})"
             }
-            null
-        } catch (e: java.io.IOException) {
-            "failed to link $command: $link was not claimable (${SafeFailureText.render(e)})"
         }
     }
 

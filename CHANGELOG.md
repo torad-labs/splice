@@ -5,20 +5,25 @@
 ### Highlights
 - **`claude-splice` installed side-by-side by default.** `install.sh`, `splice install --all`, and `splice upgrade --aftercare`
   now link `~/.local/bin/claude-splice -> ~/.local/share/splice/splice-launch` out of the box using exclusive,
-  non-clobbering symlink creation (leaving any foreign `claude-splice` untouched, and removing only Splice-managed
-  links on `splice uninstall`). `splice setup` pre-selects `claude-splice` by default on Linux and macOS (alongside
-  `Claude (Splice).app` on macOS), and post-install, `splice status`, and `splice doctor` point directly to
-  `claude-splice` while leaving default `claude`, `~/.claude/settings.json`, and `~/.claude/commands/login.md` untouched.
-- **Legacy head commands deprecated instead of broken.** Installed pre-`0.7.0` head symlinks (`claudex`, `claude-grok`,
-  `claude-kimi`, `claude-openrouter`, `claude-muse`, `claude-deepseek`, `claude-glm`, etc.) keep working on `0.7+`
-  providers-only topologies by routing cleanly through `claude-splice` on the matching provider's pinned model (or the
-  door's default) with a clear deprecation notice on stderr, while existing `[heads.*]` entries continue launching with
-  a deprecation warning pointing to `claude-splice`. Launch errors print plain actionable messages instead of raw JSON.
+  non-clobbering symlink creation with exact-target ownership checks (leaving any foreign `claude-splice` or replaced
+  admin link untouched, and removing only links pointing to this install's shim on `splice uninstall`). `splice setup`
+  pre-selects `claude-splice` by default on Linux and macOS (alongside `Claude (Splice).app` on macOS), and post-install,
+  `splice status`, and `splice doctor` point directly to `claude-splice` while leaving default `claude`,
+  `~/.claude/settings.json`, `~/.claude.json`, `~/.claude/commands/login.md`, and personal skills untouched (whole
+  installs only manage Splice's own `~/.claude/skills/splice` plugin subtree, which `splice uninstall` removes).
+- **Legacy head commands deprecated instead of broken (`shim-34`).** Installed pre-`0.7.0` head symlinks (`claudex`,
+  `claude-grok`, `claude-kimi`, `claude-openrouter`, `claudefw`, `claude-muse`, `claude-deepseek`, `claude-glm`, etc.)
+  keep working on `0.7+` providers-only topologies by routing cleanly through `claude-splice` on the matching provider's
+  pinned model (or the door's default) with a clear deprecation notice on stderr, while existing `[heads.*]` entries
+  continue launching with a deprecation warning pointing to `claude-splice`. Launch refusals now use the `splice-launch-error 1`
+  line protocol (with JSON fallback and a self-exec `PATH` loop guard in `splice-launch`) so errors print plain
+  actionable messages instead of raw JSON.
 - **`Claude (Splice).app` installs into `/Applications` on macOS.** On macOS, `splice setup` (pre-selected when Claude
   Desktop is installed), `splice desktop on`, `splice launch claude-desktop`, and `splice upgrade --aftercare` (when
-  Desktop is already active) install `Claude (Splice).app` into `/Applications/Claude (Splice).app` when `/Applications`
-  is writable (falling back to `~/Applications/Claude (Splice).app` otherwise), migrate any Splice-managed user-folder
-  copy, never overwrite an unmanaged app, and cleanly remove Splice-managed copies from both folders on `splice uninstall`.
+  Desktop is already active) install an account-neutral `Claude (Splice).app` into `/Applications/Claude (Splice).app`
+  when writable (falling back to `~/Applications/Claude (Splice).app` when `/Applications` is read-only or blocked by
+  a foreign/read-only bundle), migrate any Splice-managed user-folder copy, verify real non-symlink bundle paths and
+  markers, track per-account ownership for multi-user Macs, and cleanly remove Splice-managed copies on `splice uninstall`.
 - **Self-healing macOS Desktop gateway onboarding and honest MDM recovery (#979).** Stale `SIDE_BY_SIDE` state no longer
   suppresses `splice desktop on` offers during setup or updates. `DesktopAppConfig` strips stale `hybridPointer` entries
   that caused `Claude.app` 18.35363.2 to ignore Splice's `appliedId`, while preserving byte-exact `splice desktop off`

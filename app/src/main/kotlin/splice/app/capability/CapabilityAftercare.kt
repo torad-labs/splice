@@ -3,20 +3,15 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
-import splice.app.desktop.setup.AppLauncherInstall
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.app.plugin.PluginLayResult
 import splice.app.plugin.SplicePlugin
 import splice.app.seatd.SeatdAdvice
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpUserRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
-import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -24,14 +19,12 @@ import splice.core.util.SafeFailureText
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.launch.install.InstallCommand
-import splice.launch.install.SideBySideCliResult
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.upgrade.aftercare.AftercareGaps
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
 import splice.topology.TopologyStatePaths
-import java.nio.file.Path
 
 /** [hub] lays the MCP hub's units and `mcp-front.env` again where they differ (InstallWiring.refreshHub), handed in by
  *  the wiring that owns the units. */
@@ -49,7 +42,7 @@ internal class CapabilityAftercare(
             AftercareStep(::refreshSeatd),
             AftercareStep { shim() },
             AftercareStep { plugin() },
-            AftercareStep(::sideBySideLauncher),
+            AftercareStep(SideBySideAftercare(env, seatd, osName)::run),
             AftercareStep(::syncAgyMcp),
             hub,
         ),
@@ -86,88 +79,6 @@ internal class CapabilityAftercare(
             is PluginLayResult.Written -> "installed Splice plugin files at ${laid.dir}"
             is PluginLayResult.Failed -> "could not install Splice plugin files at ${laid.dir} (${laid.why})"
             is PluginLayResult.Current, is PluginLayResult.SkippedUserOwned -> null
-        }
-    }
-
-    /** Refreshes or migrates an already-installed Splice-managed Claude (Splice) OS launcher so macOS LaunchServices
-     *  keeps a working Java/PATH after upgrades, installs it on macOS when Desktop support is already active, and
-     *  ensures the default side-by-side `claude-splice` CLI link is present without touching `~/.claude`. */
-    private fun sideBySideLauncher(auto: Boolean): List<String> {
-        val cliLines = ensureSideBySideCli(auto)
-        val launchers = SideBySideLaunchers(env, osName)
-        val refreshed = Cancellables.runCatchingBestEffort { launchers.refreshIfManaged() }
-            .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher", it) }
-            .getOrNull()
-        val macNeedsInstall = osName.startsWith("Mac", ignoreCase = true) && !launchers.isInstalled()
-        val desktop = if (!auto || macNeedsInstall) probeDesktop() else null
-        val appLines = when {
-            refreshed != null -> listOf("refreshed Claude (Splice) launcher at $refreshed")
-            macNeedsInstall -> installMacLauncherIfActive(launchers, desktop)
-            else -> emptyList()
-        }
-        val launcherInstalled = appLines.isNotEmpty() || launchers.isInstalled()
-        return cliLines + appLines + listOfNotNull(desktopSummaryLine(auto, desktop, launcherInstalled))
-    }
-
-    private fun ensureSideBySideCli(auto: Boolean): List<String> {
-        val result = Cancellables.runCatchingBestEffort {
-            InstallCommand(quiet, quiet).ensureSideBySideCli(env)
-        }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_cli", it) }.getOrNull()
-        return when (result) {
-            is SideBySideCliResult.Linked -> listOf(cliSummaryLine(result.link))
-            SideBySideCliResult.Current -> if (auto) {
-                emptyList()
-            } else {
-                listOf(cliSummaryLine(InstallPaths(envReader = env).binDir.resolve(CLAUDE_SPLICE_COMMAND)))
-            }
-            is SideBySideCliResult.SkippedForeign -> if (auto) {
-                emptyList()
-            } else {
-                listOf("left foreign $CLAUDE_SPLICE_COMMAND alone (${result.reason}); use `splice launch claude`")
-            }
-            is SideBySideCliResult.Failed, null -> emptyList()
-        }
-    }
-
-    private fun cliSummaryLine(link: Path): String =
-        "$CLAUDE_SPLICE_COMMAND is installed ($link): runs Claude Code on Splice's gateway with your existing " +
-            "settings, MCPs, skills, and projects while leaving your default claude and its Anthropic login untouched."
-
-    private fun desktopSummaryLine(auto: Boolean, desktop: DesktopFacts?, launcherInstalled: Boolean): String? {
-        if (auto || desktop?.program == null) return null
-        val appLabel = if (osName.startsWith("Mac", ignoreCase = true)) {
-            "Claude (Splice) in Applications"
-        } else {
-            "Claude (Splice)"
-        }
-        return if (launcherInstalled) {
-            "$appLabel (or `splice launch claude-desktop`) runs Claude Desktop on Splice beside your own " +
-                "(`splice desktop on` puts your regular Desktop on Splice instead)."
-        } else {
-            "`splice launch claude-desktop` runs Claude Desktop on Splice beside your own (`splice setup --update` " +
-                "adds $appLabel; `splice desktop on` puts your regular Desktop on Splice instead)."
-        }
-    }
-
-    private fun probeDesktop(): DesktopFacts? = Cancellables.runCatchingBestEffort {
-        CapabilityLook(env, osName = osName, seatd = seatd).read().desktop
-    }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_probe", it) }.getOrNull()
-
-    private fun installMacLauncherIfActive(launchers: SideBySideLaunchers, desktop: DesktopFacts?): List<String> {
-        val activeOnMac = desktop != null &&
-            desktop.program != null &&
-            desktop.mode in setOf(DesktopMode.APP, DesktopMode.SIDE_BY_SIDE)
-        val installed = if (activeOnMac) {
-            Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
-                .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }
-                .getOrNull()
-        } else {
-            null
-        }
-        return if (installed is AppLauncherInstall.Installed) {
-            listOf("installed Claude (Splice) launcher at ${installed.path}")
-        } else {
-            emptyList()
         }
     }
 

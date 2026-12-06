@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.app.desktop.record.DesktopAppRecord
 import splice.client.desktop.DesktopAppConfig
+import splice.client.desktop.DesktopConfigId
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -81,17 +82,10 @@ internal class DesktopAppLibrary(
 
     /** splice's configuration [id] taken out, as [held] recorded it was put in. */
     fun takeOut(id: String, held: DesktopAppRecord) {
-        Files.deleteIfExists(config.file(id))
-        files.read(config.meta)?.let { meta ->
-            val out = config.withoutSplice(meta, id, held.replacedApplied)
-            val before = held.metaBefore
-            when {
-                before != null && LegacyBesideRepair(files).matchesBefore(files.parsed(before), out) ->
-                    files.writeText(config.meta, before)
-                before == null && config.empty(out) -> Files.deleteIfExists(config.meta)
-                else -> files.write(config.meta, out)
-            }
+        if (DesktopConfigId.valid(id) || id == LEGACY_SIDE_BY_SIDE_ID) {
+            DesktopConfigId.safeFile(config, id)?.let(Files::deleteIfExists)
         }
+        files.read(config.meta)?.let { meta -> LegacyBesideRepair(files).restoreMeta(config, id, held, meta) }
         if (held.madeLibrary) files.removeIfEmpty(config.library)
     }
 
@@ -110,7 +104,7 @@ internal class DesktopAppLibrary(
     fun managed(): Boolean = managedFile != null
 
     /** The door address splice's configuration [id] gives Desktop, or null when it gives none. */
-    fun doorOf(id: String): String? = files.read(config.file(id))?.let(config::door)
+    fun doorOf(id: String): String? = DesktopConfigId.safeFile(config, id)?.let(files::read)?.let(config::door)
 
     /** The library of each Claude Desktop started on a config folder of its own beside this one
      *  (DesktopAppConfig.beside). */

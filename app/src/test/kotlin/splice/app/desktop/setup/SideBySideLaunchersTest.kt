@@ -350,7 +350,9 @@ class SideBySideLaunchersTest {
     }
 
     @Test
-    fun `DesktopAppMode heals invalid non-UUID appId in mode and refreshed`(@TempDir tmp: Path) {
+    fun `DesktopAppMode heals legacy splice-side-by-side appId and leaves unknown invalid ids untouched`(
+        @TempDir tmp: Path,
+    ) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val stateDir = Files.createDirectories(tmp.resolve("state"))
         val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
@@ -358,15 +360,17 @@ class SideBySideLaunchersTest {
             val door = "http://127.0.0.1:3096/door"
             val mainLib = Files.createDirectories(home.resolve("Library/Application Support/Claude-3p/configLibrary"))
             Files.writeString(
-                mainLib.resolve("legacy-id.json"),
+                mainLib.resolve("splice-side-by-side.json"),
                 """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
             )
             Files.writeString(
                 mainLib.resolve("_meta.json"),
-                """{"appliedId":"legacy-id","entries":[{"id":"legacy-id","name":"splice"}]}""",
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"splice"}]}""",
             )
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
-                update { it.copy(on = true, appId = "legacy-id", appLibrary = DesktopAppRecord(null, null, false)) }
+                update {
+                    it.copy(on = true, appId = "splice-side-by-side", appLibrary = DesktopAppRecord(null, null, false))
+                }
             }
             DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
                 val app = DesktopAppMode(
@@ -375,9 +379,9 @@ class SideBySideLaunchersTest {
                     DesktopPrograms(stateDir, env),
                 )
                 assertEquals(DesktopMode.OFF, app.mode(), "non-UUID appId must not claim APP mode")
-                assertTrue(app.refreshed(door), "refreshed must migrate invalid appId to a valid UUID")
+                assertTrue(app.refreshed(door), "refreshed must migrate legacy splice-side-by-side to a valid UUID")
                 assertEquals(DesktopMode.APP, app.mode())
-                assertFalse(Files.exists(mainLib.resolve("legacy-id.json")))
+                assertFalse(Files.exists(mainLib.resolve("splice-side-by-side.json")))
                 assertEquals(null, records.get().appLibrary?.replacedApplied)
             }
         }

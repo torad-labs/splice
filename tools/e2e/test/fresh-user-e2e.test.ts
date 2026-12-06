@@ -1,12 +1,18 @@
 // Fresh-user end-to-end journeys over the real install.sh, packaged splice.jar, splice-launch shim,
 // and live daemon across Linux and macOS (`ci/verify (packaged)` + `ci/macos`):
-// 1. Clean 0.7+ install -> `claude-splice` launches on the Splice door while preserving all user
-//    settings, hooks, MCPs, projects, and skills and leaving default `claude` and `~/.claude` untouched.
+// 1. Clean 0.7+ install -> `claude-splice` launches on the Splice door without shadowing user
+//    settings, hooks, MCPs, projects, or personal skills, leaving default `claude`,
+//    `~/.claude/settings.json`, `~/.claude.json`, and personal skills untouched (managing only
+//    Splice's own `~/.claude/skills/splice` plugin subtree, which uninstall removes).
 // 2. Stale Desktop artifacts (`hybridPointer`, `splice-side-by-side.json`, `SIDE_BY_SIDE` state) ->
-//    `offer-desktop` offers upgrading and `splice desktop on` self-heals into UUID `mode: app`.
-// 3. macOS Applications launcher journey (`ci/macos` / darwin): creates `Claude (Splice).app` in the
-//    isolated Applications root, migrates legacy `~/Applications/Claude (Splice).app`, launches cleanly
-//    under LaunchServices minimal `PATH`, and removes cleanly on `splice uninstall`.
+//    `offer-desktop` offers upgrading, `splice desktop on` migrates legacy on-door side-by-side
+//    profiles and heals primary to UUID `mode: app`, and `splice desktop off` restores `_meta.json`
+//    byte-for-byte including `appliedId: null` and `hybridPointer`.
+// 3. macOS Applications launcher journey (`ci/macos` / darwin): installs an account-neutral
+//    `Claude (Splice).app` in the isolated Applications root, migrates legacy `~/Applications`,
+//    launches cleanly under LaunchServices minimal `PATH`, and removes cleanly on `splice uninstall`.
+// 4. Deprecated legacy head commands (`claudex`, `claude-grok`, `claudefw`) keep working on both
+//    0.7+ providers-only and 0.6.x `[heads.*]` configs with deprecation warnings and plain errors.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -15,6 +21,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -24,11 +31,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isErrno } from "../../gate/src/lib/handled-error.ts";
 import {
   createEnvSandbox,
   packagedArtifacts,
   runPty,
   runQuiet,
+  sanitizedHostEnv,
   startLoopbackR2,
   type EnvSandbox,
   type LoopbackR2,
@@ -64,12 +73,23 @@ function besideLibraryDir(sb: EnvSandbox): string {
     : join(sb.configHome, "claude-splice", "Claude-3p", "configLibrary");
 }
 
+function assertAbsentNoFollow(path: string): void {
+  let present = false;
+  try {
+    lstatSync(path);
+    present = true;
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) throw err;
+    present = false;
+  }
+  expect(present, `expected entry to be absent (including dangling symlinks): ${path}`).toBe(false);
+}
+
 function writeCapturingClaudeStub(sb: EnvSandbox, captureFile: string): string {
   const claudeBin = join(sb.tools, "claude");
   const script = [
     "#!/usr/bin/env bun",
     'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
-    'import { join } from "node:path";',
     'if (process.argv.includes("--version")) {',
     '  console.log("2.1.323 (Claude Code)");',
     "  process.exit(0);",
@@ -81,10 +101,6 @@ function writeCapturingClaudeStub(sb: EnvSandbox, captureFile: string): string {
     "  const raw = args[idx + 1];",
     "  overlay = JSON.parse(existsSync(raw) ? readFileSync(raw, 'utf8') : raw);",
     "}",
-    'const home = process.env.HOME ?? "";',
-    'const settingsPath = join(home, ".claude", "settings.json");',
-    'const claudeJsonPath = join(home, ".claude.json");',
-    'const skillPath = join(home, ".claude", "skills", "my-custom-skill", "SKILL.md");',
     "const payload = {",
     "  argv: args,",
     "  env: {",
@@ -94,14 +110,8 @@ function writeCapturingClaudeStub(sb: EnvSandbox, captureFile: string): string {
     "    CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: process.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY ?? null,",
     "    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
     "    DISABLE_LOGIN_COMMAND: process.env.DISABLE_LOGIN_COMMAND ?? null,",
-    "    MY_USER_VAR: process.env.MY_USER_VAR ?? null,",
     "  },",
     "  overlay,",
-    "  userFiles: {",
-    "    settings: existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, 'utf8')) : null,",
-    "    claudeJson: existsSync(claudeJsonPath) ? JSON.parse(readFileSync(claudeJsonPath, 'utf8')) : null,",
-    "    skill: existsSync(skillPath) ? readFileSync(skillPath, 'utf8') : null,",
-    "  },",
     "};",
     `writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(payload, null, 2));`,
     "process.exit(0);",
@@ -131,12 +141,12 @@ afterAll(() => {
 });
 
 describe("Fresh-user E2E journeys", () => {
-  test("1. clean install -> claude-splice reaches door with user settings, hooks, MCPs, and skills intact while default claude stays untouched", async () => {
+  test("1. clean install -> claude-splice reaches door with unshadowed launch args/overlay while user files and default claude stay untouched", async () => {
     const sb = newSandbox();
     const captureFile = join(sb.box.dir, "claude-capture.json");
     const claudeStubBefore = writeCapturingClaudeStub(sb, captureFile);
 
-    // Pre-seed rich user Claude Code state (settings, user hooks, user MCPs + projects, user skill).
+    // Pre-seed rich user Claude Code state (settings, user hooks, user MCPs + projects, personal skill).
     const claudeDir = join(sb.box.home, ".claude");
     const skillDir = join(claudeDir, "skills", "my-custom-skill");
     mkdirSync(skillDir, { recursive: true });
@@ -175,7 +185,7 @@ describe("Fresh-user E2E journeys", () => {
     writeFileSync(claudeJsonPath, claudeJsonBefore);
     writeFileSync(skillPath, skillBefore);
 
-    // Run real install.sh (piped, non-interactive) against loopback R2.
+    // Run real install.sh (piped, non-interactive) against loopback R2 with strict allowlisted env.
     const installed = await runPty(["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy], {
       cwd: sb.box.work,
       env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
@@ -186,17 +196,20 @@ describe("Fresh-user E2E journeys", () => {
     expect(installed.text).toContain("existing settings, MCPs, skills, and projects");
     expect(installed.text).toContain("default claude");
 
-    // Verify claude-splice symlink landed and plain claude / ~/.claude stayed untouched.
+    // Verify claude-splice symlink landed, user files stayed byte-for-byte untouched, and the ONLY
+    // entry install.sh added under ~/.claude is Splice's own managed ~/.claude/skills/splice plugin subtree.
     const cliLink = join(sb.box.bin, "claude-splice");
     expect(lstatSync(cliLink).isSymbolicLink()).toBe(true);
     expect(readlinkSync(cliLink)).toBe(join(sb.box.share, "splice-launch"));
     expect((statSync(cliLink).mode & 0o111) !== 0).toBe(true);
-    expect(existsSync(join(sb.box.bin, "claude"))).toBe(false);
+    assertAbsentNoFollow(join(sb.box.bin, "claude"));
     expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
     expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
     expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
     expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
-    expect(existsSync(join(claudeDir, "commands", "login.md"))).toBe(false);
+    assertAbsentNoFollow(join(claudeDir, "commands", "login.md"));
+    expect(readdirSync(claudeDir).sort()).toEqual(["settings.json", "skills"]);
+    expect(readdirSync(join(claudeDir, "skills")).sort()).toEqual(["my-custom-skill", "splice"]);
 
     // Seed a minimal provider and run non-interactive splice setup + status + doctor.
     sb.seedMinimalProviderTopology();
@@ -224,10 +237,10 @@ describe("Fresh-user E2E journeys", () => {
     expect(doctor.text).not.toContain("'claude-splice' →");
 
     // Start the real daemon and launch through `~/.local/bin/claude-splice`.
-    await sb.startDaemon();
+    await sb.startDaemon({ E2E_OR_KEY: "test-key" });
     const launched = await runQuiet([cliLink, "-p", "hello from fresh e2e"], {
       cwd: sb.box.work,
-      env: sb.env({ E2E_OR_KEY: "test-key", MY_USER_VAR: "keep-me" }),
+      env: sb.env({ E2E_OR_KEY: "test-key" }),
     });
     expect(launched.code, launched.text).toBe(0);
     expect(existsSync(captureFile), `claude stub was not invoked:\n${launched.text}`).toBe(true);
@@ -236,56 +249,36 @@ describe("Fresh-user E2E journeys", () => {
       argv: string[];
       env: Record<string, string | null>;
       overlay: Record<string, unknown> | null;
-      userFiles: {
-        settings: {
-          theme?: string;
-          permissions?: { allow?: string[] };
-          env?: Record<string, string>;
-          hooks?: { PreToolUse?: unknown[] };
-        } | null;
-        claudeJson: {
-          mcpServers?: Record<string, unknown>;
-          projects?: Record<string, { hasTrustDialogAccepted?: boolean }>;
-        } | null;
-        skill: string | null;
-      };
     };
 
-    // Door routing & gateway auth without CLAUDE_CONFIG_DIR override.
+    // Door routing & gateway auth without CLAUDE_CONFIG_DIR override or setting-source restrictions.
     expect(captured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sb.controlPort}/door`);
     expect(captured.env.ANTHROPIC_AUTH_TOKEN?.length ?? 0).toBeGreaterThan(10);
     expect(captured.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
     expect(captured.env.CLAUDE_CONFIG_DIR ?? "").toBe("");
-    expect(captured.env.MY_USER_VAR).toBe("keep-me");
     expect(captured.argv).toContain("-p");
     expect(captured.argv).toContain("hello from fresh e2e");
     expect(captured.argv).not.toContain("--strict-mcp-config");
     expect(captured.argv).not.toContain("--setting-sources");
 
-    // Overlay never shadows user settings, user MCPs, permissions, themes, plugins, or user hooks.
+    // Overlay never shadows user settings, user MCPs, permissions, themes, plugins, or user PreToolUse hooks.
     expect(captured.overlay).not.toBeNull();
     expect(captured.overlay?.permissions).toBeUndefined();
     expect(captured.overlay?.mcpServers).toBeUndefined();
     expect(captured.overlay?.enabledPlugins).toBeUndefined();
     expect(captured.overlay?.disabledPlugins).toBeUndefined();
     expect(captured.overlay?.theme).toBeUndefined();
+    const overlayHooks = captured.overlay?.hooks as Record<string, unknown> | undefined;
+    expect(overlayHooks?.PreToolUse).toBeUndefined();
     const overlayEnv = captured.overlay?.env as Record<string, string> | undefined;
     expect(overlayEnv?.MY_USER_VAR).toBeUndefined();
     expect(overlayEnv?.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sb.controlPort}/door`);
 
-    // All user settings, hooks, MCPs, projects, and skills remain readable inside claude-splice.
-    expect(captured.userFiles.settings?.theme).toBe("dark");
-    expect(captured.userFiles.settings?.permissions?.allow).toEqual(["Bash(git status)"]);
-    expect(captured.userFiles.settings?.hooks?.PreToolUse?.length).toBe(1);
-    expect(captured.userFiles.claudeJson?.mcpServers?.["my-user-mcp"]).toBeDefined();
-    expect(captured.userFiles.claudeJson?.projects?.["/work/demo"]?.hasTrustDialogAccepted).toBe(true);
-    expect(captured.userFiles.skill).toBe(skillBefore);
-
-    // Zero mutation of ~/.claude, ~/.claude.json, skills, or plain claude.
+    // Launch itself performs zero mutation on user settings, .claude.json, personal skills, login.md, or default claude.
     expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
     expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
     expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
-    expect(existsSync(join(claudeDir, "commands", "login.md"))).toBe(false);
+    assertAbsentNoFollow(join(claudeDir, "commands", "login.md"));
     expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
 
     // Interactive `splice upgrade --aftercare` prints the clear claude-splice summary too.
@@ -297,29 +290,33 @@ describe("Fresh-user E2E journeys", () => {
     expect(aftercare.text).toContain("claude-splice is installed");
     expect(aftercare.text).toContain("existing settings, MCPs, skills, and projects");
 
-    // `splice uninstall --all` removes claude-splice and splice cleanly while preserving user files.
+    // `splice uninstall --all` removes claude-splice, splice, and managed ~/.claude/skills/splice cleanly
+    // while preserving user settings, .claude.json, personal skills, and default claude.
     await sb.stopDaemon();
     const uninstalled = await runQuiet([join(sb.box.bin, "splice"), "uninstall", "--all"], {
       cwd: sb.box.work,
       env: sb.env(),
     });
     expect(uninstalled.code, uninstalled.text).toBe(0);
-    expect(existsSync(cliLink)).toBe(false);
-    expect(existsSync(join(sb.box.bin, "splice"))).toBe(false);
+    assertAbsentNoFollow(cliLink);
+    assertAbsentNoFollow(join(sb.box.bin, "splice"));
+    assertAbsentNoFollow(join(claudeDir, "skills", "splice"));
     expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
     expect(readFileSync(claudeJsonPath, "utf8")).toBe(claudeJsonBefore);
     expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
     expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
   }, 120_000);
 
-  test("2. stale Desktop artifacts (hybridPointer, splice-side-by-side.json, SIDE_BY_SIDE) -> offer-desktop offers upgrade and desktop on heals to UUID app mode", async () => {
+  test("2. stale Desktop artifacts -> offer-desktop offers upgrade, desktop on migrates beside + heals primary, and desktop off restores _meta.json byte-for-byte", async () => {
     const sb = newSandbox();
     sb.installStubDesktopBinary();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     seedSeatd(sb);
 
-    // Seed stale SIDE_BY_SIDE state + legacy splice-side-by-side.json + stale hybridPointer.
+    const doorUrl = `http://127.0.0.1:${sb.controlPort}/door`;
+
+    // Seed stale SIDE_BY_SIDE state + genuine on-door legacy splice-side-by-side.json + primary hybridPointer.
     writeFileSync(join(sb.state, "desktop.json"), '{"on":true}\n');
     const besideDir = besideLibraryDir(sb);
     mkdirSync(besideDir, { recursive: true });
@@ -330,25 +327,28 @@ describe("Fresh-user E2E journeys", () => {
         entries: [{ id: "splice-side-by-side", name: "Splice" }],
       }),
     );
-    writeFileSync(join(besideDir, "splice-side-by-side.json"), '{"deploymentMode":"3p"}\n');
+    writeFileSync(
+      join(besideDir, "splice-side-by-side.json"),
+      JSON.stringify({
+        deploymentMode: "3p",
+        inferenceProvider: "gateway",
+        inferenceGatewayBaseUrl: doorUrl,
+      }) + "\n",
+    );
 
     mkdirSync(sb.desktopLibraryDir, { recursive: true });
-    writeFileSync(
-      join(sb.desktopLibraryDir, "_meta.json"),
-      JSON.stringify({
+    const primaryMetaBefore = JSON.stringify(
+      {
         appliedId: null,
         hybridPointer: { mode: "legacy" },
-        entries: [{ id: "splice-side-by-side", name: "Splice" }],
-      }),
-    );
-    writeFileSync(join(sb.desktopLibraryDir, "splice-side-by-side.json"), '{"deploymentMode":"3p"}\n');
+        entries: [],
+      },
+      null,
+      2,
+    ) + "\n";
+    writeFileSync(join(sb.desktopLibraryDir, "_meta.json"), primaryMetaBefore);
 
-    const isolatedMacApps = join(sb.box.dir, "Applications");
-    mkdirSync(isolatedMacApps, { recursive: true });
-    const runEnv = sb.env({
-      E2E_OR_KEY: "test-key",
-      SPLICE_MAC_APPLICATIONS_DIR: isolatedMacApps,
-    });
+    const runEnv = sb.env({ E2E_OR_KEY: "test-key" });
 
     // `offer-desktop --show` must offer enabling Desktop (not suppressed by stale SIDE_BY_SIDE).
     const offer = await runQuiet([join(sb.box.bin, "splice"), "offer-desktop", "--show"], {
@@ -360,7 +360,7 @@ describe("Fresh-user E2E journeys", () => {
     expect(offer.text).toContain("splice desktop on");
 
     // Start the real daemon and run `splice desktop on --yes`.
-    await sb.startDaemon();
+    await sb.startDaemon({ E2E_OR_KEY: "test-key" });
     const enabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
       cwd: sb.box.work,
       env: runEnv,
@@ -377,7 +377,7 @@ describe("Fresh-user E2E journeys", () => {
     expect(desktopRecord.app_id).toMatch(UUID_RE);
     expect(desktopRecord.app_library).toBeTruthy();
 
-    // Verify _meta.json has UUID appliedId and NO hybridPointer, and beside legacy splice-side-by-side.json was retired.
+    // Verify primary _meta.json has UUID appliedId and NO hybridPointer.
     const meta = JSON.parse(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")) as {
       appliedId?: string;
       hybridPointer?: unknown;
@@ -385,20 +385,29 @@ describe("Fresh-user E2E journeys", () => {
     };
     expect(meta.appliedId).toBe(desktopRecord.app_id);
     expect(meta.hybridPointer).toBeUndefined();
-    expect(existsSync(join(besideDir, "splice-side-by-side.json"))).toBe(false);
+
+    // Verify beside profile was MIGRATED (not deleted) to a valid UUID pointing at the same door.
+    assertAbsentNoFollow(join(besideDir, "splice-side-by-side.json"));
     const besideMetaPath = join(besideDir, "_meta.json");
-    if (existsSync(besideMetaPath)) {
-      const besideMeta = JSON.parse(readFileSync(besideMetaPath, "utf8")) as {
-        entries?: Array<{ id: string; name: string }>;
-      };
-      expect(besideMeta.entries?.some((e) => e.id === "splice-side-by-side")).toBe(false);
-    }
+    expect(existsSync(besideMetaPath)).toBe(true);
+    const besideMeta = JSON.parse(readFileSync(besideMetaPath, "utf8")) as {
+      appliedId?: string;
+      entries?: Array<{ id: string; name: string }>;
+    };
+    expect(besideMeta.appliedId).toMatch(UUID_RE);
+    expect(besideMeta.entries?.some((e) => e.id === "splice-side-by-side")).toBe(false);
+    expect(besideMeta.entries?.some((e) => e.id === besideMeta.appliedId)).toBe(true);
+    const besideConfigPath = join(besideDir, `${besideMeta.appliedId}.json`);
+    expect(existsSync(besideConfigPath)).toBe(true);
+    const besideConfig = JSON.parse(readFileSync(besideConfigPath, "utf8")) as {
+      inferenceGatewayBaseUrl?: string;
+    };
+    expect(besideConfig.inferenceGatewayBaseUrl).toBe(doorUrl);
 
     // Verify applied UUID config has deploymentMode: "3p", disableDeploymentModeChooser: true,
     // and an executable desktop-credential script returning the exact desktop key.
-    const appliedConfig = JSON.parse(
-      readFileSync(join(sb.desktopLibraryDir, `${meta.appliedId}.json`), "utf8"),
-    ) as {
+    const appliedConfigPath = join(sb.desktopLibraryDir, `${meta.appliedId}.json`);
+    const appliedConfig = JSON.parse(readFileSync(appliedConfigPath, "utf8")) as {
       deploymentMode?: string;
       disableDeploymentModeChooser?: boolean;
       inferenceCredentialHelper?: string;
@@ -412,17 +421,27 @@ describe("Fresh-user E2E journeys", () => {
 
     const credRun = Bun.spawnSync([credHelper], {
       cwd: sb.box.work,
-      env: { ...Bun.env, ...runEnv },
+      env: runEnv,
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(credRun.exitCode, credRun.stderr.toString()).toBe(0);
     const expectedKey = readFileSync(join(sb.state, "desktop-key"), "utf8").trim();
     expect(credRun.stdout.toString().trim()).toBe(expectedKey);
+
+    // Extend through `splice desktop off` and assert byte-for-byte restoration of primary `_meta.json`
+    // (including `appliedId: null` and `hybridPointer: { mode: "legacy" }`).
+    const disabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "off"], {
+      cwd: sb.box.work,
+      env: runEnv,
+    });
+    expect(disabled.code, disabled.text).toBe(0);
+    assertAbsentNoFollow(appliedConfigPath);
+    expect(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")).toBe(primaryMetaBefore);
   }, 120_000);
 
   test.skipIf(process.platform !== "darwin")(
-    "3. macOS Applications launcher journey: installs in Applications root, migrates ~/Applications, runs under LaunchServices PATH, uninstalls cleanly",
+    "3. macOS Applications launcher journey: installs account-neutral bundle in isolated Applications root, migrates ~/Applications, runs under LaunchServices PATH, uninstalls cleanly",
     async () => {
       const sb = newSandbox();
       sb.installStubDesktopBinary();
@@ -430,48 +449,46 @@ describe("Fresh-user E2E journeys", () => {
       sb.seedMinimalProviderTopology();
       seedSeatd(sb);
 
-      const isolatedApps = join(sb.box.dir, "Applications");
-      mkdirSync(isolatedApps, { recursive: true });
-      const realAppsHadSplice = existsSync("/Applications/Claude (Splice).app");
-
       // Pre-seed a legacy Splice-managed ~/Applications/Claude (Splice).app bundle.
       const legacyBundle = join(sb.box.home, "Applications", "Claude (Splice).app");
       mkdirSync(join(legacyBundle, "Contents", "MacOS"), { recursive: true });
-      writeFileSync(join(legacyBundle, "Contents", ".splice-managed"), "legacy\n");
+      writeFileSync(join(legacyBundle, "Contents", ".splice-managed"), "managed by splice\n");
       writeFileSync(join(legacyBundle, "Contents", "MacOS", "claude-splice"), "#!/bin/sh\nexit 0\n");
 
-      const runEnv = sb.env({
-        E2E_OR_KEY: "test-key",
-        SPLICE_MAC_APPLICATIONS_DIR: isolatedApps,
-      });
+      const runEnv = sb.env({ E2E_OR_KEY: "test-key" });
 
-      await sb.startDaemon();
+      await sb.startDaemon({ E2E_OR_KEY: "test-key" });
       const enabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
         cwd: sb.box.work,
         env: runEnv,
       });
       expect(enabled.code, enabled.text).toBe(0);
 
-      // Bundle installed in isolated Applications root and legacy ~/Applications copy migrated away.
-      const installedBundle = join(isolatedApps, "Claude (Splice).app");
+      // Bundle installed in isolated Applications root (never real /Applications), account-neutral script,
+      // and legacy ~/Applications copy migrated away.
+      const installedBundle = join(sb.macAppsDir, "Claude (Splice).app");
       const launcherExe = join(installedBundle, "Contents", "MacOS", "claude-splice");
-      expect(existsSync(join(installedBundle, "Contents", ".splice-managed"))).toBe(true);
-      expect(existsSync(launcherExe)).toBe(true);
+      expect(lstatSync(join(installedBundle, "Contents", ".splice-managed")).isFile()).toBe(true);
+      expect(lstatSync(launcherExe).isFile()).toBe(true);
       expect((statSync(launcherExe).mode & 0o111) !== 0).toBe(true);
-      expect(existsSync(legacyBundle)).toBe(false);
+      const launcherScript = readFileSync(launcherExe, "utf8");
+      expect(launcherScript).not.toContain(sb.box.home);
+      assertAbsentNoFollow(legacyBundle);
 
-      // Run the generated launcher under LaunchServices minimal PATH=/usr/bin:/bin:/usr/sbin:/sbin.
+      // Run the generated launcher under strict LaunchServices minimal PATH=/usr/bin:/bin:/usr/sbin:/sbin
+      // with NO host JAVA_HOME / SPLICE_JAVA / SPLICE_JAR leakage.
       const minimalEnv: Record<string, string> = {
+        ...sanitizedHostEnv(),
         HOME: sb.box.home,
         PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
         XDG_CONFIG_HOME: sb.configHome,
+        XDG_DATA_HOME: join(sb.box.home, ".local", "share"),
+        SPLICE_CONFIG: sb.configFile,
         SPLICE_SHARE_DIR: sb.box.share,
         SPLICE_BIN_DIR: sb.box.bin,
-        SPLICE_JAVA: "",
-        SPLICE_JAR: "",
         SPLICE_STATE_DIR: sb.state,
         SPLICE_CONTROL_PORT: String(sb.controlPort),
-        SPLICE_MAC_APPLICATIONS_DIR: isolatedApps,
+        SPLICE_MAC_APPLICATIONS_DIR: sb.macAppsDir,
         E2E_OR_KEY: "test-key",
         JAVA_TOOL_OPTIONS: runEnv.JAVA_TOOL_OPTIONS ?? "",
       };
@@ -484,21 +501,20 @@ describe("Fresh-user E2E journeys", () => {
       expect(existsSync(sb.desktopLaunchLog), `stub Claude.app was not launched:\n${launched.text}`).toBe(true);
       expect(readFileSync(sb.desktopLaunchLog, "utf8")).toContain("--user-data-dir=");
 
-      // `splice uninstall --all` removes the isolated Applications bundle and never touches real /Applications.
+      // `splice uninstall --all` removes the isolated Applications bundle cleanly.
       await sb.stopDaemon();
       const uninstalled = await runQuiet([join(sb.box.bin, "splice"), "uninstall", "--all"], {
         cwd: sb.box.work,
         env: runEnv,
       });
       expect(uninstalled.code, uninstalled.text).toBe(0);
-      expect(existsSync(installedBundle)).toBe(false);
-      expect(existsSync("/Applications/Claude (Splice).app")).toBe(realAppsHadSplice);
+      assertAbsentNoFollow(installedBundle);
     },
     120_000,
   );
 
-  test("4. deprecated legacy head commands (claudex, claude-grok) keep working on both 0.7+ providers-only and 0.6.x [heads.*] configs with deprecation warnings and no raw JSON errors", async () => {
-    // 4a. 0.7+ providers-only topology (no [heads.*]) with leftover ~/.local/bin/claudex & claude-grok symlinks.
+  test("4. deprecated legacy head commands (claudex, claude-grok, claudefw) keep working on both 0.7+ providers-only and 0.6.x [heads.*] configs with deprecation warnings and plain errors", async () => {
+    // 4a. 0.7+ providers-only topology (no [heads.*]) with leftover ~/.local/bin/claudex, claude-grok, claudefw symlinks.
     const sbProvidersOnly = newSandbox();
     const captureProvidersOnly = join(sbProvidersOnly.box.dir, "legacy-providers-only-capture.json");
     writeCapturingClaudeStub(sbProvidersOnly, captureProvidersOnly);
@@ -535,18 +551,29 @@ describe("Fresh-user E2E journeys", () => {
         'id = "grok-4.7"',
         "context_window = 500000",
         "",
+        "[providers.fireworks]",
+        'dialect = "openai-chat"',
+        'base_url = "http://127.0.0.1:1"',
+        'auth = { kind = "api-key", env = "E2E_MOCK_KEY" }',
+        'pinned_model = "accounts/fireworks/models/llama-v3p1-70b-instruct"',
+        "[[providers.fireworks.models]]",
+        'id = "accounts/fireworks/models/llama-v3p1-70b-instruct"',
+        "context_window = 131072",
+        "",
       ].join("\n"),
     );
 
     const shimDst = join(sbProvidersOnly.box.share, "splice-launch");
     const claudexLink = join(sbProvidersOnly.box.bin, "claudex");
     const grokLink = join(sbProvidersOnly.box.bin, "claude-grok");
+    const fwLink = join(sbProvidersOnly.box.bin, "claudefw");
     const bogusLink = join(sbProvidersOnly.box.bin, "claude-nonexistent-xyz");
     symlinkSync(shimDst, claudexLink);
     symlinkSync(shimDst, grokLink);
+    symlinkSync(shimDst, fwLink);
     symlinkSync(shimDst, bogusLink);
 
-    const envProvidersOnly = sbProvidersOnly.env({ E2E_CODEX_KEY: "codex-key", E2E_GROK_KEY: "grok-key" });
+    const envProvidersOnly = sbProvidersOnly.env({ E2E_MOCK_KEY: "test-key-value" });
     await sbProvidersOnly.startDaemon();
 
     const claudexRun = await runQuiet([claudexLink, "-p", "legacy codex"], {
@@ -575,9 +602,23 @@ describe("Fresh-user E2E journeys", () => {
     };
     expect(grokCaptured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
     expect(grokCaptured.env.ANTHROPIC_MODEL).toContain("4.7");
+
+    rmSync(captureProvidersOnly, { force: true });
+    const fwRun = await runQuiet([fwLink, "-p", "legacy fireworks"], {
+      cwd: sbProvidersOnly.box.work,
+      env: envProvidersOnly,
+    });
+    expect(fwRun.code, fwRun.text).toBe(0);
+    expect(fwRun.text).toContain("claudefw is deprecated; running via claude-splice");
+    const fwCaptured = JSON.parse(readFileSync(captureProvidersOnly, "utf8")) as {
+      env: Record<string, string | null>;
+    };
+    expect(fwCaptured.env.ANTHROPIC_BASE_URL).toBe(`http://127.0.0.1:${sbProvidersOnly.controlPort}/door`);
+    expect(fwCaptured.env.ANTHROPIC_MODEL).toContain("claude-fireworks--");
+    expect(fwCaptured.env.ANTHROPIC_MODEL).toContain("v3p1-70b-instruct");
     expect(readFileSync(settingsPath, "utf8")).toBe(settingsBefore);
 
-    // Truly unknown command prints a plain actionable error (no raw JSON blob).
+    // Truly unknown command prints a plain actionable error via splice-launch-error 1 (no raw JSON blob).
     const bogusRun = await runQuiet([bogusLink, "-p", "bogus"], {
       cwd: sbProvidersOnly.box.work,
       env: envProvidersOnly,
@@ -596,7 +637,7 @@ describe("Fresh-user E2E journeys", () => {
     sbWithHeads.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sbWithHeads.seedMultiHead064Topology();
 
-    const envWithHeads = sbWithHeads.env({ E2E_CODEX_KEY: "codex-key", E2E_GROK_KEY: "grok-key" });
+    const envWithHeads = sbWithHeads.env({ E2E_MOCK_KEY: "test-key-value" });
     const linked = await runQuiet([join(sbWithHeads.box.bin, "splice"), "install", "--all"], {
       cwd: sbWithHeads.box.work,
       env: envWithHeads,

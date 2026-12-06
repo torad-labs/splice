@@ -7,7 +7,8 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 
 internal object MacDesktopLauncher {
-    /** Installs or refreshes/migrates `Claude (Splice).app` on macOS after `splice desktop on` succeeds. */
+    /** Installs or refreshes/migrates `Claude (Splice).app` on macOS after `splice desktop on` succeeds, reporting
+     *  the actual destination or refusal (and falling back to `~/Applications` when `/Applications` is unusable). */
     fun ensure(
         env: EnvReader,
         out: TerminalOutput,
@@ -21,7 +22,7 @@ internal object MacDesktopLauncher {
             } else {
                 when (val res = launchers.installDesktopApp()) {
                     is AppLauncherInstall.Installed -> out.line("Installed Claude (Splice) launcher at ${res.path}.")
-                    is AppLauncherInstall.Skipped -> Unit
+                    is AppLauncherInstall.Skipped -> out.line("Skipped Claude (Splice) launcher: ${res.reason}.")
                 }
             }
         }.onFailure { HandledFailures.record("desktop.on.mac_launcher", it) }

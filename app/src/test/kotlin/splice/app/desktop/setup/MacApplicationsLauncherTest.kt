@@ -45,12 +45,25 @@ class MacApplicationsLauncherTest {
             assertFalse(Files.exists(sysApp))
             assertFalse(Files.exists(userApp))
 
-            // Unmanaged user app in system Applications is never overwritten or removed.
+            // Unmanaged user app in system Applications is left untouched while install falls back to ~/Applications.
             Files.createDirectories(sysApp.resolve("Contents/MacOS"))
+            assertEquals(AppLauncherInstall.Installed(userApp), launchers.installDesktopApp())
+            assertTrue(Files.isDirectory(sysApp), "foreign system app must stay untouched")
+            assertTrue(
+                Files.isDirectory(userApp),
+                "must fall back to user ~/Applications when system bundle is foreign",
+            )
+            assertTrue(launchers.removeIfManaged())
+            assertTrue(Files.isDirectory(sysApp), "uninstall must not delete foreign system app")
+            assertFalse(Files.exists(userApp), "uninstall removes managed user fallback app")
+
+            // When BOTH system and user slots hold unmanaged apps, install skips and leaves both untouched.
+            Files.createDirectories(userApp.resolve("Contents/MacOS"))
             assertTrue(launchers.installDesktopApp() is AppLauncherInstall.Skipped)
             assertEquals(null, launchers.refreshIfManaged())
             assertFalse(launchers.removeIfManaged())
             assertTrue(Files.isDirectory(sysApp))
+            assertTrue(Files.isDirectory(userApp))
         }
     }
 
@@ -172,5 +185,96 @@ class MacApplicationsLauncherTest {
             assertTrue(Files.isDirectory(userApp), "symlinked Applications dir must not self-delete the bundle")
             assertTrue(Files.isRegularFile(userApp.resolve("Contents/.splice-managed")))
         }
+    }
+
+    @Test
+    fun `shared macOS Applications bundle is account-neutral and tracks multi-user ownership`(@TempDir tmp: Path) {
+        val homeA = Files.createDirectories(tmp.resolve("alice"))
+        val homeB = Files.createDirectories(tmp.resolve("bob"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        val envA = EnvReader { mapOf("HOME" to homeA.toString())[it] }
+        val envB = EnvReader { mapOf("HOME" to homeB.toString())[it] }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+        val scriptPath = sysApp.resolve("Contents/MacOS/claude-splice")
+
+        UserHome.within(homeA) {
+            val launchersA = SideBySideLaunchers(
+                envA,
+                osName = "Mac OS X",
+                javaBin = homeA.resolve("private-jdk/bin/java"),
+                macSystemAppsDir = sharedApps,
+            )
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchersA.installDesktopApp())
+            val script = Files.readString(scriptPath)
+            assertFalse(homeA.toString() in script, "system bundle script must never embed installer HOME: $script")
+            assertFalse(
+                "private-jdk" in script,
+                "system bundle script must never embed installer private Java: $script",
+            )
+        }
+
+        UserHome.within(homeB) {
+            val launchersB = SideBySideLaunchers(envB, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchersB.installDesktopApp())
+        }
+
+        // Alice uninstalling must keep the shared bundle intact while Bob still owns it.
+        UserHome.within(homeA) {
+            val launchersA = SideBySideLaunchers(envA, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertFalse(launchersA.removeIfManaged())
+            assertTrue(Files.isDirectory(sysApp), "shared bundle must remain while another account owns it")
+        }
+
+        // Once Bob (the last owner) uninstalls, the shared bundle is removed cleanly.
+        UserHome.within(homeB) {
+            val launchersB = SideBySideLaunchers(envB, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertTrue(launchersB.removeIfManaged())
+            assertFalse(Files.exists(sysApp))
+        }
+    }
+
+    @Test
+    fun `macOS bundle refuses symlinked marker and never writes or chmods through internal symlinks`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
+        val env = EnvReader { mapOf("HOME" to home.toString())[it] }
+        val outsideSentinel = Files.writeString(tmp.resolve("outside-sentinel.txt"), "do-not-touch\n")
+        val realMarker = Files.writeString(tmp.resolve("real-marker"), "managed by splice\n")
+
+        UserHome.within(home) {
+            // 1. Symlinked .splice-managed marker must NOT qualify an unmanaged bundle for overwrite or removal.
+            val sysApp = systemApps.resolve("Claude (Splice).app")
+            Files.createDirectories(sysApp.resolve("Contents/MacOS"))
+            Files.createSymbolicLink(sysApp.resolve("Contents/.splice-managed"), realMarker)
+            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = systemApps)
+            assertFalse(launchers.removeIfManaged(), "symlinked marker must never authorize recursive delete")
+            assertTrue(Files.isDirectory(sysApp))
+
+            // 2. Even in a validly marked user bundle, an internal symlinked launcher file is replaced cleanly
+            //    without writing or chmodding the outside sentinel target.
+            val userApp = home.resolve("Applications/Claude (Splice).app")
+            val userOnly = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = null)
+            assertEquals(AppLauncherInstall.Installed(userApp), userOnly.installDesktopApp())
+            val launcherExe = userApp.resolve("Contents/MacOS/claude-splice")
+            Files.delete(launcherExe)
+            Files.createSymbolicLink(launcherExe, outsideSentinel)
+
+            assertEquals(AppLauncherInstall.Installed(userApp), userOnly.installDesktopApp())
+            assertEquals("do-not-touch\n", Files.readString(outsideSentinel), "outside sentinel must stay untouched")
+            assertFalse(Files.isSymbolicLink(launcherExe), "staged move must replace the symlink itself")
+        }
+    }
+
+    @Test
+    fun `non-temp redirected macOS home under Users never defaults to system Applications`() {
+        val redirected = EnvReader { mapOf("HOME" to "/Users/other-sandbox-user")[it] }
+        val launchers = SideBySideLaunchers(
+            redirected,
+            osName = "Mac OS X",
+            osUserName = "marcos",
+        )
+        assertEquals("~/Applications/Claude (Splice).app", launchers.platformHint())
     }
 }

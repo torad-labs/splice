@@ -199,7 +199,12 @@ public class LaunchRoutes(
      *  a launch that never started was otherwise nowhere to be found afterwards. */
     private suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
         audit.refused(key, reason)
-        call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+        val lineForm = LaunchRecipeLines.RECIPE_MEDIA_TYPE
+        if (call.request.headers[HttpHeaders.Accept]?.contains(lineForm) == true) {
+            call.respondText(LaunchRecipeLines.renderError(reason), ContentType.parse(lineForm), status)
+        } else {
+            call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+        }
     }
 
     /** [outcome] as the shim reads it: a refusal in words, or its recipe, audited. */

@@ -45,11 +45,18 @@ internal class UninstallCommand(
                 output.line("splice: refusing '$command': a wrapper must be a bare name directly under $bin")
                 continue
             }
-            val owned = command != CLAUDE_SPLICE_COMMAND || sideBySide.isOwnedBySplice(link, launchShim)
+            val owned = sideBySide.isOwnedBySplice(link, launchShim)
             Cancellables.runCatchingCancellable {
-                if (link.isSymbolicLink() && owned) {
-                    Files.delete(link)
-                    output.line("splice: removed '$command'")
+                when {
+                    !link.isSymbolicLink() -> Unit
+                    owned -> {
+                        Files.delete(link)
+                        output.line("splice: removed '$command'")
+                    }
+                    else -> {
+                        val target = Files.readSymbolicLink(link)
+                        output.line("splice: left foreign '$command' alone ($link -> $target)")
+                    }
                 }
             }.onFailure { e ->
                 ok = false

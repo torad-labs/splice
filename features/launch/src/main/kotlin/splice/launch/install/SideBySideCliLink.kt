@@ -1,6 +1,6 @@
-// NEW: default side-by-side `claude-splice` CLI symlink linker and ownership check. Installed beside `splice` by
-// `install.sh`, `splice install --all`, `splice setup`, and `splice upgrade --aftercare` without touching `~/.claude`
-// or default `claude`, and never overwriting or deleting a foreign file or symlink at `~/.local/bin/claude-splice`.
+// NEW: default side-by-side `claude-splice` CLI symlink linker and exact-target ownership check. Installed beside
+// `splice` by `install.sh`, `splice install --all`, `splice setup`, and `splice upgrade --aftercare` without touching
+// default `claude` or user Claude Code files, and never overwriting or deleting a foreign file or symlink.
 package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
@@ -16,29 +16,38 @@ import kotlin.io.path.isSymbolicLink
 
 /** Outcome of ensuring the default side-by-side `claude-splice` CLI symlink beside `splice`. */
 public sealed class SideBySideCliResult {
-    /** Created or updated `~/.local/bin/claude-splice -> splice-launch`. */
+    /** Created `~/.local/bin/claude-splice -> splice-launch`. */
     public data class Linked(public val link: Path) : SideBySideCliResult()
 
     /** Already linked directly to the current `splice-launch`. */
     public data object Current : SideBySideCliResult()
 
-    /** A user-owned file or symlink already sits at `claude-splice` and was left untouched. */
+    /** A user-owned file or foreign symlink already sits at `claude-splice` and was left untouched. */
     public data class SkippedForeign(public val reason: String) : SideBySideCliResult()
 
     /** Could not claim the symlink (for example permissions or a concurrent foreign creator). */
     public data class Failed(public val reason: String) : SideBySideCliResult()
 }
 
-/** Non-clobbering linker and ownership check for the default side-by-side `claude-splice` CLI command. */
+/** Inputs for deciding whether `splice install` should ensure the default side-by-side `claude-splice` link. */
+internal data class SideBySideInstallRequest(
+    val headArg: String?,
+    val requested: List<Pair<String, String>>,
+    val selected: List<Pair<String, String>>,
+    val retired: Boolean,
+)
+
+/** Non-clobbering linker and exact-target ownership check for Splice-managed CLI wrapper symlinks. */
 internal class SideBySideCliLink(
     private val layout: InstallLayout = InstallLayout(),
     private val claim: WrapperClaim = ExclusiveSymlinkClaim,
 ) {
-    /** TRUE only when [link] is a symlink pointing to [launchShim] or another `splice-launch` shim. */
+    /** TRUE only when [link] is a symlink whose resolved target matches this installation's exact [launchShim]. */
     internal fun isOwnedBySplice(link: Path, launchShim: Path): Boolean {
         if (!link.isSymbolicLink()) return false
         val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull() ?: return false
-        return target == launchShim || target.fileName?.toString() == SHIM_FILENAME
+        val resolved = if (target.isAbsolute) target.normalize() else link.parent.resolve(target).normalize()
+        return resolved == launchShim.toAbsolutePath().normalize()
     }
 
     /** Ensures `claude-splice` points to the installed `splice-launch` for [env], creating the bin dir if needed. */
@@ -60,66 +69,43 @@ internal class SideBySideCliLink(
         }
     }
 
-    /** Ensures `[bin]/claude-splice -> [launchShim]` for whole installs when no legacy head already claimed it. */
-    internal fun ensureForWholeInstall(
-        headArg: String?,
-        selected: List<Pair<String, String>>,
-        bin: Path,
-        launchShim: Path,
-        output: TerminalOutput,
-    ) {
-        val wholeInstall = headArg == null || headArg == "--all"
-        if (!wholeInstall || selected.any { (_, command) -> command == CLAUDE_SPLICE_COMMAND }) return
-        ensure(bin, launchShim, output)
+    /** Ensures `[bin]/claude-splice -> [launchShim]` after a whole install (or explicit unretired legacy mapping),
+     *  skipping when explicitly retired or already claimed by a foreign file/symlink. */
+    internal fun ensureAfterInstall(request: SideBySideInstallRequest, env: EnvReader, output: TerminalOutput) {
+        val explicit = request.selected.any { (_, command) -> command == CLAUDE_SPLICE_COMMAND }
+        val whole = request.headArg == null || request.headArg == "--all"
+        val inTopology = request.requested.any { (_, command) -> command == CLAUDE_SPLICE_COMMAND }
+        val eligible = explicit || (whole && !inTopology && !request.retired)
+        if (eligible) ensure(layout.localBin(env), layout.launchShimPath(env), output)
     }
 
-    /** Ensures `[bin]/claude-splice -> [launchShim]` without clobbering any foreign file or foreign symlink. */
+    /** Ensures `[bin]/claude-splice -> [launchShim]` using pure exclusive symlink creation; existing unproven links
+     *  (including symlinks to another checkout's `splice-launch`) are skipped untouched rather than unlinked. */
     internal fun ensure(bin: Path, launchShim: Path, output: TerminalOutput): SideBySideCliResult {
         val link = layout.wrapperLinkOrNull(bin, CLAUDE_SPLICE_COMMAND)
             ?: return SideBySideCliResult.Failed("invalid wrapper path under $bin")
-        val isLink = link.isSymbolicLink()
         val exists = Files.exists(link, NOFOLLOW_LINKS)
         return when {
-            exists && !isLink -> foreign("$link is not a symlink", output)
-            !isLink -> claimLink(link, launchShim, previous = null, output)
-            else -> updateExistingLink(link, launchShim, output)
+            !exists -> claimExclusive(link, launchShim, output)
+            !link.isSymbolicLink() -> foreign("$link is not a symlink", output)
+            isOwnedBySplice(link, launchShim) -> SideBySideCliResult.Current
+            else -> foreignLink(link, output)
         }
     }
 
-    private fun updateExistingLink(link: Path, launchShim: Path, output: TerminalOutput): SideBySideCliResult {
-        val previous = Cancellables.runCatchingCancellable { Files.readSymbolicLink(link) }.getOrElse { failure ->
+    private fun foreignLink(link: Path, output: TerminalOutput): SideBySideCliResult {
+        val target = Cancellables.runCatchingCancellable { Files.readSymbolicLink(link) }.getOrElse { failure ->
             return failed("$link could not be read (${SafeFailureText.render(failure)})", output)
         }
-        return when {
-            previous == launchShim -> SideBySideCliResult.Current
-            previous.fileName?.toString() != SHIM_FILENAME -> foreign("$link -> $previous", output)
-            else -> claimLink(link, launchShim, previous, output)
-        }
+        return foreign("$link -> $target", output)
     }
 
-    private fun claimLink(
-        link: Path,
-        launchShim: Path,
-        previous: Path?,
-        output: TerminalOutput,
-    ): SideBySideCliResult = try {
-        if (previous != null) Files.deleteIfExists(link)
-        claimOrRestore(link, launchShim, previous, output)
+    private fun claimExclusive(link: Path, launchShim: Path, output: TerminalOutput): SideBySideCliResult = try {
+        claim(link, launchShim)
         output.line("splice: installed '$CLAUDE_SPLICE_COMMAND' -> $launchShim")
         SideBySideCliResult.Linked(link)
     } catch (failure: IOException) {
         failed("$link was not claimable (${SafeFailureText.render(failure)})", output)
-    }
-
-    private fun claimOrRestore(link: Path, launchShim: Path, previous: Path?, output: TerminalOutput) {
-        try {
-            claim(link, launchShim)
-        } catch (failure: IOException) {
-            val restored = previous == null ||
-                Cancellables.runCatchingCancellable { ExclusiveSymlinkClaim(link, previous) }.isSuccess
-            if (!restored) output.line("splice: warning: the previous wrapper at $link could not be restored")
-            throw failure
-        }
     }
 
     private fun foreign(reason: String, output: TerminalOutput): SideBySideCliResult {
@@ -138,6 +124,3 @@ internal class SideBySideCliLink(
         return SideBySideCliResult.Failed(reason)
     }
 }
-
-// why: identifies symlinks managed by splice's launcher even across relocated SPLICE_SHARE_DIR paths.
-private const val SHIM_FILENAME = "splice-launch"

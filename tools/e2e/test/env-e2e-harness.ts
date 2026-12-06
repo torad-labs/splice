@@ -66,6 +66,7 @@ export interface EnvSandbox {
   readonly managedFile: string;
   readonly desktopManagedFile: string;
   readonly desktopLibraryDir: string;
+  readonly macAppsDir: string;
   readonly tools: string;
   readonly sudoLog: string;
   readonly desktopLaunchLog: string;
@@ -79,7 +80,7 @@ export interface EnvSandbox {
   seedInstalled(jarPath: string, shimFile: string, options?: { previousVersion?: string }): void;
   seedMultiHead064Topology(extra?: string): string;
   seedMinimalProviderTopology(): string;
-  startDaemon(): Promise<number>;
+  startDaemon(extraEnv?: Record<string, string>): Promise<number>;
   stopDaemon(): Promise<void>;
   cleanup(): Promise<void>;
 }
@@ -266,6 +267,30 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
   };
 }
 
+const HOST_ENV_ALLOWLIST = [
+  "TERM",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "TZ",
+  "SHELL",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+] as const;
+
+/** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
+export function sanitizedHostEnv(): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const key of HOST_ENV_ALLOWLIST) {
+    const val = Bun.env[key];
+    if (val !== undefined && val !== "") clean[key] = val;
+  }
+  return clean;
+}
+
 function resolveJavaBinDir(): string {
   const candidates = [
     Bun.env.JAVA_HOME ? join(Bun.env.JAVA_HOME, "bin") : null,
@@ -293,12 +318,14 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     process.platform === "darwin"
       ? join(box.home, "Library", "Application Support", "Claude-3p", "configLibrary")
       : join(configHome, "Claude-3p", "configLibrary");
+  const macAppsDir = join(box.dir, "Applications");
   const tools = join(box.dir, "tools");
   const sudoLog = join(box.dir, "sudo.log");
   const desktopLaunchLog = join(box.dir, "claude-desktop.log");
   mkdirSync(state, { recursive: true });
   mkdirSync(join(configHome, "splice"), { recursive: true });
   mkdirSync(managedDir, { recursive: true });
+  mkdirSync(macAppsDir, { recursive: true });
   mkdirSync(tools, { recursive: true });
 
   const controlPort = allocateFreePort();
@@ -381,10 +408,14 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       `-Dsplice.desktopManagedFile=${desktopManagedFile}`,
     ];
     return {
+      ...sanitizedHostEnv(),
       ...sandboxEnv(box),
       XDG_CONFIG_HOME: configHome,
+      XDG_DATA_HOME: join(box.home, ".local", "share"),
+      SPLICE_CONFIG: configFile,
       SPLICE_STATE_DIR: state,
       SPLICE_CONTROL_PORT: String(controlPort),
+      SPLICE_MAC_APPLICATIONS_DIR: macAppsDir,
       SPLICE_SUPERVISOR_UNIT: "splice-env-e2e-absent.service",
       SPLICE_RELEASE_BASE_URL: r2.versionUrl,
       SPLICE_JVM_OPTS: "-Xms64m -Xmx256m",
@@ -565,8 +596,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     trackedPids.clear();
   };
 
-  const startDaemon = async (): Promise<number> => {
-    const daemonEnv = { ...Bun.env, ...env({ E2E_MOCK_KEY: "test-key-value" }) };
+  const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
+    const daemonEnv = env({ E2E_MOCK_KEY: "test-key-value", ...extraEnv });
     const proc = Bun.spawn([join(box.bin, "splice"), "daemon"], {
       cwd: box.work,
       env: daemonEnv,
@@ -607,6 +638,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     managedFile,
     desktopManagedFile,
     desktopLibraryDir,
+    macAppsDir,
     tools,
     sudoLog,
     desktopLaunchLog,
@@ -690,7 +722,7 @@ export async function runPty(
 
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
-    env: { ...Bun.env, ...options.env },
+    env: { ...sanitizedHostEnv(), ...options.env },
     terminal: {
       cols: 120,
       rows: 36,
@@ -743,7 +775,7 @@ export async function runQuiet(
 ): Promise<{ code: number; text: string }> {
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
-    env: { ...Bun.env, ...options.env },
+    env: { ...sanitizedHostEnv(), ...options.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

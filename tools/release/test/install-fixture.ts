@@ -73,7 +73,11 @@ case "$*" in
       : > "$FAKE_SEATD_STARTED"
       while [ ! -e "$FAKE_SEATD_GATE" ]; do sleep 0.05; done
     fi ;;
-  *" install --all") mkdir -p "$SPLICE_BIN_DIR" && ln -sfn "$SPLICE_JAR" "$SPLICE_BIN_DIR/splice" ;;
+  *" install --all")
+    mkdir -p "$SPLICE_BIN_DIR"
+    ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/splice"
+    ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/claude-splice"
+    ;;
   *) : ;;
 esac
 `);

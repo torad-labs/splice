@@ -24,6 +24,7 @@ import splice.core.util.SafeFailureText
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.GatewayAt
 import splice.sessions.registry.LaunchMarker
+import java.util.Locale
 
 internal class ClaudeDoorLaunch(
     private val lane: ClaudeLane,
@@ -55,6 +56,35 @@ internal class ClaudeDoorLaunch(
         val lineup = lane.lineup()
         val provider = lineup.providers.firstOrNull { it.key == target }
         return spec(lineup, provider?.let(lineup::pinnedOf)?.ifEmpty { null }, layLogin = true)
+    }
+
+    /** Deprecated legacy head command fallback (such as `claudex`, `claude-grok`, `claude-kimi`) on a `0.7+`
+     *  providers-only topology: routes through the side-by-side door (`layLogin = false`, never modifying `~/.claude`)
+     *  on the matching provider's pinned model (or the door's default) with a deprecation notice. Returns null for
+     *  unrecognized names so truly unknown commands still report a clear error. */
+    suspend fun launchLegacyHead(command: String, configuredProviders: Set<String>): DoorLaunchSpec? {
+        val candidates = legacyProviderCandidates(command, configuredProviders)
+        if (candidates.isEmpty()) return null
+        val lineup = lane.lineup()
+        val matched = candidates.firstNotNullOfOrNull { key ->
+            lineup.providers.firstOrNull { it.key.equals(key, ignoreCase = true) }
+        }
+        val selector = matched?.let(lineup::pinnedOf)?.ifEmpty { null } ?: lane.starting(lineup).first
+        val model = selector?.let { ids.idFor(lineup, it) }
+        val target = if (model != null) " on $model" else ""
+        val notice = "$command is deprecated; running via claude-splice$target. " +
+            "Switch to claude-splice (use /model to switch models)."
+        return spec(lineup, selector, layLogin = false).copy(notice = notice)
+    }
+
+    private fun legacyProviderCandidates(command: String, configuredProviders: Set<String>): List<String> {
+        val lower = command.lowercase(Locale.ROOT)
+        val known = LEGACY_HEAD_PROVIDERS[lower].orEmpty()
+        val stripped = lower.removePrefix("claude-").takeIf { lower.startsWith("claude-") && it.isNotEmpty() }
+        val dynamic = listOfNotNull(stripped, lower).filter { candidate ->
+            configuredProviders.any { it.equals(candidate, ignoreCase = true) }
+        }
+        return (known + dynamic).distinct()
     }
 
     /** The Splice gateway a session of [provider]'s head is pointed at, as `claude`'s is: its address, the terminal's
@@ -129,3 +159,22 @@ internal class ClaudeDoorLaunch(
         emptyMap()
     }
 }
+
+// Known pre-0.7.0 head command aliases mapped to their provider keys so installed symlinks stay working with a
+// deprecation warning after upgrading to a providers-only topology.
+private val LEGACY_HEAD_PROVIDERS: Map<String, List<String>> = mapOf(
+    "claudex" to listOf("codex", "openai", "chatgpt"),
+    "claude-codex" to listOf("codex", "openai"),
+    "claude-grok" to listOf("grok", "xai"),
+    "claude-kimi" to listOf("kimi", "moonshot"),
+    "claude-openrouter" to listOf("openrouter"),
+    "claudeor" to listOf("openrouter"),
+    "claude-muse" to listOf("muse"),
+    "claude-deepseek" to listOf("deepseek"),
+    "claude-glm" to listOf("glm", "zai", "zhipu"),
+    "claude-ollama" to listOf("ollama"),
+    "claude-local" to listOf("local"),
+    "claude-openai" to listOf("openai", "codex"),
+    "claude-antigravity" to listOf("antigravity"),
+    "claude-agy" to listOf("antigravity"),
+)

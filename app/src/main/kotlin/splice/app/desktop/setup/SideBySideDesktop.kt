@@ -161,8 +161,11 @@ internal class SideBySideDesktop(
 
     internal fun findClaudeDesktop(): Path? {
         val candidates = if (mac) {
+            val appsRoot = System.getProperty(MAC_APPS_DIR_PROPERTY)?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: env(MAC_APPS_DIR_ENV)?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: Path.of("/Applications")
             listOf(
-                Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
+                appsRoot.resolve("Claude.app/Contents/MacOS/Claude"),
                 UserHome.dir(env).resolve("Applications/Claude.app/Contents/MacOS/Claude"),
             )
         } else {

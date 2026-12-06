@@ -118,7 +118,7 @@ internal class SetupSignIn(
         // The console came back after that, and nothing on a new install named it (Nov 11, 2026): the installer, this
         // screen and `splice status` all left a person to find `splice console` in the usage line.
         verbs(
-            LAUNCH_CLAUDE to "Claude Code on Splice (leaves default claude untouched)",
+            launch to "Claude Code on Splice (leaves default claude untouched)",
             "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
             "splice console" to "accounts, models and usage, in a browser",
             "splice status" to "see what's running",

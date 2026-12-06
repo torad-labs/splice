@@ -1,8 +1,19 @@
 # Changelog
 
-## splice v0.7.1: macOS Desktop gateway self-healing, Applications launcher, and native Code compaction caps - 2026-12-06
+## splice v0.7.1: default `claude-splice` CLI, macOS Applications launcher, Desktop gateway self-healing, and native Code compaction caps - 2026-12-06
 
 ### Highlights
+- **`claude-splice` installed side-by-side by default.** `install.sh`, `splice install --all`, and `splice upgrade --aftercare`
+  now link `~/.local/bin/claude-splice -> ~/.local/share/splice/splice-launch` out of the box using exclusive,
+  non-clobbering symlink creation (leaving any foreign `claude-splice` untouched, and removing only Splice-managed
+  links on `splice uninstall`). `splice setup` pre-selects `claude-splice` by default on Linux and macOS (alongside
+  `Claude (Splice).app` on macOS), and post-install, `splice status`, and `splice doctor` point directly to
+  `claude-splice` while leaving default `claude`, `~/.claude/settings.json`, and `~/.claude/commands/login.md` untouched.
+- **Legacy head commands deprecated instead of broken.** Installed pre-`0.7.0` head symlinks (`claudex`, `claude-grok`,
+  `claude-kimi`, `claude-openrouter`, `claude-muse`, `claude-deepseek`, `claude-glm`, etc.) keep working on `0.7+`
+  providers-only topologies by routing cleanly through `claude-splice` on the matching provider's pinned model (or the
+  door's default) with a clear deprecation notice on stderr, while existing `[heads.*]` entries continue launching with
+  a deprecation warning pointing to `claude-splice`. Launch errors print plain actionable messages instead of raw JSON.
 - **`Claude (Splice).app` installs into `/Applications` on macOS.** On macOS, `splice setup` (pre-selected when Claude
   Desktop is installed), `splice desktop on`, `splice launch claude-desktop`, and `splice upgrade --aftercare` (when
   Desktop is already active) install `Claude (Splice).app` into `/Applications/Claude (Splice).app` when `/Applications`

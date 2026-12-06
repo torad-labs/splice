@@ -51,6 +51,11 @@ public interface ClaudeDoor {
      *  whatever lane `claude` is on; null when [name] is no door command. */
     public suspend fun launchCommand(name: String): DoorLaunchSpec? = null
 
+    /** Deprecated legacy head command fallback (such as `claudex`, `claude-grok`, `claude-kimi`) on a `0.7+`
+     *  providers-only topology where `[heads.*]` no longer exists: runs side-by-side on the door (`claude-splice`)
+     *  targeting the matching provider's pinned model (or the door's default) with a deprecation notice. */
+    public suspend fun launchLegacyHead(command: String): DoorLaunchSpec? = null
+
     /** Whether `claude` is on the door now, which is what a wrapped `claude` launches when no head is keyed `claude`. */
     public fun onDoor(): Boolean
 
@@ -89,7 +94,11 @@ internal class HeadsDeprecated {
     /** The line for [command], whose session starts on [selector], while `claude` is [onGateway] or not. */
     fun said(command: String, selector: String?, onGateway: Boolean): String {
         val pick = selector?.let { "/model $it" } ?: "/model"
-        val run = if (onGateway) "run `claude`" else "run `splice claude door`, then `claude`,"
+        val run = if (onGateway) {
+            "run `claude-splice`"
+        } else {
+            "run `claude-splice` (or `splice claude door`, then `claude`)"
+        }
         return "`$command` is a custom head, and custom heads are deprecated and will be removed in a coming " +
             "release: $run and type `$pick`"
     }

@@ -18,6 +18,7 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
 
     private val heads = InstallHeads(output)
     private val linker = InstallLinker(output, heads = heads)
+    private val sideBySide = SideBySideCliLink()
     private val uninstaller = UninstallCommand(output, errors, heads = heads)
 
     /** The wrappers [headArg] names; for the whole install (`--all` or none) also the Antigravity shim install.sh lays
@@ -38,6 +39,9 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
 
     /** Links a standalone side-by-side command (such as `claude-splice`) directly to the launch shim. */
     public fun installShortcut(command: String, env: EnvReader): InstallResult = linker.installShortcut(command, env)
+
+    /** Ensures `claude-splice -> splice-launch` without overwriting any foreign file or symlink. */
+    public fun ensureSideBySideCli(env: EnvReader): SideBySideCliResult = sideBySide.ensureFor(env, output)
 
     public fun uninstall(headArg: String?, env: EnvReader): Boolean = uninstaller.uninstall(headArg, env)
 

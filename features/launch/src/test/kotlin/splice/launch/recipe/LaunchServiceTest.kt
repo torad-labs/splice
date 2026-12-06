@@ -48,7 +48,7 @@ private const val KEY_HELPER = "sed -n 's/^Authorization: Bearer //p' /run/turn-
 // Splice gateway (head-catalog, Nov 19, 2026). The notice is said only once the launch names its command.
 private fun headsNotice(command: String): String =
     "`$command` is a custom head, and custom heads are deprecated and will be removed in a coming " +
-        "release: run `splice claude door`, then `claude`, and type `/model gpt-5.6-sol`"
+        "release: run `claude-splice` (or `splice claude door`, then `claude`) and type `/model gpt-5.6-sol`"
 
 class LaunchServiceTest(@param:TempDir private val tmp: Path) {
 

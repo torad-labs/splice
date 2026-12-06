@@ -25,12 +25,14 @@ internal class UninstallCommand(
     private val layout: InstallLayout = InstallLayout(),
     private val heads: InstallHeads = InstallHeads(output),
 ) {
+    private val sideBySide = SideBySideCliLink(layout)
 
     internal fun uninstall(headArg: String?, env: EnvReader): Boolean {
         val targets = uninstallTargets(headArg, env) ?: return false
         if (CLAUDE_COMMAND in targets) output.line(CLAUDE_LEFT)
         val commands = targets - CLAUDE_COMMAND
         val bin = layout.localBin(env)
+        val launchShim = layout.launchShimPath(env)
         var ok = true
         for (command in commands) {
             // DR-169: refuse before touching anything. This loop DELETES, and its specific-arg
@@ -43,8 +45,9 @@ internal class UninstallCommand(
                 output.line("splice: refusing '$command': a wrapper must be a bare name directly under $bin")
                 continue
             }
+            val owned = command != CLAUDE_SPLICE_COMMAND || sideBySide.isOwnedBySplice(link, launchShim)
             Cancellables.runCatchingCancellable {
-                if (link.isSymbolicLink()) {
+                if (link.isSymbolicLink() && owned) {
                     Files.delete(link)
                     output.line("splice: removed '$command'")
                 }
@@ -98,7 +101,10 @@ internal class UninstallCommand(
             return (commands + SELF_COMMAND + CLAUDE_SPLICE_COMMAND).distinct()
         }
         if (attempt.exceptionOrNull() is java.nio.file.NoSuchFileException) {
-            output.line("splice: no config at $configPath, so only the '$SELF_COMMAND' link is removed")
+            output.line(
+                "splice: no config at $configPath, so only the '$SELF_COMMAND' and '$CLAUDE_SPLICE_COMMAND' links " +
+                    "are removed",
+            )
             return listOf(SELF_COMMAND, CLAUDE_SPLICE_COMMAND)
         }
         val reason = attempt.exceptionOrNull()?.let { splice.core.util.SafeFailureText.render(it) } ?: "unknown"

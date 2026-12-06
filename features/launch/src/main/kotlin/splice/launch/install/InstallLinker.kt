@@ -46,6 +46,7 @@ internal class InstallLinker(
     private val claim: WrapperClaim = ExclusiveSymlinkClaim,
 ) {
     private val retired = InstallRetired(output)
+    private val sideBySide = SideBySideCliLink(layout, claim)
 
     internal fun install(headArg: String?, env: EnvReader): InstallResult {
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
@@ -53,11 +54,12 @@ internal class InstallLinker(
         shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
         val bin = layout.localBin(env)
         Files.createDirectories(bin)
-        val selected = selected(topology, headArg)?.let { retired.kept(it, topology, env) }
-            ?: return InstallResult.Declined
+        val requested = selected(topology, headArg) ?: return InstallResult.Declined
+        val selected = retired.kept(requested, topology, env)
         val refusal = unwrappedClaude(topology, headArg, env)
             ?: collisionRefusal(topology)
             ?: linkRefusal(bin, selected, launchShim)
+        if (refusal == null) sideBySide.ensureForWholeInstall(headArg, requested, bin, launchShim, output)
         // Said only when it is true: doctor, a few lines later, grades the same fact.
         val onPath = env("PATH").orEmpty().split(':').any { it == bin.toString() }
         if (refusal == null && !onPath) output.line("splice: add $bin to your PATH to use the wrappers")

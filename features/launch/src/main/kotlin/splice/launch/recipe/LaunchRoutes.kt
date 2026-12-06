@@ -94,8 +94,17 @@ public class LaunchRoutes(
         val target = resolved?.head
         val spec = target?.spec
         if (spec == null || launchService == null) {
+            val legacy = launchService?.door?.launchLegacyHead(key)
+            if (legacy != null) {
+                val walls = heads.all().mapNotNull { it.spec?.gateway?.apiTimeoutMs }
+                return doorReply(call, key, legacy.outliving(walls))
+            }
             val known = heads.all().joinToString(", ") { it.head.label }
-            val unknown = "no launchable head named '$key' (configured: $known)"
+            val unknown = if (known.isEmpty()) {
+                "no launchable head named '$key'; run 'claude-splice' (or 'splice setup' to connect a provider)"
+            } else {
+                "no launchable head named '$key' (configured: $known); or run 'claude-splice'"
+            }
             return refuse(call, key, unknown, HttpStatusCode.NotFound)
         }
         if (!target.head.healthSnapshot().running) {

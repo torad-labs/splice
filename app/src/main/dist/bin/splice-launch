@@ -1016,7 +1016,17 @@ request_launch() {
   done
   case $rl_body in
     "splice-launch 1"*) LAUNCH_RECIPE=$rl_body ;;
-    *) fail "splice: launch failed (no recipe from daemon): ${rl_body:-<empty>}" ;;
+    *)
+      rl_msg=$(printf '%s' "$rl_body" | sed -n 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' | head -n 1)
+      if [ -z "$rl_msg" ]; then
+        rl_msg=$(printf '%s' "$rl_body" | sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' | head -n 1)
+      fi
+      if [ -n "$rl_msg" ]; then
+        fail "splice: $rl_msg"
+      else
+        fail "splice: launch failed (no recipe from daemon): ${rl_body:-<empty>}"
+      fi
+      ;;
   esac
 }
 

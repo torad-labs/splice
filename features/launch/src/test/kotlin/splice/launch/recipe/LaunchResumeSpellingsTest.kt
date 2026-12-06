@@ -36,7 +36,7 @@ import java.nio.file.Path
 // What a launch of [command], pinned to gpt-5.6-sol, says when no door is open (head-catalog, Nov 19, 2026).
 private fun headsNotice(command: String): String =
     "`$command` is a custom head, and custom heads are deprecated and will be removed in a coming " +
-        "release: run `splice claude door`, then `claude`, and type `/model gpt-5.6-sol`"
+        "release: run `claude-splice` (or `splice claude door`, then `claude`) and type `/model gpt-5.6-sol`"
 
 class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
 

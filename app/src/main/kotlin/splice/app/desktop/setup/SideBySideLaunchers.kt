@@ -365,8 +365,8 @@ private const val MANAGED_COMMENT = "# Managed by splice"
 private const val MAC_CONTENTS = "Contents"
 private const val MAC_MANAGED_MARKER = ".splice-managed"
 private const val MAC_SYSTEM_APPS = "/Applications"
-private const val MAC_APPS_DIR_PROPERTY = "splice.macApplicationsDir"
-private const val MAC_APPS_DIR_ENV = "SPLICE_MAC_APPLICATIONS_DIR"
+internal const val MAC_APPS_DIR_PROPERTY = "splice.macApplicationsDir"
+internal const val MAC_APPS_DIR_ENV = "SPLICE_MAC_APPLICATIONS_DIR"
 
 // why: a real macOS home is a single-level `/Users/<name>` (2 path components), never a nested sandbox path.
 private const val MAC_USER_HOME_DEPTH = 2

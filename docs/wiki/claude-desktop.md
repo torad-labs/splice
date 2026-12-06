@@ -349,7 +349,7 @@ Every Desktop command that can stop on a missing piece offers a numbered menu on
 | Situation | Options |
 | --- | --- |
 | `splice desktop on`: `seatd` declined or its install failed | **Retry**, **Continue without seatd (no Gemini/live-switch)**, **Cancel** |
-| `splice desktop on`: a managed Desktop configuration blocks gateway mode | **Launch isolated side-by-side Claude (Splice)** (runs `splice launch claude-desktop`), **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
+| `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | **Connect a provider now (splice setup)**, **Cancel** |
 | `splice launch claude-desktop`: `seatd` missing | **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)**, **Cancel**; after a failed download, **Retry download** in place of the first |
 | `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
@@ -357,7 +357,7 @@ Every Desktop command that can stop on a missing piece offers a numbered menu on
 | `splice setup`: `seatd` download failed | **Retry download**, **Continue without seatd (terminal-only)**, **Cancel** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |
 
-In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only when Claude Desktop is installed and off splice or on the older Code-tab door. Choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't put Desktop on splice without `seatd`: it says `Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude Desktop on splice?` (default no) before installing it and asking to apply the configuration.
+In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only when Claude Desktop is installed and off splice, on the older Code-tab door, or in side-by-side mode. Choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't put Desktop on splice without `seatd`: it says `Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude Desktop on splice?` (default no) before installing it and asking to apply the configuration.
 
 ## Use Gemini through Antigravity
 

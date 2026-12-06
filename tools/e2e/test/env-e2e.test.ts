@@ -4,6 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,12 +14,14 @@ import {
   readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   createEnvSandbox,
+  currentSeatdPlatform,
   packagedArtifacts,
   runPty,
   runQuiet,
@@ -66,6 +69,44 @@ function assertSeatdBundleInstalled(sb: EnvSandbox): void {
   expect(lstatSync(binSeat).isSymbolicLink()).toBe(true);
   expect(readlinkSync(binSeatd)).toBe(seatdBin);
   expect(readlinkSync(binSeat)).toBe(seatLink);
+}
+
+/** What a published 0.7.0 laid: a launchable seatd the person took, with no archive receipt to vouch for it. */
+function seedPublishedSeatd(sb: EnvSandbox): string {
+  const dir = join(sb.box.share, "seatd", r2.seatdVersion);
+  cpSync(dirname(r2.fixtureProgram), dir, { recursive: true, verbatimSymlinks: true });
+  const program = join(dir, "seatd");
+  writeFileSync(program, "#!/bin/sh\nprintf 'published\\n'\n");
+  chmodSync(program, 0o755);
+  for (const link of ["seatd", "seat"]) symlinkSync(join(dir, link), join(sb.box.bin, link));
+  writeFileSync(join(sb.state, "seatd.json"), '{"choice":"opted_in"}\n');
+  return program;
+}
+
+function seatdOutput(program: string): string {
+  const launched = Bun.spawnSync([program]);
+  expect(launched.exitCode, launched.stderr.toString()).toBe(0);
+  return launched.stdout.toString().trim();
+}
+
+function seatdRequests(): number {
+  return r2.requests.filter((p) => p.includes("seatd-")).length;
+}
+
+function pinnedReceipt(): string {
+  const pin = JSON.parse(readFileSync(r2.seatdPinFile, "utf8")) as {
+    platforms: Record<string, { sha256: string }>;
+  };
+  return `.archive-sha256-${pin.platforms[currentSeatdPlatform()]!.sha256.toLowerCase()}`;
+}
+
+/** `curl ... | bash`, the way the README installs and re-installs: nothing can be asked, every file is verified. */
+function pipedInstall(sb: EnvSandbox) {
+  return runPty(["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy], {
+    cwd: sb.box.work,
+    env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
+    timeoutMs: 90_000,
+  });
 }
 
 beforeAll(async () => {
@@ -155,7 +196,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         { match: "Put Claude Desktop on splice? [y/N] ", reply: "y\n" },
       ],
       timeoutMs: 45_000,
@@ -327,7 +368,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         { match: "Choose [1-3] (default 1): ", reply: "3\n" },
       ],
       timeoutMs: 45_000,
@@ -351,7 +392,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [Y/n] ", reply: "y\n" },
+        { match: "Install seatd? [y/N] ", reply: "y\n" },
         {
           match: "Choose [1-3] (default 1): ",
           onMatch: () => {
@@ -403,4 +444,82 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(run.text).toContain("[3] Show blocking path");
     expect(run.text).toContain("Run: splice launch claude");
   }, 60_000);
+
+  // ── 8. A recut of the SAME version: the route a person actually has from a published 0.7.0 ────
+  test("8. a same-version recut reaches a consented seatd through install.sh only, after verification, and a failure or repeat changes nothing more", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    const program = seedPublishedSeatd(sb);
+    expect(seatdOutput(program)).toBe("published");
+
+    // The fixture updater compares only versions, and this one is already installed: the recut is
+    // not reachable that way, and seatd stays as it was. (An attesting gh, so the stage gets as far as the version.)
+    sb.installStubGh("ok");
+    const upgrade = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--to", `v${r2.gatewayVersion}`], {
+      cwd: sb.box.work,
+      env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      timeoutMs: 120_000,
+    });
+    expect(upgrade.code, upgrade.text).toBe(0);
+    expect(upgrade.text).toContain(`${r2.gatewayVersion} is already installed`);
+    expect(seatdRequests()).toBe(0);
+    expect(seatdOutput(program)).toBe("published");
+    sb.installStubGh("missing-attestation");
+
+    // Re-running the installer with a seatd archive that fails its checksum: the install lands, the failure is said
+    // with the command to retry, and the launchable seatd is exactly what it was.
+    r2.corruptSeatd = true;
+    const failed = await pipedInstall(sb);
+    expect(failed.code, failed.text).toBe(0);
+    expect(failed.text.toLowerCase()).toContain("checksum");
+    expect(failed.text).toContain("splice setup --update");
+    expect(seatdRequests()).toBe(1);
+    expect(seatdOutput(program)).toBe("published");
+    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion, pinnedReceipt()))).toBe(false);
+    expect(readdirSync(join(sb.box.share, "seatd")).filter((n) => n.startsWith(".staging-"))).toEqual([]);
+
+    // The same command with a good archive: the jar is verified and landed first, then seatd is replaced with no
+    // question, the old bundle kept for rollback.
+    r2.corruptSeatd = false;
+    r2.resetRequests();
+    const refreshed = await pipedInstall(sb);
+    expect(refreshed.code, refreshed.text).toBe(0);
+    expect(refreshed.text).not.toContain("Install seatd?");
+    const verified = refreshed.text.indexOf("verifying sha256");
+    const installedSeatd = refreshed.text.indexOf(`Installed seatd ${r2.seatdVersion}`);
+    expect(verified).toBeGreaterThanOrEqual(0);
+    expect(installedSeatd).toBeGreaterThan(verified);
+    expect(seatdRequests()).toBe(1);
+    expect(seatdOutput(program)).toBe(`${r2.seatdVersion} ${currentSeatdPlatform()}`);
+    assertSeatdBundleInstalled(sb);
+    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion, pinnedReceipt()))).toBe(true);
+    const saved = readdirSync(join(sb.box.share, "seatd", ".rollback"));
+    expect(saved.length).toBe(1);
+    expect(seatdOutput(join(sb.box.share, "seatd", ".rollback", saved[0]!, "seatd"))).toBe("published");
+    expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("opted_in");
+
+    // The shell installer re-fetches Splice artifacts, but no seatd archive should be requested again.
+    r2.resetRequests();
+    const again = await pipedInstall(sb);
+    expect(again.code, again.text).toBe(0);
+    expect(seatdRequests()).toBe(0);
+    expect(readdirSync(join(sb.box.share, "seatd", ".rollback")).length).toBe(1);
+    expect(seatdOutput(program)).toBe(`${r2.seatdVersion} ${currentSeatdPlatform()}`);
+  }, 360_000);
+
+  // ── 8b. Someone who never took seatd is not given it by a recut ───────────────────────────────
+  test("8b. re-running install.sh over a same-version install does not fetch seatd for someone who never took it", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    const program = seedPublishedSeatd(sb);
+    writeFileSync(join(sb.state, "seatd.json"), '{"choice":"declined"}\n');
+
+    const run = await pipedInstall(sb);
+    expect(run.code, run.text).toBe(0);
+    expect(seatdRequests()).toBe(0);
+    expect(seatdOutput(program)).toBe("published");
+    expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");
+  }, 150_000);
 });

@@ -24,12 +24,14 @@ internal enum class DesktopMode(val wire: String) {
     OFF("off"),
     STANDARD("standard"),
     APP("app"),
+    SIDE_BY_SIDE("side_by_side"),
     OTHER("other"),
     ;
 
     /** This mode in words, where [other] names the configuration that decides Desktop's provider in [OTHER]. */
     fun said(other: String?): String = when (this) {
         APP -> "on: all of Claude Desktop (Chat, Cowork and the Code tab) runs on splice"
+        SIDE_BY_SIDE -> "on via Claude (Splice) side-by-side (your own Claude Desktop stays on claude.ai)"
         STANDARD -> STANDARD_SAID
         OTHER -> "another configuration decides Claude Desktop's provider ($other), so it does not use splice"
         OFF -> "off"
@@ -93,17 +95,26 @@ internal class DesktopAppMode(
         return true
     }
 
+    /** Whether a side-by-side Claude (Splice) profile exists beside the user's default Claude Desktop. */
+    fun hasBeside(): Boolean = library.beside().any { it.appliedOther(null) != null }
+
     /** Which mode Desktop is in: another configuration (or a managed one) decides over splice's own state; then
-     *  splice's configuration applied; then an older splice's environment-store door; else off. */
+     *  splice's configuration applied; then side-by-side Claude (Splice); then an older splice's environment-store door;
+     *  else off. */
     fun mode(): DesktopMode {
         val record = records.get()
         return when {
             other(record) != null -> DesktopMode.OTHER
-            record.on && record.appLibrary != null && record.appId?.let(library::applies) == true -> DesktopMode.APP
-            record.on && record.appLibrary == null -> DesktopMode.STANDARD
-            else -> DesktopMode.OFF
+            !record.on -> DesktopMode.OFF
+            appliesApp(record) -> DesktopMode.APP
+            record.appLibrary != null -> DesktopMode.OFF
+            hasBeside() -> DesktopMode.SIDE_BY_SIDE
+            else -> DesktopMode.STANDARD
         }
     }
+
+    private fun appliesApp(record: DesktopRecord): Boolean =
+        record.appLibrary != null && record.appId?.let(library::applies) == true
 
     /** The name of the configuration Desktop applies that is not splice's, "a managed configuration" for the managed
      *  file; null when Desktop applies splice's or none. */

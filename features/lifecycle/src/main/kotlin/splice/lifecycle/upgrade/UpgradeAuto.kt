@@ -55,7 +55,7 @@ public class UpgradeAuto(
     private val log: LogSink,
 ) {
     private val layout = UpgradeLayout(env)
-    private val channel = ReleaseChannel(env)
+    private val channel = ReleaseChannel()
     private val tried = mutableSetOf<String>()
     private var saidUnmanaged = false
 

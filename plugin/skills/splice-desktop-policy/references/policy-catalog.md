@@ -2,11 +2,11 @@
 
 Authoritative reference derived directly from `DesktopPolicyCatalog.kt`, `DesktopPolicyKind.kt`, `DesktopPolicy.kt`, `ClaudeCodeSetup.kt`, `DesktopPolicyLayers.kt`, and the shipped [ccd-policy.json](ccd-policy.json).
 
-## 1. All 5 Groups & 28 Editable Policy Keys
+## 1. All 5 Groups & 34 Editable Policy Keys
 
 Every key below can be inspected via `GET /api/desktop/policy` and overridden via **Console -> Settings -> Claude Code Desktop Policy** or `PATCH /api/desktop/policy` (persisted in `~/.splice/state/desktop-policy-overrides.json`). Passing `null` in `PATCH` resets that key to its underlying default.
 
-### Group 1: `surfaces` ("Surfaces") — 5 keys
+### Group 1: `surfaces` ("Surfaces") — 9 keys
 
 | Key | Label | Type / Values | Shipped default | Description |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,10 @@ Every key below can be inspected via `GET /api/desktop/policy` and overridden vi
 | `projectsEnabled` | Projects | `boolean` | `true` | Chat and Cowork projects |
 | `scheduledTasksEnabled` | Scheduled tasks | `boolean` | `true` | Tasks that run on a schedule |
 | `skillCreationEnabled` | Skill creation | `boolean` | `true` | Desktop may write new skills |
+| `artifactsEnabled` | Artifacts | `boolean` | `true` | Allow interactive Artifacts in Chat |
+| `artifactsDesignEnabled` | Design | `boolean` | `true` | Allow local Design canvases (requires Artifacts) |
+| `artifactsSlidesEnabled` | Slides | `boolean` | `true` | Allow local Slides decks (requires Artifacts) |
+| `artifactsDesignSystemPlugins` | Design systems | `plugin_refs` (array, max 200 entries; see §2) | unset (`null`) | Design system plugins for Design canvases (`name@marketplace`) |
 
 ### Group 2: `code` ("Code & models") — 5 keys
 
@@ -67,6 +71,7 @@ Every key below can be inspected via `GET /api/desktop/policy` and overridden vi
 - **`enum` (`Choice`):** Exact JSON string from the allowed options list.
 - **`integer` (`WholeNumber`):** Strict JSON integer (not a quoted string) within `[min, max]`.
 - **`hosts` (`Hosts`):** JSON array of up to **200** strings. Each entry (max 253 chars) must be `*`, a hostname (`example.com`), or a wildcard hostname (`*.example.com`), with an optional TCP port `:1`..`:65535`.
+- **`plugin_refs` (`PluginRefs`):** JSON array of up to **200** strings (max 256 chars each) formatted as `name@marketplace` (letters, digits, `_`, `.`, `-` on each side of `@`).
 - **`marketplaces` (`Marketplaces`):** JSON array of up to **200** JSON objects. Each entry requires `source` plus its matching address key, and optional non-blank string `ref` and `path` (no extra keys):
   - `{"source": "github", "repo": "owner/repo", "ref?": "...", "path?": "..."}`
   - `{"source": "url", "url": "https://...", "ref?": "...", "path?": "..."}`

@@ -1,5 +1,6 @@
 package splice.app.cli.setup
 
+import splice.app.capability.SeatdRefresh
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
 import splice.app.seatd.SeatdConsent
@@ -39,7 +40,18 @@ internal class SetupSeatd(
         FAILED(SetupOffer.DECLINED, open = 1),
     }
 
+    /** The consented install brought to this release's pin (SeatdRefresh): null when there was nothing to do, true when
+     *  the pin is in place, false when it failed, which the lines said, with the old install untouched. */
+    fun refresh(): Boolean? {
+        val result = SeatdRefresh(env, installer).run() ?: return null
+        SeatdAdvice.lines(result).forEach(prompts.frame::step)
+        return result !is SeatdInstaller.Result.Failed
+    }
+
     fun update(): UpdateOutcome {
+        // offer() never asks while a launchable seatd is here, so a rebuilt same-version one would go unnoticed; any
+        // other stale install is still asked, because that is a new question about a different version.
+        if (installed()) refresh()?.let { return if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
         val choice = offer() ?: return UpdateOutcome.NOTHING
         val applied = apply(choice)
         return when {

@@ -95,7 +95,7 @@ class GatewayNoHeadsDaemonTest {
         runBlocking {
             try {
                 val without = running(toml(heads = false)) { listed() }
-                assertEquals(listOf("claude-alpha--alpha-1", "claude-xai--grok-fast", "claude-gamma--gamma-1"), without)
+                assertEquals(listOf("claude-alpha--alpha-1", "claude-xai--fast", "claude-gamma--gamma-1"), without)
                 val with = running(toml(heads = true)) { listed() }
                 assertEquals(without, with, "a head block leaves the gateway's list as it was")
             } finally {

@@ -13,33 +13,29 @@ package splice.app.desktop
 
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.DoorModel
-import splice.client.desktop.DoorPickerRow
+import splice.app.desktop.catalog.DoorModelAliases
 import splice.client.desktop.GatewayDiscovery
 import splice.client.desktop.GatewayModel
-import splice.client.models.AnthropicTiers
 
 internal class GatewayModels {
     private val discovery = GatewayDiscovery()
-    private val tiers = AnthropicTiers()
 
-    /** The gateway's models in [lineup], in its picker's order, each labelled as the picker labels it. */
-    fun of(lineup: DesktopLineup): List<GatewayModel> =
-        DoorCatalog(lineup).picker().map { row -> GatewayModel(idOf(lineup, row), row.label, row.described) }
+    /** The gateway's models in [lineup], in its picker's order, each under its one canonical id and carrying its
+     *  deduplicated aliases. */
+    fun of(lineup: DesktopLineup): List<GatewayModel> {
+        val catalog = DoorCatalog(lineup)
+        val aliases = DoorModelAliases(lineup, catalog.desktop)
+        val byId = catalog.desktop.associate { it.desktopId to aliases.of(it) }
+        return catalog.picker().map { row ->
+            val id = discovery.idOf(row.model)
+            GatewayModel(id, row.label, row.described, byId[row.model].orEmpty())
+        }
+    }
 
-    /** The id the gateway lists [selector] by, which a launch hands Claude Code as the model it starts on: a selector
-     *  spelled otherwise matches no row, and Claude Code then shows it as a row of its own beside the one the gateway
-     *  lists (seen on 2.1.329, Nov 19, 2026: `claude--claude-opus-5-5` under the Opus row it folds into). [selector]
-     *  itself when the lineup lists none. */
-    fun idFor(lineup: DesktopLineup, selector: String): String =
-        lineup.find(selector)?.second?.let { idOf(lineup, it) } ?: selector
-
-    private fun idOf(lineup: DesktopLineup, row: DoorPickerRow): String =
-        lineup.models.firstOrNull { it.model == row.model }?.let { idOf(lineup, it) } ?: discovery.idOf(row.model)
-
-    private fun idOf(lineup: DesktopLineup, model: DoorModel): String {
-        val named = tiers.modelOf(model.upstream)
-        val served = named?.let { id -> lineup.models.firstOrNull { tiers.modelOf(it.upstream) == id } }
-        return named?.takeIf { served == model } ?: discovery.idOf(model.model)
+    /** The one canonical id the gateway lists [selector] by, which a launch hands Claude Code as the model it starts
+     *  on. [selector] itself when the lineup lists none. */
+    fun idFor(lineup: DesktopLineup, selector: String): String {
+        val canonical = lineup.canonicalId(selector)
+        return if (canonical != selector || lineup.findAny(selector) != null) discovery.idOf(canonical) else selector
     }
 }

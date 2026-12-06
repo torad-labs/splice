@@ -82,13 +82,13 @@ internal class SetupManagedPolicy(
             }
             is ManagedInstallResult.Installed -> reportInstalled(result)
             is ManagedInstallResult.ManualRequired -> reportFallback(
-                "Automatic merge was skipped: ${result.reason}.",
+                "Automatic merge was skipped: ${result.reason}. $WRAPPER_MISSING_IMPACT",
                 result.commands,
                 ManagedPolicyOutcome.MANUAL_SHOWN,
                 mentionRestart = true,
             )
             is ManagedInstallResult.Failed -> reportFallback(
-                "Could not install managed settings (${result.reason}).",
+                "Could not install managed settings (${result.reason}). $WRAPPER_MISSING_IMPACT",
                 result.commands,
                 ManagedPolicyOutcome.FAILED,
                 mentionRestart = false,
@@ -174,6 +174,9 @@ internal class SetupManagedPolicy(
 private const val MODE_SUDO = "using sudo"
 private const val MODE_DIRECT = "directly"
 private const val KIND_DROP_IN = "drop-in "
+private const val WRAPPER_MISSING_IMPACT =
+    "The Code-tab wrapper was not installed; Chat will use Splice, but the Code tab needs " +
+        "`splice desktop wrapper --install`."
 private val AFTER_CHANGE_SENTENCE = "${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}."
 
 private val POLICY_OPTIONS = listOf(

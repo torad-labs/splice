@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SUMS, readManifest } from "../lib/dist.ts";
 import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts";
@@ -46,7 +46,7 @@ import {
 import { zipEntry } from "../lib/zip.ts";
 
 export const usage =
-  "accept [distDir] [--version X] [--with-seatd]  accept a staged release bundle; --with-seatd requires the reviewed companion";
+  "accept [distDir] [--version X] [--with-seatd] [--recut-from PUBLISHED_DIR]  accept a staged release bundle; --with-seatd requires the reviewed companion";
 
 /** stageRelease snapshots the same task output provider that shadowJar packages. */
 
@@ -81,6 +81,7 @@ function jarVersionOf(jar: string): string {
 export async function accept(argv: readonly string[], repoRoot: string, rehearsalPin?: SeatdPin): Promise<number> {
   let dist: string | undefined;
   let withSeatd = false;
+  let publishedDir: string | undefined;
   let expected = Bun.env.SPLICE_EXPECTED_VERSION ?? "";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -88,6 +89,11 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
       const value = argv[++i];
       if (!value) return fail("release accept: --version needs the version it expects");
       expected = value;
+    } else if (arg === "--recut-from") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) return fail("release accept: --recut-from needs the published bundle directory");
+      publishedDir = resolve(value);
+      withSeatd = true;
     } else if (arg === "--with-seatd") {
       withSeatd = true;
     } else if (arg.startsWith("-")) {
@@ -397,6 +403,13 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   if (restoredJar !== "previous jar\n") return fail("release accept: failed install did not restore previous jar");
   if (restoredShim !== "previous shim\n") return fail("release accept: failed install did not restore previous shim");
 
+  if (publishedDir) {
+    const result = Bun.spawnSync(["bun", "test", "tools/e2e/test/published-recut.test.ts"], {
+      cwd: repoRoot, stdout: "inherit", stderr: "inherit",
+      env: { ...Bun.env, SPLICE_RECUT_FROM: publishedDir, SPLICE_RECUT_DIST: resolve(distDir) },
+    });
+    if (result.exitCode !== 0) return fail("release accept: published-install recut failed");
+  }
   console.log(`release accept: OK (${version})`);
   return 0;
 }

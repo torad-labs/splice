@@ -13,8 +13,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** One model a gateway lists: the id a turn names it by, its name in `/model`, and the line under it. */
-public data class GatewayModel(val id: String, val displayName: String, val description: String)
+/** One model a gateway lists: the id a turn names it by, its name in `/model`, the line under it, and every other
+ *  spelling that resolves to [id] (old prefixes, un-shortened readable names, raw backend ids). */
+public data class GatewayModel(
+    val id: String,
+    val displayName: String,
+    val description: String,
+    val aliases: List<String> = emptyList(),
+)
 
 public class GatewayDiscovery {
     /** Whether Claude Code keeps a discovered [id]: it contains `claude` or `anthropic`, in any case. */
@@ -53,6 +59,7 @@ public class GatewayDiscovery {
         put("display_name", model.displayName)
         put("description", model.description)
         put("created_at", CREATED_AT)
+        if (model.aliases.isNotEmpty()) put("aliases", JsonArray(model.aliases.map(::JsonPrimitive)))
     }
 }
 

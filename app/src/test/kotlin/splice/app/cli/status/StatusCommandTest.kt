@@ -105,11 +105,11 @@ class StatusCommandTest {
 
         val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
 
-        val unknown = "what the gateway serves is unknown: the daemon is not running; `claude` starts it"
+        val unknown = "what the gateway serves is unknown: the daemon is not running; `splice launch claude` starts it"
         assertTrue(out.contains(unknown), out)
         assertFalse(out.lines().any { it.trimStart().startsWith("provider") }, "no table is drawn:\n$out")
         assertFalse(out.contains("ready"), out)
-        assertTrue(out.contains("start    `claude`, then /model to pick a model"), out)
+        assertTrue(out.contains("start    `splice launch claude`, then /model to pick a model"), out)
     }
 
     @Test

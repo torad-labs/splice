@@ -8,8 +8,6 @@ import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.app.plugin.PluginLayResult
 import splice.app.plugin.SplicePlugin
 import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.config.UserHome
 import splice.core.mcp.McpUserRegistry
 import splice.core.terminal.TerminalOutput
@@ -54,10 +52,15 @@ internal class CapabilityAftercare(
 
     /** This runs in the activated jar, where the installer resolves that release's own pin and URL. */
     private fun refreshSeatd(auto: Boolean): List<String> {
-        if (SeatdConsent(env).choice() != SeatdChoice.OPTED_IN) return emptyList()
-        if (seatd.installed() != null || !seatd.hasInstallation()) return emptyList()
-        val result = seatd.install(SeatdAdvice.SETUP)
-        return if (auto) emptyList() else SeatdAdvice.lines(result)
+        val result = SeatdRefresh(env, seatd).run() ?: return emptyList()
+        if (!auto) return SeatdAdvice.lines(result)
+        // The daemon's updater is quiet about a clean refresh, never about what failed or left cleanup debris:
+        // nothing else says the old seatd stayed or names undeleted staging/rollback directories.
+        return when (result) {
+            is SeatdInstaller.Result.AlreadyInstalled -> emptyList()
+            is SeatdInstaller.Result.Installed -> listOfNotNull(result.cleanupNotice)
+            is SeatdInstaller.Result.Failed -> SeatdAdvice.lines(result)
+        }
     }
 
     /** The Antigravity shim install.sh lays (step 4a'), laid where it is missing or stale. */

@@ -47,9 +47,11 @@ export interface LoopbackR2 {
   readonly seatdVersion: string;
   readonly seatdAsset: string;
   readonly seatdPinFile: string;
+  readonly fixtureProgram: string;
   /** Copy of install.sh outside the repo root so release mode (not checkout build) runs. */
   readonly installerCopy: string;
   readonly requests: string[];
+  readonly gets: string[];
   corruptSeatd: boolean;
   resetRequests(): void;
   stop(): void;
@@ -117,7 +119,7 @@ export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFi
   return { repoRoot, jarPath, shimFile, installerPath };
 }
 
-async function sha256File(path: string): Promise<string> {
+export async function sha256File(path: string): Promise<string> {
   const hasher = new Bun.CryptoHasher("sha256");
   const stream = Bun.file(path).stream();
   const reader = stream.getReader();
@@ -178,6 +180,7 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
   const previousVersion = markers.gateway === "0.6.4" ? "0.6.3" : "0.6.4";
   const previousPrefix = `/v${previousVersion}`;
   const requests: string[] = [];
+  const gets: string[] = [];
   const state = { corruptSeatd: false };
 
   const server = Bun.serve({
@@ -186,6 +189,7 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
     fetch(req) {
       const pathname = new URL(req.url).pathname;
       requests.push(pathname);
+      if (req.method === "GET") gets.push(pathname);
 
       if (pathname === "/install.sh") {
         return new Response(Bun.file(installerPath));
@@ -242,8 +246,10 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
     seatdVersion: fixture.pin.version,
     seatdAsset,
     seatdPinFile,
+    fixtureProgram: join(fixture.payloadRoot, `seatd-${fixture.pin.version}-${platformKey}`, "seatd"),
     installerCopy,
     requests,
+    gets,
     get corruptSeatd() {
       return state.corruptSeatd;
     },
@@ -252,6 +258,7 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
     },
     resetRequests() {
       requests.length = 0;
+      gets.length = 0;
     },
     stop() {
       server.stop(true);
@@ -274,7 +281,7 @@ function resolveJavaBinDir(): string {
 }
 
 /** Creates an isolated temp-HOME sandbox with stubbed OS tools (`claude`, `gh`, `sudo`, `systemctl`). */
-export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
+export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: string; seatdPinFile?: string }): EnvSandbox {
   const box = makeSandbox("splice-env-e2e-");
   const state = join(box.dir, "state");
   const configHome = join(box.dir, "config");
@@ -346,7 +353,7 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
       ].join("\n") + "\n",
     );
   };
-  installStubGh("missing-attestation");
+  if (r2.seatdPinFile) installStubGh("missing-attestation");
 
   const installStubDesktopBinary = () => {
     const body =
@@ -368,7 +375,7 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
     const jvmProps = [
       "-Djdk.console=java.base",
       `-Duser.home=${box.home}`,
-      `-Dsplice.seatdPinFile=${r2.seatdPinFile}`,
+      ...(r2.seatdPinFile ? [`-Dsplice.seatdPinFile=${r2.seatdPinFile}`] : []),
       `-Dsplice.managedSettingsDir=${managedDir}`,
       // Always isolate Desktop MDM detection from any host /etc/claude-desktop/managed-settings.json.
       `-Dsplice.desktopManagedFile=${desktopManagedFile}`,
@@ -523,8 +530,10 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
     try {
       const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1000) });
       if (res.ok) {
-        const body = (await res.json()) as { process?: { pid?: number } };
-        if (body.process?.pid) trackedPids.add(body.process.pid);
+        // The daemon names itself in /health's top-level `pid` (ControlHealthReport); `process.pid` is the older spelling.
+        const body = (await res.json()) as { pid?: number; process?: { pid?: number } };
+        const pid = body.pid ?? body.process?.pid;
+        if (pid) trackedPids.add(pid);
       }
     } catch (err) {
       recordHandledError("e2e.env-harness.stop-daemon-health", err);
@@ -570,9 +579,10 @@ export function createEnvSandbox(r2: LoopbackR2): EnvSandbox {
       try {
         const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
         if (res.ok) {
-          const body = (await res.json()) as { ok?: boolean; process?: { pid?: number } };
-          if (body.process?.pid) trackedPids.add(body.process.pid);
-          if (body.ok) return body.process?.pid ?? proc.pid;
+          const body = (await res.json()) as { ok?: boolean; pid?: number; process?: { pid?: number } };
+          const pid = body.pid ?? body.process?.pid;
+          if (pid) trackedPids.add(pid);
+          if (body.ok) return pid ?? proc.pid;
         }
       } catch (err) {
         recordHandledError("e2e.env-harness.start-daemon-health", err);

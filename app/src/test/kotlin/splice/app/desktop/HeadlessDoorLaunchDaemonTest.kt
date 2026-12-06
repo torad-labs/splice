@@ -166,7 +166,7 @@ class HeadlessDoorLaunchDaemonTest {
         val overlayEnv = overlay.getValue("env").jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
         assertEquals(wall.toString(), overlayEnv["API_TIMEOUT_MS"])
         assertEquals("corp.example,127.0.0.1,localhost", overlayEnv["NO_PROXY"])
-        assertEquals("claude-xai--grok-4.7", overlayEnv["ANTHROPIC_MODEL"])
+        assertEquals("claude-xai--4.7", overlayEnv["ANTHROPIC_MODEL"])
     }
 
     private suspend fun checkSessionLabels(mgmt: String, home: Path) {

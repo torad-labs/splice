@@ -28,8 +28,8 @@ const INSTALLER = join(scriptDir, "install.sh");
 writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
 
 const TOOLS = [
-  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf",
+  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cmp", "cp", "mv", "rm",
+  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf", "perl", "mkfifo",
 ];
 
 // Real host tools are immutable symlink targets. Keep each install's fake java/node/claude in its
@@ -38,6 +38,8 @@ const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-shim-pairing-tools-"));
 workspaces.push(TOOL_FARM);
 for (const tool of TOOLS) {
   const real = Bun.which(tool);
+  // `timeout` is optional to the installer (it only bounds `gh auth status`) and is not on a stock Mac.
+  if (!real && tool === "timeout") continue;
   if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
   symlinkSync(real, join(TOOL_FARM, tool));
 }

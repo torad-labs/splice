@@ -125,11 +125,12 @@ class DesktopPeerResilienceTest {
                 val inbox = checkNotNull(factory.open(configDir, pid, "s-agy-1", this))
                 try {
                     val socket = Path.of(checkNotNull(inbox.socketPath))
-                    sendRaw(socket, receiptLine("m-ok", "delivered", null, "uds:/tmp/target.sock"))
-                    sendRaw(socket, receiptLine("m-bad", "dropped", "busy", "uds:/tmp/target.sock"))
                     val spoof = """{"type":"auth","token":"peer-wrong-token"}""" + "\n" +
                         receiptLine("m-spoof", "delivered", null, "uds:/tmp/target.sock")
                     sendRaw(socket, spoof)
+                    sendRaw(socket, receiptLine("m-ok", "delivered", null, "uds:/tmp/target.sock"))
+                    sendRaw(socket, receiptLine("m-bad", "dropped", "busy", "uds:/tmp/target.sock"))
+                    awaitReceipt(mailbox, peerName, "m-ok")
                     awaitReceipt(mailbox, peerName, "m-bad")
                 } finally {
                     inbox.close()

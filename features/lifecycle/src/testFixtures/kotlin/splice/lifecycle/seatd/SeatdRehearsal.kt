@@ -1,5 +1,6 @@
 package splice.lifecycle.seatd
 
+import kotlinx.serialization.json.Json
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.archivers.tar.TarConstants
@@ -41,19 +42,34 @@ public class SeatdRehearsal(private val env: EnvReader) {
     public fun mismatched(): SeatdCompanion = fixture("0.1.0") { _ -> { "altered archive".toByteArray() } }
     public fun missingAsset(): SeatdCompanion = fixture("0.1.0") { _ -> { null } }
 
+    public data class Release(val archive: ByteArray, val pin: String)
+
+    public fun release(version: String, program: String): Release {
+        val platform = SeatdPlatform()
+        val key = requireNotNull(platform.key())
+        val bytes = buildBundleArchive(version, key, platform.linux, program)
+        return Release(bytes, Json.encodeToString(pin(version, key, bytes)))
+    }
+
+    private fun pin(version: String, key: String, archive: ByteArray): SeatdPin {
+        val sum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(archive))
+        return requireNotNull(SeatdPins.bundled).copy(
+            version = version,
+            platforms = mapOf(key to SeatdAsset("seatd-$version-$key.tar.gz", sum)),
+        )
+    }
+
     private fun fixture(version: String, fetchFor: (ByteArray) -> UpgradeFetch): SeatdCompanion {
         val platform = SeatdPlatform()
         val key = requireNotNull(platform.key())
         val archive = buildBundleArchive(version, key, platform.linux)
-        val sum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(archive))
         val installer = SeatdInstaller(env)
-        val pin = requireNotNull(SeatdPins.bundled).copy(
-            version = version,
-            platforms = mapOf(key to SeatdAsset("seatd-$version-$key.tar.gz", sum)),
-        )
+        val pin = pin(version, key, archive)
         val fetch = fetchFor(archive)
         return object : SeatdCompanion by installer {
             override fun installed(): SeatdInstaller.Location? = installer.installed(pin, platform)
+
+            override fun current(): Boolean = installer.current(pin, platform)
 
             override fun install(retryCommand: String): SeatdInstaller.Result =
                 installer.install(pin, platform, retryCommand, fetch)
@@ -61,10 +77,15 @@ public class SeatdRehearsal(private val env: EnvReader) {
     }
 }
 
-private fun buildBundleArchive(version: String, platformKey: String, linux: Boolean): ByteArray {
+private fun buildBundleArchive(
+    version: String,
+    platformKey: String,
+    linux: Boolean,
+    program: String = "seatd\n",
+): ByteArray {
     val prefix = "seatd-$version-$platformKey/"
     val files = linkedMapOf(
-        "seatd" to "seatd\n".toByteArray(),
+        "seatd" to program.toByteArray(),
         "LICENSE" to "MIT (rehearsal fixture)\n".toByteArray(),
         "THIRD_PARTY_NOTICES.md" to "# Fixture notices\n".toByteArray(),
     )

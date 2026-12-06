@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
@@ -39,6 +40,9 @@ private const val HOST_USAGE_EXIT = 64
 
 // why: the stop ends every peer, each removing four files and finishing the line in hand; past this the JVM ends.
 private const val STOP_WAIT_MS = 15_000L
+
+// why: bound peer teardown inside the shutdown hook window so host.json is deleted and host.lock is released promptly.
+private const val PEERS_CLOSE_WAIT_MS = 5_000L
 
 // why: a host of an older build that is making way finishes its stop within this; past it this one leaves.
 private const val HOST_LOCK_WAIT_MS = 20_000L
@@ -134,10 +138,10 @@ internal class PeerHostRun(private val args: List<String>) {
             serve(peers, files, build.version, stop)
         } finally {
             withContext(NonCancellable) {
-                peers.close()
+                withTimeoutOrNull(PEERS_CLOSE_WAIT_MS) { peers.close() }
                 if (files.host()?.pid == self.pid) Files.deleteIfExists(files.hostJson)
                 lock.release()
-                scope.coroutineContext[Job]?.cancelAndJoin()
+                withTimeoutOrNull(PEERS_CLOSE_WAIT_MS) { scope.coroutineContext[Job]?.cancelAndJoin() }
                 stopped.countDown()
             }
         }

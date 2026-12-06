@@ -231,6 +231,33 @@ class LaunchCommandTest {
     }
 
     @Test
+    fun `seatd daemon unavailable exit 4 falls back directly for plain launch and fails for seat flags`(
+        @TempDir tmp: Path,
+    ) {
+        val directCalls = mutableListOf<SeatdInvocation>()
+        val rig = createRig(
+            tmp,
+            RigOptions(
+                seatdPresent = true,
+                directRunner = SeatdRunner { invocation ->
+                    directCalls += invocation
+                    SeatdCommandResult(0, "", "")
+                },
+            ),
+        ) { SeatdCommandResult(4, "", "NO_TOKEN") }
+
+        assertEquals(4, rig.command.run(listOf("claude", "--detach", "--name", "s1")))
+        assertTrue(directCalls.isEmpty())
+
+        rig.stderr.clear()
+        assertEquals(0, rig.command.run(listOf("claude", "--model", "m1", "-p", "hi")))
+        assertEquals(1, directCalls.size)
+        assertEquals("claude-splice", directCalls[0].env["SPLICE_HEAD"])
+        assertEquals(listOf("--model", "m1", "-p", "hi"), directCalls[0].args)
+        assertTrue(rig.stderr.single().contains("seatd daemon is not running; launching claude directly"))
+    }
+
+    @Test
     fun `explicit --direct bypasses seatd even when installed`(@TempDir tmp: Path) {
         val directCalls = mutableListOf<SeatdInvocation>()
         val rig = createRig(

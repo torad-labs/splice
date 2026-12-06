@@ -150,6 +150,7 @@ window.DESKTOP_POLICY = (() => {
       case 'model': ctl.append(modelPicker(k, save)); break;
       case 'auto_mode_rules': ctl.append(autoModeRules(k, save)); break;
       case 'hosts': ctl.append(list(k, save, x => x, text => text)); break;
+      case 'plugin_refs': ctl.append(list(k, save, x => x, text => text)); break;
       case 'marketplaces': ctl.append(list(k, save, market, marketOf)); break;
       case 'import': ctl.append(...importParts(k, save)); break;
       default: ctl.append(h('span', 'faint small', 'Not editable here'));
@@ -424,7 +425,11 @@ window.DESKTOP_POLICY = (() => {
       d.append(h('b', '', show(entry)), rm); items.append(d);
     });
     const add = h('div', 'dp-add'), i = h('input', 'lr-in'); i.spellcheck = false;
-    i.placeholder = k.type === 'hosts' ? 'example.com or *.example.com' : 'owner/repo or https://…/marketplace.json';
+    i.placeholder = k.type === 'hosts'
+      ? 'example.com or *.example.com'
+      : k.type === 'plugin_refs'
+        ? 'name@marketplace'
+        : 'owner/repo or https://…/marketplace.json';
     i.setAttribute('aria-label', 'Add to ' + k.label);
     const b = h('button', 'btn quiet press', 'Add'); b.type = 'button';
     const go = () => { const t = i.value.trim(); if (!t) return; i.blur(); save({ [k.key]: [...now, parse(t)] }); };

@@ -82,7 +82,7 @@ internal class DesktopSwitch(
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named)?.let { return@withLock it }
         val (chosen, why) = starting.of(lineup, named)
-        chosen?.let(lineup::find) ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
+        chosen?.let { picked(lineup, it) } ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
         val tidied = settingsTidy.tidied()
         val replaced = app.putIn(door)
         records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
@@ -96,7 +96,7 @@ internal class DesktopSwitch(
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped
      *  for not being spelled as a selector. Null when it is no id Desktop lists. */
     private fun picked(lineup: DesktopLineup, model: String): String? =
-        lineup.find(model)?.second?.model
+        lineup.findAny(model)?.second?.model
             ?: DoorCatalog(lineup).served.firstOrNull { it.desktopId == model }?.rows?.firstOrNull()?.model
 
     /** Why `on` must change nothing: no provider in the door, a `--model` not in it, or Desktop's library can't take
@@ -119,11 +119,13 @@ internal class DesktopSwitch(
      *  store. */
     suspend fun off(): DesktopAct = lock.withLock {
         val was = records.get().on
+        val beside = app.hasBeside()
         val tidied = settingsTidy.tidied()
         val tookOut = app.takeOut()
         records.update { it.copy(on = false, replaced = null) }
         val said = when {
             tookOut -> "Desktop is off: splice's configuration was taken out of Claude Desktop. $OFF_APP"
+            was && beside -> OFF_SIDE_BY_SIDE
             was -> "$OFF_OLD $LEAVE ${DesktopEnvironment().names.joinToString()} in $DESKTOP_ENV_PLACE"
             else -> "Desktop is already off"
         }
@@ -167,10 +169,11 @@ internal class DesktopSwitch(
         }
         val named = picked(lineup, model) ?: model
         starting.refusal(lineup, named)?.let { return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, it) }
-        records.update { it.copy(defaultModel = named) }
-        if (records.get().on) app.publish(door, lineup, named)
-        val (chosen, why) = starting.of(lineup, named)
-        DesktopAct.Done("desktop starting model set to $named", chosen?.let { "$it ($why)" } ?: why)
+        val canonical = lineup.canonicalId(named)
+        records.update { it.copy(defaultModel = canonical) }
+        if (records.get().on) app.publish(door, lineup, canonical)
+        val (chosen, why) = starting.of(lineup, canonical)
+        DesktopAct.Done("desktop starting model set to $canonical", chosen?.let { "$it ($why)" } ?: why)
     }
 }
 
@@ -199,6 +202,10 @@ private const val NOT_CURRENT = "Claude Desktop's configuration could not be kep
 
 // What `off` says of a door an older splice opened through Desktop's environment variables.
 private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's turns."
+
+// What `off` says when the door was opened only by side-by-side Claude (Splice).
+private const val OFF_SIDE_BY_SIDE =
+    "Desktop is off: the door is closed. Run `splice launch claude-desktop` to reopen Claude (Splice)"
 
 internal const val SEATD_MISSING_CODE = "seatd_missing"
 private const val SEATD_MISSING_REASON =

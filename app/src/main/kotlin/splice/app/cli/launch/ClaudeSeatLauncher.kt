@@ -138,9 +138,25 @@ internal class ClaudeSeatLauncher(
             extraArgs = buildExtraArgs(options, includeModel = !useClaudeProfile, openingPrompt = openingPrompt),
         )
         return if (attachNow) {
-            exitForReply(deps.seatd.start(request))
+            attachOrFallback(request, shim, workDir, options)
         } else {
             launchBackground(request, options, peerBrief, openingPrompt != null, warning)
+        }
+    }
+
+    private fun attachOrFallback(
+        request: SeatStartRequest,
+        shim: Path,
+        workDir: Path,
+        options: ClaudeLaunchOptions,
+    ): Int {
+        val reply = deps.seatd.start(request)
+        val unavailable = reply is SeatdReply.Failed && reply.exitCode == SEATD_DAEMON_UNAVAILABLE_EXIT
+        return if (unavailable && !options.seat.requiresSeatd()) {
+            err.line("splice launch: seatd daemon is not running; launching claude directly")
+            launchDirect(shim, workDir, options)
+        } else {
+            exitForReply(reply)
         }
     }
 
@@ -253,3 +269,6 @@ private const val PEER_BRIEF_MAX_ATTEMPTS = 20
 
 // why: 250ms poll interval keeps peer brief delivery responsive without spinning the control plane.
 private const val PEER_BRIEF_POLL_MS = 250L
+
+// why: seatd exits 4 (NO_TOKEN / transport unreachable) when the seatd daemon is not running on this host.
+private const val SEATD_DAEMON_UNAVAILABLE_EXIT = 4

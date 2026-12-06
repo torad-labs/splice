@@ -193,10 +193,10 @@ internal class GatewayMountTest {
             assertEquals(4, defaultIds.size)
             assertTrue("claude-opus-5-5" in defaultIds)
             assertTrue("claude-sonnet-5-5" in defaultIds)
-            assertTrue("claude-codex--gpt-6.2" in defaultIds)
-            assertTrue("claude-codex--gpt-6.2-codex" in defaultIds)
+            assertTrue("claude-oai--6.2" in defaultIds)
+            assertTrue("claude-oai--6.2-oai" in defaultIds)
             assertFalse("claude-opus-4-6" in defaultIds)
-            assertFalse("claude-codex--gpt-6.1" in defaultIds)
+            assertFalse("claude-oai--6.1" in defaultIds)
 
             // In-flight routing still routes hidden claude-opus-4-6 seamlessly
             val lineup = checkNotNull(daemon.opened?.lineup())
@@ -226,9 +226,9 @@ internal class GatewayMountTest {
             val customRes = patchModels("""{"provider":"codex","mode":"custom","enabled_ids":["gpt-6.2"]}""")
             assertEquals(HttpStatusCode.OK, customRes.status, customRes.bodyAsText())
             val idsAfterCustom = doorModelIds()
-            assertTrue("claude-codex--gpt-6.2" in idsAfterCustom)
-            assertFalse("claude-codex--gpt-6.1" in idsAfterCustom)
-            assertFalse("claude-codex--gpt-6.2-codex" in idsAfterCustom)
+            assertTrue("claude-oai--6.2" in idsAfterCustom)
+            assertFalse("claude-oai--6.1" in idsAfterCustom)
+            assertFalse("claude-oai--6.2-oai" in idsAfterCustom)
 
             // Preset latest restores default latest-per-family selection (4 models)
             val resetRes = patchModels("""{"preset":"latest"}""")
@@ -283,7 +283,7 @@ internal class GatewayMountTest {
         assertEquals(HttpStatusCode.OK, ok.status, ok.bodyAsText())
         val body = jsonObj(ok)
         val terminal = body.getValue("terminal").jsonObject
-        assertEquals("claude-codex--gpt-6.2", terminal.getValue("starting_model_selector").jsonPrimitive.content)
+        assertEquals("claude-oai--6.2", terminal.getValue("starting_model_selector").jsonPrimitive.content)
         val defaults = body.getValue("defaults").jsonObject
         assertEquals("thinking", defaults.getValue("show_reasoning").jsonPrimitive.content)
         assertEquals("concise", defaults.getValue("reasoning_summary").jsonPrimitive.content)

@@ -79,7 +79,7 @@ step "launch recipe: claudex base URL + API_TIMEOUT_MS > 900s" launch_recipe cla
 step "launch recipe: mockchat base URL + API_TIMEOUT_MS > 900s" launch_recipe mockchat "$CONTROL_PORT"
 
 # ── 7b. per-head model roster + window, packaging, the turn key (head_contract in lib.sh) ─────
-step "head contract + packaging: claudex (claude-codex--gpt-5-codex @272k, status line, /login)" head_contract claudex claude-codex--gpt-5-codex 272000 "gpt-5-codex:272000"
+step "head contract + packaging: claudex (claude-oai--5-oai @272k, status line, /login)" head_contract claudex claude-oai--5-oai 272000 "gpt-5-codex:272000"
 step "head contract + packaging: mockchat (claude-mockchat--mock-chat @128k, status line, /login)" head_contract mockchat claude-mockchat--mock-chat 128000 "mock-chat:128000"
 step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, status line, /login)" head_contract mockchat2 claude-mockchat2--mock-chat-2 64000 "mock-chat-2:64000"
 

@@ -118,6 +118,7 @@ internal class PeerHost(
             withTimeoutOrNull(DRAIN_MS) { own.coroutineContext[Job]?.cancelAndJoin() }
             helper.close()
             anchor.destroy()
+            if (anchor.isAlive) anchor.destroyForcibly()
             hosted.remove(name, this)
         }
     }

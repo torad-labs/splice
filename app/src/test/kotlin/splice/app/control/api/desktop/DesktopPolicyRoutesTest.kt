@@ -155,7 +155,7 @@ class DesktopPolicyRoutesTest {
         assertEquals(listOf("surfaces", "code", "extensions", "browser", "experience"), groups.map { it.str("id") })
         val keys = groups.flatMap { g -> g.getValue("keys").jsonArray.map { it.jsonObject } }
             .associateBy { it.str("key") }
-        assertEquals(30, keys.size)
+        assertEquals(34, keys.size)
         val classifier = keys.getValue("autoModeClassifierModel")
         assertEquals("model", classifier.str("type"))
         val servedModels = classifier.getValue("models").jsonArray.map { it.jsonObject.str("id") }
@@ -378,6 +378,43 @@ class DesktopPolicyRoutesTest {
         val afterReset = desktop()
         assertFalse("autoModeClassifierModel" in afterReset)
         assertEquals("true", afterReset.getValue("autoModeRules").jsonObject.str("classifyAllShell"))
+    }
+
+    @Test
+    fun `artifacts Design, Slides, and design system plugins validate, publish, and reset cleanly`() = runBlocking {
+        val snap = json.parseToJsonElement(get().bodyAsText()).jsonObject
+        assertEquals("true", key(snap, "artifactsEnabled").str("default"))
+        assertEquals("true", key(snap, "artifactsDesignEnabled").str("default"))
+        assertEquals("true", key(snap, "artifactsSlidesEnabled").str("default"))
+        assertEquals("plugin_refs", key(snap, "artifactsDesignSystemPlugins").str("type"))
+
+        val initial = desktop()
+        assertEquals("true", initial.str("artifactsEnabled"))
+        assertEquals("true", initial.str("artifactsDesignEnabled"))
+        assertEquals("true", initial.str("artifactsSlidesEnabled"))
+
+        val bad = patch("""{"artifactsDesignSystemPlugins":["missing-marketplace"]}""")
+        assertEquals(HttpStatusCode.BadRequest, bad.status)
+
+        val save = patch(
+            """{"artifactsDesignEnabled":false,"artifactsSlidesEnabled":false,""" +
+                """"artifactsDesignSystemPlugins":["brand-kit@acme-marketplace"]}""",
+        )
+        assertEquals(HttpStatusCode.OK, save.status, save.bodyAsText())
+        val updated = desktop()
+        assertEquals("false", updated.str("artifactsDesignEnabled"))
+        assertEquals("false", updated.str("artifactsSlidesEnabled"))
+        val plugins = updated.getValue("artifactsDesignSystemPlugins").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("brand-kit@acme-marketplace"), plugins)
+
+        val reset = patch(
+            """{"artifactsDesignEnabled":null,"artifactsSlidesEnabled":null,"artifactsDesignSystemPlugins":null}""",
+        )
+        assertEquals(HttpStatusCode.OK, reset.status, reset.bodyAsText())
+        val restored = desktop()
+        assertEquals("true", restored.str("artifactsDesignEnabled"))
+        assertEquals("true", restored.str("artifactsSlidesEnabled"))
+        assertFalse("artifactsDesignSystemPlugins" in restored)
     }
 
     private suspend fun get(): HttpResponse =

@@ -75,6 +75,22 @@ class DesktopSetupTest {
     }
 
     @Test
+    fun `side-by-side profile reports SIDE_BY_SIDE mode instead of legacy STANDARD`() = managedHere {
+        val besideDir = library.parent.parent.resolve("claude-splice/Claude-3p/configLibrary")
+        Files.createDirectories(besideDir)
+        val id = "7148b1a4-cf16-4acb-8147-275ca39063b2"
+        Files.writeString(besideDir.resolve("$id.json"), """{"gatewayUrl":"http://127.0.0.1:3096/door"}""")
+        Files.writeString(
+            besideDir.resolve("_meta.json"),
+            """{"appliedId":"$id","entries":[{"id":"$id","name":"splice"}]}""",
+        )
+        records.update { it.copy(on = true) }
+        assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
+        assertTrue(app.hasBeside())
+        assertTrue(app.mode().said(null).contains("Claude (Splice)"))
+    }
+
+    @Test
     fun `a configuration the person applied meanwhile stays applied when splice's comes out`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")
         records.update { it.copy(on = true) }

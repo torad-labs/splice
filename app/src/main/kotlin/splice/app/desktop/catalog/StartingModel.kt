@@ -24,14 +24,15 @@ internal class StartingModel(
     /** Whether the first provider in the picker comes before the first provider in the door. */
     private val picker: Boolean,
 ) {
-    /** The model a session starts on in [lineup], and which rule chose it; null with no provider in the door. */
+    /** The model a session starts on in [lineup], under its one canonical id, and which rule chose it; null with no
+     *  provider in the door. */
     fun of(lineup: DesktopLineup, named: String? = null): Pair<String?, String> {
-        val last = kept()?.takeIf { lineup.find(it) != null }
+        val last = kept()?.takeIf { lineup.findAny(it) != null }
         val signedIn = lineup.providers.filter { it.usesLogin }
             .let { found -> found.firstOrNull { it.forwardsClientAuth } ?: found.firstOrNull() }
             .takeIf { picker }
         val first = lineup.providers.firstOrNull()
-        return when {
+        val (raw, why) = when {
             named != null -> named to "the --model you named"
             last != null -> last to "the one chosen the last time"
             signedIn != null -> lineup.pinnedOf(signedIn).ifEmpty { null } to
@@ -39,12 +40,15 @@ internal class StartingModel(
             first != null -> lineup.pinnedOf(first).ifEmpty { null } to pinnedOf(first, "door")
             else -> null to "no provider is in the door"
         }
+        return raw?.let(lineup::canonicalId) to why
     }
 
     /** Why `--model` [model] must change nothing: it is not in [lineup]. Null when it is, or none was named. */
     fun refusal(lineup: DesktopLineup, model: String?): String? {
-        if (model == null || lineup.find(model) != null) return null
-        val serves = lineup.models.joinToString { it.model }.ifEmpty { "no model, with no provider in it" }
+        if (model == null || lineup.findAny(model) != null) return null
+        val serves = DoorCatalog(lineup).picker().joinToString { it.model }
+            .ifEmpty { lineup.models.joinToString { lineup.canonicalId(it.model) } }
+            .ifEmpty { "no model, with no provider in it" }
         return "--model $model is not in the door, which serves $serves"
     }
 

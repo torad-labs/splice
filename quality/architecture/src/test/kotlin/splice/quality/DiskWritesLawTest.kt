@@ -500,7 +500,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeLayout.kt" to mapOf(
         "Files.copy(" to 3,
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 2,
+        "Files.move(" to 5,
         "Files.writeString(" to 2,
     ),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeLock.kt" to mapOf("FileChannel.open(" to 1),
@@ -510,9 +510,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.createSymbolicLink(" to 1,
         "Files.newOutputStream(" to 1,
     ),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdExchange.kt" to mapOf("Files.copy(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdStage.kt" to mapOf(
+        "Files.createFile(" to 1,
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
     ),
     // A release asset streamed into its `.part` sibling in the stage and renamed onto its own name once its sha256
     // matches (2026-11-10, replacing UpgradeRelease's whole-file write), in the releases/.staging disk page row.

@@ -40,6 +40,8 @@ internal abstract class UpgradeRig {
     protected var maxWaitMs = 60_000L
 
     /** What /health reports after a restart: the release `current` points at, unless a test pins it. */
+    protected var servingBuild: String? = null
+    protected var fixedServingPid: Long? = null
     protected var servingVersion: ((Path) -> String?)? = null
 
     /** The `gh` CLI as the upgrade sees it: [auth] is `gh auth status`'s exit (127 = gh not installed),
@@ -80,10 +82,17 @@ internal abstract class UpgradeRig {
             fixLeaves?.let { configCheck = it }
             UpgradeExit(0, "")
         }
-        cmd.last() == "version" -> UpgradeExit(0, "splice $reportedVersion\n")
+        cmd.last() == "version" -> UpgradeExit(0, "splice ${versionOf(Path.of(cmd[cmd.indexOf("-jar") + 1]))}\n")
         cmd.contains("doctor") -> UpgradeExit(if ("--json" in cmd) 0 else postUpgradeDoctor, "{}")
         else -> UpgradeExit(0, "")
     }
+
+    private fun versionOf(jar: Path): String =
+        if (Files.isRegularFile(jar) && Files.readAllBytes(jar).contentEquals("old-jar".encodeToByteArray())) {
+            INSTALLED
+        } else {
+            reportedVersion
+        }
 
     protected fun env(home: Path, base: String) = EnvReader { name ->
         when (name) {
@@ -112,7 +121,13 @@ internal abstract class UpgradeRig {
                 verbRestarts++
                 true
             },
-            health = { DaemonHealth(servingVersion?.invoke(home) ?: link(home, "current"), ready = true) },
+            status = DaemonStatusRead(
+                health = {
+                    val pid = fixedServingPid ?: (1L + unitRestarts + verbRestarts)
+                    DaemonHealth(servingVersion?.invoke(home) ?: link(home, "current"), ready = true, pid = pid)
+                },
+                servingBuild = { servingBuild },
+            ),
             pacing = UpgradePacing(pollMs = 1, maxWaitMs = maxWaitMs, confirmPollMs = 1),
             userUnit = "splice.service",
         )

@@ -114,7 +114,7 @@ class UpgradeCheckRoutesTest {
         """.trimIndent()
         val beta = AutoUpdateSettings { AutoUpdatePolicy(enabled = true, beta = true) }
         val onBeta = UpgradeChecks(EnvReader { null }, WallClock { now }, beta).also {
-            it.channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { list.toByteArray() })
+            it.channel = ReleaseChannel(UpgradeFetch { list.toByteArray() })
         }
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1+build.7", read.latest)
@@ -126,7 +126,7 @@ class UpgradeCheckRoutesTest {
         val lists = mutableListOf<String>()
         val beta = AutoUpdateSettings { AutoUpdatePolicy(enabled = true, beta = true) }
         val onBeta = UpgradeChecks(EnvReader { null }, WallClock { now }, beta).also {
-            it.channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { url -> lists += url; list.toByteArray() })
+            it.channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() })
         }
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1-beta.2", read.latest)

@@ -31,12 +31,16 @@ internal class UpgradeActivation(
 
     /** One transaction: the wrapper first (its I/O can fail; nothing is exposed yet), then the
      *  previous/current links, the live jar LAST — and every pointer restored if any step throws,
-     *  so a failure never leaves the daemon on a release the metadata does not name. */
-    fun activate(version: String, from: String): Upgraded<Unit> = layout.versionDir(version).then { dir ->
-        layout.versionDir(from).then { fromDir -> flip(version, from, dir, fromDir) }
-    }
+     *  so a failure never leaves the daemon on a release the metadata does not name. [previous] is
+     *  what the `previous` link should select once [version] is live (normally [from], or the
+     *  original `previous` when putting back after a failed check; null removes the link). */
+    fun activate(version: String, from: String, previous: String? = from): Upgraded<Unit> =
+        layout.versionDir(version).then { dir ->
+            layout.versionDir(from).then { fromDir -> flip(version, previous, dir, fromDir) }
+        }
 
-    private fun flip(version: String, from: String, dir: Path, fromDir: Path): Upgraded<Unit> {
+    private fun flip(version: String, previous: String?, dir: Path, fromDir: Path): Upgraded<Unit> {
+        val from = fromDir.fileName.toString()
         val links = mapOf(
             layout.previous to layout.pointedVersion(layout.previous)?.let(Path::of),
             layout.current to layout.pointedVersion(layout.current)?.let(Path::of),
@@ -53,7 +57,7 @@ internal class UpgradeActivation(
                 fromDir.resolve(EDITED_SHIM),
             )
             hub.swap(dir, fromDir, hubSwapped)
-            point(layout.previous, Path.of(from))
+            if (previous != null) point(layout.previous, Path.of(previous)) else Files.deleteIfExists(layout.previous)
             point(layout.current, Path.of(version))
             point(layout.liveJar, layout.share.relativize(dir.resolve(JAR_ASSET)))
         }
@@ -65,7 +69,8 @@ internal class UpgradeActivation(
                 if (failed.isEmpty()) "$why; $from restored" else "$why; recovery FAILED for $failed",
             )
         }
-        output.line("  $GREEN✓$RESET ${"activated".padEnd(UPGRADE_PAD)} $version ($from kept for --rollback)")
+        val kept = previous?.let { " ($it kept for --rollback)" }.orEmpty()
+        output.line("  $GREEN✓$RESET ${"activated".padEnd(UPGRADE_PAD)} $version$kept")
         if (hubSwapped.isNotEmpty()) hub.swapped()
         return Upgraded.Ok(Unit)
     }

@@ -265,8 +265,9 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         assertNull(installer.installed())
         val path = version(bundled.version)
 
-        val expected = SeatdInstaller.Location(path, bundled.version).takeIf { bundled.reviewed() }
-        assertEquals(expected, installer.installed())
+        assertEquals(path, installer.installed()?.path)
+        assertFalse(installer.current())
+        assertTrue(installer.hasInstallation())
     }
 
     @Test
@@ -308,11 +309,40 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     }
 
     @Test
-    fun `an installed pinned version is kept without downloading or pruning again`() = inHome {
-        val existing = version("1.0.0")
-        version("3.0.0")
+    fun `a full same-version refresh switches launchers and saves their original siblings together`() = inHome {
+        val old = "original executable".toByteArray()
+        val screen = if (platform.linux) "libseatd_screen.so" else "libseatd_screen.dylib"
+        Files.write(version("3.0.0"), old)
+        Files.writeString(target.resolveSibling(screen), "original library")
+        Files.createDirectories(bin)
+        Files.createSymbolicLink(bin.resolve("seatd"), target)
+        Files.createSymbolicLink(bin.resolve("seat"), target.resolveSibling("seat"))
+        publish(archive)
 
-        val result = assertInstanceOf(SeatdInstaller.Result.AlreadyInstalled::class.java, install())
+        Files.newInputStream(target).use { running ->
+            assertInstanceOf(SeatdInstaller.Result.Installed::class.java, install())
+            assertArrayEquals(old, running.readAllBytes())
+        }
+        for (path in listOf(target, targetPipe, bin.resolve("seat"), bin.resolve("seatd"))) {
+            assertArrayEquals(binary, Files.readAllBytes(path))
+        }
+        assertEquals("fixture $screen\n", Files.readString(target.resolveSibling(screen)))
+        val previous = Files.list(share.resolve("seatd/.rollback")).use { it.toList().single() }
+        assertArrayEquals(old, Files.readAllBytes(previous.resolve("seatd-pipe")))
+        assertEquals("original library", Files.readString(previous.resolve(screen)))
+    }
+
+    @Test
+    fun `an installed pinned version is kept without downloading or pruning again`() = inHome {
+        publish(archive)
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, install())
+        val existing = version("1.0.0")
+
+        val offline = UpgradeFetch { error("Matching archive must be usable offline") }
+        val result = assertInstanceOf(
+            SeatdInstaller.Result.AlreadyInstalled::class.java,
+            installer.install(pin, platform, retry, offline),
+        )
 
         assertEquals(SeatdInstaller.Location(target, "3.0.0"), result.location)
         assertArrayEquals(binary, Files.readAllBytes(target))

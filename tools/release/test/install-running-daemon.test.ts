@@ -27,10 +27,10 @@ writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
 
 const TOOLS = [
   "bash", "env", "sh", "uname", "curl", "grep", "sed", "awk", "mktemp", "cp", "mv", "rm", "ln", "readlink", "install",
-  "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf",
+  "cmp", "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo",
 ];
 
-const RELEASE = "9.9.9";
+const RELEASE = "0.7.0";
 // Paired with the fake jar's `shim-version` and `version`; install.sh refuses a pair that does not match.
 const SHIM = `#!/usr/bin/env node\n// splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "${RELEASE}";\n`;
 const OPENED = `the ${RELEASE} jar the running daemon opened\n`;
@@ -70,7 +70,8 @@ esac
   writeFileSync(join(release, "splice-launch"), SHIM);
   symlinkSync(RELEASE, join(share, "releases", "current"));
   symlinkSync(join("releases", RELEASE, "splice.jar"), join(share, "splice.jar"));
-  writeFileSync(join(share, "splice-launch"), SHIM);
+  writeFileSync(join(share, "splice-launch"), SHIM + "// published\n");
+  for (const name of ["splice-mcp-holder", "splice-mcp-front"]) writeFileSync(join(share, name), name);
   writeFileSync(join(share, "managed-install"), "splice upgrade\n");
   const candidate = join(dir, "candidate");
   mkdirSync(candidate);
@@ -114,6 +115,14 @@ describe("install.sh over a release `splice upgrade` made current", () => {
       // The install still lands: the live jar and the release's kept copy are the new build.
       expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(REBUILT);
       expect(readFileSync(join(box.share, "releases", RELEASE, "splice.jar"), "utf8")).toBe(REBUILT);
+      const repeat = await install(box);
+      expect(repeat.code, repeat.out).toBe(0);
+      const previous = join(box.share, "releases", "previous");
+      expect(readFileSync(join(previous, "splice.jar"), "utf8")).toBe(OPENED);
+      expect(readFileSync(join(previous, "splice-launch"), "utf8")).toBe(SHIM + "// published\n");
+      for (const name of ["splice-mcp-holder", "splice-mcp-front"]) {
+        expect(readFileSync(join(previous, name), "utf8")).toBe(name);
+      }
     } finally {
       closeSync(daemonJar);
     }

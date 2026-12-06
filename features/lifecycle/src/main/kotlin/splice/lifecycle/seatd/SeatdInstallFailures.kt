@@ -43,6 +43,12 @@ internal class SeatdInstallFailures(private val retryCommand: String) {
         "Could not download seatd from Splice $GATEWAY_VERSION. Check your connection and run `$retryCommand`.",
     )
 
+    fun atomicActivation(folder: Path, detail: String? = null): Failed = Failed(
+        Failure.ATOMIC_ACTIVATION_FAILED,
+        "Could not atomically activate seatd at $folder. The existing installation was not changed. " +
+            listOfNotNull(detail, "Retry with `$retryCommand`.").joinToString(". "),
+    )
+
     fun notWritable(folder: Path): Failed = Failed(
         Failure.NOT_WRITABLE,
         "Cannot install seatd in $folder. Make sure the folder is writable, allows executables, " +

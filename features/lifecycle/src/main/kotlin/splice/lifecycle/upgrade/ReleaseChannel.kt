@@ -8,14 +8,13 @@ package splice.lifecycle.upgrade
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.lifecycle.release.ReleaseDirectories
 
 // why: every published release, newest first (tools/release/src/lib/downloads.ts writes it, the site never caches it).
 private const val RELEASES_LIST = "$RELEASE_SITE/releases.json"
 
-internal class ReleaseChannel(env: EnvReader, private val fetch: UpgradeFetch = JdkUpgradeFetch()) {
-    private val layout = UpgradeLayout(env)
+internal class ReleaseChannel(private val fetch: UpgradeFetch = JdkUpgradeFetch()) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** The highest published version on the channel: never a draft, and a prerelease only when [beta]. */
@@ -30,7 +29,7 @@ internal class ReleaseChannel(env: EnvReader, private val fetch: UpgradeFetch = 
             .filter { JsonScalars.str(it, "draft") == "false" }
             .filter { beta || JsonScalars.str(it, "prerelease") == "false" }
             .mapNotNull { JsonScalars.str(it, "tag_name")?.removePrefix("v") }
-            .filter(layout::isVersion)
+            .filter(ReleaseDirectories::isVersion)
             .maxByOrNull(::ReleaseOrder)
         return newest?.let { Upgraded.Ok(it) } ?: Upgraded.Refused("the releases list names no release on this channel")
     }

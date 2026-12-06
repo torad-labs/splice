@@ -25,6 +25,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -146,7 +147,8 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
         val to = request.to
         return when {
             request.rollback && to != null -> "A rollback returns to the previous release, so it takes no version."
-            to != null && !layout.isVersion(to.removePrefix("v")) -> "The version must be a release number like v0.4.1."
+            to != null && !ReleaseDirectories.isVersion(to.removePrefix("v")) ->
+                "The version must be a release number like v0.4.1."
             else -> null
         }
     }

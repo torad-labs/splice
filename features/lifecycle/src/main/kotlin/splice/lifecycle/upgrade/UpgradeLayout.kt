@@ -10,12 +10,19 @@ package splice.lifecycle.upgrade
 
 import splice.core.GATEWAY_VERSION
 import splice.core.config.StatePaths
+import splice.core.terminal.RESET
+import splice.core.terminal.TerminalOutput
+import splice.core.terminal.YELLOW
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.SafeFailureText
 import splice.launch.install.InstallLayout
 import splice.lifecycle.hub.HubUnits
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.units.SpliceUnits
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
@@ -25,6 +32,7 @@ internal const val SHIM_ASSET = "splice-launch"
 /** Where an upgrade saves a live shim that differed from its release's copy (UpgradeWrapper). */
 internal const val EDITED_SHIM = "splice-launch.edited"
 private const val STAGING_PREFIX = ".staging-"
+private const val ASIDE_PREFIX = ".displaced-"
 internal const val UPGRADE_PAD = 11
 private const val CURRENT_LINK = "current"
 private const val PREVIOUS_LINK = "previous"
@@ -71,14 +79,11 @@ internal class UpgradeLayout(
      *  "..", an absolute path, a leading zero or an empty identifier is refused BEFORE a path is built,
      *  whoever supplies it — a candidate jar's version line, --to, or a previous link's target. */
     fun versionDir(version: String): Upgraded<Path> =
-        if (isVersion(version)) {
+        if (ReleaseDirectories.isVersion(version)) {
             Upgraded.Ok(releases.resolve(version))
         } else {
             Upgraded.Refused("release version '$version' is not a normalized SemVer version")
         }
-
-    /** Whether [version] is one normalized SemVer segment: what [versionDir] accepts. */
-    fun isVersion(version: String): Boolean = ReleaseDirectories.isVersion(version)
 
     fun stagingDir(): Path = releases.resolve("$STAGING_PREFIX${ProcessHandle.current().pid()}")
 
@@ -128,16 +133,48 @@ internal class UpgradeLayout(
     }
 
     /** Every release directory that is neither current nor previous, oldest debris included — but
-     *  never the staging directory of an upgrade that is still running (its pid is alive). */
+     *  never the staging directory of an upgrade that is still running (its pid is alive). A folder that
+     *  [setAside] moved out of the way is debris too, once its upgrade has settled. */
     fun prunable(): List<Path> {
         val keep = setOfNotNull(pointedVersion(current), pointedVersion(previous))
-        return ReleaseDirectories.children(releases)
-            .filter { it.fileName.toString() !in keep && !liveStaging(it.fileName.toString()) }
+        return ReleaseDirectories.children(releases).filter { dir ->
+            val name = dir.fileName.toString()
+            val pid = name.removePrefix(STAGING_PREFIX).takeIf { name.startsWith(STAGING_PREFIX) }?.toLongOrNull()
+            val liveStaging = pid != null && ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+            name !in keep && !liveStaging
+        }
     }
 
-    private fun liveStaging(name: String): Boolean {
-        val pid = name.removePrefix(STAGING_PREFIX).takeIf { name.startsWith(STAGING_PREFIX) }?.toLongOrNull()
-        return pid != null && ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+    /** Makes room for a replacement of release folder [dir] without ever leaving its name empty for long: a folder is
+     *  renamed out of the way and returned, so [settleAside] can put it back; anything else in the way is discarded. */
+    fun setAside(dir: Path): Path? {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            discard(dir)
+            return null
+        }
+        val aside = releases.resolve("$ASIDE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
+        Files.move(dir, aside, StandardCopyOption.ATOMIC_MOVE)
+        return aside
+    }
+
+    /** Ends [setAside] once the replacement in [dir] is known to have been [activated] or not. An activated
+     *  replacement keeps its name and the old folder goes. One that was not activated, under a name `current` or
+     *  `previous` still selects, gives the name back to the old folder: a pointer must keep naming the build it named. */
+    fun settleAside(dir: Path, aside: Path?, activated: Boolean) {
+        if (aside == null) return
+        val keep = setOfNotNull(pointedVersion(current), pointedVersion(previous))
+        if (activated || dir.fileName.toString() !in keep) {
+            discard(aside)
+            return
+        }
+        val replacement = setAside(dir)
+        try {
+            Files.move(aside, dir, StandardCopyOption.ATOMIC_MOVE)
+        } catch (failure: IOException) {
+            if (replacement != null) Files.move(replacement, dir, StandardCopyOption.ATOMIC_MOVE)
+            throw failure
+        }
+        replacement?.let(::discard)
     }
 
     fun discard(path: Path) = ReleaseDirectories.discard(path)
@@ -163,6 +200,18 @@ internal class RejectedReleases(private val file: Path) {
 
     fun reject(version: String) {
         if (!has(version)) write(read() + version)
+    }
+
+    /** Records [version] as refused; a state folder that cannot be written is said, never a reason to stop. */
+    fun recordRefusal(version: String, output: TerminalOutput) {
+        val label = "refused".padEnd(UPGRADE_PAD)
+        Cancellables.runCatchingBestEffort { reject(version) }.fold(
+            onSuccess = { output.line("  $label $version; auto-update will not install it again") },
+            onFailure = {
+                val why = SafeFailureText.render(it)
+                output.line("  $YELLOW!$RESET ${"unrecorded".padEnd(UPGRADE_PAD)} $version ($why)")
+            },
+        )
     }
 
     /** A release installed and confirmed after all, by `--to`, is no longer refused. */

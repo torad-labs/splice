@@ -183,6 +183,22 @@ else
   echo "splice: no Java 21+ on this machine; splice will download its own (Eclipse Temurin $TEMURIN_RELEASE)"
 fi
 
+# perl is the one tool that can take the lock `splice upgrade` holds (take_lock, below), so, like Java, it is a hard
+# requirement: without it the install would write the live jar beside a running upgrade.
+if command -v perl >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+  echo "splice: ✓ perl"
+else
+  echo "splice: ✗ perl (or mkfifo) not found — the installer takes the lock splice upgrade takes, and only perl can"
+  if ! offer_fix "perl" "$(runtime_fix perl https://www.perl.org)"; then
+    echo "splice: perl is required to continue — install it and re-run" >&2
+    exit 1
+  fi
+  if ! command -v perl >/dev/null 2>&1 || ! command -v mkfifo >/dev/null 2>&1; then
+    echo "splice: perl is still not found — open a new shell and re-run" >&2
+    exit 1
+  fi
+fi
+
 RUNTIME_GAPS=0
 check_runtime() {
   local cmd="$1" why="$2" fix="$3"
@@ -211,6 +227,7 @@ HUB_PLATFORM=0
 if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then HUB_PLATFORM=1; fi
 HUB_TMP_DIR=""
 HUB_INSTALLED=0
+HUB_MUTATED=0
 
 mkdir -p "$SHARE_DIR" "$BIN_DIR"
 JAR_TMP="$(mktemp "${SHARE_DIR}/.splice.jar.XXXXXX")"
@@ -222,14 +239,321 @@ SUMS_TMP=""
 # Set by roll_back when the previous installation could not be put back: the backups are then the
 # only copy of it, so the EXIT trap leaves them for the operator (V4-299).
 KEEP_BACKUPS=0
+# Set once the live install is being changed and cleared when the change is complete or has been put back. An exit
+# in between (a command that failed under `set -e`, a signal) puts the previous installation back by itself, so no
+# way of stopping leaves a live jar without the release state that names it.
+MUTATING=0
 cleanup() {
+  # A second signal while the install is being put back must not stop the put-back halfway.
+  trap '' INT TERM HUP QUIT
+  if [ "$MUTATING" = 1 ]; then
+    MUTATING=0
+    if restore_previous_artifacts; then
+      echo "splice: the install stopped before it finished; previous installation restored" >&2
+    else
+      KEEP_BACKUPS=1
+      echo "splice: the install stopped before it finished and the previous installation could NOT be restored." \
+        "Finish it by hand:" >&2
+      printf '%s' "$RESTORE_BY_HAND" >&2
+    fi
+  fi
   rm -f "$JAR_TMP" "$SHIM_TMP"
   [ "$KEEP_BACKUPS" = 1 ] || rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
   [ -z "$HUB_TMP_DIR" ] || [ "$KEEP_BACKUPS" = 1 ] || rm -rf "$HUB_TMP_DIR"
   [ -z "$SUMS_TMP" ] || rm -f "$SUMS_TMP"
   [ -z "${JAVA_FETCH_TMP:-}" ] || rm -rf "$JAVA_FETCH_TMP"
+  remove_staging
+  release_lock
 }
 trap cleanup EXIT
+
+# ── One writer to the install at a time ────────────────────────────────────────────────────────
+# `splice upgrade` holds a Java file lock on releases/.upgrade.lock for the whole of its work (UpgradeLock.kt), and this
+# script writes the same live jar, launcher and release links, so it takes THAT lock: a POSIX record lock, the one kind
+# Java's FileChannel.tryLock takes and the one kind a shell has no command for. A small perl process takes it (perl's
+# fcntl, with the platform's own struct flock), holds it for as long as this script runs, and goes with it: the lock is
+# released when the helper exits, which it does the moment this script does, however it ends. Where the helper cannot
+# take the lock (no perl, a platform whose struct flock is not known, a 32-bit perl) the install stops before it
+# changes anything. The layouts known are the 64-bit Linux ones of x86_64 and aarch64 (the kernel's generic struct, which
+# musl and glibc share) and macOS's (BSD order); a layout guessed for another platform could lock the wrong bytes and
+# still say "locked", so any other platform is unsupported; the alternative is writing beside a running upgrade.
+# The helper prints one word: locked, busy (another process holds the lock), unsupported or error.
+LOCK_FILE="${SHARE_DIR}/releases/.upgrade.lock"
+LOCK_HELPER='
+use strict;
+use warnings;
+use Config;
+use Fcntl qw(O_WRONLY O_CREAT F_SETLK F_WRLCK SEEK_SET);
+$| = 1;
+my ($path) = @ARGV;
+my $parent = getppid();
+my $whole_file;
+if ($Config{ivsize} != 8 || $Config{ptrsize} != 8) {
+  print "unsupported\n";
+  exit 2;
+} elsif ($^O eq "linux" && $Config{archname} =~ /^(x86_64|aarch64)-/) {
+  $whole_file = pack("s s x4 q q l x4", F_WRLCK, SEEK_SET, 0, 0, 0);
+} elsif ($^O eq "darwin") {
+  $whole_file = pack("q q l s s", 0, 0, 0, F_WRLCK, SEEK_SET);
+} else {
+  print "unsupported\n";
+  exit 2;
+}
+sysopen(my $fh, $path, O_WRONLY | O_CREAT, 0644) or do { print "error\n"; exit 3; };
+if (!fcntl($fh, F_SETLK, $whole_file)) {
+  print(($!{EAGAIN} || $!{EACCES}) ? "busy\n" : "error\n");
+  exit 1;
+}
+$SIG{INT} = $SIG{HUP} = $SIG{QUIT} = "IGNORE";
+$SIG{TERM} = sub { exit 0 };
+print "locked\n";
+while (getppid() == $parent) { select(undef, undef, undef, 0.25); }
+'
+LOCK_PID=""
+LOCK_DIR=""
+LOCK_REPLY=""
+
+# take_lock — sets LOCK_REPLY to what the helper said; returns 0 only when it said locked.
+take_lock() {
+  LOCK_REPLY=""
+  mkdir -p "${SHARE_DIR}/releases" || return 1
+  LOCK_DIR="$(mktemp -d "${SHARE_DIR}/.splice-lock.XXXXXX")" || return 1
+  mkfifo "${LOCK_DIR}/reply" || return 1
+  perl -e "$LOCK_HELPER" "$LOCK_FILE" </dev/null >"${LOCK_DIR}/reply" 2>/dev/null &
+  LOCK_PID=$!
+  # The helper opens the pipe for writing only once this read opens it, and a perl that could not start closes it.
+  read -r LOCK_REPLY <"${LOCK_DIR}/reply" || LOCK_REPLY=""
+  if [ "$LOCK_REPLY" = locked ]; then return 0; fi
+  release_lock
+  return 1
+}
+
+# release_lock — the helper ends and with it the lock, before this returns.
+release_lock() {
+  local pid="$LOCK_PID"
+  LOCK_PID=""
+  if [ -n "$pid" ]; then
+    if kill "$pid" 2>/dev/null; then :; fi
+    if wait "$pid" 2>/dev/null; then :; fi
+  fi
+  [ -z "$LOCK_DIR" ] || rm -rf "$LOCK_DIR"
+  LOCK_DIR=""
+}
+
+# ── Release state: slots and links ─────────────────────────────────────────────────────────────
+# A slot is a folder under releases/ holding one complete build, and `current` and `previous` are links naming slots.
+# A slot appears whole, by one rename of a staged folder. A slot that is replaced is renamed aside first and kept until
+# the install is complete, and a link is read back after it is written. A failure anywhere puts every link, slot and
+# live file back as it was (undo_publication, then restore_previous_artifacts).
+REL="${SHARE_DIR}/releases"
+CURRENT_LINK="${REL}/current"
+PREVIOUS_LINK="${REL}/previous"
+NL=$'\n'
+ORIG_CURRENT=""
+ORIG_PREVIOUS=""
+MOVED_CURRENT=0
+MOVED_PREVIOUS=0
+ORIG_JAVA_LINK=""
+MOVED_JAVA_LINK=0
+JAVA_STAGED_HOME=""
+JAVA_TARGET_HOME=""
+JAVA_TARGET_BIN=""
+JAVA_HOME_ASIDE=""
+JAVA_HOME_INSTALLED=""
+STAGING_DIRS=()     # staging folders to remove at exit
+MADE_SLOTS=()       # slots this run created
+SET_ASIDE_DIRS=()   # displaced copies of slots this run replaced (paired by index with SET_ASIDE_SLOTS)
+SET_ASIDE_SLOTS=()  # original slot paths for SET_ASIDE_DIRS
+
+# by_hand <command> — one more command the operator runs to finish a put-back that failed.
+by_hand() {
+  RESTORE_BY_HAND="${RESTORE_BY_HAND}  $1${NL}"
+}
+
+# pointer_state <link> — link:<target>, none, or other (something that is not a link is in the way).
+pointer_state() {
+  if [ -L "$1" ]; then
+    printf 'link:%s' "$(readlink "$1")"
+  elif [ -e "$1" ]; then
+    printf 'other'
+  else
+    printf 'none'
+  fi
+}
+
+# set_pointer <current|previous> <slot> — the link names the slot, read back. Only a link, or nothing, is replaced.
+set_pointer() {
+  local link="${REL}/$1"
+  [ "$(pointer_state "$link")" != other ] || return 1
+  case "$1" in
+    current) MOVED_CURRENT=1 ;;
+    previous) MOVED_PREVIOUS=1 ;;
+  esac
+  ln -sfn "$2" "$link" || return 1
+  [ "$(readlink "$link")" = "$2" ]
+}
+
+# restore_pointer <current|previous> <pointer_state it had>
+restore_pointer() {
+  local link="${REL}/$1" target="${2#link:}"
+  case "$2" in
+    link:*)
+      if ln -sfn "$target" "$link" && [ "$(readlink "$link")" = "$target" ]; then return 0; fi
+      by_hand "ln -sfn '$target' '$link'" ;;
+    none) rm -f "$link" || by_hand "rm -f '$link'" ;;
+  esac
+}
+
+# plain_slot_name <name> — one folder name, no path in it.
+plain_slot_name() {
+  case "$1" in
+    '' | */* | .*) return 1 ;;
+  esac
+}
+
+# slot_matches <dir> <jar> <launcher|""> <holder|""> <front|""> — <dir> already holds exactly these files. A file not
+# named is not compared, so extras a slot carries (splice-launch.edited, a hub pair) are not a difference.
+slot_matches() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  cmp -s "$2" "$1/splice.jar" || return 1
+  [ -z "$3" ] || cmp -s "$3" "$1/splice-launch" || return 1
+  [ -z "$4" ] || cmp -s "$4" "$1/splice-mcp-holder" || return 1
+  [ -z "$5" ] || cmp -s "$5" "$1/splice-mcp-front" || return 1
+}
+
+# publish_slot <slot> <jar> <launcher|""> <holder|""> <front|""> — <slot> comes to hold these files, whole. A slot that
+# already holds them is left alone. Otherwise the slot is built beside it, from a copy of what it holds so that extras
+# survive, checked, and swapped in by renames; the folder it replaces is kept aside, never rewritten in place.
+publish_slot() {
+  local slot="$1" stage aside
+  if slot_matches "$@"; then return 0; fi
+  if [ -L "$slot" ] || { [ -e "$slot" ] && [ ! -d "$slot" ]; }; then return 1; fi
+  stage="$(mktemp -d "${REL}/.staging-install.XXXXXXXX")" || return 1
+  STAGING_DIRS+=("$stage")
+  if [ -d "$slot" ]; then cp -Rp "$slot/." "$stage/" || return 1; fi
+  cp -p "$2" "$stage/splice.jar" || return 1
+  [ -z "$3" ] || cp -p "$3" "$stage/splice-launch" || return 1
+  [ -z "$4" ] || cp -p "$4" "$stage/splice-mcp-holder" || return 1
+  [ -z "$5" ] || cp -p "$5" "$stage/splice-mcp-front" || return 1
+  slot_matches "$stage" "$2" "$3" "$4" "$5" || return 1
+  if [ -e "$slot" ]; then
+    aside="${REL}/.displaced-install.$$.${RANDOM}${RANDOM}"
+    while [ -e "$aside" ]; do
+      aside="${REL}/.displaced-install.$$.${RANDOM}${RANDOM}"
+    done
+    # Record the displaced copy BEFORE renaming so a signal between renames still puts it back.
+    SET_ASIDE_DIRS+=("$aside")
+    SET_ASIDE_SLOTS+=("$slot")
+    mv "$slot" "$aside" || return 1
+    mv "$stage" "$slot" || return 1
+  else
+    MADE_SLOTS+=("$slot")
+    mv "$stage" "$slot" || return 1
+  fi
+}
+
+# saved_hub_source <asset> — the hub program the install being replaced had, or nothing.
+saved_hub_source() {
+  if [ -n "$HUB_TMP_DIR" ] && [ -f "$HUB_TMP_DIR/$1.previous" ]; then
+    printf '%s' "$HUB_TMP_DIR/$1.previous"
+  elif [ "$HUB_MUTATED" != 1 ] && [ -f "$SHARE_DIR/$1" ]; then
+    printf '%s' "$SHARE_DIR/$1"
+  fi
+}
+
+# remove_staging — the staged folders still there (a slot that was swapped in is no longer at its staging path).
+remove_staging() {
+  local i=0 dir
+  while [ "$i" -lt "${#STAGING_DIRS[@]}" ]; do
+    dir="${STAGING_DIRS[$i]}"
+    [ -z "$dir" ] || rm -rf "$dir"
+    i=$((i + 1))
+  done
+  STAGING_DIRS=()
+}
+
+# settle_publication — the install is whole: the slots it replaced are not needed back, and nothing is left to undo.
+settle_publication() {
+  local i=0 aside
+  while [ "$i" -lt "${#SET_ASIDE_DIRS[@]}" ]; do
+    aside="${SET_ASIDE_DIRS[$i]}"
+    if [ -n "$aside" ] && [ -e "$aside" ]; then
+      rm -rf "$aside" ||
+        echo "splice: warning: could not remove $aside; splice upgrade removes it with the other old releases" >&2
+    fi
+    i=$((i + 1))
+  done
+  if [ -n "$JAVA_HOME_ASIDE" ] && [ -e "$JAVA_HOME_ASIDE" ]; then
+    rm -rf "$JAVA_HOME_ASIDE" ||
+      echo "splice: warning: could not remove $JAVA_HOME_ASIDE" >&2
+  fi
+  SET_ASIDE_DIRS=()
+  SET_ASIDE_SLOTS=()
+  MADE_SLOTS=()
+  MOVED_CURRENT=0
+  MOVED_PREVIOUS=0
+  JAVA_HOME_ASIDE=""
+  JAVA_HOME_INSTALLED=""
+  MOVED_JAVA_LINK=0
+}
+
+# restore_link <path> <pointer_state it had>
+restore_link() {
+  local link="$1" target="${2#link:}"
+  case "$2" in
+    link:*)
+      if ln -sfn "$target" "$link" && [ "$(readlink "$link")" = "$target" ]; then return 0; fi
+      by_hand "ln -sfn '$target' '$link'" ;;
+    none) rm -f "$link" || by_hand "rm -f '$link'" ;;
+  esac
+}
+
+# undo_publication — links, then replaced slots, then slots this run created, then Java link/runtime, put back or
+# removed. Each step that fails is added to RESTORE_BY_HAND.
+undo_publication() {
+  local i aside slot
+  if [ "$MOVED_PREVIOUS" = 1 ]; then restore_pointer previous "$ORIG_PREVIOUS"; fi
+  if [ "$MOVED_CURRENT" = 1 ]; then restore_pointer current "$ORIG_CURRENT"; fi
+  MOVED_PREVIOUS=0
+  MOVED_CURRENT=0
+  i=$((${#SET_ASIDE_DIRS[@]} - 1))
+  while [ "$i" -ge 0 ]; do
+    aside="${SET_ASIDE_DIRS[$i]}"
+    slot="${SET_ASIDE_SLOTS[$i]}"
+    if [ -n "$aside" ] && [ -n "$slot" ] && [ -e "$aside" ]; then
+      if rm -rf "$slot" && mv "$aside" "$slot"; then :; else
+        by_hand "rm -rf '$slot' && mv '$aside' '$slot'"
+      fi
+    fi
+    i=$((i - 1))
+  done
+  SET_ASIDE_DIRS=()
+  SET_ASIDE_SLOTS=()
+  i=$((${#MADE_SLOTS[@]} - 1))
+  while [ "$i" -ge 0 ]; do
+    slot="${MADE_SLOTS[$i]}"
+    if [ -n "$slot" ] && { [ -e "$slot" ] || [ -L "$slot" ]; }; then
+      rm -rf "$slot" || by_hand "rm -rf '$slot'"
+    fi
+    i=$((i - 1))
+  done
+  MADE_SLOTS=()
+  if [ "$MOVED_JAVA_LINK" = 1 ]; then
+    restore_link "$JAVA_LINK" "$ORIG_JAVA_LINK"
+    MOVED_JAVA_LINK=0
+  fi
+  if [ -n "$JAVA_HOME_ASIDE" ] && [ -e "$JAVA_HOME_ASIDE" ]; then
+    if rm -rf "$JAVA_TARGET_HOME" && mv "$JAVA_HOME_ASIDE" "$JAVA_TARGET_HOME"; then :; else
+      by_hand "rm -rf '$JAVA_TARGET_HOME' && mv '$JAVA_HOME_ASIDE' '$JAVA_TARGET_HOME'"
+    fi
+    JAVA_HOME_ASIDE=""
+    JAVA_HOME_INSTALLED=""
+  elif [ -n "$JAVA_HOME_INSTALLED" ] && [ -e "$JAVA_HOME_INSTALLED" ]; then
+    rm -rf "$JAVA_HOME_INSTALLED" || by_hand "rm -rf '$JAVA_HOME_INSTALLED'"
+    JAVA_HOME_INSTALLED=""
+  fi
+}
+
 
 # platform_jar — the name a release gives this platform's own jar: splice-linux-amd64.jar, splice-linux-aarch64.jar or
 # splice-darwin-aarch64.jar. Prints nothing where no code-mode isolate is published for the platform (an Intel Mac),
@@ -463,11 +787,12 @@ temurin_archive() {
   esac
 }
 
-# fetch_java — download, check and unpack this platform's runtime, and set JAVA_BIN to its java. A runtime this release already
-# unpacked is taken as it is. Exits with the fix when this platform has none, or when the archive holds no java.
+# fetch_java — download, check and unpack this platform's runtime into a staging folder (never touching live
+# $JAVA_RUNTIMES or $JAVA_LINK until the install lock is held). A runtime this release already unpacked is taken as it
+# is. Exits with the fix when this platform has none, or when the archive holds no java.
 JAVA_FETCH_TMP=""
 fetch_java() {
-  local spec archive home java
+  local spec archive home java staged_home staged_java
   spec="$(temurin_archive)"
   if [ -z "$spec" ]; then
     echo "splice: ✗ there is no Java 21 runtime splice can download for $(uname -s) $(uname -m)" >&2
@@ -484,38 +809,65 @@ fetch_java() {
   fi
   echo "splice: downloading Java 21 for splice (Eclipse Temurin ${TEMURIN_RELEASE}, about 50 MB) into $JAVA_RUNTIMES"
   echo "splice:   only splice runs it; the java on your PATH, if any, stays as it is"
-  mkdir -p "$JAVA_RUNTIMES"
-  JAVA_FETCH_TMP="$(mktemp -d "${JAVA_RUNTIMES}/.fetch.XXXXXX")"
+  JAVA_FETCH_TMP="$(mktemp -d "${SHARE_DIR}/.splice-java.XXXXXX")"
   download "${TEMURIN_BASE}/${archive}" "$JAVA_FETCH_TMP/$archive"
   printf '%s  %s\n' "${spec##* }" "$archive" >"$JAVA_FETCH_TMP/sha256sums.txt"
   verify_sum "$JAVA_FETCH_TMP/$archive" "$JAVA_FETCH_TMP/sha256sums.txt" "$archive"
   mkdir "$JAVA_FETCH_TMP/unpacked"
   tar -xzf "$JAVA_FETCH_TMP/$archive" -C "$JAVA_FETCH_TMP/unpacked"
-  if [ ! -d "$JAVA_FETCH_TMP/unpacked/${TEMURIN_RELEASE}-jre" ]; then
+  staged_home="$JAVA_FETCH_TMP/unpacked/${TEMURIN_RELEASE}-jre"
+  if [ ! -d "$staged_home" ]; then
     echo "splice: the Java archive holds no ${TEMURIN_RELEASE}-jre folder; install Java 21+ yourself: $(java_fix)" >&2
     exit 1
   fi
-  rm -rf "$home"
-  mv "$JAVA_FETCH_TMP/unpacked/${TEMURIN_RELEASE}-jre" "$home"
-  rm -rf "$JAVA_FETCH_TMP"
-  JAVA_FETCH_TMP=""
-  if [ ! -x "$java" ] || [ "$(java_major "$java")" -lt 21 ]; then
-    echo "splice: the downloaded Java at $java does not run; install Java 21+ yourself: $(java_fix)" >&2
+  staged_java="$staged_home/bin/java"
+  [ "$(uname -s)" != Darwin ] || staged_java="$staged_home/Contents/Home/bin/java"
+  if [ ! -x "$staged_java" ] || [ "$(java_major "$staged_java")" -lt 21 ]; then
+    echo "splice: the downloaded Java at $staged_java does not run; install Java 21+ yourself: $(java_fix)" >&2
     exit 1
   fi
-  JAVA_BIN="$java"
+  JAVA_STAGED_HOME="$staged_home"
+  JAVA_TARGET_HOME="$home"
+  JAVA_TARGET_BIN="$java"
+  JAVA_BIN="$staged_java"
+}
+
+# commit_java — install any staged Java runtime and update $JAVA_LINK under the shared writer lock.
+commit_java() {
+  if [ -n "$JAVA_STAGED_HOME" ]; then
+    mkdir -p "$JAVA_RUNTIMES" || roll_back "could not create $JAVA_RUNTIMES"
+    if [ -x "$JAVA_TARGET_BIN" ] && [ "$(java_major "$JAVA_TARGET_BIN")" -ge 21 ]; then
+      JAVA_BIN="$JAVA_TARGET_BIN"
+    else
+      if [ -e "$JAVA_TARGET_HOME" ] || [ -L "$JAVA_TARGET_HOME" ]; then
+        JAVA_HOME_ASIDE="${JAVA_RUNTIMES}/.displaced-java.$$.${RANDOM}${RANDOM}"
+        while [ -e "$JAVA_HOME_ASIDE" ]; do
+          JAVA_HOME_ASIDE="${JAVA_RUNTIMES}/.displaced-java.$$.${RANDOM}${RANDOM}"
+        done
+        mv "$JAVA_TARGET_HOME" "$JAVA_HOME_ASIDE" || roll_back "could not replace $JAVA_TARGET_HOME"
+      fi
+      JAVA_HOME_INSTALLED="$JAVA_TARGET_HOME"
+      mv "$JAVA_STAGED_HOME" "$JAVA_TARGET_HOME" || roll_back "could not install Java runtime at $JAVA_TARGET_HOME"
+      JAVA_BIN="$JAVA_TARGET_BIN"
+    fi
+    JAVA_STAGED_HOME=""
+  fi
+  if [ -z "${SPLICE_JAVA:-}" ] && [ "$JAVA_BIN" = "$(command -v java 2>/dev/null)" ]; then
+    # The java on PATH runs splice; a link left by an earlier install, which no longer runs, would stand in front of it.
+    if [ -L "$JAVA_LINK" ]; then
+      MOVED_JAVA_LINK=1
+      rm -f "$JAVA_LINK" || roll_back "could not clear stale $JAVA_LINK"
+    fi
+  elif [ "$JAVA_BIN" != "$JAVA_LINK" ]; then
+    MOVED_JAVA_LINK=1
+    ln -sfn "$JAVA_BIN" "$JAVA_LINK" || roll_back "could not link Java at $JAVA_LINK"
+    echo "splice: splice runs on $JAVA_BIN (linked at $JAVA_LINK)"
+  fi
 }
 
 if [ -z "$JAVA_BIN" ]; then
   fetch_java
-  echo "splice: ✓ java $(java_major "$JAVA_BIN") ($JAVA_BIN)"
-fi
-if [ -z "${SPLICE_JAVA:-}" ] && [ "$JAVA_BIN" = "$(command -v java 2>/dev/null)" ]; then
-  # The java on PATH runs splice; a link left by an earlier install, which no longer runs, would stand in front of it.
-  if [ -L "$JAVA_LINK" ]; then rm -f "$JAVA_LINK"; fi
-elif [ "$JAVA_BIN" != "$JAVA_LINK" ]; then
-  ln -sfn "$JAVA_BIN" "$JAVA_LINK"
-  echo "splice: splice runs on $JAVA_BIN (linked at $JAVA_LINK)"
+  echo "splice: ✓ java $(java_major "$JAVA_BIN") (${JAVA_TARGET_BIN:-$JAVA_BIN})"
 fi
 
 # 1. Obtain the jar. Prefer an explicit SPLICE_JAR, else build from the checkout, else (release
@@ -659,8 +1011,24 @@ if [ "$HAVE_SHIM_NUMBER" -lt "$LINKED_JAVA_SHIM" ] && [ -z "${SPLICE_JAVA:-}" ] 
   && [ "$JAVA_BIN" != "$(command -v java 2>/dev/null)" ]; then
   echo "splice: release ${WANT_RELEASE}'s launcher ($HAVE_SHIM) runs only SPLICE_JAVA or the java on PATH," \
     "and the java on PATH is not Java 21+" >&2
-  echo "splice:   fix: add  export SPLICE_JAVA=\"$JAVA_BIN\"  to your shell rc and re-run with it set," \
+  echo "splice:   fix: add  export SPLICE_JAVA=\"${JAVA_TARGET_BIN:-$JAVA_BIN}\"  to your shell rc and re-run with it set," \
     "or install a release whose launcher is shim-${LINKED_JAVA_SHIM} or newer" >&2
+  exit 1
+fi
+
+# 1c. From here to the end of the change this script is the one writer to the install: it holds the lock `splice upgrade`
+#     holds. Taken after the downloads, so a long fetch does not keep an upgrade out, and before the first look at the
+#     live files, which a writer that got in between would change under it.
+if ! take_lock; then
+  case "$LOCK_REPLY" in
+    busy)
+      echo "splice: another splice install or upgrade is running (it holds ${LOCK_FILE}); wait for it, then run the installer again" >&2 ;;
+    unsupported)
+      echo "splice: this machine's perl cannot take the lock splice upgrade holds (a 64-bit Linux or macOS perl can);" \
+        "nothing was installed, because writing beside a running upgrade could leave the install half replaced" >&2 ;;
+    *)
+      echo "splice: could not take the install lock ${LOCK_FILE} (is perl working, and is ${SHARE_DIR} writable?); nothing was installed" >&2 ;;
+  esac
   exit 1
 fi
 
@@ -675,9 +1043,12 @@ chmod 0644 "$JAR_TMP"
 SHIM_DST="${SHARE_DIR}/splice-launch"
 HAD_JAR=0
 HAD_SHIM=0
+# After `splice upgrade` the live jar is a link into its release folder; a put-back restores the link, not a copy of it.
+JAR_LINK=""
 if [ -f "$JAR_DST" ]; then
   cp -p "$JAR_DST" "$JAR_BACKUP"
   HAD_JAR=1
+  if [ -L "$JAR_DST" ]; then JAR_LINK="$(readlink "$JAR_DST")"; fi
 fi
 if [ -f "$SHIM_DST" ]; then
   cp -p "$SHIM_DST" "$SHIM_BACKUP"
@@ -691,7 +1062,14 @@ fi
 RESTORE_BY_HAND=""
 restore_previous_artifacts() {
   RESTORE_BY_HAND=""
-  if [ "$HAD_JAR" = 1 ]; then
+  # The release links and slots first, then the live files they describe.
+  undo_publication
+  if [ "$HAD_JAR" = 1 ] && [ -n "$JAR_LINK" ]; then
+    # The live jar was a link into its release folder (after `splice upgrade`); a copy of it is not the same install.
+    if ln -s "$JAR_LINK" "${JAR_DST}.restore.$$" && mv -f "${JAR_DST}.restore.$$" "$JAR_DST"; then :; else
+      by_hand "ln -sfn '$JAR_LINK' '$JAR_DST'"
+    fi
+  elif [ "$HAD_JAR" = 1 ]; then
     mv -f "$JAR_BACKUP" "$JAR_DST" || RESTORE_BY_HAND="${RESTORE_BY_HAND}  mv -f '$JAR_BACKUP' '$JAR_DST'
 "
   else
@@ -706,7 +1084,7 @@ restore_previous_artifacts() {
 "
   fi
   # The hub pair goes back with the jar it was installed beside, from the copies step 2b kept.
-  if [ "$HUB_INSTALLED" = 1 ]; then
+  if [ "$HUB_MUTATED" = 1 ]; then
     for asset in splice-mcp-holder splice-mcp-front; do
       if [ -f "$HUB_TMP_DIR/$asset.previous" ]; then
         mv -f "$HUB_TMP_DIR/$asset.previous" "$SHARE_DIR/$asset" ||
@@ -724,6 +1102,7 @@ restore_previous_artifacts() {
 # roll_back <what failed> — restore the previous installation, say which outcome actually happened,
 # and exit 1. A restore that failed keeps the backups and names the commands that finish it by hand.
 roll_back() {
+  MUTATING=0
   if restore_previous_artifacts; then
     echo "splice: $1; previous installation restored" >&2
   else
@@ -734,6 +1113,9 @@ roll_back() {
   exit 1
 }
 
+ORIG_JAVA_LINK="$(pointer_state "$JAVA_LINK")"
+MUTATING=1
+commit_java
 if ! mv -f "$JAR_TMP" "$JAR_DST" || ! mv -f "$SHIM_TMP" "$SHIM_DST"; then
   roll_back "failed to commit candidate artifacts"
 fi
@@ -746,6 +1128,7 @@ if [ -n "$HUB_TMP_DIR" ] && [ -f "$HUB_TMP_DIR/splice-mcp-holder" ]; then
     chmod 0755 "$HUB_TMP_DIR/$asset"
     [ ! -f "$SHARE_DIR/$asset" ] || cp -p "$SHARE_DIR/$asset" "$HUB_TMP_DIR/$asset.previous"
   done
+  HUB_MUTATED=1
   HUB_INSTALLED=1
   if ! mv -f "$HUB_TMP_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-holder" ||
     ! mv -f "$HUB_TMP_DIR/splice-mcp-front" "$SHARE_DIR/splice-mcp-front"; then
@@ -790,58 +1173,116 @@ fi
 if [ ! -L "$BIN_DIR/splice" ] || [ ! -e "$BIN_DIR/splice" ]; then
   roll_back "install failed — $BIN_DIR/splice missing or dangling"
 fi
-# 4a. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's
-#     updater may replace it when [daemon] auto_update = true. A jar copied into place by hand never carries it.
-printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||
-  echo "splice: warning: could not write ${SHARE_DIR}/managed-install; auto-update leaves this install alone" >&2
-# 4b. Keep a PRISTINE copy of this release under releases/<version>/ for `splice upgrade`: it is
-#     what rollback repoints at, and what the upgrade compares the live launch shim against so a
-#     local edit (a host that patches the launcher does so AFTER this script) is kept rather than
-#     overwritten. Best effort: an install never fails for want of its own archive copy.
+# 4a. Record this build under releases/<version>/ for `splice upgrade`: it is what rollback repoints at, and what the
+#     upgrade compares the live launch shim against so a local edit (a host that patches the launcher does so AFTER this
+#     script) is kept rather than overwritten. The slots and the two links change together or not at all: where any step
+#     fails the previous installation is put back whole (restore_previous_artifacts), the live jar included.
 JAR_VERSION="${JAR_VERSION_OUTPUT#splice }"
-RELEASE_DIR="${SHARE_DIR}/releases/${JAR_VERSION}"
-CURRENT_LINK="${SHARE_DIR}/releases/current"
-# The release that was current becomes `previous`, so the first `splice upgrade --rollback` after
-# an install.sh run has somewhere to go instead of skipping a version (review 2026-09-14).
-# `ln -sfn` into a REAL directory named previous succeeds by linking inside it, so the link is
-# read back: a pointer that did not land is said, and the archive stays best effort (review 2026-09-14).
-link_previous() {
-  ln -sfn "$1" "${SHARE_DIR}/releases/previous" || true
-  if [ "$(readlink "${SHARE_DIR}/releases/previous" 2>/dev/null)" != "$1" ]; then
-    echo "splice: warning: ${SHARE_DIR}/releases/previous is not a link to $1 (something else is in its way);" \
-      "splice upgrade --rollback has no target until it is removed" >&2
-    return 1
+RELEASE_DIR="${REL}/${JAR_VERSION}"
+ORIG_CURRENT="$(pointer_state "$CURRENT_LINK")"
+ORIG_PREVIOUS="$(pointer_state "$PREVIOUS_LINK")"
+LIVE_HOLDER=""
+LIVE_FRONT=""
+if [ "$HUB_INSTALLED" = 1 ]; then
+  LIVE_HOLDER="${SHARE_DIR}/splice-mcp-holder"
+  LIVE_FRONT="${SHARE_DIR}/splice-mcp-front"
+fi
+mkdir -p "$REL" || roll_back "could not create $REL"
+# The release that was current becomes `previous`, so the first `splice upgrade --rollback` after an install.sh run
+# has somewhere to go instead of skipping a version (review 2026-09-14).
+PREVIOUS_SLOT=""
+PREVIOUS_REQUIRED=0
+PREVIOUS_NOTE=""
+# The published version can stay the same while its bytes change. Snapshot the live pair,
+# not just its version string. A repeat of identical bytes must not replace previous.
+saved=""
+old_release=""
+if [ "$HAD_JAR" = 1 ]; then old_release="$(jar_release "$JAR_BACKUP")"; fi
+current_slot=""
+if [ -L "$CURRENT_LINK" ]; then current_slot="$(readlink "$CURRENT_LINK")"; fi
+same_version_slot=0
+if [ ! -L "$CURRENT_LINK" ] || [ "$current_slot" = "$JAR_VERSION" ] ||
+  [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]]; then
+  same_version_slot=1
+fi
+if [ "$old_release" = "$JAR_VERSION" ] && [ "$same_version_slot" = 1 ]; then
+  same=0
+  cmp -s "$JAR_BACKUP" "$JAR_DST" || same=$?
+  case "$same" in
+    0)
+      # A reinstall after rollback must not overwrite the other build's archive.
+      if [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]] &&
+        [[ "$current_slot" != */* ]]; then
+        RELEASE_DIR="${REL}/${current_slot}"
+      fi ;;
+    1)
+      [ "$HAD_SHIM" = 1 ] || roll_back "could not preserve the previous jar and launcher"
+      prefix="${JAR_VERSION}+rollback."
+      [[ "$JAR_VERSION" != *+* ]] || prefix="${JAR_VERSION}.rollback."
+      saved="$(mktemp -d "${REL}/${prefix}XXXXXXXX")" || roll_back "could not stage the rollback copy"
+      MADE_SLOTS+=("$saved")
+      rm -rf "$saved" || roll_back "could not stage the rollback copy"
+      publish_slot "$saved" "$JAR_BACKUP" "$SHIM_BACKUP" "$(saved_hub_source splice-mcp-holder)" \
+        "$(saved_hub_source splice-mcp-front)" || roll_back "could not preserve the previous jar and launcher"
+      PREVIOUS_SLOT="${saved##*/}"
+      PREVIOUS_REQUIRED=1
+      ;;
+    *) roll_back "could not compare installed and candidate jars" ;;
+  esac
+elif [ -L "$CURRENT_LINK" ] && [ "$current_slot" != "$JAR_VERSION" ]; then
+  # Only a whole slot is a rollback target; a current link that names none leaves `previous` as it was.
+  if plain_slot_name "$current_slot" && [ -f "${REL}/${current_slot}/splice.jar" ] &&
+    [ -f "${REL}/${current_slot}/splice-launch" ]; then
+    PREVIOUS_SLOT="$current_slot"
+  else
+    echo "splice: warning: ${CURRENT_LINK} names no complete release ($current_slot); previous is left as it was" >&2
   fi
-}
-if [ -L "$CURRENT_LINK" ] && [ "$(readlink "$CURRENT_LINK")" != "$JAR_VERSION" ]; then
-  link_previous "$(readlink "$CURRENT_LINK")" || true
 elif [ ! -L "$CURRENT_LINK" ] && [ "$HAD_JAR" = 1 ]; then
   # A flat install (before 0.4.0) is being replaced: its jar and shim are still in hand as the
   # backups, so record them under their version and make them `previous` — otherwise the first
   # install.sh run that introduces releases/ leaves nothing to roll back to (review 2026-09-14).
-  OLD_VERSION="$("$JAVA_BIN" -jar "$JAR_BACKUP" version 2>/dev/null | sed -n 's/^splice //p' | head -1)"
+  OLD_VERSION="$old_release"
   if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$JAR_VERSION" ] &&
     grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([-+][0-9A-Za-z.-]+)?$' <<<"$OLD_VERSION"; then
-    OLD_DIR="${SHARE_DIR}/releases/${OLD_VERSION}"
-    if mkdir -p "$OLD_DIR" && cp -p "$JAR_BACKUP" "$OLD_DIR/splice.jar" &&
-      { [ "$HAD_SHIM" != 1 ] || cp -p "$SHIM_BACKUP" "$OLD_DIR/splice-launch"; } &&
-      link_previous "$OLD_VERSION"; then
-      echo "splice: previous release $OLD_VERSION kept at $OLD_DIR (splice upgrade --rollback target)"
-    fi
+    OLD_DIR="${REL}/${OLD_VERSION}"
+    old_shim=""
+    [ "$HAD_SHIM" != 1 ] || old_shim="$SHIM_BACKUP"
+    publish_slot "$OLD_DIR" "$JAR_BACKUP" "$old_shim" "" "" ||
+      roll_back "could not record the previous release $OLD_VERSION"
+    PREVIOUS_SLOT="$OLD_VERSION"
+    PREVIOUS_NOTE="splice: previous release $OLD_VERSION kept at $OLD_DIR (splice upgrade --rollback target)"
   fi
 fi
-# The jar lands by a sibling copy and a rename, never a copy over splice.jar: after `splice upgrade` the live jar is a
-# link to it, so a running daemon may hold it open, and the JVM reads its classes from the file it opened.
-if mkdir -p "$RELEASE_DIR" &&
-  cp -p "$JAR_DST" "$RELEASE_DIR/.splice.jar.$$" && mv -f "$RELEASE_DIR/.splice.jar.$$" "$RELEASE_DIR/splice.jar" &&
-  cp -p "$SHIM_DST" "$RELEASE_DIR/splice-launch" &&
-  { [ "$HUB_INSTALLED" != 1 ] || { cp -p "$SHARE_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-front" "$RELEASE_DIR/"; }; } &&
-  ln -sfn "$JAR_VERSION" "$CURRENT_LINK"; then
-  echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
-else
-  echo "splice: WARNING — could not keep a release copy under $RELEASE_DIR; splice upgrade will record the live copy" >&2
+publish_slot "$RELEASE_DIR" "$JAR_DST" "$SHIM_DST" "$LIVE_HOLDER" "$LIVE_FRONT" ||
+  roll_back "could not record the new release under $RELEASE_DIR"
+# `ln -sfn` into a REAL directory named previous would succeed by linking inside it, so set_pointer refuses to replace
+# anything but a link and reads each link back. A `previous` that cannot be set is said, and the install goes on
+# without it, except where it is the only copy of the build being replaced.
+if [ -n "$PREVIOUS_SLOT" ]; then
+  if set_pointer previous "$PREVIOUS_SLOT"; then
+    [ -z "$PREVIOUS_NOTE" ] || echo "$PREVIOUS_NOTE"
+  elif [ "$PREVIOUS_REQUIRED" = 1 ]; then
+    roll_back "could not select the previous build for rollback"
+  else
+    echo "splice: warning: ${PREVIOUS_LINK} is not a link to $PREVIOUS_SLOT (something else is in its way);" \
+      "splice upgrade --rollback has no target until it is removed" >&2
+  fi
 fi
+set_pointer current "${RELEASE_DIR##*/}" || roll_back "could not select the new release"
+# Commit point: current now names the new release, so the install is whole. Clear MUTATING before deleting displaced
+# copies or backups so a signal during settlement never rolls back into deleted state.
+MUTATING=0
+echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
+settle_publication
+# 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
+#     [daemon] auto_update = true. A jar copied into place by hand never carries it.
+printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||
+  echo "splice: warning: could not write ${SHARE_DIR}/managed-install; auto-update leaves this install alone" >&2
 rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
+if [ -n "${JAVA_FETCH_TMP:-}" ]; then
+  rm -rf "$JAVA_FETCH_TMP"
+  JAVA_FETCH_TMP=""
+fi
 
 if [ "$HAD_JAR" = 1 ]; then
   echo "splice: a splice that is already running keeps the old build until it restarts; run:  splice restart"
@@ -880,8 +1321,11 @@ if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
   seatd_offer+=(--show)
 fi
 if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
-  echo "splice: to add seatd later, run: splice setup --update"
+  echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
 fi
+# Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
+# refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
+release_lock
 
 # Offer to restart an already-running daemon for existing users on an interactive terminal.
 if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then

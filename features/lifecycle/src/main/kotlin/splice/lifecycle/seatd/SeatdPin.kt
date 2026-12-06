@@ -36,7 +36,9 @@ internal data class SeatdAsset(val asset: String, val sha256: String) {
     fun reviewed(): Boolean = SEATD_SHA256.matches(sha256) && sha256.any { it != '0' }
 }
 
-internal data class SeatdDownload(val url: String, val sha256: String)
+internal data class SeatdDownload(val url: String, val sha256: String) {
+    val receipt: String get() = ".archive-sha256-${sha256.lowercase()}"
+}
 
 private val SEATD_SHA256 = Regex("[a-fA-F0-9]{64}")
 private const val SEATD_PIN_FILE_PROPERTY = "splice.seatdPinFile"

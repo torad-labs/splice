@@ -28,8 +28,32 @@ const DARWIN_FILES = [
   "ai.torad.seatd-web.plist",
 ] as const;
 
+/**
+ * What a rehearsal build of seatd is. With no `build`, the program prints "<version> <platform>" and exits, as it
+ * always did. A named build is a different program of the same version: the same output, so a version string or a
+ * run cannot tell two builds apart, but different bytes. It also answers to its multi-call name, as the real one does:
+ * launched as `seatd-daemon` it serves (writes "<pid> <build>" to $SEATD_FIXTURE_READY, then waits for SIGTERM), and
+ * `--build` names the build, so a test can compare what the program says of itself with what the kernel shows of it.
+ */
+function bundleProgram(version: string, platform: string, build: string): string {
+  if (build === "") return `#!/bin/sh\nprintf '%s\\n' '${version} ${platform}'\n`;
+  return [
+    "#!/bin/sh",
+    `# rehearsal build: ${build}`,
+    'case "${0##*/}" in',
+    "  seatd-daemon)",
+    "    trap 'exit 0' TERM",
+    `    [ -z "\$SEATD_FIXTURE_READY" ] || printf '%s %s\\n' "\$\$" '${build}' >"\$SEATD_FIXTURE_READY"`,
+    "    while :; do sleep 1 & wait \$!; done ;;",
+    "esac",
+    `[ "\$1" != --build ] || { printf '%s\\n' '${build}'; exit 0; }`,
+    `printf '%s\\n' '${version} ${platform}'`,
+    "",
+  ].join("\n");
+}
+
 /** The real pin's coordinates, but hashes from locally built stand-ins, never from upstream. */
-export function seatdFixture(repoRoot: string, scratch: string) {
+export function seatdFixture(repoRoot: string, scratch: string, build = "") {
   const original = readSeatdPin(repoRoot);
   const payloadRoot = join(scratch, "payload");
   const upstream = join(scratch, "upstream");
@@ -43,7 +67,7 @@ export function seatdFixture(repoRoot: string, scratch: string) {
     const bundleDir = join(payloadRoot, dirName);
     mkdirSync(bundleDir);
     const program = join(bundleDir, "seatd");
-    writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' '${original.version} ${platform}'\n`);
+    writeFileSync(program, bundleProgram(original.version, platform, build));
     chmodSync(program, 0o755);
     writeFileSync(join(bundleDir, "LICENSE"), "MIT (rehearsal fixture)\n");
     writeFileSync(join(bundleDir, "THIRD_PARTY_NOTICES.md"), "# Fixture notices\n");
@@ -71,5 +95,5 @@ export function seatdFixture(repoRoot: string, scratch: string) {
     const path = urls.get(String(input));
     return path === undefined ? new Response("not a pinned seatd release asset", { status: 404 }) : new Response(Bun.file(path));
   };
-  return { pin, fetcher, upstream };
+  return { pin, fetcher, upstream, payloadRoot };
 }

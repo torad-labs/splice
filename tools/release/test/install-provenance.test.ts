@@ -30,7 +30,7 @@ writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
 // The real tools install.sh calls in release mode. A missing one fails the setup loudly.
 const TOOLS = [
   "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf",
+  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf", "perl", "mkfifo", "cmp",
 ];
 
 // Reuse only symlinks to real, read-only host commands. Each install keeps its own sandbox,
@@ -39,6 +39,8 @@ const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-provenance-tools-"));
 workspaces.push(TOOL_FARM);
 for (const tool of TOOLS) {
   const real = Bun.which(tool);
+  // `timeout` is optional to the installer (it only bounds `gh auth status`) and is not on a stock Mac.
+  if (!real && tool === "timeout") continue;
   if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
   symlinkSync(real, join(TOOL_FARM, tool));
 }

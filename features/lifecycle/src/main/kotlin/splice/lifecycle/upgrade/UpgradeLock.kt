@@ -3,6 +3,9 @@
 // the release the other was activating). An OS file lock under releases/, gone with the process
 // however it ends; a second run is refused before it fetches anything. Split from UpgradeCommand.kt
 // (concentration, 2026-09-14).
+// install.sh writes the same live jar, launcher and release links, so it takes this very lock: a POSIX record lock on
+// the whole file, which is what FileChannel.tryLock takes, held for it by a small perl process (install.sh, take_lock).
+// Keep the file name and the kind of lock; changing either lets an install and an upgrade write at once.
 package splice.lifecycle.upgrade
 
 import splice.core.util.HandledFailures

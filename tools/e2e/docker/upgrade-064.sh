@@ -264,11 +264,18 @@ handover() {
 
 desktop_baseline() {
   # The published verb may print settings with its key; do not put that output in the receipt.
-  splice desktop on </dev/null > "$PRIVATE/desktop-on.log" 2>&1 &&
-    [ -s "$STATE/desktop.json" ] && [ -s "$STATE/desktop-key" ] || return 1
   if [ "$FROM_VERSION" = 0.6.4 ]; then
+    splice desktop on </dev/null > "$PRIVATE/desktop-on.log" 2>&1 &&
+      [ -s "$STATE/desktop.json" ] && [ -s "$STATE/desktop-key" ] || return 1
     splice claude door </dev/null > "$PRIVATE/claude-door.log" 2>&1 &&
       [ -s "$STATE/claude-lane.json" ] || return 1
+  else
+    # 0.7.0+ requires opt-in seatd (or explicit allow_without_seatd) and refuses non-TTY `splice desktop on`;
+    # open Desktop through the published daemon's own control API so this offline rehearsal exercises the
+    # persisted desktop.json + desktop-key state without needing a network seatd download.
+    curl_mgmt -f -X POST -H 'Content-Type: application/json' --data '{"allow_without_seatd":true}' \
+      "$CONTROL/api/desktop/on" > "$PRIVATE/desktop-on.log" 2>&1 &&
+      [ -s "$STATE/desktop.json" ] && [ -s "$STATE/desktop-key" ] || return 1
   fi
   bun "$HELPER" turn "$CONTROL/desktop" "$STATE/desktop-key" "baseline-desktop" "${MODELS[0]}" "${REPLIES[0]}"
 }
@@ -325,7 +332,9 @@ need "old claudex answers and writes fixed session $SID" wrapper_at 0 --session-
 for i in 1 2 3 4; do need "old ${HEADS[i]} completes a turn" wrapper_at "$i"; done
 # Capture the pre-upgrade usage and perf the real wrapper turns generated.
 old_readings() {
-  curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head claude-kimi 1 42 "record:$PRIVATE/kimi-before" &&
+  local kimi_key=kimi
+  [ "$FROM_VERSION" != 0.6.4 ] || kimi_key=claude-kimi
+  curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head "$kimi_key" 1 42 "record:$PRIVATE/kimi-before" &&
     bun "$LIB_TS" perf-rows "$STATE/claudex-perf.jsonl" 1
 }
 need "published daemon wrote and serves quota and perf readings" old_readings

@@ -26,6 +26,7 @@ import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
 import splice.launch.LaunchModels
+import splice.launch.LaunchOutcome
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.launch
@@ -234,6 +235,37 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
 
         val adopted = Files.readString(tmp.resolve(".claude-server/projects/-home-x/abc-456.jsonl"))
         assertTrue(adopted.contains("\"model\":\"k3-256k\""), adopted)
+    }
+
+    @Test
+    fun `resuming a gateway-launched head session with its canonical model id stays in place without copying`() {
+        val mine = spec("codex", pinned = "gpt-5-codex", available = listOf("gpt-5-codex"))
+        val cwd = Files.createDirectories(tmp.resolve("codex-work")).toString()
+        val encoded = cwd.replace(Regex("[^A-Za-z0-9]"), "-")
+        val sid = "5e55a0d1-0000-4000-8000-000000000071"
+        val transcript = tmp.resolve(".claude-codex/projects/$encoded/$sid.jsonl")
+        Files.createDirectories(transcript.parent)
+        Files.writeString(
+            transcript,
+            """{"type":"assistant","sessionId":"$sid","message":{"role":"assistant","model":"claude-oai--5-oai",""" +
+                """"content":[{"type":"text","text":"ok"}]}}""" + "\n",
+        )
+        val gateway = GatewayAt(
+            base = "http://127.0.0.1:3096/door",
+            key = "terminal-key",
+            window = 272_000L,
+            model = "claude-oai--5-oai",
+            servedModels = listOf("claude-oai--5-oai"),
+        )
+        val outcome = service.launchOutcome(
+            mine,
+            extraArgs = listOf("--resume", sid),
+            dangerouslySkipPermissions = false,
+            caller = LaunchCaller(cwd = cwd, gateway = gateway),
+        )
+        val recipe = (outcome as? LaunchOutcome.Ready)?.recipe ?: error("expected ready recipe: $outcome")
+        assertEquals(listOf("--resume", sid), recipe.argv.takeLast(2), "must resume in place, not fork a copy")
+        assertFalse(recipe.warning.orEmpty().contains("goes on here as its copy"), recipe.warning.orEmpty())
     }
 
     /** A SIBLING head's projects tree holding [sessionId] under the encoded cwd `-home-x`. The head

@@ -69,7 +69,10 @@ internal class ClaudeDoorLaunch(
         val own = served?.let { p -> pinned?.takeIf { it.isNotBlank() }?.let { p.catalog.wrap(it) } }
             ?.takeIf { lineup.find(it) != null }
         val model = (own ?: served?.let(lineup::pinnedOf))?.takeIf { it.isNotEmpty() }?.let { ids.idFor(lineup, it) }
-        return GatewayAt(lane.door, lane.key.get(), lane.window(lineup), model)
+        val servedModels = served?.catalog?.live()?.availableModelIds()?.map {
+            ids.idFor(lineup, served.catalog.wrap(it))
+        }.orEmpty()
+        return GatewayAt(lane.door, lane.key.get(), lane.window(lineup), model, servedModels)
     }
 
     private fun spec(lineup: DesktopLineup, selector: String?, layLogin: Boolean): DoorLaunchSpec {

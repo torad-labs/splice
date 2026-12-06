@@ -8,6 +8,7 @@ import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupCommand
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
+import splice.app.desktop.setup.MacDesktopLauncher
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.core.config.UserHome
@@ -25,6 +26,11 @@ internal fun interface AgyMcpSyncHook {
     fun sync()
 }
 
+/** Ensures the macOS `Claude (Splice).app` launcher is installed/refreshed after Claude Desktop is enabled. */
+internal fun interface DesktopLauncherHook {
+    fun ensure()
+}
+
 /** Launches `splice setup` when no provider is configured yet. */
 internal fun interface SetupFallback {
     suspend fun run(): Boolean
@@ -37,6 +43,7 @@ internal data class DesktopCommandHooks(
     val agyCheck: SetupAgyCheck,
     val setup: SetupFallback,
     val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
+    val desktopLauncher: DesktopLauncherHook = DesktopLauncherHook {},
 ) {
     /** Prompts on a terminal after seatd is declined or fails to install: 0 retry, 1 continue, else cancel. */
     fun chooseCompanionRecovery(failedMessage: String?): Int? {
@@ -48,9 +55,11 @@ internal data class DesktopCommandHooks(
         return recovery.choose(title, SEATD_RECOVERY_OPTIONS, defaultIndex = 0)
     }
 
-    /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
+    /** Installs/merges the Code-tab wrapper, ensures the macOS Applications launcher, checks agy readiness, and
+     *  syncs agy MCP servers after Desktop enable. */
     suspend fun afterEnabled(allowSudo: Boolean = true): ManagedPolicyOutcome {
         val outcome = managedPolicy.install(allowSudo = allowSudo)
+        desktopLauncher.ensure()
         agyCheck.check()
         agyMcpSync.sync()
         return outcome
@@ -116,6 +125,7 @@ internal object DefaultDesktopHooks {
             agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd),
             setup = SetupFallback { SetupCommand(env = env).setup() },
             agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
+            desktopLauncher = DesktopLauncherHook { MacDesktopLauncher.ensure(env, out) },
         )
     }
 

@@ -22,7 +22,6 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.launch.install.InstallCommand
 import splice.topology.TopologyStatePaths
-import java.nio.file.Files
 
 /** [managed] is Claude Code's managed settings on this OS; null reads none. */
 internal class DesktopFactsRead(
@@ -39,7 +38,7 @@ internal class DesktopFactsRead(
         val cli = Cancellables.runCatchingBestEffort {
             InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
         }.onFailure { HandledFailures.record("capability.desktop.runs_shim", it) }.getOrDefault(false)
-        val app = Files.exists(SideBySideLaunchers(env, osName).desktopLauncherPath())
+        val app = SideBySideLaunchers(env, osName).isInstalled()
         val settings = Cancellables.runCatchingBestEffort {
             val launch = DesktopPrograms(TopologyStatePaths(env).of(topology).stateDir).launch
             managed?.reading(env)?.let { WrapperSettings(it, launch) }

@@ -3,6 +3,8 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
+import splice.app.desktop.setup.AppLauncherInstall
+import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.agy.AgyAutoSyncEligibility
@@ -33,6 +35,7 @@ internal class CapabilityAftercare(
     private val env: EnvReader,
     private val hub: AftercareStep,
     private val seatd: SeatdCompanion = SeatdInstaller(env),
+    private val osName: String = System.getProperty("os.name").orEmpty(),
 ) {
     private val quiet = TerminalOutput { }
 
@@ -50,7 +53,8 @@ internal class CapabilityAftercare(
     )
 
     /** The gaps of this machine as it is now. */
-    private fun gaps(): CapabilityGaps = CapabilityGaps(CapabilityLook(env, seatd = seatd).read(), claudeWrapped())
+    private fun gaps(): CapabilityGaps =
+        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(), claudeWrapped())
 
     /** This runs in the activated jar, where the installer resolves that release's own pin and URL. */
     private fun refreshSeatd(auto: Boolean): List<String> {
@@ -81,14 +85,41 @@ internal class CapabilityAftercare(
         }
     }
 
-    /** Refreshes an already-installed Splice-managed Claude (Splice) OS launcher so macOS LaunchServices keeps a
-     *  working Java/PATH after upgrades. Leaves absent or user-authored launchers untouched. */
-    private fun sideBySideLauncher(): List<String> =
-        Cancellables.runCatchingBestEffort { SideBySideLaunchers(env).refreshIfManaged() }
+    /** Refreshes or migrates an already-installed Splice-managed Claude (Splice) OS launcher so macOS LaunchServices
+     *  keeps a working Java/PATH after upgrades, and installs it on macOS when Desktop support is already active. */
+    private fun sideBySideLauncher(): List<String> {
+        val launchers = SideBySideLaunchers(env, osName)
+        val refreshed = Cancellables.runCatchingBestEffort { launchers.refreshIfManaged() }
             .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher", it) }
             .getOrNull()
-            ?.let { listOf("refreshed Claude (Splice) launcher at $it") }
-            .orEmpty()
+        return when {
+            refreshed != null -> listOf("refreshed Claude (Splice) launcher at $refreshed")
+            osName.startsWith("Mac", ignoreCase = true) && !launchers.isInstalled() ->
+                installMacLauncherIfActive(launchers)
+            else -> emptyList()
+        }
+    }
+
+    private fun installMacLauncherIfActive(launchers: SideBySideLaunchers): List<String> {
+        val desktop = Cancellables.runCatchingBestEffort {
+            CapabilityLook(env, osName = osName, seatd = seatd).read().desktop
+        }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_probe", it) }.getOrNull()
+        val activeOnMac = desktop != null &&
+            desktop.program != null &&
+            desktop.mode in setOf(DesktopMode.APP, DesktopMode.SIDE_BY_SIDE)
+        val installed = if (activeOnMac) {
+            Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
+                .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }
+                .getOrNull()
+        } else {
+            null
+        }
+        return if (installed is AppLauncherInstall.Installed) {
+            listOf("installed Claude (Splice) launcher at ${installed.path}")
+        } else {
+            emptyList()
+        }
+    }
 
     /** Syncs Antigravity (`agy`) MCP servers when `agy` is installed and implicitly or explicitly connected. */
     private fun syncAgyMcp(auto: Boolean): List<String> {

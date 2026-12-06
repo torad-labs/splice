@@ -1,5 +1,28 @@
 # Changelog
 
+## splice v0.7.1: macOS Desktop gateway self-healing, Applications launcher, and native Code compaction caps - 2026-12-06
+
+### Highlights
+- **`Claude (Splice).app` installs into `/Applications` on macOS.** On macOS, `splice setup` (pre-selected when Claude
+  Desktop is installed), `splice desktop on`, `splice launch claude-desktop`, and `splice upgrade --aftercare` (when
+  Desktop is already active) install `Claude (Splice).app` into `/Applications/Claude (Splice).app` when `/Applications`
+  is writable (falling back to `~/Applications/Claude (Splice).app` otherwise), migrate any Splice-managed user-folder
+  copy, never overwrite an unmanaged app, and cleanly remove Splice-managed copies from both folders on `splice uninstall`.
+- **Self-healing macOS Desktop gateway onboarding and honest MDM recovery (#979).** Stale `SIDE_BY_SIDE` state no longer
+  suppresses `splice desktop on` offers during setup or updates. `DesktopAppConfig` strips stale `hybridPointer` entries
+  that caused `Claude.app` 18.35363.2 to ignore Splice's `appliedId`, while preserving byte-exact `splice desktop off`
+  restoration. Daemon startup (`tidy()`) and `prepareProfile` migrate legacy `splice-side-by-side` and non-UUID entries,
+  refresh `Claude (Splice).app` with LaunchServices-safe `PATH`/`SPLICE_JAVA`, and refuse honestly (without offering a
+  broken side-by-side bypass) when an organization MDM plist blocks Claude Desktop.
+- **Native Desktop Code-tab compaction caps per served model window (#974).** Desktop Code-tab sessions cap native
+  compaction at each served model's real context window so long sessions compact cleanly before hitting upstream limits.
+- **Gateway head `--resume` keeps canonical-model sessions in place.** Custom heads launched on the gateway (such as
+  `claudex` using `claude-oai--5-oai`) now include their provider's canonical gateway model IDs in resume matching
+  (`GatewayAt`/`GatewayLaunch`/`ResumeHookRoute`), so resuming your own session appends in place instead of forking a
+  copy.
+- **Website navigation kept in source (#976).** Kept the published `Runtime`, `Seatd`, and `Contact` links in the
+  website source template and `keep.json`.
+
 ## splice v0.7.0: a provider is served with no head, Claude Desktop sets itself up, and one model catalog - 2026-11-30
 
 ### Highlights

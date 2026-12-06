@@ -97,6 +97,34 @@ class DesktopLaunchFilesTest {
         }
 
     @Test
+    fun `door launch falls back cleanly when perl or JSON PP is unavailable`() = UserHome.within(home) {
+        val f = DesktopFileRig(home)
+        f.putIn(4567)
+        val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600}}}"""
+        Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
+        val noJsonBin = Files.createDirectories(home.resolve("no-json-bin"))
+        val fakePerl = noJsonBin.resolve("perl")
+        Files.writeString(fakePerl, "#!/bin/sh\nexit 2\n")
+        check(fakePerl.toFile().setExecutable(true))
+        val door = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door", "PATH" to "$noJsonBin:/usr/bin:/bin")
+        f.run(door)
+        assertEquals(
+            listOf(
+                "--program",
+                "desktop",
+                "--harness-map",
+                "${f.state}/desktop-harnesses.json",
+                "--extra-settings",
+                "${f.state}/desktop-hooks.json",
+            ) + f.wordsWithPeer,
+            f.args(),
+        )
+        Files.delete(f.pipe)
+        f.run(door)
+        assertEquals(f.wordsWithPeer.drop(1), f.args())
+    }
+
+    @Test
     fun `companion launches receive distinct foreground owners`() = UserHome.within(home) {
         val f = DesktopFileRig(home)
         f.putIn(4567)

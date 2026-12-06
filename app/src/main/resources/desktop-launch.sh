@@ -35,8 +35,15 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
   fi
 fi
 apply_windows=0
+perl_bin=
 if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE_URL:-}"; then
-  if [ -f "$windows" ]; then apply_windows=1; fi
+  if [ -f "$windows" ] && [ -x "$code_launch" ]; then
+    perl_bin=$(command -v perl 2>/dev/null || :)
+    if [ -z "$perl_bin" ] && [ -x /usr/bin/perl ]; then perl_bin=/usr/bin/perl; fi
+    if [ -n "$perl_bin" ] && "$perl_bin" -MJSON::PP -e 1 2>/dev/null; then
+      apply_windows=1
+    fi
+  fi
   [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
   if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
     case "$*" in
@@ -51,9 +58,9 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
 fi
 if [ -f "$pipe" ] && [ -x "$pipe" ]; then
   if [ "$apply_windows" = 1 ]; then
-    exec "$code_launch" "$windows" "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
+    exec "$perl_bin" "$code_launch" "$windows" "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
   fi
   exec "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"
 fi
-if [ "$apply_windows" = 1 ]; then exec "$code_launch" "$windows" -- "$@"; fi
+if [ "$apply_windows" = 1 ]; then exec "$perl_bin" "$code_launch" "$windows" -- "$@"; fi
 exec "$@"

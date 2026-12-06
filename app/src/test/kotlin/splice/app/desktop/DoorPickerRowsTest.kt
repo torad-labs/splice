@@ -6,6 +6,7 @@ package splice.app.desktop
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.Dispatchers.Unconfined
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.CatalogModel
+import splice.app.desktop.catalog.DesktopCodeWindows
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopModelSettings
 import splice.app.desktop.catalog.DoorCatalog
@@ -40,11 +42,28 @@ import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal class DoorPickerRowsTest {
     @TempDir
     lateinit var tmp: Path
+
+    @Test
+    fun `native launch caps use discovery ids and omit unrepresentable windows`() {
+        val ids = listOf("gpt-6.2-sol", "unknown", "small")
+        val provider = provider("claude-codex", rows = ids.map { ModelEntry(it, contextWindow = 409_600) })
+        val facts = ids.zip(listOf(409_600L, 0L, 32_768L)).map { (id, window) ->
+            CatalogModel("claude-codex", id, id, contextWindow = window)
+        }
+        val lineup = lineupOf(provider to ids.map { model("claude-codex", it) }).copy(catalog = ProviderCatalog(facts))
+        val windows = DesktopCodeWindows(tmp)
+        windows.publish(DoorCatalog(lineup))
+        assertEquals(
+            Json.parseToJsonElement("""{"modelSettings":{"claude-oai--6.2-sol":{"autoCompactWindow":409600}}}"""),
+            Json.parseToJsonElement(Files.readString(windows.file)),
+        )
+    }
 
     @Test
     fun `two providers each list the models they declare`() {

@@ -1,5 +1,6 @@
 package splice.app.desktop.setup
 
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,6 +67,61 @@ class DesktopLaunchFilesTest {
         f.run(mantle)
         assertEquals("rotated", f.env("AWS_BEARER_TOKEN_BEDROCK"))
         assertFalse(Files.readString(f.launch).contains("rotated"))
+    }
+
+    @Test
+    fun `native child receives switch targets and keeps smaller caps with or without the companion`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(4567)
+            val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600},"wide":{"autoCompactWindow":900000}}}"""
+            Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
+            Files.createDirectories(home.resolve(".claude"))
+            Files.writeString(home.resolve(".claude/settings.json"), """{"autoCompactWindow":500000}""")
+            val door = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door")
+            val inline = """{"theme":"dark","modelSettings":{"ink":{"maxEffortLevel":"max"},"other":{"x":1}}}"""
+            fun checkLaunch(cap: Int) {
+                f.run(door, extraWords = listOf("--settings=$inline"))
+                val value = f.args().single { it.startsWith("--settings=") }.substringAfter('=')
+                val want = """{"theme":"dark","modelSettings":{"ink":{"maxEffortLevel":"max","autoCompactWindow":$cap},
+                    "wide":{"autoCompactWindow":500000},"other":{"x":1}}}"""
+                assertEquals(Json.parseToJsonElement(want), Json.parseToJsonElement(value))
+            }
+            checkLaunch(409600)
+            Files.delete(f.pipe)
+            Files.writeString(
+                home.resolve(".claude/settings.local.json"),
+                """{"modelSettings":{"ink":{"autoCompactWindow":180000}}}""",
+            )
+            checkLaunch(180000)
+        }
+
+    @Test
+    fun `door launch falls back cleanly when perl or JSON PP is unavailable`() = UserHome.within(home) {
+        val f = DesktopFileRig(home)
+        f.putIn(4567)
+        val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600}}}"""
+        Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
+        val noJsonBin = Files.createDirectories(home.resolve("no-json-bin"))
+        val fakePerl = noJsonBin.resolve("perl")
+        Files.writeString(fakePerl, "#!/bin/sh\nexit 2\n")
+        check(fakePerl.toFile().setExecutable(true))
+        val door = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door", "PATH" to "$noJsonBin:/usr/bin:/bin")
+        f.run(door)
+        assertEquals(
+            listOf(
+                "--program",
+                "desktop",
+                "--harness-map",
+                "${f.state}/desktop-harnesses.json",
+                "--extra-settings",
+                "${f.state}/desktop-hooks.json",
+            ) + f.wordsWithPeer,
+            f.args(),
+        )
+        Files.delete(f.pipe)
+        f.run(door)
+        assertEquals(f.wordsWithPeer.drop(1), f.args())
     }
 
     @Test

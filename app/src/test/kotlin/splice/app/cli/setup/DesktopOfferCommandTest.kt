@@ -152,6 +152,28 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
         assertTrue(setupRan)
     }
 
+    @Test
+    fun `interactive offer upgrades stale SIDE_BY_SIDE installs to full gateway mode`() = inHome {
+        val said = StringBuilder()
+        val seatd = SeatdRehearsal(env).installer()
+        var desktopEnabled = false
+        val cmd = DesktopOfferCommand(
+            env = env,
+            prompts = prompts(said, console = true, answer = true),
+            seatd = seatd,
+            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.SIDE_BY_SIDE) },
+            providersProbe = ProvidersConfiguredProbe { true },
+            desktopOn = DesktopOn {
+                desktopEnabled = true
+                true
+            },
+            setupRunner = SetupFallback { error("providers already configured") },
+        )
+        assertEquals(0, cmd.run(showOnly = false))
+        assertTrue("from side-by-side to full Splice gateway mode" in said, said.toString())
+        assertTrue(desktopEnabled, said.toString())
+    }
+
     private fun desktop(mode: DesktopMode, program: Path? = Path.of("/usr/bin/claude-desktop")) = DesktopFacts(
         program = program,
         mode = mode,

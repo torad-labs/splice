@@ -409,8 +409,8 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(existsSync(sb.managedFile), `missing ${sb.managedFile}`).toBe(true);
   }, 60_000);
 
-  // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks full Desktop -> recovery menu ─
-  test("7b. org MDM desktop managed-settings blocks full Desktop mode and offers side-by-side / terminal alternatives", async () => {
+  // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks Desktop (including side-by-side) ─
+  test("7b. org MDM desktop managed-settings blocks Claude Desktop and offers terminal / blocking path alternatives", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
@@ -433,15 +433,15 @@ describe("Tier 1 Environment E2E Matrix", () => {
     const run = await runPty([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
-      steps: [{ match: "Choose [1-3] (default 1): ", reply: "2\n" }],
+      steps: [{ match: "Choose [1-2] (default 1): ", reply: "1\n" }],
       timeoutMs: 30_000,
     });
 
     expect(run.code, run.text).toBe(0);
-    expect(run.text).toContain("Organization managed configuration blocks full Claude Desktop mode");
-    expect(run.text).toContain("[1] Launch isolated side-by-side Claude (Splice)");
-    expect(run.text).toContain("[2] Use terminal splice launch claude");
-    expect(run.text).toContain("[3] Show blocking path");
+    expect(run.text).toContain("Organization managed configuration blocks Claude Desktop (including side-by-side profiles)");
+    expect(run.text).not.toContain("Launch isolated side-by-side");
+    expect(run.text).toContain("[1] Use terminal splice launch claude");
+    expect(run.text).toContain("[2] Show blocking path");
     expect(run.text).toContain("Run: splice launch claude");
   }, 60_000);
 

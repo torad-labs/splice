@@ -449,7 +449,7 @@ splice desktop wrapper --check
 - With no terminal to ask on, it changes nothing and **exits 1, even with `--yes`**, printing `splice desktop: there is no terminal to ask about seatd on, so nothing was changed; run `splice desktop on` in a terminal, or `splice setup --update` first`. A script can tell this apart from success by the exit code.
 
 **Refusals from the daemon.**
-- When the daemon refuses because a managed configuration controls Desktop, a terminal gets a menu: *Launch isolated side-by-side Claude (Splice)*, *Use terminal splice launch claude*, *Show blocking path*.
+- When the daemon refuses because a managed configuration controls Desktop (including side-by-side profiles), a terminal gets a menu: *Use terminal splice launch claude*, *Show blocking path*.
 - When no provider is in the door, the menu offers *Connect a provider now (splice setup)*.
 - Off a terminal, or for any other refusal, it exits 1 after `splice desktop: <reason>; nothing was changed`.
 

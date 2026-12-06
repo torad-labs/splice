@@ -3,6 +3,7 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
+import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.app.plugin.PluginLayResult
@@ -41,6 +42,7 @@ internal class CapabilityAftercare(
             AftercareStep(::refreshSeatd),
             AftercareStep { shim() },
             AftercareStep { plugin() },
+            AftercareStep { sideBySideLauncher() },
             AftercareStep(::syncAgyMcp),
             hub,
         ),
@@ -78,6 +80,15 @@ internal class CapabilityAftercare(
             is PluginLayResult.Current, is PluginLayResult.SkippedUserOwned -> null
         }
     }
+
+    /** Refreshes an already-installed Splice-managed Claude (Splice) OS launcher so macOS LaunchServices keeps a
+     *  working Java/PATH after upgrades. Leaves absent or user-authored launchers untouched. */
+    private fun sideBySideLauncher(): List<String> =
+        Cancellables.runCatchingBestEffort { SideBySideLaunchers(env).refreshIfManaged() }
+            .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher", it) }
+            .getOrNull()
+            ?.let { listOf("refreshed Claude (Splice) launcher at $it") }
+            .orEmpty()
 
     /** Syncs Antigravity (`agy`) MCP servers when `agy` is installed and implicitly or explicitly connected. */
     private fun syncAgyMcp(auto: Boolean): List<String> {

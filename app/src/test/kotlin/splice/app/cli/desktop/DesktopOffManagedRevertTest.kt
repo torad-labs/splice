@@ -134,7 +134,6 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
                 agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-                sideBySide = SideBySideFallback { 1 },
                 setup = SetupFallback { false },
             )
         }

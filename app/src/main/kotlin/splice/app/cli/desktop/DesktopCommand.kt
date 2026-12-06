@@ -39,7 +39,7 @@ internal class DesktopCommand(
     private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
 ) {
-    internal var hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, err, stdin, seatd)
+    internal var hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, stdin, seatd)
     private val said = DesktopSaid(out)
     private var lastError: String? = null
     private val trackingErr = TerminalOutput { line ->

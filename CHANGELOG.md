@@ -16,6 +16,10 @@
   broken side-by-side bypass) when an organization MDM plist blocks Claude Desktop.
 - **Native Desktop Code-tab compaction caps per served model window (#974).** Desktop Code-tab sessions cap native
   compaction at each served model's real context window so long sessions compact cleanly before hitting upstream limits.
+- **Gateway head `--resume` keeps canonical-model sessions in place.** Custom heads launched on the gateway (such as
+  `claudex` using `claude-oai--5-oai`) now include their provider's canonical gateway model IDs in resume matching
+  (`GatewayAt`/`GatewayLaunch`/`ResumeHookRoute`), so resuming your own session appends in place instead of forking a
+  copy.
 - **Website navigation kept in source (#976).** Kept the published `Runtime`, `Seatd`, and `Contact` links in the
   website source template and `keep.json`.
 

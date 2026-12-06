@@ -29,7 +29,18 @@ internal class GatewayLaunch(private val owners: LaunchOwners = LaunchOwners(Sta
      *  head's own turn key beside it (Claude Code 2.1.329 warns "Both ANTHROPIC_AUTH_TOKEN and apiKeyHelper set").
      *  [spec] as it is off the gateway. */
     fun keyed(spec: LaunchSpec, at: GatewayAt?): LaunchSpec =
-        at?.let { spec.copy(gateway = spec.gateway.copy(bearer = GatewayBearer.Planted(it.key))) } ?: spec
+        at?.let {
+            val gatewayIds = (listOfNotNull(it.model) + it.servedModels).filter(String::isNotBlank)
+            val models = if (gatewayIds.isEmpty()) {
+                spec.models
+            } else {
+                spec.models.copy(availableModelIds = (spec.models.availableModelIds + gatewayIds).distinct())
+            }
+            spec.copy(
+                gateway = spec.gateway.copy(bearer = GatewayBearer.Planted(it.key)),
+                models = models,
+            )
+        } ?: spec
 
     /** The helpers [keyed]'s head folder keeps: those of [keyed], with the key helper of [own], the head's spec before
      *  [keyed] took its bearer. Upgrade (Nov 24, 2026): a session an older splice launched holds no bearer and reads

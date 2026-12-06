@@ -63,9 +63,16 @@ public interface ClaudeDoor {
 }
 
 /** Where a session in Claude Code's gateway mode is pointed: the Splice gateway's [base] address, the terminal's
- *  [key], the [window] every count the gateway reports to it is a share of, and the id its head's [model] is listed by
- *  (null while the head is not in the gateway). */
-public data class GatewayAt(val base: String, val key: String, val window: Long, val model: String?)
+ *  [key], the [window] every count the gateway reports to it is a share of, the id its head's [model] is listed by
+ *  (null while the head is not in the gateway), and the canonical gateway ids ([servedModels]) this head's provider
+ *  serves so resuming its own sessions stays in place instead of copying them. */
+public data class GatewayAt(
+    val base: String,
+    val key: String,
+    val window: Long,
+    val model: String?,
+    val servedModels: List<String> = emptyList(),
+)
 
 /** The door as it is now: the daemon assigns it after the routes that read it are built. */
 public fun interface DoorNow {

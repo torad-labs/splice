@@ -270,11 +270,12 @@ desktop_baseline() {
     splice claude door </dev/null > "$PRIVATE/claude-door.log" 2>&1 &&
       [ -s "$STATE/claude-lane.json" ] || return 1
   else
-    # 0.7.0+ requires opt-in seatd (or explicit allow_without_seatd) and refuses non-TTY `splice desktop on`;
-    # open Desktop through the published daemon's own control API so this offline rehearsal exercises the
-    # persisted desktop.json + desktop-key state without needing a network seatd download.
+    # 0.7.0+ requires opt-in seatd (or explicit allow_without_seatd) and refuses non-TTY `splice desktop on`,
+    # and mints desktop-key lazily when Claude Desktop runs `splice desktop credential`. Exercise both so this
+    # offline rehearsal verifies the exact persisted desktop.json + desktop-key state without network seatd download.
     curl_mgmt -f -X POST -H 'Content-Type: application/json' --data '{"allow_without_seatd":true}' \
       "$CONTROL/api/desktop/on" > "$PRIVATE/desktop-on.log" 2>&1 &&
+      splice desktop credential </dev/null >/dev/null 2>>"$PRIVATE/desktop-on.log" &&
       [ -s "$STATE/desktop.json" ] && [ -s "$STATE/desktop-key" ] || return 1
   fi
   bun "$HELPER" turn "$CONTROL/desktop" "$STATE/desktop-key" "baseline-desktop" "${MODELS[0]}" "${REPLIES[0]}"
@@ -331,11 +332,18 @@ need "the saved recipe completes a turn on the old daemon before upgrade" replay
 need "old claudex answers and writes fixed session $SID" wrapper_at 0 --session-id "$SID"
 for i in 1 2 3 4; do need "old ${HEADS[i]} completes a turn" wrapper_at "$i"; done
 # Capture the pre-upgrade usage and perf the real wrapper turns generated.
+perf_log() {
+  if [ "$FROM_VERSION" = 0.6.4 ]; then
+    printf '%s' "$STATE/claudex-perf.jsonl"
+  else
+    printf '%s' "$STATE/codex-perf.jsonl"
+  fi
+}
 old_readings() {
   local kimi_key=kimi
   [ "$FROM_VERSION" != 0.6.4 ] || kimi_key=claude-kimi
   curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head "$kimi_key" 1 42 "record:$PRIVATE/kimi-before" &&
-    bun "$LIB_TS" perf-rows "$STATE/claudex-perf.jsonl" 1
+    bun "$LIB_TS" perf-rows "$(perf_log)" 1
 }
 need "published daemon wrote and serves quota and perf readings" old_readings
 need "snapshot every existing config file, credentials and the fixed transcript" snapshot
@@ -383,7 +391,7 @@ need "A: first wrapper replaced old daemon with ready candidate on expected shim
 retained_readings() {
   curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-candidate" &&
     cmp -s "$PRIVATE/kimi-before" "$PRIVATE/kimi-candidate" &&
-    bun "$LIB_TS" perf-rows "$STATE/claudex-perf.jsonl" 1
+    bun "$LIB_TS" perf-rows "$(perf_log)" 1
 }
 need "before any new Kimi or Codex turn, the candidate serves the old readings" retained_readings
 need "return through candidate rollback so the old CLI can drive B" rollback
@@ -400,7 +408,15 @@ need "CLI upgrade pointers and both archived jars are correct" links "$CANDIDATE
 need "B: candidate still preserves the old config, credential and transcript bytes" unchanged
 need "CLI-upgraded candidate rolls back again" rollback
 need "second rollback serves published baseline version and shim" handover "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
-need "rolled-back Kimi wrapper completes a real turn" wrapper_at 2
+rolled_back_kimi() {
+  wrapper_at 2 || return 1
+  # On 0.7.0+, this real Kimi turn refreshes the provider's ratelimit observation (`observed_at`/`resets_at`),
+  # so re-record the baseline before the second forward upgrade so retained_readings still proves exact retention.
+  if [ "$FROM_VERSION" != 0.6.4 ]; then
+    curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-before" || return 1
+  fi
+}
+need "rolled-back Kimi wrapper completes a real turn" rolled_back_kimi
 need "old CLI can upgrade forward again over loopback" upgrade_http
 need "candidate is serving again after the second CLI handover" handover "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
 need "candidate runs its own aftercare explicitly" splice upgrade --aftercare --auto

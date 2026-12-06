@@ -29,6 +29,10 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
     fun location(version: String): SeatdInstaller.Location =
         SeatdInstaller.Location(root.resolve(version).resolve(SEATD_BINARY), version)
 
+    fun matches(location: SeatdInstaller.Location, asset: SeatdDownload): Boolean =
+        installed(location.path) &&
+            Files.isRegularFile(location.path.resolveSibling(asset.receipt), LinkOption.NOFOLLOW_LINKS)
+
     fun installed(path: Path): Boolean {
         val dir = path.parent ?: return false
         return !Files.isSymbolicLink(root) &&
@@ -47,14 +51,35 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
         false
     }
 
-    fun prune(current: SeatdInstaller.Location): String? = try {
-        if (discardOld(current)) null else cleanupNotice()
-    } catch (failure: IOException) {
-        HandledFailures.record("seatd_versions.prune", failure)
-        cleanupNotice()
-    } catch (failure: UncheckedIOException) {
-        HandledFailures.record("seatd_versions.prune_iter", failure)
-        cleanupNotice()
+    private val rollbackRoot: Path get() = root.resolve(".rollback")
+
+    fun newRollback(version: String): Path {
+        Files.createDirectories(rollbackRoot)
+        if (Files.isSymbolicLink(rollbackRoot)) throw IOException("Cannot save seatd rollback in $rollbackRoot")
+        return Files.createTempDirectory(rollbackRoot, "$version-")
+    }
+
+    /** Removes unused older copies. Every removal is tried, and the ones that stay are named in the notice. */
+    fun prune(current: SeatdInstaller.Location, rollback: Path?): String? {
+        val left = Unpruned()
+        try {
+            val stale = if (Files.isDirectory(rollbackRoot, LinkOption.NOFOLLOW_LINKS)) {
+                ReleaseDirectories.children(rollbackRoot).filterNot { it == rollback }
+            } else {
+                emptyList()
+            }
+            discardOld(current, left)
+            discardUnused(stale, left)
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_versions.prune", failure)
+            left.unchecked = true
+        } catch (failure: UncheckedIOException) {
+            HandledFailures.record("seatd_versions.prune_iter", failure)
+            left.unchecked = true
+        }
+        if (!left.unchecked && left.stuck.isEmpty()) return null
+        val named = if (left.stuck.isEmpty()) "" else " Left in place: ${left.stuck.joinToString(", ")}."
+        return "seatd was installed, but some older versions could not be removed from $root.$named"
     }
 
     private fun hasExecutableBinary(binary: Path): Boolean =
@@ -79,7 +104,7 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
         Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) &&
             Files.isRegularFile(dir.resolve(SEATD_PIPE_BINARY), LinkOption.NOFOLLOW_LINKS)
 
-    private fun discardOld(current: SeatdInstaller.Location): Boolean {
+    private fun discardOld(current: SeatdInstaller.Location, left: Unpruned) {
         val order = ReleaseOrder(current.version)
         val older = ReleaseDirectories.children(root).mapNotNull(::ordered)
             .filter { it.order < order }.sortedByDescending { it.order }
@@ -87,27 +112,38 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
             installed(it.dir.resolve(SEATD_BINARY)) || hasLegacySlimInstall(it.dir)
         }
         val stale = older.filterNot { it == rollback }
-        return stale.isEmpty() || discardUnused(stale)
+        discardUnused(stale.map { it.dir }, left)
     }
 
-    private fun discardUnused(stale: List<VersionFolder>): Boolean {
+    private fun discardUnused(stale: List<Path>, left: Unpruned) {
+        if (stale.isEmpty()) return
         val activity = SeatdActivity(platform, root.toRealPath())
-        var checked = true
-        for ((dir) in stale) {
-            when (activity.usage(dir.fileName)) {
-                SeatdUse.UNUSED -> ReleaseDirectories.discard(dir)
+        for (dir in stale) {
+            when (activity.usage(root.relativize(dir))) {
+                SeatdUse.UNUSED -> discard(dir, left)
                 SeatdUse.IN_USE -> Unit
-                SeatdUse.UNKNOWN -> checked = false
+                SeatdUse.UNKNOWN -> left.unchecked = true
             }
         }
-        return checked
+    }
+
+    private fun discard(dir: Path, left: Unpruned) {
+        try {
+            ReleaseDirectories.discard(dir)
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_versions.discard", failure)
+            left.stuck.add(dir)
+        }
     }
 
     private fun ordered(dir: Path): VersionFolder? =
         dir.fileName.toString().takeIf(ReleaseDirectories::isVersion)?.let { VersionFolder(dir, ReleaseOrder(it)) }
 
-    private fun cleanupNotice(): String =
-        "seatd was installed, but some older versions could not be removed from $root."
-
     private data class VersionFolder(val dir: Path, val order: ReleaseOrder)
+
+    /** What pruning could not finish: copies whose removal failed, and whether any use or listing was unknown. */
+    private class Unpruned {
+        val stuck = mutableListOf<Path>()
+        var unchecked = false
+    }
 }

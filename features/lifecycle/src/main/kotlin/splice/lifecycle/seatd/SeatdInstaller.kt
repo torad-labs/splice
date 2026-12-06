@@ -15,8 +15,11 @@ private const val SEATD_INSTALL_LOCK = ".install.lock"
 
 /** Local availability and consented installation of the optional seatd bundle. */
 public interface SeatdCompanion {
-    /** The running Splice release's pin, if present. */
+    /** A launchable bundle at the pinned version path, even if a same-version refresh failed. */
     public fun installed(): SeatdInstaller.Location?
+
+    /** Whether the usable bundle was verified against the running release's exact platform archive. */
+    public fun current(): Boolean
 
     /** Whether any version is present to refresh, even if the running release pins another. */
     public fun hasInstallation(): Boolean
@@ -29,7 +32,7 @@ public interface SeatdCompanion {
 public class SeatdInstaller(private val env: EnvReader = EnvReader(System::getenv)) : SeatdCompanion {
     private val downloader: UpgradeFetch by lazy { JdkUpgradeFetch() }
 
-    /** The pinned version's immutable executable path. */
+    /** The pinned version's stable launch path. */
     public data class Location(public val path: Path, public val version: String)
 
     /** The outcome of a consented install, including anything the caller needs to tell the user. */
@@ -43,6 +46,7 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         CHECKSUM_MISMATCH,
         DOWNLOAD_FAILED,
         INVALID_ARCHIVE,
+        ATOMIC_ACTIVATION_FAILED,
         NOT_WRITABLE,
         UNSUPPORTED_PLATFORM,
         NO_REVIEWED_RELEASE,
@@ -51,6 +55,8 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }
+
+    override fun current(): Boolean = SeatdPins.current()?.let { current(it, SeatdPlatform()) } == true
 
     /** Is there an installed version to refresh? The new jar's pin need not match the previous one. */
     override fun hasInstallation(): Boolean = versions(SeatdPlatform()).hasInstallation()
@@ -65,6 +71,12 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
             versions.location(it.version).takeIf { location -> versions.installed(location.path) }
         }
 
+    internal fun current(pin: SeatdPin, platform: SeatdPlatform): Boolean {
+        val asset = pin.takeIf(SeatdPin::reviewed)?.download(platform) ?: return false
+        val versions = versions(platform)
+        return versions.matches(versions.location(pin.version), asset)
+    }
+
     internal fun install(
         pin: SeatdPin?,
         platform: SeatdPlatform,
@@ -78,13 +90,13 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         val paths = InstallPaths(envReader = env)
         val versions = SeatdVersions(paths.seatdRoot, platform)
         val location = versions.location(reviewed.version)
-        return if (versions.installed(location.path)) {
+        fun existing(): Result? {
+            if (!versions.matches(location, asset)) return null
             SeatdBinLinks(versions.root, paths.binDir).link(location.path.parent)
-            Result.AlreadyInstalled(location)
-        } else {
-            underLock(versions, paths.binDir, location, messages) {
-                SeatdStage(versions, paths.binDir, location, fetch ?: downloader, messages).install(asset)
-            }
+            return Result.AlreadyInstalled(location)
+        }
+        return existing() ?: underLock(versions.root, messages) {
+            existing() ?: SeatdStage(versions, paths.binDir, location, fetch ?: downloader, messages).install(asset)
         }
     }
 
@@ -92,29 +104,18 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         SeatdVersions(InstallPaths(envReader = env).seatdRoot, platform)
 
     private inline fun underLock(
-        versions: SeatdVersions,
-        binDir: Path,
-        location: Location,
+        root: Path,
         messages: SeatdInstallFailures,
         run: () -> Result,
     ): Result = try {
-        val root = versions.root
         if (Files.isSymbolicLink(root)) {
             messages.notWritable(root)
         } else {
             val lock = ReleaseLock(root.resolve(SEATD_INSTALL_LOCK))
-            lock.held {
-                // Another installer can land it between the first lookup and the lock.
-                if (versions.installed(location.path)) {
-                    SeatdBinLinks(root, binDir).link(location.path.parent)
-                    Result.AlreadyInstalled(location)
-                } else {
-                    run()
-                }
-            } ?: messages.inProgress()
+            lock.held { run() } ?: messages.inProgress()
         }
     } catch (failure: IOException) {
         HandledFailures.record("seatd_installer.lock", failure)
-        messages.notWritable(versions.root)
+        messages.notWritable(root)
     }
 }

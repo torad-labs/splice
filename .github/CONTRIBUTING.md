@@ -2,6 +2,7 @@
 
 ## Prerequisites
 
+- Zig 0.15.2 for the four seatd exchange libraries. The build fetches a checksum-pinned compiler if needed; installed Splice needs no compiler.
 - Node 24
 - JDK 21, anywhere Gradle's toolchain detection looks (`~/.jdks`, `~/.gradle/jdks`, `~/.sdkman`, `~/.asdf`,
   `~/Library/Java/JavaVirtualMachines` where IntelliJ downloads on macOS, `/usr/lib/jvm` and `/usr/lib64/jvm`, `/usr/java`,
@@ -133,6 +134,11 @@ GitHub release itself, only its notes:
    accepted jar before installation rehearsal, so any broken sign-in fails both `release.yml` and
    `bun tools/release beta`. Run it alone with `bun tools/e2e signin [--kind <kind>] [--jar <path>]`,
    or run a local install gated by the same check with `bun tools/release local [--jar <path>]`.
+   For the 0.7.0 same-version recut, retain the original published platform bundle and its checksum
+   manifest separately before staging the replacement. Set `SPLICE_PUBLISHED_MANIFEST_SHA256` to
+   the independently retained digest of that original manifest. With a normally packaged candidate,
+   run `bun tools/release accept dist --version 0.7.0 --recut-from <published-directory>` on the target
+   platform. A regular install rehearsal or a skipped recut test is not a recut acceptance result.
 4. Once that run is green, publish it from the maintainer's machine:
 
    ```bash

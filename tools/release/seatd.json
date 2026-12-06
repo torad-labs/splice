@@ -5,19 +5,19 @@
   "platforms": {
     "linux-x86_64": {
       "asset": "seatd-0.1.0-linux-x86_64.tar.gz",
-      "sha256": "5775ae73be2430d05a910784051d2f69a5ee990f3d0228fe12760772b021d5fe"
+      "sha256": "057db60ebef7847c08c5fad74af5353c9bbcd1f0f024d77cee2b158ee3a79243"
     },
     "linux-aarch64": {
       "asset": "seatd-0.1.0-linux-aarch64.tar.gz",
-      "sha256": "e9011dae54df78bbf1354d471d7a9d6429458f40b29e9949c4e1496e04efdf08"
+      "sha256": "b30838c97d325afa5051c7b24d2f37f71a4b0c20d7ec92a650e29f272533b1ee"
     },
     "darwin-arm64": {
       "asset": "seatd-0.1.0-darwin-arm64.tar.gz",
-      "sha256": "da8ebec965be912c118f6432848b113c2a5d570f6d35c864138ab13115abd327"
+      "sha256": "035bcd42db29e08c75979e1d020d70c8b0a971653d80b5e5dfc345ce96cbc0f1"
     },
     "darwin-x86_64": {
       "asset": "seatd-0.1.0-darwin-x86_64.tar.gz",
-      "sha256": "1d5eb6dc2072049531d5d649a40d55c1b1a88722164d5040015af949310702d9"
+      "sha256": "8b8dafc7414013dc406af49c508756551ebeaaeca0b69e5b8250e0c59c869b5e"
     }
   }
 }

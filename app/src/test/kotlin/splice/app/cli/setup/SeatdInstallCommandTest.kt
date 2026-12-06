@@ -9,6 +9,7 @@ import splice.app.capability.CapabilityAftercare
 import splice.core.install.seatdPipeRepository
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.terminal.ConfirmPrompt
 import splice.terminal.WizardFrame
@@ -60,7 +61,64 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
         assertFalse(Files.exists(share))
     }
 
-    private fun offer(answer: Boolean?, version: String = "0.1.0", showOnly: Boolean = false): Int {
+    @Test
+    fun `a rebuilt same-version seatd the person took is refreshed with no second question, once`() {
+        assertEquals(0, offer(answer = true))
+        val seatd = legacy()
+        said.clear()
+
+        assertEquals(0, offer(answer = false)) // a terminal: asking again would record this No
+        assertFalse("Install seatd?" in said, said.toString())
+        assertTrue("opted_in" in Files.readString(state.resolve("seatd.json")))
+        assertEquals("seatd\n", Files.readString(seatd))
+        said.clear()
+
+        // The repeat must request no archive: the one fixture that would fail the checksum is the one asked.
+        assertEquals(0, offer(answer = null, showOnly = true, installer = fixture.mismatched()))
+        assertFalse("checksum" in said, said.toString())
+        assertEquals("seatd\n", Files.readString(seatd))
+    }
+
+    @Test
+    fun `a piped install refreshes a consented seatd of another version without asking`() {
+        assertEquals(0, offer(answer = true))
+        said.clear()
+
+        assertEquals(0, offer(answer = null, version = "0.2.0", showOnly = true))
+        assertFalse("Install seatd?" in said, said.toString())
+        assertEquals("seatd\n", Files.readString(share.resolve("seatd/0.2.0/seatd")))
+    }
+
+    @Test
+    fun `a failed refresh says so, exits nonzero and leaves the launchable seatd as it was`() {
+        assertEquals(0, offer(answer = true))
+        val seatd = legacy()
+        said.clear()
+
+        assertEquals(1, offer(answer = null, showOnly = true, installer = fixture.mismatched()))
+        assertTrue("checksum" in said && "splice setup --update" in said, said.toString())
+        assertEquals("legacy\n", Files.readString(seatd))
+        assertTrue(Files.isExecutable(seatd))
+    }
+
+    @Test
+    fun `a seatd the person never consented to is left as it is by a recut`() {
+        val dir = Files.createDirectories(share.resolve("seatd/0.1.0"))
+        val seatd = Files.writeString(dir.resolve("seatd"), "by hand\n")
+        seatd.toFile().setExecutable(true)
+        Files.createSymbolicLink(dir.resolve("seatd-pipe"), Path.of("seatd"))
+
+        assertEquals(0, offer(answer = null, showOnly = true))
+        assertEquals("by hand\n", Files.readString(seatd))
+        assertFalse(Files.exists(state.resolve("seatd.json")))
+    }
+
+    private fun offer(
+        answer: Boolean?,
+        version: String = "0.1.0",
+        showOnly: Boolean = false,
+        installer: SeatdCompanion = fixture.installer(version),
+    ): Int {
         val prompts = SetupPrompts(
             frame = WizardFrame(
                 out = said,
@@ -72,7 +130,15 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
             ),
             hasConsole = { answer != null },
         )
-        return SeatdInstallCommand(env, prompts, fixture.installer(version)).run(showOnly)
+        return SeatdInstallCommand(env, prompts, installer).run(showOnly)
+    }
+
+    /** What an install from before this release's receipts looks like: launchable, but no archive vouches for it. */
+    private fun legacy(): Path {
+        val dir = share.resolve("seatd/0.1.0")
+        Files.list(dir).use { it.filter { file -> file.fileName.toString().startsWith(".archive-") }.toList() }
+            .forEach(Files::delete)
+        return Files.writeString(dir.resolve("seatd"), "legacy\n")
     }
 
     private fun upgrade(): Boolean =

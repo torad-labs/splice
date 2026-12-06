@@ -40,7 +40,7 @@ class UpgradeDaemonRestartTest {
             unreadAtRestart = reads.size
             true
         },
-        health = { DaemonHealth(VERSION, ready = true) },
+        status = DaemonStatusRead(health = { DaemonHealth(VERSION, ready = true) }),
         pacing = UpgradePacing(pollMs = 1, confirmPollMs = 1),
         userUnit = "splice.service",
     )
@@ -51,7 +51,8 @@ class UpgradeDaemonRestartTest {
     fun `a compaction in flight is waited for before the unit restarts when --wait is requested`(@TempDir home: Path) {
         val jar = home.resolve("splice.jar")
         reads = ArrayDeque(listOf(compaction, compaction))
-        assertEquals(DaemonRestarted.Serving, daemon(jar).restart(jar, VERSION, now = false, waitAll = true))
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false, waitAll = true)
+        assertEquals(DaemonRestarted.Serving, actual)
         assertEquals(0, unreadAtRestart, "the unit restarted while a compaction was in flight: $lines")
         assertTrue(lines.any { it.contains("waiting for 1 compaction (claudex") }, "$lines")
     }
@@ -60,7 +61,8 @@ class UpgradeDaemonRestartTest {
     fun `default unit restart hands over at once when only hands_over heads are compacting`(@TempDir home: Path) {
         val jar = home.resolve("splice.jar")
         reads = ArrayDeque(listOf(compaction, compaction))
-        assertEquals(DaemonRestarted.Serving, daemon(jar).restart(jar, VERSION, now = false, waitAll = false))
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false, waitAll = false)
+        assertEquals(DaemonRestarted.Serving, actual)
         assertEquals(1, unreadAtRestart, "default unit restart should not wait on hands_over heads: $lines")
     }
 
@@ -68,7 +70,7 @@ class UpgradeDaemonRestartTest {
     fun `the restart verb's path waits too`(@TempDir home: Path) {
         val jar = home.resolve("splice.jar")
         reads = ArrayDeque(listOf(compaction))
-        daemon(jar, active = false).restart(jar, VERSION, now = false)
+        daemon(jar, active = false).restart(jar, RestartTarget(VERSION), now = false)
         assertEquals(1 to 0, verbRestarts to unreadAtRestart)
     }
 
@@ -77,7 +79,7 @@ class UpgradeDaemonRestartTest {
     fun `--now restarts without waiting for a compaction`(@TempDir home: Path) {
         val jar = home.resolve("splice.jar")
         reads = ArrayDeque(listOf(compaction, compaction))
-        daemon(jar).restart(jar, VERSION, now = true)
+        daemon(jar).restart(jar, RestartTarget(VERSION), now = true)
         assertEquals(2, unreadAtRestart, "--now waited: $lines")
     }
 }

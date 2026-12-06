@@ -69,7 +69,7 @@ public class UpgradeChecks(
             ProcessHandle.current().info().command().orElse("java"),
         )
 
-    internal var channel: ReleaseChannel = ReleaseChannel(env)
+    internal var channel: ReleaseChannel = ReleaseChannel()
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))
     private val running = AtomicBoolean(false)

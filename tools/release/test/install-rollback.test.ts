@@ -25,7 +25,7 @@ writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
 
 const TOOLS = [
   "bash", "env", "sh", "uname", "curl", "grep", "sed", "awk", "mktemp", "cp", "rm", "ln", "readlink", "install",
-  "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf",
+  "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo",
 ];
 
 function exe(path: string, body: string) {

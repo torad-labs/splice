@@ -44,3 +44,20 @@ tasks.named<Test>("lawTest") {
     inputs.files(repository.file("app/src/main/dist/bin/splice-launch"), repository.file("install.sh"))
         .withPropertyName("shippedLaunchScript")
 }
+
+// The universal release is built on Linux, including the two macOS resources.
+val exchangeSources = layout.projectDirectory.dir("src/native/seatd-exchange")
+val exchangeResources = layout.buildDirectory.dir("generated/seatd-exchange")
+val exchangeCompiler = javaToolchains.compilerFor(java.toolchain)
+val buildSeatdExchange by tasks.registering(Exec::class) {
+    inputs.dir(exchangeSources)
+    outputs.dir(exchangeResources)
+    commandLine(
+        "bash",
+        exchangeSources.file("build.sh").asFile,
+        exchangeResources.get().asFile,
+        exchangeCompiler.get().metadata.installationPath.asFile,
+        layout.buildDirectory.dir("zig-toolchain").get().asFile,
+    )
+}
+tasks.processResources { from(buildSeatdExchange) }

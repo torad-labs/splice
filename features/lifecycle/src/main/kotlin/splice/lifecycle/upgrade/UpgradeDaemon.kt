@@ -9,10 +9,21 @@
 // boot answers /health with that version, so the verdict waits for /health's readiness verdict as well.
 package splice.lifecycle.upgrade
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.util.Cancellables
+import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
+import splice.daemonclient.ControlPlaneClient
+import splice.daemonclient.MgmtKeyFile
+import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
+import java.io.IOException
 import java.nio.file.Path
+import java.util.jar.JarFile
 
 private const val MAX_WAIT_MS = 30L * 60 * 1000
 private const val NANOS_PER_MS = 1_000_000L
@@ -47,12 +58,25 @@ public fun interface VersionedRestart {
 }
 
 /** What /health reports right now: the daemon's version and whether its heads are ready (/health's `ok`). */
-internal data class DaemonHealth(val version: String?, val ready: Boolean)
+internal data class DaemonHealth(val version: String?, val ready: Boolean, val pid: Long? = null)
+
+internal data class RestartTarget(val version: String, val build: String? = null)
 
 /** Reads /health now, or null when nothing answers. */
 internal fun interface DaemonHealthRead {
     operator fun invoke(): DaemonHealth?
 }
+
+/** Identifies the build loaded by the daemon with the observed health PID. */
+internal fun interface ServingBuildRead {
+    operator fun invoke(pid: Long): String?
+}
+
+/** Reads /health and, when verifying a same-version rollback, the loaded build stamp for its PID. */
+internal data class DaemonStatusRead(
+    val health: DaemonHealthRead,
+    val servingBuild: ServingBuildRead = ServingBuildRead { null },
+)
 
 /** The outcome of a restart, decided by what answers /health afterwards. */
 internal sealed class DaemonRestarted {
@@ -67,6 +91,9 @@ internal sealed class DaemonRestarted {
 
     /** Nothing answers /health after the restart. */
     object NotAnswering : DaemonRestarted()
+
+    /** A version match without proof that the restored build is answering. */
+    object UnverifiedBuild : DaemonRestarted()
 }
 
 internal class UpgradeDaemon(
@@ -74,7 +101,7 @@ internal class UpgradeDaemon(
     private val process: UpgradeProcess,
     private val inflight: UpgradeInflight,
     private val restartVerb: VersionedRestart,
-    private val health: DaemonHealthRead,
+    private val status: DaemonStatusRead,
     private val pacing: UpgradePacing = UpgradePacing(),
     /** V4-176: the unit that supervises this install, by name, from the knob layer. splice does not
      *  own it and cannot assume one is there — an absent or inactive unit is the "started by hand"
@@ -118,7 +145,7 @@ internal class UpgradeDaemon(
      *  V4-220: the release activated AFTER [waitIdle], and a compaction that started meanwhile is the one
      *  turn a restart must not cut, so either path first takes the wait the console's restart and `splice
      *  restart` take (CompactionWait). [now] skips it, as `--now` skips [waitIdle]. */
-    fun restart(liveJar: Path, version: String, now: Boolean, waitAll: Boolean = false): DaemonRestarted {
+    fun restart(liveJar: Path, target: RestartTarget, now: Boolean, waitAll: Boolean = false): DaemonRestarted {
         val supervises = unit.supervises(liveJar)
         if (!now) {
             val mode = when {
@@ -128,26 +155,42 @@ internal class UpgradeDaemon(
             }
             CompactionWait(output, inflight, pacing.pollMs).await(mode)
         }
+        val before = target.build?.let { status.health()?.pid }
         if (supervises) {
             unit.restart()
         } else {
-            restartVerb(version)
+            restartVerb(target.version)
         }
-        return confirm(version)
+        return confirm(target, before)
     }
 
-    private fun confirm(version: String): DaemonRestarted {
+    private fun confirm(target: RestartTarget, before: Long?): DaemonRestarted {
         var seen: DaemonHealth? = null
         repeat(CONFIRM_POLLS) {
-            seen = health()
-            if (seen?.let { it.version == version && it.ready } == true) return DaemonRestarted.Serving
+            seen = status.health()
+            val verdict = seen?.let { confirmedReady(it, target, before) }
+            if (verdict != null) return verdict
             pacing.confirmPause()
         }
         val last = seen?.version
         return when {
-            last == version -> DaemonRestarted.NotReady
+            last == target.version && seen.ready -> DaemonRestarted.UnverifiedBuild
+            last == target.version -> DaemonRestarted.NotReady
             last != null -> DaemonRestarted.StillOld(last)
             else -> DaemonRestarted.NotAnswering
+        }
+    }
+
+    private fun confirmedReady(seen: DaemonHealth, target: RestartTarget, before: Long?): DaemonRestarted? {
+        val ready = seen.version == target.version && seen.ready
+        val expectedBuild = target.build
+        val pid = seen.pid?.takeIf { it != before }
+        return when {
+            !ready -> null
+            expectedBuild == null -> DaemonRestarted.Serving
+            pid == null -> null
+            status.servingBuild(pid) == expectedBuild -> DaemonRestarted.Serving
+            else -> DaemonRestarted.UnverifiedBuild
         }
     }
 
@@ -166,5 +209,48 @@ internal class UpgradeDaemon(
             val said = ran.stdout.trimEnd('\n')
             if (ran.code == 0 && said.isNotEmpty()) said.lines().forEach(output::line)
         }
+    }
+}
+
+/** The published 0.7.0 has this stamp in its class bytes and reports it from the loaded class.
+ * A digest of the live path is not evidence of what the JVM answering the request loaded. */
+internal object RollbackBuild {
+    private const val STAMP = "splice/app/ApplicationArtifactFingerprint.class"
+
+    // why: ApplicationArtifactFingerprint.class is a small generated constant class (~400 B); 8 KiB caps malformed jars.
+    private const val MAX_STAMP_BYTES = 8_192
+
+    // Classfile CONSTANT_Utf8 tag, two-byte big-endian length, and the generator's SHA-256 literal.
+    private val stamp = Regex("\u0001\u0000@([0-9a-f]{64})")
+
+    fun expected(jar: Path): Upgraded<String> {
+        val value = try {
+            JarFile(jar.toFile()).use(::readStamp)
+        } catch (failure: IOException) {
+            HandledFailures.record("rollback_build.read_stamp", failure)
+            null
+        }
+        return value?.let { Upgraded.Ok("compiled-artifact-inputs-sha256:$it") }
+            ?: Upgraded.Refused("cannot identify the saved build in $jar; not activating it")
+    }
+
+    private fun readStamp(archive: JarFile): String? {
+        val entry = archive.getJarEntry(STAMP)?.takeIf { it.size in 1L..MAX_STAMP_BYTES.toLong() } ?: return null
+        val bytes = archive.getInputStream(entry).use { it.readNBytes(MAX_STAMP_BYTES + 1) }
+        return stamp.findAll(bytes.toString(Charsets.ISO_8859_1)).singleOrNull()?.groupValues?.get(1)
+    }
+
+    fun serving(env: EnvReader, port: Int, pid: Long): String? {
+        val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key ?: return null
+        val reply = ControlPlaneClient.send("http://127.0.0.1:$port/api/perf/instrumentation/status", "GET", key)
+        if (reply == null || reply.status !in ControlPlaneClient.OK_RANGE) return null
+        return Cancellables.runCatchingCancellable {
+            val status = Json.parseToJsonElement(reply.body) as? JsonObject
+            if (JsonScalars.long(status, "process_id") == pid) {
+                JsonScalars.str(status?.get("identity") as? JsonObject, "build")
+            } else {
+                null
+            }
+        }.onFailure { HandledFailures.record("rollback_build.read_serving", it) }.getOrNull()
     }
 }

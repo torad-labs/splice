@@ -9,6 +9,7 @@ import splice.lifecycle.upgrade.QuietDownload
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.lifecycle.upgrade.UpgradeFetchFailed
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -28,29 +29,37 @@ internal class SeatdStage(
 ) {
     fun install(asset: SeatdDownload): Result {
         val work = Files.createTempDirectory(versions.root, ".staging-")
-        val cleanup: String?
+        val leftovers = Leftovers()
         val result = try {
-            install(asset, work)
+            install(asset, work, leftovers)
         } finally {
-            cleanup = cleanup(work)
+            leftovers.discard(work, "The temporary seatd download")
         }
-        return if (result is Result.Installed && cleanup != null) {
-            result.copy(cleanupNotice = listOfNotNull(result.cleanupNotice, cleanup).joinToString(" "))
-        } else {
-            result
+        val notice = leftovers.notice() ?: return result
+        return when (result) {
+            is Result.Installed ->
+                result.copy(cleanupNotice = listOfNotNull(result.cleanupNotice, notice).joinToString(" "))
+            is Result.Failed -> result.copy(message = "${result.message} $notice")
+            is Result.AlreadyInstalled -> result
         }
     }
 
-    private fun install(asset: SeatdDownload, work: Path): Result = try {
+    private fun install(asset: SeatdDownload, work: Path, leftovers: Leftovers): Result = try {
         val archive = work.resolve("download.tar.gz")
         when (fetch.download(asset.url, archive, asset.sha256, QuietDownload())) {
-            Downloaded.Landed -> promote(archive, work)
+            Downloaded.Landed -> promote(archive, work, asset, leftovers)
             Downloaded.Absent -> messages.absent()
             is Downloaded.Mismatch -> messages.mismatch()
         }
     } catch (failure: UpgradeFetchFailed) {
         HandledFailures.record("seatd_stage.download", failure)
         messages.download()
+    } catch (failure: SeatdExchangeFailed) {
+        HandledFailures.record("seatd_stage.exchange", failure)
+        messages.atomicActivation(location.path.parent, failure.why)
+    } catch (failure: AtomicMoveNotSupportedException) {
+        HandledFailures.record("seatd_stage.atomic_activation", failure)
+        messages.atomicActivation(location.path.parent)
     } catch (failure: IOException) {
         HandledFailures.record("seatd_stage.install_io", failure)
         messages.notWritable(versions.root)
@@ -59,55 +68,53 @@ internal class SeatdStage(
         messages.notWritable(versions.root)
     }
 
-    private fun promote(archive: Path, work: Path): Result {
+    private fun promote(archive: Path, work: Path, asset: SeatdDownload, leftovers: Leftovers): Result {
         val payload = Files.createDirectory(work.resolve("files"))
         if (!SeatdArchive().unpack(archive, payload, location.version, versions.platform)) {
             return messages.invalidArchive()
         }
         Files.setPosixFilePermissions(payload.resolve(SEATD_BINARY), SEATD_BINARY_MODE)
-        publishDirectory(payload, location.path.parent, work)
+        Files.createFile(payload.resolve(asset.receipt))
+        val rollback = publishDirectory(payload, location.path.parent, work, leftovers)
         SeatdBinLinks(versions.root, binDir).link(location.path.parent)
-        return Result.Installed(location, versions.prune(location))
+        return Result.Installed(location, versions.prune(location, rollback))
     }
 
-    private fun publishDirectory(payload: Path, targetDir: Path, work: Path) {
+    private fun publishDirectory(payload: Path, targetDir: Path, work: Path, leftovers: Leftovers): Path? {
         if (!Files.exists(targetDir, LinkOption.NOFOLLOW_LINKS)) {
-            moveAtomic(payload, targetDir)
-            return
+            Files.move(payload, targetDir, ATOMIC_MOVE)
+            return null
         }
         if (!Files.isDirectory(targetDir, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Cannot replace non-directory at $targetDir")
         }
-        val replaced = work.resolve("replaced")
-        moveAtomic(targetDir, replaced)
+        // The old directory lands outside staging in the same operation that makes the new one live.
+        val saved = versions.newRollback(location.version)
         try {
-            moveAtomic(payload, targetDir)
-        } catch (error: IOException) {
-            restoreQuietly(replaced, targetDir)
-            throw error
-        }
-    }
-
-    private fun moveAtomic(from: Path, to: Path) {
-        Files.move(from, to, ATOMIC_MOVE)
-    }
-
-    private fun restoreQuietly(replaced: Path, targetDir: Path) {
-        try {
-            moveAtomic(replaced, targetDir)
+            Files.move(payload, saved, ATOMIC_MOVE)
+            SeatdExchange.swap(saved, targetDir, work, versions.platform)
         } catch (failure: IOException) {
-            // Best-effort rollback of the displaced directory; the original IOException is rethrown.
-            HandledFailures.record("seatd_stage.rollback_restore", failure)
+            leftovers.discard(saved, "The unfinished seatd update")
+            throw failure
+        }
+        return saved
+    }
+}
+
+/** Folders this install made and could not remove. They are named to the person next to whatever else went wrong. */
+private class Leftovers {
+    private val notes = mutableListOf<String>()
+
+    fun discard(path: Path, what: String) {
+        try {
+            ReleaseDirectories.discard(path)
+        } catch (failure: IOException) {
+            HandledFailures.record("seatd_stage.cleanup", failure)
+            notes += "$what could not be removed from $path."
         }
     }
 
-    private fun cleanup(work: Path): String? = try {
-        ReleaseDirectories.discard(work)
-        null
-    } catch (failure: IOException) {
-        HandledFailures.record("seatd_stage.cleanup_staging", failure)
-        "The temporary seatd download could not be removed from $work."
-    }
+    fun notice(): String? = notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
 }
 
 /** Links `~/.local/bin/seatd` and `seat` only when absent or already pointing inside [seatdRoot]. */

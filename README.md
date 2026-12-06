@@ -70,7 +70,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 
 ## Install
 
-Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `bash`, `curl` and Claude Code. Java 21 is taken care of: the installer uses any Java 21 or newer on the machine, and on a machine with none it downloads a Java 21 runtime for splice alone.
+Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `bash`, `curl`, `perl` and Claude Code. Java 21 is taken care of: the installer uses any Java 21 or newer on the machine, and on a machine with none it downloads a Java 21 runtime for splice alone.
 
 ```bash
 curl -fsSL https://splice.torad.ai/download/install.sh | bash

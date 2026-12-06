@@ -1050,3 +1050,14 @@ McpWire.kt) is handed each message an MCP server sends while a worker's request 
 server sends, a notification or a request of the server's own that the conversation must answer. One is a route's \
 whole input read once; the other is a stream of a third party's messages inside a call. Folding them would let a \
 control route's handler stand where a server's mid-call messages go, or the reverse."""
+
+[[groups]]
+signature = "(Long)->String?"
+dated = "2026-12-05"
+names = ["HistoryStores", "ServingBuildRead"]
+reason = """HistoryStores (features/turns HistoryRoutes.kt) maps a conversation or turn history key to its retained \
+serialized store payload on the turns performance plane. ServingBuildRead (features/lifecycle UpgradeDaemon.kt) \
+queries the control plane's authenticated instrumentation endpoint for the compiled build fingerprint loaded by the \
+daemon process with a given OS PID during same-version rollback verification. An OS process id and a history key are \
+unrelated identifiers in separate modules; substituting one for the other would either read perf history as a daemon \
+build stamp or ask the instrumentation endpoint for turn history."""

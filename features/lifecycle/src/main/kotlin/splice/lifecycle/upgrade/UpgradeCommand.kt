@@ -26,6 +26,7 @@ import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -62,14 +63,18 @@ public class UpgradeVerb(
         }
         if (aftercareAuto != null) return aftercare.run(auto = aftercareAuto)
         val settings = DaemonSettings(errors)
+        val port = settings.controlPort(env)
         val daemon = UpgradeDaemon(
             output,
             JdkUpgradeProcess(),
-            JdkUpgradeInflight(env, settings.controlPort(env)),
+            JdkUpgradeInflight(env, port),
             restart,
-            health = {
-                DaemonProbe.healthView(settings.controlPort(env))?.let { DaemonHealth(it.version, it.ok == true) }
-            },
+            status = DaemonStatusRead(
+                health = {
+                    DaemonProbe.healthView(port)?.let { DaemonHealth(it.version, it.ok == true, it.process.pid) }
+                },
+                servingBuild = { pid -> RollbackBuild.serving(env, port, pid) },
+            ),
             userUnit = settings.supervisorUnit(env),
         )
         val layout = UpgradeLayout(env, units = units.hub, daemonUnits = units.daemon)
@@ -151,11 +156,18 @@ internal class UpgradeCommand(
         installed: String,
     ): Upgraded<Boolean> {
         val version = candidate.version
-        layout.discard(dir)
         if (!Files.isDirectory(staging)) {
             return Upgraded.Refused("the staged release at $staging disappeared (another upgrade running?); rerun")
         }
-        Files.move(staging, dir, StandardCopyOption.ATOMIC_MOVE)
+        // A folder already under this name may be the one `previous` selects: it is renamed away, not deleted, and goes
+        // back if this upgrade does not activate, so a failure leaves each pointer naming the build it named.
+        val aside = layout.setAside(dir)
+        try {
+            Files.move(staging, dir, StandardCopyOption.ATOMIC_MOVE)
+        } catch (failure: IOException) {
+            layout.settleAside(dir, aside, activated = false)
+            throw failure
+        }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
         candidate.provenanceGap?.let { gap ->
             val label = "provenance".padEnd(UPGRADE_PAD)
@@ -163,17 +175,34 @@ internal class UpgradeCommand(
             listOf(JAR_ASSET, SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(dir::resolve).filter { Files.exists(it) }
                 .forEach { output.line("      ${release.verifyLater(it)}") }
         }
-        if (!waitIfRequested(a)) return Upgraded.Ok(false)
-        return activation.activate(version, installed).then {
-            layout.markManaged()
-            layout.prunable().forEach(layout::discard)
+        if (!waitIfRequested(a)) {
+            layout.settleAside(dir, aside, activated = false)
+            return Upgraded.Ok(false)
+        }
+        val displaced = DisplacedSlot(dir, aside, priorPrevious = layout.pointedVersion(layout.previous))
+        return activateAndVerify(a, version, installed, displaced)
+    }
+
+    private fun activateAndVerify(
+        a: UpgradeArgs,
+        version: String,
+        installed: String,
+        displaced: DisplacedSlot,
+    ): Upgraded<Boolean> = when (val activated = activation.activate(version, installed)) {
+        is Upgraded.Refused -> activated.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
+        is Upgraded.Ok -> {
             daemonUnit.refresh(layout.liveJar)
-            when (val verdict = finish(version, installed, a.now, a.wait)) {
+            when (val verdict = finish(RestartTarget(version), installed, a.now, a.wait)) {
                 is Finished.Passed -> Upgraded.Ok(true).also {
+                    layout.markManaged()
+                    // Settled and pruned only now: until the new release is confirmed serving and healthy, any
+                    // displaced slot and the old previous stay intact so putBack can restore them whole.
+                    layout.settleAside(displaced.dir, displaced.aside, activated = true)
                     layout.rejected.forgive(version)
+                    layout.prunable().forEach(layout::discard)
                     daemon.aftercare(java, layout.liveJar, a.auto)
                 }
-                is Finished.Failed -> putBack(version, installed, verdict)
+                is Finished.Failed -> putBack(version, installed, displaced, verdict)
             }
         }
     }
@@ -181,7 +210,7 @@ internal class UpgradeCommand(
     private fun waitIfRequested(a: UpgradeArgs): Boolean {
         if (!a.wait || daemon.waitIdle(a.now)) return true
         if (!a.auto) {
-            output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; the candidate stays staged")
+            output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY")
             return false
         }
         // The updater restarts at the first moment no turn is in flight, or once the wait is spent.
@@ -190,29 +219,29 @@ internal class UpgradeCommand(
         return true
     }
 
-    /** [version] was activated and failed its checks: [installed] is activated again and restarted at once, since the
-     *  wait for turns was already taken. A release that came up and failed is recorded as refused; one that never
-     *  reached the daemon serving (another one still answers, a daemon started by hand) is not its own fault. */
-    private fun putBack(version: String, installed: String, verdict: Finished.Failed): Upgraded<Boolean> {
+    /** [version] was activated and failed its checks: [installed] is activated again with its original `previous`,
+     *  any displaced folder restored, and restarted at once, since the wait for turns was already taken. A release
+     *  that came up and failed is recorded as refused; one that never reached the daemon serving (another one still
+     *  answers, a daemon started by hand) is not its own fault. */
+    private fun putBack(
+        version: String,
+        installed: String,
+        displaced: DisplacedSlot,
+        verdict: Finished.Failed,
+    ): Upgraded<Boolean> {
         output.line("  $RED✗$RESET ${"putting back".padEnd(UPGRADE_PAD)} $installed, since $version failed its checks")
-        return activation.activate(installed, version).then {
-            if (verdict.releaseAtFault) refuse(version)
+        return activation.activate(installed, version, previous = displaced.priorPrevious).then {
+            layout.settleAside(displaced.dir, displaced.aside, activated = false)
+            if (verdict.releaseAtFault) layout.rejected.recordRefusal(version, output)
             daemonUnit.refresh(layout.liveJar)
-            restarted(installed, now = true, waitAll = false)
+            when (val restored = target(layout.liveJar, version)) {
+                is Upgraded.Ok -> restarted(restored.value, now = true, waitAll = false)
+                is Upgraded.Refused -> output.line(
+                    "  restored $installed on disk but could not verify it: ${restored.reason}",
+                )
+            }
             Upgraded.Ok(false)
         }
-    }
-
-    /** Records [version] as refused; a state folder that cannot be written is said, never a reason to stop. */
-    private fun refuse(version: String) {
-        val label = "refused".padEnd(UPGRADE_PAD)
-        Cancellables.runCatchingBestEffort { layout.rejected.reject(version) }.fold(
-            onSuccess = { output.line("  $label $version; auto-update will not install it again") },
-            onFailure = {
-                val why = SafeFailureText.render(it)
-                output.line("  $YELLOW!$RESET ${"unrecorded".padEnd(UPGRADE_PAD)} $version ($why)")
-            },
-        )
     }
 
     private fun rollback(a: UpgradeArgs): Upgraded<Boolean> {
@@ -220,26 +249,58 @@ internal class UpgradeCommand(
             ?: return Upgraded.Refused("no previous release to roll back to")
         val installed = layout.installedVersion()
         output.line("${BOLD}splice upgrade --rollback$RESET$DIM: $installed -> $previous$RESET")
-        return rollbackRefusal(previous) ?: rollBackTo(previous, installed, a)
+        return layout.versionDir(previous).then { dir ->
+            val jar = dir.resolve(JAR_ASSET)
+            // A broken current jar must not prevent rolling back to an identifiable saved build.
+            val from = (release.reportedVersion(layout.liveJar) as? Upgraded.Ok)?.value
+            target(jar, from).then { target ->
+                release.configRefusal(jar, target.version) ?: rollBackTo(previous, installed, target, a)
+            }
+        }
     }
 
-    /** The config may have changed since that release last booted on it, and the previous release reads it with its own
-     *  findings: ask it first, before anything is stopped, the way an upgrade asks its candidate. */
-    private fun rollbackRefusal(previous: String): Upgraded.Refused? =
-        when (val jar = layout.versionDir(previous).then { dir -> Upgraded.Ok(dir.resolve(JAR_ASSET)) }) {
-            is Upgraded.Refused -> jar
-            is Upgraded.Ok -> release.configRefusal(jar.value, previous)
+    private fun target(jar: Path, fromVersion: String?): Upgraded<RestartTarget> =
+        release.reportedVersion(jar).then { version ->
+            if (fromVersion == null || version == fromVersion) {
+                RollbackBuild.expected(jar).then { Upgraded.Ok(RestartTarget(version, it)) }
+            } else {
+                Upgraded.Ok(RestartTarget(version))
+            }
         }
 
-    private fun rollBackTo(previous: String, installed: String, a: UpgradeArgs): Upgraded<Boolean> {
+    private fun rollBackTo(
+        previous: String,
+        installed: String,
+        target: RestartTarget,
+        a: UpgradeArgs,
+    ): Upgraded<Boolean> {
         if (a.wait && !daemon.waitIdle(a.now)) {
             output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; nothing changed")
             return Upgraded.Ok(false)
         }
         return activation.activate(previous, installed).then {
-            refuse(installed)
             daemonUnit.refresh(layout.liveJar)
-            Upgraded.Ok(finish(previous, installed, a.now, a.wait) is Finished.Passed)
+            when (val verdict = finish(target, installed, a.now, a.wait)) {
+                is Finished.Passed -> Upgraded.Ok(true).also { layout.rejected.recordRefusal(installed, output) }
+                is Finished.Failed -> {
+                    output.line(
+                        "  $RED✗$RESET ${"putting back".padEnd(UPGRADE_PAD)} $installed, " +
+                            "since rollback to $previous failed its checks",
+                    )
+                    activation.activate(installed, previous, previous = previous).then {
+                        daemonUnit.refresh(layout.liveJar)
+                        if (verdict.releaseAtFault) {
+                            when (val restored = target(layout.liveJar, target.version)) {
+                                is Upgraded.Ok -> restarted(restored.value, now = true, waitAll = false)
+                                is Upgraded.Refused -> output.line(
+                                    "  restored $installed on disk but could not verify it: ${restored.reason}",
+                                )
+                            }
+                        }
+                        Upgraded.Ok(false)
+                    }
+                }
+            }
         }
     }
 
@@ -264,8 +325,9 @@ internal class UpgradeCommand(
 
     /** Restarts on [version], then runs the live jar's doctor: it passes only when /health serves [version] with its
      *  heads ready AND the doctor is green. Both verdicts count; neither is only printed. */
-    private fun finish(version: String, from: String, now: Boolean, waitAll: Boolean): Finished {
-        val restart = restarted(version, now, waitAll)
+    private fun finish(target: RestartTarget, from: String, now: Boolean, waitAll: Boolean): Finished {
+        val version = target.version
+        val restart = restarted(target, now, waitAll)
         output.line("")
         val green = daemon.doctor(java, layout.liveJar)
         if (!green) output.line("  $RED✗$RESET ${"doctor".padEnd(UPGRADE_PAD)} red on $version (from $from)")
@@ -274,11 +336,14 @@ internal class UpgradeCommand(
     }
 
     /** Restarts the daemon on [version] and says what /health answered. */
-    private fun restarted(version: String, now: Boolean, waitAll: Boolean): DaemonRestarted {
-        val restart = daemon.restart(layout.liveJar, version, now, waitAll)
+    private fun restarted(target: RestartTarget, now: Boolean, waitAll: Boolean): DaemonRestarted {
+        val version = target.version
+        val restart = daemon.restart(layout.liveJar, target, now, waitAll)
         val glyph = if (restart is DaemonRestarted.Serving) "$GREEN✓$RESET" else "$RED✗$RESET"
         val outcome = when (restart) {
             DaemonRestarted.Serving -> "restarted, serving $version"
+            DaemonRestarted.UnverifiedBuild ->
+                "could not confirm the saved build in the serving daemon; run: splice restart"
             DaemonRestarted.NotReady -> "serves $version, but /health never said its heads were ready"
             is DaemonRestarted.StillOld ->
                 "still serves ${restart.version} (a daemon started by hand?); run: splice restart"
@@ -294,4 +359,7 @@ internal class UpgradeCommand(
 
         data class Failed(val releaseAtFault: Boolean) : Finished()
     }
+
+    /** The pre-activation slot state kept until restart and doctor pass, so putBack restores it whole. */
+    private data class DisplacedSlot(val dir: Path, val aside: Path?, val priorPrevious: String?)
 }

@@ -172,6 +172,25 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
     }
 
+    @Test
+    fun `an automatic upgrade surfaces a seatd cleanup notice while omitting routine install output`() = inHome {
+        seedToml()
+        val fixture = SeatdRehearsal(env)
+        assertTrue(update(fixture.installer(), answer = true))
+        said.clear()
+        val location = SeatdInstaller.Location(share.resolve("seatd/0.2.0/seatd"), "0.2.0")
+        val notice = "seatd 0.2.0 is active, but could not remove staging directory /tmp/seatd/.stage-leftover"
+        val withCleanupNotice = object : SeatdCompanion {
+            override fun installed() = location
+            override fun current() = false
+            override fun hasInstallation() = true
+            override fun install(retryCommand: String) = SeatdInstaller.Result.Installed(location, notice)
+        }
+        assertTrue(aftercare(withCleanupNotice, auto = true))
+        assertTrue(notice in said, said.toString())
+        assertFalse("Installed seatd 0.2.0." in said || "What's new / action needed" in said, said.toString())
+    }
+
     private fun assertOffer() {
         listOf("Install seatd?", "open-source", seatdPipeRepository, "terminal claude", "Gemini").forEach {
             assertTrue(said.contains(it, ignoreCase = true), said.toString())

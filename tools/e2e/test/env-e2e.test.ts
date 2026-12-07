@@ -207,7 +207,13 @@ describe("Tier 1 Environment E2E Matrix", () => {
 
     // Default Claude Desktop 3P library stays untouched; isolated claude-splice gateway profile is applied.
     expect(existsSync(join(sb.desktopLibraryDir, "_meta.json"))).toBe(false);
-    const isolatedMetaPath = join(sb.configHome, "claude-splice", "Claude-3p", "configLibrary", "_meta.json");
+    const isolatedMetaPath = join(
+      dirname(dirname(sb.desktopLibraryDir)),
+      "claude-splice",
+      "Claude-3p",
+      "configLibrary",
+      "_meta.json",
+    );
     expect(existsSync(isolatedMetaPath), `missing ${isolatedMetaPath}\n${run.text}`).toBe(true);
     const meta = JSON.parse(readFileSync(isolatedMetaPath, "utf8")) as { appliedId?: string };
     expect(meta.appliedId).toBe("7148b1a4-cf16-4acb-8147-275ca39063b2");

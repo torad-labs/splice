@@ -33,9 +33,19 @@ was assumed.
 The daemon reads the table at start, so an edit takes a daemon restart and Desktop's next launch. `splice desktop` and `splice doctor` say the mode and
 whether Desktop was reopened since splice changed it, and `splice desktop` lists each backend-dependent feature per mode,
 working or why not (DesktopFeatures; what only the live test settles is "unknown"). `on` also lays
-`<state>/desktop-launch`, which runs `splice desktop launch`: a managed processWrapper can name it, and it gives a
-Code-tab launch on the door the desktop key Desktop stripped (Mantle's bearer, or the gateway's variable). The managed
-settings also need `"parentSettingsBehavior": "merge"` in the source that wins: without it Claude Code drops the policy
+`<state>/desktop-launch`: a managed processWrapper can name it, and it gives a Code-tab launch on the door the
+desktop key Desktop stripped (Mantle's bearer, or the gateway's variable).
+
+On catalog publication, `desktop-code-windows.json` in the state directory receives
+`modelSettings.<canonical id>.autoCompactWindow` from the advertised serving windows. Unknown windows and those below
+Claude Code's 100,000-token settings minimum are omitted, never rounded up. On this gateway the launcher merges these
+caps into Desktop's inline child settings before either native exec or seatd, irrespective of the starting model.
+Smaller numeric caps from enabled user, project, local and inline sources are retained. Managed settings are not edited.
+The translator's `--extra-settings` flag is for hooks, not native child settings. A host-owned wrapper can invoke
+`<state>/desktop-code-launch <state>/desktop-code-windows.json [pipe and its options] -- <child> [arguments]`
+on the same door. File-valued `--settings` is passed through with a diagnostic rather than exposing its contents in argv.
+
+The managed settings also need `"parentSettingsBehavior": "merge"` in the source that wins: without it Claude Code drops the policy
 Desktop hands each Code session, and Desktop warns in every one. splice says what is wanted and only what it read (the file read, could
 not be read, or nothing at its path; each key text, not text, or absent), names the other places Claude Code may take managed
 settings from without reading them, says what Desktop does only as that condition, lists an upgrade item for any file that

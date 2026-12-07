@@ -2,21 +2,27 @@
 // Claude (Splice):
 //   - Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop`
 //     (the Freedesktop XDG Desktop Entry standard supported across distros, no root needed)
-//   - macOS: `~/Applications/Claude (Splice).app` (user Applications folder, no sudo needed)
+//   - macOS: `/Applications/Claude (Splice).app` when `/Applications` is writable and usable (falling
+//     back to `~/Applications/Claude (Splice).app` when `/Applications` is read-only, redirected to a
+//     sandbox, or blocked by a foreign or read-only bundle). System bundles are account-neutral so
+//     multiple macOS accounts share one launcher safely without referencing any user's private `$HOME`.
 //
-// Each launcher carries a splice-managed marker so `splice uninstall` removes only launchers
-// Splice wrote and never overwrites or deletes a user-authored launcher.
+// Scope is classified by the canonical parent directory so an aliased `~/Applications -> /Applications`
+// stays system-scoped once and redirected user roots escaping home are refused.
 package splice.app.desktop.setup
 
+import splice.app.desktop.setup.launcher.LauncherTemplates
+import splice.app.desktop.setup.launcher.MacAppBundleFiles
+import splice.app.desktop.setup.launcher.MacAppLock
+import splice.app.desktop.setup.launcher.MacAppMarker
+import splice.app.desktop.setup.launcher.MacAppRetirement
+import splice.app.desktop.setup.launcher.MacBundleWriteSpec
 import splice.core.config.InstallPaths
 import splice.core.config.UserHome
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermission
 
 /** Result of installing the optional OS Desktop application launcher. */
 internal sealed class AppLauncherInstall {
@@ -24,155 +30,340 @@ internal sealed class AppLauncherInstall {
     data class Skipped(val reason: String) : AppLauncherInstall()
 }
 
+/** Structured outcome of refreshing an existing Splice-managed OS Desktop application launcher. */
+internal sealed class AppLauncherRefresh {
+    data class Refreshed(val path: Path) : AppLauncherRefresh()
+    data class Current(val path: Path) : AppLauncherRefresh()
+
+    /** System launcher refresh could not run or complete ([reason]), so the usable user fallback [path] was kept. */
+    data class Fallback(val path: Path, val reason: String) : AppLauncherRefresh()
+    data object Absent : AppLauncherRefresh()
+    data class Skipped(val reason: String) : AppLauncherRefresh()
+}
+
 internal class SideBySideLaunchers(
     private val env: EnvReader = EnvReader(System::getenv),
     private val osName: String = System.getProperty("os.name").orEmpty(),
+    private val javaBin: Path? = LauncherTemplates.currentJavaBin(),
+    private val macSystemAppsDir: Path? = LauncherPaths.configuredMacAppsDir(env, osName),
 ) {
     private val mac: Boolean = osName.startsWith("Mac", ignoreCase = true)
+    private val spliceBin: Path get() = InstallPaths(envReader = env).binDir.resolve("splice")
 
-    /** Where the OS application launcher lives on this platform. */
-    fun desktopLauncherPath(): Path = if (mac) macAppPath() else linuxDesktopEntryPath()
+    /** Where the OS application launcher lives (or will install) on this platform. */
+    fun desktopLauncherPath(): Path = if (mac) {
+        LauncherPaths.installedMacAppPath(env, macSystemAppsDir)
+            ?: LauncherPaths.preferredMacAppPath(env, macSystemAppsDir)
+    } else {
+        LauncherPaths.linuxDesktopEntryPath(env)
+    }
 
-    /** Human-readable description of where the optional app launcher installs on this OS. */
+    /** Whether a usable Splice-managed Claude (Splice) OS application launcher exists on this platform. */
+    fun isInstalled(): Boolean = if (mac) {
+        LauncherPaths.installedMacAppPath(env, macSystemAppsDir) != null
+    } else {
+        MacAppMarker.isManagedDesktopFile(LauncherPaths.linuxDesktopEntryPath(env))
+    }
+
+    /** Human-readable description of where the app launcher installs on this OS. */
     fun platformHint(): String = if (mac) {
-        "~/Applications/$SIDE_BY_SIDE_APP_NAME.app"
+        if (LauncherPaths.canTargetSystemApp(LauncherPaths.systemMacAppPath(macSystemAppsDir), macSystemAppsDir)) {
+            "/Applications/$SIDE_BY_SIDE_APP_NAME.app"
+        } else {
+            "~/Applications/$SIDE_BY_SIDE_APP_NAME.app"
+        }
     } else {
         "~/.local/share/applications/$SIDE_BY_SIDE_DESKTOP_FILE"
     }
 
     /** Installs the OS application launcher pointing to `splice launch claude-desktop`. */
-    fun installDesktopApp(): AppLauncherInstall = if (mac) installMacApp() else installLinuxDesktop()
+    fun installDesktopApp(): AppLauncherInstall = if (mac) {
+        installMacApp()
+    } else {
+        LauncherTemplates.installLinuxDesktop(LauncherPaths.linuxDesktopEntryPath(env), spliceBin)
+    }
+
+    /** Removes every Splice-managed OS application launcher owned solely by this account. Returns removed paths. */
+    fun removeManagedPaths(): List<Path> = if (mac) {
+        removeManagedMacApps()
+    } else if (MacAppRetirement.removeLinuxDesktop(LauncherPaths.linuxDesktopEntryPath(env))) {
+        listOf(LauncherPaths.linuxDesktopEntryPath(env))
+    } else {
+        emptyList()
+    }
 
     /** Removes the OS application launcher if (and only if) Splice created it. Returns true when removed. */
-    fun removeIfManaged(): Boolean = if (mac) removeMacApp() else removeLinuxDesktop()
+    fun removeIfManaged(): Boolean = removeManagedPaths().isNotEmpty()
 
-    private fun linuxDesktopEntryPath(): Path {
+    /** Structured refresh of an existing Splice-managed OS application launcher, migrating a managed macOS
+     *  `~/Applications` copy into `/Applications` when usable and reporting refusals/fallbacks explicitly. */
+    fun refreshManaged(): AppLauncherRefresh = if (mac) {
+        refreshMacApp()
+    } else {
+        LauncherTemplates.refreshLinuxDesktop(LauncherPaths.linuxDesktopEntryPath(env), spliceBin)
+    }
+
+    /** Convenience wrapper returning the refreshed path when a managed launcher was updated, or null otherwise. */
+    fun refreshIfManaged(): Path? = (refreshManaged() as? AppLauncherRefresh.Refreshed)?.path
+
+    private fun removeManagedMacApps(): List<Path> {
+        val sysApp = LauncherPaths.systemMacAppPath(macSystemAppsDir)
+        val userApp = LauncherPaths.userMacAppPath(env)
+        val removed = mutableListOf<Path>()
+        if (sysApp != null) {
+            val scope = LauncherPaths.isSystemScope(sysApp, env, macSystemAppsDir)
+            if (MacAppRetirement.retireMacApp(sysApp, systemScope = scope, env = env)) removed.add(sysApp)
+        }
+        val distinctUser = (sysApp == null || !MacAppMarker.isSameLocation(sysApp, userApp)) &&
+            LauncherPaths.isSafeUserAppsRoot(userApp.parent, env)
+        if (distinctUser && MacAppRetirement.retireMacApp(userApp, systemScope = false, env = env)) {
+            removed.add(userApp)
+        }
+        return removed
+    }
+
+    private fun refreshMacApp(): AppLauncherRefresh {
+        val sysApp = LauncherPaths.systemMacAppPath(macSystemAppsDir)
+        val userApp = LauncherPaths.userMacAppPath(env)
+        if (sysApp != null && MacAppBundleFiles.isManagedMacApp(sysApp)) {
+            return refreshSystemMacApp(sysApp, userApp)
+        }
+        val redirectedUser = LauncherPaths.hasRedirectedUserRoot(sysApp, userApp, env)
+        return when {
+            redirectedUser && Files.exists(userApp, LinkOption.NOFOLLOW_LINKS) ->
+                AppLauncherRefresh.Skipped("refusing redirected user Applications root at ${userApp.parent}")
+            redirectedUser || !MacAppBundleFiles.isManagedMacApp(userApp) -> AppLauncherRefresh.Absent
+            LauncherPaths.canMigrateToSystemApps(sysApp, userApp, macSystemAppsDir) ->
+                MacFallbackOutcomes.fromMigration(installMacApp(), userApp)
+            else -> MacAppBundleFiles.refreshMacBundle(
+                userApp,
+                systemScope = false,
+                env = env,
+                wantedScript = LauncherTemplates.macExecScript(systemScope = false, spliceBin, javaBin),
+                iconAppsDir = macSystemAppsDir,
+            )
+        }
+    }
+
+    private fun refreshSystemMacApp(sysApp: Path, userApp: Path): AppLauncherRefresh {
+        val sameAsUser = MacAppMarker.isSameLocation(sysApp, userApp)
+        if (!MacAppBundleFiles.isWritableMacBundle(sysApp)) {
+            return fallbackToUserApp(userApp, sameAsUser, "managed launcher at $sysApp is not writable")
+        }
+        val systemScope = LauncherPaths.isSystemScope(sysApp, env, macSystemAppsDir)
+        val wanted = LauncherTemplates.macExecScript(systemScope, spliceBin, javaBin)
+        val refreshed = MacAppBundleFiles.refreshMacBundle(sysApp, systemScope, env, wanted, macSystemAppsDir)
+        if (refreshed is AppLauncherRefresh.Skipped ||
+            !MacAppBundleFiles.isUsableForAccount(sysApp, systemScope, env)
+        ) {
+            val why = (refreshed as? AppLauncherRefresh.Skipped)?.reason
+                ?: "shared launcher at $sysApp is not usable for this account"
+            return fallbackToUserApp(userApp, sameAsUser, why)
+        }
+        val cleanedDup = LauncherPaths.isSafeUserAppsRoot(userApp.parent, env) &&
+            MacAppRetirement.removeDuplicateManagedUserApp(sysApp, userApp)
+        return if (cleanedDup && refreshed is AppLauncherRefresh.Current) {
+            AppLauncherRefresh.Refreshed(sysApp)
+        } else {
+            refreshed
+        }
+    }
+
+    private fun fallbackToUserApp(userApp: Path, sameAsUser: Boolean, reason: String): AppLauncherRefresh {
+        if (sameAsUser || !LauncherPaths.isSafeUserAppsRoot(userApp.parent, env)) {
+            return AppLauncherRefresh.Skipped(reason)
+        }
+        if (MacAppBundleFiles.isManagedMacApp(userApp)) {
+            val wanted = LauncherTemplates.macExecScript(systemScope = false, spliceBin, javaBin)
+            val refreshed = MacAppBundleFiles.refreshMacBundle(userApp, false, env, wanted, macSystemAppsDir)
+            return MacFallbackOutcomes.fromExistingUserRefresh(refreshed, userApp, reason)
+        }
+        return MacFallbackOutcomes.fromFreshUserInstall(installUserMacApp(userApp), reason)
+    }
+
+    private fun installMacApp(): AppLauncherInstall {
+        val sysApp = LauncherPaths.systemMacAppPath(macSystemAppsDir)
+        val userApp = LauncherPaths.userMacAppPath(env)
+        if (sysApp != null && LauncherPaths.canTargetSystemApp(sysApp, macSystemAppsDir)) {
+            val systemScope = LauncherPaths.isSystemScope(sysApp, env, macSystemAppsDir)
+            val script = LauncherTemplates.macExecScript(systemScope, spliceBin, javaBin)
+            val spec = MacBundleWriteSpec(systemScope, env, script, macSystemAppsDir)
+            val outcome = MacAppBundleFiles.writeMacBundle(sysApp, spec)
+            if (outcome is AppLauncherInstall.Installed &&
+                MacAppBundleFiles.isUsableForAccount(sysApp, systemScope, env)
+            ) {
+                if (LauncherPaths.isSafeUserAppsRoot(userApp.parent, env)) {
+                    MacAppRetirement.removeDuplicateManagedUserApp(sysApp, userApp)
+                }
+                return outcome
+            }
+            if (MacAppMarker.isSameLocation(sysApp, userApp)) {
+                return if (outcome is AppLauncherInstall.Skipped) {
+                    outcome
+                } else {
+                    AppLauncherInstall.Skipped("shared launcher at $sysApp is not usable for this account")
+                }
+            }
+        }
+        return installUserMacApp(userApp)
+    }
+
+    private fun installUserMacApp(userApp: Path): AppLauncherInstall {
+        if (!LauncherPaths.isSafeUserAppsRoot(userApp.parent, env)) {
+            return AppLauncherInstall.Skipped("refusing redirected user Applications root at ${userApp.parent}")
+        }
+        val script = LauncherTemplates.macExecScript(systemScope = false, spliceBin, javaBin)
+        val spec = MacBundleWriteSpec(systemScope = false, env, script, macSystemAppsDir)
+        return MacAppBundleFiles.writeMacBundle(userApp, spec)
+    }
+}
+
+private object MacFallbackOutcomes {
+    fun fromMigration(migrated: AppLauncherInstall, userApp: Path): AppLauncherRefresh = when (migrated) {
+        is AppLauncherInstall.Installed -> AppLauncherRefresh.Refreshed(migrated.path)
+        is AppLauncherInstall.Skipped -> if (MacAppBundleFiles.isUsableMacApp(userApp)) {
+            AppLauncherRefresh.Fallback(userApp, migrated.reason)
+        } else {
+            AppLauncherRefresh.Skipped("${migrated.reason}; retained $userApp")
+        }
+    }
+
+    fun fromExistingUserRefresh(
+        userRefresh: AppLauncherRefresh,
+        userApp: Path,
+        reason: String,
+    ): AppLauncherRefresh = when (userRefresh) {
+        is AppLauncherRefresh.Refreshed -> userRefresh
+        is AppLauncherRefresh.Current -> AppLauncherRefresh.Fallback(userApp, reason)
+        is AppLauncherRefresh.Fallback -> userRefresh
+        is AppLauncherRefresh.Skipped -> if (MacAppBundleFiles.isUsableMacApp(userApp)) {
+            AppLauncherRefresh.Fallback(userApp, "$reason; ${userRefresh.reason}")
+        } else {
+            AppLauncherRefresh.Skipped("$reason; retained $userApp (${userRefresh.reason})")
+        }
+        AppLauncherRefresh.Absent -> AppLauncherRefresh.Skipped(reason)
+    }
+
+    fun fromFreshUserInstall(fallback: AppLauncherInstall, reason: String): AppLauncherRefresh = when (fallback) {
+        is AppLauncherInstall.Installed -> AppLauncherRefresh.Refreshed(fallback.path)
+        is AppLauncherInstall.Skipped -> AppLauncherRefresh.Skipped("$reason; ${fallback.reason}")
+    }
+}
+
+private object LauncherPaths {
+    fun linuxDesktopEntryPath(env: EnvReader): Path {
         val dataHome = env(XDG_DATA_HOME)?.takeIf { it.isNotBlank() }?.let(Path::of)
             ?: UserHome.dir(env).resolve(".local").resolve("share")
         return dataHome.resolve("applications").resolve(SIDE_BY_SIDE_DESKTOP_FILE)
     }
 
-    private fun macAppPath(): Path = UserHome.dir(env).resolve("Applications").resolve("$SIDE_BY_SIDE_APP_NAME.app")
+    fun configuredMacAppsDir(env: EnvReader, osName: String): Path? {
+        val override = System.getProperty(MAC_APPS_DIR_PROPERTY)?.takeIf(String::isNotBlank)
+            ?: env(MAC_APPS_DIR_ENV)?.takeIf(String::isNotBlank)
+        if (override != null) return Path.of(override)
+        return if (isRealMacUserHome(env, osName)) Path.of(MAC_SYSTEM_APPS) else null
+    }
 
-    private fun spliceBin(): Path = InstallPaths(envReader = env).binDir.resolve("splice")
+    fun canTargetSystemApp(sysApp: Path?, systemAppsDir: Path?): Boolean {
+        val writableRoot = systemAppsDir != null &&
+            MacAppBundleFiles.isRealDir(systemAppsDir) &&
+            Files.isWritable(systemAppsDir)
+        if (sysApp == null || !writableRoot) return false
+        return !Files.exists(sysApp, LinkOption.NOFOLLOW_LINKS) || MacAppBundleFiles.isWritableMacBundle(sysApp)
+    }
 
-    private fun installLinuxDesktop(): AppLauncherInstall {
-        val target = linuxDesktopEntryPath()
-        if (Files.exists(target) && !isManagedDesktopFile(target)) {
-            return AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
+    fun canMigrateToSystemApps(sysApp: Path?, userApp: Path, systemAppsDir: Path?): Boolean =
+        sysApp != null &&
+            canTargetSystemApp(sysApp, systemAppsDir) &&
+            !MacAppMarker.isSameLocation(sysApp, userApp) &&
+            !Files.exists(sysApp, LinkOption.NOFOLLOW_LINKS)
+
+    fun systemMacAppPath(systemAppsDir: Path?): Path? = systemAppsDir?.resolve("$SIDE_BY_SIDE_APP_NAME.app")
+
+    fun userMacAppPath(env: EnvReader): Path =
+        UserHome.dir(env).resolve("Applications").resolve("$SIDE_BY_SIDE_APP_NAME.app")
+
+    fun preferredMacAppPath(env: EnvReader, systemAppsDir: Path?): Path {
+        val sysApp = systemMacAppPath(systemAppsDir)
+        return if (canTargetSystemApp(sysApp, systemAppsDir)) requireNotNull(sysApp) else userMacAppPath(env)
+    }
+
+    fun installedMacAppPath(env: EnvReader, systemAppsDir: Path?): Path? {
+        val sysApp = systemMacAppPath(systemAppsDir)
+        if (sysApp != null && MacAppBundleFiles.isUsableMacApp(sysApp)) return sysApp
+        val userApp = userMacAppPath(env)
+        val usableUser = isSafeUserAppsRoot(userApp.parent, env) && MacAppBundleFiles.isUsableMacApp(userApp)
+        return if (usableUser) userApp else null
+    }
+
+    /** Classifies scope by canonical parent directory: `/Applications` or any configured system root outside home is
+     *  always system-scoped, even when `~/Applications` aliases it. */
+    fun isSystemScope(appDir: Path, env: EnvReader, systemAppsDir: Path?): Boolean {
+        val realParent = MacAppMarker.realPathOrSelf(appDir.parent)
+        val realHome = MacAppMarker.realPathOrSelf(UserHome.dir(env))
+        if (realParent == MacAppMarker.realPathOrSelf(Path.of(MAC_SYSTEM_APPS))) return true
+        val realConfigured = systemAppsDir?.let(MacAppMarker::realPathOrSelf) ?: return false
+        return realParent == realConfigured && !realParent.startsWith(realHome)
+    }
+
+    /** TRUE only when `~/Applications` is absent or a real directory contained inside the user's home. */
+    fun isSafeUserAppsRoot(userAppsDir: Path, env: EnvReader): Boolean {
+        if (!Files.exists(userAppsDir, LinkOption.NOFOLLOW_LINKS)) return true
+        if (Files.isSymbolicLink(userAppsDir) || !MacAppBundleFiles.isRealDir(userAppsDir)) return false
+        val realHome = MacAppMarker.realPathOrSelf(UserHome.dir(env))
+        return MacAppMarker.realPathOrSelf(userAppsDir).startsWith(realHome)
+    }
+
+    fun hasRedirectedUserRoot(sysApp: Path?, userApp: Path, env: EnvReader): Boolean =
+        (sysApp == null || !MacAppMarker.isSameLocation(sysApp, userApp)) &&
+            !isSafeUserAppsRoot(userApp.parent, env)
+
+    /** Defaults to `/Applications` only when the effective home matches the OS account's real home (resolved by
+     *  effective OS UID independently of `$HOME`/`-Duser.home`) with no temp-directory overrides; fails closed to
+     *  private otherwise. */
+    private fun isRealMacUserHome(env: EnvReader, osName: String): Boolean {
+        val home = UserHome.dir(env).toAbsolutePath().normalize()
+        val realHome = MacAppMarker.realPathOrSelf(home)
+        val underTemp = isUnderTempRoot(home) || isUnderTempRoot(realHome)
+        val accountHome = if (underTemp || hasTempOverride(env)) {
+            null
+        } else {
+            MacAppLock.resolveOsAccountHome(osName)
         }
-        Files.createDirectories(target.parent)
-        Files.writeString(target, LauncherTemplates.linuxDesktopEntry(spliceBin()))
-        return AppLauncherInstall.Installed(target)
+        return accountHome != null && realHome == MacAppMarker.realPathOrSelf(accountHome)
     }
 
-    private fun installMacApp(): AppLauncherInstall {
-        val appDir = macAppPath()
-        val marker = appDir.resolve("Contents").resolve(MAC_MANAGED_MARKER)
-        if (Files.exists(appDir) && !Files.exists(marker)) {
-            return AppLauncherInstall.Skipped("left existing user app untouched at $appDir")
+    private fun hasTempOverride(env: EnvReader): Boolean = SANDBOX_ENV_KEYS.any { key ->
+        val value = env(key)?.takeIf(String::isNotBlank) ?: return@any false
+        val path = Path.of(value).toAbsolutePath().normalize()
+        isUnderTempRoot(path) || isUnderTempRoot(MacAppMarker.realPathOrSelf(path))
+    }
+
+    private fun isUnderTempRoot(path: Path): Boolean {
+        val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let {
+            Path.of(it).toAbsolutePath().normalize()
         }
-        val contents = appDir.resolve("Contents")
-        val macOsDir = contents.resolve("MacOS")
-        val resourcesDir = contents.resolve("Resources")
-        Files.createDirectories(macOsDir)
-        Files.createDirectories(resourcesDir)
-        val hasIcon = copyMacIconIfPresent(resourcesDir)
-        Files.writeString(contents.resolve("Info.plist"), LauncherTemplates.macInfoPlist(hasIcon))
-        val launcher = macOsDir.resolve(SIDE_BY_SIDE_DIR_NAME)
-        Files.writeString(launcher, LauncherTemplates.macExecScript(spliceBin()))
-        HandledFailures.recordResult(
-            Cancellables.runCatchingBestEffort { Files.setPosixFilePermissions(launcher, EXEC_PERMS) },
-            "desktop.launchers.set_exec_perms",
-        )
-        Files.writeString(marker, "managed by splice\n")
-        return AppLauncherInstall.Installed(appDir)
-    }
-
-    private fun copyMacIconIfPresent(resourcesDir: Path): Boolean {
-        val source = listOf(
-            Path.of("/Applications/Claude.app/Contents/Resources/electron.icns"),
-            UserHome.dir(env).resolve("Applications/Claude.app/Contents/Resources/electron.icns"),
-        ).firstOrNull { Files.isRegularFile(it) } ?: return false
-        return Cancellables.runCatchingBestEffort {
-            Files.copy(source, resourcesDir.resolve("electron.icns"), StandardCopyOption.REPLACE_EXISTING)
-            true
-        }.onFailure { failure ->
-            HandledFailures.record("desktop.launchers.copy_mac_icon", failure)
-        }.getOrDefault(false)
-    }
-
-    private fun removeLinuxDesktop(): Boolean {
-        val target = linuxDesktopEntryPath()
-        if (!Files.isRegularFile(target) || !isManagedDesktopFile(target)) return false
-        return Files.deleteIfExists(target)
-    }
-
-    private fun removeMacApp(): Boolean {
-        val appDir = macAppPath()
-        val marker = appDir.resolve("Contents").resolve(MAC_MANAGED_MARKER)
-        if (!Files.isDirectory(appDir) || !Files.exists(marker)) return false
-        Files.walk(appDir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+        val roots = buildList {
+            addAll(TEMP_ROOTS)
+            if (tmpProp != null) {
+                add(tmpProp)
+                add(MacAppMarker.realPathOrSelf(tmpProp))
+            }
         }
-        return true
-    }
-
-    private fun isManagedDesktopFile(file: Path): Boolean =
-        Cancellables.runCatchingBestEffort { Files.readString(file).contains(MANAGED_COMMENT) }
-            .onFailure { failure -> HandledFailures.record("desktop.launchers.read_desktop_file", failure) }
-            .getOrDefault(false)
-}
-
-private object LauncherTemplates {
-    fun linuxDesktopEntry(spliceBin: Path): String = buildString {
-        appendLine("[Desktop Entry]")
-        appendLine(MANAGED_COMMENT)
-        appendLine("Name=$SIDE_BY_SIDE_APP_NAME")
-        appendLine("Comment=Claude Desktop on Splice's gateway, every model")
-        appendLine("Exec=$spliceBin launch claude-desktop %U")
-        appendLine("Icon=claude-desktop")
-        appendLine("Type=Application")
-        appendLine("StartupNotify=true")
-        appendLine("StartupWMClass=$SIDE_BY_SIDE_WM_CLASS")
-        appendLine("SingleMainWindow=true")
-        appendLine("Categories=Utility;Development;")
-    }
-
-    fun macExecScript(spliceBin: Path): String {
-        val bin = spliceBin.toString().replace("'", "'\\''")
-        return "#!/bin/sh\n$MANAGED_COMMENT\nexec '$bin' launch claude-desktop \"\$@\"\n"
-    }
-
-    fun macInfoPlist(hasIcon: Boolean): String = buildString {
-        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        appendLine(PLIST_DOCTYPE)
-        appendLine("""<plist version="1.0">""")
-        appendLine("<dict>")
-        appendLine("  <key>CFBundleName</key><string>$SIDE_BY_SIDE_APP_NAME</string>")
-        appendLine("  <key>CFBundleDisplayName</key><string>$SIDE_BY_SIDE_APP_NAME</string>")
-        appendLine("  <key>CFBundleIdentifier</key><string>$SIDE_BY_SIDE_WM_CLASS</string>")
-        appendLine("  <key>CFBundleExecutable</key><string>$SIDE_BY_SIDE_DIR_NAME</string>")
-        appendLine("  <key>CFBundlePackageType</key><string>APPL</string>")
-        appendLine("  <key>CFBundleVersion</key><string>1.0</string>")
-        if (hasIcon) appendLine("  <key>CFBundleIconFile</key><string>electron.icns</string>")
-        appendLine("</dict>")
-        appendLine("</plist>")
+        return roots.any { path.startsWith(it) }
     }
 }
 
-private const val PLIST_DOCTYPE =
-    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" " +
-        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
 private const val XDG_DATA_HOME = "XDG_DATA_HOME"
-private const val MANAGED_COMMENT = "# Managed by splice"
-private const val MAC_MANAGED_MARKER = ".splice-managed"
-private val EXEC_PERMS = setOf(
-    PosixFilePermission.OWNER_READ,
-    PosixFilePermission.OWNER_WRITE,
-    PosixFilePermission.OWNER_EXECUTE,
-    PosixFilePermission.GROUP_READ,
-    PosixFilePermission.GROUP_EXECUTE,
-    PosixFilePermission.OTHERS_READ,
-    PosixFilePermission.OTHERS_EXECUTE,
+private const val MAC_SYSTEM_APPS = "/Applications"
+internal const val MAC_APPS_DIR_PROPERTY = "splice.macApplicationsDir"
+internal const val MAC_APPS_DIR_ENV = "SPLICE_MAC_APPLICATIONS_DIR"
+private val SANDBOX_ENV_KEYS = listOf("SPLICE_BIN_DIR", "SPLICE_SHARE_DIR", "SPLICE_STATE_DIR", "XDG_CONFIG_HOME")
+private val TEMP_ROOTS = listOf(
+    Path.of("/tmp"),
+    Path.of("/private/tmp"),
+    Path.of("/var/tmp"),
+    Path.of("/private/var/tmp"),
+    Path.of("/var/folders"),
+    Path.of("/private/var/folders"),
 )

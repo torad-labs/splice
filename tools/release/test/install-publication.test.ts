@@ -273,6 +273,8 @@ describe("install.sh records the release when nothing fails", () => {
     expect(readFileSync(join(box.share, "releases", "9.9.9", "splice-launch"), "utf8")).toBe(shimBytes("9.9.9", "new"));
     expect(slots(box)).toEqual(["current", "9.9.9"].sort());
     expect(existsSync(join(box.share, "managed-install"))).toBe(true);
+    expect(r.out).toContain("claude-splice");
+    expect(r.out).toContain("default claude stays untouched");
   });
 
   test("over a flat install, the old build becomes previous in a folder of its own", async () => {

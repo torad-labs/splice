@@ -135,11 +135,12 @@ public class DesktopAppConfig(
         entries(meta).firstOrNull { JsonScalars.str(it, ENTRY_ID) == id }?.let { JsonScalars.str(it, ENTRY_NAME) }
 
     /** [meta] (or a new one, when there is none) with splice's entry [id] listed once and applied. Every other entry
-     *  and field is kept as it was. An [id] Desktop does not read is refused: applying it would leave Desktop off the
-     *  door with nothing said. */
+     *  and field is kept as it was, except any stale `hybridPointer`, which Claude Desktop prefers over `appliedId`
+     *  and clears itself when applying a library entry. An [id] Desktop does not read is refused: applying it would
+     *  leave Desktop off the door with nothing said. */
     public fun withSplice(meta: JsonObject?, id: String): JsonObject {
-        require(DESKTOP_CONFIG_ID.matches(id)) { "Claude Desktop does not read a configuration named $id" }
-        val before = meta ?: JsonObject(emptyMap())
+        require(DesktopConfigId.valid(id)) { "Claude Desktop does not read a configuration named $id" }
+        val before = JsonObject((meta ?: JsonObject(emptyMap())) - HYBRID_POINTER_KEY)
         val listed = entries(before).any { JsonScalars.str(it, ENTRY_ID) == id }
         val entry = buildJsonObject {
             put(ENTRY_ID, id)
@@ -149,15 +150,21 @@ public class DesktopAppConfig(
         return JsonObject(applying(before, id) + (ENTRIES to entries))
     }
 
-    /** [meta] without splice's entry [id]. Where [meta] still applies it, [previous] is applied again, or none. */
+    /** [meta] without splice's entry [id]. Returns [meta] unchanged when [id] is not present, preserving unknown keys
+     *  and absent fields. Where [meta] still applies [id], [previous] is applied again, or none. */
     public fun withoutSplice(meta: JsonObject, id: String, previous: String?): JsonObject {
-        val entries = JsonArray(entries(meta).filterNot { JsonScalars.str(it, ENTRY_ID) == id })
+        val present = applied(meta) == id || entries(meta).any { JsonScalars.str(it, ENTRY_ID) == id }
+        if (!present) return meta
         val kept = if (applied(meta) == id) applying(meta, previous) else meta
+        if (ENTRIES !in meta) return JsonObject(kept)
+        val entries = JsonArray(entries(meta).filterNot { JsonScalars.str(it, ENTRY_ID) == id })
         return JsonObject(kept + (ENTRIES to entries))
     }
 
-    /** Whether [meta] lists no configuration and applies none: the `_meta.json` splice made, once splice is out. */
-    public fun empty(meta: JsonObject): Boolean = entries(meta).isEmpty() && applied(meta) == null
+    /** Whether [meta] lists no configuration, applies none, and carries no other fields (such as `hybridPointer`):
+     *  the `_meta.json` splice made, once splice is out. */
+    public fun empty(meta: JsonObject): Boolean =
+        entries(meta).isEmpty() && applied(meta) == null && meta.keys.all { it == ENTRIES || it == APPLIED_ID }
 
     /** [meta] applying [id], with `appliedId` in its place; no `appliedId` at all for none. */
     private fun applying(meta: JsonObject, id: String?): Map<String, JsonElement> {
@@ -210,11 +217,29 @@ private const val INFERENCE_MODELS = "inferenceModels"
 internal const val MODEL_DISCOVERY: String = "modelDiscoveryEnabled"
 private const val APPLIED_ID = "appliedId"
 
+/** `_meta.json` key Claude Desktop prefers over `appliedId` and removes when applying a local configuration. */
+public const val HYBRID_POINTER_KEY: String = "hybridPointer"
+
 // The ids Desktop reads, as its own library code tests them: 36 characters of lowercase hex and dashes, a UUID's shape.
 // It opens an applied configuration only when its id has this shape, and a library that applies any other id is to it
 // a library that applies none: Desktop then starts on the claude.ai sign-in, not on the door (seen on Desktop 6.28899
 // and 18.19841, Dec 2, 2026).
-private val DESKTOP_CONFIG_ID = Regex("[a-f0-9-]{36}")
+public object DesktopConfigId {
+    private val pattern = Regex("[a-f0-9-]{36}")
+    private val safeSegment = Regex("[^/\\\\]+")
+
+    /** Whether [id] matches the 36-character lowercase UUID shape Claude Desktop accepts for `appliedId`. */
+    public fun valid(id: String): Boolean = pattern.matches(id)
+
+    /** Resolves `<id>.json` inside [config]'s library only when [id] is a bare single-segment name contained within
+     *  the library and distinct from `_meta.json`. */
+    public fun safeFile(config: DesktopAppConfig, id: String): Path? {
+        val bare = safeSegment.matches(id) && id != "." && id != ".."
+        if (!bare) return null
+        val resolved = config.file(id).normalize()
+        return resolved.takeIf { it.parent == config.library.normalize() && it != config.meta.normalize() }
+    }
+}
 private const val ENTRIES = "entries"
 private const val ENTRY_ID = "id"
 private const val ENTRY_NAME = "name"

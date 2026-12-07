@@ -82,6 +82,9 @@ internal class TerminalDoor(
             launched?.launchCommand(command.providerKey(topology.heads))
         }
 
+    override suspend fun launchLegacyHead(command: String): DoorLaunchSpec? =
+        launched?.launchLegacyHead(command, topology.providers.keys)
+
     /** Whether `claude` is on the door: read from the lane record, so it holds before [open] too. */
     override fun onDoor(): Boolean = records.lane(claudeHead) == DOOR_LANE
 

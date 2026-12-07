@@ -1,7 +1,10 @@
 // Verifies Claude Desktop 3P library, beside() discovery, and managed-policy path resolution across Linux and macOS.
 package splice.client.desktop
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
@@ -135,6 +138,20 @@ class DesktopAppConfigTest {
             macWithUser.managedFiles,
         )
         assertEquals(listOf(Path.of(MAC_MACHINE_PLIST)), macNoUser.managedFiles)
+    }
+
+    @Test
+    fun `withSplice clears stale hybridPointer so Claude Desktop applies appliedId`() {
+        val config = DesktopAppConfig(envOf(), osName = MAC_OS)
+        val before = Json.parseToJsonElement(
+            """{"hybridPointer":{"bootstrapUrl":"https://corp.example"},"entries":[]}""",
+        ).jsonObject
+        val id = "7148b1a4-cf16-4acb-8147-275ca39063b2"
+
+        val updated = config.withSplice(before, id)
+
+        assertFalse("hybridPointer" in updated, updated.toString())
+        assertEquals(id, config.applied(updated))
     }
 }
 

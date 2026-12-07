@@ -13,8 +13,12 @@ import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.record.DesktopRecord
 import splice.app.desktop.record.DesktopRecords
+import splice.client.desktop.DesktopConfigId
 import splice.core.topology.desktop.DesktopConfig
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClockIso
+import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 
@@ -61,9 +65,16 @@ internal class DesktopAppMode(
      *  stands in for: empty, or " It replaces <name> while splice is on; …." with a space before it. */
     fun putIn(door: String): String {
         val record = records.get()
-        val id = record.appId ?: UUID.randomUUID().toString()
-        val (held, replaced) = library.putIn(id, door, helper.lay(door), record.appLibrary)
-        records.update { it.copy(appId = id, appLibrary = held, configWrittenAt = now()) }
+        val repair = LegacyBesideRepair()
+        val id = record.appId?.takeIf(DesktopConfigId::valid) ?: UUID.randomUUID().toString()
+        val plan = repair.preparePutIn(library.config, id, record.appLibrary)
+        val laid = helper.lay(door)
+        // Persist the recovery record durably BEFORE modifying live Desktop files so a failed save leaves `_meta.json`
+        // untouched and any later interruption still has a complete recovery record for `splice desktop off`.
+        records.update { it.copy(appId = id, appLibrary = plan.record, configWrittenAt = now()) }
+        val (_, replaced) = library.putIn(id, door, laid, record.appLibrary, prepared = plan)
+        repair.retire(library.config)
+        repair.repairAll(library.beside(), door, helper, laidHelper = laid)
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
 
@@ -79,18 +90,70 @@ internal class DesktopAppMode(
         return true
     }
 
-    /** At a daemon start with splice's configuration in: the helper laid again, so it follows an upgrade, and the
-     *  configuration written again where the door's address in it is no longer [door]. Whether it was rewritten. */
+    /** At a daemon start with splice's configuration in: lays the helper again so it follows an upgrade, heals
+     *  invalid non-UUID ids or stale `hybridPointer` entries, and rewrites the door address when changed. When
+     *  Desktop is off, only removes unread `splice-side-by-side` debris without laying helpers. */
     fun refreshed(door: String): Boolean {
         val record = records.get()
+        val repair = LegacyBesideRepair()
+        val beside = library.beside()
         val id = record.appId
         if (record.appLibrary == null || id == null) {
-            if (record.on && library.beside().any { it.onDoor(door) != null }) helper.lay(door)
+            if (record.on) {
+                refreshBeside(beside, door, laid = null, repair = repair)
+            } else {
+                beside.forEach { sibling ->
+                    Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
+                        .onFailure { HandledFailures.record("desktop.repair.sibling_off", it) }
+                }
+            }
             return false
         }
         val laid = helper.lay(door)
-        if (library.doorOf(id) == door) return false
-        library.rewrite(id, door, laid)
+        val primaryRefreshed = refreshPrimary(record, id, door, laid, repair)
+        refreshBeside(beside, door, laid = laid, repair = repair)
+        return primaryRefreshed
+    }
+
+    private fun refreshBeside(
+        beside: List<DesktopAppLibrary>,
+        door: String,
+        laid: Path?,
+        repair: LegacyBesideRepair,
+    ) {
+        val program = laid ?: if (beside.any { it.onDoor(door) != null }) helper.lay(door) else null
+        repair.repairAll(beside, door, helper, laidHelper = program)
+        beside.forEach { sibling ->
+            Cancellables.runCatchingCancellable {
+                if (sibling.onDoor(door) != null) repair.clearHybridPointer(sibling.config)
+            }.onFailure { HandledFailures.record("desktop.repair.sibling_hybrid", it) }
+        }
+    }
+
+    private fun refreshPrimary(
+        record: DesktopRecord,
+        id: String,
+        door: String,
+        laid: Path,
+        repair: LegacyBesideRepair,
+    ): Boolean {
+        if (!DesktopConfigId.valid(id)) {
+            val migrated = UUID.randomUUID().toString()
+            val plan = repair.preparePutIn(library.config, migrated, record.appLibrary)
+            records.update { it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now()) }
+            library.putIn(migrated, door, laid, record.appLibrary, prepared = plan)
+            repair.retire(library.config)
+            return true
+        }
+        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config) { hybrid ->
+            records.update { current ->
+                val captured = current.appLibrary?.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+                current.copy(appLibrary = captured)
+            }
+        }
+        val doorChanged = library.doorOf(id) != door
+        if (!doorChanged && !clearedHybrid) return false
+        if (doorChanged) library.rewrite(id, door, laid)
         records.update { it.copy(configWrittenAt = now()) }
         return true
     }
@@ -114,7 +177,7 @@ internal class DesktopAppMode(
     }
 
     private fun appliesApp(record: DesktopRecord): Boolean =
-        record.appLibrary != null && record.appId?.let(library::applies) == true
+        record.appLibrary != null && record.appId?.let { DesktopConfigId.valid(it) && library.applies(it) } == true
 
     /** The name of the configuration Desktop applies that is not splice's, "a managed configuration" for the managed
      *  file; null when Desktop applies splice's or none. */

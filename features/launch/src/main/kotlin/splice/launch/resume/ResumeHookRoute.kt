@@ -199,7 +199,10 @@ public class ResumeHookRoute(
             ?: return LaunchModelSelection.PINNED_MODEL_UNAVAILABLE
         val pinnedModel = spec.models.pinnedModel
         val rewritten = Cancellables.runCatchingCancellable {
-            val offered = spec.models.availableModelIds.takeUnless { spec.gateway.clientModels }
+            val catalog = managed.catalog?.live()
+            val offered = spec.models.availableModelIds.takeUnless { spec.gateway.clientModels }?.let { ids ->
+                if (catalog == null) ids else (ids + ids.map(catalog.names::nameOf)).distinct()
+            }
             rewriter.rewrite(transcript, CallingRoster(pinnedModel, offered, managed.head.key))
         }
             .getOrElse { cause ->

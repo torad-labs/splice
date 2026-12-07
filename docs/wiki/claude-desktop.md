@@ -87,7 +87,7 @@ This starts the installed app with a separate profile, leaving your regular Desk
 5. On a terminal, offers the [managed Code-tab launcher](#managed-code-tab-launcher) if it isn't installed.
 6. Starts the app. On Linux it runs with `XDG_CONFIG_HOME` set to the profile and `--class=ai.torad.claude-splice`; on macOS with `--user-data-dir=<profile>/Claude-3p`. It prints `splice: launching Claude (Splice) on <door> (profile <profile>)`.
 
-`splice setup` and `splice setup --update` can offer a **Claude (Splice)** application launcher: `~/.local/share/applications/ai.torad.claude-splice.desktop` on Linux (under `$XDG_DATA_HOME` if set) or `~/Applications/Claude (Splice).app` on macOS. Both run `splice launch claude-desktop`. Splice marks the launchers it writes, never overwrites one you made, and `splice uninstall --all` removes only its own. More generally, any Desktop started on a config folder of its own one level below your usual one (`~/.config/<name>` on Linux, `~/Library/Application Support/<name>` on macOS) whose applied configuration points at the local door gets the same model list and policy.
+`splice setup`, `splice setup --update`, `splice desktop on`, and `splice launch claude-desktop` install a **Claude (Splice)** application launcher: `~/.local/share/applications/ai.torad.claude-splice.desktop` on Linux (under `$XDG_DATA_HOME` if set) or `/Applications/Claude (Splice).app` on macOS (falling back to `~/Applications/Claude (Splice).app` when `/Applications` is not writable). Both run `splice launch claude-desktop`. Splice marks the launchers it writes, never overwrites one you made, migrates a Splice-managed `~/Applications/Claude (Splice).app` into `/Applications` when writable, and `splice uninstall --all` removes only its own. More generally, any Desktop started on a config folder of its own one level below your usual one (`~/.config/<name>` on Linux, `~/Library/Application Support/<name>` on macOS) whose applied configuration points at the local door gets the same model list and policy.
 
 ## The model catalog and reasoning picker
 
@@ -349,7 +349,7 @@ Every Desktop command that can stop on a missing piece offers a numbered menu on
 | Situation | Options |
 | --- | --- |
 | `splice desktop on`: `seatd` declined or its install failed | **Retry**, **Continue without seatd (no Gemini/live-switch)**, **Cancel** |
-| `splice desktop on`: a managed Desktop configuration blocks gateway mode | **Launch isolated side-by-side Claude (Splice)** (runs `splice launch claude-desktop`), **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
+| `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | **Connect a provider now (splice setup)**, **Cancel** |
 | `splice launch claude-desktop`: `seatd` missing | **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)**, **Cancel**; after a failed download, **Retry download** in place of the first |
 | `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
@@ -357,7 +357,7 @@ Every Desktop command that can stop on a missing piece offers a numbered menu on
 | `splice setup`: `seatd` download failed | **Retry download**, **Continue without seatd (terminal-only)**, **Cancel** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |
 
-In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only when Claude Desktop is installed and off splice or on the older Code-tab door. Choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't put Desktop on splice without `seatd`: it says `Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude Desktop on splice?` (default no) before installing it and asking to apply the configuration.
+In [`splice setup`](getting-started.md#guided-setup), Desktop is offered only when Claude Desktop is installed and off splice, on the older Code-tab door, or in side-by-side mode. Choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't put Desktop on splice without `seatd`: it says `Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude Desktop on splice?` (default no) before installing it and asking to apply the configuration.
 
 ## Use Gemini through Antigravity
 

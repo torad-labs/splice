@@ -71,13 +71,13 @@ internal class SetupUpdateDesktop(
      *  opt in to install seatd and enable Desktop right here. */
     suspend fun desktop(desktop: DesktopFacts?): SetupUpdate.Outcome {
         val mode = desktop?.takeIf { it.program != null }?.mode
-        if (mode !in INSTALLABLE_DESKTOP_MODES) return SetupUpdate.Outcome(SetupOffer.NOTHING)
-        val older = mode == DesktopMode.STANDARD
-        val question = DESKTOP_QUESTIONS.getValue(older)
+        if (mode == null || mode !in INSTALLABLE_DESKTOP_MODES) return SetupUpdate.Outcome(SetupOffer.NOTHING)
+        val question = DESKTOP_QUESTIONS.getValue(mode)
         frame.step(DESKTOP_REASSURANCE)
         return when {
             !seatd.installed() -> desktopNeedingSeatd()
-            !frame.confirm(question, older) || !confirmDesktopCosts() -> SetupUpdate.Outcome(SetupOffer.DECLINED)
+            !frame.confirm(question, mode == DesktopMode.STANDARD) || !confirmDesktopCosts() ->
+                SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
                 SetupUpdate.Outcome(SetupOffer.DONE)
             else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
@@ -129,9 +129,12 @@ internal class SetupUpdateDesktop(
     }
 }
 
-private val INSTALLABLE_DESKTOP_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)
+private val INSTALLABLE_DESKTOP_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
 
 private val DESKTOP_QUESTIONS = mapOf(
-    true to "Move Claude Desktop from the older Code-tab door to all of Desktop on splice (`splice desktop on`)?",
-    false to "Put all of Claude Desktop (Chat, Cowork, Code) on splice now (`splice desktop on`)?",
+    DesktopMode.STANDARD to
+        "Move Claude Desktop from the older Code-tab door to all of Desktop on splice (`splice desktop on`)?",
+    DesktopMode.SIDE_BY_SIDE to
+        "Move Claude Desktop from side-by-side to all of Desktop on splice (`splice desktop on`)?",
+    DesktopMode.OFF to "Put all of Claude Desktop (Chat, Cowork, Code) on splice now (`splice desktop on`)?",
 )

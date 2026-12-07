@@ -341,14 +341,15 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/desktop/record/StateRecords.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopSettingsFile.kt" to
         mapOf("writeAtomic0600(" to 1, "writeAtomic(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopAppLibrary.kt" to mapOf(".writeText(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/LegacyBesideRepair.kt" to mapOf(".writeText(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopLibraryFiles.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
     // The Desktop policy values set in the console, in the desktop-policy-overrides.json disk page row.
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopPolicyOverrides.kt" to mapOf("writeAtomic0600(" to 1),
     // Which program each Desktop session runs on, in the desktop-harnesses.json disk page row.
     "app/src/main/kotlin/splice/app/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 3),
+    "app/src/main/kotlin/splice/app/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
     "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsPriorStore.kt" to mapOf("writeAtomic0600(" to 1),
@@ -360,8 +361,15 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // An extension or skill copied whole into Desktop's gateway profile: staged beside it, then moved into place.
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopTreeCopy.kt" to
         mapOf("Files.copy(" to 1, "Files.createSymbolicLink(" to 1, "Files.move(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/SideBySideLaunchers.kt" to
-        mapOf("Files.copy(" to 1, "Files.writeString(" to 4),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppLock.kt" to mapOf("FileChannel.open(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppRetirement.kt" to mapOf("Files.move(" to 2),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppStaging.kt" to mapOf(
+        "Files.copy(" to 1,
+        "Files.createLink(" to 1,
+        "Files.createTempFile(" to 3,
+        "Files.move(" to 2,
+        "Files.writeString(" to 2,
+    ),
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "core/src/main/kotlin/splice/core/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
@@ -480,6 +488,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf(
+        "Files.createLink(" to 1,
+        "Files.createSymbolicLink(" to 1,
+        "Files.move(" to 1,
+    ),
     "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(

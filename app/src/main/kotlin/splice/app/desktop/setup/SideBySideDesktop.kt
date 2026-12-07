@@ -69,31 +69,47 @@ internal class SideBySideDesktop(
             log = log,
         )
         val files = DesktopLibraryFiles()
-        retireNamed(config, files)
+        val repair = LegacyBesideRepair(files)
         val applied = files.read(config.meta)?.let(config::applied)
-        val alreadyOnDoor = applied?.let(library::doorOf)?.trimEnd('/') == door.trimEnd('/')
+        val alreadyOnDoor = applied != LEGACY_SIDE_BY_SIDE_ID &&
+            applied?.let(library::doorOf)?.trimEnd('/') == door.trimEnd('/')
         if (alreadyOnDoor) {
+            repair.clearHybridPointer(config)
             library.publish(door)
         } else {
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, helper, held = null)
         }
+        // Retire unread legacy `splice-side-by-side.json` only AFTER the valid UUID configuration is live.
+        repair.retire(config)
+        Cancellables.runCatchingBestEffort {
+            when (val refresh = SideBySideLaunchers(env, osName).refreshManaged()) {
+                is AppLauncherRefresh.Refreshed,
+                is AppLauncherRefresh.Current,
+                AppLauncherRefresh.Absent,
+                -> Unit
+                is AppLauncherRefresh.Fallback ->
+                    out.line("splice: kept launcher at ${refresh.path} (${refresh.reason})")
+                is AppLauncherRefresh.Skipped -> out.line("splice: launcher refresh skipped (${refresh.reason})")
+            }
+        }.onFailure { HandledFailures.record("desktop.side_by_side.refresh_launcher", it) }
         return profile
     }
 
-    /** The configuration splice 0.7.0 wrote into this profile under [NAMED_CONFIG_ID], taken out. Desktop never read
-     *  it (DesktopAppConfig.withSplice), so a profile that applies it opens on the claude.ai sign-in; with it gone the
-     *  profile applies nothing and the configuration written next takes its place. */
-    private fun retireNamed(config: DesktopAppConfig, files: DesktopLibraryFiles) {
-        Files.deleteIfExists(config.file(NAMED_CONFIG_ID))
-        val meta = files.read(config.meta) ?: return
-        val without = config.withoutSplice(meta, NAMED_CONFIG_ID, previous = null)
-        if (without != meta) files.write(config.meta, without)
-    }
-
-    /** Checks seatd, resolves the Desktop binary, prepares the isolated profile (enabling `desktop.json` before
-     *  starting a cold daemon), ensures the daemon is ready, checks managed policy, and launches Claude Desktop
-     *  side-by-side. */
+    /** Checks managed policy and seatd, resolves the Desktop binary, prepares the isolated profile (enabling
+     *  `desktop.json` before starting a cold daemon), ensures the daemon is ready, checks Code-tab wrapper policy,
+     *  and launches Claude Desktop side-by-side. */
     fun launch(extraArgs: List<String>): Int {
+        val managedRefusal = DesktopAppLibrary(DesktopAppConfig(env = env, osName = osName))
+            .takeIf(DesktopAppLibrary::managed)
+            ?.refusal()
+        if (managedRefusal != null) {
+            err.line("splice: $managedRefusal")
+            err.line(
+                "splice: Claude Desktop applies managed configurations to side-by-side profiles too, so " +
+                    "Claude (Splice) would ignore Splice's local config. Use `splice launch claude` instead.",
+            )
+            return 1
+        }
         if (!ui.ensureSeatdBeforeLaunch(env, out)) return 0
         val port = AdminSupport.controlPort(env)
         return when (val resolved = resolveDesktopBinary()) {
@@ -105,6 +121,7 @@ internal class SideBySideDesktop(
     private fun startDesktop(executable: Path, port: Int, extraArgs: List<String>): Int {
         val door = "http://127.0.0.1:$port$DOOR_PATH"
         val profile = prepareProfile(door)
+        if (mac) ensureMacAppLauncher()
         val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
         if (daemonOutcome != null) return daemonOutcome
         publishBestEffort(port)
@@ -123,6 +140,16 @@ internal class SideBySideDesktop(
         }
         out.line("splice: launching Claude (Splice) on $door (profile $profile)")
         return starter.start(command, extraEnv)
+    }
+
+    private fun ensureMacAppLauncher() {
+        val launchers = SideBySideLaunchers(env, osName)
+        Cancellables.runCatchingBestEffort {
+            if (!launchers.isInstalled()) {
+                val res = launchers.installDesktopApp()
+                if (res is AppLauncherInstall.Skipped) out.line("splice: launcher skipped (${res.reason})")
+            }
+        }.onFailure { HandledFailures.record("desktop.side_by_side.install_launcher", it) }
     }
 
     private fun resolveDesktopBinary(): BinaryResolution {
@@ -148,8 +175,11 @@ internal class SideBySideDesktop(
 
     internal fun findClaudeDesktop(): Path? {
         val candidates = if (mac) {
+            val appsRoot = System.getProperty(MAC_APPS_DIR_PROPERTY)?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: env(MAC_APPS_DIR_ENV)?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: Path.of("/Applications")
             listOf(
-                Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
+                appsRoot.resolve("Claude.app/Contents/MacOS/Claude"),
                 UserHome.dir(env).resolve("Applications/Claude.app/Contents/MacOS/Claude"),
             )
         } else {
@@ -179,11 +209,9 @@ internal const val SIDE_BY_SIDE_DESKTOP_FILE: String = "ai.torad.claude-splice.d
 internal const val SIDE_BY_SIDE_APP_NAME: String = "Claude (Splice)"
 internal const val CLAUDE_SPLICE_DESKTOP_ENV: String = "CLAUDE_SPLICE_DESKTOP"
 
-// The side-by-side configuration's id: one fixed id per profile, in the shape Desktop reads (DesktopAppConfig.withSplice).
+// The side-by-side configuration's id: one fixed id per profile, in the shape Desktop reads.
 internal const val SIDE_BY_SIDE_CONFIG_ID: String = "7148b1a4-cf16-4acb-8147-275ca39063b2"
 
-// The id splice 0.7.0 gave it, which Desktop does not read.
-private const val NAMED_CONFIG_ID = "splice-side-by-side"
 private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 
 // why: best-effort first-launch publish must not stall launching Claude Desktop if the daemon is busy or older

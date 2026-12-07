@@ -7,6 +7,7 @@ package splice.app.desktop.record
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import java.nio.file.Path
@@ -62,12 +63,17 @@ internal data class DesktopPickerRead(val at: String, val rows: List<DesktopPick
 internal data class DesktopPickerRow(val id: String, val label: String)
 
 /** What putting splice's configuration in Desktop's library replaced (DesktopAppLibrary): the configuration it applied
- *  before, `_meta.json` as it was (null when there was none), and whether splice made the library folder. */
+ *  before, `_meta.json` as it was (null when there was none), whether splice made the library folder, the latest
+ *  displaced `hybridPointer` (if any), and raw pre-repair snapshots when legacy `splice-side-by-side` was retired. */
 @Serializable
 internal data class DesktopAppRecord(
     @SerialName("replaced_applied") val replacedApplied: String? = null,
     @SerialName("meta_before") val metaBefore: String? = null,
     @SerialName("made_library") val madeLibrary: Boolean = false,
+    @SerialName("replaced_hybrid") val replacedHybrid: JsonElement? = null,
+    @SerialName("replaced_hybrid_captured") val replacedHybridCaptured: Boolean = false,
+    @SerialName("raw_meta_before_legacy_repair") val rawMetaBeforeLegacyRepair: String? = null,
+    @SerialName("raw_legacy_config_before_repair") val rawLegacyConfigBeforeRepair: String? = null,
 )
 
 /** Desktop's record, in splice's state folder. */

@@ -1361,15 +1361,58 @@ else
   NEXT_HINT="# connect the plan you pay for"
 fi
 
+CLAUDE_SPLICE_READY=0
+if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/dev/null)" = "$SHIM_DST" ] &&
+  [ -e "$BIN_DIR/claude-splice" ]; then
+  CLAUDE_SPLICE_READY=1
+  echo
+  echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): runs Claude Code on Splice's gateway"
+  echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
+  echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
+fi
+managed_mac_launcher() {
+  local app="$1" marker="$1/Contents/.splice-managed"
+  [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$marker" ] && [ -f "$marker" ] &&
+    awk 'NF { ok=($0 == "managed by splice"); exit } END { exit !ok }' "$marker"
+}
+_mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
+if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
+  if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
+    managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
+    echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') runs Claude Desktop on"
+    echo "        Splice beside your own ('splice desktop on' puts your regular Desktop on Splice instead)."
+  else
+    echo "splice: 'splice launch claude-desktop' runs Claude Desktop on Splice beside your own and creates"
+    echo "        Claude (Splice) in Applications ('splice desktop on' puts your regular Desktop on Splice instead)."
+  fi
+elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
+  _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
+  if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
+    echo "splice: Claude (Splice) (or 'splice launch claude-desktop') runs Claude Desktop on Splice beside"
+    echo "        your own ('splice desktop on' puts your regular Desktop on Splice instead)."
+  else
+    echo "splice: 'splice launch claude-desktop' runs Claude Desktop on Splice beside your own ('splice setup'"
+    echo "        adds the Claude (Splice) app launcher; 'splice desktop on' puts your regular Desktop on Splice)."
+  fi
+fi
+
+if [ "$CLAUDE_SPLICE_READY" = 1 ]; then
+  LAUNCH_CLI="claude-splice"
+else
+  LAUNCH_CLI="splice launch claude"
+fi
+
 case ":$PATH:" in
   *":$BIN_DIR:"*)
     echo
     echo "Next:  ${NEXT_CMD}     ${NEXT_HINT}"
+    echo "       ${LAUNCH_CLI}   # run Claude Code on splice (default claude stays untouched)"
     echo "       (splice doctor checks the install and prints the fix for anything wrong)"
     ;;
   *)
     echo
     echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  ${NEXT_CMD}"
+    echo "Then run  ${LAUNCH_CLI}  to use Claude Code on splice (default claude stays untouched)."
     echo "(splice doctor checks the install and prints the fix for anything wrong)"
     ;;
 esac

@@ -32,6 +32,7 @@ internal class CapabilityAftercare(
     private val env: EnvReader,
     private val hub: AftercareStep,
     private val seatd: SeatdCompanion = SeatdInstaller(env),
+    private val osName: String = System.getProperty("os.name").orEmpty(),
 ) {
     private val quiet = TerminalOutput { }
 
@@ -41,6 +42,7 @@ internal class CapabilityAftercare(
             AftercareStep(::refreshSeatd),
             AftercareStep { shim() },
             AftercareStep { plugin() },
+            AftercareStep(SideBySideAftercare(env, seatd, osName)::run),
             AftercareStep(::syncAgyMcp),
             hub,
         ),
@@ -48,7 +50,8 @@ internal class CapabilityAftercare(
     )
 
     /** The gaps of this machine as it is now. */
-    private fun gaps(): CapabilityGaps = CapabilityGaps(CapabilityLook(env, seatd = seatd).read(), claudeWrapped())
+    private fun gaps(): CapabilityGaps =
+        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(), claudeWrapped())
 
     /** This runs in the activated jar, where the installer resolves that release's own pin and URL. */
     private fun refreshSeatd(auto: Boolean): List<String> {

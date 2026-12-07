@@ -51,6 +51,11 @@ public interface ClaudeDoor {
      *  whatever lane `claude` is on; null when [name] is no door command. */
     public suspend fun launchCommand(name: String): DoorLaunchSpec? = null
 
+    /** Deprecated legacy head command fallback (such as `claudex`, `claude-grok`, `claude-kimi`) on a `0.7+`
+     *  providers-only topology where `[heads.*]` no longer exists: runs side-by-side on the door (`claude-splice`)
+     *  targeting the matching provider's pinned model (or the door's default) with a deprecation notice. */
+    public suspend fun launchLegacyHead(command: String): DoorLaunchSpec? = null
+
     /** Whether `claude` is on the door now, which is what a wrapped `claude` launches when no head is keyed `claude`. */
     public fun onDoor(): Boolean
 
@@ -63,9 +68,16 @@ public interface ClaudeDoor {
 }
 
 /** Where a session in Claude Code's gateway mode is pointed: the Splice gateway's [base] address, the terminal's
- *  [key], the [window] every count the gateway reports to it is a share of, and the id its head's [model] is listed by
- *  (null while the head is not in the gateway). */
-public data class GatewayAt(val base: String, val key: String, val window: Long, val model: String?)
+ *  [key], the [window] every count the gateway reports to it is a share of, the id its head's [model] is listed by
+ *  (null while the head is not in the gateway), and the canonical gateway ids ([servedModels]) this head's provider
+ *  serves so resuming its own sessions stays in place instead of copying them. */
+public data class GatewayAt(
+    val base: String,
+    val key: String,
+    val window: Long,
+    val model: String?,
+    val servedModels: List<String> = emptyList(),
+)
 
 /** The door as it is now: the daemon assigns it after the routes that read it are built. */
 public fun interface DoorNow {
@@ -82,7 +94,11 @@ internal class HeadsDeprecated {
     /** The line for [command], whose session starts on [selector], while `claude` is [onGateway] or not. */
     fun said(command: String, selector: String?, onGateway: Boolean): String {
         val pick = selector?.let { "/model $it" } ?: "/model"
-        val run = if (onGateway) "run `claude`" else "run `splice claude door`, then `claude`,"
+        val run = if (onGateway) {
+            "run `claude-splice`"
+        } else {
+            "run `claude-splice` (or `splice claude door`, then `claude`)"
+        }
         return "`$command` is a custom head, and custom heads are deprecated and will be removed in a coming " +
             "release: $run and type `$pick`"
     }

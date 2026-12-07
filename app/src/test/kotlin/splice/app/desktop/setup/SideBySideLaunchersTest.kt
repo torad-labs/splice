@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.desktop.DaemonUp
 import splice.app.desktop.DesktopCaller
+import splice.app.desktop.record.DesktopAppRecord
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
@@ -39,16 +40,23 @@ class SideBySideLaunchersTest {
             assertTrue(text.contains("Name=Claude (Splice)"), text)
             assertTrue(text.contains("launch claude-desktop %U"), text)
 
+            Files.writeString(path, "[Desktop Entry]\n# Managed by splice\nExec=/old/splice launch claude-desktop %U\n")
+            assertEquals(path, launchers.refreshIfManaged())
+            assertTrue(Files.readString(path).contains("Name=Claude (Splice)"))
+            assertEquals(null, launchers.refreshIfManaged(), "second Linux refresh is a no-op once current")
+
             assertTrue(launchers.removeIfManaged())
             assertFalse(Files.exists(path))
 
             // User-authored file without splice marker is never overwritten or removed
             Files.createDirectories(path.parent)
-            Files.writeString(path, "[Desktop Entry]\nName=Custom\n")
+            val custom = "[Desktop Entry]\n# Managed by splice-tools, not Splice\nName=Custom\n"
+            Files.writeString(path, custom)
             val skipped = launchers.installDesktopApp()
             assertTrue(skipped is AppLauncherInstall.Skipped, skipped.toString())
+            assertEquals(null, launchers.refreshIfManaged())
             assertFalse(launchers.removeIfManaged())
-            assertTrue(Files.exists(path))
+            assertEquals(custom, Files.readString(path))
         }
     }
 
@@ -64,10 +72,23 @@ class SideBySideLaunchersTest {
             assertTrue(Files.isRegularFile(app.resolve("Contents/Info.plist")))
             val exec = app.resolve("Contents/MacOS/claude-splice")
             assertTrue(Files.isRegularFile(exec))
-            assertTrue(Files.readString(exec).contains("launch claude-desktop"))
+            val execText = Files.readString(exec)
+            assertTrue(execText.contains("launch claude-desktop"), execText)
+            assertTrue(execText.contains("/opt/homebrew/opt/openjdk@21/bin"), execText)
+            assertTrue(execText.contains("SPLICE_JAVA="), execText)
+
+            // Simulate an older macOS launcher written without LaunchServices PATH/SPLICE_JAVA; refresh heals it.
+            Files.writeString(
+                exec,
+                "#!/bin/sh\n# Managed by splice\nexec '/old/splice' launch claude-desktop \"\$@\"\n",
+            )
+            assertEquals(app, launchers.refreshIfManaged())
+            assertTrue(Files.readString(exec).contains("/opt/homebrew/opt/openjdk@21/bin"))
+            assertEquals(null, launchers.refreshIfManaged(), "second refresh is a no-op once current")
 
             assertTrue(launchers.removeIfManaged())
             assertFalse(Files.exists(app))
+            assertEquals(null, launchers.refreshIfManaged(), "never creates a launcher that was not installed")
         }
     }
 
@@ -193,7 +214,9 @@ class SideBySideLaunchersTest {
                     osName = "Linux",
                     starter = DesktopProcessStarter { cmd, _ -> 0.also { launched += cmd } },
                 )
-                assertEquals(0, desktop.launch(emptyList()))
+                DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                    assertEquals(0, desktop.launch(emptyList()))
+                }
                 assertEquals(1, publishHits.get())
                 assertTrue(errLines.isEmpty(), errLines.toString())
                 assertEquals(1, launched.size)
@@ -233,7 +256,9 @@ class SideBySideLaunchersTest {
                 osName = "Linux",
                 starter = DesktopProcessStarter { _, _ -> 0 },
             )
-            assertEquals(0, desktop.launch(emptyList()))
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                assertEquals(0, desktop.launch(emptyList()))
+            }
             assertTrue(onWhenDaemonStarted.get(), "desktop.json must have on=true before daemon starts")
             assertTrue(keyExistsWhenDaemonStarted.get(), "desktop-key must exist before daemon starts")
         }
@@ -267,6 +292,165 @@ class SideBySideLaunchersTest {
             // An external turn-off is also observed immediately.
             DesktopRecords(paths.desktopFile, LogSink {}).update { it.copy(on = false) }
             assertTrue(caller.closed() != null, "external on=false must close the door immediately")
+        }
+    }
+
+    @Test
+    fun `DesktopAppMode refreshed heals legacy macOS splice-side-by-side and putIn switches cleanly to APP mode`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val besideLib = Files.createDirectories(
+                home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
+            )
+            Files.writeString(
+                besideLib.resolve("splice-side-by-side.json"),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
+            )
+            Files.writeString(
+                besideLib.resolve("_meta.json"),
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"splice"}]}""",
+            )
+            val mainLib = Files.createDirectories(home.resolve("Library/Application Support/Claude-3p/configLibrary"))
+            Files.writeString(
+                mainLib.resolve("_meta.json"),
+                """{"hybridPointer":{"bootstrapUrl":"https://old.example"},"entries":[]}""",
+            )
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update { it.copy(on = true) }
+            }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                val app = DesktopAppMode(
+                    records,
+                    DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
+                    DesktopPrograms(stateDir, env),
+                )
+                assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
+                app.refreshed(door)
+                assertFalse(Files.exists(besideLib.resolve("splice-side-by-side.json")))
+                assertTrue(Files.isRegularFile(besideLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
+
+                app.putIn(door)
+                assertEquals(DesktopMode.APP, app.mode())
+                val appId = requireNotNull(records.get().appId)
+                assertFalse(Files.readString(mainLib.resolve("_meta.json")).contains("hybridPointer"))
+
+                Files.writeString(
+                    mainLib.resolve("_meta.json"),
+                    """{"appliedId":"$appId","hybridPointer":{"bootstrapUrl":"https://stale.example"},""" +
+                        """"entries":[{"id":"$appId","name":"splice"}]}""",
+                )
+                assertTrue(app.refreshed(door), "refreshed must strip stale hybridPointer on already-active APP mode")
+                assertFalse(Files.readString(mainLib.resolve("_meta.json")).contains("hybridPointer"))
+            }
+        }
+    }
+
+    @Test
+    fun `DesktopAppMode heals legacy splice-side-by-side appId and leaves unknown invalid ids untouched`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val mainLib = Files.createDirectories(home.resolve("Library/Application Support/Claude-3p/configLibrary"))
+            Files.writeString(
+                mainLib.resolve("splice-side-by-side.json"),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
+            )
+            Files.writeString(
+                mainLib.resolve("_meta.json"),
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"splice"}]}""",
+            )
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update {
+                    it.copy(on = true, appId = "splice-side-by-side", appLibrary = DesktopAppRecord(null, null, false))
+                }
+            }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                val app = DesktopAppMode(
+                    records,
+                    DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
+                    DesktopPrograms(stateDir, env),
+                )
+                assertEquals(DesktopMode.OFF, app.mode(), "non-UUID appId must not claim APP mode")
+                assertTrue(app.refreshed(door), "refreshed must migrate legacy splice-side-by-side to a valid UUID")
+                assertEquals(DesktopMode.APP, app.mode())
+                assertFalse(Files.exists(mainLib.resolve("splice-side-by-side.json")))
+                assertEquals(null, records.get().appLibrary?.replacedApplied)
+            }
+        }
+    }
+
+    @Test
+    fun `DesktopAppMode refreshed retires legacy beside debris without re-laying helpers while Desktop is off`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val besideLib = Files.createDirectories(
+                home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
+            )
+            Files.writeString(
+                besideLib.resolve("splice-side-by-side.json"),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
+            )
+            Files.writeString(
+                besideLib.resolve("_meta.json"),
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"splice"}]}""",
+            )
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update { it.copy(on = false) }
+            }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                val app = DesktopAppMode(
+                    records,
+                    DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
+                    DesktopPrograms(stateDir, env),
+                )
+                assertFalse(app.refreshed(door))
+                assertFalse(Files.exists(stateDir.resolve("desktop-credential")))
+                assertFalse(Files.exists(besideLib.resolve("splice-side-by-side.json")))
+            }
+        }
+    }
+
+    @Test
+    fun `SideBySideDesktop refuses launch honestly when a managed Desktop configuration exists`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val managedPlist = Files.createDirectories(tmp.resolve("managed"))
+            .resolve("com.anthropic.claudefordesktop.plist")
+            .also { Files.writeString(it, "<plist/>") }
+        val vars = mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())
+        val env = EnvReader { vars[it] }
+        UserHome.within(home) {
+            val err = mutableListOf<String>()
+            var started = false
+            DesktopManagedPolicy.within(managedPlist) {
+                val desktop = SideBySideDesktop(
+                    env = env,
+                    out = TerminalOutput {},
+                    err = TerminalOutput { err += it },
+                    daemon = DaemonUp { error("must not start daemon when MDM blocks Desktop") },
+                    osName = "Mac OS X",
+                    starter = DesktopProcessStarter { _, _ -> 0.also { started = true } },
+                )
+                assertEquals(1, desktop.launch(emptyList()))
+                assertFalse(started)
+                assertFalse(Files.exists(home.resolve("Library/Application Support/claude-splice")))
+                assertTrue(err.any { "side-by-side profiles too" in it }, err.toString())
+                assertTrue(err.any { "splice launch claude" in it }, err.toString())
+            }
         }
     }
 }

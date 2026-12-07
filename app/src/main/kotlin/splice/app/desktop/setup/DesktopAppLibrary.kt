@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.app.desktop.record.DesktopAppRecord
 import splice.client.desktop.DesktopAppConfig
+import splice.client.desktop.DesktopConfigId
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -25,7 +26,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class DesktopAppLibrary(
-    private val config: DesktopAppConfig = DesktopAppConfig(),
+    internal val config: DesktopAppConfig = DesktopAppConfig(),
     /** The policy the build ships, which what the person set up in Claude Code is laid over. */
     private val defaults: DesktopPolicyDefaults = DesktopPolicyDefaults(),
     private val profileSync: DesktopProfileSync = DesktopProfileSync(config.env, config.osName),
@@ -60,37 +61,29 @@ internal class DesktopAppLibrary(
     }
 
     /** splice's configuration [id] put in and applied, pointing Desktop at [door] with the credential [helper]. [held]
-     *  is what an earlier `on --app` recorded, kept while splice stays in; null puts splice in afresh. Answers what to
-     *  record, and the name of the configuration splice now stands in for, if there is one. */
-    fun putIn(id: String, door: String, helper: Path, held: DesktopAppRecord?): Pair<DesktopAppRecord, String?> {
-        val made = !Files.isDirectory(config.library)
-        val raw = files.text(config.meta)
-        val meta = raw?.let(files::parsed)
-        val applied = meta?.let(config::applied)
-        val record = when {
-            held == null -> DesktopAppRecord(applied, raw, made)
-            applied != null && applied != id && applied != held.replacedApplied -> held.copy(replacedApplied = applied)
-            else -> held
-        }
+     *  is what an earlier `on --app` recorded, kept while splice stays in; null puts splice in afresh. Callers that
+     *  persist recovery state before mutating Desktop's library pass [prepared] from [LegacyBesideRepair.preparePutIn].
+     *  Answers what to record, and the name of the configuration splice now stands in for, if there is one. */
+    fun putIn(
+        id: String,
+        door: String,
+        helper: Path,
+        held: DesktopAppRecord?,
+        prepared: DesktopPutInPlan? = null,
+    ): Pair<DesktopAppRecord, String?> {
+        val plan = prepared ?: LegacyBesideRepair(files).preparePutIn(config, id, held)
         rewrite(id, door, helper)
-        files.write(config.meta, config.withSplice(meta, id))
+        files.write(config.meta, config.withSplice(plan.cleanMeta, id))
         syncProfileBestEffort()
-        val replaced = record.replacedApplied?.let { other -> meta?.let { config.nameOf(it, other) } ?: other }
-        return record to replaced
+        return plan.record to plan.replacedName
     }
 
     /** splice's configuration [id] taken out, as [held] recorded it was put in. */
     fun takeOut(id: String, held: DesktopAppRecord) {
-        Files.deleteIfExists(config.file(id))
-        files.read(config.meta)?.let { meta ->
-            val out = config.withoutSplice(meta, id, held.replacedApplied)
-            val before = held.metaBefore
-            when {
-                before != null && files.parsed(before) == out -> files.writeText(config.meta, before)
-                before == null && config.empty(out) -> Files.deleteIfExists(config.meta)
-                else -> files.write(config.meta, out)
-            }
+        if (DesktopConfigId.valid(id) || id == LEGACY_SIDE_BY_SIDE_ID) {
+            DesktopConfigId.safeFile(config, id)?.let(Files::deleteIfExists)
         }
+        files.read(config.meta)?.let { meta -> LegacyBesideRepair(files).restoreMeta(config, id, held, meta) }
         if (held.madeLibrary) files.removeIfEmpty(config.library)
     }
 
@@ -109,7 +102,7 @@ internal class DesktopAppLibrary(
     fun managed(): Boolean = managedFile != null
 
     /** The door address splice's configuration [id] gives Desktop, or null when it gives none. */
-    fun doorOf(id: String): String? = files.read(config.file(id))?.let(config::door)
+    fun doorOf(id: String): String? = DesktopConfigId.safeFile(config, id)?.let(files::read)?.let(config::door)
 
     /** The library of each Claude Desktop started on a config folder of its own beside this one
      *  (DesktopAppConfig.beside). */
@@ -173,9 +166,12 @@ internal class DesktopAppLibrary(
             .getOrElse { return "$library can't be read (${SafeFailureText.render(it)})" }
         val unread = listed.firstOrNull { !Files.isReadable(it) }
         val meta = files.read(config.meta)
+        val metaExists = Files.exists(config.meta, LinkOption.NOFOLLOW_LINKS)
+        val metaRegular = !metaExists || Files.isRegularFile(config.meta, LinkOption.NOFOLLOW_LINKS)
         return when {
             unread != null -> "$unread can't be read"
-            Files.exists(config.meta) && meta == null -> "${config.meta} can't be read as a JSON object"
+            !metaRegular -> "${config.meta} is not a regular file"
+            metaExists && meta == null -> "${config.meta} can't be read as a JSON object"
             else -> null
         }
     }

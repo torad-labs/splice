@@ -58,6 +58,44 @@ class SetupUpdateTest {
     }
 
     @Test
+    fun `on macOS with Claude Desktop found, claude-splice and Claude (Splice) app are pre-selected by default`(
+        @TempDir home: Path,
+    ) {
+        var receivedDefaults: Set<String> = emptySet()
+        val said = StringBuilder()
+        val base = prompts(said)
+        val macPrompts = base.copy(
+            pickLaunchers = HeadPicker { _, defaults ->
+                receivedDefaults = defaults
+                MultiSelectOutcome.Chosen(defaults.toList())
+            },
+        )
+        val choice = UserHome.within(home) {
+            SetupLaunchers(EnvReader { null }, osName = "Mac OS X").offer(macPrompts, desktop())
+        }
+        assertEquals(setOf(OPT_CLI, OPT_DESKTOP_APP), receivedDefaults)
+        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = true), choice)
+    }
+
+    @Test
+    fun `on Linux, claude-splice is pre-selected by default while desktop app is not`(@TempDir home: Path) {
+        var receivedDefaults: Set<String> = emptySet()
+        val said = StringBuilder()
+        val base = prompts(said)
+        val linuxPrompts = base.copy(
+            pickLaunchers = HeadPicker { _, defaults ->
+                receivedDefaults = defaults
+                MultiSelectOutcome.Chosen(defaults.toList())
+            },
+        )
+        val choice = UserHome.within(home) {
+            SetupLaunchers(EnvReader { null }, osName = "Linux").offer(linuxPrompts, desktop())
+        }
+        assertEquals(setOf(OPT_CLI), receivedDefaults)
+        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = false), choice)
+    }
+
+    @Test
     fun `an update offers no launcher that is already installed, and asks nothing when none is left`() {
         val said = StringBuilder()
         val choice = SetupLaunchers(EnvReader { null }, osName = "Linux").offer(

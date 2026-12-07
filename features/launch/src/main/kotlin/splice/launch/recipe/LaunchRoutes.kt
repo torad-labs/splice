@@ -94,8 +94,17 @@ public class LaunchRoutes(
         val target = resolved?.head
         val spec = target?.spec
         if (spec == null || launchService == null) {
+            val legacy = launchService?.door?.launchLegacyHead(key)
+            if (legacy != null) {
+                val walls = heads.all().mapNotNull { it.spec?.gateway?.apiTimeoutMs }
+                return doorReply(call, key, legacy.outliving(walls))
+            }
             val known = heads.all().joinToString(", ") { it.head.label }
-            val unknown = "no launchable head named '$key' (configured: $known)"
+            val unknown = if (known.isEmpty()) {
+                "no launchable head named '$key'; run 'claude-splice' (or 'splice setup' to connect a provider)"
+            } else {
+                "no launchable head named '$key' (configured: $known); or run 'claude-splice'"
+            }
             return refuse(call, key, unknown, HttpStatusCode.NotFound)
         }
         if (!target.head.healthSnapshot().running) {
@@ -188,9 +197,14 @@ public class LaunchRoutes(
 
     /** A launch splice does not give, answered [status] in the words the shim prints. It is written to the log too:
      *  a launch that never started was otherwise nowhere to be found afterwards. */
-    private suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
+    public suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
         audit.refused(key, reason)
-        call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+        val lineForm = LaunchRecipeLines.RECIPE_MEDIA_TYPE
+        if (call.request.headers[HttpHeaders.Accept]?.contains(lineForm) == true) {
+            call.respondText(LaunchRecipeLines.renderError(reason), ContentType.parse(lineForm), status)
+        } else {
+            call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+        }
     }
 
     /** [outcome] as the shim reads it: a refusal in words, or its recipe, audited. */

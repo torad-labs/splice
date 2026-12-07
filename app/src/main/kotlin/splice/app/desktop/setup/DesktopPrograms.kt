@@ -13,6 +13,7 @@
 package splice.app.desktop.setup
 
 import splice.app.cli.peer.PeerMcpLaunch
+import splice.app.desktop.catalog.DesktopCodeWindows
 import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.StatePaths
@@ -31,6 +32,7 @@ internal class DesktopPrograms(
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val hooks = DesktopHooks(paths)
+    private val codeLaunch = paths.stateDir.resolve("desktop-code-launch")
 
     /** Where the credential helper is laid. */
     val credential: Path = stateDir.resolve(CREDENTIAL_FILE).toAbsolutePath()
@@ -46,6 +48,8 @@ internal class DesktopPrograms(
     fun lay(door: String? = null): Path {
         val port = door?.let { URI(it).port } ?: Knob.CONTROL_PORT.count().toInt()
         hooks.lay(port)
+        val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
+        SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
         val splice = spliceWords()
         val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
         SecureFile.writeAtomic(
@@ -67,6 +71,8 @@ internal class DesktopPrograms(
                     "pipe" to pipe?.toString().orEmpty(),
                     "harness_map" to paths.desktopHarnessesFile.toString(),
                     "hooks" to hooks.file.toString(),
+                    "code_launch" to codeLaunch.toString(),
+                    "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
@@ -91,7 +97,7 @@ internal class DesktopPrograms(
 
     /** Every program taken away; whether there was one. */
     fun remove(): Boolean =
-        listOf(credential, launch, mcp, hooks.file, hooks.foreground).map(Files::deleteIfExists).any { it }
+        listOf(credential, launch, mcp, codeLaunch, hooks.file, hooks.foreground).map(Files::deleteIfExists).any { it }
 
     /** This splice as shell words (SpliceSelf). */
     private fun spliceWords(): String = SpliceSelf().command().joinToString(" ", transform = DesktopShell::word)

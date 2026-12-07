@@ -154,7 +154,10 @@ class SetupCommandTest {
         assertFalse("splice dashboard" in log, "the console was removed on Oct 7, 2026: $log")
         assertTrue("anything wrong prints its fix" in log)
         val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
-        assertEquals("splice launch claude", hero, "with no plan, the next thing to type is claude on the door: $log")
+        assertEquals("claude-splice", hero, "with claude-splice linked by default, it is the hero command: $log")
+        assertFalse(Files.exists(home.resolve(".claude/settings.json")), "default ~/.claude/settings.json untouched")
+        assertFalse(Files.exists(home.resolve(".claude/commands/login.md")), "default /login untouched")
+        assertFalse(Files.exists(home.resolve(".local/bin/claude")), "default claude binary untouched")
         assertFalse("Not set up yet." in log, "a planless setup on the door is set up: $log")
         assertEquals(1, checkups, "the doctor runs once with no plan connected too")
     }

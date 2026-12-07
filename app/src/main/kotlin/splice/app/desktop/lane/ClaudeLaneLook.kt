@@ -37,5 +37,5 @@ internal class ClaudeLaneLook(
 
 private const val RUNS_ON_DOOR = "claude runs on splice's door"
 private const val RUNS_ON_DOOR_UNWRAPPED =
-    "splice launch claude runs on splice's door (claude on PATH stays untouched)"
+    "claude-splice (and splice launch claude) runs on splice's door (claude on PATH stays untouched)"
 private const val RUNS_ON_HEAD = "claude runs on its head, on your own Claude login with Claude Code's own models"

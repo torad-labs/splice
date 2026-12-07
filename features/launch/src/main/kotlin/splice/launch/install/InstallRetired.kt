@@ -23,4 +23,14 @@ internal class InstallRetired(private val output: TerminalOutput) {
         }
         return kept
     }
+
+    /** Whether [command] has an explicit retirement record under [env]'s state dir (with or without a topology). */
+    fun isCommandRetired(command: String, env: EnvReader, topology: Topology? = null): Boolean {
+        val stateDir = if (topology != null) {
+            TopologyStatePaths(env).of(topology).stateDir
+        } else {
+            TopologyStatePaths(env).current().stateDir
+        }
+        return CommandRetirements(stateDir).of(command) != null
+    }
 }

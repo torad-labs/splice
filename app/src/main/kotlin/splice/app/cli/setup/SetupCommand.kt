@@ -147,13 +147,15 @@ internal class SetupCommand(
         val eligible = hasProvider &&
             prompts.hasConsole() &&
             desktop?.program != null &&
-            (desktop.mode == DesktopMode.OFF || desktop.mode == DesktopMode.STANDARD)
+            desktop.mode in setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
         if (!eligible) return false
         frame.step(DESKTOP_REASSURANCE)
-        val wantsDesktop = frame.confirm(
-            "Turn on Claude Desktop support now (`splice desktop on`)?",
-            false,
-        )
+        val question = if (desktop.mode == DesktopMode.SIDE_BY_SIDE) {
+            "Move Claude Desktop from side-by-side to full Splice gateway mode now (`splice desktop on`)?"
+        } else {
+            "Turn on Claude Desktop support now (`splice desktop on`)?"
+        }
+        val wantsDesktop = frame.confirm(question, false)
         if (!wantsDesktop) return false
         frame.step(APP_COSTS)
         return frame.confirm("Confirm putting Claude Desktop on splice?", true)
@@ -176,7 +178,9 @@ internal class SetupCommand(
         val ok = signIn.signInPending(topology)
         headChoices.checkLive(landed, topology, env)
         effects.checkup(env)
-        signIn.printNextSteps(topology, if (plan.launcherChoice.cliShortcut) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
+        val quiet = TerminalOutput { }
+        val cliReady = InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
+        signIn.printNextSteps(topology, if (cliReady) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
         val outro = if (topology.providers.isEmpty() && topology.heads.isEmpty()) {
             "No provider configured yet. Run `splice setup` or `splice add <provider>` to connect one."
         } else {

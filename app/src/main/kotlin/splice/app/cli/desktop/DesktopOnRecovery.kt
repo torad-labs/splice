@@ -8,7 +8,7 @@ import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupCommand
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.desktop.setup.SideBySideDesktop
+import splice.app.desktop.setup.MacDesktopLauncher
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.core.config.UserHome
@@ -26,9 +26,9 @@ internal fun interface AgyMcpSyncHook {
     fun sync()
 }
 
-/** Launches isolated side-by-side Claude (Splice) when org MDM blocks full Desktop mode. */
-internal fun interface SideBySideFallback {
-    fun launch(): Int
+/** Ensures the macOS `Claude (Splice).app` launcher is installed/refreshed after Claude Desktop is enabled. */
+internal fun interface DesktopLauncherHook {
+    fun ensure()
 }
 
 /** Launches `splice setup` when no provider is configured yet. */
@@ -41,9 +41,9 @@ internal data class DesktopCommandHooks(
     val recovery: SetupRecovery,
     val managedPolicy: SetupManagedPolicy,
     val agyCheck: SetupAgyCheck,
-    val sideBySide: SideBySideFallback,
     val setup: SetupFallback,
     val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
+    val desktopLauncher: DesktopLauncherHook = DesktopLauncherHook {},
 ) {
     /** Prompts on a terminal after seatd is declined or fails to install: 0 retry, 1 continue, else cancel. */
     fun chooseCompanionRecovery(failedMessage: String?): Int? {
@@ -55,9 +55,11 @@ internal data class DesktopCommandHooks(
         return recovery.choose(title, SEATD_RECOVERY_OPTIONS, defaultIndex = 0)
     }
 
-    /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
+    /** Installs/merges the Code-tab wrapper, ensures the macOS Applications launcher, checks agy readiness, and
+     *  syncs agy MCP servers after Desktop enable. */
     suspend fun afterEnabled(allowSudo: Boolean = true): ManagedPolicyOutcome {
         val outcome = managedPolicy.install(allowSudo = allowSudo)
+        desktopLauncher.ensure()
         agyCheck.check()
         agyMcpSync.sync()
         return outcome
@@ -76,18 +78,21 @@ internal data class DesktopCommandHooks(
     }
 
     private fun recoverMdmBlock(reason: String, out: TerminalOutput): Int {
+        // Claude Desktop reads MDM managed configurations (/Library/Managed Preferences/ on macOS,
+        // /etc/claude-desktop/managed-settings.json on Linux) in side-by-side profiles too, ignoring local
+        // configLibrary entries, so never offer side-by-side as an MDM bypass.
         val picked = recovery.choose(
-            "Organization managed configuration blocks full Claude Desktop mode. Choose how to continue:",
+            "Organization managed configuration blocks Claude Desktop (including side-by-side profiles). " +
+                "Choose how to continue:",
             MDM_RECOVERY_OPTIONS,
             defaultIndex = 0,
         )
         return when (picked) {
-            0 -> sideBySide.launch()
-            1 -> {
+            0 -> {
                 out.line("Run: splice launch claude")
                 0
             }
-            2 -> {
+            1 -> {
                 val blockingPath = reason.removePrefix("splice desktop: ").substringBefore(" exists:")
                 out.line("Blocking managed configuration path: $blockingPath")
                 1
@@ -110,7 +115,6 @@ internal object DefaultDesktopHooks {
     fun create(
         env: EnvReader,
         out: TerminalOutput,
-        err: TerminalOutput,
         stdin: StreamTerminal,
         seatd: SeatdCompanion,
     ): DesktopCommandHooks {
@@ -119,9 +123,9 @@ internal object DefaultDesktopHooks {
             recovery = recovery,
             managedPolicy = SetupManagedPolicy(env, out, recovery),
             agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd),
-            sideBySide = SideBySideFallback { SideBySideDesktop(env, out, err).launch(emptyList()) },
             setup = SetupFallback { SetupCommand(env = env).setup() },
             agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
+            desktopLauncher = DesktopLauncherHook { MacDesktopLauncher.ensure(env, out) },
         )
     }
 
@@ -158,7 +162,6 @@ private val SEATD_RECOVERY_OPTIONS = listOf(
 )
 
 private val MDM_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Launch isolated side-by-side Claude (Splice)"),
     RecoveryOption("Use terminal splice launch claude"),
     RecoveryOption("Show blocking path"),
 )

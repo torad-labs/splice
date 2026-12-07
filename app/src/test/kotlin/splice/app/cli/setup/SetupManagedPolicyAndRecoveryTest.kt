@@ -23,8 +23,8 @@ import splice.app.cli.desktop.DesktopConfirm
 import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.desktop.SetupFallback
-import splice.app.cli.desktop.SideBySideFallback
 import splice.app.cli.hook.StreamTerminal
+import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopProcessStarter
 import splice.app.desktop.setup.DesktopPrograms
@@ -193,7 +193,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                         seatd = SeatdRehearsal(portEnv).installer(),
                         managed = managed,
                     ),
-                    sideBySide = SideBySideFallback { error("not expected") },
                     setup = SetupFallback { error("not expected") },
                 )
             }
@@ -204,25 +203,73 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `DesktopCommand offers side-by-side launch when org MDM blocks full Desktop mode`() = inHome {
-        var sideBySideRan = false
-        val mdmBody = """{"error":"/etc/claude-desktop/managed-settings.json exists: """ +
-            """a managed configuration decides"}"""
+    fun `DesktopCommand offers terminal launch and blocking path when org MDM blocks Desktop`() = inHome {
+        val mdmPath = "/Library/Managed Preferences/com.anthropic.claudefordesktop.plist"
+        val mdmBody = """{"error":"$mdmPath exists: a managed configuration decides"}"""
         withMockDesktopServer(status = 409, responseBody = mdmBody) { portEnv ->
             val out = mutableListOf<String>()
             val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
-            val cmd = desktopCommandWith(
-                portEnv,
-                out,
-                recovery,
-                sideBySide = SideBySideFallback {
-                    sideBySideRan = true
-                    0
-                },
-            )
+            val cmd = desktopCommandWith(portEnv, out, recovery)
             assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
-            assertTrue(sideBySideRan)
+            assertTrue(out.any { "including side-by-side profiles" in it }, out.toString())
+            assertTrue(out.any { "Run: splice launch claude" in it }, out.toString())
+            assertFalse(out.any { "Launch isolated side-by-side" in it }, out.toString())
+
+            val pathOut = mutableListOf<String>()
+            val showPath = SetupRecovery(TerminalOutput { pathOut += it }, StreamTerminal { true }) { "2" }
+            val pathCmd = desktopCommandWith(portEnv, pathOut, showPath)
+            assertEquals(1, pathCmd.run(listOf("on", "--yes")), pathOut.toString())
+            assertTrue(pathOut.any { mdmPath in it }, pathOut.toString())
         }
+    }
+
+    @Test
+    fun `SetupUpdateDesktop offers upgrading SIDE_BY_SIDE installs to full Desktop mode`() = inHome {
+        val said = StringBuilder()
+        val prompts = SetupPrompts(
+            frame = WizardFrame(
+                out = said,
+                ask = ConfirmPrompt { question, _ ->
+                    said.appendLine(question)
+                    true
+                },
+            ),
+            spinner = Spinner(tty = false),
+            hasConsole = { true },
+        )
+        val seatd = SeatdRehearsal(env).installer().also {
+            assertTrue(it.install() is SeatdInstaller.Result.Installed)
+        }
+        var enabled = false
+        val recovery = SetupRecovery(TerminalOutput { said.appendLine(it) }, StreamTerminal { false })
+        val step = SetupUpdateDesktop(
+            frame = prompts.frame,
+            seatd = SetupSeatd(prompts, env, seatd),
+            desktopOn = DesktopOn {
+                enabled = true
+                true
+            },
+            checks = UpdateChecks(
+                managedPolicy = SetupManagedPolicy(
+                    env,
+                    TerminalOutput { said.appendLine(it) },
+                    recovery,
+                    managed,
+                    directPolicyInstaller(),
+                ),
+                agyCheck = SetupAgyCheck(env, TerminalOutput { said.appendLine(it) }, recovery, seatd, managed),
+            ),
+        )
+        val desktop = DesktopFacts(
+            program = Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
+            mode = DesktopMode.SIDE_BY_SIDE,
+            sideBySideCli = false,
+            sideBySideApp = true,
+        )
+        val outcome = step.desktop(desktop)
+        assertEquals(SetupOffer.DONE, outcome.offer, said.toString())
+        assertTrue(enabled)
+        assertTrue("from side-by-side to all of Desktop" in said, said.toString())
     }
 
     @Test
@@ -271,7 +318,9 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 seatd = SeatdRehearsal(env).installer(),
             ),
         )
-        assertEquals(0, sideBySide.launch(emptyList()))
+        DesktopManagedPolicy.within(home.resolve("no-managed.json")) {
+            assertEquals(0, sideBySide.launch(emptyList()))
+        }
         assertTrue(terminalLaunched, out.toString())
         assertTrue(out.any { "Install seatd now" in it }, out.toString())
         assertTrue(out.any { "Launch terminal claude instead" in it }, out.toString())
@@ -373,11 +422,10 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         portEnv: EnvReader,
         out: MutableList<String>,
         recovery: SetupRecovery,
-        sideBySide: SideBySideFallback = SideBySideFallback { 1 },
         setup: SetupFallback = SetupFallback { false },
     ): DesktopCommand {
         val seatd = SeatdRehearsal(portEnv).installer().also {
-            assertTrue(it.install() is SeatdInstaller.Result.Installed)
+            if (it.installed() == null) assertTrue(it.install() is SeatdInstaller.Result.Installed)
         }
         return DesktopCommand(
             env = portEnv,
@@ -392,7 +440,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, TerminalOutput { out += it }, recovery, managed),
                 agyCheck = SetupAgyCheck(portEnv, TerminalOutput { out += it }, recovery, managed = managed),
-                sideBySide = sideBySide,
                 setup = setup,
             )
         }

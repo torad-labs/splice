@@ -10,6 +10,9 @@ import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
+import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
@@ -20,6 +23,7 @@ import splice.daemonclient.gateway.GatewaySource
 import splice.daemonclient.gateway.LoopbackGateway
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
+import splice.launch.install.InstallCommand
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
@@ -125,12 +129,14 @@ internal class StatusCommand(
         return if (desktop.isEmpty()) terminal else "$terminal; ${desktop.joinToString(", ")} in Claude Desktop"
     }
 
-    private fun launchCommand(envReader: EnvReader): String =
-        if (WrappedHead(UserHome.dir(envReader)).status().isWrapped) {
-            "claude"
-        } else {
-            "splice launch claude"
+    private fun launchCommand(envReader: EnvReader): String {
+        val quiet = TerminalOutput { }
+        return when {
+            WrappedHead(UserHome.dir(envReader)).status().isWrapped -> CLAUDE_COMMAND
+            InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, envReader) -> CLAUDE_SPLICE_COMMAND
+            else -> "splice launch claude"
         }
+    }
 
     /** The modes the door adds, each on a line of its own after a blank one, as the running daemon has them. */
     private fun modes(port: Int, envReader: EnvReader) {

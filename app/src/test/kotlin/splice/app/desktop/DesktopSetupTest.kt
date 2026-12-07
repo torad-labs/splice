@@ -110,6 +110,96 @@ class DesktopSetupTest {
     }
 
     @Test
+    fun `putIn clears hybridPointer while splice is on and takeOut restores meta byte-for-byte`() = managedHere {
+        Files.createDirectories(library)
+        val meta = library.resolve("_meta.json")
+        val original = """{  "hybridPointer": {"bootstrapUrl": "https://corp.example"}, "entries": [] }"""
+        Files.writeString(meta, original)
+
+        app.putIn("http://127.0.0.1:3096/door")
+        assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
+
+        app.takeOut()
+        assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
+    }
+
+    @Test
+    fun `putIn and takeOut preserve appliedId null with hybridPointer byte-for-byte even when entries is omitted`() =
+        managedHere {
+            Files.createDirectories(library)
+            val meta = library.resolve("_meta.json")
+            val original = "{\n  \"appliedId\": null,\n  \"hybridPointer\": {\"mode\": \"legacy\"}\n}\n"
+            Files.writeString(meta, original)
+
+            app.putIn("http://127.0.0.1:3096/door")
+            assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
+
+            app.takeOut()
+            assertEquals(original, Files.readString(meta), "off must restore appliedId:null + hybridPointer verbatim")
+        }
+
+    @Test
+    fun `malformed persisted app_id never deletes files outside or inside library and allocates a fresh UUID`() =
+        managedHere {
+            Files.createDirectories(library)
+            val outsideSecret = Files.writeString(library.parent.resolve("outside-secret.json"), """{"keep":true}""")
+            val foreignConfig = Files.writeString(library.resolve("foreign-corp.json"), """{"corp":true}""")
+
+            records.update { it.copy(on = true, appId = "../outside-secret") }
+            app.putIn("http://127.0.0.1:3096/door")
+            assertTrue(Files.exists(outsideSecret), "path traversal app_id must never delete files outside library")
+
+            app.takeOut()
+            records.update { it.copy(on = true, appId = "foreign-corp") }
+            app.putIn("http://127.0.0.1:3096/door")
+            assertTrue(Files.exists(foreignConfig), "bare invalid app_id must never delete a foreign config file")
+            assertTrue(
+                records.get().appId != "foreign-corp" && records.get().appId?.length == 36,
+                "putIn must allocate a valid UUID: ${records.get().appId}",
+            )
+        }
+
+    @Test
+    fun `sibling profile without Splice entry keeps its _meta json and hybridPointer even when Desktop is off`() =
+        managedHere {
+            val siblingDir = library.parent.parent.resolve("other-profile/Claude-3p/configLibrary")
+            Files.createDirectories(siblingDir)
+            val siblingMeta = siblingDir.resolve("_meta.json")
+            val original = """{"hybridPointer":{"mode":"corp"}}"""
+            Files.writeString(siblingMeta, original)
+
+            app.refreshed("http://127.0.0.1:3096/door")
+            assertTrue(Files.exists(siblingMeta), "non-Splice sibling _meta.json must not be deleted")
+            assertEquals(original, Files.readString(siblingMeta))
+        }
+
+    @Test
+    fun `unwritable sibling repair during putIn never orphans primary restore record from desktop off`() =
+        managedHere {
+            val siblingDir = library.parent.parent.resolve("broken-sibling/Claude-3p/configLibrary")
+            Files.createDirectories(siblingDir)
+            Files.writeString(siblingDir.resolve("splice-side-by-side.json"), """{"deploymentMode":"3p"}""")
+            Files.writeString(
+                siblingDir.resolve("_meta.json"),
+                """{"appliedId":"splice-side-by-side","entries":[{"id":"splice-side-by-side","name":"Splice"}]}""",
+            )
+            val readOnly = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x")
+            val writable = java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x")
+            Files.setPosixFilePermissions(siblingDir, readOnly)
+            try {
+                app.putIn("http://127.0.0.1:3096/door")
+                assertTrue(
+                    records.get().appLibrary != null,
+                    "primary restore record must persist despite sibling error",
+                )
+                assertTrue(app.takeOut(), "desktop off must still cleanly unwind the primary library")
+                assertFalse(Files.exists(library), "primary library created by putIn must be removed by takeOut")
+            } finally {
+                Files.setPosixFilePermissions(siblingDir, writable)
+            }
+        }
+
+    @Test
     fun `publishing catalog models keeps discovery and only updates the applied gateway configuration`() = managedHere {
         val door = "http://127.0.0.1:3096/door"
         app.putIn(door)

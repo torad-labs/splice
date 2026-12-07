@@ -8,7 +8,6 @@ import splice.app.InstallWiring
 import splice.app.capability.DesktopFacts
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.LoginCommand
-import splice.app.cli.desktop.APP_COSTS
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
@@ -147,18 +146,16 @@ internal class SetupCommand(
         val eligible = hasProvider &&
             prompts.hasConsole() &&
             desktop?.program != null &&
-            desktop.mode in setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
+            desktop.mode in setOf(DesktopMode.OFF, DesktopMode.STANDARD)
         if (!eligible) return false
         frame.step(DESKTOP_REASSURANCE)
-        val question = if (desktop.mode == DesktopMode.SIDE_BY_SIDE) {
-            "Move Claude Desktop from side-by-side to full Splice gateway mode now (`splice desktop on`)?"
+        val question = if (desktop.mode == DesktopMode.STANDARD) {
+            "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now " +
+                "(`splice desktop on`)?"
         } else {
-            "Turn on Claude Desktop support now (`splice desktop on`)?"
+            "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
         }
-        val wantsDesktop = frame.confirm(question, false)
-        if (!wantsDesktop) return false
-        frame.step(APP_COSTS)
-        return frame.confirm("Confirm putting Claude Desktop on splice?", true)
+        return frame.confirm(question, false)
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {

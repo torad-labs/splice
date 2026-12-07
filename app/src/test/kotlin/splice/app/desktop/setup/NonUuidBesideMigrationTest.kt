@@ -7,10 +7,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -91,6 +93,39 @@ class NonUuidBesideMigrationTest {
 
             assertEquals(otherMeta, Files.readString(otherConfig.meta))
             assertFalse(Files.exists(otherConfig.file(SIDE_BY_SIDE_CONFIG_ID)))
+        }
+    }
+
+    @Test
+    fun `putInIsolated configures macOS claude-splice gateway and app launcher without creating primary Claude-3p`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val macApps = Files.createDirectories(tmp.resolve("Applications"))
+        val env = EnvReader {
+            mapOf(
+                "HOME" to home.toString(),
+                "SPLICE_STATE_DIR" to stateDir.toString(),
+                "SPLICE_MAC_APPLICATIONS_DIR" to macApps.toString(),
+            )[it]
+        }
+        UserHome.within(home) {
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
+                val library = DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X"))
+                val app = DesktopAppMode(records, library, DesktopPrograms(stateDir, env))
+                val door = "http://127.0.0.1:3096/door"
+
+                app.putInIsolated(door)
+                records.update { it.copy(on = true) }
+
+                assertFalse(Files.exists(home.resolve("Library/Application Support/Claude-3p")))
+                assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
+                val besideLib = home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary")
+                assertTrue(Files.isRegularFile(besideLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
+                assertTrue(Files.isDirectory(macApps.resolve("Claude (Splice).app")))
+            }
         }
     }
 }

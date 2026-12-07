@@ -195,21 +195,22 @@ describe("Tier 1 Environment E2E Matrix", () => {
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
         { match: "Install seatd? [y/N] ", reply: "y\n" },
-        { match: "Put Claude Desktop on splice? [y/N] ", reply: "y\n" },
       ],
       timeoutMs: 45_000,
     });
 
     expect(run.code, run.text).toBe(0);
     expect(run.text).not.toContain("Skip for now");
+    expect(run.text).toContain("Claude (Splice) gateway mode is on");
     expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
     assertSeatdBundleInstalled(sb);
 
-    // Claude Desktop 3P library applied to Splice's door.
-    const metaPath = join(sb.desktopLibraryDir, "_meta.json");
-    expect(existsSync(metaPath), `missing ${metaPath}\n${run.text}`).toBe(true);
-    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as { appliedId?: string };
-    expect(meta.appliedId).toBeTruthy();
+    // Default Claude Desktop 3P library stays untouched; isolated claude-splice gateway profile is applied.
+    expect(existsSync(join(sb.desktopLibraryDir, "_meta.json"))).toBe(false);
+    const isolatedMetaPath = join(sb.configHome, "claude-splice", "Claude-3p", "configLibrary", "_meta.json");
+    expect(existsSync(isolatedMetaPath), `missing ${isolatedMetaPath}\n${run.text}`).toBe(true);
+    const meta = JSON.parse(readFileSync(isolatedMetaPath, "utf8")) as { appliedId?: string };
+    expect(meta.appliedId).toBe("7148b1a4-cf16-4acb-8147-275ca39063b2");
 
     // Managed policy installed through stubbed sudo with mode 0644 and both required keys.
     expect(existsSync(sb.sudoLog), `sudo was not invoked\n${run.text}`).toBe(true);
@@ -333,7 +334,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       steps: [
         { match: "Install seatd? [y/N] ", reply: "n\n" },
         { match: "space ticks a row · enter continues", reply: "\r" },
-        { match: "Install seatd and enable Claude Desktop on splice? [y/N] ", reply: "n\n" },
+        { match: "Install seatd and enable Claude (Splice) gateway mode? [y/N] ", reply: "n\n" },
       ],
       trailingReplies: [
         { match: "space ticks a row · enter continues", reply: "\r" },
@@ -344,7 +345,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
     });
 
     expect(run.code, run.text).toBe(0);
-    expect(run.text).toContain("Claude Desktop on splice needs seatd");
+    expect(run.text).toContain("Claude (Splice) gateway mode needs seatd");
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
     expect(existsSync(join(sb.box.share, "seatd"))).toBe(false);
     expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);

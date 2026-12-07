@@ -109,6 +109,17 @@ internal class DesktopAppLibrary(
     fun beside(): List<DesktopAppLibrary> =
         config.beside().map { DesktopAppLibrary(it, defaults, profileSync, it.managedFiles, overrides, log) }
 
+    /** The isolated Claude (Splice) gateway library (`<home>/claude-splice/Claude-3p/configLibrary`) beside primary
+     *  Desktop, inheriting this library's defaults, profile sync, managed-policy paths, overrides, and log. */
+    val isolated: DesktopAppLibrary
+        get() {
+            val root = checkNotNull(config.library.parent?.parent) {
+                "missing Desktop home parent for ${config.library}"
+            }.resolve(SIDE_BY_SIDE_DIR_NAME)
+            val isolatedConfig = DesktopAppConfig(env = config.env, osName = config.osName, baseDir = root)
+            return DesktopAppLibrary(isolatedConfig, defaults, profileSync, managedPaths, overrides, log)
+        }
+
     /** [models] written as the model list of the configuration this library applies, and splice's policy given to it
      *  where it says nothing (DesktopAppConfig.withPolicy), when that configuration points Desktop at [door]; whether
      *  anything was written. A library that applies none, or one that points elsewhere, is left as it is: this never

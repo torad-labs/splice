@@ -49,6 +49,7 @@ export function protectedPersonalPaths(env: Record<string, string | undefined> =
   for (const c of configs) {
     blocked.add(canonicalPath(join(c, "Claude")));
     blocked.add(canonicalPath(join(c, "Claude-3p")));
+    blocked.add(canonicalPath(join(c, "claude-splice")));
     blocked.add(canonicalPath(join(c, "splice")));
   }
   if (env.CLAUDE_CONFIG_DIR) blocked.add(canonicalPath(env.CLAUDE_CONFIG_DIR));

@@ -37,10 +37,11 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
         }
     }
 
-    /** Each of Desktop's backend-dependent features in the mode it is in (standard while it is not in app mode), working
-     *  or why not (df-features). */
+    /** Each of Desktop's backend-dependent features in the mode it is in (app for gateway modes, standard otherwise),
+     *  working or why not (df-features). */
     private fun features(state: JsonObject) {
-        val mode = if (JsonScalars.str(state, "mode") == "app") "app" else "standard"
+        val rawMode = JsonScalars.str(state, "mode")
+        val mode = if (rawMode == "app" || rawMode == "side_by_side") "app" else "standard"
         val features = (state["features"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             .filter { text(it, "mode") == mode }
         if (features.isEmpty()) return

@@ -59,16 +59,15 @@ internal class SetupLaunchers(
     private fun defaultSelection(options: List<SelectOption<String>>): Set<String> =
         setOf(OPT_CLI).filter { wanted -> options.any { it.value == wanted } }.toSet()
 
-    /** The two ways onto splice, in words: side by side, or all of Claude Desktop where it is installed. */
+    /** Explains how terminal and Desktop gateway shortcuts keep default `claude` and regular Claude Desktop untouched. */
     private fun intro(prompts: SetupPrompts, desktopFound: Boolean) {
         prompts.frame.step(
-            "Default claude and Claude Desktop stay on your personal account. " +
-                "Run `$CLAUDE_SPLICE_COMMAND` (or `splice launch claude`) or `splice launch claude-desktop` " +
-                "anytime to use splice beside them.",
+            "Default claude and your regular Claude Desktop stay on your personal account. " +
+                "Run `$CLAUDE_SPLICE_COMMAND` (or `splice launch claude`) or `splice launch claude-desktop` anytime.",
         )
         prompts.frame.step(
             if (desktopFound) {
-                "To put all of Claude Desktop (Chat, Cowork, Code) on splice instead: $DESKTOP_ON"
+                "To set up Claude (Splice) gateway mode (leaving regular Claude Desktop untouched): $DESKTOP_ON"
             } else {
                 "Claude Desktop is not installed here, so its Claude (Splice) launcher is not offered."
             },

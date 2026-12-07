@@ -154,15 +154,14 @@ class SetupUpdateFooterTest {
 
     @Test
     fun `a failed desktop activation leaves an open item instead of green Up to date`(@TempDir home: Path) {
-        val said = runDesktopOutcome(home, confirmCosts = true, desktopOn = { false })
+        val said = runDesktopOutcome(home, confirmDesktop = true, desktopOn = { false })
         assertFalse("Up to date." in said, said)
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said)
     }
 
     @Test
     fun `declining desktop on confirmation leaves nothing open and ends on green Up to date`(@TempDir home: Path) {
-        val said = runDesktopOutcome(home, confirmCosts = false, desktopOn = { error("declined before desktop on") })
-        assertTrue("Nothing was changed." in said, said)
+        val said = runDesktopOutcome(home, confirmDesktop = false, desktopOn = { error("declined before desktop on") })
         assertTrue("Nothing changed" in said, said)
         assertTrue("${GREEN}Up to date.$RESET" in said, said)
     }
@@ -271,13 +270,13 @@ class SetupUpdateFooterTest {
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said.toString())
     }
 
-    private fun runDesktopOutcome(home: Path, confirmCosts: Boolean, desktopOn: DesktopOn): String {
+    private fun runDesktopOutcome(home: Path, confirmDesktop: Boolean, desktopOn: DesktopOn): String {
         val said = StringBuilder()
         UserHome.within(home) {
             seedToml(home)
             val env = EnvReader { null }
             val ask = ConfirmPrompt { question, _ ->
-                if (question == "Put Claude Desktop on splice?") confirmCosts else true
+                if ("Claude (Splice) gateway mode" in question) confirmDesktop else true
             }
             val prompts = SetupPrompts(
                 frame = WizardFrame(out = said, ask = ask),

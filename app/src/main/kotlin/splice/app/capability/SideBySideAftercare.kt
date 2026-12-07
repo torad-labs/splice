@@ -102,11 +102,11 @@ internal class SideBySideAftercare(
             "Claude (Splice)"
         }
         return if (launcherInstalled) {
-            "$appLabel (or `splice launch claude-desktop`) runs Claude Desktop on Splice beside your own " +
-                "(`splice desktop on` puts your regular Desktop on Splice instead)."
+            "$appLabel (or `splice launch claude-desktop`) opens Claude (Splice) gateway mode while your regular " +
+                "Claude Desktop stays untouched."
         } else {
-            "`splice launch claude-desktop` runs Claude Desktop on Splice beside your own (`splice setup --update` " +
-                "adds $appLabel; `splice desktop on` puts your regular Desktop on Splice instead)."
+            "Run `splice desktop on` to set up Claude (Splice) gateway mode and install $appLabel (your regular " +
+                "Claude Desktop stays untouched)."
         }
     }
 

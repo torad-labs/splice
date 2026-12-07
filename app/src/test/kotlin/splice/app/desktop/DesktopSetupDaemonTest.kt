@@ -109,6 +109,27 @@ class DesktopSetupDaemonTest {
     }
 
     @Test
+    fun `default POST api desktop on sets up isolated claude-splice gateway without touching primary Claude-3p`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val fixtureEnv = EnvReader { fixture[it] }
+        withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
+            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
+            assertFalse(Files.exists(DesktopAppConfig(fixtureEnv).library), "primary Claude-3p must stay untouched")
+            assertIsolatedGatewayConfig(xdg, statePaths)
+            assertIsolatedRelaunchAndOff(mgmt, xdg, statePaths)
+        }
+    }
+
+    @Test
     fun `POST api desktop publish populates inferenceModels into a newly created beside library`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val xdg = Files.createDirectories(tmp.resolve("config"))
@@ -269,7 +290,7 @@ class DesktopSetupDaemonTest {
     }
 
     private suspend fun on(mgmt: String, library: Path, theirs: String, statePaths: StatePaths) {
-        val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+        val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true,"replace_default":true}""")
         assertTrue(answer.str("said").contains("It replaces Work Bedrock while splice is on"), answer.toString())
         val meta = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject
         val ours = meta.str("appliedId")
@@ -344,6 +365,44 @@ class DesktopSetupDaemonTest {
         val state = get(mgmt, "/api/desktop")
         assertEquals("other", state.str("mode"))
         assertEquals("Work Bedrock", state.str("other"))
+    }
+
+    private fun assertIsolatedGatewayConfig(xdg: Path, statePaths: StatePaths) {
+        val isolatedLib = xdg.resolve("claude-splice/Claude-3p/configLibrary")
+        val meta = json.parseToJsonElement(Files.readString(isolatedLib.resolve("_meta.json"))).jsonObject
+        assertEquals(SIDE_BY_SIDE_CONFIG_ID, meta.str("appliedId"))
+        val written = json.parseToJsonElement(
+            Files.readString(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")),
+        ).jsonObject
+        assertEquals("gateway", written.str("inferenceProvider"))
+        assertEquals("http://127.0.0.1:$controlPort/door", written.str("inferenceGatewayBaseUrl"))
+        assertEquals("3p", written.str("deploymentMode"))
+        val models = written.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
+        assertEquals(listOf("claude-opus-5-5"), models)
+        val helper = Path.of(written.str("inferenceCredentialHelper"))
+        assertTrue(helper.isAbsolute && Files.isExecutable(helper))
+        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
+        val run = ProcessBuilder(helper.toString()).redirectErrorStream(false).start()
+        val printed = run.inputStream.bufferedReader().readText().trim()
+        assertTrue(run.waitFor(60, TimeUnit.SECONDS))
+        assertEquals(desktopKey, printed)
+    }
+
+    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, xdg: Path, statePaths: StatePaths) {
+        assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
+        assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
+        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
+        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
+            header("x-api-key", desktopKey)
+            header("x-splice-desktop", "app")
+        }
+        assertEquals(200, listed.status.value, listed.bodyAsText())
+        val activeState = get(mgmt, "/api/desktop")
+        assertEquals("true", activeState.str("relaunched"))
+        assertEquals("true", activeState.str("picker_current"))
+        post(mgmt, "/api/desktop/off")
+        assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
+        assertFalse(Files.exists(xdg.resolve("Claude-3p")))
     }
 
     private suspend fun post(key: String, path: String, body: String = "{}"): JsonObject {

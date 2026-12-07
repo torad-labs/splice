@@ -6,10 +6,10 @@
 //     resolves (HOME, share, bin, java's user.home) inside the sandbox — an acceptance run must
 //     never touch the operator's own install;
 //   - the "network" is a stub `curl` that serves the STAGED assets and logs every URL, and a stub
-//     `gh` that logs every attestation call. The URLs are the assertion: a default install must go
-//     to GitHub's stable `latest` and a pinned one to its exact tag, and neither may skip an
-//     attestation. The stubs are Bun scripts rather than shell (PR 6: no new shell in the tree);
-//     they take the same argv positions curl and gh are called with.
+//     `gh` that logs every call so acceptance proves runtime installs never invoke `gh`. The URLs
+//     are the assertion: a default install must go to splice.torad.ai's stable `latest` and a
+//     pinned one to its exact tag. The stubs are Bun scripts rather than shell (PR 6: no new shell
+//     in the tree); they take the same argv positions curl and gh are called with.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,14 +130,10 @@ export function fakeNetwork(): FakeNetwork {
   writeStub(
     join(dir, "gh"),
     'import { appendFileSync } from "node:fs";\n' +
-      'appendFileSync(process.env.SPLICE_FAKE_GH_LOG, `${process.argv.slice(2).join(" ")}\\n`);\n',
+      'appendFileSync(process.env.SPLICE_FAKE_GH_LOG, `${process.argv.slice(2).join(" ")}\\n`);\n' +
+      "process.exit(1);\n",
   );
   return { dir, ghLog: join(dir, "gh.log"), curlLog: join(dir, "curl.log") };
-}
-
-/** The same `gh`, refusing: a failed provenance check must abort before anything becomes live. */
-export function breakAttestation(network: FakeNetwork): void {
-  writeStub(join(network.dir, "gh"), "process.exit(1);\n");
 }
 
 /** The stub's pre-commit answers, so install.sh reaches the failure each stub is there to cause: the

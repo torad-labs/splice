@@ -1,5 +1,4 @@
-Last read: 2026-11-09 against splice 0.4.0 on main (the feat/v0.4.0 branch merged 2026-10-31); the systemd unit
-rows and the beta attestation line corrected 2026-11-10
+Last read: 2026-12-07 against splice 0.7.1 on main (runtime install/upgrade verify against `sha256sums.txt` on `splice.torad.ai/download` without calling `gh`)
 
 # Reliability, MCP, code mode, install and troubleshooting
 
@@ -449,8 +448,8 @@ Source: `core/.../config/StatePaths.kt` 45-55, 153-258; `core/.../topology/Topol
 1. Checks the platform (Linux, macOS, WSL2) and dependencies. Java 21+ is the one hard requirement. Everything
    else is reported with its fix and never aborts the install.
 2. Gets the jar: `SPLICE_JAR=/path`, else builds from a checkout, else downloads the release from splice.torad.ai (`SPLICE_VERSION=vX.Y.Z`
-   pins one; `SPLICE_RELEASE_BASE_URL` points elsewhere). Checks it against `sha256sums.txt`, and the build
-   attestation when `gh` is signed in. On Linux x86-64 it also gets the hub pair the same way.
+   pins one; `SPLICE_RELEASE_BASE_URL` points elsewhere). Checks every downloaded asset against `sha256sums.txt`.
+   On Linux x86-64 it also gets the hub pair the same way.
 3. Refuses a launcher whose version does not match the jar.
 4. Copies the old jar and shim to temporary backups, then replaces them atomically.
 5. Runs `java -jar splice.jar init`, then `install --all`. If either fails, it rolls back to the old pair.
@@ -500,7 +499,7 @@ auto_update = true        # absent reads as off
 ```
 
 The first check is 10 min after daemon start, then hourly. It runs the same upgrade with `--auto`: assets are
-checked against `sha256sums.txt` only (a beta is built on the maintainer's machine, outside `release.yml`, and has no attestation), and it restarts at
+checked against `sha256sums.txt`, and it restarts at
 the first moment no turn is in flight, or after the bounded wait (30 min). It acts only where `managed-install`
 exists. One try per version per daemon. Any other value of `update_channel` is a config finding.
 

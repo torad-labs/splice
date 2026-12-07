@@ -38,6 +38,11 @@
   copy.
 - **Website navigation kept in source (#976).** Kept the published `Runtime`, `Seatd`, and `Contact` links in the
   website source template and `keep.json`.
+- **Runtime installs, upgrades, and `splice doctor` verify directly against `splice.torad.ai/download` with zero `gh` calls.**
+  `install.sh` and `splice upgrade` verify downloaded release artifacts strictly via HTTPS `sha256sums.txt` and candidate
+  `version`/`doctor` preflight without invoking `gh attestation verify` or `gh auth status` on user machines (eliminating
+  corporate-network timeouts against Azure attestation blob storage while keeping CI provenance attestation enforced at
+  release publish time).
 
 ## splice v0.7.0: a provider is served with no head, Claude Desktop sets itself up, and one model catalog - 2026-11-30
 

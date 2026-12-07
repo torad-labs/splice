@@ -11,7 +11,6 @@ import splice.core.config.RunningJar
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallShim
 import splice.topology.TopologyLoader
@@ -140,60 +139,6 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
                 CheckStatus.WARN,
                 "stale (installed=${installed ?: "<unmarked>"}, expected=$expected). $REINSTALL_SHIM_DETAIL",
                 FIX_REINSTALL_SHIM,
-            )
-        }
-    }
-
-    // gh matters only when installing or upgrading from a GitHub Release: a signed-in gh verifies the
-    // build provenance attestation, and without one the install proceeds on the sha256 match alone
-    // (V4-217). So neither a missing nor a signed-out gh is a problem; each is the one fact that
-    // says whether the next release install checks provenance.
-    internal fun ghCheck(envReader: EnvReader): DoctorCheck =
-        Cancellables.runCatchingCancellable { path.binaryOnPath("gh", envReader) }.fold(
-            onSuccess = ::ghPathCheck,
-            onFailure = { failure ->
-                HandledFailures.record("doctor_install_probes.gh_path", failure)
-                DoctorCheck("gh", CheckStatus.WARN, "user shell PATH could not be read; not checked")
-            },
-        )
-
-    private fun ghPathCheck(found: Path?): DoctorCheck {
-        val gh = found ?: return DoctorCheck(
-            "gh",
-            CheckStatus.INFO,
-            "not installed (only needed to verify release-mode installs)",
-        )
-        val probe = Cancellables.runCatchingCancellable {
-            val process = ProcessBuilder(gh.toString(), "auth", "status")
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-            if (process.waitFor(PROBE_SECONDS, TimeUnit.SECONDS)) {
-                process.exitValue() == 0
-            } else {
-                process.destroyForcibly()
-                false
-            }
-        }
-        probe.exceptionOrNull()?.let { failure ->
-            // A probe that could not RUN is a different fact from an unauthenticated gh, and telling
-            // the operator to `gh auth login` over a spawn failure is the misdiagnosis this wall exists
-            // for. The fix stays the same; the detail says what actually happened.
-            return DoctorCheck(
-                "gh",
-                CheckStatus.WARN,
-                "installed, but `gh auth status` could not be run (${SafeFailureText.render(failure)})",
-                "gh auth login",
-            )
-        }
-        return if (probe.getOrThrow()) {
-            DoctorCheck("gh", CheckStatus.OK, "${capturedVersion(listOf(gh.toString(), FLAG_VERSION))}, authenticated")
-        } else {
-            DoctorCheck(
-                "gh",
-                CheckStatus.INFO,
-                "installed, not signed in; release installs and upgrades skip the provenance check",
-                "gh auth login",
             )
         }
     }

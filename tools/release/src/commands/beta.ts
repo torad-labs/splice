@@ -91,9 +91,8 @@ function provenanceSection(sha: string, version: string): string {
     "",
     `Built locally from ${sha} on main without GitHub attestation, not by release.yml. The tag v${version}`,
     `points at that commit. The build ran \`bun tools/release beta ${version}\` in a throwaway tree, which appended`,
-    "this section before building, so the jar embeds it. No Sigstore attestation exists for these assets:",
-    "`gh attestation verify` fails on them, and install.sh, run with a signed-in gh, refuses them. Each asset is",
-    `bound to the release only by sha256sums.txt. The assets are served from ${SITE}/v${version}/.`,
+    "this section before building, so the jar embeds it. No Sigstore attestation exists for these assets.",
+    `Each asset is bound to the release by sha256sums.txt and served from ${SITE}/v${version}/.`,
     "",
   ].join("\n");
 }
@@ -104,8 +103,7 @@ function notesFor(changelog: string, version: string, sha: string): string {
   if (section instanceof Error) throw new Refusal(`release beta: on main, ${section.message}`);
   return [
     `**Built locally from ${sha} on main without GitHub attestation, not by release.yml.** The tag points at`,
-    `that commit. Its files are on ${SITE}/v${version}/, not on this page. \`gh attestation verify\` fails on them, so`,
-    "install.sh refuses them while gh is signed in. Install with gh signed out:",
+    `that commit. Its files are on ${SITE}/v${version}/, not on this page. Install with:`,
     "",
     `    curl -fsSL ${SITE}/v${version}/install.sh | SPLICE_VERSION=v${version} bash`,
     "",

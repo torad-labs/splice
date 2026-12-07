@@ -130,9 +130,8 @@ afterAll(() => {
 
 describe("Tier 1 Environment E2E Matrix", () => {
   // ── 1a. Clean piped install against Cloudflare-only R2 (/latest/) ─────────────────────────────
-  test("1a. piped install.sh stays non-blocking (--show), accepts Cloudflare-only R2 SHA-256, directs to splice setup", async () => {
+  test("1a. piped install.sh stays non-blocking (--show), verifies R2 SHA-256 without calling gh, directs to splice setup", async () => {
     const sb = newSandbox();
-    sb.installStubGh("missing-attestation");
 
     const run = await runPty(
       ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
@@ -144,13 +143,13 @@ describe("Tier 1 Environment E2E Matrix", () => {
     );
 
     expect(run.code, run.text).toBe(0);
+    expect(existsSync(sb.ghLog)).toBe(false);
     expect(r2.requests).toContain("/latest/sha256sums.txt");
     expect(r2.requests).toContain("/latest/splice.jar");
     expect(r2.requests).toContain("/latest/splice-launch");
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
 
-    expect(run.text).toContain("no GitHub build attestation found");
-    expect(run.text).toContain("Cloudflare-only release");
+    expect(run.text).not.toContain("attestation");
     expect(run.text).not.toContain("Install seatd? [y/N]");
     expect(run.text).toContain("To add seatd later, run: splice setup --update");
     expect(run.text).toContain("Next:  splice setup");
@@ -163,21 +162,20 @@ describe("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   // ── 1b. Interactive TTY install.sh installing full seatd bundle ───────────────────────────────
-  test("1b. interactive bash install.sh accepts Cloudflare-only SHA-256 and installs full seatd bundle + bin links", async () => {
+  test("1b. interactive bash install.sh verifies R2 SHA-256 without calling gh and installs full seatd bundle + bin links", async () => {
     const sb = newSandbox();
-    sb.installStubGh("missing-attestation");
 
     const run = await runPty(["bash", r2.installerCopy], {
       cwd: sb.box.work,
       env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
       steps: [
-        { match: "continue installing using verified SHA-256? [Y/n] ", reply: "y\n" },
         { match: "Install seatd? [y/N] ", reply: "y\n" },
       ],
       timeoutMs: 45_000,
     });
 
     expect(run.code, run.text).toBe(0);
+    expect(existsSync(sb.ghLog)).toBe(false);
     expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
     assertSeatdBundleInstalled(sb);
     const consent = readFileSync(join(sb.state, "seatd.json"), "utf8");
@@ -230,7 +228,6 @@ describe("Tier 1 Environment E2E Matrix", () => {
     const beforeToml = sb.seedMultiHead064Topology();
     // Simulate a 0.6.4 user who already had `claude` wrapped onto splice-launch alongside custom heads.
     Bun.spawnSync(["ln", "-sfn", join(sb.box.share, "splice-launch"), join(sb.box.bin, "claude")]);
-    sb.installStubGh("missing-attestation");
 
     const run = await runPty(
       ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
@@ -454,18 +451,17 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(seatdOutput(program)).toBe("published");
 
     // The fixture updater compares only versions, and this one is already installed: the recut is
-    // not reachable that way, and seatd stays as it was. (An attesting gh, so the stage gets as far as the version.)
-    sb.installStubGh("ok");
+    // not reachable that way, and seatd stays as it was (with zero calls to gh).
     const upgrade = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--to", `v${r2.gatewayVersion}`], {
       cwd: sb.box.work,
       env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
       timeoutMs: 120_000,
     });
     expect(upgrade.code, upgrade.text).toBe(0);
+    expect(existsSync(sb.ghLog)).toBe(false);
     expect(upgrade.text).toContain(`${r2.gatewayVersion} is already installed`);
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
-    sb.installStubGh("missing-attestation");
 
     // Re-running the installer with a seatd archive that fails its checksum: the install lands, the failure is said
     // with the command to retry, and the launchable seatd is exactly what it was.

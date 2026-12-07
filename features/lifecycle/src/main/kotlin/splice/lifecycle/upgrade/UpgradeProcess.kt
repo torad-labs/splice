@@ -1,4 +1,4 @@
-// NEW: v0.4.0 FEATURES.md §5 — the process seam `splice upgrade` runs gh, the candidate jar,
+// NEW: v0.4.0 FEATURES.md §5 — the process seam `splice upgrade` runs the candidate jar,
 // diff and systemctl through, and its JDK implementation. Split from UpgradeRelease.kt
 // (concentration, 2026-09-13).
 package splice.lifecycle.upgrade
@@ -16,7 +16,7 @@ internal const val NO_SUCH_COMMAND = 127
 internal const val TIMED_OUT = 124
 private const val MILLIS_PER_SECOND = 1_000L
 
-/** Long enough for `gh attestation verify` on a slow link; an upgrade must never hang forever on it. */
+/** Bounded process deadline so an upgrade subprocess (candidate preflight, diff, or systemctl) never hangs forever. */
 private const val DEFAULT_TIMEOUT_MS = 300_000L
 
 internal data class UpgradeExit(val code: Int, val stdout: String)

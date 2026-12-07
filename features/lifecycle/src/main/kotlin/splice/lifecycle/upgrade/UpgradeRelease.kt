@@ -1,12 +1,10 @@
 // NEW: v0.4.0 FEATURES.md §5 — fetch + verify a release EXACTLY as install.sh does — sha256 of
-// every asset against the published sha256sums.txt, then GitHub build-provenance attestation for a
-// remote base whenever gh is installed and signed in (a file:// base is an acceptance fixture and
-// skips it; without a signed-in gh the stage proceeds on the sha256 match and says how to verify
-// later, V4-217), then the candidate must answer `version` like a splice jar and run its own
-// doctor. Everything lands in a staging directory; a refusal at any step leaves nothing activated.
+// every asset against the published sha256sums.txt on splice.torad.ai/download, then the candidate
+// must answer `version` like a splice jar and run its own doctor. Everything lands in a staging
+// directory; a refusal at any step leaves nothing activated.
 // Oct 13: on Linux x86-64, the MCP hub's holder and front too, when the sums list both (UpgradeHub).
 // Nov 10: each asset streams into staging, hashed on the way, and lands only on its published sum (UpgradeTransfer).
-// Network and processes go through two seams so the command is tested without a socket or a gh.
+// Network and processes go through two seams so the command is tested without a socket.
 package splice.lifecycle.upgrade
 
 import splice.core.terminal.GREEN
@@ -18,12 +16,6 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
 internal const val SUMS_ASSET = "sha256sums.txt"
-
-// why: the GitHub owner/name slug the release workflow attests builds under. Named GITHUB_REPO
-// rather than the bare noun: a different value of the same bare name lives in
-// McpDispositionReasons, and const-single-source matches bare names across namespaces because
-// one name carrying two meanings is a reading hazard whether or not the compiler minds.
-private const val GITHUB_REPO = "torad-labs/splice"
 
 /** Where releases are downloaded from since Oct 31, 2026 (the release download belongs at Cloudflare, not
  *  GitHub): /latest/ follows the newest stable release, /v<version>/ holds each release, /releases.json lists them. */
@@ -38,10 +30,6 @@ private const val NO_ANSWER = "no answer"
 /** `doctor --json` shipped in 0.4.0. */
 private const val JSON_DOCTOR_MINOR = 4
 
-private const val MISSING_ATTESTATION_GAP = "no attestation published for this Cloudflare-only release"
-private val MISSING_ATTESTATION_RE =
-    Regex("no attestations? found|no matching attestations?|404 not found", RegexOption.IGNORE_CASE)
-
 internal object ReleaseUrls {
     /** The installer's override wins; otherwise an exact tag or the newest stable release. */
     fun base(to: String?, override: String? = null): String =
@@ -53,9 +41,8 @@ internal object ReleaseUrls {
  *  platform's own jar lands as the one jar every later step reads. */
 private data class Published(val name: String, val lands: String = name)
 
-/** A validated candidate. [provenanceGap] says why its attestation was not checked ("is not
- *  installed", "is not signed in"), or is null when it was checked or the base is a local mirror. */
-internal data class Staged(val version: String, val provenanceGap: String?)
+/** A validated candidate staged for activation. */
+internal data class Staged(val version: String)
 
 internal class UpgradeRelease(
     private val output: TerminalOutput,
@@ -65,77 +52,61 @@ internal class UpgradeRelease(
     private val platform: PlatformJarName = PlatformJarName(),
     /** A person at a terminal, who can answer the release's fix session (CandidateConfigFix, below). */
     terminal: Boolean = false,
-    /** When true, missing GitHub attestations on Cloudflare-only releases are refused instead of warning. */
-    private val requireAttestation: Boolean = false,
 ) {
     private val fix = CandidateConfigFix(output, process, java, terminal)
 
     /** The line of the published launch shim that names its release; the workflow tags the release from the same line. */
     private val launchVersion = Regex("SPLICE_GATEWAY_VERSION=\"(\\d+\\.\\d+\\.\\d+[-+.0-9A-Za-z]*)\"")
 
-    /** Fetch, verify and validate the release into [staging]. [attest] false is the daemon updater (UpgradeAuto): a beta
-     *  built while Actions is locked has no attestation, so that run checks every asset against the release sums alone,
-     *  whether or not gh is signed in, and says so per asset. [repair] false is a run no person answers (the updater):
-     *  a splice.toml the release would refuse is offered its own fix session only with it (CandidateConfigFix, below). */
-    fun stage(base: String, staging: Path, attest: Boolean = true, repair: Boolean = false): Upgraded<Staged> {
-        val remote = !base.startsWith("file:")
-        val gap = if (remote && attest) attestationGap() else null
-        return fetched(base, SUMS_ASSET).then { sums ->
+    /** Fetch, verify and validate the release into [staging]. Every asset is checked against the release's
+     *  `sha256sums.txt` on `splice.torad.ai/download` without invoking `gh`. [repair] false is a run no person answers
+     *  (the updater): a `splice.toml` the release would refuse is offered its own fix session only with it
+     *  (CandidateConfigFix, below). */
+    fun stage(base: String, staging: Path, repair: Boolean = false): Upgraded<Staged> =
+        fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
-            val fetching = Fetching(base, staging, String(sums), remote, gap, attest)
-            stageAssets(fetching).then { missingAttestation ->
+            val fetching = Fetching(base, staging, String(sums))
+            stageAssets(fetching).then {
                 listOf(SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(staging::resolve).filter { Files.exists(it) }
                     .forEach { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString(SHIM_MODE)) }
-                val effectiveGap = gap ?: if (missingAttestation) MISSING_ATTESTATION_GAP else null
                 val jar = staging.resolve(JAR_ASSET)
                 reportedVersion(jar).then { candidate -> preflight(jar, candidate, repair) }.then { version ->
-                    Upgraded.Ok(Staged(version, effectiveGap))
+                    Upgraded.Ok(Staged(version))
                 }
             }
         }
-    }
 
     /** The newest published version, learned the way a stage learns anything: the published sums, then the launch
-     *  shim checked against them (and attested when gh can), whose SPLICE_GATEWAY_VERSION line the release workflow
-     *  derives its tag from. No jar is run and nothing is activated; [staging] holds one small file the caller deletes. */
-    fun latest(base: String, staging: Path): Upgraded<String> {
-        val remote = !base.startsWith("file:")
-        val gap = if (remote) attestationGap() else null
-        return fetched(base, SUMS_ASSET).then { sums ->
+     *  shim checked against them, whose SPLICE_GATEWAY_VERSION line the release workflow derives its tag from. No jar
+     *  is run and nothing is activated; [staging] holds one small file the caller deletes. */
+    fun latest(base: String, staging: Path): Upgraded<String> =
+        fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
-            stageAsset(Fetching(base, staging, String(sums), remote, gap), Published(SHIM_ASSET)).then {
+            stageAsset(Fetching(base, staging, String(sums)), Published(SHIM_ASSET)).then {
                 val version = Files.readAllLines(staging.resolve(SHIM_ASSET))
                     .firstNotNullOfOrNull { launchVersion.matchEntire(it)?.groupValues?.get(1) }
                 version?.let { Upgraded.Ok(it) } ?: Upgraded.Refused("no version line in the published $SHIM_ASSET")
             }
         }
-    }
 
-    /** What one stage reads and decides: where from, where to, the published sums, and whether provenance applies. */
+    /** What one stage reads: where from, where to, and the published sums. */
     private data class Fetching(
         val base: String,
         val staging: Path,
         val sums: String,
-        val remote: Boolean,
-        val gap: String?,
-        val attest: Boolean = true,
     ) {
-        /** A remote asset is attested when the run asks for it and gh can check it. */
-        private val asked: Boolean get() = remote && attest
-        val attests: Boolean get() = asked && gap == null
-
         /** Whether the release's sums list [name]. */
         fun lists(name: String): Boolean = sums.lineSequence().any { it.trim().endsWith(" $name") }
     }
 
     /** The jar and shim, then the MCP hub's holder and front the way install.sh gets them: on Linux x86-64 only,
-     *  and only when the release's sums list both, each checked against them and attested like the jar. A release
-     *  without the pair stages neither, and the installed pair stays as it is (UpgradeHub).
+     *  and only when the release's sums list both, each checked against them like the jar. A release without the pair
+     *  stages neither, and the installed pair stays as it is (UpgradeHub).
      *
      *  THE JAR IS THIS PLATFORM'S OWN WHEN THE RELEASE LISTS ONE (Nov 12, 2026): about 210 MB where splice.jar, which
      *  holds the code-mode isolate of all four platforms, is about 476 MB. A release before that, and a platform no
      *  jar is cut for, take splice.jar as every upgrade did. */
-    private fun stageAssets(fetching: Fetching): Upgraded<Boolean> {
+    private fun stageAssets(fetching: Fetching): Upgraded<Unit> {
         val hub = listOf(HUB_HOLDER, HUB_FRONT)
         val os = System.getProperty("os.name").orEmpty()
         val arch = System.getProperty("os.arch").orEmpty()
@@ -150,42 +121,22 @@ internal class UpgradeRelease(
         return stageAll(fetching, listOf(jar) + rest.map { Published(it) })
     }
 
-    private fun stageAll(fetching: Fetching, assets: List<Published>): Upgraded<Boolean> {
-        var missingAttestation = false
+    private fun stageAll(fetching: Fetching, assets: List<Published>): Upgraded<Unit> {
         for (asset in assets) {
             when (val outcome = stageAsset(fetching, asset)) {
                 is Upgraded.Refused -> return outcome
-                is Upgraded.Ok -> if (outcome.value) missingAttestation = true
+                is Upgraded.Ok -> Unit
             }
         }
-        return Upgraded.Ok(missingAttestation)
+        return Upgraded.Ok(Unit)
     }
 
-    private fun stageAsset(fetching: Fetching, published: Published): Upgraded<Boolean> =
-        downloaded(fetching, published).then { file ->
+    private fun stageAsset(fetching: Fetching, published: Published): Upgraded<Unit> =
+        downloaded(fetching, published).then {
             val asset = published.name
-            val attested = if (fetching.attests) {
-                attest(file, asset)
-            } else {
-                Upgraded.Ok(false)
-            }
-            attested.then { missingAttestation ->
-                val how = when {
-                    !fetching.remote -> "sha256 ok (local release base, no attestation)"
-                    !fetching.attest -> "sha256 ok (auto-update checks the release sums only)"
-                    missingAttestation ->
-                        "sha256 ok, no GitHub attestation published (Cloudflare-only release)"
-                    fetching.gap == null -> "sha256 ok, attestation ok"
-                    else -> "sha256 ok, provenance not checked (gh ${fetching.gap})"
-                }
-                val mark = if (missingAttestation) "$YELLOW!$RESET" else "$GREEN✓$RESET"
-                output.line("  $mark ${asset.padEnd(UPGRADE_PAD)} $how")
-                Upgraded.Ok(missingAttestation)
-            }
+            output.line("  $GREEN✓$RESET ${asset.padEnd(UPGRADE_PAD)} sha256 ok")
+            Upgraded.Ok(Unit)
         }
-
-    /** The command that checks an installed asset's build provenance, for a stage that could not. */
-    fun verifyLater(file: Path): String = "gh attestation verify $file --repo $GITHUB_REPO"
 
     /** Absent (null) and failed (a status class, a transport class) are different refusals: a 403
      *  or a DNS failure is not "no asset", and the operator's next step differs (review 2026-09-14). */
@@ -193,15 +144,6 @@ internal class UpgradeRelease(
         fetch("$base/$asset")?.let { Upgraded.Ok(it) } ?: Upgraded.Refused("no $asset at $base")
     } catch (failed: UpgradeFetchFailed) {
         Upgraded.Refused("fetching $asset from $base failed: ${failed.why}")
-    }
-
-    /** Null when gh can verify an attestation, else why not. An attestation that gh checks and
-     *  rejects is still a refusal ([attest]); only the absence of a verifier is let through. */
-    private fun attestationGap(): String? = when (process(listOf("gh", "auth", "status"), false).code) {
-        0 -> null
-        NO_SUCH_COMMAND -> "is not installed"
-        TIMED_OUT -> "did not answer `gh auth status`"
-        else -> "is not signed in"
     }
 
     /** The asset's published sum, then the asset in staging, hashed as it streamed in: bytes whose sha256 is not that
@@ -221,19 +163,6 @@ internal class UpgradeRelease(
             }
         } catch (failed: UpgradeFetchFailed) {
             Upgraded.Refused("fetching $asset from ${fetching.base} failed: ${failed.why}")
-        }
-    }
-
-    /** Verifies build provenance; returns true when no attestation exists on a Cloudflare-only release and
-     *  [requireAttestation] is false, false when attestation succeeded, or [Upgraded.Refused] on any verification error. */
-    private fun attest(file: Path, asset: String): Upgraded<Boolean> {
-        val command = listOf("gh", "attestation", "verify", file.toString(), "--repo", GITHUB_REPO)
-        val result = process(command, false)
-        val missing = !requireAttestation && MISSING_ATTESTATION_RE.containsMatchIn(result.stdout)
-        return when {
-            result.code == 0 -> Upgraded.Ok(false)
-            missing -> Upgraded.Ok(true)
-            else -> Upgraded.Refused("attestation verification FAILED for $asset")
         }
     }
 

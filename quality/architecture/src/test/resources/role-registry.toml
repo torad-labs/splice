@@ -1066,5 +1066,6 @@ build stamp or ask the instrumentation endpoint for turn history."""
 
 [[groups]]
 signature = "(JsonElement)->Unit"
+dated = "2026-12-06"
 names = ["HybridRecovery", "SchemaChildVisitor"]
 reason = """HybridRecovery saves Desktop's selection before removing its live pointer. SchemaChildVisitor traverses child JSON schemas for tool definitions; visiting a selection would not persist it for Desktop to restore."""

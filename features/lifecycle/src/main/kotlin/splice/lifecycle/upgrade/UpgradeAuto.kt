@@ -9,9 +9,8 @@
 //
 // WHAT IT DOES IS WHAT THE CONSOLE'S UPGRADE BUTTON DOES. It finds the newest published release on its channel, and when
 // that is newer than the version this daemon serves it starts the same out-of-process run (UpgradeRuns), with --auto:
-// the run checks every asset against the release's sha256sums.txt and not through gh's attestation, because a beta is
-// built on the maintainer's machine, outside release.yml, and has none, and it restarts at the
-// first moment no turn is in flight, or once the bounded wait is spent.
+// the run checks every asset against the release's sha256sums.txt and restarts at the first moment no turn is in
+// flight, or once the bounded wait is spent.
 //
 // ONE TRY PER VERSION PER DAEMON. A run that fails leaves this daemon serving, and the same version is not tried again
 // until the daemon restarts or a newer one is published, so a release that cannot install does not loop.

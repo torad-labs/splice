@@ -682,88 +682,6 @@ jar_shim() {
   if named="$("$JAVA_BIN" -jar "$1" shim-version 2>/dev/null)"; then printf '%s' "$named"; fi
 }
 
-# gh_attestation_gap — empty when gh can verify a build provenance attestation (installed and
-# signed in), else why not: "is not installed", "is not signed in", or "did not answer gh auth
-# status within 20 s" when the check timed out (timeout exits 124), which says nothing about
-# sign-in. Asked once per run.
-GH_GAP_KNOWN=0
-GH_GAP=""
-gh_attestation_gap() {
-  if [ "$GH_GAP_KNOWN" = 0 ]; then
-    GH_GAP_KNOWN=1
-    if ! command -v gh >/dev/null 2>&1; then
-      GH_GAP="is not installed"
-    elif command -v timeout >/dev/null 2>&1; then
-      local rc=0
-      timeout 20 gh auth status >/dev/null 2>&1 || rc=$?
-      case $rc in
-        0) ;;
-        124) GH_GAP="did not answer gh auth status within 20 s" ;;
-        *) GH_GAP="is not signed in" ;;
-      esac
-    else
-      gh auth status >/dev/null 2>&1 || GH_GAP="is not signed in"
-    fi
-  fi
-  printf '%s' "$GH_GAP"
-}
-
-# verify_attestation <file> <asset-name> <release-base> — binds a remote release artifact to this
-# repository's GitHub Actions build provenance whenever gh can check it, and refuses when the check
-# fails. Without a signed-in gh the install continues on the sha256 match alone (V4-217: a first
-# install needs no GitHub account) and the end of the run prints the command that verifies it later.
-# The attestation cannot guard `curl … | bash` on its own anyway: install.sh comes from the same
-# release, so whoever could swap the jar could swap the check. Local file:// mirrors are acceptance
-# fixtures assembled from the current checkout and cannot have a GitHub attestation.
-PROVENANCE_DEFERRED=""
-ATTESTATION_FALLBACK_ACCEPTED=0
-is_missing_attestation() {
-  printf '%s' "$1" | grep -Eiq 'no attestations? found|no matching attestations?|404 not found'
-}
-verify_attestation() {
-  local file="$1" name="$2" release_base="$3" gap att_out rc
-  case "$release_base" in
-    file://*)
-      echo "splice: local release base — skipping Sigstore attestation for ${name} (dev/acceptance artifact)" >&2
-      return 0
-      ;;
-  esac
-  gap="$(gh_attestation_gap)"
-  if [ -n "$gap" ]; then
-    echo "splice: ${name}: build provenance not checked here, gh ${gap}"
-    PROVENANCE_DEFERRED="$gap"
-    return 0
-  fi
-  echo "splice: verifying build provenance attestation for ${name}"
-  rc=0
-  att_out="$(gh attestation verify "$file" --repo torad-labs/splice 2>&1)" || rc=$?
-  if [ "$rc" = 0 ]; then
-    echo "${name} attestation: OK"
-    return 0
-  fi
-  # Cloudflare-only (--dist) releases have verified SHA-256 sums without a GitHub attestation record.
-  # A forged signature, digest mismatch, empty error (acceptance stub), or SPLICE_REQUIRE_ATTESTATION=1 still hard-fails.
-  if [ "${SPLICE_REQUIRE_ATTESTATION:-0}" != 1 ] && is_missing_attestation "$att_out"; then
-    echo "splice: warning: no GitHub build attestation found for ${name} (Cloudflare-only release); SHA-256 matched sha256sums.txt" >&2
-    if [ "$ATTESTATION_FALLBACK_ACCEPTED" != 1 ]; then
-      if read_prompt "splice: continue installing using verified SHA-256? [Y/n] "; then
-        case "$PROMPT_REPLY" in
-          n | N | no | NO)
-            echo "splice: aborted — attestation required by user" >&2
-            exit 1
-            ;;
-        esac
-      fi
-      ATTESTATION_FALLBACK_ACCEPTED=1
-    fi
-    PROVENANCE_DEFERRED="no attestation published for this Cloudflare-only release"
-    return 0
-  fi
-  [ -z "$att_out" ] || printf '%s\n' "$att_out" >&2
-  echo "splice: attestation verification FAILED for ${name} — aborting" >&2
-  exit 1
-}
-
 # 0. Java. On a machine with no Java 21+, splice's own runtime: this platform's Temurin JRE, checked against its pinned
 #    sha256 and unpacked under $JAVA_RUNTIMES. Then the java chosen is linked at $JAVA_LINK for the launcher, unless it
 #    is the java on PATH, which the launcher runs when no link is there.
@@ -934,16 +852,11 @@ else
   echo "splice: verifying sha256 against $SUMS_URL"
   verify_sum "$JAR_TMP" "$SUMS_TMP" "$JAR_ASSET"
 
-  # A checksum binds the asset to sha256sums.txt; the attestation independently binds the
-  # candidate bytes to this repository's release workflow.
-  verify_attestation "$JAR_TMP" "$JAR_ASSET" "$RELEASE_BASE"
-
   # The launch shim is a release asset too — without it every wrapper symlink dangles.
   SHIM_URL="${RELEASE_BASE}/splice-launch"
   echo "splice: downloading $SHIM_URL"
   download "$SHIM_URL" "$SHIM_TMP"
   verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
-  verify_attestation "$SHIM_TMP" splice-launch "$RELEASE_BASE"
   SHIM_SRC="$SHIM_TMP"
 fi
 
@@ -956,7 +869,6 @@ if [ ! -f "$SHIM_SRC" ]; then
   download "${RELEASE_BASE}/sha256sums.txt" "$SUMS_TMP"
   download "${RELEASE_BASE}/splice-launch" "$SHIM_TMP"
   verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
-  verify_attestation "$SHIM_TMP" splice-launch "$RELEASE_BASE"
   SHIM_SRC="$SHIM_TMP"
 fi
 
@@ -974,7 +886,6 @@ if [ "$HUB_PLATFORM" = 1 ]; then
     elif [ -n "$SUMS_TMP" ] && grep -Eq "[[:space:]]${asset}\$" "$SUMS_TMP"; then
       download "${RELEASE_BASE}/${asset}" "$HUB_TMP_DIR/$asset"
       verify_sum "$HUB_TMP_DIR/$asset" "$SUMS_TMP" "$asset"
-      verify_attestation "$HUB_TMP_DIR/$asset" "$asset" "$RELEASE_BASE"
     fi
   done
   if [ ! -f "$HUB_TMP_DIR/splice-mcp-holder" ] || [ ! -f "$HUB_TMP_DIR/splice-mcp-front" ]; then
@@ -1290,16 +1201,6 @@ fi
 
 echo
 echo "splice: installed ${JAR_VERSION} (jar: $JAR_DST)"
-if [ -n "$PROVENANCE_DEFERRED" ]; then
-  echo "splice: sha256 matched the release's sha256sums.txt; build provenance was not checked (gh ${PROVENANCE_DEFERRED})."
-  echo "splice: to verify it later, with gh installed and signed in:"
-  echo "  gh attestation verify $JAR_DST --repo torad-labs/splice"
-  echo "  gh attestation verify $SHIM_DST --repo torad-labs/splice"
-  if [ "$HUB_INSTALLED" = 1 ]; then
-    echo "  gh attestation verify $SHARE_DIR/splice-mcp-holder --repo torad-labs/splice"
-    echo "  gh attestation verify $SHARE_DIR/splice-mcp-front --repo torad-labs/splice"
-  fi
-fi
 
 # 5. Verify, don't assume: run the same checkup a user would. Its findings are NEXT STEPS
 #    (a missing API key is expected before `splice add openrouter`), never an installer failure —

@@ -1,11 +1,8 @@
 // install.sh in release mode, against an https-style (non file://) release base served on loopback:
-// the install must complete with no gh and with a gh that is not signed in (V4-217), while the
-// sha256 check against sha256sums.txt refuses a tampered asset in every case, and a signed-in gh
-// still verifies the attestation and still refuses a failed one.
-//
-// Everything the installer runs is faked on PATH the way accept.test.ts fakes java: the release is
-// synthetic, and PATH is a farm of symlinks to the real tools the script needs, minus gh, so "no gh"
-// holds on a machine that has one. A gh stub stands in for the two gh states that exist.
+// runtime installs verify exclusively against sha256sums.txt + jar version/shim pairing, never calling
+// `gh` (neither `gh auth status` nor `gh attestation verify`) even when `gh` is installed and signed in
+// on PATH or when `gh attestation verify` would fail/time out on a corporate network, while refusing
+// any missing or mismatched SHA-256 checksum.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -30,24 +27,19 @@ writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
 // The real tools install.sh calls in release mode. A missing one fails the setup loudly.
 const TOOLS = [
   "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf", "perl", "mkfifo", "cmp",
+  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo", "cmp",
 ];
 
-// Reuse only symlinks to real, read-only host commands. Each install keeps its own sandbox,
-// fake executables, release server, and attestation log.
 const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-provenance-tools-"));
 workspaces.push(TOOL_FARM);
 for (const tool of TOOLS) {
   const real = Bun.which(tool);
-  // `timeout` is optional to the installer (it only bounds `gh auth status`) and is not on a stock Mac.
-  if (!real && tool === "timeout") continue;
   if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
   symlinkSync(real, join(TOOL_FARM, tool));
 }
 
 const JAR = "synthetic splice jar bytes\n";
-// The markers pair it with the fake jar's `shim-version` and `version` below; install.sh refuses a pair that does not match.
-const SHIM = '#!/usr/bin/env node\n// synthetic splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n';
+const SHIM = '#!/bin/sh\n# synthetic splice-launch\nSPLICE_SHIM_VERSION="shim-test"\nSPLICE_GATEWAY_VERSION="9.9.9"\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 function exe(path: string, body: string) {
@@ -57,15 +49,13 @@ function exe(path: string, body: string) {
 
 type Gh = "absent" | "signed-out" | "signed-in";
 
-/** A sandbox: HOME, the share and bin dirs, and a PATH with the fakes and the tool farm. */
-function sandbox(gh: Gh, verifyExit = 0) {
+function sandbox(gh: Gh) {
   const dir = mkdtempSync(join(tmpdir(), "install-provenance-"));
   workspaces.push(dir);
   const bin = join(dir, "path");
   mkdirSync(bin);
   const share = join(dir, "share");
   const binDir = join(dir, "bin");
-  // java: 21 for the preflight, the jar's version and launcher, and an `install --all` that links `splice`.
   exe(join(bin, "java"), `#!/usr/bin/env bash
 case "$*" in
   -version) echo 'openjdk version "21.0.4" 2024-07-16' >&2 ;;
@@ -75,23 +65,23 @@ case "$*" in
   *) : ;;
 esac
 `);
-  exe(join(bin, "node"), "#!/usr/bin/env bash\n[ \"$1\" = -v ] && echo v24.0.0\nexit 0\n");
   exe(join(bin, "claude"), "#!/usr/bin/env bash\nexit 0\n");
   const ghLog = join(dir, "gh.log");
   if (gh !== "absent") {
+    // Simulate a corporate network where `gh auth status` succeeds when signed in, while
+    // `gh attestation verify` blackholes/fails on Azure blob storage. `install.sh` must never call `gh`.
     exe(join(bin, "gh"), `#!/usr/bin/env bash
 echo "$*" >> ${JSON.stringify(ghLog)}
 case "$1 $2" in
   "auth status") ${gh === "signed-in" ? "exit 0" : 'echo "You are not logged into any GitHub hosts." >&2; exit 1'} ;;
-  "attestation verify") exit ${verifyExit} ;;
+  "attestation verify") echo "dial tcp: i/o timeout" >&2; exit 1 ;;
 esac
-exit 0
+exit 1
 `);
   }
   return { dir, bin, share, binDir, ghLog };
 }
 
-/** Serves a release (jar, shim, sums) on loopback; `sums` can be swapped for a tampered one. */
 function release(sums = `${sha(JAR)}  splice.jar\n${sha(SHIM)}  splice-launch\n`) {
   const files: Record<string, string> = { "splice.jar": JAR, "splice-launch": SHIM, "sha256sums.txt": sums };
   const server = Bun.serve({
@@ -105,8 +95,8 @@ function release(sums = `${sha(JAR)}  splice.jar\n${sha(SHIM)}  splice-launch\n`
   return { base: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
-async function install(gh: Gh, options: { verifyExit?: number; sums?: string; binOnPath?: boolean } = {}) {
-  const box = sandbox(gh, options.verifyExit ?? 0);
+async function install(gh: Gh, options: { sums?: string; binOnPath?: boolean } = {}) {
+  const box = sandbox(gh);
   const rel = release(options.sums);
   try {
     const proc = Bun.spawn(["bash", INSTALLER], {
@@ -134,47 +124,21 @@ async function install(gh: Gh, options: { verifyExit?: number; sums?: string; bi
   }
 }
 
-describe("install.sh release provenance (V4-217)", () => {
-  const later = (r: { jar: string; shim: string }) => [
-    `gh attestation verify ${r.jar} --repo torad-labs/splice`,
-    `gh attestation verify ${r.shim} --repo torad-labs/splice`,
-  ];
-
-  test("with no gh, the install completes and prints the command that verifies provenance later", async () => {
-    const r = await install("absent");
-    expect(r.out).not.toContain("GitHub CLI (gh) is required");
-    expect(r.code).toBe(0);
-    expect(readFileSync(r.jar, "utf8")).toBe(JAR);
-    expect(r.out).toContain("gh is not installed");
-    for (const line of later(r)) expect(r.out).toContain(line);
-  });
-
-  test("with gh signed out, the install completes without calling attestation verify", async () => {
-    const r = await install("signed-out");
-    expect(r.code).toBe(0);
-    expect(r.ghCalls).not.toContain("attestation verify");
-    expect(r.out).toContain("gh is not signed in");
-    for (const line of later(r)) expect(r.out).toContain(line);
-  });
-
-  test("with gh signed in, both assets' attestations are verified and nothing is deferred", async () => {
-    const r = await install("signed-in");
-    expect(r.code).toBe(0);
-    expect(r.ghCalls).toMatch(/attestation verify \S*splice\.jar\S* --repo torad-labs\/splice/);
-    expect(r.ghCalls).toMatch(/attestation verify \S*splice-launch\S* --repo torad-labs\/splice/);
-    expect(r.out).toContain("splice.jar attestation: OK");
-    expect(r.out).not.toContain("verify it later");
-  });
-
-  test("with gh signed in, a failed attestation still refuses and installs nothing", async () => {
-    const r = await install("signed-in", { verifyExit: 1 });
-    expect(r.code).not.toBe(0);
-    expect(r.out).toContain("attestation verification FAILED for splice.jar");
-    expect(existsSync(r.jar)).toBe(false);
-  });
+describe("install.sh SHA-256 verification without runtime gh calls", () => {
+  for (const gh of ["absent", "signed-out", "signed-in"] as const) {
+    test(`installs cleanly on sha256sums.txt match and never calls gh (${gh})`, async () => {
+      const r = await install(gh);
+      expect(r.code).toBe(0);
+      expect(r.ghCalls).toBe("");
+      expect(readFileSync(r.jar, "utf8")).toBe(JAR);
+      expect(readFileSync(r.shim, "utf8")).toBe(SHIM);
+      expect(r.out).not.toContain("attestation");
+      expect(r.out).not.toContain("build provenance");
+    });
+  }
 
   for (const binOnPath of [false, true]) {
-    test(`first-time instructions add OpenRouter with install bin on PATH: ${binOnPath}`, async () => {
+    test(`first-time instructions direct to splice setup with install bin on PATH: ${binOnPath}`, async () => {
       const r = await install("absent", { binOnPath });
       expect(r.code).toBe(0);
       expect(r.out).toContain("splice setup");
@@ -184,11 +148,19 @@ describe("install.sh release provenance (V4-217)", () => {
   }
 
   for (const gh of ["absent", "signed-out", "signed-in"] as const) {
-    test(`a tampered sha256sums.txt refuses with gh ${gh}`, async () => {
+    test(`a tampered sha256sums.txt refuses without calling gh (${gh})`, async () => {
       const r = await install(gh, { sums: `${sha("other bytes")}  splice.jar\n${sha(SHIM)}  splice-launch\n` });
       expect(r.code).not.toBe(0);
+      expect(r.ghCalls).toBe("");
       expect(r.out).toContain("sha256 verification FAILED for splice.jar");
       expect(existsSync(r.jar)).toBe(false);
     });
   }
+
+  test("a missing entry in sha256sums.txt refuses and installs nothing", async () => {
+    const r = await install("signed-in", { sums: `${sha(JAR)}  splice.jar\n` });
+    expect(r.code).not.toBe(0);
+    expect(r.ghCalls).toBe("");
+    expect(existsSync(r.jar)).toBe(false);
+  });
 });

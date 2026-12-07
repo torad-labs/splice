@@ -2,7 +2,7 @@
 
 # Getting started
 
-Install Splice, connect a plan or an API key, and launch Claude Code on it. The installer checks your prerequisites, verifies every file it downloads (a SHA-256 check always, and the build-provenance attestation when the GitHub CLI is signed in), finishes with `splice doctor`, and offers the optional `seatd` runtime. No GitHub account is needed.
+Install Splice, connect a plan or an API key, and launch Claude Code on it. The installer checks your prerequisites, verifies every file it downloads against the release's `sha256sums.txt`, finishes with `splice doctor`, and offers the optional `seatd` runtime. No GitHub account is needed.
 
 ## Requirements
 
@@ -16,7 +16,6 @@ On macOS, Splice identifies sessions from launcher-written process records; sess
 | **Claude Code** | Splice wraps it; `claude` must resolve on PATH | `curl -fsSL https://claude.ai/install.sh \| bash` (the native installer; no Node needed) |
 | **curl** + **bash** | the installer, and the launch shim, which is plain `sh` and `curl` | preinstalled almost everywhere |
 | **perl** | the installer takes the lock `splice upgrade` holds, so an install and an upgrade never write the same files at once, and only perl can take that kind of lock from a shell | preinstalled on macOS, Debian and Ubuntu; elsewhere `sudo dnf install perl`, `sudo pacman -S perl`, `sudo zypper install perl` or your package manager's equivalent (a minimal container or Alpine image often has none). The installer needs a 64-bit Linux (x86-64 or aarch64) or macOS perl; with none it stops before it changes anything, and never installs without the lock |
-| **GitHub CLI** (optional) | signed in, it lets release installs and `splice upgrade` also verify each asset's build-provenance attestation | [cli.github.com](https://cli.github.com), then `gh auth login`; without it the install still verifies checksums and prints the command that checks provenance later |
 | **seatd** (optional) | the runtime behind Claude Desktop on Splice, Gemini through Antigravity, live model switching, and Splice session launching and inspection | the installer, `splice setup` and `splice setup --update` offer it; [The seatd runtime](#the-seatd-runtime) has every way to install it |
 | **Bun** (optional) | runs [mods](modes-and-extensions.md) (`splice mod`) | [bun.sh](https://bun.sh); only mods need it |
 
@@ -49,7 +48,7 @@ curl -fsSL https://splice.torad.ai/download/v0.7.0/install.sh \
 
 1. **Platform check.** Linux and macOS go on; a native Windows shell (MINGW, MSYS, Cygwin) stops with the WSL2 instructions, and any other system stops with an unsupported-platform message.
 2. **Prerequisites.** Java 21+ (chosen or downloaded, [below](#java)) and `perl` (with `mkfifo`), then `curl` and `claude`. A missing `curl` or `claude` is printed with its fix and counted, and the install goes on; `splice doctor` re-checks them. A missing `perl` is printed with its fix and stops the install, because it is what takes the install lock.
-3. **Download and verify.** It downloads the release's `sha256sums.txt`, then this platform's jar, checks its SHA-256 and attestation, then `splice-launch` with the same two checks ([Verification](#verification)). On Linux x86-64 it also downloads the MCP hub pair, `splice-mcp-holder` and `splice-mcp-front`, when the release lists both, and verifies them the same way. The hub needs `systemd --user`; with no pair, the daemon runs MCP servers in its own process.
+3. **Download and verify.** It downloads the release's `sha256sums.txt`, then this platform's jar, checks its SHA-256, then `splice-launch` with the same check ([Verification](#verification)). On Linux x86-64 it also downloads the MCP hub pair, `splice-mcp-holder` and `splice-mcp-front`, when the release lists both, and verifies them the same way. The hub needs `systemd --user`; with no pair, the daemon runs MCP servers in its own process.
 4. **Validate before anything goes live.** The candidate jar must answer `version` with `splice <version>`, and the jar and `splice-launch` must agree on both the shim generation and the release. A pair that does not match is refused with the launcher it needs.
 5. **Take the install lock, then replace atomically.** The installer takes `~/.local/share/splice/releases/.upgrade.lock`, the lock `splice upgrade` holds while it works. If an upgrade or another install holds it, the installer says so and stops before it changes anything; run it again when the other one is done. Then the previous jar, shim and hub pair are copied aside and the new files move into place. If any later step fails, or the install is stopped (Ctrl-C, a closed terminal, `kill`), the installer puts back the previous files, the `current` and `previous` links and the release folders, and says `previous installation restored`. When even that fails it keeps the copies and prints the exact `mv` commands that finish the restore by hand.
 6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install` (links `splice` and every command your `splice.toml` names into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
@@ -70,8 +69,7 @@ A download is resumable: a try ends when the connection takes more than 30 secon
 | `SPLICE_SHARE_DIR`, `SPLICE_BIN_DIR` | install somewhere other than `~/.local/share/splice` and `~/.local/bin` |
 | `SPLICE_DOWNLOAD_STALL_S` | seconds without progress before a download try counts as stalled (default 60) |
 | `SPLICE_NONINTERACTIVE=1` | never prompt, even in a terminal: fixes are only printed, the seatd question is only explained, and the daemon is not restarted for you |
-| `SPLICE_REQUIRE_ATTESTATION=1` | with a signed-in `gh`, refuse a file that has no attestation instead of warning ([Verification](#verification)) |
-| `SPLICE_RELEASE_BASE_URL=<url>` | download from this folder instead of `splice.torad.ai/download` (a mirror; it must hold `sha256sums.txt` and the files it lists). A `file://` folder skips the attestation check. The `seatd` download and `splice upgrade` read the same variable |
+| `SPLICE_RELEASE_BASE_URL=<url>` | download from this folder instead of `splice.torad.ai/download` (a mirror; it must hold `sha256sums.txt` and the files it lists). The `seatd` download and `splice upgrade` read the same variable |
 | `SPLICE_JAR=/path/to.jar`, `SPLICE_SHIM=/path/to/splice-launch` | install a jar you already have instead of downloading one; the sibling `splice-launch` is found beside it, or fetched from the release the jar names |
 | `SPLICE_CONFIG=/path/to/splice.toml` | the topology file the installer looks for when it chooses between the `splice setup` and `splice setup --update` hints |
 
@@ -85,36 +83,25 @@ A checkout build (below) needs a full JDK and does not take the downloaded runti
 
 ### Verification
 
-**What is checked automatically.** Every file the installer downloads goes through the same two checks, in this order:
+**What is checked automatically.** Every file the installer or `splice upgrade` downloads from `https://splice.torad.ai/download` is hashed with SHA-256 and compared with its line in the release's `sha256sums.txt` (with zero runtime calls to `gh` or GitHub). A missing line, a mismatch, or a machine with neither `sha256sum` nor `shasum` aborts the install. The Java runtime is checked against the hash pinned inside `install.sh`, and the `seatd` archive against the hash pinned inside the jar. Maintainers verify the CI workflow's Sigstore build-provenance attestation (`gh attestation verify --signer-workflow torad-labs/splice/.github/workflows/release.yml`) before publishing any release bundle to `splice.torad.ai/download`.
 
-1. **SHA-256.** The file is hashed and compared with its line in the release's `sha256sums.txt`. A missing line, a mismatch, or a machine with neither `sha256sum` nor `shasum` aborts the install. The Java runtime is checked against the hash pinned inside `install.sh`, and the `seatd` archive against the hash pinned inside the jar.
-2. **Build provenance.** When the GitHub CLI is installed and signed in, the installer runs `gh attestation verify <file> --repo torad-labs/splice` on the jar, the shim and the hub pair. The release workflow attests every file that `sha256sums.txt` lists, so a genuine release passes. A file whose attestation fails verification aborts the install.
+**What fails closed.** A SHA-256 mismatch, a jar that does not answer `version`, a jar and shim that are not a pair, a hash tool that is missing, and a download that stops three tries in a row each end the install before anything goes live, and the previous jar and shim stay as they were.
 
-**What fails closed.** A SHA-256 mismatch, a failed attestation, a jar that does not answer `version`, a jar and shim that are not a pair, a hash tool that is missing, and a download that stops three tries in a row each end the install before anything goes live, and the previous jar and shim stay as they were. With no signed-in `gh`, the install does not fail: it continues on the SHA-256 match, says `build provenance not checked here, gh is not installed` (or `is not signed in`), and ends with the commands that check provenance later. A file that has no attestation at all (a build published to the download site without one) is the one case that only warns: in a terminal the installer asks `continue installing using verified SHA-256? [Y/n]`, and a piped install continues. `SPLICE_REQUIRE_ATTESTATION=1` makes that case fatal too.
-
-Both checks come from the same download site as the installer, so they catch a corrupted or swapped file but not a swapped `install.sh`. To be sure of your source, verify the files yourself. `splice upgrade` makes the same two checks, and auto-update (`[daemon] auto_update`) checks only `sha256sums.txt`.
-
-**By hand.** Pick the jar for your machine (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar` or `splice-darwin-aarch64.jar`; `splice.jar` on an Intel Mac) and check it and the shim:
+The checksums come from the same download site as the installer, so they catch a corrupted or mismatched file. To verify a release by hand, pick the jar for your machine (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar` or `splice-darwin-aarch64.jar`; `splice.jar` on an Intel Mac) and check it and the shim:
 
 ```bash
 cd "$(mktemp -d)"
-base=https://splice.torad.ai/download/v0.7.0
+base=https://splice.torad.ai/download/v0.7.1
 curl -fsSLO "$base/sha256sums.txt"
 curl -fsSLO "$base/splice-linux-amd64.jar"
 curl -fsSLO "$base/splice-launch"
 grep -E ' (splice-linux-amd64\.jar|splice-launch)$' sha256sums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
-gh attestation verify splice-linux-amd64.jar --repo torad-labs/splice
-gh attestation verify splice-launch --repo torad-labs/splice
 ```
 
-Each `sha256sum -c` line must read `OK`, and `gh attestation verify` must print that it verified the attestation and exit 0. To also require that the release workflow built the file, add `--signer-workflow torad-labs/splice/.github/workflows/release.yml`, the check the maintainers run before publishing.
-
-To check what is already installed, hash the live jar and compare it with the line for your platform's jar in `sha256sums.txt`, or verify its attestation. The installed jar is a copy of the platform's jar, so its hash and attestation are the same:
+Each `sha256sum -c` line must read `OK`. To check what is already installed, hash the live jar and compare it with the line for your platform's jar in `sha256sums.txt` (the installed jar is a copy of the platform's jar, so its hash is the same):
 
 ```bash
 sha256sum ~/.local/share/splice/splice.jar
-gh attestation verify ~/.local/share/splice/splice.jar --repo torad-labs/splice
-gh attestation verify ~/.local/share/splice/splice-launch --repo torad-labs/splice
 ```
 
 Before replacing anything, the installer runs the candidate jar's `version` and `shim-version` and requires the jar and launcher to match each other; if activation or linking fails, the previous jar and shim are put back.

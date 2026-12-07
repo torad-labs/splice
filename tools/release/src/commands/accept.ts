@@ -33,7 +33,6 @@ import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts
 import { shimMarkers, stagedGatewayVersion } from "../lib/shim.ts";
 import {
   assertFailedWithoutSuccess,
-  breakAttestation,
   danglingJava,
   failingInstallJava,
   fakeNetwork,
@@ -234,7 +233,7 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   rmSync(first.dir, { recursive: true, force: true });
 
   // Exercise the genuine remote-release path without network access. The fake downloader serves the
-  // staged assets, while the fake GitHub CLI records which candidates were attested.
+  // staged assets, while the fake GitHub CLI records any unexpected runtime calls.
   const network = fakeNetwork();
   const remote = makeSandbox();
   const fakeEnv = (sandbox: ReturnType<typeof makeSandbox>) => ({
@@ -244,7 +243,7 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     SPLICE_FAKE_GH_LOG: network.ghLog,
     PATH: `${network.dir}:${sandbox.bin}:${Bun.env.PATH ?? ""}`,
   });
-  // The MCP hub's pair is fetched and attested only where install.sh installs it: Linux x86_64, from a bundle that carries it.
+  // The MCP hub's pair is fetched only where install.sh installs it: Linux x86_64, from a bundle that carries it.
   const hubAssets =
     process.platform === "linux" && process.arch === "x64" && manifest.assets.includes("splice-mcp-holder")
       ? ["splice-mcp-holder", "splice-mcp-front"]
@@ -253,11 +252,8 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   // does not. The sums are asked for first, since they say which jars the release has.
   const ownJar = platformJar();
   const jarAsset = ownJar !== null && manifest.assets.includes(ownJar) ? ownJar : "splice.jar";
-  const attested = [jarAsset, "splice-launch", ...hubAssets];
-  const attestations = (): number =>
-    (existsSync(network.ghLog) ? readFileSync(network.ghLog, "utf8") : "")
-      .split("\n")
-      .filter((line) => line.startsWith("attestation verify ")).length;
+  const ghCalls = (): string[] =>
+    (existsSync(network.ghLog) ? readFileSync(network.ghLog, "utf8") : "").split("\n").filter((line) => line !== "");
   const resetLogs = () => {
     writeFileSync(network.ghLog, "");
     writeFileSync(network.curlLog, "");
@@ -271,13 +267,8 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     SPLICE_RELEASE_BASE_URL: "https://example.invalid/splice-release",
   });
   if (!remoteRun.ok) return fail(remoteRun.output);
-  if (attestations() !== attested.length) {
-    return fail(`release accept: remote install did not attest both release artifacts\n${readFileSync(network.ghLog, "utf8")}`);
-  }
-  for (const asset of attested) {
-    if (!remoteRun.output.includes(`${asset} attestation: OK`)) {
-      return fail(`release accept: remote install missing ${asset} attestation OK`);
-    }
+  if (ghCalls().length !== 0) {
+    return fail(`release accept: remote install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
   }
 
   // With no channel override, every download must come from splice.torad.ai's stable-only `latest`.
@@ -290,13 +281,8 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   if (urls().join("\n") !== expectedStable.join("\n")) {
     return fail("release accept: default install did not use the exact stable latest URLs");
   }
-  if (attestations() !== attested.length) {
-    return fail(`release accept: stable install did not attest both release artifacts\n${readFileSync(network.ghLog, "utf8")}`);
-  }
-  for (const asset of attested) {
-    if (!stableRun.output.includes(`${asset} attestation: OK`)) {
-      return fail(`release accept: stable install missing ${asset} attestation OK`);
-    }
+  if (ghCalls().length !== 0) {
+    return fail(`release accept: stable install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
   }
   rmSync(stable.dir, { recursive: true, force: true });
 
@@ -311,35 +297,30 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     if (urls().join("\n") !== expectedVersioned.join("\n")) {
       return fail(`release accept: ${pinned} install did not use the exact version-pinned URLs`);
     }
-    if (attestations() !== attested.length) {
-      return fail(`release accept: ${pinned} install did not attest both release artifacts\n${readFileSync(network.ghLog, "utf8")}`);
-    }
-    for (const asset of attested) {
-      if (!run.output.includes(`${asset} attestation: OK`)) {
-        return fail(`release accept: ${pinned} install missing ${asset} attestation OK`);
-      }
+    if (ghCalls().length !== 0) {
+      return fail(`release accept: ${pinned} install unexpectedly invoked gh:\n${readFileSync(network.ghLog, "utf8")}`);
     }
     rmSync(versioned.dir, { recursive: true, force: true });
   }
 
-  // A failed provenance check must abort before the candidate artifacts become live.
-  breakAttestation(network);
+  // A failed remote checksum check must abort before the candidate artifacts replace an existing live pair.
+  const badRemoteAssets = mkdtempSync(join(tmpdir(), "release-accept-bad-remote-"));
+  copyBundle(distDir, badRemoteAssets);
+  writeFileSync(join(badRemoteAssets, jarAsset), "\ntampered\n", { flag: "a" });
   writeFileSync(join(remote.share, "splice.jar"), "previous jar\n");
   writeFileSync(join(remote.share, "splice-launch"), "previous shim\n");
   const refused = runInstall(distDir, remote, {
-    ...sandboxEnv(remote),
+    ...fakeEnv(remote),
     SPLICE_RELEASE_BASE_URL: "https://example.invalid/splice-release",
-    SPLICE_FAKE_RELEASE_ASSETS: distDir,
-    PATH: `${network.dir}:${remote.bin}:${Bun.env.PATH ?? ""}`,
+    SPLICE_FAKE_RELEASE_ASSETS: badRemoteAssets,
   });
-  if (refused.ok) return fail("release accept: failed provenance verification unexpectedly installed");
-  // The shell asserted these with a bare `[ ]` under `set -e`, which exits 1 in silence; the reason
-  // is named here, because an unverified artifact going live is the failure this arm exists for.
+  rmSync(badRemoteAssets, { recursive: true, force: true });
+  if (refused.ok) return fail("release accept: tampered remote download unexpectedly installed");
   if (readFileSync(join(remote.share, "splice.jar"), "utf8") !== "previous jar\n") {
-    return fail("release accept: failed provenance verification replaced the live jar");
+    return fail("release accept: tampered remote download replaced the live jar");
   }
   if (readFileSync(join(remote.share, "splice-launch"), "utf8") !== "previous shim\n") {
-    return fail("release accept: failed provenance verification replaced the live shim");
+    return fail("release accept: tampered remote download replaced the live shim");
   }
   rmSync(network.dir, { recursive: true, force: true });
   rmSync(remote.dir, { recursive: true, force: true });

@@ -5,12 +5,15 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.lifecycle.seatd.SeatdExchange
+import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.UUID
-import kotlin.io.path.isSymbolicLink
+
+internal fun interface DesktopPublication {
+    fun publish()
+}
 
 internal object MacAppRetirement {
     /** Releases [env]'s ownership from [appDir] under the Applications-root lock and removes the bundle via atomic
@@ -33,48 +36,45 @@ internal object MacAppRetirement {
     }
 
     /** Atomically isolates and removes a Splice-managed Linux `.desktop` file, restoring via kernel-atomic no-replace
-     *  creation (`link(2)` / `symlink(2)` / `RENAME_NOREPLACE`) if an external writer replaced it before isolation. */
-    fun removeLinuxDesktop(target: Path): Boolean {
-        val parent = target.parent?.takeIf(MacAppBundleFiles::isRealDir) ?: return false
-        if (!MacAppMarker.isManagedDesktopFile(target)) return false
-        return Cancellables.runCatchingBestEffort {
-            val staged = parent.resolve(".splice-desktop-retire-${UUID.randomUUID()}")
-            Files.move(target, staged, StandardCopyOption.ATOMIC_MOVE)
+     *  rename if an external writer replaced it before isolation. */
+    fun removeLinuxDesktop(target: Path): Boolean = displaceManagedDesktop(target) {}
+
+    /** Verify the moved entry, not the old name. Restore it without replacement if publication cannot complete. */
+    fun displaceManagedDesktop(target: Path, publication: DesktopPublication): Boolean {
+        val parent = target.parent?.takeIf(MacAppBundleFiles::isRealDir)
+        if (parent == null || !MacAppMarker.isManagedDesktopFile(target)) {
+            return false
+        }
+        val staged = parent.resolve(".splice-desktop-retire-${UUID.randomUUID()}")
+        Files.move(target, staged, StandardCopyOption.ATOMIC_MOVE)
+        try {
             if (MacAppMarker.isManagedDesktopFile(staged)) {
-                Files.deleteIfExists(staged)
-            } else {
-                restoreNonManagedEntry(staged, target)
-                false
+                publication.publish()
+                Files.delete(staged)
+                return true
             }
-        }.onFailure { HandledFailures.record("desktop.launchers.remove_linux_desktop", it) }.getOrDefault(false)
+        } catch (failure: IOException) {
+            restoreDesktopEntry(staged, target)
+            throw failure
+        }
+        restoreDesktopEntry(staged, target)
+        return false
     }
 
-    private fun restoreNonManagedEntry(staged: Path, target: Path) {
-        val restored = Cancellables.runCatchingBestEffort {
-            when {
-                staged.isSymbolicLink() -> {
-                    Files.createSymbolicLink(target, Files.readSymbolicLink(staged))
-                    true
-                }
-                Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) -> {
-                    Files.createLink(target, staged)
-                    true
-                }
-                else -> restoreIsolatedDirectory(staged, target)
-            }
-        }.onFailure { HandledFailures.record("desktop.launchers.restore_linux_desktop", it) }.getOrDefault(false)
-        if (restored && Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
-            Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) }
-                .onFailure { HandledFailures.record("desktop.launchers.cleanup_restored_desktop", it) }
+    private fun restoreDesktopEntry(staged: Path, target: Path) {
+        try {
+            restoreIsolatedEntry(staged, target)
+        } catch (failure: IOException) {
+            throw IOException("left $target untouched; displaced launcher preserved at $staged", failure)
         }
     }
 
-    private fun restoreIsolatedDirectory(staged: Path, target: Path): Boolean {
-        val parent = target.parent?.takeIf(MacAppBundleFiles::isRealDir) ?: return false
+    private fun restoreIsolatedEntry(staged: Path, target: Path) {
+        val parent = target.parent?.takeIf(MacAppBundleFiles::isRealDir)
+            ?: throw IOException("cannot restore $staged through non-directory parent for $target")
         val work = MacAppStaging.createOwnerOnlyWorkDir(parent, ".splice-restore-work-")
-        return try {
+        try {
             SeatdExchange.moveNoReplace(staged, target, work)
-            true
         } finally {
             Cancellables.runCatchingBestEffort { MacAppMarker.deleteTreeNoFollow(work) }
                 .onFailure { HandledFailures.record("desktop.launchers.cleanup_restore_work", it) }
@@ -114,7 +114,7 @@ internal object MacAppRetirement {
         Files.move(appDir, retired, StandardCopyOption.ATOMIC_MOVE)
         if (!MacAppBundleFiles.isManagedMacApp(retired)) {
             // Atomically restore the displaced non-managed entry if appDir is still vacant; preserve retired otherwise.
-            Cancellables.runCatchingBestEffort { restoreIsolatedDirectory(retired, appDir) }
+            Cancellables.runCatchingBestEffort { restoreIsolatedEntry(retired, appDir) }
                 .onFailure { HandledFailures.record("desktop.launchers.restore_retired_app", it) }
             return false
         }

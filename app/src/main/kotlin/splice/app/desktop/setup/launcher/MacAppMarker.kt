@@ -56,7 +56,7 @@ internal object MacAppMarker {
 
     fun isManagedDesktopFile(file: Path): Boolean {
         if (!MacAppBundleFiles.isRealFile(file)) return false
-        return Cancellables.runCatchingBestEffort { Files.readString(file).contains(BUNDLE_MANAGED_COMMENT) }
+        return Cancellables.runCatchingBestEffort { Files.readAllLines(file).any { it == BUNDLE_MANAGED_COMMENT } }
             .onFailure { failure -> HandledFailures.record("desktop.launchers.read_desktop_file", failure) }
             .getOrDefault(false)
     }

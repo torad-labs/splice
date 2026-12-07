@@ -7,10 +7,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  readlinkSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,6 +18,7 @@ import { layout } from "../../gate/src/lib/repo.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
+import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
 
 export interface PtyStep {
   /** Substring or regex matched against newly arrived ANSI-stripped PTY output. */
@@ -332,7 +330,6 @@ const ALLOWED_SYSTEM_TOOLS = [
   "mkfifo",
   "mktemp",
   "mv",
-  "nohup",
   "nproc",
   "od",
   "openssl",
@@ -430,101 +427,6 @@ function resolveJavaBinDir(): string {
   return dirname(whichJava);
 }
 
-/** Verifies via the OS kernel (`/proc/<pid>` on Linux, `ps`/`lsof` on macOS) that `pid` is owned by our effective UID
- *  and references paths inside this sandbox's `boxDir`. Returns its immutable kernel `startTicks` so any signal stops
- *  immediately on process exit or PID reuse. */
-function inspectSandboxOwnedProcess(pid: number, boxDir: string): { startTicks: string } | null {
-  if (!Number.isInteger(pid) || pid <= 1) return null;
-  const roots = [...new Set([boxDir, existsSync(boxDir) ? realpathSync(boxDir) : boxDir])];
-  const containsSandboxPath = (text: string): boolean =>
-    roots.some((root) => text === root || text.startsWith(`${root}/`) || text.includes(`${root}/`));
-  const myUid = typeof process.getuid === "function" ? process.getuid() : -1;
-
-  if (process.platform === "linux") {
-    try {
-      const base = `/proc/${pid}`;
-      const status = readFileSync(`${base}/status`, "utf8");
-      const uidLine = status.split("\n").find((line) => line.startsWith("Uid:"));
-      const euid = uidLine ? Number(uidLine.trim().split(/\s+/)[2]) : -2;
-      if (myUid >= 0 && euid !== myUid) return null;
-      const stat = readFileSync(`${base}/stat`, "utf8");
-      const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-      if (!startTicks) return null;
-      const cmdline = readFileSync(`${base}/cmdline`, "utf8").split("\0").join(" ");
-      if (containsSandboxPath(cmdline)) return { startTicks };
-      try {
-        if (containsSandboxPath(readlinkSync(`${base}/cwd`))) return { startTicks };
-      } catch (err) {
-        if (!isErrno(err, "ENOENT", "ESRCH", "EACCES")) recordHandledError("e2e.env-harness.proc-cwd", err);
-      }
-      for (const fd of readdirSync(`${base}/fd`)) {
-        try {
-          if (containsSandboxPath(readlinkSync(`${base}/fd/${fd}`))) return { startTicks };
-        } catch (err) {
-          if (!isErrno(err, "ENOENT", "ESRCH", "EACCES")) recordHandledError("e2e.env-harness.proc-fd", err);
-        }
-      }
-      return null;
-    } catch (err) {
-      if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("e2e.env-harness.proc-inspect", err);
-      return null;
-    }
-  }
-
-  if (process.platform === "darwin") {
-    const uidRes = Bun.spawnSync(["/bin/ps", "-o", "uid=", "-p", String(pid)]);
-    if (uidRes.exitCode !== 0) return null;
-    const procUid = Number(uidRes.stdout.toString("utf8").trim());
-    if (myUid >= 0 && procUid !== myUid) return null;
-    const startRes = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)]);
-    const argsRes = Bun.spawnSync(["/bin/ps", "-o", "args=", "-p", String(pid)]);
-    if (startRes.exitCode !== 0 || argsRes.exitCode !== 0) return null;
-    const startTicks = startRes.stdout.toString("utf8").trim();
-    const args = argsRes.stdout.toString("utf8").trim();
-    if (!startTicks) return null;
-    if (containsSandboxPath(args)) return { startTicks };
-    if (existsSync("/usr/sbin/lsof")) {
-      const lsofRes = Bun.spawnSync(["/usr/sbin/lsof", "-nP", "-w", "-p", String(pid), "-F", "n"]);
-      if (lsofRes.exitCode === 0 && containsSandboxPath(lsofRes.stdout.toString("utf8"))) {
-        return { startTicks };
-      }
-    }
-  }
-  return null;
-}
-
-async function stopDetachedSandboxProcess(pid: number, boxDir: string): Promise<void> {
-  const initial = inspectSandboxOwnedProcess(pid, boxDir);
-  if (!initial) return;
-  try {
-    if (inspectSandboxOwnedProcess(pid, boxDir)?.startTicks === initial.startTicks) {
-      process.kill(pid, "SIGTERM");
-    }
-  } catch (err) {
-    if (isErrno(err, "ESRCH")) return;
-    throw err;
-  }
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
-    const current = inspectSandboxOwnedProcess(pid, boxDir);
-    if (!current || current.startTicks !== initial.startTicks) return;
-    await Bun.sleep(50);
-  }
-  const stillSame = inspectSandboxOwnedProcess(pid, boxDir);
-  if (stillSame && stillSame.startTicks === initial.startTicks) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch (err) {
-      if (!isErrno(err, "ESRCH")) throw err;
-    }
-    for (let i = 0; i < 20; i++) {
-      const after = inspectSandboxOwnedProcess(pid, boxDir);
-      if (!after || after.startTicks !== initial.startTicks) break;
-      await Bun.sleep(50);
-    }
-  }
-}
-
 /** Creates an isolated temp-HOME sandbox with stubbed OS tools (`claude`, `gh`, `sudo`, `systemctl`). */
 export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: string; seatdPinFile?: string }): EnvSandbox {
   const box = makeSandbox("splice-env-e2e-");
@@ -553,6 +455,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   const javaBinDir = resolveJavaBinDir();
   const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
   const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
+
+  const stopDetached = installOwnedNohup(tools);
 
   // Stub `claude` so install.sh preflight and doctor never depend on host Claude Code.
   writeStub(
@@ -779,59 +683,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
-    const live = [...trackedProcs].filter((p) => p.exitCode === null);
-    const livePids = new Set(live.map((p) => p.pid));
-    let healthPid: number | undefined;
-    try {
-      const probe = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
-      if (probe.ok) {
-        const body = (await probe.json()) as { pid?: number; process?: { pid?: number } };
-        const candidate = body.pid ?? body.process?.pid;
-        if (typeof candidate === "number") healthPid = candidate;
-      }
-    } catch (err) {
-      recordHandledError("e2e.env-harness.stop-daemon-probe", err);
-    }
-
-    // Never send the management bearer key to a listener unless its PID matches a live Subprocess handle we own.
-    const mgmtKeyFile = join(state, "mgmt-key");
-    if (healthPid !== undefined && livePids.has(healthPid) && existsSync(mgmtKeyFile)) {
-      try {
-        const key = readFileSync(mgmtKeyFile, "utf8").trim();
-        if (key.length > 0) {
-          await fetch(`http://127.0.0.1:${controlPort}/api/daemon/shutdown`, {
-            method: "POST",
-            headers: { authorization: `Bearer ${key}` },
-            signal: AbortSignal.timeout(1000),
-          });
-        }
-      } catch (err) {
-        recordHandledError("e2e.env-harness.stop-daemon-shutdown", err);
-      }
-    }
-
-    for (const proc of live) {
-      if (proc.exitCode === null) proc.kill("SIGTERM");
-    }
-    const deadline = Date.now() + 5_000;
-    for (const proc of live) {
-      if (proc.exitCode !== null) continue;
-      const remaining = Math.max(0, deadline - Date.now());
-      if (remaining > 0) {
-        await Promise.race([proc.exited, Bun.sleep(remaining)]);
-      }
-      if (proc.exitCode === null) {
-        proc.kill("SIGKILL");
-        await proc.exited;
-      }
-    }
+    await Promise.all([stopDetached(), ...Array.from(trackedProcs, stopChild)]);
     trackedProcs.clear();
-
-    // If a restart, rollback, or cold-start spawned a detached daemon on our port (not in trackedProcs), stop it
-    // ONLY after kernel verification proves it belongs to our UID and this sandbox's box.dir (re-checking startTicks).
-    if (healthPid !== undefined && !livePids.has(healthPid)) {
-      await stopDetachedSandboxProcess(healthPid, box.dir);
-    }
   };
 
   const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
@@ -867,8 +720,12 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const cleanup = async () => {
-    await stopDaemon();
     restoreManagedDirWritable();
+    try {
+      await stopDaemon();
+    } catch (err) {
+      throw new Error(`sandbox ${box.dir} kept: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
     rmSync(box.dir, { recursive: true, force: true });
   };
 

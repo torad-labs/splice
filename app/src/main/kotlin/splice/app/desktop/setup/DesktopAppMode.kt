@@ -145,7 +145,12 @@ internal class DesktopAppMode(
             repair.retire(library.config)
             return true
         }
-        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config)
+        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config) { hybrid ->
+            records.update { current ->
+                val captured = current.appLibrary?.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+                current.copy(appLibrary = captured)
+            }
+        }
         val doorChanged = library.doorOf(id) != door
         if (!doorChanged && !clearedHybrid) return false
         if (doorChanged) library.rewrite(id, door, laid)

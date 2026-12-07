@@ -362,17 +362,13 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopTreeCopy.kt" to
         mapOf("Files.copy(" to 1, "Files.createSymbolicLink(" to 1, "Files.move(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppLock.kt" to mapOf("FileChannel.open(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppRetirement.kt" to mapOf(
-        "Files.createLink(" to 1,
-        "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 2,
-    ),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppRetirement.kt" to mapOf("Files.move(" to 2),
     "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppStaging.kt" to mapOf(
         "Files.copy(" to 1,
-        "Files.createTempFile(" to 2,
+        "Files.createLink(" to 1,
+        "Files.createTempFile(" to 3,
         "Files.move(" to 2,
-        "Files.newByteChannel(" to 1,
-        "Files.writeString(" to 1,
+        "Files.writeString(" to 2,
     ),
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),

@@ -50,12 +50,13 @@ class SideBySideLaunchersTest {
 
             // User-authored file without splice marker is never overwritten or removed
             Files.createDirectories(path.parent)
-            Files.writeString(path, "[Desktop Entry]\nName=Custom\n")
+            val custom = "[Desktop Entry]\n# Managed by splice-tools, not Splice\nName=Custom\n"
+            Files.writeString(path, custom)
             val skipped = launchers.installDesktopApp()
             assertTrue(skipped is AppLauncherInstall.Skipped, skipped.toString())
             assertEquals(null, launchers.refreshIfManaged())
             assertFalse(launchers.removeIfManaged())
-            assertTrue(Files.exists(path))
+            assertEquals(custom, Files.readString(path))
         }
     }
 

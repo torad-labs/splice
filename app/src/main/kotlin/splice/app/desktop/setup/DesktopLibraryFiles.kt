@@ -18,6 +18,13 @@ internal class DesktopLibraryFiles {
     /** [file]'s text, or null when there is no such file. */
     fun text(file: Path): String? = file.takeIf(Files::exists)?.let(Files::readString)
 
+    /** Read only regular, unlinked files into the durable recovery record. */
+    fun snapshotText(path: Path): String? {
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("not a regular file: $path")
+        return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).bufferedReader().use { it.readText() }
+    }
+
     /** [file] read as a JSON object; null when there is no such file or it holds no JSON object. */
     fun read(file: Path): JsonObject? = text(file)?.let(::parsed)
 

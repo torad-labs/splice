@@ -313,8 +313,11 @@ async function recut(original: Bundle, candidate: Bundle) {
         await launch(savedDir, "original");
         await launch(after.live, "candidate");
       } finally {
-        for (const launched of running) await launched.stop();
+        // The sandbox goes even when a launched stand-in will not stop, and every stand-in is asked before it does.
+        const stops = await Promise.allSettled(running.map((launched) => launched.stop()));
         await sb.cleanup();
+        const refused = stops.find((stop) => stop.status === "rejected");
+        if (refused) throw (refused as PromiseRejectedResult).reason;
       }
     }
   } finally { server.stop(true); }
@@ -467,21 +470,38 @@ test.skipIf(!procEvidence)("a saved seatd launched directly shows which build ra
   }
 }, 60_000);
 
-test.skipIf(!procEvidence)("the sandbox ends the daemon that answers on its port, whoever started it", async () => {
-  // A daemon that a restart or a rollback starts is not the sandbox's own child: only /health's pid names it.
+test("sandbox stop ends a detached launch without trusting the control listener", async () => {
   const sb = createEnvSandbox({ gatewayVersion: "0.7.0", versionUrl: "http://127.0.0.1:1/v0.7.0" });
+  const forgotten: Array<ReturnType<typeof Bun.spawn>> = [];
+  const impostors: Array<ReturnType<typeof Bun.serve>> = [];
   try {
     writeFileSync(join(sb.state, "mgmt-key"), "fixture-management-key");
     const jar = join(sb.box.dir, "splice.jar");
     await stubJar(jar, fingerprintOf("harness"));
-    const daemon = Bun.spawn([process.execPath, join(import.meta.dir, "../fixtures/recut-daemon.ts"), "--jar", jar, "--port", String(sb.controlPort), "--state", sb.state],
-      { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+    const wrapper = Bun.spawn([join(sb.tools, "nohup"), process.execPath, join(import.meta.dir, "../fixtures/recut-daemon.ts"),
+      "--jar", jar, "--port", String(sb.controlPort), "--state", sb.state],
+      { env: sb.env(), stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+    forgotten.push(wrapper);
     const serving = await awaitServing(sb.controlPort, sb.state);
-    expect(serving.pid).toBe(daemon.pid);
-    // The harness holds no pid for it; it must learn it from the daemon.
     await sb.stopDaemon();
     expect(await gone(serving.pid), "the daemon outlived the sandbox's stop").toBe(true);
+
+    // A bystander whose cwd is inside the sandbox, and an impostor that answers on the control port with the
+    // bystander's pid: neither was started by the sandbox, and the management key must never reach the impostor.
+    const bystander = Bun.spawn(["sleep", "60"], { cwd: sb.box.work, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    forgotten.push(bystander);
+    const seen: Array<string | null> = [];
+    impostors.push(Bun.serve({ hostname: "127.0.0.1", port: sb.controlPort, fetch(request) {
+      seen.push(request.headers.get("authorization"));
+      return Response.json({ ok: true, version: "0.7.0", pid: bystander.pid });
+    } }));
+    await sb.stopDaemon();
+    expect(alive(bystander.pid), "the sandbox ended a process it did not launch").toBe(true);
+    expect(seen, "teardown must not contact the listener at all").toEqual([]);
   } finally {
+    for (const impostor of impostors) impostor.stop(true);
+    for (const proc of forgotten) if (proc.exitCode === null) proc.kill("SIGKILL");
+    await Promise.all(forgotten.map((proc) => proc.exited));
     await sb.cleanup();
   }
 }, 60_000);

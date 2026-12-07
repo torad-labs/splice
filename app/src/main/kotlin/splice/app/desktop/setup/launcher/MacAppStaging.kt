@@ -6,15 +6,12 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
@@ -33,29 +30,26 @@ internal object MacAppStaging {
         }
     }
 
-    /** Atomically creates a brand-new `0644` file via `O_CREAT | O_EXCL` (`CREATE_NEW`), returning false without
-     *  touching the destination if a concurrent writer created an entry first. */
+    /** Publish complete bytes with link(2), never replacing a concurrent claimant. */
     fun writeExclusiveNewFile(dest: Path, content: String): Boolean {
         val parent = dest.parent?.takeIf(MacAppBundleFiles::isRealDir)
             ?: throw IOException("refusing to write through non-directory parent for $dest")
-        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        val staged = Files.createTempFile(parent, ".splice-desktop-", ".tmp")
         return try {
-            Files.newByteChannel(
-                parent.resolve(dest.fileName),
-                setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
-            ).use { channel ->
-                val buf = ByteBuffer.wrap(bytes)
-                while (buf.hasRemaining()) channel.write(buf)
+            Files.writeString(staged, content)
+            MacAppMarker.applyPosixPerms(staged, MacAppPermissions.readPerms)
+            val publication = DesktopPublication { Files.createLink(dest, staged) }
+            if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+                MacAppRetirement.displaceManagedDesktop(dest, publication)
+            } else {
+                publication.publish()
+                true
             }
-            MacAppMarker.applyPosixPerms(dest, MacAppPermissions.readPerms)
-            true
         } catch (collision: FileAlreadyExistsException) {
             HandledFailures.record("desktop.launchers.exclusive_file_collision", collision)
             false
-        } catch (failure: IOException) {
-            Cancellables.runCatchingBestEffort { Files.deleteIfExists(dest) }
-                .onFailure { HandledFailures.record("desktop.launchers.cleanup_exclusive_file", it) }
-            throw failure
+        } finally {
+            Files.deleteIfExists(staged)
         }
     }
 

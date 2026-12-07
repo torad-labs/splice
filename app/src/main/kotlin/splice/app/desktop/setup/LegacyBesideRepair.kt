@@ -52,9 +52,9 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
 
     private fun readSnapshot(config: DesktopAppConfig): SnapshotRead {
         val made = !Files.isDirectory(config.library, LinkOption.NOFOLLOW_LINKS)
-        val raw = files.text(config.meta)
+        val raw = files.snapshotText(config.meta)
         val meta = raw?.let(files::parsed)
-        val legacyConfigRaw = DesktopConfigId.safeFile(config, LEGACY_SIDE_BY_SIDE_ID)?.let(files::text)
+        val legacyConfigRaw = DesktopConfigId.safeFile(config, LEGACY_SIDE_BY_SIDE_ID)?.let(files::snapshotText)
         val (cleanMeta, metaBefore, rawBeforeLegacy) = cleanSnapshot(config, raw, meta, legacyConfigRaw)
         return SnapshotRead(
             made = made,
@@ -91,8 +91,7 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         val userChangedSelection = rawApplied != id && rawApplied != LEGACY_SIDE_BY_SIDE_ID
         return when {
             userChangedSelection -> displacedRecord(config, id, withRaw, snap.cleanMeta, hybrid)
-            hybrid != null && !withRaw.replacedHybridCaptured ->
-                withRaw.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+            hybrid != null -> withRaw.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
             else -> withRaw
         }
     }
@@ -172,7 +171,11 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
     ) {
         val beforeObj = held.metaBefore?.let(files::parsed)
         val removed = config.withoutSplice(meta, id, held.replacedApplied)
-        val restored = restoreNullAndHybrid(config, held, removed, beforeObj, targetHybrid)
+        val restored = if (config.applied(meta) == id) {
+            restoreNullAndHybrid(held, removed, beforeObj, targetHybrid)
+        } else {
+            removed
+        }
         if (held.metaBefore == null && config.empty(restored)) {
             Files.deleteIfExists(config.meta)
         } else {
@@ -181,13 +184,11 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
     }
 
     private fun restoreNullAndHybrid(
-        config: DesktopAppConfig,
         held: DesktopAppRecord,
         removed: JsonObject,
         beforeObj: JsonObject?,
         targetHybrid: JsonElement?,
     ): JsonObject {
-        if (config.applied(removed) != null) return removed
         val keepExplicitNull = held.replacedApplied == null &&
             beforeObj != null &&
             APPLIED_ID_KEY in beforeObj &&
@@ -201,9 +202,10 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
     }
 
     /** Strips a stale `hybridPointer` from [config]'s `_meta.json` when present; returns true if rewritten. */
-    fun clearHybridPointer(config: DesktopAppConfig): Boolean {
+    fun clearHybridPointer(config: DesktopAppConfig, beforeClear: HybridRecovery = HybridRecovery {}): Boolean {
         val meta = files.read(config.meta) ?: return false
-        if (HYBRID_POINTER_KEY !in meta) return false
+        val hybrid = meta[HYBRID_POINTER_KEY] ?: return false
+        beforeClear.save(hybrid)
         files.write(config.meta, JsonObject(meta - HYBRID_POINTER_KEY))
         return true
     }
@@ -265,3 +267,7 @@ private data class SnapshotRead(
     val rawBeforeLegacy: String?,
     val legacyConfigRaw: String?,
 )
+
+internal fun interface HybridRecovery {
+    fun save(hybrid: JsonElement)
+}

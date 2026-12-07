@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import splice.app.desktop.record.DesktopAppRecord
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
@@ -163,8 +165,11 @@ class LegacyBesideRepairTest {
         }
     }
 
-    @Test
-    fun `repeated desktop enable after user sets a new hybridPointer restores that hybridPointer on off`(
+    @ParameterizedTest
+    @CsvSource("false,false", "true,false", "true,true")
+    fun `repeated desktop enable restores the latest hybrid with or without a lingering Splice appliedId`(
+        keepSpliceId: Boolean,
+        refresh: Boolean,
         @TempDir tmp: Path,
     ) {
         val home = Files.createDirectories(tmp.resolve("home"))
@@ -181,12 +186,13 @@ class LegacyBesideRepairTest {
                 app.putIn(door)
                 val spliceId = requireNotNull(records.get().appId)
 
+                val applied = if (keepSpliceId) "\"$spliceId\"" else "null"
                 Files.writeString(
                     config.meta,
-                    """{"appliedId":null,"hybridPointer":{"mode":"v2"},""" +
+                    """{"appliedId":$applied,"hybridPointer":{"mode":"v2"},""" +
                         """"entries":[{"id":"$spliceId","name":"splice"}]}""",
                 )
-                app.putIn(door)
+                if (refresh) app.refreshed(door) else app.putIn(door)
                 assertTrue(app.takeOut())
                 val restored = requireNotNull(DesktopLibraryFiles().read(config.meta))
                 assertTrue(
@@ -195,6 +201,20 @@ class LegacyBesideRepairTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `snapshot refuses a linked legacy configuration without taking ownership`(@TempDir home: Path) {
+        val config = DesktopAppConfig(env = EnvReader { null }, osName = "Linux", baseDir = home)
+        Files.createDirectories(config.library)
+        val link = config.file(LEGACY_SIDE_BY_SIDE_ID)
+        val outside = Files.writeString(home.resolve("outside"), "foreign")
+        Files.createSymbolicLink(link, outside)
+        assertThrows(IOException::class.java) {
+            LegacyBesideRepair().preparePutIn(config, SIDE_BY_SIDE_CONFIG_ID, held = null)
+        }
+        assertTrue(Files.isSymbolicLink(link))
+        assertEquals("foreign", Files.readString(outside))
     }
 
     @Test

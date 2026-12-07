@@ -1370,10 +1370,15 @@ if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/
   echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
   echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
 fi
+managed_mac_launcher() {
+  local app="$1" marker="$1/Contents/.splice-managed"
+  [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$marker" ] && [ -f "$marker" ] &&
+    awk 'NF { ok=($0 == "managed by splice"); exit } END { exit !ok }' "$marker"
+}
 _mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
 if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
-  if [ -f "$_mac_apps_dir/Claude (Splice).app/Contents/.splice-managed" ] ||
-    [ -f "$HOME/Applications/Claude (Splice).app/Contents/.splice-managed" ]; then
+  if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
+    managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
     echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') runs Claude Desktop on"
     echo "        Splice beside your own ('splice desktop on' puts your regular Desktop on Splice instead)."
   else

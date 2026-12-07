@@ -8,6 +8,7 @@ import splice.app.desktop.setup.SIDE_BY_SIDE_DIR_NAME
 import splice.app.desktop.setup.SIDE_BY_SIDE_WM_CLASS
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -20,17 +21,13 @@ internal object LauncherTemplates {
             (Files.exists(parent, LinkOption.NOFOLLOW_LINKS) && !MacAppBundleFiles.isRealDir(parent))
         when {
             unsafeParent -> AppLauncherInstall.Skipped("refusing non-directory applications root for $target")
-            !Files.exists(target, LinkOption.NOFOLLOW_LINKS) -> createNewLinuxDesktop(target, parent, spliceBin)
-            !MacAppMarker.isManagedDesktopFile(target) ->
+            Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !MacAppMarker.isManagedDesktopFile(target) ->
                 AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
-            else -> {
-                MacAppStaging.writeStagedFile(target, linuxDesktopEntry(spliceBin), sharedReadable = true)
-                AppLauncherInstall.Installed(target)
-            }
+            else -> createNewLinuxDesktop(target, parent, spliceBin)
         }
     } catch (failure: IOException) {
         HandledFailures.record("desktop.launchers.install_linux_desktop", failure)
-        AppLauncherInstall.Skipped("could not write desktop launcher at $target")
+        AppLauncherInstall.Skipped("could not write desktop launcher at $target: ${SafeFailureText.render(failure)}")
     }
 
     private fun createNewLinuxDesktop(target: Path, parent: Path, spliceBin: Path): AppLauncherInstall {

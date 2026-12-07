@@ -51,7 +51,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("setup not needed when providers exist") },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
+        assertTrue("Claude (Splice) gateway mode" in said, said.toString())
         assertTrue("splice desktop off" in said, said.toString())
         assertTrue("splice launch claude-desktop" in said, said.toString())
         assertTrue(seatd.installed() != null, said.toString())
@@ -76,7 +76,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("unused") },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
+        assertTrue("Claude (Splice) gateway mode" in said, said.toString())
         assertTrue("Left Claude Desktop unchanged" in said, said.toString())
         assertFalse(desktopEnabled)
         assertEquals(null, seatd.installed())
@@ -95,7 +95,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("must not run non-interactively") },
         )
         assertEquals(0, cmd.run(showOnly = true))
-        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
+        assertTrue("Claude (Splice) gateway mode" in said, said.toString())
         assertTrue("splice desktop on" in said, said.toString())
 
         said.clear()
@@ -148,31 +148,44 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             },
         )
         assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("two ways to run Claude Desktop on Splice" in said, said.toString())
+        assertTrue("Claude (Splice) gateway mode" in said, said.toString())
         assertTrue(setupRan)
     }
 
     @Test
-    fun `interactive offer upgrades stale SIDE_BY_SIDE installs to full gateway mode`() = inHome {
-        val said = StringBuilder()
-        val seatd = SeatdRehearsal(env).installer()
-        var desktopEnabled = false
-        val cmd = DesktopOfferCommand(
-            env = env,
-            prompts = prompts(said, console = true, answer = true),
-            seatd = seatd,
-            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.SIDE_BY_SIDE) },
-            providersProbe = ProvidersConfiguredProbe { true },
-            desktopOn = DesktopOn {
-                desktopEnabled = true
-                true
-            },
-            setupRunner = SetupFallback { error("providers already configured") },
-        )
-        assertEquals(0, cmd.run(showOnly = false))
-        assertTrue("from side-by-side to full Splice gateway mode" in said, said.toString())
-        assertTrue(desktopEnabled, said.toString())
-    }
+    fun `no-ops silently when already in isolated SIDE_BY_SIDE gateway mode and offers upgrade for STANDARD`() =
+        inHome {
+            val said = StringBuilder()
+            val seatd = SeatdRehearsal(env).installer()
+            val alreadyIsolated = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = true),
+                seatd = seatd,
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.SIDE_BY_SIDE) },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn { error("SIDE_BY_SIDE is already enabled") },
+                setupRunner = SetupFallback { error("not expected") },
+            )
+            assertEquals(0, alreadyIsolated.run(showOnly = false))
+            assertEquals("", said.toString())
+
+            var desktopEnabled = false
+            val legacyStandard = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = true),
+                seatd = seatd,
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.STANDARD) },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn {
+                    desktopEnabled = true
+                    true
+                },
+                setupRunner = SetupFallback { error("providers already configured") },
+            )
+            assertEquals(0, legacyStandard.run(showOnly = false))
+            assertTrue("older Code-tab door to Claude (Splice) gateway mode" in said, said.toString())
+            assertTrue(desktopEnabled, said.toString())
+        }
 
     private fun desktop(mode: DesktopMode, program: Path? = Path.of("/usr/bin/claude-desktop")) = DesktopFacts(
         program = program,

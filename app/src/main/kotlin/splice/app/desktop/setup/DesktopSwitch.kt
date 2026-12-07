@@ -69,7 +69,11 @@ internal class DesktopSwitch(
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
 
-    suspend fun on(model: String?, allowWithoutSeatd: Boolean = false): DesktopAct = lock.withLock {
+    suspend fun on(
+        model: String?,
+        allowWithoutSeatd: Boolean = false,
+        replaceDefault: Boolean = false,
+    ): DesktopAct = lock.withLock {
         if (!allowWithoutSeatd && !seatdInstalled()) {
             return@withLock DesktopAct.Refused(
                 status = HttpStatus.CONFLICT,
@@ -80,15 +84,22 @@ internal class DesktopSwitch(
         }
         val lineup = providers.lineup()
         val named = model?.let { picked(lineup, it) ?: it }
-        refusal(lineup, named)?.let { return@withLock it }
+        refusal(lineup, named, replaceDefault)?.let { return@withLock it }
         val (chosen, why) = starting.of(lineup, named)
         chosen?.let { picked(lineup, it) } ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
         val tidied = settingsTidy.tidied()
-        val replaced = app.putIn(door)
-        records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
-        app.publish(door, lineup, chosen)
-        val said = "Claude Desktop is set up on splice: all of it (Chat, Cowork and the Code tab) runs on the door " +
-            "at $door, with nothing to paste.$replaced $REOPEN$tidied"
+        val said = if (replaceDefault) {
+            val replaced = app.putIn(door)
+            records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
+            app.publish(door, lineup, chosen)
+            "Claude Desktop is set up on splice: all of it (Chat, Cowork and the Code tab) runs on the door " +
+                "at $door, with nothing to paste.$replaced $REOPEN$tidied"
+        } else {
+            app.putInIsolated(door)
+            records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
+            app.publish(door, lineup, chosen)
+            "$ISOLATED_ON_SAID$tidied"
+        }
         DesktopAct.Done(said, "$chosen ($why)")
     }
 
@@ -101,12 +112,12 @@ internal class DesktopSwitch(
 
     /** Why `on` must change nothing: no provider in the door, a `--model` not in it, or Desktop's library can't take
      *  splice's configuration. Null when it may go on. */
-    private fun refusal(lineup: DesktopLineup, model: String?): DesktopAct? {
+    private fun refusal(lineup: DesktopLineup, model: String?, replaceDefault: Boolean): DesktopAct? {
         val notServed = starting.refusal(lineup, model)
         val found = when {
             lineup.models.isEmpty() -> HttpStatus.CONFLICT to "no provider is in the door (${leftOut(lineup)})"
             notServed != null -> HttpStatus.BAD_REQUEST to notServed
-            else -> app.refusal()?.let { HttpStatus.CONFLICT to it }
+            else -> app.refusal(replaceDefault)?.let { HttpStatus.CONFLICT to it }
         }
         return found?.let { (status, why) -> DesktopAct.Refused(status, why) }
     }
@@ -203,9 +214,15 @@ private const val NOT_CURRENT = "Claude Desktop's configuration could not be kep
 // What `off` says of a door an older splice opened through Desktop's environment variables.
 private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's turns."
 
-// What `off` says when the door was opened only by side-by-side Claude (Splice).
+// What default `splice desktop on` says once isolated Claude (Splice) gateway mode is configured.
+private const val ISOLATED_ON_SAID =
+    "Claude (Splice) gateway mode is on. Open Claude (Splice) in Applications (or `splice launch claude-desktop`); " +
+        "your regular Claude Desktop stays untouched"
+
+// What `off` says when the door was opened for isolated Claude (Splice) gateway mode.
 private const val OFF_SIDE_BY_SIDE =
-    "Desktop is off: the door is closed. Run `splice launch claude-desktop` to reopen Claude (Splice)"
+    "Desktop is off: the door is closed. Run `splice desktop on` (or `splice launch claude-desktop`) to reopen " +
+        "Claude (Splice)"
 
 internal const val SEATD_MISSING_CODE = "seatd_missing"
 private const val SEATD_MISSING_REASON =

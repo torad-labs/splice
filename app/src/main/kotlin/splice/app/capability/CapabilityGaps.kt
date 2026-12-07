@@ -40,7 +40,7 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
 
     private fun desktop(): Gap? = Gap(
         GapKind.DESKTOP_STANDARD,
-        "Claude Desktop is on the older Code-tab-only door; `splice desktop on` puts all of Desktop on splice",
+        "Claude Desktop is on the older Code-tab-only door; `splice desktop on` sets up Claude (Splice) gateway mode",
     ).takeIf { facts.desktop.mode == DesktopMode.STANDARD }
 
     /** Claude Code's managed settings, an item wherever the files splice read, merged, do not give both keys
@@ -68,7 +68,8 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
             )
             d.program != null && d.mode == DesktopMode.OFF -> Gap(
                 GapKind.SIDE_BY_SIDE,
-                "Claude Desktop is installed: the Claude (Splice) launcher runs it on splice beside your own",
+                "Claude Desktop is installed: `splice desktop on` sets up Claude (Splice) gateway mode while leaving " +
+                    "your regular Claude Desktop untouched",
             )
             else -> null
         }

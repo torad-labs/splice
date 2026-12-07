@@ -25,8 +25,9 @@ internal class CapabilityTools(private val facts: Capabilities) {
     private fun desktop(): ToolReading? {
         val d = facts.desktop
         val uses = listOfNotNull(
-            "`splice desktop on`".takeIf { d.mode == DesktopMode.APP || d.mode == DesktopMode.STANDARD },
-            "`splice launch claude-desktop`".takeIf { d.mode == DesktopMode.SIDE_BY_SIDE },
+            "`splice desktop on`".takeIf {
+                d.mode == DesktopMode.APP || d.mode == DesktopMode.STANDARD || d.mode == DesktopMode.SIDE_BY_SIDE
+            },
             "the Claude (Splice) app launcher".takeIf { d.sideBySideApp },
         )
         val program = d.program
@@ -41,7 +42,7 @@ internal class CapabilityTools(private val facts: Capabilities) {
             uses.isEmpty() -> ToolReading(
                 DESKTOP_ROW,
                 ToolLevel.INFO,
-                "found ($program), not on splice; `splice launch claude-desktop` runs it beside your own",
+                "found ($program), not on splice; `splice desktop on` sets up Claude (Splice) gateway mode",
             )
             else -> ToolReading(DESKTOP_ROW, ToolLevel.OK, "found ($program), used by ${uses.joinToString(" and ")}")
         }

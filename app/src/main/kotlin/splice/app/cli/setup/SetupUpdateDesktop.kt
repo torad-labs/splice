@@ -5,7 +5,6 @@ import splice.app.capability.DesktopFacts
 import splice.app.capability.Gap
 import splice.app.capability.GapKind
 import splice.app.capability.WrapperSettings
-import splice.app.cli.desktop.APP_COSTS
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.cli.desktop.DesktopCommand
 import splice.app.desktop.setup.DesktopMode
@@ -66,9 +65,9 @@ internal class SetupUpdateDesktop(
     private val desktopOn: DesktopOn,
     private val checks: UpdateChecks,
 ) {
-    /** All of Claude Desktop on splice, offered where Desktop is installed and off splice or on the older door.
-     *  Never silently hides the offer when seatd is missing: explains that Desktop needs seatd and lets the user
-     *  opt in to install seatd and enable Desktop right here. */
+    /** Isolated Claude (Splice) gateway mode on splice, offered where Desktop is installed and off splice or on the
+     *  older Code-tab door. Never silently hides the offer when seatd is missing: explains that Desktop needs seatd
+     *  and lets the user opt in to install seatd and enable Claude (Splice) right here. */
     suspend fun desktop(desktop: DesktopFacts?): SetupUpdate.Outcome {
         val mode = desktop?.takeIf { it.program != null }?.mode
         if (mode == null || mode !in INSTALLABLE_DESKTOP_MODES) return SetupUpdate.Outcome(SetupOffer.NOTHING)
@@ -76,8 +75,7 @@ internal class SetupUpdateDesktop(
         frame.step(DESKTOP_REASSURANCE)
         return when {
             !seatd.installed() -> desktopNeedingSeatd()
-            !frame.confirm(question, mode == DesktopMode.STANDARD) || !confirmDesktopCosts() ->
-                SetupUpdate.Outcome(SetupOffer.DECLINED)
+            !frame.confirm(question, mode == DesktopMode.STANDARD) -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
                 SetupUpdate.Outcome(SetupOffer.DONE)
             else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
@@ -109,32 +107,22 @@ internal class SetupUpdateDesktop(
     }
 
     private suspend fun desktopNeedingSeatd(): SetupUpdate.Outcome {
-        frame.step("Claude Desktop on splice needs seatd for Code-tab Gemini and live model switching.")
-        val optIn = frame.confirm("Install seatd and enable Claude Desktop on splice?", false)
+        frame.step("Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.")
+        val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", false)
         return when {
             !optIn -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             !seatd.apply(SeatdChoice.OPTED_IN) -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
-            !confirmDesktopCosts() -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
                 SetupUpdate.Outcome(SetupOffer.DONE)
             else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
         }
     }
-
-    private fun confirmDesktopCosts(): Boolean {
-        frame.step(APP_COSTS)
-        val accepted = frame.confirm("Put Claude Desktop on splice?", false)
-        if (!accepted) frame.step("Nothing was changed.")
-        return accepted
-    }
 }
 
-private val INSTALLABLE_DESKTOP_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
+private val INSTALLABLE_DESKTOP_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)
 
 private val DESKTOP_QUESTIONS = mapOf(
     DesktopMode.STANDARD to
-        "Move Claude Desktop from the older Code-tab door to all of Desktop on splice (`splice desktop on`)?",
-    DesktopMode.SIDE_BY_SIDE to
-        "Move Claude Desktop from side-by-side to all of Desktop on splice (`splice desktop on`)?",
-    DesktopMode.OFF to "Put all of Claude Desktop (Chat, Cowork, Code) on splice now (`splice desktop on`)?",
+        "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode (`splice desktop on`)?",
+    DesktopMode.OFF to "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?",
 )

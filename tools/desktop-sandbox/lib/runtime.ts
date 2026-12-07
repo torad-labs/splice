@@ -400,7 +400,7 @@ export async function desktopOn(state: SandboxState, model: string): Promise<voi
   const res = await fetch(`http://127.0.0.1:${state.controlPort}/api/desktop/on`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, allow_without_seatd: true }),
+    body: JSON.stringify({ model, allow_without_seatd: true, replace_default: true }),
   });
   if (!res.ok) throw new Error(`desktop on failed (${res.status}): ${await res.text()}`);
 }

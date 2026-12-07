@@ -37,7 +37,7 @@ internal enum class DesktopMode(val wire: String) {
     /** This mode in words, where [other] names the configuration that decides Desktop's provider in [OTHER]. */
     fun said(other: String?): String = when (this) {
         APP -> "on: all of Claude Desktop (Chat, Cowork and the Code tab) runs on splice"
-        SIDE_BY_SIDE -> "on via Claude (Splice) side-by-side (your own Claude Desktop stays on claude.ai)"
+        SIDE_BY_SIDE -> "on: Claude (Splice) gateway mode (your regular Claude Desktop stays untouched)"
         STANDARD -> STANDARD_SAID
         OTHER -> "another configuration decides Claude Desktop's provider ($other), so it does not use splice"
         OFF -> "off"
@@ -53,15 +53,53 @@ internal class DesktopAppMode(
     private val now: WallClockIso = WallClockIso { Instant.now().toString() },
 ) {
     /** Why splice's configuration can't be put in now, with nothing changed, or null when it can. */
-    fun refusal(): String? = library.refusal()
+    fun refusal(replaceDefault: Boolean = true): String? =
+        (if (replaceDefault) library else library.isolated).refusal()
 
     /** The model list Desktop's configuration is given for [lineup], [first] listed first: the one projection every
      *  configuration splice writes reads, so `on` and each republish publish the same 1M variants. */
     fun models(lineup: DesktopLineup, first: String?): JsonArray = DoorCatalog(lineup, desktop).inferenceModels(first)
 
-    /** Keep the applied gateway configuration aligned with the provider catalog, and given splice's policy. */
-    fun publish(door: String, lineup: DesktopLineup, first: String?): Boolean =
-        library.publish(door, models(lineup, first))
+    /** Keep every applied gateway configuration on [door] aligned with the provider catalog and given splice's policy. */
+    fun publish(door: String, lineup: DesktopLineup, first: String?): Boolean {
+        val projected = models(lineup, first)
+        return (listOf(library) + library.beside()).count { it.publish(door, projected) } > 0
+    }
+
+    /** Sets up the isolated `Claude (Splice)` gateway profile (`claude-splice/Claude-3p/configLibrary`) pointing at
+     *  [door] with valid UUID [SIDE_BY_SIDE_CONFIG_ID] and ensures the OS `Claude (Splice)` launcher, without creating
+     *  or touching primary `Claude-3p` (and restoring primary `Claude-3p` if an older takeover was recorded). */
+    fun putInIsolated(door: String) {
+        val record = records.get()
+        val prevId = record.appId
+        val prevHeld = record.appLibrary
+        if (prevId != null && prevHeld != null) {
+            library.takeOut(prevId, prevHeld)
+            records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
+        }
+        val laid = helper.lay(door)
+        val isolated = library.isolated
+        Files.createDirectories(checkNotNull(isolated.config.library.parent?.parent))
+        val files = DesktopLibraryFiles()
+        val repair = LegacyBesideRepair(files)
+        val applied = files.read(isolated.config.meta)?.let(isolated.config::applied)
+        val alreadyOnDoor = applied != null &&
+            DesktopConfigId.valid(applied) &&
+            isolated.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
+        if (alreadyOnDoor) {
+            repair.clearHybridPointer(isolated.config)
+            isolated.rewrite(applied, door, laid)
+        } else {
+            isolated.putIn(SIDE_BY_SIDE_CONFIG_ID, door, laid, held = null)
+        }
+        repair.retire(isolated.config)
+        repair.repairAll(library.beside(), door, helper, laidHelper = laid)
+        records.update { it.copy(configWrittenAt = now()) }
+        Cancellables.runCatchingBestEffort {
+            val launchers = SideBySideLaunchers(library.config.env, library.config.osName)
+            if (launchers.refreshManaged() is AppLauncherRefresh.Absent) launchers.installDesktopApp()
+        }.onFailure { HandledFailures.record("desktop.isolated.install_launcher", it) }
+    }
 
     /** splice's configuration put in for [door] and applied, and the helper laid. Answers the words for what it now
      *  stands in for: empty, or " It replaces <name> while splice is on; …." with a space before it. */
@@ -195,10 +233,11 @@ internal class DesktopAppMode(
     fun other(record: DesktopRecord = records.get()): String? =
         if (library.managed()) MANAGED_NAME else library.appliedOther(record.appId)
 
-    /** Whether Desktop has asked the door since splice last changed its configuration: null outside app mode, since
-     *  only app mode's requests say they are Desktop's. Desktop reads its configuration only at launch. */
+    /** Whether Desktop has asked the door since splice last changed its configuration: null outside gateway modes,
+     *  since only 3P gateway requests say they are Desktop's. Desktop reads its configuration only at launch. */
     fun relaunched(record: DesktopRecord = records.get()): Boolean? {
-        if (mode() != DesktopMode.APP) return null
+        val current = mode()
+        if (current != DesktopMode.APP && current != DesktopMode.SIDE_BY_SIDE) return null
         return record.seenSinceWritten()
     }
 }

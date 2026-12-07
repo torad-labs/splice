@@ -22,8 +22,8 @@ import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 
 internal const val DESKTOP_USAGE =
-    "[--json] | on [--model <id>] [--yes] | off | rotate-key | credential | launch <command> [args...] | " +
-        "acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
+    "[--json] | on [--model <id>] [--replace-default] [--yes] | off | rotate-key | credential | " +
+        "launch <command> [args...] | acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
 
 /** Whether the person said yes to a question asked on the terminal. */
 internal fun interface DesktopConfirm {
@@ -73,11 +73,12 @@ internal class DesktopCommand(
     }
 
     private suspend fun on(args: List<String>): Int {
-        val open = args - "--yes"
+        val replaceDefault = "--replace-default" in args
+        val open = args.filterNot { it == "--yes" || it == "--replace-default" }
         if (!verbs.canOpen(open)) return verbs.run(open)
         return when (val gate = resolveCompanion()) {
             is CompanionGate.Stop -> gate.exitCode
-            is CompanionGate.Proceed -> confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd)
+            is CompanionGate.Proceed -> confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd, replaceDefault)
         }
     }
 
@@ -128,8 +129,13 @@ internal class DesktopCommand(
         return accepted
     }
 
-    private suspend fun confirmAndEnable(open: List<String>, skipPrompt: Boolean, allowWithoutSeatd: Boolean): Int {
-        if (!skipPrompt) {
+    private suspend fun confirmAndEnable(
+        open: List<String>,
+        skipPrompt: Boolean,
+        allowWithoutSeatd: Boolean,
+        replaceDefault: Boolean,
+    ): Int {
+        if (replaceDefault && !skipPrompt) {
             out.line("splice: $DESKTOP_REASSURANCE")
             out.line("splice: $APP_COSTS")
             if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_TO_ASK)
@@ -138,15 +144,15 @@ internal class DesktopCommand(
                 return 1
             }
         }
-        return postDesktopOn(open.drop(1), allowWithoutSeatd)
+        return postDesktopOn(open.drop(1), allowWithoutSeatd, replaceDefault)
     }
 
-    private suspend fun postDesktopOn(rest: List<String>, allowWithoutSeatd: Boolean): Int {
-        val model = rest.takeIf { it.size == 2 && it.first() == "--model" }?.last()
-        val body = buildJsonObject {
-            if (model != null) put("model", model)
-            if (allowWithoutSeatd) put("allow_without_seatd", true)
-        }.toString()
+    private suspend fun postDesktopOn(
+        rest: List<String>,
+        allowWithoutSeatd: Boolean,
+        replaceDefault: Boolean,
+    ): Int {
+        val body = buildOnBody(rest, allowWithoutSeatd, replaceDefault)
         lastError = null
         val reply = client.posted("on", body) ?: return hooks.recoverRefusal(lastError.orEmpty(), out)
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
@@ -157,6 +163,15 @@ internal class DesktopCommand(
         return if (policyOutcome == ManagedPolicyOutcome.FAILED) 1 else 0
     }
 
+    private fun buildOnBody(rest: List<String>, allowWithoutSeatd: Boolean, replaceDefault: Boolean): String {
+        val model = rest.takeIf { it.size == 2 && it.first() == "--model" }?.last()
+        return buildJsonObject {
+            if (model != null) put("model", model)
+            if (allowWithoutSeatd) put("allow_without_seatd", true)
+            if (replaceDefault) put("replace_default", true)
+        }.toString()
+    }
+
     private sealed class CompanionGate {
         data class Proceed(val allowWithoutSeatd: Boolean) : CompanionGate()
 
@@ -164,28 +179,26 @@ internal class DesktopCommand(
     }
 }
 
-// The two ways to run Claude Desktop on Splice, said up front whenever Splice offers to turn on Claude Desktop
-// support, the separate app first: a person who is offered `splice desktop on` has to know there is a way that
-// leaves their own Claude Desktop alone, and what each of the two changes.
+// Upfront reassurance shown whenever Splice offers Claude Desktop support: default `splice desktop on` configures the
+// isolated `Claude (Splice)` gateway app while leaving regular Claude Desktop and its claude.ai sign-in untouched.
 internal const val DESKTOP_REASSURANCE: String =
-    "There are two ways to run Claude Desktop on Splice. `splice launch claude-desktop` opens Claude (Splice), a " +
-        "separate Claude Desktop on Splice's gateway with its own conversations; your own Claude Desktop and its " +
-        "claude.ai sign-in stay exactly as they are. `splice desktop on` puts your own Claude Desktop on the " +
-        "gateway instead, and `splice desktop off` puts it back in one command. Either way your existing " +
-        "conversations and settings are kept, and Splice backs up managed settings before it installs the " +
-        "Code-tab wrapper and seatd."
+    "`splice desktop on` sets up Claude (Splice) gateway mode: an isolated Claude Desktop app on Splice's gateway " +
+        "(with its own launcher in Applications, or `splice launch claude-desktop`) while your regular Claude " +
+        "Desktop and claude.ai sign-in stay untouched. Your existing conversations and settings are kept, Splice " +
+        "backs up managed settings before installing the Code-tab wrapper and seatd, and `splice desktop off` turns " +
+        "it off in one command."
 
-// What putting Desktop on splice costs, said before it changes anything (desktop-full, outcome 1).
+// What replacing regular Claude Desktop (`--replace-default`) costs, said only when explicitly requested.
 internal const val APP_COSTS: String =
-    "all of Claude Desktop will run on splice: Chat and Cowork too, not only the Code tab. " +
+    "all of your default Claude Desktop will run on splice: Chat and Cowork too, not only the Code tab. " +
         "Your conversations are kept on this computer, not in your claude.ai account. Remote Control and " +
         "Anthropic's cloud environments are not offered, and SSH sessions can't reach splice, which listens on " +
         "this computer only. `splice desktop off` puts it back."
 
-private const val DESKTOP_QUESTION = "Put Claude Desktop on splice? [y/N] "
+private const val DESKTOP_QUESTION = "Put your default Claude Desktop on splice? [y/N] "
 
 private const val NO_TERMINAL_TO_ASK = "there is no terminal to ask on, so nothing was changed; run " +
-    "`splice desktop on --yes` to go on"
+    "`splice desktop on --replace-default --yes` to go on"
 
 private const val NO_TERMINAL_FOR_SEATD = "there is no terminal to ask about seatd on, so nothing was changed; run " +
     "`splice desktop on` in a terminal, or `splice setup --update` first"

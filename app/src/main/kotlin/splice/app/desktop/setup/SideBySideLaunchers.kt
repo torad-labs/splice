@@ -252,8 +252,11 @@ private object MacFallbackOutcomes {
 
 private object LauncherPaths {
     fun linuxDesktopEntryPath(env: EnvReader): Path {
-        val dataHome = env(XDG_DATA_HOME)?.takeIf { it.isNotBlank() }?.let(Path::of)
-            ?: UserHome.dir(env).resolve(".local").resolve("share")
+        val home = UserHome.dir(env).toAbsolutePath().normalize()
+        val configured = env(XDG_DATA_HOME)?.takeIf { it.isNotBlank() }
+            ?.let { Path.of(it).toAbsolutePath().normalize() }
+        val dataHome = configured?.takeUnless { isUnderTempRoot(home) && !isUnderTempRoot(it) }
+            ?: home.resolve(".local").resolve("share")
         return dataHome.resolve("applications").resolve(SIDE_BY_SIDE_DESKTOP_FILE)
     }
 

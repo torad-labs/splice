@@ -73,17 +73,14 @@ internal class DesktopOfferCommand(
 
     private suspend fun offerEnableNow(mode: DesktopMode): Int {
         val question = when (mode) {
-            DesktopMode.STANDARD -> "Move Claude Desktop to full Splice support now (`splice desktop on`)?"
-            DesktopMode.SIDE_BY_SIDE ->
-                "Move Claude Desktop from side-by-side to full Splice gateway mode now (`splice desktop on`)?"
-            DesktopMode.OFF, DesktopMode.APP, DesktopMode.OTHER ->
-                "Turn on Claude Desktop support now (`splice desktop on`)?"
+            DesktopMode.STANDARD ->
+                "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now " +
+                    "(`splice desktop on`)?"
+            DesktopMode.OFF, DesktopMode.APP, DesktopMode.SIDE_BY_SIDE, DesktopMode.OTHER ->
+                "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
         }
         if (!prompts.frame.confirm(question, false)) {
-            prompts.frame.step(
-                "Left Claude Desktop unchanged; run `splice desktop on` anytime, or `splice launch claude-desktop` " +
-                    "for side-by-side.",
-            )
+            prompts.frame.step("Left Claude Desktop unchanged; run `splice desktop on` anytime.")
             return 0
         }
         if (!seatdStep.installed() && !seatdStep.apply(SeatdChoice.OPTED_IN)) {
@@ -120,4 +117,4 @@ internal class DesktopOfferCommand(
     }
 }
 
-private val OFFERABLE_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.SIDE_BY_SIDE)
+private val OFFERABLE_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)

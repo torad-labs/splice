@@ -58,7 +58,7 @@ class SetupUpdateTest {
     }
 
     @Test
-    fun `on macOS with Claude Desktop found, claude-splice and Claude (Splice) app are pre-selected by default`(
+    fun `on macOS with Claude Desktop found, only claude-splice is pre-selected by default while app is opt-in`(
         @TempDir home: Path,
     ) {
         var receivedDefaults: Set<String> = emptySet()
@@ -73,8 +73,8 @@ class SetupUpdateTest {
         val choice = UserHome.within(home) {
             SetupLaunchers(EnvReader { null }, osName = "Mac OS X").offer(macPrompts, desktop())
         }
-        assertEquals(setOf(OPT_CLI, OPT_DESKTOP_APP), receivedDefaults)
-        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = true), choice)
+        assertEquals(setOf(OPT_CLI), receivedDefaults)
+        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = false), choice)
     }
 
     @Test

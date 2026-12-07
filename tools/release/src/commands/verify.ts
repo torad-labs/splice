@@ -27,8 +27,19 @@ import { launcherRehearsal } from "../lib/launcher.ts";
 import { seatdFixture } from "../../test/seatd-fixture.ts";
 import { fetchSeatdAssets } from "../lib/seatd.ts";
 import { shimPath } from "../lib/shim.ts";
-import { commentDecoy, parseWorkflow, prereleaseProblem, releaseFilesProblem, stageStepProblem, tagMutantEnv, type Workflow } from "../lib/workflow.ts";
+import {
+  commentDecoy,
+  HUB_LINK_EXCLUDES,
+  parseWorkflow,
+  prereleaseProblem,
+  releaseFilesProblem,
+  releaseGateProblem,
+  stageStepProblem,
+  tagMutantEnv,
+  type Workflow,
+} from "../lib/workflow.ts";
 import { accept } from "./accept.ts";
+import { hub } from "./hub.ts";
 
 export const usage =
   "verify                               the release rehearsal: install.sh, the launch shim, release.yml, the stage/accept mutants, then stage + accept for real";
@@ -99,7 +110,7 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
   const workflowText = readFileSync(workflowPath, "utf8");
   const workflow = parseWorkflow(workflowText);
   if (workflow instanceof Error) return fail(workflow.message);
-  for (const problem of [prereleaseProblem(workflow), stageStepProblem(workflow)]) {
+  for (const problem of [prereleaseProblem(workflow), stageStepProblem(workflow), releaseGateProblem(workflow)]) {
     if (problem) return fail(problem);
   }
   // The mutant that keeps the parse honest: the gated line moved into a comment satisfies a TEXT
@@ -108,6 +119,14 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
   if (decoy instanceof Error) return fail(decoy.message);
   if (stageStepProblem(decoy) === null) {
     return fail("release verify: comment-decoy mutant unexpectedly passed — the stage-step check cannot fail");
+  }
+
+  leg("place qualified hub pair");
+  // Place the committed, hash-verified MCP hub binaries once and skip Kotlin/Native release linking (`HUB_LINK_EXCLUDES`)
+  // on every `:app:stageRelease` call below, matching `release.yml`: a runner-linked binary embeds checkout paths that
+  // cannot match `tools/release/mcp-hub.sha256`, and linking both release binaries inside the rehearsal JVM OOMs heap.
+  if (hub(["place"], repoRoot) !== 0) {
+    return fail("release verify: placing the qualified MCP hub pair failed");
   }
 
   leg("the tag gate");
@@ -119,7 +138,7 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
     ["v0.0.0-mismatch", "does not match package version"],
   ];
   for (const [tag, reason] of tagMutants) {
-    const mutant = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel"], tagMutantEnv(tag));
+    const mutant = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], tagMutantEnv(tag));
     if (mutant.ok) return fail(`release verify: invalid release tag unexpectedly passed: ${tag}`);
     if (!mutant.output.includes(reason)) {
       return fail(`release verify: ${tag} failed for the wrong reason (expected "${reason}")\n${mutant.output}`);
@@ -142,7 +161,7 @@ async function stageAndAccept(repoRoot: string, version: string, workflow: Workf
   const companions = join(scratch, "seatd");
   const distDir = join(scratch, "dist");
   await fetchSeatdAssets(pin, companions, fetcher);
-  const staged = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel"], {
+  const staged = gradle(repoRoot, ["-q", ":app:stageRelease", "--no-parallel", ...HUB_LINK_EXCLUDES], {
     SPLICE_RELEASE_TAG: `v${version}`,
     SPLICE_SEATD_ASSETS: companions,
     SPLICE_RELEASE_DIST: distDir,
@@ -194,6 +213,18 @@ function verifyStaged(repoRoot: string, version: string, workflow: Workflow, dis
   const notices = readFileSync(join(distDir, "THIRD_PARTY_NOTICES.md"), "utf8");
   if (!notices.includes(`[Source repository](${repository})`)) {
     return fail("release verify: the staged notices do not link to the companion source in the pin");
+  }
+  const hubPins = new Map<string, string>();
+  for (const line of readFileSync(join(repoRoot, "tools/release/mcp-hub.sha256"), "utf8").split("\n")) {
+    const [hash, name] = line.trim().split(/\s+/);
+    if (hash && name) hubPins.set(name, hash);
+  }
+  for (const binary of ["splice-mcp-holder", "splice-mcp-front"]) {
+    const got = new Bun.CryptoHasher("sha256").update(readFileSync(join(distDir, binary))).digest("hex");
+    const want = hubPins.get(binary);
+    if (!want || got !== want) {
+      return fail(`release verify: staged ${binary} is ${got}, expected qualified pin ${want ?? "none"}`);
+    }
   }
   const published = [...manifest.assets, SUMS];
   const filesProblem = releaseFilesProblem(workflow);

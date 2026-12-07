@@ -18,6 +18,8 @@ import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClockIso
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -90,28 +92,34 @@ internal class DesktopAppMode(
         return true
     }
 
-    /** At a daemon start with splice's configuration in: lays the helper again so it follows an upgrade, heals
-     *  invalid non-UUID ids or stale `hybridPointer` entries, and rewrites the door address when changed. When
-     *  Desktop is off, only removes unread `splice-side-by-side` debris without laying helpers. */
+    /** At a daemon start with splice's configuration active on disk: lays the helper again so it follows an upgrade,
+     *  heals invalid non-UUID ids or stale `hybridPointer` entries, and rewrites the door address when changed. Never
+     *  creates `Claude-3p/configLibrary` or touches primary Desktop unless `_meta.json` already exists on disk and
+     *  currently applies Splice's [DesktopRecord.appId]. When Desktop is off, only removes unread `splice-side-by-side`
+     *  debris without laying helpers. */
     fun refreshed(door: String): Boolean {
         val record = records.get()
         val repair = LegacyBesideRepair()
         val beside = library.beside()
         val id = record.appId
-        if (record.appLibrary == null || id == null) {
-            if (record.on) {
-                refreshBeside(beside, door, laid = null, repair = repair)
-            } else {
-                beside.forEach { sibling ->
-                    Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
-                        .onFailure { HandledFailures.record("desktop.repair.sibling_off", it) }
-                }
-            }
-            return false
+        val primaryActive = record.appLibrary != null &&
+            id != null &&
+            Files.isRegularFile(library.config.meta, LinkOption.NOFOLLOW_LINKS) &&
+            library.applies(id)
+        val laid = if (primaryActive) helper.lay(door) else null
+        val primaryRefreshed = if (primaryActive) {
+            refreshPrimary(record, requireNotNull(id), door, requireNotNull(laid), repair)
+        } else {
+            false
         }
-        val laid = helper.lay(door)
-        val primaryRefreshed = refreshPrimary(record, id, door, laid, repair)
-        refreshBeside(beside, door, laid = laid, repair = repair)
+        if (record.on) {
+            refreshBeside(beside, door, laid = laid, repair = repair)
+        } else {
+            beside.forEach { sibling ->
+                Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
+                    .onFailure { HandledFailures.record("desktop.repair.sibling_off", it) }
+            }
+        }
         return primaryRefreshed
     }
 
@@ -137,25 +145,28 @@ internal class DesktopAppMode(
         laid: Path,
         repair: LegacyBesideRepair,
     ): Boolean {
-        if (!DesktopConfigId.valid(id)) {
+        if (!Files.isRegularFile(library.config.meta, LinkOption.NOFOLLOW_LINKS) || !library.applies(id)) {
+            return false
+        }
+        return if (!DesktopConfigId.valid(id)) {
             val migrated = UUID.randomUUID().toString()
             val plan = repair.preparePutIn(library.config, migrated, record.appLibrary)
             records.update { it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now()) }
             library.putIn(migrated, door, laid, record.appLibrary, prepared = plan)
             repair.retire(library.config)
-            return true
-        }
-        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config) { hybrid ->
-            records.update { current ->
-                val captured = current.appLibrary?.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
-                current.copy(appLibrary = captured)
+            true
+        } else {
+            val clearedHybrid = repair.clearHybridPointer(library.config) { hybrid ->
+                records.update { current ->
+                    val captured = current.appLibrary?.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+                    current.copy(appLibrary = captured)
+                }
             }
+            val doorChanged = library.doorOf(id) != door
+            if (doorChanged) library.rewrite(id, door, laid)
+            if (doorChanged || clearedHybrid) records.update { it.copy(configWrittenAt = now()) }
+            doorChanged || clearedHybrid
         }
-        val doorChanged = library.doorOf(id) != door
-        if (!doorChanged && !clearedHybrid) return false
-        if (doorChanged) library.rewrite(id, door, laid)
-        records.update { it.copy(configWrittenAt = now()) }
-        return true
     }
 
     /** Whether a side-by-side Claude (Splice) profile exists beside the user's default Claude Desktop. */

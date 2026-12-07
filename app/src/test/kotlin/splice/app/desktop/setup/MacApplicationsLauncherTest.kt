@@ -1,16 +1,21 @@
 package splice.app.desktop.setup
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.CapabilityAftercare
+import splice.app.cli.desktop.DefaultDesktopHooks
+import splice.app.cli.hook.StreamTerminal
+import splice.app.desktop.record.DesktopAppRecord
 import splice.app.desktop.record.DesktopRecords
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import java.nio.file.Files
 import java.nio.file.Path
@@ -94,33 +99,36 @@ class MacApplicationsLauncherTest {
     }
 
     @Test
-    fun `ensureMacDesktopLauncher installs on macOS and stays a no-op on Linux`(@TempDir tmp: Path) {
+    fun `splice desktop on post-enable hooks never install side-by-side Claude (Splice) app on macOS`(
+        @TempDir tmp: Path,
+    ) {
         val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
         val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
         val env = EnvReader {
             mapOf(
                 "HOME" to home.toString(),
+                "SPLICE_STATE_DIR" to stateDir.toString(),
                 "SPLICE_MAC_APPLICATIONS_DIR" to systemApps.toString(),
             )[it]
         }
         UserHome.within(home) {
-            val linuxOut = mutableListOf<String>()
-            MacDesktopLauncher.ensure(env, TerminalOutput { linuxOut += it }, osName = "Linux")
-            assertTrue(linuxOut.isEmpty())
+            val lines = mutableListOf<String>()
+            val hooks = DefaultDesktopHooks.create(
+                env = env,
+                out = TerminalOutput { lines += it },
+                stdin = StreamTerminal { false },
+                seatd = SeatdRehearsal(env).installer(),
+            )
+            runBlocking { hooks.afterEnabled(allowSudo = false) }
             assertFalse(Files.exists(systemApps.resolve("Claude (Splice).app")))
-
-            val macOut = mutableListOf<String>()
-            MacDesktopLauncher.ensure(env, TerminalOutput { macOut += it }, osName = "Mac OS X")
-            val sysApp = systemApps.resolve("Claude (Splice).app")
-            assertTrue(Files.isDirectory(sysApp))
-            assertTrue(macOut.any { "Installed Claude (Splice) launcher at $sysApp" in it }, macOut.toString())
+            assertFalse(Files.exists(home.resolve("Applications/Claude (Splice).app")))
+            assertFalse(lines.any { "Claude (Splice) launcher" in it }, lines.toString())
         }
     }
 
     @Test
-    fun `macOS aftercare installs Claude (Splice) when Desktop is active and leaves it absent when off`(
-        @TempDir tmp: Path,
-    ) {
+    fun `macOS aftercare never installs Claude (Splice) in OFF or gateway APP mode`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val stateDir = Files.createDirectories(tmp.resolve("state"))
         val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
@@ -137,12 +145,47 @@ class MacApplicationsLauncherTest {
         }
         UserHome.within(home) {
             val sysApp = systemApps.resolve("Claude (Splice).app")
-            val offLines = mutableListOf<String>()
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
             CapabilityAftercare(env, hub = AftercareStep { emptyList() }, osName = "Mac OS X")
-                .aftercare(TerminalOutput { offLines += it })
+                .aftercare(TerminalOutput {})
                 .run(auto = true)
             assertFalse(Files.exists(sysApp), "Desktop OFF must not install launcher during aftercare")
 
+            val appId = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+            val mainLib = Files.createDirectories(home.resolve("Library/Application Support/Claude-3p/configLibrary"))
+            Files.writeString(
+                mainLib.resolve("$appId.json"),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"http://127.0.0.1:3096/door"}""",
+            )
+            Files.writeString(mainLib.resolve("_meta.json"), """{"appliedId":"$appId","entries":[{"id":"$appId"}]}""")
+            records.update { it.copy(on = true, appId = appId, appLibrary = DesktopAppRecord(null, null, false)) }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                CapabilityAftercare(env, hub = AftercareStep { emptyList() }, osName = "Mac OS X")
+                    .aftercare(TerminalOutput {})
+                    .run(auto = true)
+            }
+            assertFalse(Files.exists(sysApp), "DesktopMode.APP must never force side-by-side Claude (Splice).app")
+        }
+    }
+
+    @Test
+    fun `macOS aftercare installs Claude (Splice) when SIDE_BY_SIDE mode is active`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
+        val claudeBin = home.resolve("Applications/Claude.app/Contents/MacOS/Claude")
+        Files.createDirectories(claudeBin.parent)
+        Files.writeString(claudeBin, "#!/bin/sh\n")
+        assertTrue(claudeBin.toFile().setExecutable(true))
+        val env = EnvReader {
+            mapOf(
+                "HOME" to home.toString(),
+                "SPLICE_STATE_DIR" to stateDir.toString(),
+                "SPLICE_MAC_APPLICATIONS_DIR" to systemApps.toString(),
+            )[it]
+        }
+        UserHome.within(home) {
+            val sysApp = systemApps.resolve("Claude (Splice).app")
             val besideLib = Files.createDirectories(
                 home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
             )
@@ -162,7 +205,7 @@ class MacApplicationsLauncherTest {
                     .aftercare(TerminalOutput { activeLines += it })
                     .run(auto = true)
             }
-            assertTrue(Files.isDirectory(sysApp), "Active Desktop on macOS must install launcher during aftercare")
+            assertTrue(Files.isDirectory(sysApp), "SIDE_BY_SIDE Desktop on macOS must install launcher in aftercare")
             assertTrue(
                 activeLines.any { "installed Claude (Splice) launcher at $sysApp" in it },
                 activeLines.toString(),
@@ -469,7 +512,12 @@ class MacApplicationsRefreshGuardTest {
                 "expected Fallback reporting $userApp, got $fallbackOutcome",
             )
             val lines = mutableListOf<String>()
-            MacDesktopLauncher.ensure(env, TerminalOutput { lines += it }, osName = "Mac OS X")
+            SideBySideDesktop(
+                env = env,
+                out = TerminalOutput { lines += it },
+                err = TerminalOutput {},
+                osName = "Mac OS X",
+            ).prepareProfile("http://127.0.0.1:3096/door")
             assertTrue(lines.any { userApp.toString() in it }, "caller must report retained user path: $lines")
         }
     }

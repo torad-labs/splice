@@ -120,7 +120,7 @@ internal class SideBySideAftercare(
     ): Pair<List<String>, Boolean> {
         val activeOnMac = desktop != null &&
             desktop.program != null &&
-            desktop.mode in setOf(DesktopMode.APP, DesktopMode.SIDE_BY_SIDE)
+            desktop.mode == DesktopMode.SIDE_BY_SIDE
         if (!activeOnMac) return emptyList<String>() to false
         val installed = Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
             .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }

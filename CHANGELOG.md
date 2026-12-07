@@ -7,7 +7,7 @@
   now link `~/.local/bin/claude-splice -> ~/.local/share/splice/splice-launch` out of the box using exclusive,
   non-clobbering symlink creation with exact-target ownership checks (leaving any foreign `claude-splice` or replaced
   admin link untouched, and removing only links pointing to this install's shim on `splice uninstall`). `splice setup`
-  pre-selects `claude-splice` by default on Linux and macOS (alongside `Claude (Splice).app` on macOS), and post-install,
+  pre-selects `claude-splice` by default on Linux and macOS (keeping `Claude (Splice).app` opt-in), and post-install,
   `splice status`, and `splice doctor` point directly to `claude-splice` while leaving default `claude`,
   `~/.claude/settings.json`, `~/.claude.json`, `~/.claude/commands/login.md`, and personal skills untouched (whole
   installs only manage Splice's own `~/.claude/skills/splice` plugin subtree, which `splice uninstall` removes).
@@ -18,18 +18,20 @@
   continue launching with a deprecation warning pointing to `claude-splice`. Launch refusals now use the `splice-launch-error 1`
   line protocol (with JSON fallback and a self-exec `PATH` loop guard in `splice-launch`) so errors print plain
   actionable messages instead of raw JSON.
-- **`Claude (Splice).app` installs into `/Applications` on macOS.** On macOS, `splice setup` (pre-selected when Claude
-  Desktop is installed), `splice desktop on`, `splice launch claude-desktop`, and `splice upgrade --aftercare` (when
-  Desktop is already active) install an account-neutral `Claude (Splice).app` into `/Applications/Claude (Splice).app`
+- **`Claude (Splice).app` installs into `/Applications` on macOS when opted into side-by-side.** On macOS, opting into
+  `Claude (Splice)` during `splice setup`, running `splice launch claude-desktop`, or running `splice upgrade --aftercare`
+  when side-by-side mode is active installs an account-neutral `Claude (Splice).app` into `/Applications/Claude (Splice).app`
   when writable (falling back to `~/Applications/Claude (Splice).app` when `/Applications` is read-only or blocked by
-  a foreign/read-only bundle), migrate any Splice-managed user-folder copy, verify real non-symlink bundle paths and
-  markers, track per-account ownership for multi-user Macs, and cleanly remove Splice-managed copies on `splice uninstall`.
+  a foreign/read-only bundle), while `splice desktop on` enables gateway mode without installing side-by-side. Launchers
+  migrate any Splice-managed user-folder copy, verify real non-symlink bundle paths and markers, track per-account
+  ownership for multi-user Macs, and cleanly remove Splice-managed copies on `splice uninstall`.
 - **Self-healing macOS Desktop gateway onboarding and honest MDM recovery (#979).** Stale `SIDE_BY_SIDE` state no longer
   suppresses `splice desktop on` offers during setup or updates. `DesktopAppConfig` strips stale `hybridPointer` entries
   that caused `Claude.app` 18.35363.2 to ignore Splice's `appliedId`, while preserving byte-exact `splice desktop off`
-  restoration. Daemon startup (`tidy()`) and `prepareProfile` migrate legacy `splice-side-by-side` and non-UUID entries,
-  refresh `Claude (Splice).app` with LaunchServices-safe `PATH`/`SPLICE_JAVA`, and refuse honestly (without offering a
-  broken side-by-side bypass) when an organization MDM plist blocks Claude Desktop.
+  restoration. Daemon startup (`tidy()`) never creates `Claude-3p` on main Desktop unless `_meta.json` already exists
+  and applies Splice's ID, and `tidy()` / `prepareProfile` migrate any non-UUID `appliedId` pointing at `/door` to a
+  valid UUID, refresh existing `Claude (Splice).app` bundles with LaunchServices-safe `PATH`/`SPLICE_JAVA`, and refuse
+  honestly (without offering a broken side-by-side bypass) when an organization MDM plist blocks Claude Desktop.
 - **Native Desktop Code-tab compaction caps per served model window (#974).** Desktop Code-tab sessions cap native
   compaction at each served model's real context window so long sessions compact cleanly before hitting upstream limits.
 - **Gateway head `--resume` keeps canonical-model sessions in place.** Custom heads launched on the gateway (such as

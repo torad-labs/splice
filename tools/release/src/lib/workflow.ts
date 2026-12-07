@@ -17,24 +17,33 @@ export interface WorkflowStep {
   readonly env?: Record<string, unknown>;
   readonly with?: Record<string, unknown>;
 }
+export interface WorkflowJob {
+  readonly uses?: unknown;
+  readonly needs?: unknown;
+  readonly steps?: readonly WorkflowStep[];
+}
 export interface Workflow {
-  readonly jobs: Record<string, { readonly steps?: readonly WorkflowStep[] }>;
+  readonly jobs: Record<string, WorkflowJob>;
 }
 
 /** The publish step's action, pinned by SHA in the workflow; matched by prefix as the script did. */
 export const RELEASE_ACTION = "softprops/action-gh-release@";
+export const REUSABLE_CI_WORKFLOW = "./.github/workflows/ci.yml";
+export const HUB_LINK_TASKS = [
+  ":integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64",
+  ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64",
+] as const;
+export const HUB_LINK_EXCLUDES: readonly string[] = HUB_LINK_TASKS.flatMap((task) => ["-x", task]);
 /**
  * DR-19: the promotion path must run the stage task under the resolved version as the tag. The two -x flags skip
  * linking the MCP hub: the runner stages the qualified pair `release hub place` put there, because a pair linked on
  * the runner can never hash to its pins.
  */
 export const GATED_STAGE_RUN =
-  'SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel' +
-  " -x :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64" +
-  " -x :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64";
+  `SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel ${HUB_LINK_EXCLUDES.join(" ")}`;
 /** What makes a step "the stage step", independently of how it is spelled. */
 export const STAGE_TASK = ":app:stageRelease";
-export const RESOLVED_VERSION = "${{ steps.version.outputs.version }}";
+export const RESOLVED_VERSION = "${{ needs.preflight.outputs.version }}";
 export const PRERELEASE_INPUT = "${{ contains(needs.build.outputs.version, '-') }}";
 const SEATD_FETCH_RUN = 'bun tools/release seatd fetch "$RUNNER_TEMP/seatd"';
 const ACCEPT_RUN = 'SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd';
@@ -128,7 +137,50 @@ export function stageStepProblem(workflow: Workflow): string | null {
   return null;
 }
 
-/** The artifact the build job hands the accepted bundle over in, and the publisher downloads from the run. */
+function needsOf(workflow: Workflow, job: string): readonly string[] {
+  const raw = workflow.jobs[job]?.needs;
+  if (typeof raw === "string") return [raw];
+  if (Array.isArray(raw)) return raw.filter((item): item is string => typeof item === "string");
+  return [];
+}
+
+/**
+ * Release gating runs through the sharded reusable CI workflow in parallel with bundle assembly — never a serial
+ * single-runner `npm run gate` or duplicate `:app:shadowJar` cold build — and `publish` requires both `build` and `gate`.
+ */
+export function releaseGateProblem(workflow: Workflow): string | null {
+  const gateJob = workflow.jobs.gate;
+  if (!gateJob) return "release verify: release.yml declares no gate job";
+  if (gateJob.uses !== REUSABLE_CI_WORKFLOW) {
+    return `release verify: release.yml gate job uses ${JSON.stringify(gateJob.uses)}, expected ${JSON.stringify(REUSABLE_CI_WORKFLOW)}`;
+  }
+  if (!workflow.jobs.preflight) {
+    return "release verify: release.yml declares no preflight job to stop duplicate tags before fan-out";
+  }
+  for (const job of ["gate", "build"]) {
+    if (!needsOf(workflow, job).includes("preflight")) {
+      return `release verify: release.yml ${job} job must depend on preflight`;
+    }
+  }
+  const publishNeeds = needsOf(workflow, "publish");
+  if (!publishNeeds.includes("build") || !publishNeeds.includes("gate")) {
+    return `release verify: publish job needs must include both build and gate, found ${JSON.stringify(publishNeeds)}`;
+  }
+  for (const step of everyStep(workflow)) {
+    const command = String(step.run ?? "");
+    if (/(?:^|\s)(?:npm run gate|bun tools\/gate run)(?=\s|$)/m.test(command)) {
+      return `release verify: release.yml runs serial single-runner gate instead of ${REUSABLE_CI_WORKFLOW}: ${JSON.stringify(command)}`;
+    }
+    if (command.includes(":app:shadowJar")) {
+      return `release verify: release.yml runs separate :app:shadowJar instead of staging once via :app:stageRelease: ${JSON.stringify(command)}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The artifact the build job hands the accepted bundle over in, and the publisher downloads from the run.
+ */
 export const ACCEPTED_ARTIFACT = "accepted-release";
 
 /**

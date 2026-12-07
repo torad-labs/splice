@@ -31,7 +31,6 @@ internal class SetupLaunchers(
     private val env: EnvReader = EnvReader(System::getenv),
     private val osName: String = System.getProperty("os.name").orEmpty(),
 ) {
-    private val mac: Boolean = osName.startsWith("Mac", ignoreCase = true)
     private val appLaunchers = SideBySideLaunchers(env, osName)
 
     /** Whether at least one side-by-side launcher applicable to this machine is not installed yet. */
@@ -57,10 +56,8 @@ internal class SetupLaunchers(
         }
     }
 
-    private fun defaultSelection(options: List<SelectOption<String>>): Set<String> = buildSet {
-        if (options.any { it.value == OPT_CLI }) add(OPT_CLI)
-        if (mac && options.any { it.value == OPT_DESKTOP_APP }) add(OPT_DESKTOP_APP)
-    }
+    private fun defaultSelection(options: List<SelectOption<String>>): Set<String> =
+        setOf(OPT_CLI).filter { wanted -> options.any { it.value == wanted } }.toSet()
 
     /** The two ways onto splice, in words: side by side, or all of Claude Desktop where it is installed. */
     private fun intro(prompts: SetupPrompts, desktopFound: Boolean) {

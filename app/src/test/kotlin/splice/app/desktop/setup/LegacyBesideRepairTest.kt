@@ -297,4 +297,43 @@ class LegacyBesideRepairTest {
             }
         }
     }
+
+    @Test
+    fun `refreshed is a strict no-op on primary Desktop when Claude-3p _meta json is absent or deselected`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Mac OS X")
+            val held = DesktopAppRecord(replacedApplied = null, metaBefore = null, madeLibrary = false)
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update { it.copy(on = true, appId = LEGACY_SIDE_BY_SIDE_ID, appLibrary = held) }
+            }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+                val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                assertFalse(app.refreshed(door), "absent Claude-3p must never be created by refreshed()")
+                assertFalse(
+                    Files.exists(home.resolve("Library/Application Support/Claude-3p")),
+                    "refreshed() must never create Claude-3p on main Desktop without asking",
+                )
+
+                // Even with a valid UUID appId, absent _meta.json stays untouched.
+                val validId = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+                records.update { it.copy(appId = validId) }
+                assertFalse(app.refreshed(door))
+                assertFalse(Files.exists(home.resolve("Library/Application Support/Claude-3p")))
+
+                // Existing _meta.json that does not currently apply Splice's id also stays byte-exact.
+                Files.createDirectories(config.library)
+                val deselectedMeta = """{"appliedId":null,"entries":[]}"""
+                Files.writeString(config.meta, deselectedMeta)
+                assertFalse(app.refreshed(door))
+                assertEquals(deselectedMeta, Files.readString(config.meta))
+                assertFalse(Files.exists(config.file(validId)))
+            }
+        }
+    }
 }

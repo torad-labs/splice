@@ -464,9 +464,20 @@ describe("Fresh-user E2E journeys", () => {
       });
       expect(enabled.code, enabled.text).toBe(0);
 
-      // Bundle installed in isolated Applications root (never real /Applications), account-neutral script,
-      // and legacy ~/Applications copy migrated away.
+      // `splice desktop on` enables gateway mode ONLY and must NOT install side-by-side `Claude (Splice).app`.
       const installedBundle = join(sb.macAppsDir, "Claude (Splice).app");
+      assertAbsentNoFollow(installedBundle);
+
+      // Explicit side-by-side launch (`splice launch claude-desktop`) migrates the pre-seeded legacy
+      // ~/Applications copy into the isolated Applications root (never real /Applications) with an
+      // account-neutral script.
+      const sideBySide = await runQuiet([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
+        cwd: sb.box.work,
+        env: runEnv,
+        timeoutMs: 45_000,
+      });
+      expect(sideBySide.code, sideBySide.text).toBe(0);
+
       const launcherExe = join(installedBundle, "Contents", "MacOS", "claude-splice");
       expect(lstatSync(join(installedBundle, "Contents", ".splice-managed")).isFile()).toBe(true);
       expect(lstatSync(launcherExe).isFile()).toBe(true);
@@ -492,6 +503,7 @@ describe("Fresh-user E2E journeys", () => {
         E2E_OR_KEY: "test-key",
         JAVA_TOOL_OPTIONS: runEnv.JAVA_TOOL_OPTIONS ?? "",
       };
+      rmSync(sb.desktopLaunchLog, { force: true });
       const launched = await runQuiet([launcherExe], {
         cwd: sb.box.work,
         env: minimalEnv,

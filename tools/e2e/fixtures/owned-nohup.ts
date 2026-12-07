@@ -25,10 +25,12 @@ export async function ownedNohup(dir: string, argv: string[]): Promise<void> {
     }
   });
   try {
-    if (!existsSync(stopped)) {
-      proc = Bun.spawn(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-      process.exitCode = await proc.exited;
+    if (existsSync(stopped)) {
+      process.exitCode = 1;
+      return;
     }
+    proc = Bun.spawn(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    process.exitCode = await proc.exited;
   } finally {
     watcher.close();
     rmdirSync(lease);

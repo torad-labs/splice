@@ -486,6 +486,12 @@ test("sandbox stop ends a detached launch without trusting the control listener"
     await sb.stopDaemon();
     expect(await gone(serving.pid), "the daemon outlived the sandbox's stop").toBe(true);
 
+    // A successor arriving after stop must fail before running its payload.
+    const lateMarker = join(sb.box.dir, "late-child");
+    const late = Bun.spawn([join(sb.tools, "nohup"), "touch", lateMarker], { env: sb.env() });
+    expect(await late.exited).not.toBe(0);
+    expect(existsSync(lateMarker)).toBe(false);
+
     // A bystander whose cwd is inside the sandbox, and an impostor that answers on the control port with the
     // bystander's pid: neither was started by the sandbox, and the management key must never reach the impostor.
     const bystander = Bun.spawn(["sleep", "60"], { cwd: sb.box.work, stdin: "ignore", stdout: "ignore", stderr: "ignore" });

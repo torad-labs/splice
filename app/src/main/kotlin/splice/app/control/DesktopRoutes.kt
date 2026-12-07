@@ -131,7 +131,8 @@ internal class DesktopRoutes(
         val body = jsonBody.parse(call)
         val model = JsonScalars.str(body, "model")?.ifEmpty { null }
         val allowWithoutSeatd = JsonScalars.str(body, "allow_without_seatd") == "true"
-        act(call) { it.switch.on(model, allowWithoutSeatd) }
+        val replaceDefault = JsonScalars.str(body, "replace_default") == "true"
+        act(call) { it.switch.on(model, allowWithoutSeatd, replaceDefault) }
     }
 
     private suspend fun publish(call: ApplicationCall) {

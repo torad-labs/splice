@@ -83,8 +83,9 @@ private const val FEED_PATH = "/api/visual/feeds/wire"
 private data class ModeDesktopFixture(val tmp: Path, val env: EnvReader, val statePaths: StatePaths, val mgmt: String) {
     val home: Path get() = tmp.resolve("home")
 
-    /** Desktop's gateway profile, where its `claude_desktop_config.json` is. */
-    val profile: Path get() = checkNotNull(DesktopAppConfig(env).library.parent)
+    /** Desktop's isolated Claude (Splice) gateway profile, where its `claude_desktop_config.json` is written. */
+    val profile: Path
+        get() = checkNotNull(DesktopAppConfig(env).library.parent?.parent).resolve("claude-splice/Claude-3p")
 }
 
 class DesktopMcpModeDaemonTest {

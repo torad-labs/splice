@@ -224,7 +224,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `SetupUpdateDesktop offers upgrading SIDE_BY_SIDE installs to full Desktop mode`() = inHome {
+    fun `SetupUpdateDesktop treats SIDE_BY_SIDE as already enabled and upgrades STANDARD without cost nag`() = inHome {
         val said = StringBuilder()
         val prompts = SetupPrompts(
             frame = WizardFrame(
@@ -260,16 +260,19 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 agyCheck = SetupAgyCheck(env, TerminalOutput { said.appendLine(it) }, recovery, seatd, managed),
             ),
         )
-        val desktop = DesktopFacts(
+        val alreadyIsolated = DesktopFacts(
             program = Path.of("/Applications/Claude.app/Contents/MacOS/Claude"),
             mode = DesktopMode.SIDE_BY_SIDE,
-            sideBySideCli = false,
+            sideBySideCli = true,
             sideBySideApp = true,
         )
-        val outcome = step.desktop(desktop)
-        assertEquals(SetupOffer.DONE, outcome.offer, said.toString())
+        assertEquals(SetupOffer.NOTHING, step.desktop(alreadyIsolated).offer, said.toString())
+        assertFalse(enabled)
+
+        val legacyStandard = alreadyIsolated.copy(mode = DesktopMode.STANDARD)
+        assertEquals(SetupOffer.DONE, step.desktop(legacyStandard).offer, said.toString())
         assertTrue(enabled)
-        assertTrue("from side-by-side to all of Desktop" in said, said.toString())
+        assertTrue("older Code-tab door to Claude (Splice) gateway mode" in said, said.toString())
     }
 
     @Test

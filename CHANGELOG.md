@@ -18,20 +18,22 @@
   continue launching with a deprecation warning pointing to `claude-splice`. Launch refusals now use the `splice-launch-error 1`
   line protocol (with JSON fallback and a self-exec `PATH` loop guard in `splice-launch`) so errors print plain
   actionable messages instead of raw JSON.
-- **`Claude (Splice).app` installs into `/Applications` on macOS when opted into side-by-side.** On macOS, opting into
-  `Claude (Splice)` during `splice setup`, running `splice launch claude-desktop`, or running `splice upgrade --aftercare`
-  when side-by-side mode is active installs an account-neutral `Claude (Splice).app` into `/Applications/Claude (Splice).app`
-  when writable (falling back to `~/Applications/Claude (Splice).app` when `/Applications` is read-only or blocked by
-  a foreign/read-only bundle), while `splice desktop on` enables gateway mode without installing side-by-side. Launchers
-  migrate any Splice-managed user-folder copy, verify real non-symlink bundle paths and markers, track per-account
-  ownership for multi-user Macs, and cleanly remove Splice-managed copies on `splice uninstall`.
-- **Self-healing macOS Desktop gateway onboarding and honest MDM recovery (#979).** Stale `SIDE_BY_SIDE` state no longer
-  suppresses `splice desktop on` offers during setup or updates. `DesktopAppConfig` strips stale `hybridPointer` entries
-  that caused `Claude.app` 18.35363.2 to ignore Splice's `appliedId`, while preserving byte-exact `splice desktop off`
-  restoration. Daemon startup (`tidy()`) never creates `Claude-3p` on main Desktop unless `_meta.json` already exists
-  and applies Splice's ID, and `tidy()` / `prepareProfile` migrate any non-UUID `appliedId` pointing at `/door` to a
-  valid UUID, refresh existing `Claude (Splice).app` bundles with LaunchServices-safe `PATH`/`SPLICE_JAVA`, and refuse
-  honestly (without offering a broken side-by-side bypass) when an organization MDM plist blocks Claude Desktop.
+- **Isolated `Claude (Splice)` gateway mode by default on `splice desktop on`.** `splice desktop on` (along with
+  `install.sh`, `splice setup`, and `splice setup --update` Desktop onboarding) now sets up the isolated
+  `Claude (Splice)` gateway profile (`~/Library/Application Support/claude-splice/Claude-3p/configLibrary/` on macOS,
+  `~/.config/claude-splice/Claude-3p/configLibrary/` on Linux) with valid UUID `7148b1a4-cf16-4acb-8147-275ca39063b2`,
+  `inferenceModels`, default Desktop policy, credential helper, `seatd`, Code-tab wrapper, and the OS `Claude (Splice)`
+  application launcher (`/Applications/Claude (Splice).app` on macOS, falling back to `~/Applications/Claude (Splice).app`
+  when `/Applications` is read-only; `~/.local/share/applications/ai.torad.claude-splice.desktop` on Linux) — without
+  touching the user's regular `Claude.app` (`Claude-3p`) or `claude.ai` sign-in. Taking over the default `Claude.app`
+  stays strictly opt-in behind `splice desktop on --replace-default`, while `splice desktop off` closes the door and
+  restores any previously written default `Claude-3p` configuration byte-for-byte.
+- **Self-healing macOS Desktop gateway profiles and honest MDM recovery (#979, #992).** `DesktopAppConfig` strips stale
+  `hybridPointer` entries that caused `Claude.app` 18.35363.2 to ignore Splice's `appliedId`, while preserving
+  byte-exact `splice desktop off` restoration. Daemon startup (`tidy()`) never creates `Claude-3p` on main Desktop
+  unless `_meta.json` already exists and applies Splice's ID, and `tidy()` / `prepareProfile` migrate any non-UUID
+  `appliedId` pointing at `/door` to a valid UUID, refresh existing `Claude (Splice).app` bundles with
+  LaunchServices-safe `PATH`/`SPLICE_JAVA`, and refuse honestly when an organization MDM plist blocks Claude Desktop.
 - **Native Desktop Code-tab compaction caps per served model window (#974).** Desktop Code-tab sessions cap native
   compaction at each served model's real context window so long sessions compact cleanly before hitting upstream limits.
 - **Gateway head `--resume` keeps canonical-model sessions in place.** Custom heads launched on the gateway (such as

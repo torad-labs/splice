@@ -1280,20 +1280,20 @@ _mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
 if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
   if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
     managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
-    echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') runs Claude Desktop on"
-    echo "        Splice beside your own ('splice desktop on' puts your regular Desktop on Splice instead)."
+    echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') opens Claude (Splice)"
+    echo "        gateway mode while your regular Claude Desktop stays untouched."
   else
-    echo "splice: 'splice launch claude-desktop' runs Claude Desktop on Splice beside your own and creates"
-    echo "        Claude (Splice) in Applications ('splice desktop on' puts your regular Desktop on Splice instead)."
+    echo "splice: run 'splice desktop on' to set up Claude (Splice) gateway mode and install Claude (Splice)"
+    echo "        in Applications (your regular Claude Desktop stays untouched)."
   fi
 elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
   _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
   if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
-    echo "splice: Claude (Splice) (or 'splice launch claude-desktop') runs Claude Desktop on Splice beside"
-    echo "        your own ('splice desktop on' puts your regular Desktop on Splice instead)."
+    echo "splice: Claude (Splice) (or 'splice launch claude-desktop') opens Claude (Splice) gateway mode"
+    echo "        while your regular Claude Desktop stays untouched."
   else
-    echo "splice: 'splice launch claude-desktop' runs Claude Desktop on Splice beside your own ('splice setup'"
-    echo "        adds the Claude (Splice) app launcher; 'splice desktop on' puts your regular Desktop on Splice)."
+    echo "splice: run 'splice desktop on' to set up Claude (Splice) gateway mode and install the Claude (Splice)"
+    echo "        app launcher (your regular Claude Desktop stays untouched)."
   fi
 fi
 

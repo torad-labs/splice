@@ -307,7 +307,7 @@ describe("Fresh-user E2E journeys", () => {
     expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
   }, 120_000);
 
-  test("2. stale Desktop artifacts -> offer-desktop offers upgrade, desktop on migrates beside + heals primary, and desktop off restores _meta.json byte-for-byte", async () => {
+  test("2. stale Desktop artifacts -> offer-desktop offers when off, default desktop on sets up isolated gateway leaving primary untouched, and --replace-default + off restores primary _meta.json byte-for-byte", async () => {
     const sb = newSandbox();
     sb.installStubDesktopBinary();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
@@ -316,8 +316,8 @@ describe("Fresh-user E2E journeys", () => {
 
     const doorUrl = `http://127.0.0.1:${sb.controlPort}/door`;
 
-    // Seed stale SIDE_BY_SIDE state + genuine on-door legacy splice-side-by-side.json + primary hybridPointer.
-    writeFileSync(join(sb.state, "desktop.json"), '{"on":true}\n');
+    // Seed off state + genuine on-door legacy splice-side-by-side.json + primary hybridPointer.
+    writeFileSync(join(sb.state, "desktop.json"), '{"on":false}\n');
     const besideDir = besideLibraryDir(sb);
     mkdirSync(besideDir, { recursive: true });
     writeFileSync(
@@ -350,7 +350,7 @@ describe("Fresh-user E2E journeys", () => {
 
     const runEnv = sb.env({ E2E_OR_KEY: "test-key" });
 
-    // `offer-desktop --show` must offer enabling Desktop (not suppressed by stale SIDE_BY_SIDE).
+    // `offer-desktop --show` offers enabling Claude (Splice) gateway mode when Desktop is off.
     const offer = await runQuiet([join(sb.box.bin, "splice"), "offer-desktop", "--show"], {
       cwd: sb.box.work,
       env: runEnv,
@@ -359,34 +359,28 @@ describe("Fresh-user E2E journeys", () => {
     expect(offer.text).toContain("Claude Desktop detected");
     expect(offer.text).toContain("splice desktop on");
 
-    // Start the real daemon and run `splice desktop on --yes`.
+    // Start the real daemon and run default `splice desktop on --yes`.
     await sb.startDaemon({ E2E_OR_KEY: "test-key" });
     const enabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
       cwd: sb.box.work,
       env: runEnv,
     });
     expect(enabled.code, enabled.text).toBe(0);
+    expect(enabled.text).toContain("Claude (Splice) gateway mode is on");
 
-    // Verify desktop.json healed to app mode with a UUID app_id.
-    const desktopRecord = JSON.parse(readFileSync(join(sb.state, "desktop.json"), "utf8")) as {
-      on?: boolean;
-      app_id?: string;
-      app_library?: unknown;
-    };
-    expect(desktopRecord.on).toBe(true);
-    expect(desktopRecord.app_id).toMatch(UUID_RE);
-    expect(desktopRecord.app_library).toBeTruthy();
+    // Primary `_meta.json` MUST stay 100% untouched by default `splice desktop on`!
+    expect(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")).toBe(primaryMetaBefore);
 
-    // Verify primary _meta.json has UUID appliedId and NO hybridPointer.
-    const meta = JSON.parse(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")) as {
-      appliedId?: string;
-      hybridPointer?: unknown;
-      entries?: Array<{ id: string; name: string }>;
-    };
-    expect(meta.appliedId).toBe(desktopRecord.app_id);
-    expect(meta.hybridPointer).toBeUndefined();
+    // Once isolated `Claude (Splice)` gateway mode is active, `offer-desktop --show` treats it as already enabled.
+    const offerAfter = await runQuiet([join(sb.box.bin, "splice"), "offer-desktop", "--show"], {
+      cwd: sb.box.work,
+      env: runEnv,
+    });
+    expect(offerAfter.code, offerAfter.text).toBe(0);
+    expect(offerAfter.text).not.toContain("Claude Desktop detected");
+    expect(offerAfter.text).not.toContain("splice desktop on");
 
-    // Verify beside profile was MIGRATED (not deleted) to a valid UUID pointing at the same door.
+    // Verify beside profile was MIGRATED to valid UUID pointing at `door` with `inferenceModels`, `3p`, and helper.
     assertAbsentNoFollow(join(besideDir, "splice-side-by-side.json"));
     const besideMetaPath = join(besideDir, "_meta.json");
     expect(existsSync(besideMetaPath)).toBe(true);
@@ -401,20 +395,17 @@ describe("Fresh-user E2E journeys", () => {
     expect(existsSync(besideConfigPath)).toBe(true);
     const besideConfig = JSON.parse(readFileSync(besideConfigPath, "utf8")) as {
       inferenceGatewayBaseUrl?: string;
-    };
-    expect(besideConfig.inferenceGatewayBaseUrl).toBe(doorUrl);
-
-    // Verify applied UUID config has deploymentMode: "3p", disableDeploymentModeChooser: true,
-    // and an executable desktop-credential script returning the exact desktop key.
-    const appliedConfigPath = join(sb.desktopLibraryDir, `${meta.appliedId}.json`);
-    const appliedConfig = JSON.parse(readFileSync(appliedConfigPath, "utf8")) as {
       deploymentMode?: string;
       disableDeploymentModeChooser?: boolean;
       inferenceCredentialHelper?: string;
+      inferenceModels?: unknown[];
     };
-    expect(appliedConfig.deploymentMode).toBe("3p");
-    expect(appliedConfig.disableDeploymentModeChooser).toBe(true);
-    const credHelper = appliedConfig.inferenceCredentialHelper ?? "";
+    expect(besideConfig.inferenceGatewayBaseUrl).toBe(doorUrl);
+    expect(besideConfig.deploymentMode).toBe("3p");
+    expect(besideConfig.disableDeploymentModeChooser).toBe(true);
+    expect(Array.isArray(besideConfig.inferenceModels)).toBe(true);
+
+    const credHelper = besideConfig.inferenceCredentialHelper ?? "";
     expect(credHelper.length).toBeGreaterThan(0);
     expect(existsSync(credHelper), `missing credential helper ${credHelper}`).toBe(true);
     expect((statSync(credHelper).mode & 0o111) !== 0).toBe(true);
@@ -429,8 +420,21 @@ describe("Fresh-user E2E journeys", () => {
     const expectedKey = readFileSync(join(sb.state, "desktop-key"), "utf8").trim();
     expect(credRun.stdout.toString().trim()).toBe(expectedKey);
 
-    // Extend through `splice desktop off` and assert byte-for-byte restoration of primary `_meta.json`
-    // (including `appliedId: null` and `hybridPointer: { mode: "legacy" }`).
+    // Explicit opt-in `--replace-default` applies to primary `_meta.json`, and `splice desktop off` restores it byte-for-byte.
+    const replaced = await runQuiet(
+      [join(sb.box.bin, "splice"), "desktop", "on", "--replace-default", "--yes"],
+      { cwd: sb.box.work, env: runEnv },
+    );
+    expect(replaced.code, replaced.text).toBe(0);
+    const desktopRecord = JSON.parse(readFileSync(join(sb.state, "desktop.json"), "utf8")) as {
+      on?: boolean;
+      app_id?: string;
+    };
+    expect(desktopRecord.on).toBe(true);
+    expect(desktopRecord.app_id).toMatch(UUID_RE);
+    const appliedConfigPath = join(sb.desktopLibraryDir, `${desktopRecord.app_id}.json`);
+    expect(existsSync(appliedConfigPath)).toBe(true);
+
     const disabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "off"], {
       cwd: sb.box.work,
       env: runEnv,
@@ -464,19 +468,10 @@ describe("Fresh-user E2E journeys", () => {
       });
       expect(enabled.code, enabled.text).toBe(0);
 
-      // `splice desktop on` enables gateway mode ONLY and must NOT install side-by-side `Claude (Splice).app`.
+      // Default `splice desktop on` leaves regular Claude-3p untouched and installs/migrates `Claude (Splice).app`
+      // into the isolated Applications root (never real /Applications) with an account-neutral script.
+      assertAbsentNoFollow(join(sb.box.home, "Library", "Application Support", "Claude-3p"));
       const installedBundle = join(sb.macAppsDir, "Claude (Splice).app");
-      assertAbsentNoFollow(installedBundle);
-
-      // Explicit side-by-side launch (`splice launch claude-desktop`) migrates the pre-seeded legacy
-      // ~/Applications copy into the isolated Applications root (never real /Applications) with an
-      // account-neutral script.
-      const sideBySide = await runQuiet([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
-        cwd: sb.box.work,
-        env: runEnv,
-        timeoutMs: 45_000,
-      });
-      expect(sideBySide.code, sideBySide.text).toBe(0);
 
       const launcherExe = join(installedBundle, "Contents", "MacOS", "claude-splice");
       expect(lstatSync(join(installedBundle, "Contents", ".splice-managed")).isFile()).toBe(true);

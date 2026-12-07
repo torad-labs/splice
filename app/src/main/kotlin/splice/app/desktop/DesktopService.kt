@@ -58,8 +58,9 @@ internal class DesktopService(
             // What Desktop's picker holds, and whether it is still what the door would list now: Desktop discovers
             // models only at launch, so a sign-in or an added provider reaches it at the next one.
             val picker = catalog.desktopRead(default)
+            val gatewayMode = mode == DesktopMode.APP || mode == DesktopMode.SIDE_BY_SIDE
             put("picker", pickerJson(picker))
-            put("picker_current", record.pickerRead?.rows?.let { it == picker }?.takeIf { mode == DesktopMode.APP })
+            put("picker_current", record.pickerRead?.rows?.let { it == picker }?.takeIf { gatewayMode })
             put("left_out", lineupJson.leftOut(lineup.leftOut))
             // Each of Desktop's backend-dependent features in each mode, working or why not (df-features).
             put("features", DesktopFeatures(lineup).json())

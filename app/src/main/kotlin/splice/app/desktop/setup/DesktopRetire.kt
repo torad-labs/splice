@@ -39,9 +39,13 @@ internal class DesktopRetire(
         val record = records.get()
         when {
             record.appLibrary != null -> takeOut()
-            record.on -> {
+            record.on && !app.hasBeside() -> {
                 output.line("$STILL_SET $DESKTOP_ENV_PLACE:")
                 DesktopEnvironment().names.forEach { output.line("  $it") }
+            }
+            record.on -> {
+                programs.remove()
+                records.update { it.copy(on = false) }
             }
         }
         retireManagedSettings()

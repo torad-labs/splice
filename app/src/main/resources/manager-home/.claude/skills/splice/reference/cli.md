@@ -452,7 +452,7 @@ splice upgrade --rollback
 ```
 
 `--check` is read-only: it prints the installed and the newest release on the update channel, and stages nothing.
-A plain `upgrade` fetches the release, verifies checksums (and attestation when `gh` is signed in), stages it
+A plain `upgrade` fetches the release, verifies checksums against `sha256sums.txt`, stages it
 under `~/.local/share/splice/releases/<version>`, runs the new release's own `doctor` and `check-config`, waits up
 to 30 minutes for turns in flight (`--now` skips the wait), repoints the live jar, restarts, and runs doctor. A
 release that does not come up healthy is put back. `--rollback` restores the previous release and takes no `--to`.

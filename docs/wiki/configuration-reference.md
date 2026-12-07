@@ -785,7 +785,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 | `SPLICE_JAR`, `SPLICE_SHIM` | Installer: a prebuilt jar and its paired launcher. The launcher also reads `SPLICE_JAR` (default `<share>/splice.jar`). | `install.sh`, `splice-launch` |
 | `SPLICE_JAVA`, `JAVA_HOME`, `SPLICE_NO_JAVA_DOWNLOAD` | The Java splice runs on (`SPLICE_JAVA` first); `SPLICE_NO_JAVA_DOWNLOAD=1` stops the installer downloading Java 21. | `install.sh`, `splice-launch` |
 | `SPLICE_VERSION`, `SPLICE_RELEASE_BASE_URL`, `SPLICE_DOWNLOAD_STALL_S` | Installer: pin a release, override the release asset base, transfer stall limit in seconds (default 60). `splice upgrade` also reads the base override. | `install.sh`, `features/lifecycle/.../upgrade/{UpgradeCommand,UpgradeChecks}.kt` |
-| `SPLICE_NONINTERACTIVE`, `SPLICE_REQUIRE_ATTESTATION` | Installer: `1` disables prompts; `1` makes a missing release attestation fatal. | `install.sh` |
+| `SPLICE_NONINTERACTIVE` | Installer: `1` disables prompts. | `install.sh` |
 | `SPLICE_UPGRADE_JAVA` | Java used to probe a candidate release during upgrade; default the running JVM. | `UpgradeCommand.kt` |
 | `SPLICE_HEAD` | Launcher: the command name, default the name it was invoked as. | `splice-launch` |
 | `SPLICE_JVM_OPTS`, `SPLICE_CLI_JVM_OPTS` | Daemon and CLI JVM options, replacing the launcher's defaults (an empty `SPLICE_CLI_JVM_OPTS` lifts the CLI heap cap). | `splice-launch` |

@@ -169,12 +169,6 @@ internal class UpgradeCommand(
             throw failure
         }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
-        candidate.provenanceGap?.let { gap ->
-            val label = "provenance".padEnd(UPGRADE_PAD)
-            output.line("  $YELLOW!$RESET $label not checked (gh $gap); to verify it later:")
-            listOf(JAR_ASSET, SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(dir::resolve).filter { Files.exists(it) }
-                .forEach { output.line("      ${release.verifyLater(it)}") }
-        }
         if (!waitIfRequested(a)) {
             layout.settleAside(dir, aside, activated = false)
             return Upgraded.Ok(false)
@@ -315,7 +309,7 @@ internal class UpgradeCommand(
         val requested = a.to
         // runCatchingCancellable folds I/O and parse failures into a refusal; a refusal the verifier itself
         // answers is already a value, so the cleanup below sees either one.
-        val answer = Cancellables.runCatchingCancellable { release.stage(base, staging, !a.auto, !a.auto) }.fold(
+        val answer = Cancellables.runCatchingCancellable { release.stage(base, staging, repair = !a.auto) }.fold(
             onSuccess = { staged ->
                 staged.then { candidate ->
                     layout.confirmVersion(candidate.version, requested)

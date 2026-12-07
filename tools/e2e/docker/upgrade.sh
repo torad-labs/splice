@@ -438,7 +438,7 @@ step "$FROM_TAG state recorded: transcript, management key, config and credentia
 # ── 2. the upgrade: the candidate's installer, in release mode, over the running release ────────
 # `curl -fsSL …/install.sh | SPLICE_VERSION=vX bash` with the network replaced by a file:// base:
 # the same piped, release-mode path (download, checksum, the version check, the atomic swap), with
-# only the URL local. install.sh skips the Sigstore attestation for a file:// base and says so.
+# only the URL local.
 upgrade_install() {
   local installer="$REPO/install.sh" out rc
   [ -f "$ARTIFACTS/install.sh" ] && installer="$ARTIFACTS/install.sh"

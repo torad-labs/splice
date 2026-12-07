@@ -51,20 +51,13 @@ internal class UpgradeCommandTest : UpgradeRig() {
     }
 
     @Test
-    fun `a failed checksum or attestation activates nothing and touches no config`(@TempDir home: Path) {
+    fun `a failed checksum activates nothing and touches no config`(@TempDir home: Path) {
         val intact = flatInstall(home)
         val tampered = mapOf("splice.jar" to "tampered".toByteArray(), "splice-launch" to "x".toByteArray())
         val bad = release(home, sums = tampered)
         val (ok, out) = captured { command(home, bad).upgrade(listOf("--to", "v9.9.9")) }
         assertFalse(ok)
         assertTrue(out.contains("sha256 verification FAILED"), out)
-        val good = Path.of(java.net.URI(release(home)))
-        val fake = UpgradeFetch { url -> Files.readAllBytes(good.resolve(url.substringAfterLast('/'))) }
-        val remote = "https://example.invalid/releases/download/v9.9.9"
-        val unattested = command(home, remote, fetch = fake, gh = FakeGh(verify = 1))
-        val (attested, out2) = captured { unattested.upgrade(emptyList()) }
-        assertFalse(attested)
-        assertTrue(out2.contains("attestation verification FAILED"), out2)
         assertEquals("old-jar", read(home, "splice.jar"))
         assertFalse(Files.isSymbolicLink(home.resolve("share/splice.jar")))
         assertFalse(Files.exists(home.resolve("share/releases/9.9.9")))
@@ -86,8 +79,6 @@ internal class UpgradeCommandTest : UpgradeRig() {
         val upgrade = command(home, remote, fetch = fake, gh = gh)
         return captured { upgrade.upgrade(emptyList()) }
     }
-
-    private fun attestations() = calls.filter { it.take(3) == listOf("gh", "attestation", "verify") }
 
     // Goal (Oct 31: the release download does not belong on GitHub, and Cloudflare makes more sense):
     // with no SPLICE_RELEASE_BASE_URL, `splice upgrade` downloads every file of a release from splice.torad.ai/download,
@@ -111,31 +102,20 @@ internal class UpgradeCommandTest : UpgradeRig() {
     }
 
     @Test
-    fun `with no gh a remote upgrade activates on the sha256 match and prints the later check`(@TempDir home: Path) {
-        val (ok, out) = remoteUpgrade(home, FakeGh(auth = 127))
-        assertTrue(ok, out)
-        assertTrue(out.contains("provenance not checked (gh is not installed)"), out)
-        val jar = home.resolve("share/releases/9.9.9/splice.jar")
-        assertTrue(out.contains("gh attestation verify $jar --repo torad-labs/splice"), out)
-        assertTrue(attestations().isEmpty(), "no gh, nothing to verify with")
-        assertEquals("new-jar", read(home, "splice.jar"))
-    }
-
-    @Test
-    fun `with gh signed out a remote upgrade activates without calling attestation verify`(@TempDir home: Path) {
-        val (ok, out) = remoteUpgrade(home, FakeGh(auth = 1))
-        assertTrue(ok, out)
-        assertTrue(out.contains("provenance not checked (gh is not signed in)"), out)
-        assertTrue(attestations().isEmpty(), "a signed-out gh cannot fetch an attestation")
-    }
-
-    @Test
-    fun `with gh signed in both assets are attested and nothing is deferred`(@TempDir home: Path) {
-        val (ok, out) = remoteUpgrade(home, FakeGh(auth = 0))
-        assertTrue(ok, out)
-        assertEquals(2, attestations().size, "splice.jar and splice-launch")
-        assertTrue(out.contains("sha256 ok, attestation ok"), out)
-        assertFalse(out.contains("provenance"), out)
+    fun `a remote upgrade verifies sha256sums alone and never calls gh whether absent signed out or signed in`(
+        @TempDir home: Path,
+    ) {
+        for (gh in listOf(FakeGh(auth = 127), FakeGh(auth = 1), FakeGh(auth = 0, verify = 1))) {
+            calls.clear()
+            val sub = Files.createDirectories(home.resolve("case-${gh.hashCode()}"))
+            val (ok, out) = remoteUpgrade(sub, gh)
+            assertTrue(ok, out)
+            assertTrue(calls.none { it.first() == "gh" }, "upgrade must never invoke gh: $calls")
+            assertTrue(out.contains("sha256 ok"), out)
+            assertFalse(out.contains("attestation"), out)
+            assertFalse(out.contains("provenance"), out)
+            assertEquals("new-jar", read(sub, "splice.jar"))
+        }
     }
 
     /** The shim is version-locked to the jar (the launch handshake), so an edited one is refreshed

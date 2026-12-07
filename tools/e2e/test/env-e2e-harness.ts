@@ -71,6 +71,7 @@ export interface EnvSandbox {
   readonly macAppsDir: string;
   readonly tools: string;
   readonly sudoLog: string;
+  readonly ghLog: string;
   readonly desktopLaunchLog: string;
   readonly controlPort: number;
   readonly headPort: number;
@@ -78,7 +79,6 @@ export interface EnvSandbox {
   makeManagedDirReadOnly(): void;
   restoreManagedDirWritable(): void;
   installStubDesktopBinary(): void;
-  installStubGh(mode: "missing-attestation" | "ok"): void;
   seedInstalled(jarPath: string, shimFile: string, options?: { previousVersion?: string }): void;
   seedMultiHead064Topology(extra?: string): string;
   seedMinimalProviderTopology(): string;
@@ -489,23 +489,16 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   );
 
   let managedReadOnly = false;
-
-  const installStubGh = (mode: "missing-attestation" | "ok") => {
-    const verifyBody =
-      mode === "ok"
-        ? `process.exit(0);`
-        : `console.error("no attestations found for subject"); process.exit(1);`;
-    writeStub(
-      join(tools, "gh"),
-      [
-        "const args = process.argv.slice(2);",
-        'if (args[0] === "auth" && args[1] === "status") process.exit(0);',
-        `if (args[0] === "attestation" && args[1] === "verify") { ${verifyBody} }`,
-        "process.exit(0);",
-      ].join("\n") + "\n",
-    );
-  };
-  if (r2.seatdPinFile) installStubGh("missing-attestation");
+  const ghLog = join(box.dir, "gh.log");
+  writeStub(
+    join(tools, "gh"),
+    [
+      'import { appendFileSync } from "node:fs";',
+      `appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(" ") + "\\n");`,
+      'console.error("dial tcp: i/o timeout");',
+      "process.exit(1);",
+    ].join("\n") + "\n",
+  );
 
   const installStubDesktopBinary = () => {
     const body =
@@ -741,6 +734,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     macAppsDir,
     tools,
     sudoLog,
+    ghLog,
     desktopLaunchLog,
     controlPort,
     headPort,
@@ -748,7 +742,6 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     makeManagedDirReadOnly,
     restoreManagedDirWritable,
     installStubDesktopBinary,
-    installStubGh,
     seedInstalled,
     seedMultiHead064Topology,
     seedMinimalProviderTopology,

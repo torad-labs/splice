@@ -245,7 +245,7 @@ internal class UpgradeDownloadTest {
             "java",
         )
         val staging = dir.resolve("staging")
-        val staged = release.stage("http://127.0.0.1:${server.address.port}/v9", staging, attest = false)
+        val staged = release.stage("http://127.0.0.1:${server.address.port}/v9", staging)
         val reason = (staged as Upgraded.Refused).reason
         assertTrue(reason.startsWith("sha256 verification FAILED for splice.jar (expected "), reason)
         assertEquals(emptyList<String>(), files(staging), "no jar and no part file in staging")
@@ -280,14 +280,14 @@ internal class UpgradeDownloadTest {
         val quiet = TerminalOutput { }
         val listed = dir.resolve("listed")
         UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", PlatformJarName("Linux", "amd64"))
-            .stage(base, listed, attest = false)
+            .stage(base, listed)
         assertEquals(own.decodeToString(), Files.readString(listed.resolve("splice.jar")), "it lands as the one jar")
         assertFalse("/v9/splice.jar" in asked, "the jar of all four is not downloaded: $asked")
 
         asked.clear()
         val unlisted = dir.resolve("unlisted")
         UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", PlatformJarName("Mac OS X", "x86_64"))
-            .stage(base, unlisted, attest = false)
+            .stage(base, unlisted)
         assertArrayEquals(body, Files.readAllBytes(unlisted.resolve("splice.jar")), "a platform with no jar of its own")
         assertTrue("/v9/splice.jar" in asked, "$asked")
     }

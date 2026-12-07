@@ -39,17 +39,14 @@ internal class DoctorProbes(
 
     internal fun prerequisiteChecks(envReader: EnvReader): List<DoctorCheck> {
         val java = DoctorCheck("java", CheckStatus.OK, System.getProperty("java.version") ?: "unknown")
-        // claude (~1s) and gh (up to PROBE_SECONDS of network) dominate sequential wall time — run
-        // every probe concurrently; runProbes preserves this list's order regardless of finish order.
-        val tasks = binaries.map { spec -> Callable { binaryCheck(spec, envReader) } } +
-            Callable { install.ghCheck(envReader) }
+        val tasks = binaries.map { spec -> Callable { binaryCheck(spec, envReader) } }
         return listOf(java, claudeHeadModeCheck()) + runProbes(tasks)
     }
 
     /** V4-129: whether the `claude` a shell runs is wrapped by splice's launcher right now, so
      *  `splice doctor` answers "why does `claude` behave like this" without a separate command.
      *  Nov 30, 2026: said as what `claude` is, where it was the name of a Claude head mode.
-     *  Internal (not private) so a test can pin it without paying for the real java/claude/gh
+     *  Internal (not private) so a test can pin it without paying for the real java/claude
      *  probes [prerequisiteChecks] also runs. */
     internal fun claudeHeadModeCheck(): DoctorCheck {
         val status = wrappedHead.status()

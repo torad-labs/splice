@@ -274,7 +274,6 @@ class MacApplicationsLauncherTest {
         val launchers = SideBySideLaunchers(
             redirected,
             osName = "Mac OS X",
-            osUserName = "marcos",
         )
         assertEquals("~/Applications/Claude (Splice).app", launchers.platformHint())
     }
@@ -394,6 +393,84 @@ class MacApplicationsLauncherTest {
             } finally {
                 Files.setPosixFilePermissions(contents, rwDir)
             }
+        }
+    }
+}
+
+class MacApplicationsRefreshGuardTest {
+    @Test
+    fun `atomic no-replace never adopts empty foreign dir and refresh repairs restrictive or group-writable modes`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        val env = EnvReader { mapOf("HOME" to home.toString())[it] }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+        val userApp = home.resolve("Applications/Claude (Splice).app")
+
+        UserHome.within(home) {
+            Files.createDirectory(sysApp)
+            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertEquals(AppLauncherInstall.Installed(userApp), launchers.installDesktopApp())
+            assertFalse(
+                Files.exists(sysApp.resolve("Contents")),
+                "atomic no-replace publication must never adopt or replace a foreign empty directory",
+            )
+            Files.delete(sysApp)
+
+            assertEquals(AppLauncherRefresh.Refreshed(sysApp), launchers.refreshManaged())
+            assertFalse(Files.exists(userApp))
+
+            val plist = sysApp.resolve("Contents/Info.plist")
+            val marker = sysApp.resolve("Contents/.splice-managed")
+            val exe = sysApp.resolve("Contents/MacOS/claude-splice")
+            val macOsDir = sysApp.resolve("Contents/MacOS")
+            val privateFile = PosixFilePermissions.fromString("rw-------")
+            Files.setPosixFilePermissions(plist, privateFile)
+            Files.setPosixFilePermissions(marker, privateFile)
+            Files.setPosixFilePermissions(exe, privateFile)
+            Files.setPosixFilePermissions(macOsDir, PosixFilePermissions.fromString("rwxrwxr-x"))
+
+            assertEquals(AppLauncherRefresh.Refreshed(sysApp), launchers.refreshManaged())
+            assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(plist)))
+            assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(marker)))
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(exe)))
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(macOsDir)))
+            assertEquals(AppLauncherRefresh.Current(sysApp), launchers.refreshManaged())
+        }
+    }
+
+    @Test
+    fun `failed system refresh retains managed user fallback and reports its path`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        val env = EnvReader {
+            mapOf(
+                "HOME" to home.toString(),
+                "SPLICE_MAC_APPLICATIONS_DIR" to sharedApps.toString(),
+            )[it]
+        }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+        val userApp = home.resolve("Applications/Claude (Splice).app")
+
+        UserHome.within(home) {
+            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchers.installDesktopApp())
+            val userOnly = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = null)
+            assertEquals(AppLauncherInstall.Installed(userApp), userOnly.installDesktopApp())
+            val lockFile = sharedApps.resolve(".splice-claude-app.lock")
+            Files.deleteIfExists(lockFile)
+            Files.createSymbolicLink(lockFile, tmp.resolve("dangling-lock"))
+
+            val fallbackOutcome = launchers.refreshManaged()
+            assertTrue(Files.isDirectory(userApp), "failed system refresh must never delete working user fallback")
+            assertTrue(
+                fallbackOutcome is AppLauncherRefresh.Fallback && fallbackOutcome.path == userApp,
+                "expected Fallback reporting $userApp, got $fallbackOutcome",
+            )
+            val lines = mutableListOf<String>()
+            MacDesktopLauncher.ensure(env, TerminalOutput { lines += it }, osName = "Mac OS X")
+            assertTrue(lines.any { userApp.toString() in it }, "caller must report retained user path: $lines")
         }
     }
 }

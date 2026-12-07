@@ -1,12 +1,9 @@
-// Advisory lock for macOS Applications root transactions and independent OS account-home lookup.
+// Advisory lock for macOS Applications root transactions and effective-UID OS account-home lookup.
 package splice.app.desktop.setup.launcher
 
-import splice.core.config.UserHome
 import splice.core.util.Cancellables
-import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.IOException
-import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.FileSystems
@@ -22,7 +19,7 @@ import java.util.concurrent.locks.ReentrantLock
 
 internal object MacAppLock {
     private val inProcess = ConcurrentHashMap<Path, ReentrantLock>()
-    private val accountHomeCache = ConcurrentHashMap<String, Optional<Path>>()
+    private val accountHomeByUid = ConcurrentHashMap<String, Optional<Path>>()
 
     /** Acquires an in-JVM mutex and an OS advisory lock inside [appsRoot] to serialize bundle creation, owner
      *  registration, script refresh, and last-owner retirement across threads and processes. */
@@ -36,18 +33,13 @@ internal object MacAppLock {
         return openFileLock(realRoot, mutex)
     }
 
-    /** Resolves the invoking account's real OS home directory independently of `$HOME` and `-Duser.home`, returning
-     *  null when it cannot be verified so callers default to private `~/Applications`. */
-    fun resolveOsAccountHome(osName: String, osUserName: String): Path? {
-        val overridden = ManagementFactory.getRuntimeMXBean().inputArguments.any { it.startsWith("-Duser.home=") }
-        if (!overridden) {
-            return UserHome.processDir(EnvReader { null })
-        }
-        val canQueryMac = osName.startsWith("Mac", ignoreCase = true) &&
-            osUserName.isNotBlank() &&
-            Files.isExecutable(Path.of(DSCL_BIN))
-        if (!canQueryMac) return null
-        return accountHomeCache.computeIfAbsent(osUserName) { Optional.ofNullable(lookupMacDsclHome(it)) }.orElse(null)
+    /** Resolves the invoking account's real OS home directory keyed strictly by effective OS UID (independent of
+     *  `$HOME`, `-Duser.home`, `System.setProperty`, and JVM `user.name`), returning null when it cannot be verified
+     *  so callers fail closed to private `~/Applications`. */
+    fun resolveOsAccountHome(osName: String): Path? {
+        if (!osName.startsWith("Mac", ignoreCase = true) || !Files.isExecutable(Path.of(ID_BIN))) return null
+        val uid = runCommand(ID_BIN, "-u")?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
+        return accountHomeByUid.computeIfAbsent(uid) { Optional.ofNullable(lookupAccountHomeForUid(it)) }.orElse(null)
     }
 
     private fun openFileLock(realRoot: Path, mutex: ReentrantLock): AutoCloseable {
@@ -98,38 +90,72 @@ internal object MacAppLock {
             .onFailure { HandledFailures.record("desktop.launchers.lock_close", it) }
     }
 
-    private fun lookupMacDsclHome(user: String): Path? = Cancellables.runCatchingBestEffort {
-        val process = ProcessBuilder(DSCL_BIN, ".", "-read", "/Users/$user", "NFSHomeDirectory")
-            .redirectErrorStream(true)
-            .start()
-        val finished = process.waitFor(DSCL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    private fun lookupAccountHomeForUid(uid: String): Path? {
+        val fromPwUid = if (Files.isExecutable(Path.of(PERL_BIN))) {
+            runCommand(PERL_BIN, "-e", PERL_GETPWUID_SCRIPT)
+                ?.lineSequence()
+                ?.firstOrNull()
+                ?.takeIf { it.startsWith("$uid:") }
+                ?.removePrefix("$uid:")
+                ?.takeIf(String::isNotBlank)
+                ?.let(Path::of)
+                ?.takeIf(Path::isAbsolute)
+        } else {
+            null
+        }
+        return fromPwUid ?: lookupMacDsclHomeForUid(uid)
+    }
+
+    private fun lookupMacDsclHomeForUid(uid: String): Path? {
+        val account = if (Files.isExecutable(Path.of(DSCL_BIN))) {
+            runCommand(ID_BIN, "-un")?.trim()?.takeIf(String::isNotBlank)
+        } else {
+            null
+        }
+        val output = account?.let {
+            runCommand(DSCL_BIN, ".", "-read", "/Users/$it", "UniqueID", "NFSHomeDirectory")
+        }
+        val matchedUid = output != null && extractDsclField(output, DSCL_UID_PREFIX) == uid
+        val rawHome = if (matchedUid) extractDsclField(output, DSCL_HOME_PREFIX) else null
+        return rawHome?.let(Path::of)?.takeIf(Path::isAbsolute)
+    }
+
+    /** Parses both single-line (`NFSHomeDirectory: /Users/alice`) and multiline (`NFSHomeDirectory:\n /Users/A B`)
+     *  `dscl -read` output formats. */
+    private fun extractDsclField(output: String, prefix: String): String? {
+        val lines = output.lines()
+        for ((index, rawLine) in lines.withIndex()) {
+            val trimmed = rawLine.trim()
+            if (!trimmed.startsWith(prefix)) continue
+            val inline = trimmed.removePrefix(prefix).trim()
+            if (inline.isNotEmpty()) return inline
+            return lines.getOrNull(index + 1)?.trim()?.takeIf(String::isNotBlank)
+        }
+        return null
+    }
+
+    private fun runCommand(vararg args: String): String? = Cancellables.runCatchingBestEffort {
+        val process = ProcessBuilder(*args).redirectErrorStream(true).start()
+        val finished = process.waitFor(OS_HOME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         if (!finished) {
             process.destroyForcibly()
             return@runCatchingBestEffort null
         }
         val text = process.inputStream.bufferedReader().readText()
-        if (process.exitValue() != 0) return@runCatchingBestEffort null
-        parseDsclHome(text)
-    }.onFailure { HandledFailures.record("desktop.launchers.dscl_home", it) }.getOrNull()
-
-    private fun parseDsclHome(output: String): Path? {
-        val raw = output.lineSequence()
-            .map(String::trim)
-            .firstOrNull { it.startsWith(DSCL_HOME_PREFIX) }
-            ?.removePrefix(DSCL_HOME_PREFIX)
-            ?.trim()
-            ?.takeIf(String::isNotBlank)
-            ?: return null
-        return Path.of(raw).takeIf(Path::isAbsolute)
-    }
+        if (process.exitValue() == 0) text else null
+    }.onFailure { HandledFailures.record("desktop.launchers.os_home_cmd", it) }.getOrNull()
 }
 
 private const val APPS_LOCK_FILE = ".splice-claude-app.lock"
+private const val ID_BIN = "/usr/bin/id"
+private const val PERL_BIN = "/usr/bin/perl"
 private const val DSCL_BIN = "/usr/bin/dscl"
+private const val PERL_GETPWUID_SCRIPT = "my \$u = \$>; my \$h = (getpwuid(\$u))[7]; print \"\$u:\$h\" if defined \$h;"
+private const val DSCL_UID_PREFIX = "UniqueID:"
 private const val DSCL_HOME_PREFIX = "NFSHomeDirectory:"
 
-// why: dscl reads local Open Directory in milliseconds; 2s bounds a wedged daemon so we fall back to ~/Applications.
-private const val DSCL_TIMEOUT_SECONDS = 2L
+// why: getpwuid/dscl read local directory services in milliseconds; 2s bounds a wedged daemon to fail closed private.
+private const val OS_HOME_TIMEOUT_SECONDS = 2L
 private val LOCK_GROUP_PERMS = setOf(
     PosixFilePermission.OWNER_READ,
     PosixFilePermission.OWNER_WRITE,

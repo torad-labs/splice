@@ -2,23 +2,37 @@ package splice.lifecycle.seatd
 
 import java.io.IOException
 import java.nio.charset.Charset
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal class SeatdExchangeFailed(val why: String, cause: Throwable? = null) : IOException(why, cause)
 
-/** The jar carries only a first-party JNI binding for the directory exchange. Load it on replacement only. */
-internal object SeatdExchange {
+/** First-party JNI binding for kernel-atomic directory exchange (`RENAME_SWAP` / `RENAME_EXCHANGE`) and kernel-atomic
+ *  no-replace rename (`RENAME_EXCL` / `RENAME_NOREPLACE`). */
+public object SeatdExchange {
     private var loaded = false
 
-    fun swap(next: Path, live: Path, work: Path, platform: SeatdPlatform) {
-        val error = invokeExchange(next, live, work, platform)
+    internal fun swap(next: Path, live: Path, work: Path, platform: SeatdPlatform) {
+        val error = invokeNative(work, platform) { exchange(pathBytes(next), pathBytes(live)) }
         if (error != 0) throw SeatdExchangeFailed("The filesystem refused the directory exchange (errno $error)")
     }
 
-    private fun invokeExchange(next: Path, live: Path, work: Path, platform: SeatdPlatform): Int = try {
+    /** Atomically renames [from] to [to] without replacing any existing file, symlink, or (even empty) directory.
+     *  Extracts the packaged native library into the caller's owner-only [work] directory on first use; throws
+     *  [FileAlreadyExistsException] when [to] already exists, and [IOException] on any other error. */
+    public fun moveNoReplace(from: Path, to: Path, work: Path) {
+        val error = invokeNative(work, SeatdPlatform()) { noReplace(pathBytes(from), pathBytes(to)) }
+        when (error) {
+            0 -> Unit
+            NO_REPLACE_COLLISION -> throw FileAlreadyExistsException(to.toString())
+            else -> throw SeatdExchangeFailed("The filesystem refused atomic no-replace rename (errno $error)")
+        }
+    }
+
+    private inline fun invokeNative(work: Path, platform: SeatdPlatform, call: () -> Int): Int = try {
         load(work, platform)
-        exchange(pathBytes(next), pathBytes(live))
+        call()
     } catch (failure: LinkageError) {
         throw SeatdExchangeFailed("The packaged directory-exchange library could not be loaded", failure)
     } catch (failure: IllegalCallerException) {
@@ -45,4 +59,9 @@ internal object SeatdExchange {
     }
 
     private external fun exchange(from: ByteArray, to: ByteArray): Int
+
+    private external fun noReplace(from: ByteArray, to: ByteArray): Int
 }
+
+// why: negative sentinel outside positive POSIX errnos so JNI distinguishes EEXIST collision from other errors.
+private const val NO_REPLACE_COLLISION = -1

@@ -7,8 +7,12 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -293,14 +297,104 @@ const HOST_ENV_ALLOWLIST = [
   "SSL_CERT_DIR",
 ] as const;
 
-function buildMinimalChildPath(boxBin: string, tools: string, javaBinDir: string): string {
-  const dirs: string[] = [boxBin, tools, javaBinDir, dirname(process.execPath)];
-  for (const tool of ["bash", "sh", "curl", "awk", "sed", "tr", "tar", "sha256sum", "shasum", "openssl", "perl", "ps"]) {
+const ALLOWED_SYSTEM_TOOLS = [
+  "awk",
+  "basename",
+  "bash",
+  "cat",
+  "chmod",
+  "cmp",
+  "cp",
+  "curl",
+  "cut",
+  "date",
+  "dd",
+  "diff",
+  "dirname",
+  "dscl",
+  "env",
+  "expr",
+  "false",
+  "find",
+  "flock",
+  "getconf",
+  "getent",
+  "grep",
+  "gzip",
+  "head",
+  "id",
+  "install",
+  "kill",
+  "ln",
+  "ls",
+  "lsof",
+  "mkdir",
+  "mkfifo",
+  "mktemp",
+  "mv",
+  "nohup",
+  "nproc",
+  "od",
+  "openssl",
+  "perl",
+  "pgrep",
+  "pkill",
+  "plutil",
+  "printf",
+  "ps",
+  "pwd",
+  "readlink",
+  "realpath",
+  "rm",
+  "sed",
+  "seq",
+  "setsid",
+  "sh",
+  "sha256sum",
+  "shasum",
+  "sleep",
+  "sort",
+  "stat",
+  "stty",
+  "sw_vers",
+  "sysctl",
+  "tail",
+  "tar",
+  "tee",
+  "test",
+  "timeout",
+  "touch",
+  "tr",
+  "true",
+  "uname",
+  "uniq",
+  "unzip",
+  "wc",
+  "which",
+  "xargs",
+] as const;
+
+/** Symlinks ONLY explicitly allowlisted host tool executables (plus bun & java) into an isolated shim directory so
+ *  child PATH never exposes whole host bin directories or unrelated user binaries. */
+function buildToolOnlyShimDir(hostToolsDir: string, javaBinDir: string): string {
+  mkdirSync(hostToolsDir, { recursive: true });
+  const linkIfMissing = (name: string, target: string) => {
+    const dest = join(hostToolsDir, name);
+    if (!existsSync(dest) && existsSync(target)) {
+      try {
+        symlinkSync(target, dest);
+      } catch (err) {
+        if (!isErrno(err, "EEXIST")) recordHandledError("e2e.env-harness.link-host-tool", err);
+      }
+    }
+  };
+  linkIfMissing("bun", process.execPath);
+  linkIfMissing("java", join(javaBinDir, "java"));
+  for (const tool of ALLOWED_SYSTEM_TOOLS) {
     const found = Bun.which(tool);
-    if (found) dirs.push(dirname(found));
+    if (found) linkIfMissing(tool, found);
   }
-  dirs.push("/usr/bin", "/bin", "/usr/sbin", "/sbin");
-  return [...new Set(dirs.filter(Boolean))].join(":");
+  return hostToolsDir;
 }
 
 /** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
@@ -314,8 +408,17 @@ export function sanitizedHostEnv(): Record<string, string> {
 }
 
 function resolveJavaBinDir(): string {
+  const macJavaHome =
+    process.platform === "darwin" && existsSync("/usr/libexec/java_home")
+      ? Bun.spawnSync(["/usr/libexec/java_home", "-v", "21"]).stdout.toString().trim()
+      : "";
   const candidates = [
     Bun.env.JAVA_HOME ? join(Bun.env.JAVA_HOME, "bin") : null,
+    macJavaHome ? join(macJavaHome, "bin") : null,
+    "/opt/homebrew/opt/openjdk@21/bin",
+    "/opt/homebrew/opt/openjdk/bin",
+    "/usr/local/opt/openjdk@21/bin",
+    "/usr/local/opt/openjdk/bin",
     "/usr/lib/jvm/java-21-openjdk-amd64/bin",
     "/usr/lib/jvm/java-21-openjdk-arm64/bin",
   ];
@@ -325,6 +428,101 @@ function resolveJavaBinDir(): string {
   const whichJava = Bun.which("java");
   if (!whichJava) throw new Error("Java 21+ is required on PATH for Tier 1 E2E tests");
   return dirname(whichJava);
+}
+
+/** Verifies via the OS kernel (`/proc/<pid>` on Linux, `ps`/`lsof` on macOS) that `pid` is owned by our effective UID
+ *  and references paths inside this sandbox's `boxDir`. Returns its immutable kernel `startTicks` so any signal stops
+ *  immediately on process exit or PID reuse. */
+function inspectSandboxOwnedProcess(pid: number, boxDir: string): { startTicks: string } | null {
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  const roots = [...new Set([boxDir, existsSync(boxDir) ? realpathSync(boxDir) : boxDir])];
+  const containsSandboxPath = (text: string): boolean =>
+    roots.some((root) => text === root || text.startsWith(`${root}/`) || text.includes(`${root}/`));
+  const myUid = typeof process.getuid === "function" ? process.getuid() : -1;
+
+  if (process.platform === "linux") {
+    try {
+      const base = `/proc/${pid}`;
+      const status = readFileSync(`${base}/status`, "utf8");
+      const uidLine = status.split("\n").find((line) => line.startsWith("Uid:"));
+      const euid = uidLine ? Number(uidLine.trim().split(/\s+/)[2]) : -2;
+      if (myUid >= 0 && euid !== myUid) return null;
+      const stat = readFileSync(`${base}/stat`, "utf8");
+      const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+      if (!startTicks) return null;
+      const cmdline = readFileSync(`${base}/cmdline`, "utf8").split("\0").join(" ");
+      if (containsSandboxPath(cmdline)) return { startTicks };
+      try {
+        if (containsSandboxPath(readlinkSync(`${base}/cwd`))) return { startTicks };
+      } catch (err) {
+        if (!isErrno(err, "ENOENT", "ESRCH", "EACCES")) recordHandledError("e2e.env-harness.proc-cwd", err);
+      }
+      for (const fd of readdirSync(`${base}/fd`)) {
+        try {
+          if (containsSandboxPath(readlinkSync(`${base}/fd/${fd}`))) return { startTicks };
+        } catch (err) {
+          if (!isErrno(err, "ENOENT", "ESRCH", "EACCES")) recordHandledError("e2e.env-harness.proc-fd", err);
+        }
+      }
+      return null;
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "ESRCH")) recordHandledError("e2e.env-harness.proc-inspect", err);
+      return null;
+    }
+  }
+
+  if (process.platform === "darwin") {
+    const uidRes = Bun.spawnSync(["/bin/ps", "-o", "uid=", "-p", String(pid)]);
+    if (uidRes.exitCode !== 0) return null;
+    const procUid = Number(uidRes.stdout.toString("utf8").trim());
+    if (myUid >= 0 && procUid !== myUid) return null;
+    const startRes = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)]);
+    const argsRes = Bun.spawnSync(["/bin/ps", "-o", "args=", "-p", String(pid)]);
+    if (startRes.exitCode !== 0 || argsRes.exitCode !== 0) return null;
+    const startTicks = startRes.stdout.toString("utf8").trim();
+    const args = argsRes.stdout.toString("utf8").trim();
+    if (!startTicks) return null;
+    if (containsSandboxPath(args)) return { startTicks };
+    if (existsSync("/usr/sbin/lsof")) {
+      const lsofRes = Bun.spawnSync(["/usr/sbin/lsof", "-nP", "-w", "-p", String(pid), "-F", "n"]);
+      if (lsofRes.exitCode === 0 && containsSandboxPath(lsofRes.stdout.toString("utf8"))) {
+        return { startTicks };
+      }
+    }
+  }
+  return null;
+}
+
+async function stopDetachedSandboxProcess(pid: number, boxDir: string): Promise<void> {
+  const initial = inspectSandboxOwnedProcess(pid, boxDir);
+  if (!initial) return;
+  try {
+    if (inspectSandboxOwnedProcess(pid, boxDir)?.startTicks === initial.startTicks) {
+      process.kill(pid, "SIGTERM");
+    }
+  } catch (err) {
+    if (isErrno(err, "ESRCH")) return;
+    throw err;
+  }
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const current = inspectSandboxOwnedProcess(pid, boxDir);
+    if (!current || current.startTicks !== initial.startTicks) return;
+    await Bun.sleep(50);
+  }
+  const stillSame = inspectSandboxOwnedProcess(pid, boxDir);
+  if (stillSame && stillSame.startTicks === initial.startTicks) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (err) {
+      if (!isErrno(err, "ESRCH")) throw err;
+    }
+    for (let i = 0; i < 20; i++) {
+      const after = inspectSandboxOwnedProcess(pid, boxDir);
+      if (!after || after.startTicks !== initial.startTicks) break;
+      await Bun.sleep(50);
+    }
+  }
 }
 
 /** Creates an isolated temp-HOME sandbox with stubbed OS tools (`claude`, `gh`, `sudo`, `systemctl`). */
@@ -353,7 +551,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   const controlPort = allocateFreePort();
   const headPort = allocateFreePort();
   const javaBinDir = resolveJavaBinDir();
-  const trackedPids = new Set<number>();
+  const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
+  const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
 
   // Stub `claude` so install.sh preflight and doctor never depend on host Claude Code.
   writeStub(
@@ -449,7 +648,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       ANTHROPIC_BASE_URL: "",
       CLAUDE_CONFIG_DIR: "",
       NO_PROXY: "127.0.0.1,localhost",
-      PATH: buildMinimalChildPath(box.bin, tools, javaBinDir),
+      PATH: `${box.bin}:${tools}:${hostToolsDir}`,
       ...extra,
     };
   };
@@ -580,8 +779,23 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
+    const live = [...trackedProcs].filter((p) => p.exitCode === null);
+    const livePids = new Set(live.map((p) => p.pid));
+    let healthPid: number | undefined;
+    try {
+      const probe = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
+      if (probe.ok) {
+        const body = (await probe.json()) as { pid?: number; process?: { pid?: number } };
+        const candidate = body.pid ?? body.process?.pid;
+        if (typeof candidate === "number") healthPid = candidate;
+      }
+    } catch (err) {
+      recordHandledError("e2e.env-harness.stop-daemon-probe", err);
+    }
+
+    // Never send the management bearer key to a listener unless its PID matches a live Subprocess handle we own.
     const mgmtKeyFile = join(state, "mgmt-key");
-    if (existsSync(mgmtKeyFile) && existsSync(join(state, "daemon.lock"))) {
+    if (healthPid !== undefined && livePids.has(healthPid) && existsSync(mgmtKeyFile)) {
       try {
         const key = readFileSync(mgmtKeyFile, "utf8").trim();
         if (key.length > 0) {
@@ -595,31 +809,29 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
         recordHandledError("e2e.env-harness.stop-daemon-shutdown", err);
       }
     }
-    for (const pid of trackedPids) {
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch (err) {
-        if (!isErrno(err, "ESRCH")) throw err;
-      }
+
+    for (const proc of live) {
+      if (proc.exitCode === null) proc.kill("SIGTERM");
     }
     const deadline = Date.now() + 5_000;
-    for (const pid of trackedPids) {
-      while (Date.now() < deadline) {
-        try {
-          process.kill(pid, 0);
-          await Bun.sleep(100);
-        } catch (err) {
-          if (isErrno(err, "ESRCH")) break;
-          throw err;
-        }
+    for (const proc of live) {
+      if (proc.exitCode !== null) continue;
+      const remaining = Math.max(0, deadline - Date.now());
+      if (remaining > 0) {
+        await Promise.race([proc.exited, Bun.sleep(remaining)]);
       }
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch (err) {
-        if (!isErrno(err, "ESRCH")) throw err;
+      if (proc.exitCode === null) {
+        proc.kill("SIGKILL");
+        await proc.exited;
       }
     }
-    trackedPids.clear();
+    trackedProcs.clear();
+
+    // If a restart, rollback, or cold-start spawned a detached daemon on our port (not in trackedProcs), stop it
+    // ONLY after kernel verification proves it belongs to our UID and this sandbox's box.dir (re-checking startTicks).
+    if (healthPid !== undefined && !livePids.has(healthPid)) {
+      await stopDetachedSandboxProcess(healthPid, box.dir);
+    }
   };
 
   const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
@@ -630,7 +842,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       stdout: "ignore",
       stderr: "pipe",
     });
-    trackedPids.add(proc.pid);
+    trackedProcs.add(proc);
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) {

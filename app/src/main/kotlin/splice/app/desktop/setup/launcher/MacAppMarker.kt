@@ -61,9 +61,6 @@ internal object MacAppMarker {
             .getOrDefault(false)
     }
 
-    fun removeLinuxDesktop(target: Path): Boolean =
-        MacAppBundleFiles.isRealFile(target) && isManagedDesktopFile(target) && Files.deleteIfExists(target)
-
     fun realPathOrSelf(path: Path): Path = Cancellables.runCatchingBestEffort {
         if (Files.exists(path)) path.toRealPath() else path.toAbsolutePath().normalize()
     }.onFailure { failure ->

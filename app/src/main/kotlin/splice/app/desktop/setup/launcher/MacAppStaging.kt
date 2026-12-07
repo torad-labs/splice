@@ -1,4 +1,4 @@
-// Symlink-safe staged file writes, icon copying, and POSIX mode helpers for macOS `.app` and Linux `.desktop` files.
+// Symlink-safe staged file writes, exclusive creation, and icon copying for OS app launchers.
 package splice.app.desktop.setup.launcher
 
 import splice.core.config.UserHome
@@ -6,13 +6,59 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 
 internal object MacAppStaging {
+    const val ICON_FILE: String = "electron.icns"
+
+    /** Creates an owner-only (`0700` on POSIX) staging workspace inside a verified real directory [parent]. */
+    fun createOwnerOnlyWorkDir(parent: Path, prefix: String): Path {
+        if (!MacAppBundleFiles.isRealDir(parent)) {
+            throw IOException("refusing to create staging workspace inside non-directory $parent")
+        }
+        return if (MacAppPermissions.isPosix()) {
+            Files.createTempDirectory(parent, prefix, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR_PERMS))
+        } else {
+            Files.createTempDirectory(parent, prefix)
+        }
+    }
+
+    /** Atomically creates a brand-new `0644` file via `O_CREAT | O_EXCL` (`CREATE_NEW`), returning false without
+     *  touching the destination if a concurrent writer created an entry first. */
+    fun writeExclusiveNewFile(dest: Path, content: String): Boolean {
+        val parent = dest.parent?.takeIf(MacAppBundleFiles::isRealDir)
+            ?: throw IOException("refusing to write through non-directory parent for $dest")
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        return try {
+            Files.newByteChannel(
+                parent.resolve(dest.fileName),
+                setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS),
+            ).use { channel ->
+                val buf = ByteBuffer.wrap(bytes)
+                while (buf.hasRemaining()) channel.write(buf)
+            }
+            MacAppMarker.applyPosixPerms(dest, MacAppPermissions.readPerms)
+            true
+        } catch (collision: FileAlreadyExistsException) {
+            HandledFailures.record("desktop.launchers.exclusive_file_collision", collision)
+            false
+        } catch (failure: IOException) {
+            Cancellables.runCatchingBestEffort { Files.deleteIfExists(dest) }
+                .onFailure { HandledFailures.record("desktop.launchers.cleanup_exclusive_file", it) }
+            throw failure
+        }
+    }
+
     /** Writes or replaces [dest] via a staged temp file inside its verified real parent directory, setting explicit
      *  POSIX permissions before moving so another UID can read shared metadata and execute the launcher. */
     fun writeStagedFile(dest: Path, content: String, executable: Boolean = false, sharedReadable: Boolean = false) {
@@ -22,8 +68,8 @@ internal object MacAppStaging {
         try {
             Files.writeString(staged, content)
             when {
-                executable -> MacAppMarker.applyPosixPerms(staged, BUNDLE_EXEC_PERMS)
-                sharedReadable -> MacAppMarker.applyPosixPerms(staged, BUNDLE_READ_PERMS)
+                executable -> MacAppMarker.applyPosixPerms(staged, MacAppPermissions.execPerms)
+                sharedReadable -> MacAppMarker.applyPosixPerms(staged, MacAppPermissions.readPerms)
             }
             moveReplace(staged, dest)
         } catch (failure: IOException) {
@@ -36,36 +82,34 @@ internal object MacAppStaging {
     /** Copies `Claude.app`'s icon into [resourcesDir] when present under [iconAppsDir] or `~/Applications`. */
     fun copyMacIconIfPresent(env: EnvReader, resourcesDir: Path, iconAppsDir: Path?): Boolean {
         if (!MacAppBundleFiles.isRealDir(resourcesDir)) return false
+        val iconDest = resourcesDir.resolve(ICON_FILE)
+        if (Files.exists(iconDest, LinkOption.NOFOLLOW_LINKS) && !MacAppBundleFiles.isRealFile(iconDest)) {
+            Files.deleteIfExists(iconDest)
+        }
         val roots = listOfNotNull(iconAppsDir, UserHome.dir(env).resolve("Applications")).distinct()
-        val source = roots.map { it.resolve("Claude.app/Contents/Resources/electron.icns") }
+        val source = roots.map { it.resolve("Claude.app/Contents/Resources/$ICON_FILE") }
             .firstOrNull { Files.isRegularFile(it) }
-            ?: return false
+        if (source == null) return MacAppBundleFiles.isRealFile(iconDest)
         return Cancellables.runCatchingBestEffort {
-            val staged = Files.createTempFile(resourcesDir, ".splice-icon-", ".tmp")
-            try {
-                Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING)
-                MacAppMarker.applyPosixPerms(staged, BUNDLE_READ_PERMS)
-                moveReplace(staged, resourcesDir.resolve("electron.icns"))
-                true
-            } catch (failure: IOException) {
-                Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) }
-                    .onFailure { HandledFailures.record("desktop.launchers.cleanup_icon_stage", it) }
-                throw failure
-            }
+            copyStagedReadable(source, iconDest)
+            true
         }.onFailure { failure ->
             HandledFailures.record("desktop.launchers.copy_mac_icon", failure)
-        }.getOrDefault(false)
+        }.getOrDefault(MacAppBundleFiles.isRealFile(iconDest))
     }
 
-    /** Sets 0755 on bundle directories (strict on newly staged bundles, best-effort on existing multi-UID bundles). */
-    fun applyBundleDirPerms(dirs: List<Path>, strict: Boolean) {
-        dirs.forEach { dir ->
-            if (strict) {
-                MacAppMarker.applyPosixPerms(dir, BUNDLE_EXEC_PERMS)
-            } else {
-                Cancellables.runCatchingBestEffort { MacAppMarker.applyPosixPerms(dir, BUNDLE_EXEC_PERMS) }
-                    .onFailure { HandledFailures.record("desktop.launchers.existing_dir_perms", it) }
-            }
+    private fun copyStagedReadable(source: Path, dest: Path) {
+        val parent = dest.parent?.takeIf(MacAppBundleFiles::isRealDir)
+            ?: throw IOException("refusing to copy into non-directory parent for $dest")
+        val staged = Files.createTempFile(parent, ".splice-copy-", ".tmp")
+        try {
+            Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING)
+            MacAppMarker.applyPosixPerms(staged, MacAppPermissions.readPerms)
+            moveReplace(staged, dest)
+        } catch (failure: IOException) {
+            Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) }
+                .onFailure { HandledFailures.record("desktop.launchers.cleanup_copy_stage", it) }
+            throw failure
         }
     }
 
@@ -79,18 +123,8 @@ internal object MacAppStaging {
     }
 }
 
-private val BUNDLE_READ_PERMS: Set<PosixFilePermission> = setOf(
-    PosixFilePermission.OWNER_READ,
-    PosixFilePermission.OWNER_WRITE,
-    PosixFilePermission.GROUP_READ,
-    PosixFilePermission.OTHERS_READ,
-)
-private val BUNDLE_EXEC_PERMS: Set<PosixFilePermission> = setOf(
+private val OWNER_ONLY_DIR_PERMS: Set<PosixFilePermission> = setOf(
     PosixFilePermission.OWNER_READ,
     PosixFilePermission.OWNER_WRITE,
     PosixFilePermission.OWNER_EXECUTE,
-    PosixFilePermission.GROUP_READ,
-    PosixFilePermission.GROUP_EXECUTE,
-    PosixFilePermission.OTHERS_READ,
-    PosixFilePermission.OTHERS_EXECUTE,
 )

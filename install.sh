@@ -1370,8 +1370,10 @@ if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/
   echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
   echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
 fi
-if [ "$(uname -s)" = Darwin ] && { [ -d /Applications/Claude.app ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
-  if [ -d "/Applications/Claude (Splice).app" ] || [ -d "$HOME/Applications/Claude (Splice).app" ]; then
+_mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
+if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
+  if [ -f "$_mac_apps_dir/Claude (Splice).app/Contents/.splice-managed" ] ||
+    [ -f "$HOME/Applications/Claude (Splice).app/Contents/.splice-managed" ]; then
     echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') runs Claude Desktop on"
     echo "        Splice beside your own ('splice desktop on' puts your regular Desktop on Splice instead)."
   else
@@ -1379,7 +1381,8 @@ if [ "$(uname -s)" = Darwin ] && { [ -d /Applications/Claude.app ] || [ -d "$HOM
     echo "        Claude (Splice) in Applications ('splice desktop on' puts your regular Desktop on Splice instead)."
   fi
 elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
-  if [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop" ]; then
+  _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
+  if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
     echo "splice: Claude (Splice) (or 'splice launch claude-desktop') runs Claude Desktop on Splice beside"
     echo "        your own ('splice desktop on' puts your regular Desktop on Splice instead)."
   else

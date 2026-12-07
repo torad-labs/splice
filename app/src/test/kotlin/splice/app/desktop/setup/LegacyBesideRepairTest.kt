@@ -2,14 +2,19 @@ package splice.app.desktop.setup
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.desktop.record.DesktopAppRecord
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
+import splice.client.desktop.HYBRID_POINTER_KEY
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -64,19 +69,19 @@ class LegacyBesideRepairTest {
             val door = "http://127.0.0.1:3096/door"
             val config = DesktopAppConfig(env = env, osName = "Linux")
             Files.createDirectories(config.library)
-            Files.writeString(
-                config.file(LEGACY_SIDE_BY_SIDE_ID),
-                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
-            )
-            Files.writeString(
-                config.meta,
-                """{"appliedId":"$LEGACY_SIDE_BY_SIDE_ID","hybridPointer":{"mode":"legacy"},""" +
-                    """"entries":[{"id":"$LEGACY_SIDE_BY_SIDE_ID","name":"splice"}]}""",
-            )
+            val legacyCfgText = """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}"""
+            Files.writeString(config.file(LEGACY_SIDE_BY_SIDE_ID), legacyCfgText)
+            val originalMeta = """{"appliedId":"$LEGACY_SIDE_BY_SIDE_ID","hybridPointer":{"mode":"legacy"},""" +
+                """"entries":[{"id":"$LEGACY_SIDE_BY_SIDE_ID","name":"splice"}]}"""
+            Files.writeString(config.meta, originalMeta)
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
             DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 app.putIn(door)
+                // Both raw pre-repair snapshots stay preserved across repeated enable calls.
+                app.putIn(door)
+                assertEquals(originalMeta, records.get().appLibrary?.rawMetaBeforeLegacyRepair)
+                assertEquals(legacyCfgText, records.get().appLibrary?.rawLegacyConfigBeforeRepair)
                 assertFalse(Files.exists(config.file(LEGACY_SIDE_BY_SIDE_ID)))
                 assertTrue(app.takeOut())
                 val restoredText = Files.readString(config.meta)
@@ -117,6 +122,159 @@ class LegacyBesideRepairTest {
             assertFalse(changed, "failed sibling migration must report unchanged")
             assertTrue(Files.isRegularFile(legacyFile), "failed sibling migration must keep legacy config file")
             assertEquals(legacyMeta, Files.readString(besideConfig.meta), "failed sibling migration must keep meta")
+        }
+    }
+
+    @Test
+    fun `repeated desktop enable after user clears applied config restores no applied config on off`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        val idA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Linux")
+            Files.createDirectories(config.library)
+            Files.writeString(config.file(idA), """{"inferenceProvider":"custom","name":"A"}""")
+            Files.writeString(config.meta, """{"appliedId":"$idA","entries":[{"id":"$idA","name":"A"}]}""")
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                app.putIn(door)
+                val spliceId = requireNotNull(records.get().appId)
+
+                // User clears appliedId (returns to default claude.ai), then re-enables Splice, then turns off.
+                Files.writeString(
+                    config.meta,
+                    """{"appliedId":null,"entries":[{"id":"$idA","name":"A"},{"id":"$spliceId","name":"splice"}]}""",
+                )
+                app.putIn(door)
+                assertNull(records.get().appLibrary?.replacedApplied)
+
+                assertTrue(app.takeOut())
+                val restored = requireNotNull(DesktopLibraryFiles().read(config.meta))
+                assertNull(
+                    config.applied(restored),
+                    "off must keep no applied config instead of restoring A: $restored",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `repeated desktop enable after user sets a new hybridPointer restores that hybridPointer on off`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Linux")
+            Files.createDirectories(config.library)
+            Files.writeString(config.meta, """{"appliedId":null,"hybridPointer":{"mode":"v1"},"entries":[]}""")
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                app.putIn(door)
+                val spliceId = requireNotNull(records.get().appId)
+
+                Files.writeString(
+                    config.meta,
+                    """{"appliedId":null,"hybridPointer":{"mode":"v2"},""" +
+                        """"entries":[{"id":"$spliceId","name":"splice"}]}""",
+                )
+                app.putIn(door)
+                assertTrue(app.takeOut())
+                val restored = requireNotNull(DesktopLibraryFiles().read(config.meta))
+                assertTrue(
+                    restored[HYBRID_POINTER_KEY].toString().contains("v2"),
+                    "off must restore the newer hybridPointer v2: $restored",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `recovery record write failure on enable leaves live Desktop _meta json untouched`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Linux")
+            Files.createDirectories(config.library)
+            val originalMeta = """{"appliedId":null,"hybridPointer":{"mode":"keep-me"},"entries":[]}"""
+            Files.writeString(config.meta, originalMeta)
+            // Point DesktopRecords inside a regular file so persisting the recovery record fails with IOException.
+            val notADir = Files.writeString(tmp.resolve("blocked-state"), "x")
+            val failingRecords = DesktopRecords(notADir.resolve("desktop.json"), LogSink {})
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                val app = DesktopAppMode(failingRecords, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                assertThrows(IOException::class.java) { app.putIn(door) }
+                assertEquals(originalMeta, Files.readString(config.meta), "live _meta.json must stay untouched")
+            }
+        }
+    }
+
+    @Test
+    fun `interrupted enable after saving recovery record leaves untouched live _meta json intact on off`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Linux")
+            Files.createDirectories(config.library)
+            val originalMeta = """{"appliedId":null,"hybridPointer":{"mode":"pre-crash"}}"""
+            Files.writeString(config.meta, originalMeta)
+            val spliceId = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+            val plan = LegacyBesideRepair().preparePutIn(config, spliceId, held = null)
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update { it.copy(on = true, appId = spliceId, appLibrary = plan.record) }
+            }
+            Files.writeString(config.file(spliceId), """{"inferenceProvider":"gateway"}""")
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                assertTrue(app.takeOut())
+                assertFalse(Files.exists(config.file(spliceId)), "partial config file must be cleaned up")
+                assertEquals(originalMeta, Files.readString(config.meta), "unmodified _meta.json must stay byte-exact")
+            }
+        }
+    }
+
+    @Test
+    fun `refreshed migrating legacy splice-side-by-side appId preserves recorded prior selection`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val stateDir = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to stateDir.toString())[it] }
+        val priorId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        UserHome.within(home) {
+            val door = "http://127.0.0.1:3096/door"
+            val config = DesktopAppConfig(env = env, osName = "Linux")
+            Files.createDirectories(config.library)
+            Files.writeString(
+                config.file(LEGACY_SIDE_BY_SIDE_ID),
+                """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$door"}""",
+            )
+            Files.writeString(
+                config.meta,
+                """{"appliedId":"$LEGACY_SIDE_BY_SIDE_ID","entries":[{"id":"$priorId","name":"A"},""" +
+                    """{"id":"$LEGACY_SIDE_BY_SIDE_ID","name":"splice"}]}""",
+            )
+            val held = DesktopAppRecord(replacedApplied = priorId, metaBefore = null, madeLibrary = false)
+            val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
+                update { it.copy(on = true, appId = LEGACY_SIDE_BY_SIDE_ID, appLibrary = held) }
+            }
+            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
+                assertTrue(app.refreshed(door))
+                assertEquals(priorId, records.get().appLibrary?.replacedApplied)
+            }
         }
     }
 }

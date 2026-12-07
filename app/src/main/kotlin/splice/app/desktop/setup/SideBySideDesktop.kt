@@ -70,17 +70,28 @@ internal class SideBySideDesktop(
         )
         val files = DesktopLibraryFiles()
         val repair = LegacyBesideRepair(files)
-        repair.retire(config)
         val applied = files.read(config.meta)?.let(config::applied)
-        val alreadyOnDoor = applied?.let(library::doorOf)?.trimEnd('/') == door.trimEnd('/')
+        val alreadyOnDoor = applied != LEGACY_SIDE_BY_SIDE_ID &&
+            applied?.let(library::doorOf)?.trimEnd('/') == door.trimEnd('/')
         if (alreadyOnDoor) {
             repair.clearHybridPointer(config)
             library.publish(door)
         } else {
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, helper, held = null)
         }
-        Cancellables.runCatchingBestEffort { SideBySideLaunchers(env, osName).refreshIfManaged() }
-            .onFailure { HandledFailures.record("desktop.side_by_side.refresh_launcher", it) }
+        // Retire unread legacy `splice-side-by-side.json` only AFTER the valid UUID configuration is live.
+        repair.retire(config)
+        Cancellables.runCatchingBestEffort {
+            when (val refresh = SideBySideLaunchers(env, osName).refreshManaged()) {
+                is AppLauncherRefresh.Refreshed,
+                is AppLauncherRefresh.Current,
+                AppLauncherRefresh.Absent,
+                -> Unit
+                is AppLauncherRefresh.Fallback ->
+                    out.line("splice: kept launcher at ${refresh.path} (${refresh.reason})")
+                is AppLauncherRefresh.Skipped -> out.line("splice: launcher refresh skipped (${refresh.reason})")
+            }
+        }.onFailure { HandledFailures.record("desktop.side_by_side.refresh_launcher", it) }
         return profile
     }
 
@@ -134,7 +145,10 @@ internal class SideBySideDesktop(
     private fun ensureMacAppLauncher() {
         val launchers = SideBySideLaunchers(env, osName)
         Cancellables.runCatchingBestEffort {
-            if (!launchers.isInstalled()) launchers.installDesktopApp()
+            if (!launchers.isInstalled()) {
+                val res = launchers.installDesktopApp()
+                if (res is AppLauncherInstall.Skipped) out.line("splice: launcher skipped (${res.reason})")
+            }
         }.onFailure { HandledFailures.record("desktop.side_by_side.install_launcher", it) }
     }
 
@@ -195,7 +209,7 @@ internal const val SIDE_BY_SIDE_DESKTOP_FILE: String = "ai.torad.claude-splice.d
 internal const val SIDE_BY_SIDE_APP_NAME: String = "Claude (Splice)"
 internal const val CLAUDE_SPLICE_DESKTOP_ENV: String = "CLAUDE_SPLICE_DESKTOP"
 
-// The side-by-side configuration's id: one fixed id per profile, in the shape Desktop reads (DesktopAppConfig.withSplice).
+// The side-by-side configuration's id: one fixed id per profile, in the shape Desktop reads.
 internal const val SIDE_BY_SIDE_CONFIG_ID: String = "7148b1a4-cf16-4acb-8147-275ca39063b2"
 
 private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"

@@ -45,6 +45,8 @@ internal class SideBySideAftercare(
     ): Pair<List<String>, Boolean> = when (refresh) {
         is AppLauncherRefresh.Refreshed -> listOf("refreshed Claude (Splice) launcher at ${refresh.path}") to true
         is AppLauncherRefresh.Current -> emptyList<String>() to true
+        is AppLauncherRefresh.Fallback ->
+            listOf("kept Claude (Splice) launcher at ${refresh.path} (${refresh.reason})") to true
         is AppLauncherRefresh.Skipped -> listOf(
             "could not refresh Claude (Splice) launcher (${refresh.reason}); use `splice launch claude-desktop`",
         ) to false

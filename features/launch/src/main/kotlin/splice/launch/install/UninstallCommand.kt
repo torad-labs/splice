@@ -12,6 +12,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.UUID
@@ -100,12 +101,25 @@ internal class UninstallCommand(
         }
     }
 
+    /** Restores an isolated non-Splice entry using kernel-atomic no-replace creation (`symlink(2)` / `link(2)`),
+     *  never calling ordinary `Files.move` which could overwrite a new occupant; preserves [staged] on failure. */
     private fun restoreIsolated(staged: Path, link: Path, command: String) {
         val restored = Cancellables.runCatchingBestEffort {
-            Files.move(staged, link)
-            true
+            when {
+                staged.isSymbolicLink() -> {
+                    Files.createSymbolicLink(link, Files.readSymbolicLink(staged))
+                    true
+                }
+                Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS) -> {
+                    Files.createLink(link, staged)
+                    true
+                }
+                else -> false
+            }
         }.onFailure { HandledFailures.record("uninstall_command.restore_foreign", it) }.getOrDefault(false)
         if (restored) {
+            Cancellables.runCatchingBestEffort { Files.deleteIfExists(staged) }
+                .onFailure { HandledFailures.record("uninstall_command.cleanup_restored", it) }
             reportForeign(command, link)
         } else {
             output.line("splice: warning: '$command' changed during uninstall; preserved at $staged")

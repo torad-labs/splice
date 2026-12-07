@@ -26,6 +26,8 @@ import splice.core.auth.RefreshAttempt
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.retired.CommandRetirement
+import splice.core.retired.CommandRetirements
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
@@ -47,9 +49,10 @@ class LegacyHeadLaunchTest {
         val baseUrl = "http://127.0.0.1:${server.address.port}"
         val client = HttpClient(CIO)
         try {
-            runWithDaemon(tmp, controlPort, baseUrl) { mgmt ->
+            runWithDaemon(tmp, controlPort, baseUrl) { mgmt, stateDir ->
                 assertAllLegacyAliases(client, controlPort, mgmt)
                 assertUnknownLineProtocolError(client, controlPort, mgmt)
+                assertRetirementProtocolAndDoorExemption(client, controlPort, mgmt, stateDir)
             }
         } finally {
             client.close()
@@ -83,7 +86,7 @@ class LegacyHeadLaunchTest {
         return server to pool
     }
 
-    private fun runWithDaemon(tmp: Path, controlPort: Int, baseUrl: String, block: suspend (String) -> Unit) {
+    private fun runWithDaemon(tmp: Path, controlPort: Int, baseUrl: String, block: suspend (String, Path) -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString(), "E2E_LEGACY_KEY" to "test-key")
         UserHome.within(home) {
@@ -106,7 +109,7 @@ class LegacyHeadLaunchTest {
                     daemon.start()
                     try {
                         awaitListening(controlPort)
-                        block(mgmt)
+                        block(mgmt, statePaths.stateDir)
                     } finally {
                         daemon.stop()
                     }
@@ -156,6 +159,35 @@ class LegacyHeadLaunchTest {
         val missBody = miss.bodyAsText()
         assertTrue(missBody.startsWith("splice-launch-error 1\nE "), missBody)
         assertTrue("claude-unknown-nope" in missBody && "claude-splice" in missBody, missBody)
+    }
+
+    private suspend fun assertRetirementProtocolAndDoorExemption(
+        client: HttpClient,
+        controlPort: Int,
+        mgmt: String,
+        stateDir: Path,
+    ) {
+        val retirements = CommandRetirements(stateDir)
+        retirements.retire(CommandRetirement("claude-splice", "claude-splice", null, backup = "b1"))
+        retirements.retire(CommandRetirement("codex", "claudex", "claude-oai--gpt-6-sol", backup = "b2"))
+
+        // An old pre-0.7 retirement record for `[heads.claude-splice]` never blocks the 0.7+ `claude-splice` door.
+        val doorRes = client.post("http://127.0.0.1:$controlPort/launch/claude-splice") {
+            header(HttpHeaders.Authorization, "Bearer $mgmt")
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("{}")
+        }
+        assertEquals(HttpStatusCode.OK, doorRes.status, doorRes.bodyAsText())
+
+        // A retired custom head answers in `splice-launch-error 1` when requested by `splice-launch`.
+        val retiredRes = client.post("http://127.0.0.1:$controlPort/launch/claudex") {
+            header(HttpHeaders.Authorization, "Bearer $mgmt")
+            header(HttpHeaders.Accept, "text/x-splice-launch")
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody("{}")
+        }
+        assertEquals(HttpStatusCode.Conflict, retiredRes.status)
+        assertTrue(retiredRes.bodyAsText().startsWith("splice-launch-error 1\nE "), retiredRes.bodyAsText())
     }
 
     private data class ProviderRow(

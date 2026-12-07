@@ -1021,14 +1021,16 @@ request_launch() {
     "splice-launch 1"*) LAUNCH_RECIPE=$rl_body ;;
     "splice-launch-error 1"*)
       rl_err=""
+      rl_end=0
       while IFS= read -r rl_line; do
         case $rl_line in
-          "E "*) unescape "${rl_line#E }"; rl_err=$UNESCAPED; break ;;
+          "E "*) unescape "${rl_line#E }"; rl_err=$UNESCAPED ;;
+          end) rl_end=1; break ;;
         esac
       done <<EOF
 $rl_body
 EOF
-      if [ -n "$rl_err" ]; then
+      if [ "$rl_end" -eq 1 ] && [ -n "$rl_err" ]; then
         fail "splice: $rl_err"
       else
         fail "splice: launch failed (HTTP ${rl_status:-unknown})"

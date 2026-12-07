@@ -67,11 +67,12 @@ internal class DesktopAppMode(
         val record = records.get()
         val repair = LegacyBesideRepair()
         val id = record.appId?.takeIf(DesktopConfigId::valid) ?: UUID.randomUUID().toString()
+        val plan = repair.preparePutIn(library.config, id, record.appLibrary)
         val laid = helper.lay(door)
-        val (held, replaced) = library.putIn(id, door, laid, record.appLibrary)
-        // Persist the primary change + backup BEFORE removing legacy files or repairing sibling libraries so a failure
-        // can never half-mutate primary or orphan the backup from `splice desktop off`.
-        records.update { it.copy(appId = id, appLibrary = held, configWrittenAt = now()) }
+        // Persist the recovery record durably BEFORE modifying live Desktop files so a failed save leaves `_meta.json`
+        // untouched and any later interruption still has a complete recovery record for `splice desktop off`.
+        records.update { it.copy(appId = id, appLibrary = plan.record, configWrittenAt = now()) }
+        val (_, replaced) = library.putIn(id, door, laid, record.appLibrary, prepared = plan)
         repair.retire(library.config)
         repair.repairAll(library.beside(), door, helper, laidHelper = laid)
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
@@ -138,8 +139,9 @@ internal class DesktopAppMode(
     ): Boolean {
         if (!DesktopConfigId.valid(id)) {
             val migrated = UUID.randomUUID().toString()
-            val (held, _) = library.putIn(migrated, door, laid, record.appLibrary)
-            records.update { it.copy(appId = migrated, appLibrary = held, configWrittenAt = now()) }
+            val plan = repair.preparePutIn(library.config, migrated, record.appLibrary)
+            records.update { it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now()) }
+            library.putIn(migrated, door, laid, record.appLibrary, prepared = plan)
             repair.retire(library.config)
             return true
         }

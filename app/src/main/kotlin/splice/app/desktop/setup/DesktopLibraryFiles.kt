@@ -50,7 +50,7 @@ internal class DesktopLibraryFiles {
 
     /** [dir] taken away when it is a folder with nothing in it. */
     fun removeIfEmpty(dir: Path) {
-        if (!Files.isDirectory(dir)) return
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
         val empty = Files.list(dir).use { it.findFirst().isEmpty }
         if (empty) Files.delete(dir)
     }

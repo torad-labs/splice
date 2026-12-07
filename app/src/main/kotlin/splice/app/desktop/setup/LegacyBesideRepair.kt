@@ -1,9 +1,10 @@
-// Retires the positively identified legacy non-UUID config id (`splice-side-by-side`), restores `_meta.json`
+// Retires the positively identified legacy non-UUID config id (`splice-side-by-side`), prepares durable pre-mutation
+// recovery records (preserving both the cleaned restore baseline and raw pre-repair bytes), restores `_meta.json`
 // byte-for-byte on `splice desktop off`, and clears stale `hybridPointer` entries in Claude Desktop `_meta.json`.
-// Claude Desktop only reads 36-character lowercase UUID config ids (`DesktopConfigId.valid`) and prefers
-// `hybridPointer` over `appliedId`, so leaving either behind sends Desktop to claude.ai instead of Splice's door.
 package splice.app.desktop.setup
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.app.desktop.record.DesktopAppRecord
 import splice.client.desktop.DesktopAppConfig
@@ -14,6 +15,13 @@ import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+
+/** Pre-computed recovery plan captured before mutating Desktop's live `_meta.json`. */
+internal data class DesktopPutInPlan(
+    val cleanMeta: JsonObject?,
+    val record: DesktopAppRecord,
+    val replacedName: String?,
+)
 
 internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = DesktopLibraryFiles()) {
     /** Removes `splice-side-by-side.json` and its `_meta.json` entry from [config] only when positively present,
@@ -31,36 +39,127 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         return removedFile || metaChanged
     }
 
-    /** Computes the pre-on `_meta.json` snapshot for [config]: keeps [raw] verbatim when no legacy
-     *  `splice-side-by-side` entry was present, and otherwise stores the cleaned baseline (preserving `hybridPointer`
-     *  and other user entries without referencing the retired legacy file). */
-    fun cleanMetaAndSnapshot(
+    /** Captures the complete displaced selection (including null `appliedId` and any `hybridPointer`) and preserves
+     *  both the cleaned restore baseline and original pre-repair raw bytes before touching Desktop's library. */
+    fun preparePutIn(config: DesktopAppConfig, id: String, held: DesktopAppRecord?): DesktopPutInPlan {
+        val snap = readSnapshot(config)
+        val record = if (held == null) initialRecord(config, snap) else updateHeldRecord(config, id, held, snap)
+        val replaced = record.replacedApplied?.let { other ->
+            snap.cleanMeta?.let { config.nameOf(it, other) } ?: other
+        }
+        return DesktopPutInPlan(snap.cleanMeta, record, replaced)
+    }
+
+    private fun readSnapshot(config: DesktopAppConfig): SnapshotRead {
+        val made = !Files.isDirectory(config.library, LinkOption.NOFOLLOW_LINKS)
+        val raw = files.text(config.meta)
+        val meta = raw?.let(files::parsed)
+        val legacyConfigRaw = DesktopConfigId.safeFile(config, LEGACY_SIDE_BY_SIDE_ID)?.let(files::text)
+        val (cleanMeta, metaBefore, rawBeforeLegacy) = cleanSnapshot(config, raw, meta, legacyConfigRaw)
+        return SnapshotRead(
+            made = made,
+            meta = meta,
+            cleanMeta = cleanMeta,
+            metaBefore = metaBefore,
+            rawBeforeLegacy = rawBeforeLegacy,
+            legacyConfigRaw = legacyConfigRaw,
+        )
+    }
+
+    private fun initialRecord(config: DesktopAppConfig, snap: SnapshotRead): DesktopAppRecord = DesktopAppRecord(
+        replacedApplied = snap.cleanMeta?.let(config::applied),
+        metaBefore = snap.metaBefore,
+        madeLibrary = snap.made,
+        replacedHybrid = snap.cleanMeta?.get(HYBRID_POINTER_KEY),
+        replacedHybridCaptured = true,
+        rawMetaBeforeLegacyRepair = snap.rawBeforeLegacy,
+        rawLegacyConfigBeforeRepair = snap.legacyConfigRaw,
+    )
+
+    private fun updateHeldRecord(
+        config: DesktopAppConfig,
+        id: String,
+        held: DesktopAppRecord,
+        snap: SnapshotRead,
+    ): DesktopAppRecord {
+        val withRaw = held.copy(
+            rawMetaBeforeLegacyRepair = held.rawMetaBeforeLegacyRepair ?: snap.rawBeforeLegacy,
+            rawLegacyConfigBeforeRepair = held.rawLegacyConfigBeforeRepair ?: snap.legacyConfigRaw,
+        )
+        val rawApplied = snap.meta?.let(config::applied)
+        val hybrid = snap.cleanMeta?.get(HYBRID_POINTER_KEY)
+        val userChangedSelection = rawApplied != id && rawApplied != LEGACY_SIDE_BY_SIDE_ID
+        return when {
+            userChangedSelection -> displacedRecord(config, id, withRaw, snap.cleanMeta, hybrid)
+            hybrid != null && !withRaw.replacedHybridCaptured ->
+                withRaw.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+            else -> withRaw
+        }
+    }
+
+    private fun displacedRecord(
+        config: DesktopAppConfig,
+        id: String,
+        held: DesktopAppRecord,
+        cleanMeta: JsonObject?,
+        hybrid: JsonElement?,
+    ): DesktopAppRecord {
+        val withoutInactive = cleanMeta?.let { config.withoutSplice(it, id, previous = null) }
+        val updatedBaseline = when {
+            withoutInactive == null -> null
+            held.metaBefore == null && config.empty(withoutInactive) -> null
+            else -> files.encode(withoutInactive)
+        }
+        return held.copy(
+            replacedApplied = cleanMeta?.let(config::applied)?.takeIf { it != id },
+            metaBefore = updatedBaseline,
+            replacedHybrid = hybrid,
+            replacedHybridCaptured = true,
+        )
+    }
+
+    private fun cleanSnapshot(
         config: DesktopAppConfig,
         raw: String?,
         meta: JsonObject?,
-    ): Pair<JsonObject?, String?> {
-        if (meta == null) return null to raw
+        legacyConfigRaw: String?,
+    ): Triple<JsonObject?, String?, String?> {
+        if (meta == null) return Triple(null, raw, if (legacyConfigRaw != null) raw else null)
         val clean = config.withoutSplice(meta, LEGACY_SIDE_BY_SIDE_ID, previous = null)
-        val snapshot = when {
-            clean == meta -> raw
-            config.empty(clean) -> null
-            else -> files.encode(clean)
-        }
-        return clean to snapshot
+        if (clean == meta) return Triple(clean, raw, if (legacyConfigRaw != null) raw else null)
+        val baseline = if (config.empty(clean)) null else files.encode(clean)
+        return Triple(clean, baseline, raw)
     }
 
-    /** Restores [config]'s `_meta.json` on `takeOut`: compares the live [meta] against the expected installed document
-     *  so an unchanged install restores [held]'s exact original bytes (including `appliedId: null` and `hybridPointer`),
-     *  and merges only Splice's edits when the user modified `_meta.json` meanwhile. */
+    /** Restores [config]'s `_meta.json` on `takeOut`: leaves `_meta.json` untouched if [id] was never applied (e.g.
+     *  after an interrupted enable), restores exact saved baseline bytes when the live doc matches an unchanged
+     *  install, and otherwise merges Splice's edits cleanly. */
     fun restoreMeta(config: DesktopAppConfig, id: String, held: DesktopAppRecord, meta: JsonObject) {
+        if (config.withoutSplice(meta, id, previous = null) == meta) return
         val beforeRaw = held.metaBefore
         val beforeObj = beforeRaw?.let(files::parsed)
-        val selectionUnchanged = beforeObj?.let(config::applied) == held.replacedApplied
-        val expected = if (selectionUnchanged && DesktopConfigId.valid(id)) config.withSplice(beforeObj, id) else null
+        val targetHybrid = if (held.replacedHybridCaptured) held.replacedHybrid else beforeObj?.get(HYBRID_POINTER_KEY)
+        val exactMatch = meta == expectedUnchanged(config, id, held, beforeObj, targetHybrid)
         when {
-            expected != null && meta == expected && beforeRaw != null -> files.writeText(config.meta, beforeRaw)
-            expected != null && meta == expected -> Files.deleteIfExists(config.meta)
-            else -> writeMergedMeta(config, id, held, meta, beforeObj)
+            exactMatch && beforeRaw != null -> files.writeText(config.meta, beforeRaw)
+            exactMatch -> Files.deleteIfExists(config.meta)
+            else -> writeMergedMeta(config, id, held, meta, targetHybrid)
+        }
+    }
+
+    private fun expectedUnchanged(
+        config: DesktopAppConfig,
+        id: String,
+        held: DesktopAppRecord,
+        beforeObj: JsonObject?,
+        targetHybrid: JsonElement?,
+    ): JsonObject? {
+        val appliedUnchanged = beforeObj?.let(config::applied) == held.replacedApplied
+        val selectionUnchanged = appliedUnchanged && beforeObj?.get(HYBRID_POINTER_KEY) == targetHybrid
+        return if (selectionUnchanged && DesktopConfigId.valid(id)) {
+            config.withSplice(beforeObj, id)
+        } else {
+            null
         }
     }
 
@@ -69,20 +168,35 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         id: String,
         held: DesktopAppRecord,
         meta: JsonObject,
-        beforeObj: JsonObject?,
+        targetHybrid: JsonElement?,
     ) {
+        val beforeObj = held.metaBefore?.let(files::parsed)
         val removed = config.withoutSplice(meta, id, held.replacedApplied)
-        val priorHybrid = beforeObj?.get(HYBRID_POINTER_KEY)
-        val missingHybrid = priorHybrid != null && HYBRID_POINTER_KEY !in removed
-        val restored = if (missingHybrid && config.applied(removed) == null) {
-            JsonObject(removed + (HYBRID_POINTER_KEY to priorHybrid))
-        } else {
-            removed
-        }
+        val restored = restoreNullAndHybrid(config, held, removed, beforeObj, targetHybrid)
         if (held.metaBefore == null && config.empty(restored)) {
             Files.deleteIfExists(config.meta)
         } else {
             files.write(config.meta, restored)
+        }
+    }
+
+    private fun restoreNullAndHybrid(
+        config: DesktopAppConfig,
+        held: DesktopAppRecord,
+        removed: JsonObject,
+        beforeObj: JsonObject?,
+        targetHybrid: JsonElement?,
+    ): JsonObject {
+        if (config.applied(removed) != null) return removed
+        val keepExplicitNull = held.replacedApplied == null &&
+            beforeObj != null &&
+            APPLIED_ID_KEY in beforeObj &&
+            APPLIED_ID_KEY !in removed
+        val base = if (keepExplicitNull) JsonObject(mapOf(APPLIED_ID_KEY to JsonNull) + removed) else removed
+        return if (targetHybrid != null && HYBRID_POINTER_KEY !in base) {
+            JsonObject(base + (HYBRID_POINTER_KEY to targetHybrid))
+        } else {
+            base
         }
     }
 
@@ -141,3 +255,13 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
 
 // The non-UUID id an earlier 0.7.0 build wrote into side-by-side profiles, which Claude Desktop never reads.
 internal const val LEGACY_SIDE_BY_SIDE_ID: String = "splice-side-by-side"
+private const val APPLIED_ID_KEY: String = "appliedId"
+
+private data class SnapshotRead(
+    val made: Boolean,
+    val meta: JsonObject?,
+    val cleanMeta: JsonObject?,
+    val metaBefore: String?,
+    val rawBeforeLegacy: String?,
+    val legacyConfigRaw: String?,
+)

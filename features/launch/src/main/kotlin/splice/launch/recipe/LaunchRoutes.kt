@@ -197,7 +197,7 @@ public class LaunchRoutes(
 
     /** A launch splice does not give, answered [status] in the words the shim prints. It is written to the log too:
      *  a launch that never started was otherwise nowhere to be found afterwards. */
-    private suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
+    public suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
         audit.refused(key, reason)
         val lineForm = LaunchRecipeLines.RECIPE_MEDIA_TYPE
         if (call.request.headers[HttpHeaders.Accept]?.contains(lineForm) == true) {

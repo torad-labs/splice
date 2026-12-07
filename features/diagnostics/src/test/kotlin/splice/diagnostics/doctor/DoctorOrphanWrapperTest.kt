@@ -67,6 +67,13 @@ class DoctorOrphanWrapperTest {
         assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter")))
     }
 
+    @Test
+    fun `configured door commands and remote links are never flagged as orphans`(@TempDir tmp: Path) {
+        install(tmp, "claude-splice", "my-door-cmd", "claude-openrouter", "splice")
+        val extra = "[door.commands.my-door-cmd]\nprovider = \"cloud\"\n"
+        assertEquals(emptyList<DoctorCheck>(), orphans(tmp, parsed(command = "claude-openrouter", extra = extra)))
+    }
+
     // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects).
     // Doctor failed it as "not linked"; then said it as retired. Nov 30, 2026: a head's launcher is not shown at all,
     // so this test, which pinned the retired row, was rewritten: no row names the command.
@@ -163,7 +170,7 @@ class DoctorOrphanWrapperTest {
         DoctorInstallProbes(probes, DoctorTestPorts.noJar).installationChecks(topology, env(tmp))
             .filter { it.detail.contains("names no head in the topology") }
 
-    private fun parsed(command: String?): DoctorTopology {
+    private fun parsed(command: String?, extra: String = ""): DoctorTopology {
         val claude = if (command == null) "" else "[heads.openrouter.claude]\ncommand = \"$command\"\n"
         val toml = """
             [providers.cloud]
@@ -180,7 +187,7 @@ class DoctorOrphanWrapperTest {
             discovery_prefix = "claude-openrouter--"
             pinned_model = "m1"
 
-        """.trimIndent() + "\n" + claude
+        """.trimIndent() + "\n" + claude + "\n" + extra
         return DoctorTopology.Parsed(TopologyLoader.parse(toml))
     }
 }

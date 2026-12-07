@@ -8,24 +8,46 @@ import splice.app.desktop.setup.SIDE_BY_SIDE_DIR_NAME
 import splice.app.desktop.setup.SIDE_BY_SIDE_WM_CLASS
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal object LauncherTemplates {
-    fun installLinuxDesktop(target: Path, spliceBin: Path): AppLauncherInstall {
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !MacAppMarker.isManagedDesktopFile(target)) {
-            return AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
+    fun installLinuxDesktop(target: Path, spliceBin: Path): AppLauncherInstall = try {
+        val parent = target.parent
+        val unsafeParent = parent == null ||
+            (Files.exists(parent, LinkOption.NOFOLLOW_LINKS) && !MacAppBundleFiles.isRealDir(parent))
+        when {
+            unsafeParent -> AppLauncherInstall.Skipped("refusing non-directory applications root for $target")
+            !Files.exists(target, LinkOption.NOFOLLOW_LINKS) -> createNewLinuxDesktop(target, parent, spliceBin)
+            !MacAppMarker.isManagedDesktopFile(target) ->
+                AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
+            else -> {
+                MacAppStaging.writeStagedFile(target, linuxDesktopEntry(spliceBin), sharedReadable = true)
+                AppLauncherInstall.Installed(target)
+            }
         }
-        Files.createDirectories(target.parent)
-        MacAppStaging.writeStagedFile(target, linuxDesktopEntry(spliceBin), sharedReadable = true)
-        return AppLauncherInstall.Installed(target)
+    } catch (failure: IOException) {
+        HandledFailures.record("desktop.launchers.install_linux_desktop", failure)
+        AppLauncherInstall.Skipped("could not write desktop launcher at $target")
+    }
+
+    private fun createNewLinuxDesktop(target: Path, parent: Path, spliceBin: Path): AppLauncherInstall {
+        if (!Files.exists(parent, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(parent)
+        val created = MacAppStaging.writeExclusiveNewFile(target, linuxDesktopEntry(spliceBin))
+        return if (created) {
+            AppLauncherInstall.Installed(target)
+        } else {
+            AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
+        }
     }
 
     fun refreshLinuxDesktop(target: Path, spliceBin: Path): AppLauncherRefresh {
         if (!MacAppMarker.isManagedDesktopFile(target)) return AppLauncherRefresh.Absent
         val wanted = linuxDesktopEntry(spliceBin)
-        if (readTextOrNull(target) == wanted) return AppLauncherRefresh.Current(target)
+        val current = readTextOrNull(target) == wanted && MacAppPermissions.hasReadableFilePerms(target)
+        if (current) return AppLauncherRefresh.Current(target)
         return when (val installed = installLinuxDesktop(target, spliceBin)) {
             is AppLauncherInstall.Installed -> AppLauncherRefresh.Refreshed(installed.path)
             is AppLauncherInstall.Skipped -> AppLauncherRefresh.Skipped(installed.reason)

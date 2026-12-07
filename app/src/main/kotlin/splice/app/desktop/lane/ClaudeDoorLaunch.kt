@@ -162,21 +162,43 @@ internal class ClaudeDoorLaunch(
 
 // Known pre-0.7.0 head command aliases mapped to their provider keys so installed symlinks stay working with a
 // deprecation warning after upgrading to a providers-only topology.
+private const val PROV_CODEX = "codex"
+private const val PROV_OPENAI = "openai"
+private const val PROV_OAI = "oai"
+private const val PROV_CHATGPT = "chatgpt"
+private const val PROV_GROK = "grok"
+private const val PROV_XAI = "xai"
+private const val PROV_OPENROUTER = "openrouter"
+private const val PROV_FIREWORKS = "fireworks"
+private const val PROV_DEEPSEEK = "deepseek"
+private const val PROV_DSEEK = "dseek"
+private const val PROV_GLM = "glm"
+private const val PROV_ZAI = "zai"
+private const val PROV_ZHIPU = "zhipu"
+private const val PROV_OLLAMA = "ollama"
+private const val PROV_LOCAL = "local"
+private const val PROV_ANTIGRAVITY = "antigravity"
+private const val PROV_AGY = "agy"
+
 private val LEGACY_HEAD_PROVIDERS: Map<String, List<String>> = mapOf(
-    "claudex" to listOf("codex", "openai", "chatgpt"),
-    "claude-codex" to listOf("codex", "openai"),
-    "claude-grok" to listOf("grok", "xai"),
+    "claudex" to listOf(PROV_CODEX, PROV_OPENAI, PROV_CHATGPT, PROV_OAI),
+    "claude-codex" to listOf(PROV_CODEX, PROV_OPENAI, PROV_CHATGPT, PROV_OAI),
+    "claude-grok" to listOf(PROV_GROK, PROV_XAI),
+    "claude-xai" to listOf(PROV_XAI, PROV_GROK),
     "claude-kimi" to listOf("kimi", "moonshot"),
-    "claude-openrouter" to listOf("openrouter"),
-    "claudeor" to listOf("openrouter"),
-    "claudefw" to listOf("fireworks"),
-    "claude-fireworks" to listOf("fireworks"),
+    "claude-openrouter" to listOf(PROV_OPENROUTER),
+    "claudeor" to listOf(PROV_OPENROUTER),
+    "claudefw" to listOf(PROV_FIREWORKS),
+    "claude-fireworks" to listOf(PROV_FIREWORKS),
     "claude-muse" to listOf("muse"),
-    "claude-deepseek" to listOf("deepseek"),
-    "claude-glm" to listOf("glm", "zai", "zhipu"),
-    "claude-ollama" to listOf("ollama"),
-    "claude-local" to listOf("local"),
-    "claude-openai" to listOf("openai", "codex"),
-    "claude-antigravity" to listOf("antigravity"),
-    "claude-agy" to listOf("antigravity"),
+    "claude-deepseek" to listOf(PROV_DEEPSEEK, PROV_DSEEK),
+    "claude-dseek" to listOf(PROV_DSEEK, PROV_DEEPSEEK),
+    "claude-glm" to listOf(PROV_GLM, PROV_ZAI, PROV_ZHIPU),
+    "claude-zai" to listOf(PROV_ZAI, PROV_GLM, PROV_ZHIPU),
+    "claude-ollama" to listOf(PROV_OLLAMA, PROV_LOCAL),
+    "claude-local" to listOf(PROV_LOCAL, PROV_OLLAMA),
+    "claude-openai" to listOf(PROV_OPENAI, PROV_CODEX, PROV_OAI),
+    "claude-oai" to listOf(PROV_OAI, PROV_OPENAI, PROV_CODEX),
+    "claude-antigravity" to listOf(PROV_ANTIGRAVITY, PROV_AGY),
+    "claude-agy" to listOf(PROV_ANTIGRAVITY, PROV_AGY),
 )

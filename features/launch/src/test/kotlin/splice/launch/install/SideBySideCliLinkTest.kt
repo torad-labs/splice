@@ -319,6 +319,48 @@ class SideBySideCliLinkTest {
     }
 
     @Test
+    fun `uninstall restores raced regular file via hardlink and preserves un-restorable directory with path notice`(
+        @TempDir home: Path,
+    ) {
+        UserHome.within(home) {
+            seedEmptyInstall(home)
+            val installed = InstallCommand(TerminalOutput { }, TerminalOutput { }).install("--all", env = noEnv)
+            assertTrue(installed is InstallResult.Linked)
+            val bin = home.resolve(".local/bin")
+            val adminLink = bin.resolve("splice")
+            val sideLink = bin.resolve("claude-splice")
+            val lines = mutableListOf<String>()
+            val uninstaller = UninstallCommand(
+                output = TerminalOutput { lines += it },
+                errors = TerminalOutput { },
+                preIsolate = UninstallPreIsolate { command, link ->
+                    if (command == "splice" && link == adminLink) {
+                        Files.delete(link)
+                        Files.writeString(link, "#!/bin/sh\necho raced-regular-file\n")
+                    } else if (command == "claude-splice" && link == sideLink) {
+                        Files.delete(link)
+                        Files.createDirectory(link)
+                        Files.writeString(link.resolve("inside.txt"), "keep")
+                    }
+                },
+            )
+
+            assertTrue(uninstaller.uninstall("--all", env = noEnv))
+            assertTrue(
+                Files.isRegularFile(adminLink, NOFOLLOW_LINKS),
+                "raced regular file must be restored via link(2)",
+            )
+            assertEquals("#!/bin/sh\necho raced-regular-file\n", Files.readString(adminLink))
+            val preserved = Files.list(bin).use { stream ->
+                stream.filter { it.fileName.toString().startsWith(".splice-uninstall-claude-splice-") }.toList()
+            }
+            assertEquals(1, preserved.size, "raced directory must be preserved intact: $lines")
+            assertEquals("keep", Files.readString(preserved.single().resolve("inside.txt")))
+            assertTrue(lines.any { "preserved at ${preserved.single()}" in it }, "$lines")
+        }
+    }
+
+    @Test
     fun `relative symlink matching uses real file identity consistently across runsShim and SideBySideCliLink`(
         @TempDir home: Path,
     ) {

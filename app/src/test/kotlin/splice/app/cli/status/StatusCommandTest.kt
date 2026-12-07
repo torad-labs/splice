@@ -113,6 +113,26 @@ class StatusCommandTest {
     }
 
     @Test
+    fun `status points to claude-splice when installed side-by-side without wrapping default claude`(
+        @TempDir home: Path,
+    ) {
+        writeConfig(home)
+        val share = Files.createDirectories(home.resolve(".local/share/splice"))
+        val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+        val bin = Files.createDirectories(home.resolve(".local/bin"))
+        Files.createSymbolicLink(bin.resolve("claude-splice"), shim)
+        val status = StatusCommand(
+            healthProbe = { null },
+            gateway = GatewaySource { _, _ -> error("the gateway is not asked while the daemon is stopped") },
+        )
+
+        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+
+        assertTrue(out.contains("the daemon is not running; `claude-splice` starts it"), out)
+        assertTrue(out.contains("start    `claude-splice`, then /model to pick a model"), out)
+    }
+
+    @Test
     fun `a running daemon whose gateway cannot be read says why rather than drawing rows`(@TempDir home: Path) {
         writeConfig(home)
         val heads = DaemonProbe.HealthHeads(total = 0, ready = 0, failed = 0)

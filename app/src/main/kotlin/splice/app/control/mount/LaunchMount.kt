@@ -12,13 +12,11 @@ import io.ktor.server.routing.post
 import splice.app.control.LaunchHeadAdapter
 import splice.app.control.ManagedHead
 import splice.app.control.api.ControlAudit
-import splice.app.control.api.ControlBodies
 import splice.app.control.api.HeadResolver
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
 import splice.core.util.LogSink
 import splice.http.JsonBody
-import splice.http.JsonReply
 import splice.launch.recipe.DoorNow
 import splice.launch.recipe.LaunchRoutes
 import splice.launch.recipe.LaunchService
@@ -71,8 +69,7 @@ internal class LaunchMount(
     private suspend fun launch(call: ApplicationCall) {
         val name = call.parameters["head"].orEmpty()
         val retired = LaunchHeadAdapter.retired(name, stateDir) ?: return launchRoutes.launch(call)
-        launchAudit.refused(name, retired)
-        JsonReply(HttpStatusCode.Conflict, ControlBodies.errorJson(retired)).send(call)
+        launchRoutes.refuse(call, name, retired, HttpStatusCode.Conflict)
     }
 
     fun register(route: Route) {

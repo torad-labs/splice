@@ -24,6 +24,7 @@ import splice.core.util.SafeFailureText
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.GatewayAt
 import splice.sessions.registry.LaunchMarker
+import java.util.Locale
 
 internal class ClaudeDoorLaunch(
     private val lane: ClaudeLane,
@@ -55,6 +56,35 @@ internal class ClaudeDoorLaunch(
         val lineup = lane.lineup()
         val provider = lineup.providers.firstOrNull { it.key == target }
         return spec(lineup, provider?.let(lineup::pinnedOf)?.ifEmpty { null }, layLogin = true)
+    }
+
+    /** Deprecated legacy head command fallback (such as `claudex`, `claude-grok`, `claude-kimi`) on a `0.7+`
+     *  providers-only topology: routes through the side-by-side door (`layLogin = false`, never modifying `~/.claude`)
+     *  on the matching provider's pinned model (or the door's default) with a deprecation notice. Returns null for
+     *  unrecognized names so truly unknown commands still report a clear error. */
+    suspend fun launchLegacyHead(command: String, configuredProviders: Set<String>): DoorLaunchSpec? {
+        val candidates = legacyProviderCandidates(command, configuredProviders)
+        if (candidates.isEmpty()) return null
+        val lineup = lane.lineup()
+        val matched = candidates.firstNotNullOfOrNull { key ->
+            lineup.providers.firstOrNull { it.key.equals(key, ignoreCase = true) }
+        }
+        val selector = matched?.let(lineup::pinnedOf)?.ifEmpty { null } ?: lane.starting(lineup).first
+        val model = selector?.let { ids.idFor(lineup, it) }
+        val target = if (model != null) " on $model" else ""
+        val notice = "$command is deprecated; running via claude-splice$target. " +
+            "Switch to claude-splice (use /model to switch models)."
+        return spec(lineup, selector, layLogin = false).copy(notice = notice)
+    }
+
+    private fun legacyProviderCandidates(command: String, configuredProviders: Set<String>): List<String> {
+        val lower = command.lowercase(Locale.ROOT)
+        val known = LEGACY_HEAD_PROVIDERS[lower].orEmpty()
+        val stripped = lower.removePrefix("claude-").takeIf { lower.startsWith("claude-") && it.isNotEmpty() }
+        val dynamic = listOfNotNull(stripped, lower).filter { candidate ->
+            configuredProviders.any { it.equals(candidate, ignoreCase = true) }
+        }
+        return (known + dynamic).distinct()
     }
 
     /** The Splice gateway a session of [provider]'s head is pointed at, as `claude`'s is: its address, the terminal's
@@ -129,3 +159,46 @@ internal class ClaudeDoorLaunch(
         emptyMap()
     }
 }
+
+// Known pre-0.7.0 head command aliases mapped to their provider keys so installed symlinks stay working with a
+// deprecation warning after upgrading to a providers-only topology.
+private const val PROV_CODEX = "codex"
+private const val PROV_OPENAI = "openai"
+private const val PROV_OAI = "oai"
+private const val PROV_CHATGPT = "chatgpt"
+private const val PROV_GROK = "grok"
+private const val PROV_XAI = "xai"
+private const val PROV_OPENROUTER = "openrouter"
+private const val PROV_FIREWORKS = "fireworks"
+private const val PROV_DEEPSEEK = "deepseek"
+private const val PROV_DSEEK = "dseek"
+private const val PROV_GLM = "glm"
+private const val PROV_ZAI = "zai"
+private const val PROV_ZHIPU = "zhipu"
+private const val PROV_OLLAMA = "ollama"
+private const val PROV_LOCAL = "local"
+private const val PROV_ANTIGRAVITY = "antigravity"
+private const val PROV_AGY = "agy"
+
+private val LEGACY_HEAD_PROVIDERS: Map<String, List<String>> = mapOf(
+    "claudex" to listOf(PROV_CODEX, PROV_OPENAI, PROV_CHATGPT, PROV_OAI),
+    "claude-codex" to listOf(PROV_CODEX, PROV_OPENAI, PROV_CHATGPT, PROV_OAI),
+    "claude-grok" to listOf(PROV_GROK, PROV_XAI),
+    "claude-xai" to listOf(PROV_XAI, PROV_GROK),
+    "claude-kimi" to listOf("kimi", "moonshot"),
+    "claude-openrouter" to listOf(PROV_OPENROUTER),
+    "claudeor" to listOf(PROV_OPENROUTER),
+    "claudefw" to listOf(PROV_FIREWORKS),
+    "claude-fireworks" to listOf(PROV_FIREWORKS),
+    "claude-muse" to listOf("muse"),
+    "claude-deepseek" to listOf(PROV_DEEPSEEK, PROV_DSEEK),
+    "claude-dseek" to listOf(PROV_DSEEK, PROV_DEEPSEEK),
+    "claude-glm" to listOf(PROV_GLM, PROV_ZAI, PROV_ZHIPU),
+    "claude-zai" to listOf(PROV_ZAI, PROV_GLM, PROV_ZHIPU),
+    "claude-ollama" to listOf(PROV_OLLAMA, PROV_LOCAL),
+    "claude-local" to listOf(PROV_LOCAL, PROV_OLLAMA),
+    "claude-openai" to listOf(PROV_OPENAI, PROV_CODEX, PROV_OAI),
+    "claude-oai" to listOf(PROV_OAI, PROV_OPENAI, PROV_CODEX),
+    "claude-antigravity" to listOf(PROV_ANTIGRAVITY, PROV_AGY),
+    "claude-agy" to listOf(PROV_ANTIGRAVITY, PROV_AGY),
+)

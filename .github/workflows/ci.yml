@@ -196,6 +196,8 @@ jobs:
         run: bun test tools/e2e/test/launch-owner.test.ts
       - name: environment E2E matrix
         run: bun test tools/e2e/test/env-e2e.test.ts
+      - name: fresh-user E2E journeys
+        run: bun test tools/e2e/test/fresh-user-e2e.test.ts
       - name: packaged daemon conformance
         run: |
           mkdir -p test-results

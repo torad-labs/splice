@@ -45,8 +45,8 @@
     {
       "task": "envE2eMatrix",
       "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","install.sh","app/src/main/dist/bin/splice-launch"],
-      "why": "Hermetic Tier 1 Environment E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery.",
-      "command": ["bun", "test", "tools/e2e/test/env-e2e.test.ts"],
+      "why": "Hermetic Tier 1 Environment + fresh-user E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, default claude-splice launch preserving user settings/hooks/MCPs/skills without touching default claude, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, stale Desktop self-healing to UUID app mode, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery.",
+      "command": ["bun", "test", "tools/e2e/test/env-e2e.test.ts", "tools/e2e/test/fresh-user-e2e.test.ts"],
       "dependsOn": [":app:shadowJar"]
     },
     {

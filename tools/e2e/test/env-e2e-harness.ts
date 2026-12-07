@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import { layout } from "../../gate/src/lib/repo.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
+import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
 
 export interface PtyStep {
   /** Substring or regex matched against newly arrived ANSI-stripped PTY output. */
@@ -66,6 +68,7 @@ export interface EnvSandbox {
   readonly managedFile: string;
   readonly desktopManagedFile: string;
   readonly desktopLibraryDir: string;
+  readonly macAppsDir: string;
   readonly tools: string;
   readonly sudoLog: string;
   readonly desktopLaunchLog: string;
@@ -79,7 +82,7 @@ export interface EnvSandbox {
   seedInstalled(jarPath: string, shimFile: string, options?: { previousVersion?: string }): void;
   seedMultiHead064Topology(extra?: string): string;
   seedMinimalProviderTopology(): string;
-  startDaemon(): Promise<number>;
+  startDaemon(extraEnv?: Record<string, string>): Promise<number>;
   stopDaemon(): Promise<void>;
   cleanup(): Promise<void>;
 }
@@ -96,16 +99,28 @@ export function currentSeatdPlatform(): "linux-x86_64" | "linux-aarch64" | "darw
   return `${os}-${arch}` as "linux-x86_64" | "linux-aarch64" | "darwin-arm64" | "darwin-x86_64";
 }
 
+const allocatedPorts = new Set<number>();
+
 export function allocateFreePort(): number {
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response("ok"),
-  });
-  const port = probe.port ?? 0;
-  probe.stop(true);
-  if (port <= 0) throw new Error("failed to allocate an ephemeral loopback port");
-  return port;
+  const held: Array<ReturnType<typeof Bun.serve>> = [];
+  try {
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const probe = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response("ok"),
+      });
+      held.push(probe);
+      const port = probe.port ?? 0;
+      if (port > 0 && !allocatedPorts.has(port)) {
+        allocatedPorts.add(port);
+        return port;
+      }
+    }
+    throw new Error("failed to allocate a distinct ephemeral loopback port");
+  } finally {
+    for (const probe of held) probe.stop(true);
+  }
 }
 
 export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFile: string; installerPath: string } {
@@ -266,9 +281,141 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
   };
 }
 
+const HOST_ENV_ALLOWLIST = [
+  "TERM",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "TZ",
+  "SHELL",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+] as const;
+
+const ALLOWED_SYSTEM_TOOLS = [
+  "awk",
+  "basename",
+  "bash",
+  "cat",
+  "chmod",
+  "cmp",
+  "cp",
+  "curl",
+  "cut",
+  "date",
+  "dd",
+  "diff",
+  "dirname",
+  "dscl",
+  "env",
+  "expr",
+  "false",
+  "find",
+  "flock",
+  "getconf",
+  "getent",
+  "grep",
+  "gzip",
+  "head",
+  "id",
+  "install",
+  "kill",
+  "ln",
+  "ls",
+  "lsof",
+  "mkdir",
+  "mkfifo",
+  "mktemp",
+  "mv",
+  "nproc",
+  "od",
+  "openssl",
+  "perl",
+  "pgrep",
+  "pkill",
+  "plutil",
+  "printf",
+  "ps",
+  "pwd",
+  "readlink",
+  "realpath",
+  "rm",
+  "sed",
+  "seq",
+  "setsid",
+  "sh",
+  "sha256sum",
+  "shasum",
+  "sleep",
+  "sort",
+  "stat",
+  "stty",
+  "sw_vers",
+  "sysctl",
+  "tail",
+  "tar",
+  "tee",
+  "test",
+  "timeout",
+  "touch",
+  "tr",
+  "true",
+  "uname",
+  "uniq",
+  "unzip",
+  "wc",
+  "which",
+  "xargs",
+] as const;
+
+/** Symlinks ONLY explicitly allowlisted host tool executables (plus bun & java) into an isolated shim directory so
+ *  child PATH never exposes whole host bin directories or unrelated user binaries. */
+function buildToolOnlyShimDir(hostToolsDir: string, javaBinDir: string): string {
+  mkdirSync(hostToolsDir, { recursive: true });
+  const linkIfMissing = (name: string, target: string) => {
+    const dest = join(hostToolsDir, name);
+    if (!existsSync(dest) && existsSync(target)) {
+      try {
+        symlinkSync(target, dest);
+      } catch (err) {
+        if (!isErrno(err, "EEXIST")) recordHandledError("e2e.env-harness.link-host-tool", err);
+      }
+    }
+  };
+  linkIfMissing("bun", process.execPath);
+  linkIfMissing("java", join(javaBinDir, "java"));
+  for (const tool of ALLOWED_SYSTEM_TOOLS) {
+    const found = Bun.which(tool);
+    if (found) linkIfMissing(tool, found);
+  }
+  return hostToolsDir;
+}
+
+/** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
+export function sanitizedHostEnv(): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const key of HOST_ENV_ALLOWLIST) {
+    const val = Bun.env[key];
+    if (val !== undefined && val !== "") clean[key] = val;
+  }
+  return clean;
+}
+
 function resolveJavaBinDir(): string {
+  const macJavaHome =
+    process.platform === "darwin" && existsSync("/usr/libexec/java_home")
+      ? Bun.spawnSync(["/usr/libexec/java_home", "-v", "21"]).stdout.toString().trim()
+      : "";
   const candidates = [
     Bun.env.JAVA_HOME ? join(Bun.env.JAVA_HOME, "bin") : null,
+    macJavaHome ? join(macJavaHome, "bin") : null,
+    "/opt/homebrew/opt/openjdk@21/bin",
+    "/opt/homebrew/opt/openjdk/bin",
+    "/usr/local/opt/openjdk@21/bin",
+    "/usr/local/opt/openjdk/bin",
     "/usr/lib/jvm/java-21-openjdk-amd64/bin",
     "/usr/lib/jvm/java-21-openjdk-arm64/bin",
   ];
@@ -293,18 +440,23 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     process.platform === "darwin"
       ? join(box.home, "Library", "Application Support", "Claude-3p", "configLibrary")
       : join(configHome, "Claude-3p", "configLibrary");
+  const macAppsDir = join(box.dir, "Applications");
   const tools = join(box.dir, "tools");
   const sudoLog = join(box.dir, "sudo.log");
   const desktopLaunchLog = join(box.dir, "claude-desktop.log");
   mkdirSync(state, { recursive: true });
   mkdirSync(join(configHome, "splice"), { recursive: true });
   mkdirSync(managedDir, { recursive: true });
+  mkdirSync(macAppsDir, { recursive: true });
   mkdirSync(tools, { recursive: true });
 
   const controlPort = allocateFreePort();
   const headPort = allocateFreePort();
   const javaBinDir = resolveJavaBinDir();
-  const trackedPids = new Set<number>();
+  const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
+  const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
+
+  const stopDetached = installOwnedNohup(tools);
 
   // Stub `claude` so install.sh preflight and doctor never depend on host Claude Code.
   writeStub(
@@ -381,10 +533,14 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       `-Dsplice.desktopManagedFile=${desktopManagedFile}`,
     ];
     return {
+      ...sanitizedHostEnv(),
       ...sandboxEnv(box),
       XDG_CONFIG_HOME: configHome,
+      XDG_DATA_HOME: join(box.home, ".local", "share"),
+      SPLICE_CONFIG: configFile,
       SPLICE_STATE_DIR: state,
       SPLICE_CONTROL_PORT: String(controlPort),
+      SPLICE_MAC_APPLICATIONS_DIR: macAppsDir,
       SPLICE_SUPERVISOR_UNIT: "splice-env-e2e-absent.service",
       SPLICE_RELEASE_BASE_URL: r2.versionUrl,
       SPLICE_JVM_OPTS: "-Xms64m -Xmx256m",
@@ -396,7 +552,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       ANTHROPIC_BASE_URL: "",
       CLAUDE_CONFIG_DIR: "",
       NO_PROXY: "127.0.0.1,localhost",
-      PATH: `${box.bin}:${tools}:${javaBinDir}:${Bun.env.PATH ?? ""}`,
+      PATH: `${box.bin}:${tools}:${hostToolsDir}`,
       ...extra,
     };
   };
@@ -527,62 +683,33 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
-    try {
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1000) });
-      if (res.ok) {
-        // The daemon names itself in /health's top-level `pid` (ControlHealthReport); `process.pid` is the older spelling.
-        const body = (await res.json()) as { pid?: number; process?: { pid?: number } };
-        const pid = body.pid ?? body.process?.pid;
-        if (pid) trackedPids.add(pid);
-      }
-    } catch (err) {
-      recordHandledError("e2e.env-harness.stop-daemon-health", err);
-    }
-    for (const pid of trackedPids) {
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch (err) {
-        if (!isErrno(err, "ESRCH")) throw err;
-      }
-    }
-    const deadline = Date.now() + 5_000;
-    for (const pid of trackedPids) {
-      while (Date.now() < deadline) {
-        try {
-          process.kill(pid, 0);
-          await Bun.sleep(100);
-        } catch (err) {
-          if (isErrno(err, "ESRCH")) break;
-          throw err;
-        }
-      }
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch (err) {
-        if (!isErrno(err, "ESRCH")) throw err;
-      }
-    }
-    trackedPids.clear();
+    await Promise.all([stopDetached(), ...Array.from(trackedProcs, stopChild)]);
+    trackedProcs.clear();
   };
 
-  const startDaemon = async (): Promise<number> => {
-    const daemonEnv = { ...Bun.env, ...env({ E2E_MOCK_KEY: "test-key-value" }) };
+  const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
+    const daemonEnv = env({ E2E_MOCK_KEY: "test-key-value", ...extraEnv });
     const proc = Bun.spawn([join(box.bin, "splice"), "daemon"], {
       cwd: box.work,
       env: daemonEnv,
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     });
-    trackedPids.add(proc.pid);
+    trackedProcs.add(proc);
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
+      if (proc.exitCode !== null) {
+        const stderr = await new Response(proc.stderr).text();
+        throw new Error(
+          `sandbox daemon on :${controlPort} exited (${proc.exitCode}) before becoming healthy: ${stderr.trim()}`,
+        );
+      }
       try {
         const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
         if (res.ok) {
           const body = (await res.json()) as { ok?: boolean; pid?: number; process?: { pid?: number } };
           const pid = body.pid ?? body.process?.pid;
-          if (pid) trackedPids.add(pid);
-          if (body.ok) return pid ?? proc.pid;
+          if (body.ok && pid === proc.pid) return proc.pid;
         }
       } catch (err) {
         recordHandledError("e2e.env-harness.start-daemon-health", err);
@@ -593,8 +720,12 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const cleanup = async () => {
-    await stopDaemon();
     restoreManagedDirWritable();
+    try {
+      await stopDaemon();
+    } catch (err) {
+      throw new Error(`sandbox ${box.dir} kept: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
     rmSync(box.dir, { recursive: true, force: true });
   };
 
@@ -607,6 +738,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     managedFile,
     desktopManagedFile,
     desktopLibraryDir,
+    macAppsDir,
     tools,
     sudoLog,
     desktopLaunchLog,
@@ -690,7 +822,7 @@ export async function runPty(
 
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
-    env: { ...Bun.env, ...options.env },
+    env: { ...sanitizedHostEnv(), ...options.env },
     terminal: {
       cols: 120,
       rows: 36,
@@ -743,7 +875,7 @@ export async function runQuiet(
 ): Promise<{ code: number; text: string }> {
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
-    env: { ...Bun.env, ...options.env },
+    env: { ...sanitizedHostEnv(), ...options.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

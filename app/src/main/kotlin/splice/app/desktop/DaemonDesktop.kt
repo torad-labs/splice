@@ -250,7 +250,9 @@ internal class DaemonDesktop(
         val catalog = DoorCatalog(lineup, topology.desktop)
         val models = catalog.inferenceModels(records.get().defaultModel)
         withContext(io) {
-            DesktopCodeWindows(statePaths.stateDir).publish(catalog)
+            Cancellables.runCatchingCancellable {
+                DesktopCodeWindows(statePaths.stateDir).publish(catalog)
+            }.onFailure { log("[desktop] the window catalog was not written: ${SafeFailureText.render(it)}\n") }
             (listOf(library) + library.beside()).forEach { desktop ->
                 Cancellables.runCatchingCancellable { desktop.publish(door, models) }
                     .onFailure { log("[desktop] the configuration was not written: ${SafeFailureText.render(it)}\n") }

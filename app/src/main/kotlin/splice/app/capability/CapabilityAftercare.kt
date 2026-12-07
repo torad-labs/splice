@@ -3,9 +3,6 @@
 // the install has not set up yet (CapabilityGaps), which only an interactive upgrade prints.
 package splice.app.capability
 
-import splice.app.desktop.setup.AppLauncherInstall
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.app.plugin.PluginLayResult
@@ -45,7 +42,7 @@ internal class CapabilityAftercare(
             AftercareStep(::refreshSeatd),
             AftercareStep { shim() },
             AftercareStep { plugin() },
-            AftercareStep { sideBySideLauncher() },
+            AftercareStep(SideBySideAftercare(env, seatd, osName)::run),
             AftercareStep(::syncAgyMcp),
             hub,
         ),
@@ -82,42 +79,6 @@ internal class CapabilityAftercare(
             is PluginLayResult.Written -> "installed Splice plugin files at ${laid.dir}"
             is PluginLayResult.Failed -> "could not install Splice plugin files at ${laid.dir} (${laid.why})"
             is PluginLayResult.Current, is PluginLayResult.SkippedUserOwned -> null
-        }
-    }
-
-    /** Refreshes or migrates an already-installed Splice-managed Claude (Splice) OS launcher so macOS LaunchServices
-     *  keeps a working Java/PATH after upgrades, and installs it on macOS when Desktop support is already active. */
-    private fun sideBySideLauncher(): List<String> {
-        val launchers = SideBySideLaunchers(env, osName)
-        val refreshed = Cancellables.runCatchingBestEffort { launchers.refreshIfManaged() }
-            .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher", it) }
-            .getOrNull()
-        return when {
-            refreshed != null -> listOf("refreshed Claude (Splice) launcher at $refreshed")
-            osName.startsWith("Mac", ignoreCase = true) && !launchers.isInstalled() ->
-                installMacLauncherIfActive(launchers)
-            else -> emptyList()
-        }
-    }
-
-    private fun installMacLauncherIfActive(launchers: SideBySideLaunchers): List<String> {
-        val desktop = Cancellables.runCatchingBestEffort {
-            CapabilityLook(env, osName = osName, seatd = seatd).read().desktop
-        }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_probe", it) }.getOrNull()
-        val activeOnMac = desktop != null &&
-            desktop.program != null &&
-            desktop.mode in setOf(DesktopMode.APP, DesktopMode.SIDE_BY_SIDE)
-        val installed = if (activeOnMac) {
-            Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
-                .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }
-                .getOrNull()
-        } else {
-            null
-        }
-        return if (installed is AppLauncherInstall.Installed) {
-            listOf("installed Claude (Splice) launcher at ${installed.path}")
-        } else {
-            emptyList()
         }
     }
 

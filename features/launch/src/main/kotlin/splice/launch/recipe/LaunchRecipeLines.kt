@@ -12,6 +12,10 @@ internal object LaunchRecipeLines {
     /** The first line of every answer in this form, so a shim can tell it from an error body or another listener's. */
     const val RECIPE_HEADER = "splice-launch 1"
 
+    /** The first line of a human-readable launch refusal in the same line protocol, so the shim decodes arbitrary
+     *  quotes, backslashes, and newlines via `unescape` without JSON parsing. */
+    const val ERROR_HEADER = "splice-launch-error 1"
+
     /** The last line, so a recipe cut short is refused instead of exec'd with words missing. */
     const val RECIPE_END = "end"
 
@@ -21,6 +25,12 @@ internal object LaunchRecipeLines {
         recipe.env.forEach { (name, value) -> append("E ").append(name).append('=').append(escape(value)).append('\n') }
         recipe.argv.forEach { append("A ").append(escape(it)).append('\n') }
         recipe.warning?.let { append("W ").append(escape(it)).append('\n') }
+        append(RECIPE_END).append('\n')
+    }
+
+    fun renderError(reason: String): String = buildString {
+        append(ERROR_HEADER).append('\n')
+        append("E ").append(escape(reason)).append('\n')
         append(RECIPE_END).append('\n')
     }
 

@@ -7,6 +7,7 @@ import splice.app.control.api.ControlAudit
 import splice.app.control.api.HeadResolver
 import splice.core.retired.CommandRetirements
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.launch.LaunchAudit
 import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
@@ -33,9 +34,10 @@ internal object LaunchHeadAdapter {
 
     /** head-catalog (gw-retire): what a launch of [name] is told, before Claude Code starts and before anything of its
      *  head is read or written, when `splice claude retire` retired its command (a stale link, or a shell's hash of
-     *  it); null for every other name. `claude` is never refused here: on the Splice gateway it is the one way. */
+     *  it); null for every other name. `claude` and `claude-splice` (`splice launch claude`) are never refused here:
+     *  on the Splice gateway they are the door launchers, even if an old `[heads.claude-splice]` was once retired. */
     fun retired(name: String, stateDir: Path): String? {
-        if (name == CLAUDE_COMMAND) return null
+        if (name == CLAUDE_COMMAND || name == CLAUDE_SPLICE_COMMAND) return null
         val records = CommandRetirements(stateDir)
         return records.of(name)?.let(records::refusal)
     }

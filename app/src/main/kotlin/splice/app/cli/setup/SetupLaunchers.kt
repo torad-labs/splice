@@ -13,7 +13,7 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallCommand
-import splice.launch.install.InstallResult
+import splice.launch.install.SideBySideCliResult
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.SelectOption
 import splice.terminal.WizardFrame
@@ -57,14 +57,17 @@ internal class SetupLaunchers(
         }
     }
 
-    private fun defaultSelection(options: List<SelectOption<String>>): Set<String> =
-        if (mac && options.any { it.value == OPT_DESKTOP_APP }) setOf(OPT_DESKTOP_APP) else emptySet()
+    private fun defaultSelection(options: List<SelectOption<String>>): Set<String> = buildSet {
+        if (options.any { it.value == OPT_CLI }) add(OPT_CLI)
+        if (mac && options.any { it.value == OPT_DESKTOP_APP }) add(OPT_DESKTOP_APP)
+    }
 
     /** The two ways onto splice, in words: side by side, or all of Claude Desktop where it is installed. */
     private fun intro(prompts: SetupPrompts, desktopFound: Boolean) {
         prompts.frame.step(
             "Default claude and Claude Desktop stay on your personal account. " +
-                "Run `splice launch claude` or `splice launch claude-desktop` anytime to use splice beside them.",
+                "Run `$CLAUDE_SPLICE_COMMAND` (or `splice launch claude`) or `splice launch claude-desktop` " +
+                "anytime to use splice beside them.",
         )
         prompts.frame.step(
             if (desktopFound) {
@@ -109,12 +112,12 @@ internal class SetupLaunchers(
     private fun applyCli(frame: WizardFrame): Int = try {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
-        val res = InstallCommand(TerminalOutput { out += it }, TerminalOutput { err += it })
-            .installShortcut(CLAUDE_SPLICE_COMMAND, env)
-        when (res) {
-            InstallResult.Linked -> 0.also { frame.step("Installed CLI shortcut: $CLAUDE_SPLICE_COMMAND") }
-            InstallResult.Declined -> 1
-            is InstallResult.Refused -> 1.also { frame.step("CLI shortcut skipped: ${res.sentence}") }
+        val cmd = InstallCommand(TerminalOutput { out += it }, TerminalOutput { err += it })
+        when (val res = cmd.ensureSideBySideCli(env)) {
+            is SideBySideCliResult.Linked -> 0.also { frame.step("Installed CLI shortcut: $CLAUDE_SPLICE_COMMAND") }
+            SideBySideCliResult.Current -> 0
+            is SideBySideCliResult.SkippedForeign -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
+            is SideBySideCliResult.Failed -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
         }
     } catch (failure: IOException) {
         frame.step("CLI shortcut skipped: ${SafeFailureText.render(failure)}")

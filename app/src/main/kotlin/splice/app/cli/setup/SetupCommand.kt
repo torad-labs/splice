@@ -178,7 +178,9 @@ internal class SetupCommand(
         val ok = signIn.signInPending(topology)
         headChoices.checkLive(landed, topology, env)
         effects.checkup(env)
-        signIn.printNextSteps(topology, if (plan.launcherChoice.cliShortcut) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
+        val quiet = TerminalOutput { }
+        val cliReady = InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
+        signIn.printNextSteps(topology, if (cliReady) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
         val outro = if (topology.providers.isEmpty() && topology.heads.isEmpty()) {
             "No provider configured yet. Run `splice setup` or `splice add <provider>` to connect one."
         } else {

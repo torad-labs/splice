@@ -11,7 +11,7 @@
 // harness still said OK (astra's review of fc67eb5c — checks/release/launcher-test.sh is red at
 // that commit for exactly that reason).
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
@@ -169,5 +169,101 @@ describe("the launch shim", () => {
     const line = text.split("\n").find((l) => /^\s*systemctl --user start "\$SUPERVISOR_UNIT"/.test(l));
     expect(line, "an executable unit-first line").toBeDefined();
     expect(text).toContain("SUPERVISOR_UNIT=$1");
+  });
+
+  test("the shipped shim decodes splice-launch-error 1, escaped JSON errors, and blocks self-exec PATH loops", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-shim-errors-"));
+    workspaces.push(dir);
+    const state = join(dir, "state");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "mgmt-key"), "test-mgmt-key\n");
+    const markers = shimMarkers(shipped) as Exclude<ReturnType<typeof shimMarkers>, Error>;
+
+    let mode: "line-error" | "json-error" | "json-unicode" | "self-exec" = "line-error";
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/health") {
+          return Response.json({ ok: true, version: markers.gateway, wantShimVersion: markers.shim });
+        }
+        if (path.startsWith("/launch/")) {
+          if (mode === "line-error") {
+            return new Response('splice-launch-error 1\nE bad "quote" and \\\\ path\nend\n', {
+              status: 404,
+              headers: { "content-type": "text/x-splice-launch" },
+            });
+          }
+          if (mode === "json-error") {
+            return new Response(JSON.stringify({ error: 'legacy "quoted" \\path error' }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (mode === "json-unicode") {
+            return new Response('{"error":"unicode \\u003cerror\\u003e"}', {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response("splice-launch 1\nA claude\nend\n", {
+            status: 200,
+            headers: { "content-type": "text/x-splice-launch" },
+          });
+        }
+        return new Response("ok");
+      },
+    });
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin, { recursive: true });
+      const headLink = join(bin, "claudex");
+      symlinkSync(shipped, headLink);
+      // Stray `claude` symlink on PATH pointing at the same splice-launch shim.
+      symlinkSync(shipped, join(bin, "claude"));
+
+      const baseEnv = {
+        HOME: dir,
+        PATH: `${bin}:/usr/bin:/bin`,
+        SPLICE_STATE_DIR: state,
+        SPLICE_CONTROL_PORT: String(server.port),
+      };
+
+      const runShim = async () => {
+        const proc = Bun.spawn([headLink], { cwd: dir, env: baseEnv, stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        return { exitCode, stdout, stderr };
+      };
+
+      mode = "line-error";
+      const lineRes = await runShim();
+      expect(lineRes.exitCode).toBe(1);
+      expect(lineRes.stderr).toContain('splice: bad "quote" and \\ path');
+      expect(lineRes.stderr).not.toContain("splice-launch-error");
+
+      mode = "json-error";
+      const jsonRes = await runShim();
+      expect(jsonRes.exitCode).toBe(1);
+      expect(jsonRes.stderr).toContain('splice: legacy "quoted" \\path error');
+      expect(jsonRes.stderr).not.toContain('{"error"');
+
+      mode = "json-unicode";
+      const unicodeRes = await runShim();
+      expect(unicodeRes.exitCode).toBe(1);
+      expect(unicodeRes.stderr).toContain("splice: launch failed (HTTP 404)");
+      expect(unicodeRes.stderr).not.toContain("u003c");
+
+      mode = "self-exec";
+      const loopRes = await runShim();
+      expect(loopRes.exitCode).toBe(1);
+      expect(loopRes.stderr).toContain("resolved to this launcher");
+    } finally {
+      server.stop(true);
+    }
   });
 });

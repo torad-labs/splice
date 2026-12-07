@@ -15,6 +15,8 @@ import splice.app.desktop.record.DesktopRecord
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopConfigId
 import splice.core.topology.desktop.DesktopConfig
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClockIso
 import java.nio.file.Path
 import java.time.Instant
@@ -64,13 +66,15 @@ internal class DesktopAppMode(
     fun putIn(door: String): String {
         val record = records.get()
         val repair = LegacyBesideRepair()
-        val invalidId = record.appId?.takeUnless(DesktopConfigId::valid)
-        if (invalidId != null) repair.retireId(library.config, invalidId)
         val id = record.appId?.takeIf(DesktopConfigId::valid) ?: UUID.randomUUID().toString()
+        val plan = repair.preparePutIn(library.config, id, record.appLibrary)
         val laid = helper.lay(door)
-        val (held, replaced) = library.putIn(id, door, laid, record.appLibrary)
+        // Persist the recovery record durably BEFORE modifying live Desktop files so a failed save leaves `_meta.json`
+        // untouched and any later interruption still has a complete recovery record for `splice desktop off`.
+        records.update { it.copy(appId = id, appLibrary = plan.record, configWrittenAt = now()) }
+        val (_, replaced) = library.putIn(id, door, laid, record.appLibrary, prepared = plan)
+        repair.retire(library.config)
         repair.repairAll(library.beside(), door, helper, laidHelper = laid)
-        records.update { it.copy(appId = id, appLibrary = held, configWrittenAt = now()) }
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
 
@@ -98,13 +102,17 @@ internal class DesktopAppMode(
             if (record.on) {
                 refreshBeside(beside, door, laid = null, repair = repair)
             } else {
-                beside.forEach { repair.retire(it.config) }
+                beside.forEach { sibling ->
+                    Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
+                        .onFailure { HandledFailures.record("desktop.repair.sibling_off", it) }
+                }
             }
             return false
         }
         val laid = helper.lay(door)
+        val primaryRefreshed = refreshPrimary(record, id, door, laid, repair)
         refreshBeside(beside, door, laid = laid, repair = repair)
-        return refreshPrimary(record, id, door, laid, repair)
+        return primaryRefreshed
     }
 
     private fun refreshBeside(
@@ -115,7 +123,11 @@ internal class DesktopAppMode(
     ) {
         val program = laid ?: if (beside.any { it.onDoor(door) != null }) helper.lay(door) else null
         repair.repairAll(beside, door, helper, laidHelper = program)
-        beside.forEach { if (it.onDoor(door) != null) repair.clearHybridPointer(it.config) }
+        beside.forEach { sibling ->
+            Cancellables.runCatchingCancellable {
+                if (sibling.onDoor(door) != null) repair.clearHybridPointer(sibling.config)
+            }.onFailure { HandledFailures.record("desktop.repair.sibling_hybrid", it) }
+        }
     }
 
     private fun refreshPrimary(
@@ -126,13 +138,19 @@ internal class DesktopAppMode(
         repair: LegacyBesideRepair,
     ): Boolean {
         if (!DesktopConfigId.valid(id)) {
-            repair.retireId(library.config, id)
             val migrated = UUID.randomUUID().toString()
-            val (held, _) = library.putIn(migrated, door, laid, record.appLibrary)
-            records.update { it.copy(appId = migrated, appLibrary = held, configWrittenAt = now()) }
+            val plan = repair.preparePutIn(library.config, migrated, record.appLibrary)
+            records.update { it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now()) }
+            library.putIn(migrated, door, laid, record.appLibrary, prepared = plan)
+            repair.retire(library.config)
             return true
         }
-        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config)
+        val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config) { hybrid ->
+            records.update { current ->
+                val captured = current.appLibrary?.copy(replacedHybrid = hybrid, replacedHybridCaptured = true)
+                current.copy(appLibrary = captured)
+            }
+        }
         val doorChanged = library.doorOf(id) != door
         if (!doorChanged && !clearedHybrid) return false
         if (doorChanged) library.rewrite(id, door, laid)

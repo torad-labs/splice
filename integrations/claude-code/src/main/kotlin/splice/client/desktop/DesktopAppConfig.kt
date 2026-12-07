@@ -150,15 +150,21 @@ public class DesktopAppConfig(
         return JsonObject(applying(before, id) + (ENTRIES to entries))
     }
 
-    /** [meta] without splice's entry [id]. Where [meta] still applies it, [previous] is applied again, or none. */
+    /** [meta] without splice's entry [id]. Returns [meta] unchanged when [id] is not present, preserving unknown keys
+     *  and absent fields. Where [meta] still applies [id], [previous] is applied again, or none. */
     public fun withoutSplice(meta: JsonObject, id: String, previous: String?): JsonObject {
-        val entries = JsonArray(entries(meta).filterNot { JsonScalars.str(it, ENTRY_ID) == id })
+        val present = applied(meta) == id || entries(meta).any { JsonScalars.str(it, ENTRY_ID) == id }
+        if (!present) return meta
         val kept = if (applied(meta) == id) applying(meta, previous) else meta
+        if (ENTRIES !in meta) return JsonObject(kept)
+        val entries = JsonArray(entries(meta).filterNot { JsonScalars.str(it, ENTRY_ID) == id })
         return JsonObject(kept + (ENTRIES to entries))
     }
 
-    /** Whether [meta] lists no configuration and applies none: the `_meta.json` splice made, once splice is out. */
-    public fun empty(meta: JsonObject): Boolean = entries(meta).isEmpty() && applied(meta) == null
+    /** Whether [meta] lists no configuration, applies none, and carries no other fields (such as `hybridPointer`):
+     *  the `_meta.json` splice made, once splice is out. */
+    public fun empty(meta: JsonObject): Boolean =
+        entries(meta).isEmpty() && applied(meta) == null && meta.keys.all { it == ENTRIES || it == APPLIED_ID }
 
     /** [meta] applying [id], with `appliedId` in its place; no `appliedId` at all for none. */
     private fun applying(meta: JsonObject, id: String?): Map<String, JsonElement> {
@@ -220,9 +226,19 @@ public const val HYBRID_POINTER_KEY: String = "hybridPointer"
 // and 18.19841, Dec 2, 2026).
 public object DesktopConfigId {
     private val pattern = Regex("[a-f0-9-]{36}")
+    private val safeSegment = Regex("[^/\\\\]+")
 
     /** Whether [id] matches the 36-character lowercase UUID shape Claude Desktop accepts for `appliedId`. */
     public fun valid(id: String): Boolean = pattern.matches(id)
+
+    /** Resolves `<id>.json` inside [config]'s library only when [id] is a bare single-segment name contained within
+     *  the library and distinct from `_meta.json`. */
+    public fun safeFile(config: DesktopAppConfig, id: String): Path? {
+        val bare = safeSegment.matches(id) && id != "." && id != ".."
+        if (!bare) return null
+        val resolved = config.file(id).normalize()
+        return resolved.takeIf { it.parent == config.library.normalize() && it != config.meta.normalize() }
+    }
 }
 private const val ENTRIES = "entries"
 private const val ENTRY_ID = "id"

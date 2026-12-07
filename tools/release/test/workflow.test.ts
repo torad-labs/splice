@@ -12,6 +12,8 @@ import {
   parseWorkflow,
   prereleaseProblem,
   releaseFilesProblem,
+  releaseGateProblem,
+  REUSABLE_CI_WORKFLOW,
   stageStepProblem,
   type Workflow,
 } from "../src/lib/workflow.ts";
@@ -26,11 +28,12 @@ function parsed(source: string): Workflow {
 }
 
 describe("release.yml, parsed", () => {
-  test("the real workflow passes all three legs", () => {
+  test("the real workflow passes all parsed legs", () => {
     const workflow = parsed(text);
     expect(prereleaseProblem(workflow)).toBeNull();
     expect(stageStepProblem(workflow)).toBeNull();
     expect(releaseFilesProblem(workflow)).toBeNull();
+    expect(releaseGateProblem(workflow)).toBeNull();
   });
 
   test("the workflow spells the gated stage command exactly once, as text as well as parsed", () => {
@@ -59,10 +62,33 @@ describe("release.yml, parsed", () => {
 
   test("dropping the resolved version from the stage step's env fails", () => {
     const unthreaded = text.replace(
-      "          RESOLVED_VERSION: ${{ steps.version.outputs.version }}\n          SPLICE_SEATD_ASSETS:",
+      "          RESOLVED_VERSION: ${{ needs.preflight.outputs.version }}\n          SPLICE_SEATD_ASSETS:",
       "          RESOLVED_VERSION: 0.0.0\n          SPLICE_SEATD_ASSETS:",
     );
     expect(stageStepProblem(parsed(unthreaded))).toContain("does not thread the resolved version");
+  });
+
+  test("release gating uses the sharded reusable ci.yml workflow and blocks publish on both build and gate", () => {
+    const wrongReusable = text.replace(`uses: ${REUSABLE_CI_WORKFLOW}`, "uses: ./.github/workflows/workflow-lint.yml");
+    expect(releaseGateProblem(parsed(wrongReusable))).toContain("expected");
+
+    const ungatedPublish = text.replace("    needs: [build, gate]", "    needs: build");
+    expect(releaseGateProblem(parsed(ungatedPublish))).toContain("must include both build and gate");
+
+    const bypassedPreflight = text.replace("  gate:\n", "  gate_without_preflight:\n");
+    expect(releaseGateProblem(parsed(bypassedPreflight))).toContain("declares no gate job");
+
+    const serialGate = text.replace(
+      "      - name: place the qualified hub pair",
+      "      - name: repository gates\n        run: npm run gate\n\n      - name: place the qualified hub pair",
+    );
+    expect(releaseGateProblem(parsed(serialGate))).toContain("serial single-runner gate");
+
+    const duplicateShadowJar = text.replace(
+      "      - name: place the qualified hub pair",
+      "      - name: redundant jar\n        run: ./gradlew :app:shadowJar --no-daemon\n\n      - name: place the qualified hub pair",
+    );
+    expect(releaseGateProblem(parsed(duplicateShadowJar))).toContain("separate :app:shadowJar");
   });
 
   test("a release cannot stage or accept without the reviewed seatd bundle", () => {

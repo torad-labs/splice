@@ -48,9 +48,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  preflight:
+    # Fast (<15 s) fail-closed version, tag/release collision, and CHANGELOG check before fanning out
+    # across the sharded CI matrix and bundle build. When `bun tools/release publish` publishes a draft
+    # and creates its `v*` tag, the resulting tag push stops here in seconds without spinning up runners.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -61,24 +64,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: setup java
-        # Cache derives from reviewed main code; the attestation chain is the integrity control.
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.1.0 # zizmor: ignore[cache-poisoning]
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-
-      - name: setup node
-        # No `cache:` input, so nothing is cached here; zizmor flags the action by name.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # zizmor: ignore[cache-poisoning]
-        with:
-          node-version: 24
-
       - name: setup bun
-        # The gate's Bun legs and the arch tests spawn `bun`; it comes from this pinned action
-        # (SHA + version, as in ci.yml), not from an npm package. No cache: a release job
-        # downloads its own toolchain.
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
@@ -125,20 +111,66 @@ jobs:
           RESOLVED_VERSION: ${{ steps.version.outputs.version }}
         run: bun tools/release notes "$RESOLVED_VERSION" --out "$RUNNER_TEMP/release-notes.md"
 
+      - name: transfer the release notes to publisher
+        # Beside the bundle, never in it: dist/ is the enumerated asset set accept verified.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  gate:
+    # Runs the full sharded repository gate (`ci.yml`: source, tooling, browser, architecture, native,
+    # packaged, 4 JVM shards, release rehearsal, macOS, and exact-candidate receipt collection) in
+    # parallel with `build` (~10 min wall clock instead of 39+ min serially on one runner).
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ needs.preflight.outputs.version }}
+    steps:
+      - name: checkout without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup java
+        # Cache derives from reviewed main code; the attestation chain is the integrity control.
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.1.0 # zizmor: ignore[cache-poisoning]
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: setup node
+        # No `cache:` input, so nothing is cached here; zizmor flags the action by name.
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # zizmor: ignore[cache-poisoning]
+        with:
+          node-version: 24
+
+      - name: setup bun
+        # The release scripts spawn `bun`; it comes from this pinned action (SHA + version, as in
+        # ci.yml), not from an npm package. No cache: a release job downloads its own toolchain.
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+          no-cache: true
+
       - name: install workspaces
         run: bun install --frozen-lockfile
 
-      # The gate's consoleTests row (tools/gate/config/ladder.json) drives the console's pages in Chromium, the one
-      # Playwright bundles for its own version. The runner has none and bun install downloads none, so the gate would stop
-      # the release at its first console test (PR 456's review, round 1). The OS libraries it needs come with it.
+      # `bun tools/release accept` runs the packaged OAuth/console sign-in rehearsal (`tools/e2e signin`) in Chromium.
       - name: install Playwright's Chromium
         run: bunx playwright install --with-deps chromium
-
-      - name: repository gates
-        run: npm run gate
-
-      - name: build exact release jar and compliance reports
-        run: ./gradlew :app:shadowJar --no-daemon --no-parallel --stacktrace
 
       - name: place the qualified hub pair
         # Kotlin/Native writes each source file's absolute path into a binary, so a hub built on this runner can never
@@ -157,13 +189,13 @@ jobs:
         # GITHUB_REF_TYPE). Without this, the gate was skipped exactly where releases are cut.
         # The two -x flags skip linking the hub: the placed, qualified pair above is what ships, not a build of it.
         env:
-          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+          RESOLVED_VERSION: ${{ needs.preflight.outputs.version }}
           SPLICE_SEATD_ASSETS: ${{ runner.temp }}/seatd
         run: SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel -x :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 -x :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64
 
       - name: accept exact release bundle
         env:
-          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+          RESOLVED_VERSION: ${{ needs.preflight.outputs.version }}
         run: SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd
 
       - name: hub pair matches the qualified hashes
@@ -196,17 +228,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: transfer the release notes to publisher
-        # Beside the bundle, never in it: dist/ is the enumerated asset set accept verified.
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-notes
-          path: ${{ runner.temp }}/release-notes.md
-          if-no-files-found: error
-          retention-days: 1
-
   publish:
-    needs: build
+    needs: [build, gate]
     # The build job resolved the ONE version both paths share; the tag is created from it here,
     # at exactly the commit that was gated, built, and attested.
     runs-on: ubuntu-latest

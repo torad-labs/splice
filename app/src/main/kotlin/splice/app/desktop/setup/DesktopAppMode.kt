@@ -66,13 +66,13 @@ internal class DesktopAppMode(
     fun putIn(door: String): String {
         val record = records.get()
         val repair = LegacyBesideRepair()
-        repair.retire(library.config)
         val id = record.appId?.takeIf(DesktopConfigId::valid) ?: UUID.randomUUID().toString()
         val laid = helper.lay(door)
         val (held, replaced) = library.putIn(id, door, laid, record.appLibrary)
-        // Persist the primary change + backup BEFORE repairing sibling libraries so a sibling failure can never orphan
-        // the primary library mutation from `splice desktop off`.
+        // Persist the primary change + backup BEFORE removing legacy files or repairing sibling libraries so a failure
+        // can never half-mutate primary or orphan the backup from `splice desktop off`.
         records.update { it.copy(appId = id, appLibrary = held, configWrittenAt = now()) }
+        repair.retire(library.config)
         repair.repairAll(library.beside(), door, helper, laidHelper = laid)
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
@@ -137,10 +137,10 @@ internal class DesktopAppMode(
         repair: LegacyBesideRepair,
     ): Boolean {
         if (!DesktopConfigId.valid(id)) {
-            repair.retire(library.config)
             val migrated = UUID.randomUUID().toString()
             val (held, _) = library.putIn(migrated, door, laid, record.appLibrary)
             records.update { it.copy(appId = migrated, appLibrary = held, configWrittenAt = now()) }
+            repair.retire(library.config)
             return true
         }
         val clearedHybrid = library.applies(id) && repair.clearHybridPointer(library.config)

@@ -1068,7 +1068,10 @@ extract_json_error() {
             if (nc == "n") out = out "\n"
             else if (nc == "r") out = out "\r"
             else if (nc == "t") out = out "\t"
-            else out = out nc
+            else if (nc == "b") out = out "\b"
+            else if (nc == "f") out = out "\f"
+            else if (nc == "\"" || nc == "\\" || nc == "/") out = out nc
+            else exit
           } else if (c == "\"") {
             print out
             exit

@@ -31,13 +31,32 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         return removedFile || metaChanged
     }
 
+    /** Computes the pre-on `_meta.json` snapshot for [config]: keeps [raw] verbatim when no legacy
+     *  `splice-side-by-side` entry was present, and otherwise stores the cleaned baseline (preserving `hybridPointer`
+     *  and other user entries without referencing the retired legacy file). */
+    fun cleanMetaAndSnapshot(
+        config: DesktopAppConfig,
+        raw: String?,
+        meta: JsonObject?,
+    ): Pair<JsonObject?, String?> {
+        if (meta == null) return null to raw
+        val clean = config.withoutSplice(meta, LEGACY_SIDE_BY_SIDE_ID, previous = null)
+        val snapshot = when {
+            clean == meta -> raw
+            config.empty(clean) -> null
+            else -> files.encode(clean)
+        }
+        return clean to snapshot
+    }
+
     /** Restores [config]'s `_meta.json` on `takeOut`: compares the live [meta] against the expected installed document
      *  so an unchanged install restores [held]'s exact original bytes (including `appliedId: null` and `hybridPointer`),
      *  and merges only Splice's edits when the user modified `_meta.json` meanwhile. */
     fun restoreMeta(config: DesktopAppConfig, id: String, held: DesktopAppRecord, meta: JsonObject) {
         val beforeRaw = held.metaBefore
         val beforeObj = beforeRaw?.let(files::parsed)
-        val expected = if (DesktopConfigId.valid(id)) config.withSplice(beforeObj, id) else null
+        val selectionUnchanged = beforeObj?.let(config::applied) == held.replacedApplied
+        val expected = if (selectionUnchanged && DesktopConfigId.valid(id)) config.withSplice(beforeObj, id) else null
         when {
             expected != null && meta == expected && beforeRaw != null -> files.writeText(config.meta, beforeRaw)
             expected != null && meta == expected -> Files.deleteIfExists(config.meta)
@@ -109,12 +128,13 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         val meta = files.read(config.meta)
         val wasAppliedOnDoor = meta?.let(config::applied) == LEGACY_SIDE_BY_SIDE_ID &&
             library.doorOf(LEGACY_SIDE_BY_SIDE_ID)?.trimEnd('/') == door.trimEnd('/')
-        val retired = retire(config)
         if (wasAppliedOnDoor) {
             val program = laidHelper ?: helper.lay(door)
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, program, held = null)
+            retire(config)
             return true to program
         }
+        val retired = retire(config)
         return retired to laidHelper
     }
 }

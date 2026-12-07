@@ -247,4 +247,106 @@ class SideBySideCliLinkTest {
             assertTrue(lines.any { "left foreign 'splice' alone" in it }, "$lines")
         }
     }
+
+    @Test
+    fun `install --all refuses a foreign splice admin symlink before mutating any wrapper`(@TempDir home: Path) {
+        UserHome.within(home) {
+            val cfg = Files.createDirectories(home.resolve(".config/splice"))
+            Files.writeString(
+                cfg.resolve("splice.toml"),
+                """
+                [daemon]
+                control_port = 3096
+
+                [providers.codex]
+                dialect = "openai-responses"
+                base_url = "https://x"
+                auth = { kind = "chatgpt-oauth" }
+
+                [heads.claudex]
+                provider = "codex"
+                port = 3099
+                discovery_prefix = "claude-codex--"
+                pinned_model = "gpt-5.6-sol"
+                """.trimIndent(),
+            )
+            val share = Files.createDirectories(home.resolve(".local/share/splice"))
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            val otherCheckout = Files.createDirectories(home.resolve("other-checkout/share"))
+            val otherShim = Files.writeString(otherCheckout.resolve("splice-launch"), "#!/bin/sh\n")
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val foreignAdmin = Files.createSymbolicLink(bin.resolve("splice"), otherShim)
+
+            val result = InstallCommand(TerminalOutput { }, TerminalOutput { }).install("--all", env = noEnv)
+
+            assertTrue(result is InstallResult.Refused, "$result")
+            assertEquals(otherShim, foreignAdmin.readSymbolicLink(), "foreign splice admin link must stay untouched")
+            assertFalse(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS), "no head wrapper may be mutated")
+            assertFalse(
+                Files.exists(bin.resolve("claude-splice"), NOFOLLOW_LINKS),
+                "claude-splice must not be created when preflight refuses splice",
+            )
+        }
+    }
+
+    @Test
+    fun `uninstall isolates the entry atomically so a concurrent foreign replacement survives`(@TempDir home: Path) {
+        UserHome.within(home) {
+            seedEmptyInstall(home)
+            val installed = InstallCommand(TerminalOutput { }, TerminalOutput { }).install("--all", env = noEnv)
+            assertTrue(installed is InstallResult.Linked)
+            val bin = home.resolve(".local/bin")
+            val adminLink = bin.resolve("splice")
+            val foreignTarget = Files.writeString(home.resolve("raced-foreign-splice"), "#!/bin/sh\n")
+            val lines = mutableListOf<String>()
+            val uninstaller = UninstallCommand(
+                output = TerminalOutput { lines += it },
+                errors = TerminalOutput { },
+                preIsolate = UninstallPreIsolate { command, link ->
+                    if (command == "splice" && link == adminLink) {
+                        Files.delete(link)
+                        Files.createSymbolicLink(link, foreignTarget)
+                    }
+                },
+            )
+
+            assertTrue(uninstaller.uninstall("--all", env = noEnv))
+            assertTrue(adminLink.isSymbolicLink(), "concurrently replaced foreign symlink must survive uninstall")
+            assertEquals(foreignTarget, adminLink.readSymbolicLink())
+            assertFalse(Files.exists(bin.resolve("claude-splice"), NOFOLLOW_LINKS))
+            assertTrue(lines.any { "left foreign 'splice' alone" in it }, "$lines")
+        }
+    }
+
+    @Test
+    fun `relative symlink matching uses real file identity consistently across runsShim and SideBySideCliLink`(
+        @TempDir home: Path,
+    ) {
+        UserHome.within(home) {
+            val shim = seedEmptyInstall(home)
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val relTarget = Path.of("../share/splice/splice-launch")
+            val relLink = Files.createSymbolicLink(bin.resolve("splice"), relTarget)
+
+            assertTrue(SideBySideCliLink().isOwnedBySplice(relLink, shim))
+            assertTrue(InstallLinker(TerminalOutput { }).runsShim("splice", noEnv))
+
+            // A dot-dot path traversing a symlinked directory resolves to a DIFFERENT file on disk even though
+            // lexical normalize() would falsely equal launchShim.
+            val decoyRoot = Files.createDirectories(home.resolve("decoy-root/sub"))
+            val decoyShare = Files.createDirectories(home.resolve("decoy-root/share/splice"))
+            Files.writeString(decoyShare.resolve("splice-launch"), "#!/bin/sh\n")
+            Files.createSymbolicLink(home.resolve(".local/symlink-dir"), decoyRoot.resolve("sub"))
+            val trickyLink = Files.createSymbolicLink(
+                bin.resolve("claude-splice"),
+                Path.of("../symlink-dir/../../share/splice/splice-launch"),
+            )
+
+            assertFalse(
+                SideBySideCliLink().isOwnedBySplice(trickyLink, shim),
+                "symlinked-directory dot-dot pointing to a different file must not be classified as owned",
+            )
+            assertFalse(InstallLinker(TerminalOutput { }).runsShim("claude-splice", noEnv))
+        }
+    }
 }

@@ -1,15 +1,37 @@
 // Script and plist templates for SideBySideLaunchers (Linux `.desktop` entry and macOS `.app` bundle).
 package splice.app.desktop.setup.launcher
 
+import splice.app.desktop.setup.AppLauncherInstall
+import splice.app.desktop.setup.AppLauncherRefresh
 import splice.app.desktop.setup.SIDE_BY_SIDE_APP_NAME
 import splice.app.desktop.setup.SIDE_BY_SIDE_DIR_NAME
 import splice.app.desktop.setup.SIDE_BY_SIDE_WM_CLASS
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal object LauncherTemplates {
+    fun installLinuxDesktop(target: Path, spliceBin: Path): AppLauncherInstall {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !MacAppMarker.isManagedDesktopFile(target)) {
+            return AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
+        }
+        Files.createDirectories(target.parent)
+        MacAppStaging.writeStagedFile(target, linuxDesktopEntry(spliceBin), sharedReadable = true)
+        return AppLauncherInstall.Installed(target)
+    }
+
+    fun refreshLinuxDesktop(target: Path, spliceBin: Path): AppLauncherRefresh {
+        if (!MacAppMarker.isManagedDesktopFile(target)) return AppLauncherRefresh.Absent
+        val wanted = linuxDesktopEntry(spliceBin)
+        if (readTextOrNull(target) == wanted) return AppLauncherRefresh.Current(target)
+        return when (val installed = installLinuxDesktop(target, spliceBin)) {
+            is AppLauncherInstall.Installed -> AppLauncherRefresh.Refreshed(installed.path)
+            is AppLauncherInstall.Skipped -> AppLauncherRefresh.Skipped(installed.reason)
+        }
+    }
+
     fun linuxDesktopEntry(spliceBin: Path): String = buildString {
         appendLine("[Desktop Entry]")
         appendLine(BUNDLE_MANAGED_COMMENT)
@@ -38,7 +60,7 @@ internal object LauncherTemplates {
         val launcher = appDir.resolve(BUNDLE_CONTENTS).resolve("MacOS").resolve(SIDE_BY_SIDE_DIR_NAME)
         if (readTextOrNull(launcher) == wanted) return false
         Files.createDirectories(launcher.parent)
-        MacAppBundleFiles.writeStagedFile(launcher, wanted, executable = true)
+        MacAppStaging.writeStagedFile(launcher, wanted, executable = true)
         return true
     }
 

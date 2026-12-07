@@ -361,7 +361,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // An extension or skill copied whole into Desktop's gateway profile: staged beside it, then moved into place.
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopTreeCopy.kt" to
         mapOf("Files.copy(" to 1, "Files.createSymbolicLink(" to 1, "Files.move(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppBundleFiles.kt" to mapOf(
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppBundleFiles.kt" to mapOf("Files.move(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppLock.kt" to mapOf("FileChannel.open(" to 1),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppRetirement.kt" to mapOf("Files.move(" to 2),
+    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppStaging.kt" to mapOf(
         "Files.copy(" to 1,
         "Files.createTempFile(" to 2,
         "Files.move(" to 2,
@@ -485,6 +488,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf("Files.move(" to 2),
     "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(

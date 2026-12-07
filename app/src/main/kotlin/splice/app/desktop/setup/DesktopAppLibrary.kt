@@ -61,22 +61,25 @@ internal class DesktopAppLibrary(
     }
 
     /** splice's configuration [id] put in and applied, pointing Desktop at [door] with the credential [helper]. [held]
-     *  is what an earlier `on --app` recorded, kept while splice stays in; null puts splice in afresh. Answers what to
-     *  record, and the name of the configuration splice now stands in for, if there is one. */
+     *  is what an earlier `on --app` recorded, kept while splice stays in; null puts splice in afresh. Snapshots
+     *  `_meta.json` before mutating anything and strips any unread legacy `splice-side-by-side` entry in the same
+     *  transition so a failed write never half-mutates the library. Answers what to record, and the name of the
+     *  configuration splice now stands in for, if there is one. */
     fun putIn(id: String, door: String, helper: Path, held: DesktopAppRecord?): Pair<DesktopAppRecord, String?> {
         val made = !Files.isDirectory(config.library)
         val raw = files.text(config.meta)
         val meta = raw?.let(files::parsed)
-        val applied = meta?.let(config::applied)
+        val (cleanMeta, metaBefore) = LegacyBesideRepair(files).cleanMetaAndSnapshot(config, raw, meta)
+        val applied = cleanMeta?.let(config::applied)
         val record = when {
-            held == null -> DesktopAppRecord(applied, raw, made)
+            held == null -> DesktopAppRecord(applied, metaBefore, made)
             applied != null && applied != id && applied != held.replacedApplied -> held.copy(replacedApplied = applied)
             else -> held
         }
         rewrite(id, door, helper)
-        files.write(config.meta, config.withSplice(meta, id))
+        files.write(config.meta, config.withSplice(cleanMeta, id))
         syncProfileBestEffort()
-        val replaced = record.replacedApplied?.let { other -> meta?.let { config.nameOf(it, other) } ?: other }
+        val replaced = record.replacedApplied?.let { other -> cleanMeta?.let { config.nameOf(it, other) } ?: other }
         return record to replaced
     }
 

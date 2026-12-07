@@ -97,16 +97,28 @@ export function currentSeatdPlatform(): "linux-x86_64" | "linux-aarch64" | "darw
   return `${os}-${arch}` as "linux-x86_64" | "linux-aarch64" | "darwin-arm64" | "darwin-x86_64";
 }
 
+const allocatedPorts = new Set<number>();
+
 export function allocateFreePort(): number {
-  const probe = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () => new Response("ok"),
-  });
-  const port = probe.port ?? 0;
-  probe.stop(true);
-  if (port <= 0) throw new Error("failed to allocate an ephemeral loopback port");
-  return port;
+  const held: Array<ReturnType<typeof Bun.serve>> = [];
+  try {
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const probe = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response("ok"),
+      });
+      held.push(probe);
+      const port = probe.port ?? 0;
+      if (port > 0 && !allocatedPorts.has(port)) {
+        allocatedPorts.add(port);
+        return port;
+      }
+    }
+    throw new Error("failed to allocate a distinct ephemeral loopback port");
+  } finally {
+    for (const probe of held) probe.stop(true);
+  }
 }
 
 export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFile: string; installerPath: string } {
@@ -281,6 +293,16 @@ const HOST_ENV_ALLOWLIST = [
   "SSL_CERT_DIR",
 ] as const;
 
+function buildMinimalChildPath(boxBin: string, tools: string, javaBinDir: string): string {
+  const dirs: string[] = [boxBin, tools, javaBinDir, dirname(process.execPath)];
+  for (const tool of ["bash", "sh", "curl", "awk", "sed", "tr", "tar", "sha256sum", "shasum", "openssl", "perl", "ps"]) {
+    const found = Bun.which(tool);
+    if (found) dirs.push(dirname(found));
+  }
+  dirs.push("/usr/bin", "/bin", "/usr/sbin", "/sbin");
+  return [...new Set(dirs.filter(Boolean))].join(":");
+}
+
 /** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
 export function sanitizedHostEnv(): Record<string, string> {
   const clean: Record<string, string> = {};
@@ -427,7 +449,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       ANTHROPIC_BASE_URL: "",
       CLAUDE_CONFIG_DIR: "",
       NO_PROXY: "127.0.0.1,localhost",
-      PATH: `${box.bin}:${tools}:${javaBinDir}:${Bun.env.PATH ?? ""}`,
+      PATH: buildMinimalChildPath(box.bin, tools, javaBinDir),
       ...extra,
     };
   };
@@ -558,16 +580,20 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
-    try {
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1000) });
-      if (res.ok) {
-        // The daemon names itself in /health's top-level `pid` (ControlHealthReport); `process.pid` is the older spelling.
-        const body = (await res.json()) as { pid?: number; process?: { pid?: number } };
-        const pid = body.pid ?? body.process?.pid;
-        if (pid) trackedPids.add(pid);
+    const mgmtKeyFile = join(state, "mgmt-key");
+    if (existsSync(mgmtKeyFile) && existsSync(join(state, "daemon.lock"))) {
+      try {
+        const key = readFileSync(mgmtKeyFile, "utf8").trim();
+        if (key.length > 0) {
+          await fetch(`http://127.0.0.1:${controlPort}/api/daemon/shutdown`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}` },
+            signal: AbortSignal.timeout(1000),
+          });
+        }
+      } catch (err) {
+        recordHandledError("e2e.env-harness.stop-daemon-shutdown", err);
       }
-    } catch (err) {
-      recordHandledError("e2e.env-harness.stop-daemon-health", err);
     }
     for (const pid of trackedPids) {
       try {
@@ -602,18 +628,23 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       cwd: box.work,
       env: daemonEnv,
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     });
     trackedPids.add(proc.pid);
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
+      if (proc.exitCode !== null) {
+        const stderr = await new Response(proc.stderr).text();
+        throw new Error(
+          `sandbox daemon on :${controlPort} exited (${proc.exitCode}) before becoming healthy: ${stderr.trim()}`,
+        );
+      }
       try {
         const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
         if (res.ok) {
           const body = (await res.json()) as { ok?: boolean; pid?: number; process?: { pid?: number } };
           const pid = body.pid ?? body.process?.pid;
-          if (pid) trackedPids.add(pid);
-          if (body.ok) return pid ?? proc.pid;
+          if (body.ok && pid === proc.pid) return proc.pid;
         }
       } catch (err) {
         recordHandledError("e2e.env-harness.start-daemon-health", err);

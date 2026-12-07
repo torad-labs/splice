@@ -3,6 +3,7 @@
 package splice.app.capability
 
 import splice.app.desktop.setup.AppLauncherInstall
+import splice.app.desktop.setup.AppLauncherRefresh
 import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.SideBySideLaunchers
 import splice.core.config.InstallPaths
@@ -27,18 +28,31 @@ internal class SideBySideAftercare(
     fun run(auto: Boolean): List<String> {
         val cliLines = ensureSideBySideCli(auto)
         val launchers = SideBySideLaunchers(env, osName)
-        val refreshed = Cancellables.runCatchingBestEffort { launchers.refreshIfManaged() }
+        val refresh = Cancellables.runCatchingBestEffort { launchers.refreshManaged() }
             .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher", it) }
-            .getOrNull()
-        val macNeedsInstall = osName.startsWith("Mac", ignoreCase = true) && !launchers.isInstalled()
+            .getOrElse { AppLauncherRefresh.Skipped(SafeFailureText.render(it)) }
+        val macNeedsInstall = osName.startsWith("Mac", ignoreCase = true) && refresh is AppLauncherRefresh.Absent
         val desktop = if (!auto || macNeedsInstall) probeDesktop() else null
-        val appLines = when {
-            refreshed != null -> listOf("refreshed Claude (Splice) launcher at $refreshed")
-            macNeedsInstall -> installMacLauncherIfActive(launchers, desktop)
-            else -> emptyList()
-        }
-        val launcherInstalled = appLines.isNotEmpty() || launchers.isInstalled()
+        val (appLines, launcherInstalled) = appOutcome(refresh, macNeedsInstall, launchers, desktop)
         return cliLines + appLines + listOfNotNull(desktopSummaryLine(auto, desktop, launcherInstalled))
+    }
+
+    private fun appOutcome(
+        refresh: AppLauncherRefresh,
+        macNeedsInstall: Boolean,
+        launchers: SideBySideLaunchers,
+        desktop: DesktopFacts?,
+    ): Pair<List<String>, Boolean> = when (refresh) {
+        is AppLauncherRefresh.Refreshed -> listOf("refreshed Claude (Splice) launcher at ${refresh.path}") to true
+        is AppLauncherRefresh.Current -> emptyList<String>() to true
+        is AppLauncherRefresh.Skipped -> listOf(
+            "could not refresh Claude (Splice) launcher (${refresh.reason}); use `splice launch claude-desktop`",
+        ) to false
+        AppLauncherRefresh.Absent -> if (macNeedsInstall) {
+            installMacLauncherIfActive(launchers, desktop)
+        } else {
+            emptyList<String>() to false
+        }
     }
 
     private fun ensureSideBySideCli(auto: Boolean): List<String> {
@@ -98,21 +112,25 @@ internal class SideBySideAftercare(
         CapabilityLook(env, osName = osName, seatd = seatd).read().desktop
     }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_probe", it) }.getOrNull()
 
-    private fun installMacLauncherIfActive(launchers: SideBySideLaunchers, desktop: DesktopFacts?): List<String> {
+    private fun installMacLauncherIfActive(
+        launchers: SideBySideLaunchers,
+        desktop: DesktopFacts?,
+    ): Pair<List<String>, Boolean> {
         val activeOnMac = desktop != null &&
             desktop.program != null &&
             desktop.mode in setOf(DesktopMode.APP, DesktopMode.SIDE_BY_SIDE)
-        val installed = if (activeOnMac) {
-            Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
-                .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }
-                .getOrNull()
-        } else {
-            null
-        }
-        return if (installed is AppLauncherInstall.Installed) {
-            listOf("installed Claude (Splice) launcher at ${installed.path}")
-        } else {
-            emptyList()
+        if (!activeOnMac) return emptyList<String>() to false
+        val installed = Cancellables.runCatchingBestEffort { launchers.installDesktopApp() }
+            .onFailure { HandledFailures.record("capability.aftercare.side_by_side_launcher_install", it) }
+            .getOrElse { failure ->
+                val msg = "could not install Claude (Splice) launcher (${SafeFailureText.render(failure)})"
+                return listOf(msg) to false
+            }
+        return when (installed) {
+            is AppLauncherInstall.Installed -> listOf("installed Claude (Splice) launcher at ${installed.path}") to true
+            is AppLauncherInstall.Skipped -> listOf(
+                "could not install Claude (Splice) launcher (${installed.reason}); use `splice launch claude-desktop`",
+            ) to false
         }
     }
 }

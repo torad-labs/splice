@@ -42,12 +42,18 @@ internal class SideBySideCliLink(
     private val layout: InstallLayout = InstallLayout(),
     private val claim: WrapperClaim = ExclusiveSymlinkClaim,
 ) {
-    /** TRUE only when [link] is a symlink whose resolved target matches this installation's exact [launchShim]. */
+    /** TRUE only when [link] is a symlink whose stored target literally equals this installation's [launchShim], or is
+     *  a relative symlink resolving to the exact same file on disk. Dangling or ambiguous targets return false. */
     internal fun isOwnedBySplice(link: Path, launchShim: Path): Boolean {
         if (!link.isSymbolicLink()) return false
         val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull() ?: return false
-        val resolved = if (target.isAbsolute) target.normalize() else link.parent.resolve(target).normalize()
-        return resolved == launchShim.toAbsolutePath().normalize()
+        val normalizedShim = launchShim.toAbsolutePath().normalize()
+        return when {
+            target == launchShim || target == normalizedShim -> true
+            !target.isAbsolute -> Cancellables.runCatchingBestEffort { Files.isSameFile(link, launchShim) }
+                .getOrDefault(false)
+            else -> false
+        }
     }
 
     /** Ensures `claude-splice` points to the installed `splice-launch` for [env], creating the bin dir if needed. */

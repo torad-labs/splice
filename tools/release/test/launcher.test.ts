@@ -179,7 +179,7 @@ describe("the launch shim", () => {
     writeFileSync(join(state, "mgmt-key"), "test-mgmt-key\n");
     const markers = shimMarkers(shipped) as Exclude<ReturnType<typeof shimMarkers>, Error>;
 
-    let mode: "line-error" | "json-error" | "self-exec" = "line-error";
+    let mode: "line-error" | "json-error" | "json-unicode" | "self-exec" = "line-error";
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -197,6 +197,12 @@ describe("the launch shim", () => {
           }
           if (mode === "json-error") {
             return new Response(JSON.stringify({ error: 'legacy "quoted" \\path error' }), {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (mode === "json-unicode") {
+            return new Response('{"error":"unicode \\u003cerror\\u003e"}', {
               status: 404,
               headers: { "content-type": "application/json" },
             });
@@ -245,6 +251,12 @@ describe("the launch shim", () => {
       expect(jsonRes.exitCode).toBe(1);
       expect(jsonRes.stderr).toContain('splice: legacy "quoted" \\path error');
       expect(jsonRes.stderr).not.toContain('{"error"');
+
+      mode = "json-unicode";
+      const unicodeRes = await runShim();
+      expect(unicodeRes.exitCode).toBe(1);
+      expect(unicodeRes.stderr).toContain("splice: launch failed (HTTP 404)");
+      expect(unicodeRes.stderr).not.toContain("u003c");
 
       mode = "self-exec";
       const loopRes = await runShim();

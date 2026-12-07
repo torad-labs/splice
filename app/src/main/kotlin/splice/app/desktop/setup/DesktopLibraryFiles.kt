@@ -33,9 +33,11 @@ internal class DesktopLibraryFiles {
     /** [text] read as a JSON object, or null. */
     fun parsed(text: String): JsonObject? = JsonScalars.objectOrNull(Json, text)
 
+    /** [value] encoded as pretty JSON with a trailing newline. */
+    fun encode(value: JsonObject): String = json.encodeToString(JsonObject.serializer(), value) + "\n"
+
     /** [value] at [file], as splice writes a library file. */
-    fun write(file: Path, value: JsonObject) =
-        writeText(file, json.encodeToString(JsonObject.serializer(), value) + "\n")
+    fun write(file: Path, value: JsonObject) = writeText(file, encode(value))
 
     /** [text] at [file], whole or not at all: owner-only where the file is new, at its own mode where it is not. */
     fun writeText(file: Path, text: String) {

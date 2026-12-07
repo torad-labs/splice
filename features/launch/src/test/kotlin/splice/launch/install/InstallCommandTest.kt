@@ -315,40 +315,34 @@ class InstallLinkerClaimTest {
     }
 
     @Test
-    fun `an existing wrapper symlink is still repointed`(@TempDir home: Path) = withHome(home) {
+    fun `an existing foreign wrapper symlink is refused without replacing it`(@TempDir home: Path) = withHome(home) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
         share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
         val bin = home.resolve(".local").resolve("bin")
         Files.createDirectories(bin)
-        val stale = home.resolve("stale-target")
-        stale.writeString("stale")
-        Files.createSymbolicLink(bin.resolve("splice"), stale)
-        assertTrue(InstallLinker(stdout).installSelf(noEnv) is InstallResult.Linked)
-        assertTrue(bin.resolve("splice").readSymbolicLink().toString().endsWith("splice-launch"))
+        val foreign = home.resolve("other-checkout/splice-launch")
+        Files.createDirectories(foreign.parent)
+        foreign.writeString("#!/bin/sh\n")
+        Files.createSymbolicLink(bin.resolve("splice"), foreign)
+        val refused = refusal(InstallLinker(stdout).installSelf(noEnv))
+        assertTrue(refused.contains("foreign symlink"), refused)
+        assertFalse('—' in refused, refused)
+        assertEquals(foreign, bin.resolve("splice").readSymbolicLink())
     }
 
-    // DR-84 (batches 6+7 review): the confirmed-symlink delete ran OUTSIDE the try, so a failed
-    // claim (concurrent install, ENOSPC, read-only remount) destroyed a live wrapper and left
-    // NOTHING at the command name — the old staged code's worst case was an un-updated wrapper.
-    // A failed claim must put the previous target back; a foreign creator that won the window
-    // keeps its file (DR-67's law outranks the restore).
     @Test
-    fun `a failed claim restores the previous wrapper`(@TempDir home: Path) = withHome(home) {
+    fun `a failed claim on an absent wrapper refuses cleanly without em-dash`(@TempDir home: Path) = withHome(home) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
         share.resolve("splice-launch").writeString("#!/usr/bin/env bash\n")
         val bin = home.resolve(".local").resolve("bin")
         Files.createDirectories(bin)
-        val previous = home.resolve("working-target")
-        previous.writeString("working")
-        Files.createSymbolicLink(bin.resolve("splice"), previous)
         val failing = WrapperClaim { _, _ -> throw java.io.IOException("disk full") }
         val refused = refusal(InstallLinker(stdout, claim = failing).installSelf(noEnv))
         // V4-220: the console's add shows an install refusal verbatim (saved.wrapper.error): no em-dash.
         assertFalse('—' in refused, refused)
-        assertTrue(bin.resolve("splice").isSymbolicLink(), "the command name must not be left empty")
-        assertEquals(previous, bin.resolve("splice").readSymbolicLink(), "the working wrapper is restored")
+        assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
     }
 }
 

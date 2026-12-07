@@ -91,7 +91,7 @@ internal class InstallLinker(
      *  wrapper, or `claude` once `splice setup` wrapped it. No link, or a link to anything else, is false. */
     internal fun runsShim(command: String, env: EnvReader): Boolean {
         val link = layout.wrapperLinkOrNull(layout.localBin(env), command) ?: return false
-        return link.isSymbolicLink() && Files.readSymbolicLink(link) == layout.launchShimPath(env)
+        return sideBySide.isOwnedBySplice(link, layout.launchShimPath(env))
     }
 
     /** [CLAUDE_UNWRAPPED] when [headArg] names the head plain `claude` runs while `claude` is not wrapped: that
@@ -144,54 +144,44 @@ internal class InstallLinker(
     /** The first reason a selected wrapper (or `splice` itself) cannot be linked, all checked before any is linked. */
     private fun linkRefusal(bin: Path, requested: List<Pair<String, String>>, launchShim: Path): String? {
         val commands = requested.map { it.second } + SELF_COMMAND
-        return commands.firstNotNullOfOrNull { command -> replaceableRefusal(bin, command) }
+        return commands.firstNotNullOfOrNull { command -> replaceableRefusal(bin, command, launchShim) }
             ?: requested.firstNotNullOfOrNull { (_, command) -> linkOne(bin, command, launchShim) }
             ?: linkOne(bin, SELF_COMMAND, launchShim)
     }
 
-    /** DR-169: [InstallLayout.wrapperLinkOrNull]'s refusal as the sentence install already uses for a bad
-     *  topology — the same shape as the command-collision check above, and for the same reason: install.sh
-     *  must not print success over a topology it could not honour. Null when the name can be linked. */
-    private fun replaceableRefusal(bin: Path, command: String): String? {
+    /** DR-169 + exact-ownership safety: refuses paths escaping [bin], non-symlink files, and foreign symlinks
+     *  (including another installation's `splice` admin link) before mutating any wrapper. Null when absent or already
+     *  owned by this Splice installation. */
+    private fun replaceableRefusal(bin: Path, command: String, launchShim: Path): String? {
         val link = layout.wrapperLinkOrNull(bin, command)
             ?: return "wrapper command '$command' must be a bare name directly under $bin"
-        return notSymlinkRefusal(link)
-    }
-
-    private fun notSymlinkRefusal(link: Path): String? =
-        if (Files.exists(link, NOFOLLOW_LINKS) && !link.isSymbolicLink()) "$link exists and is not a symlink" else null
-
-    /** Links one wrapper; the sentence for why it could not be, or null when it is linked. */
-    private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
-        val link = layout.wrapperLinkOrNull(bin, command)
-            ?: return "wrapper command '$command' must be a bare name directly under $bin"
-        val nonSymlink = notSymlinkRefusal(link)
+        val exists = Files.exists(link, NOFOLLOW_LINKS)
         return when {
-            nonSymlink != null -> nonSymlink
+            !exists -> null
+            !link.isSymbolicLink() -> "$link exists and is not a symlink"
             sideBySide.isOwnedBySplice(link, launchShim) -> null
-            else -> try {
-                val previous = if (link.isSymbolicLink()) Files.readSymbolicLink(link) else null
-                previous?.let { Files.deleteIfExists(link) }
-                claimOrRestore(link, launchShim, previous)
-                output.line("splice: installed '$command' -> $launchShim")
-                null
-            } catch (e: java.io.IOException) {
-                "failed to link $command: $link was not claimable (${SafeFailureText.render(e)})"
-            }
+            else -> foreignSymlinkRefusal(link)
         }
     }
 
-    /** DR-84: the claim, undoing the [linkOne] delete on failure. Restore is exclusive too — a
-     *  foreign creator that won the window keeps its file (DR-67's law outranks the restore) —
-     *  and best-effort, saying so when it also fails (ENOSPC hits both). */
-    private fun claimOrRestore(link: Path, launchShim: Path, previous: Path?) {
-        try {
+    private fun foreignSymlinkRefusal(link: Path): String {
+        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull()
+        val pointing = target?.let { " -> $it" }.orEmpty()
+        return "$link is a foreign symlink$pointing; refusing to replace it"
+    }
+
+    /** Links one wrapper via pure exclusive creation; never unlinks an unproven symlink. */
+    private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
+        val refusal = replaceableRefusal(bin, command, launchShim)
+        if (refusal != null) return refusal
+        val link = requireNotNull(layout.wrapperLinkOrNull(bin, command))
+        if (sideBySide.isOwnedBySplice(link, launchShim)) return null
+        return try {
             claim(link, launchShim)
+            output.line("splice: installed '$command' -> $launchShim")
+            null
         } catch (e: java.io.IOException) {
-            val restored = previous == null ||
-                Cancellables.runCatchingCancellable { ExclusiveSymlinkClaim(link, previous) }.isSuccess
-            if (!restored) output.line("splice: warning: the previous wrapper at $link could not be restored")
-            throw e
+            "failed to link $command: $link was not claimable (${SafeFailureText.render(e)})"
         }
     }
 

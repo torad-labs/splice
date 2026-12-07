@@ -14,6 +14,7 @@ import splice.core.util.LogSink
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 class MacApplicationsLauncherTest {
     @Test
@@ -276,5 +277,123 @@ class MacApplicationsLauncherTest {
             osUserName = "marcos",
         )
         assertEquals("~/Applications/Claude (Splice).app", launchers.platformHint())
+    }
+
+    @Test
+    fun `aliased user Applications pointing to system root keeps system scope and multi-user ownership`(
+        @TempDir tmp: Path,
+    ) {
+        val homeA = Files.createDirectories(tmp.resolve("alice"))
+        val homeB = Files.createDirectories(tmp.resolve("bob"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        // Alice aliases ~/Applications -> sharedApps
+        Files.createSymbolicLink(homeA.resolve("Applications"), sharedApps)
+        val envA = EnvReader { mapOf("HOME" to homeA.toString())[it] }
+        val envB = EnvReader { mapOf("HOME" to homeB.toString())[it] }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+        val scriptPath = sysApp.resolve("Contents/MacOS/claude-splice")
+
+        UserHome.within(homeA) {
+            val launchersA = SideBySideLaunchers(
+                envA,
+                osName = "Mac OS X",
+                javaBin = homeA.resolve("private-jdk/bin/java"),
+                macSystemAppsDir = sharedApps,
+            )
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchersA.installDesktopApp())
+            val script = Files.readString(scriptPath)
+            assertFalse(homeA.toString() in script, "aliased system bundle must stay account-neutral: $script")
+            assertFalse("private-jdk" in script, "aliased system bundle must not embed private Java: $script")
+            assertTrue(launchersA.refreshManaged() is AppLauncherRefresh.Current)
+            assertFalse(homeA.toString() in Files.readString(scriptPath), "refresh must not downgrade scope")
+        }
+
+        UserHome.within(homeB) {
+            val launchersB = SideBySideLaunchers(envB, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchersB.installDesktopApp())
+        }
+
+        // Alice (with aliased ~/Applications) uninstalling must NOT delete Bob's shared bundle!
+        UserHome.within(homeA) {
+            val launchersA = SideBySideLaunchers(envA, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertFalse(launchersA.removeIfManaged(), "aliased uninstall must respect shared-owner accounting")
+            assertTrue(Files.isDirectory(sysApp), "shared bundle must survive while Bob still owns it")
+        }
+
+        // With macSystemAppsDir disabled (sandbox), an aliased ~/Applications escaping home is refused!
+        val sandboxHome = Files.createDirectories(tmp.resolve("sandbox"))
+        val outside = Files.createDirectories(tmp.resolve("outside-apps"))
+        Files.createSymbolicLink(sandboxHome.resolve("Applications"), outside)
+        val sandboxEnv = EnvReader { mapOf("HOME" to sandboxHome.toString())[it] }
+        UserHome.within(sandboxHome) {
+            val sandboxLaunchers = SideBySideLaunchers(sandboxEnv, osName = "Mac OS X", macSystemAppsDir = null)
+            assertTrue(sandboxLaunchers.installDesktopApp() is AppLauncherInstall.Skipped)
+            assertFalse(Files.exists(outside.resolve("Claude (Splice).app")))
+        }
+    }
+
+    @Test
+    fun `shared macOS bundle sets exact 0644 metadata, 0755 executable and dirs, and reads injected icon`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        val iconSrc = sharedApps.resolve("Claude.app/Contents/Resources/electron.icns")
+        Files.createDirectories(iconSrc.parent)
+        Files.write(iconSrc, byteArrayOf(1, 2, 3, 4))
+        val env = EnvReader { mapOf("HOME" to home.toString())[it] }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+
+        UserHome.within(home) {
+            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertEquals(AppLauncherInstall.Installed(sysApp), launchers.installDesktopApp())
+
+            val plist = sysApp.resolve("Contents/Info.plist")
+            val marker = sysApp.resolve("Contents/.splice-managed")
+            val icon = sysApp.resolve("Contents/Resources/electron.icns")
+            val exe = sysApp.resolve("Contents/MacOS/claude-splice")
+            assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(plist)))
+            assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(marker)))
+            assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(icon)))
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(exe)))
+            assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(sysApp)))
+            val contentsPerms = PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(sysApp.resolve("Contents")),
+            )
+            assertEquals("rwxr-xr-x", contentsPerms)
+            assertTrue(Files.readString(plist).contains("electron.icns"))
+        }
+    }
+
+    @Test
+    fun `prefix-only marker is rejected and unwritable system refresh surfaces skipped refusal`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val sharedApps = Files.createDirectories(tmp.resolve("Applications"))
+        val env = EnvReader { mapOf("HOME" to home.toString())[it] }
+        val sysApp = sharedApps.resolve("Claude (Splice).app")
+        val userApp = home.resolve("Applications/Claude (Splice).app")
+
+        UserHome.within(home) {
+            // 1. A marker whose first line merely starts with "managed by splice" is NOT accepted.
+            Files.createDirectories(sysApp.resolve("Contents/MacOS"))
+            Files.writeString(sysApp.resolve("Contents/.splice-managed"), "managed by splice-not-ours\n")
+            val launchers = SideBySideLaunchers(env, osName = "Mac OS X", macSystemAppsDir = sharedApps)
+            assertFalse(launchers.isInstalled(), "prefix-only marker must not match exact managed header")
+            assertFalse(launchers.removeIfManaged(), "prefix-only marker must never authorize removal")
+
+            // 2. Unwritable managed system bundle + foreign user bundle surfaces Skipped on refresh.
+            Files.writeString(sysApp.resolve("Contents/.splice-managed"), "managed by splice\nscope=system\n")
+            Files.createDirectories(userApp.resolve("Contents/MacOS"))
+            val roDir = PosixFilePermissions.fromString("r-xr-xr-x")
+            val rwDir = PosixFilePermissions.fromString("rwxr-xr-x")
+            val contents = sysApp.resolve("Contents")
+            Files.setPosixFilePermissions(contents, roDir)
+            try {
+                val outcome = launchers.refreshManaged()
+                assertTrue(outcome is AppLauncherRefresh.Skipped, "expected Skipped refusal, got $outcome")
+            } finally {
+                Files.setPosixFilePermissions(contents, rwDir)
+            }
+        }
     }
 }

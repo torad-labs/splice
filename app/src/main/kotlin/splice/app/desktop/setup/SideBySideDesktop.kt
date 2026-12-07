@@ -10,6 +10,7 @@ import splice.app.desktop.DOOR_PATH
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
+import splice.client.desktop.DesktopConfigId
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
@@ -71,8 +72,9 @@ internal class SideBySideDesktop(
         val files = DesktopLibraryFiles()
         val repair = LegacyBesideRepair(files)
         val applied = files.read(config.meta)?.let(config::applied)
-        val alreadyOnDoor = applied != LEGACY_SIDE_BY_SIDE_ID &&
-            applied?.let(library::doorOf)?.trimEnd('/') == door.trimEnd('/')
+        val alreadyOnDoor = applied != null &&
+            DesktopConfigId.valid(applied) &&
+            library.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
         if (alreadyOnDoor) {
             repair.clearHybridPointer(config)
             library.publish(door)

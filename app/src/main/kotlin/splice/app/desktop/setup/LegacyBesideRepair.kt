@@ -210,10 +210,11 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         return true
     }
 
-    /** Repairs every side-by-side library in [beside] that still carries `splice-side-by-side`: if it was applied and
-     *  pointed at [door], replaces it with the valid UUID [SIDE_BY_SIDE_CONFIG_ID] using [helper] (or [laidHelper]
-     *  when already laid); otherwise removes the unread legacy debris. Fault-isolated per sibling so one unwritable
-     *  profile never aborts the rest or orphans primary Desktop state. Returns true if any library changed. */
+    /** Repairs every side-by-side library in [beside] whose applied configuration uses a non-UUID id (which Claude
+     *  Desktop rejects): if it pointed at [door], migrates `appliedId` to the valid UUID [SIDE_BY_SIDE_CONFIG_ID] using
+     *  [helper] (or [laidHelper] when already laid) while keeping non-`splice-side-by-side` `.json` files intact;
+     *  otherwise removes unread `splice-side-by-side` debris. Fault-isolated per sibling so one unwritable profile
+     *  never aborts the rest or orphans primary Desktop state. Returns true if any library changed. */
     fun repairAll(
         beside: List<DesktopAppLibrary>,
         door: String,
@@ -242,9 +243,11 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
     ): Pair<Boolean, Path?> {
         val config = library.config
         val meta = files.read(config.meta)
-        val wasAppliedOnDoor = meta?.let(config::applied) == LEGACY_SIDE_BY_SIDE_ID &&
-            library.doorOf(LEGACY_SIDE_BY_SIDE_ID)?.trimEnd('/') == door.trimEnd('/')
-        if (wasAppliedOnDoor) {
+        val applied = meta?.let(config::applied)
+        val nonUuidOnDoor = applied != null &&
+            !DesktopConfigId.valid(applied) &&
+            library.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
+        if (nonUuidOnDoor) {
             val program = laidHelper ?: helper.lay(door)
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, program, held = null)
             retire(config)

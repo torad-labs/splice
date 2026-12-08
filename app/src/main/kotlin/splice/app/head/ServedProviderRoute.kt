@@ -55,6 +55,8 @@ internal class ServedProviderRoute(
 
     override val effortVocabulary: ChatEffortVocabularyConfig? get() = ctx.providerCfg.quirks.chatEffortVocabulary
 
+    override val reasoningEffort: Boolean? get() = ctx.providerCfg.quirks.reasoningEffort
+
     override val usage: HeadUsageSource =
         UsageStoreSource(route.books.stores.usageStore, route.books.stores.quota, route.books.quota.pollers)
 

@@ -124,8 +124,7 @@ Required keys:
 - **Code-tab context windows:** Desktop's Code tab uses a **200,000-token** window by default, or **1,000,000 tokens** when picked as a 1M variant. Splice scales reported usage counts so Code compacts relative to each model's real window while discovery publishes the real ceiling in `max_input_tokens`.
   - Override defaults via `code_window` and `code_window_1m` in `splice.toml` (a model gets a 1M variant when its real window reaches `code_window_1m`). **Run `splice restart` AND fully quit/reopen Desktop** after changing them.
 - **Reasoning selector (`behavesAs` + `maxEffort`):** Desktop builds its reasoning picker from `inferenceModels` (`behavesAs` + `maxEffort`) rather than discovery's `thinking` field.
-  - For non-Claude models with named effort levels, Splice sets `behavesAs` to the newest served Claude Opus model and `maxEffort` to the model's cap across `low`, `medium`, `high`, `xhigh`, `max`.
-  - Without a served Claude Opus model, that projection cannot render the reasoning selector for non-Claude models.
+  - For non-Claude models with named effort levels, Splice sets `behavesAs` to the newest served Claude Opus model (falling back to built-in `claude-opus-4-8` when no Claude Opus is served) and `maxEffort` to the model's cap across `low`, `medium`, `high`, `xhigh`, `max`.
   - `maxEffort` is a ceiling over Desktop's ordered list and cannot represent gaps, `minimal`, or `ultra`; check `GET /door/v1/models` to verify exact provider levels.
 
 ---

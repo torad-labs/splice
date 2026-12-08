@@ -103,6 +103,12 @@ internal object KnownModelMetadata {
                 MUSE_SPARK,
                 "high",
             ),
+            "muse-ember-1.1" to KnownModel(
+                "Muse Ember 1.1",
+                "Efficient model for high-volume, repeated tasks.",
+                MUSE_ALL,
+                "max",
+            ),
             "muse-ember-1.0" to KnownModel(
                 "Muse Ember 1.0",
                 "Efficient model for high-volume, repeated tasks.",

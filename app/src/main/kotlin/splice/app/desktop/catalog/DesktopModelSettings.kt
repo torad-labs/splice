@@ -28,10 +28,12 @@ internal class DesktopModelSettings(private val tiers: AnthropicTiers, private v
     }
 
     private fun effort(into: JsonObjectBuilder, model: ServedModel) {
-        val control = newest["opus"].takeIf { model.claude == null && model.fact.reasoningLevels.isNotEmpty() }
-        control?.let {
-            into.put("behavesAs", it)
-            DesktopEffort.max(model)?.let { level -> into.put("maxEffort", level) }
-        }
+        if (model.claude != null) return
+        val max = DesktopEffort.max(model) ?: return
+        into.put("behavesAs", newest["opus"] ?: DEFAULT_EFFORT_BEHAVES_AS)
+        into.put("maxEffort", max)
     }
 }
+
+// Built-in Claude model Desktop knows with the full low..max effort ladder, used when no Claude Opus is served.
+private const val DEFAULT_EFFORT_BEHAVES_AS = "claude-opus-4-8"

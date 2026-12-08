@@ -15,16 +15,19 @@ import splice.core.topology.ChatEffortVocabularyConfig
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 
 /** One signed-in, configured provider's live catalog, as the caller reads it: [provider] is the key splice.toml (or
- *  the provider's own name) gives it, [catalog] the model catalog of the head the caller chose to read it from, and
+ *  the provider's own name) gives it, [catalog] the model catalog of the head the caller chose to read it from,
  *  [effortVocabulary] the effort vocabulary the provider declares, which names the levels its models take when their
- *  endpoint names none of its own. */
+ *  endpoint names none of its own, and [reasoningEffort] the provider's explicit `quirks.reasoning_effort` flag. */
 internal data class CatalogSource(
     val provider: String,
     val catalog: ModelCatalog,
     val effortVocabulary: ChatEffortVocabularyConfig? = null,
+    val reasoningEffort: Boolean? = null,
 )
 
 internal class CatalogBuild {
+    private val reasoning = CatalogReasoning()
+
     /** The catalog of [signedIn]'s providers: every model each one's catalog carries now, each with the facts its
      *  provider's own list published for it. A model two providers serve is listed under each; a model one provider
      *  serves under two rows (a declared row and its `[1m]` variant) is listed once, on the first. */
@@ -43,24 +46,18 @@ internal class CatalogBuild {
             ?: KnownModelMetadata.findByProvider(source.provider, id)
         val label = label(id, entry, known)
         val contextWindow = ModelServeWindows.forRow(catalog, entry.id)
-        val unreasoning = noReasoning(listing)
-        val declared = source.effortVocabulary?.takeIf { !unreasoning && declaredMatches(it, id) }
-        val declaredLevels = declared?.let { declaredLevels(it, id) }.orEmpty()
-        val knownLevels = known?.reasoningLevels.orEmpty().takeUnless { unreasoning }.orEmpty()
-        val levels = listing.efforts.ifEmpty { declaredLevels }.ifEmpty { knownLevels }
-        val declaredDefault = declared?.default?.takeIf { it in levels }
+        val resolved = reasoning.resolve(source, id, listing, known)
         val description = listing.description.ifBlank { entry.description }
             .ifBlank { known?.description.orEmpty() }
-            .ifBlank { fallbackDescription(source.provider, contextWindow, levels) }
+            .ifBlank { fallbackDescription(source.provider, contextWindow, resolved.levels) }
         return CatalogModel(
             provider = source.provider,
             id = id,
             label = label,
             description = description,
-            reasoningLevels = levels,
-            defaultReasoningLevel =
-            listing.defaultEffort ?: declaredDefault ?: known?.defaultEffort?.takeIf { it in levels },
-            reasons = listing.reasons || levels.isNotEmpty(),
+            reasoningLevels = resolved.levels,
+            defaultReasoningLevel = resolved.defaultLevel,
+            reasons = resolved.reasons,
             contextWindow = contextWindow,
             source = listing.source,
         )
@@ -76,26 +73,6 @@ internal class CatalogBuild {
         val effort = "adjustable reasoning effort".takeIf { levels.isNotEmpty() }
         val traits = listOfNotNull(window, effort).joinToString(" and ")
         return if (traits.isEmpty()) "Antigravity model." else "Antigravity model with $traits."
-    }
-
-    /** Whether a provider-declared vocabulary speaks for [id]: the same model scope the wire honours
-     *  ([ChatEffortVocabulary.effort] — a pattern the id misses keeps the legacy budget tiers), and null is every id. */
-    private fun declaredMatches(vocabulary: ChatEffortVocabularyConfig, id: String): Boolean =
-        vocabulary.modelPattern?.let(::Regex)?.containsMatchIn(id) != false
-
-    /** The levels a provider-declared vocabulary names for [id]: the distinct words it maps to, which are what the
-     *  wire sends the model, in the effort ladder's order (a word the ladder doesn't rank keeps its place, last). */
-    private fun declaredLevels(vocabulary: ChatEffortVocabularyConfig, id: String): List<String> {
-        if (!declaredMatches(vocabulary, id)) return emptyList()
-        return vocabulary.normalizedLevels().values.distinct()
-            .sortedBy { EFFORT_LADDER.indexOf(it).takeIf { rank -> rank >= 0 } ?: EFFORT_LADDER.size }
-    }
-
-    private fun noReasoning(listing: ModelListing): Boolean {
-        val capabilities = listing.source?.get("capabilities") as? JsonObject
-        val effort = capabilities?.get("effort") as? JsonObject
-        return listing.source?.get("supports_reasoning") == JsonPrimitive(false) ||
-            effort?.get("supported") == JsonPrimitive(false)
     }
 
     private fun label(id: String, entry: ModelEntry, known: KnownModel?): String {
@@ -134,6 +111,60 @@ private val REVISION_SUFFIX = Regex("(?i)[-_](?=[0-9a-f]{8,16}$)(?=[0-9a-f]*[a-f
 /** The effort rungs in ascending order, for a declared vocabulary's words, which arrive keyed by client level and so
  *  in no order of their own. A word the ladder doesn't rank keeps its first-seen place after the ranked ones. */
 private val EFFORT_LADDER = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+/** Default effort rungs for a provider/model that declares reasoning support without enumerating custom levels. */
+private val DEFAULT_REASONING_LEVELS = listOf("low", "medium", "high")
+private const val DEFAULT_REASONING_LEVEL = "high"
+
+private data class ResolvedReasoning(val levels: List<String>, val defaultLevel: String?, val reasons: Boolean)
+
+private class CatalogReasoning {
+    fun resolve(source: CatalogSource, id: String, listing: ModelListing, known: KnownModel?): ResolvedReasoning {
+        if (noReasoning(listing) || source.reasoningEffort == false) {
+            return ResolvedReasoning(emptyList(), null, reasons = false)
+        }
+        val declared = source.effortVocabulary?.takeIf { declaredMatches(it, id) }
+        val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { source.reasoningEffort == true || listing.reasons }
+            .orEmpty()
+        val levels = listing.efforts
+            .ifEmpty { declared?.let { declaredLevels(it, id) }.orEmpty() }
+            .ifEmpty { known?.reasoningLevels.orEmpty() }
+            .ifEmpty { fallbackLevels }
+        val defaultLevel = defaultLevel(listing, declared, known, levels, levels === fallbackLevels)
+        return ResolvedReasoning(levels, defaultLevel, reasons = listing.reasons || levels.isNotEmpty())
+    }
+
+    private fun defaultLevel(
+        listing: ModelListing,
+        declared: ChatEffortVocabularyConfig?,
+        known: KnownModel?,
+        levels: List<String>,
+        usedFallback: Boolean,
+    ): String? = listing.defaultEffort
+        ?: declared?.default?.takeIf { it in levels }
+        ?: known?.defaultEffort?.takeIf { it in levels }
+        ?: DEFAULT_REASONING_LEVEL.takeIf { usedFallback && it in levels }
+
+    /** Whether a provider-declared vocabulary speaks for [id]: the same model scope the wire honours
+     *  ([ChatEffortVocabulary.effort] — a pattern the id misses keeps the legacy budget tiers), and null is every id. */
+    private fun declaredMatches(vocabulary: ChatEffortVocabularyConfig, id: String): Boolean =
+        vocabulary.modelPattern?.let(::Regex)?.containsMatchIn(id) != false
+
+    /** The levels a provider-declared vocabulary names for [id]: the distinct words it maps to, which are what the
+     *  wire sends the model, in the effort ladder's order (a word the ladder doesn't rank keeps its place, last). */
+    private fun declaredLevels(vocabulary: ChatEffortVocabularyConfig, id: String): List<String> {
+        if (!declaredMatches(vocabulary, id)) return emptyList()
+        return vocabulary.normalizedLevels().values.distinct()
+            .sortedBy { EFFORT_LADDER.indexOf(it).takeIf { rank -> rank >= 0 } ?: EFFORT_LADDER.size }
+    }
+
+    private fun noReasoning(listing: ModelListing): Boolean {
+        val capabilities = listing.source?.get("capabilities") as? JsonObject
+        val effort = capabilities?.get("effort") as? JsonObject
+        return listing.source?.get("supports_reasoning") == JsonPrimitive(false) ||
+            effort?.get("supported") == JsonPrimitive(false)
+    }
+}
 
 // Context window threshold for formatting 1M windows in fallback Antigravity descriptions.
 private const val ONE_MILLION_WINDOW: Long = 1_000_000L

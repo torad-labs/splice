@@ -122,6 +122,50 @@ internal class CatalogBuildTest {
     }
 
     @Test
+    fun `explicit reasoning_effort true or endpoint reasons flag publishes default effort levels`() {
+        val local = ModelEntry(id = "local-thinker", contextWindow = 128_000)
+        val localBuilt = CatalogBuild().of(
+            listOf(CatalogSource("local", catalogOf(local), reasoningEffort = true)),
+        ).models.single()
+        assertEquals(listOf("low", "medium", "high"), localBuilt.reasoningLevels)
+        assertEquals("high", localBuilt.defaultReasoningLevel)
+        assertTrue(localBuilt.reasons)
+
+        val openrouter = ModelEntry(
+            id = "deepseek/deepseek-r1",
+            contextWindow = 128_000,
+            listed = DiscoveredModel(
+                id = "deepseek/deepseek-r1",
+                runtimeMetadata = ModelRuntimeMetadata(listing = ModelListing(reasons = true)),
+            ),
+        )
+        val routerBuilt = CatalogBuild().of(listOf(CatalogSource("openrouter", catalogOf(openrouter)))).models.single()
+        assertEquals(listOf("low", "medium", "high"), routerBuilt.reasoningLevels)
+        assertEquals("high", routerBuilt.defaultReasoningLevel)
+        assertTrue(routerBuilt.reasons)
+    }
+
+    @Test
+    fun `explicit reasoning_effort false suppresses declared vocabulary and known reasoning levels`() {
+        val entry = ModelEntry(id = "muse-ember-1.1", contextWindow = 1_000_000)
+        val catalog = catalogOf(entry).copy(vendorBaseUrl = "https://api.meta.ai/v1")
+        val vocabulary = ChatEffortVocabularyConfig(
+            default = "max",
+            levels = mapOf("low" to "low", "max" to "max"),
+        )
+        val disabled = CatalogBuild().of(
+            listOf(CatalogSource("muse", catalog, effortVocabulary = vocabulary, reasoningEffort = false)),
+        ).models.single()
+        assertEquals(emptyList<String>(), disabled.reasoningLevels)
+        assertEquals(null, disabled.defaultReasoningLevel)
+        assertEquals(false, disabled.reasons)
+
+        val enabled = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models.single()
+        assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max"), enabled.reasoningLevels)
+        assertEquals("max", enabled.defaultReasoningLevel)
+    }
+
+    @Test
     fun `a curated name replaces an id-shaped provider label but not a meaningful provider name`() {
         val raw = ModelEntry(
             id = "k3-256k",

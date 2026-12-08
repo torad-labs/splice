@@ -46,6 +46,11 @@ internal interface ServedProvider {
      *  these as the row's reasoning levels, so a client's picker offers the effort the wire actually takes. */
     val effortVocabulary: ChatEffortVocabularyConfig? get() = null
 
+    /** The provider's explicit `quirks.reasoning_effort` setting: `true` enables default `low`/`medium`/`high`
+     *  catalog effort levels when neither the endpoint nor [effortVocabulary] names levels; `false` suppresses
+     *  reasoning levels on the catalog; `null` leaves the decision to the endpoint and metadata. */
+    val reasoningEffort: Boolean? get() = null
+
     /** Where the provider's plan windows are read, which the usage meter reads. */
     val usage: HeadUsageSource
 

@@ -28,7 +28,7 @@ internal class PublishedCatalog(
      *  then served. Two publications never interleave, so the file and what is served are the same catalog. */
     suspend fun publish(lineup: DesktopLineup) = lock.withLock {
         val signedIn = (lineup.providers + lineup.desktopOnly)
-            .map { CatalogSource(it.key, it.catalog, it.effortVocabulary) }
+            .map { CatalogSource(it.key, it.catalog, it.effortVocabulary, it.reasoningEffort) }
         val catalog = build.of(signedIn)
         withContext(io) { file.keep(catalog) }
         current = catalog

@@ -269,7 +269,8 @@ private class HttpStream(
     }
 }
 
-/** A websocket round: each event is a text frame, a keepalive a ping, and a close a close frame. */
+/** A websocket round: each event is a text frame, a keepalive a ping (each flushed as written, matching
+ *  [HttpStream], so a following signal/hold never waits on an unflushed frame), and a close a close frame. */
 private class SocketRound(
     private val session: DefaultWebSocketServerSession,
     private val timing: ReplyTiming,
@@ -281,16 +282,19 @@ private class SocketRound(
 
     override suspend fun body(json: String): Boolean {
         session.send(Frame.Text(json))
+        session.flush()
         return false
     }
 
     override suspend fun event(data: String, name: String?): Boolean {
         session.send(Frame.Text(data))
+        session.flush()
         return true
     }
 
     override suspend fun keepalive(): Boolean {
         session.send(Frame.Ping(ByteArray(0)))
+        session.flush()
         return true
     }
 

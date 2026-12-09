@@ -64,7 +64,11 @@ internal class DoorModelWire(private val tiers: AnthropicTiers, private val newe
     }
 
     private fun selector(into: JsonObjectBuilder, fact: CatalogModel) {
-        if (fact.reasons && fact.source?.containsKey("supports_reasoning") != true) into.put("supports_reasoning", true)
+        // The catalog's word over the row's own: a row that said it does not reason has levels all the same
+        // (CatalogReasoning), and a row may not offer levels and deny them at once.
+        if (fact.reasons && fact.source?.get("supports_reasoning") != JsonPrimitive(true)) {
+            into.put("supports_reasoning", true)
+        }
         capabilities(fact)?.let { into.put("capabilities", it) }
         if (fact.reasoningLevels.isNotEmpty() && fact.source?.containsKey(THINKING_KEY) != true) {
             into.put(THINKING_KEY, thinking(fact))
@@ -120,7 +124,7 @@ internal class DoorModelWire(private val tiers: AnthropicTiers, private val newe
 
     private fun effort(fact: CatalogModel, existing: JsonObject?): JsonObject = buildJsonObject {
         existing.orEmpty().forEach { (key, value) -> put(key, value) }
-        if (existing?.containsKey(SUPPORTED) != true) put(SUPPORTED, true)
+        if (existing?.get(SUPPORTED) != JsonPrimitive(true)) put(SUPPORTED, true)
         fact.reasoningLevels.forEach { level ->
             if (existing?.containsKey(level) != true) put(level, buildJsonObject { put(SUPPORTED, true) })
         }

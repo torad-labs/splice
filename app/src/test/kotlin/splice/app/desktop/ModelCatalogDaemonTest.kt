@@ -172,9 +172,14 @@ class ModelCatalogDaemonTest {
         assertEquals("true", grok.getValue("runtime").jsonObject.getValue("provider_flag").jsonPrimitive.content)
         assertEquals("high", grok.getValue("runtime").jsonObject.getValue("default_effort").jsonPrimitive.content)
 
-        // A model whose provider says nothing of its reasoning gets no effort and no Claude model to behave as.
+        // A model whose provider says nothing of its reasoning has low to high all the same (Dec 9, 2026; it had no
+        // effort until then), and no Claude model to behave as.
         val mini = rows.first { it.str("id") == "claude-xai--mini" }
-        assertNull(mini["max_effort_level"])
+        assertEquals("high", mini.str("max_effort_level"))
+        assertEquals(
+            listOf("low", "medium", "high"),
+            mini.getValue("thinking").jsonObject.getValue("effort_options").jsonArray.map { it.jsonObject.str("id") },
+        )
         assertNull(mini["behaves_as"])
         assertNull(mini["description"])
     }

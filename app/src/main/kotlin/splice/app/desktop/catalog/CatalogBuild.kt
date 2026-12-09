@@ -5,8 +5,7 @@
 // store itself.
 package splice.app.desktop.catalog
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import splice.client.models.AnthropicTiers
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
@@ -17,7 +16,8 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 /** One signed-in, configured provider's live catalog, as the caller reads it: [provider] is the key splice.toml (or
  *  the provider's own name) gives it, [catalog] the model catalog of the head the caller chose to read it from,
  *  [effortVocabulary] the effort vocabulary the provider declares, which names the levels its models take when their
- *  endpoint names none of its own, and [reasoningEffort] the provider's explicit `quirks.reasoning_effort` flag. */
+ *  endpoint names none of its own, and [reasoningEffort] the provider's explicit `quirks.reasoning_effort` flag,
+ *  where only `false` takes a model's levels away. */
 internal data class CatalogSource(
     val provider: String,
     val catalog: ModelCatalog,
@@ -112,20 +112,30 @@ private val REVISION_SUFFIX = Regex("(?i)[-_](?=[0-9a-f]{8,16}$)(?=[0-9a-f]*[a-f
  *  in no order of their own. A word the ladder doesn't rank keeps its first-seen place after the ranked ones. */
 private val EFFORT_LADDER = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
-/** Default effort rungs for a provider/model that declares reasoning support without enumerating custom levels. */
+/** The effort rungs of a model nothing names levels for: the three every wire dialect sends an effort as (the chat
+ *  dialect's budget tiers, ChatEffortTiers), so each one a picker offers reaches the provider as asked. */
 private val DEFAULT_REASONING_LEVELS = listOf("low", "medium", "high")
 private const val DEFAULT_REASONING_LEVEL = "high"
 
 private data class ResolvedReasoning(val levels: List<String>, val defaultLevel: String?, val reasons: Boolean)
 
 private class CatalogReasoning {
+    private val tiers = AnthropicTiers()
+
+    /** [id]'s reasoning levels, from the first that names any: its provider's list, the provider's declared
+     *  vocabulary, the known-model table, else low, medium and high. Every model has levels, whatever its list says
+     *  or leaves out, but one on a provider the person set `quirks.reasoning_effort = false` for, whose requests
+     *  carry no effort.
+     *  Until Dec 9, 2026 the last step asked for `reasoning_effort = true` or a list that said the model reasons,
+     *  and a list that said it did not was believed, so a model on a provider with a plain model list, or one only
+     *  splice.toml declares, had no effort control in Claude Desktop, while every turn it ran was already sent an
+     *  effort (the wire sends one unless the quirk is false). */
     fun resolve(source: CatalogSource, id: String, listing: ModelListing, known: KnownModel?): ResolvedReasoning {
-        if (noReasoning(listing) || source.reasoningEffort == false) {
-            return ResolvedReasoning(emptyList(), null, reasons = false)
-        }
+        if (source.reasoningEffort == false) return ResolvedReasoning(emptyList(), null, reasons = false)
         val declared = source.effortVocabulary?.takeIf { declaredMatches(it, id) }
-        val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { source.reasoningEffort == true || listing.reasons }
-            .orEmpty()
+        // One of Claude's own models keeps what its list says: Claude Code and Desktop hold its ladder themselves.
+        val presumed = source.reasoningEffort == true || listing.reasons || tiers.modelOf(id) == null
+        val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { presumed }.orEmpty()
         val levels = listing.efforts
             .ifEmpty { declared?.let { declaredLevels(it, id) }.orEmpty() }
             .ifEmpty { known?.reasoningLevels.orEmpty() }
@@ -156,13 +166,6 @@ private class CatalogReasoning {
         if (!declaredMatches(vocabulary, id)) return emptyList()
         return vocabulary.normalizedLevels().values.distinct()
             .sortedBy { EFFORT_LADDER.indexOf(it).takeIf { rank -> rank >= 0 } ?: EFFORT_LADDER.size }
-    }
-
-    private fun noReasoning(listing: ModelListing): Boolean {
-        val capabilities = listing.source?.get("capabilities") as? JsonObject
-        val effort = capabilities?.get("effort") as? JsonObject
-        return listing.source?.get("supports_reasoning") == JsonPrimitive(false) ||
-            effort?.get("supported") == JsonPrimitive(false)
     }
 }
 

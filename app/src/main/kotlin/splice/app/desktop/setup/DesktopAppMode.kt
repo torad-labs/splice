@@ -210,17 +210,22 @@ internal class DesktopAppMode(
     /** Whether a side-by-side Claude (Splice) profile exists beside the user's default Claude Desktop. */
     fun hasBeside(): Boolean = library.beside().any { it.appliedOther(null) != null }
 
-    /** Which mode Desktop is in: another configuration (or a managed one) decides over splice's own state; then
-     *  splice's configuration applied; then side-by-side Claude (Splice); then an older splice's environment-store door;
-     *  else off. */
+    /** Which mode Desktop is in: a managed configuration decides over every profile; then side-by-side Claude
+     *  (Splice), whatever the regular app applies beside it; then another configuration the regular app applies; then
+     *  splice's configuration applied there; then an older splice's environment-store door; else off.
+     *  Claude (Splice) reads its own profile's library and never the regular app's, so a configuration of the
+     *  person's own applied there does not take it off splice. Until Dec 9, 2026 that configuration was asked first:
+     *  with one applied, a default `splice desktop on` set Claude (Splice) up and this still answered [OTHER], "it
+     *  does not use splice", to `splice desktop`, `splice doctor` and the console. */
     fun mode(): DesktopMode {
         val record = records.get()
         return when {
+            library.managed() -> DesktopMode.OTHER
+            record.onBeside() && hasBeside() -> DesktopMode.SIDE_BY_SIDE
             other(record) != null -> DesktopMode.OTHER
             !record.on -> DesktopMode.OFF
             appliesApp(record) -> DesktopMode.APP
             record.appLibrary != null -> DesktopMode.OFF
-            hasBeside() -> DesktopMode.SIDE_BY_SIDE
             else -> DesktopMode.STANDARD
         }
     }

@@ -66,7 +66,7 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
                 "plain `claude` is wrapped by splice; the side-by-side `claude-splice` launcher runs splice beside " +
                     "your own `claude` instead",
             )
-            d.program != null && d.mode == DesktopMode.OFF -> Gap(
+            d.offersGateway() && d.mode != DesktopMode.STANDARD -> Gap(
                 GapKind.SIDE_BY_SIDE,
                 "Claude Desktop is installed: `splice desktop on` sets up Claude (Splice) gateway mode while leaving " +
                     "your regular Claude Desktop untouched",

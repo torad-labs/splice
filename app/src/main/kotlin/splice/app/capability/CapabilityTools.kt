@@ -16,7 +16,10 @@ internal class CapabilityTools(private val facts: Capabilities) {
     private fun seatd(): ToolReading {
         val installed = facts.seatd
         if (installed != null) return ToolReading("seatd", ToolLevel.OK, "installed (${installed.version})")
-        val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
+        // A warning only where splice runs Desktop: under another configuration it does not, as when off (Dec 9, 2026;
+        // until then someone whose regular app applied their own gateway was warned for a Desktop splice never ran).
+        val unused = facts.desktop.mode == DesktopMode.OFF || facts.desktop.mode == DesktopMode.OTHER
+        val level = if (unused) ToolLevel.INFO else ToolLevel.WARN
         return ToolReading("seatd", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
     }
 

@@ -12,14 +12,18 @@
 import { readFileSync } from "node:fs";
 
 export interface WorkflowStep {
+  readonly id?: unknown;
+  readonly if?: unknown;
   readonly uses?: unknown;
   readonly run?: unknown;
   readonly env?: Record<string, unknown>;
   readonly with?: Record<string, unknown>;
 }
 export interface WorkflowJob {
+  readonly if?: unknown;
   readonly uses?: unknown;
   readonly needs?: unknown;
+  readonly outputs?: Record<string, unknown>;
   readonly steps?: readonly WorkflowStep[];
 }
 export interface Workflow {
@@ -44,6 +48,7 @@ export const GATED_STAGE_RUN =
 /** What makes a step "the stage step", independently of how it is spelled. */
 export const STAGE_TASK = ":app:stageRelease";
 export const RESOLVED_VERSION = "${{ needs.preflight.outputs.version }}";
+export const PREFLIGHT_SKIP_GUARD = "needs.preflight.outputs.skip != 'true'";
 export const PRERELEASE_INPUT = "${{ contains(needs.build.outputs.version, '-') }}";
 const SEATD_FETCH_RUN = 'bun tools/release seatd fetch "$RUNNER_TEMP/seatd"';
 const ACCEPT_RUN = 'SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd';
@@ -154,12 +159,24 @@ export function releaseGateProblem(workflow: Workflow): string | null {
   if (gateJob.uses !== REUSABLE_CI_WORKFLOW) {
     return `release verify: release.yml gate job uses ${JSON.stringify(gateJob.uses)}, expected ${JSON.stringify(REUSABLE_CI_WORKFLOW)}`;
   }
-  if (!workflow.jobs.preflight) {
+  const preflight = workflow.jobs.preflight;
+  if (!preflight) {
     return "release verify: release.yml declares no preflight job to stop duplicate tags before fan-out";
+  }
+  if (preflight.outputs?.skip !== "${{ steps.version.outputs.skip }}") {
+    return "release verify: release.yml preflight job must export steps.version.outputs.skip so published versions skip cleanly";
+  }
+  const resolveStep = steps(workflow, "preflight").find((step) => step.id === "version");
+  const resolveRun = String(resolveStep?.run ?? "");
+  if (!resolveRun.includes('gh release view "v${version}"') || !resolveRun.includes('echo "skip=true" >> "$GITHUB_OUTPUT"')) {
+    return "release verify: preflight version step must skip cleanly when the release is already published";
   }
   for (const job of ["gate", "build"]) {
     if (!needsOf(workflow, job).includes("preflight")) {
       return `release verify: release.yml ${job} job must depend on preflight`;
+    }
+    if (workflow.jobs[job]?.if !== PREFLIGHT_SKIP_GUARD) {
+      return `release verify: release.yml ${job} job must skip when preflight marks the version already published`;
     }
   }
   const publishNeeds = needsOf(workflow, "publish");

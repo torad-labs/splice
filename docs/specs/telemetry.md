@@ -42,7 +42,7 @@ that sentence matter.
 - No product analytics, no crash reporting, no usage beacon, no vendor analytics SDK in any
   module. Nothing in the tree contacts an endpoint that is not a model backend the operator
   configured. The complete set of hard-coded hosts in `gateway/*/src/main` is:
-  `api.anthropic.com`, `api.kimi.com`, `api.meta.ai`, `api.openai.com`, `api.x.ai`, `auth.kimi.com`,
+  `api.anthropic.com`, `api.kimi.com`, `api.meta.ai`, `api.openai.com`, `api.x.ai`, `auth.kimi.ai`, `auth.kimi.com`,
   `auth.meta.com`, `auth.openai.com`, `auth.x.ai`, `chatgpt.com`, `cli-chat-proxy.grok.com`,
   `openrouter.ai`, plus `docs.anthropic.com`, `github.com` and `nodejs.org` in documentation and
   install paths. Every one is a backend, an auth endpoint for a backend, or a link.

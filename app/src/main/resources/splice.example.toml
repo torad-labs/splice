@@ -566,7 +566,9 @@ context_window = 131072
 
 # ── Kimi device-flow OAuth (x-api-key) ───────────────────────────────────────
 # api.kimi.com/coding speaks the Anthropic Messages wire natively. Browser device login:
-# `splice login kimi` (RFC 8628 — enter a code, no loopback redirect). The wire id sent upstream
+# `splice login kimi` (RFC 8628 — enter a code, no loopback redirect), approved on www.kimi.ai, the
+# international page (KIMI_OAUTH_HOST=https://auth.kimi.com opens www.kimi.com, the page for mainland
+# China, instead). The wire id sent upstream
 # is the BARE model (the `[1m]` suffix is stripped); the 1M context tier is a plan entitlement,
 # not a distinct model. Moonshot's pay-per-token anthropic base (api.moonshot.ai/anthropic) works
 # too — set auth = { kind = "api-key", env = "MOONSHOT_API_KEY" } and it authenticates via Bearer.
@@ -1186,7 +1188,10 @@ context_window = 1000000
 #   CODEX_OAUTH_ORIGINATOR  override the Codex login endpoints and the originator header
 #   GROK_OAUTH_AUTHORIZE_URL / GROK_OAUTH_TOKEN_URL / GROK_OAUTH_CLIENT_ID / GROK_OAUTH_ISSUER
 #                           do the same for the Grok device login
-#   KIMI_OAUTH_HOST         points the Kimi device flow at a different auth host
+#   KIMI_OAUTH_HOST         points the Kimi device flow at a different auth host. It also takes Kimi's own two,
+#                           https://auth.kimi.ai (the default: the international sign-in page) and
+#                           https://auth.kimi.com (the page for mainland China), which pick the page a sign-in
+#                           opens and never the token URL
 #   CLAUDE_OAUTH_USAGE_URL  a TEST SEAM, not an operator setting: points the Claude plan usage probe at a stand-in
 #                           so a test home never sends its made-up token to Anthropic
 #                           Every URL and host above carries a token, so each is honoured only when it names this

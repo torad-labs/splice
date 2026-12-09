@@ -327,7 +327,13 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
         assertEquals(0, proc.waitFor(), proc.inputStream.bufferedReader().readText())
     }
 
-    private fun companion(version: String) = executable(
+    /** A copy as splice lays it: the `seatd` program with `seatd-pipe` beside it. */
+    private fun companion(version: String) {
+        executable(share.resolve("seatd/$version/seatd"), "#!/bin/sh\nexit 0\n")
+        pipe(version)
+    }
+
+    private fun pipe(version: String) = executable(
         share.resolve("seatd/$version/seatd-pipe"),
         """
         #!/bin/sh

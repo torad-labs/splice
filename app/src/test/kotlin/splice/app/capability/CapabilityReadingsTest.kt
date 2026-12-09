@@ -12,9 +12,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.setup.DesktopMode
 import splice.client.ManagedFile
 import splice.client.ManagedReading
+import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
 import splice.diagnostics.doctor.ToolLevel
-import splice.lifecycle.seatd.SeatdInstaller
+import splice.lifecycle.seatd.SeatdAnswer
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -312,12 +313,56 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val synced = setOf(McpHarness.AGY, McpHarness.CODEX)
         val facts = bare().copy(
             harness = HarnessFacts(AGY, CODEX, geminiShim = true, synced = synced),
-            seatd = SeatdInstaller.Location(tmp.resolve("seatd"), "0.1.0"),
+            seatd = SeatdOnMachine.Found(tmp.resolve("seatd"), tmp.resolve("seatd-pipe"), ours = true, "0.1.0"),
+            seatdReady = true,
         )
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade())
         val rows = CapabilityTools(facts).readings()
         assertTrue(rows.all { it.level == ToolLevel.OK })
         assertTrue("0.1.0" in rows.single { it.name == "seatd" }.said)
+    }
+
+    @Test
+    fun `a seatd the person installed themselves is installed, said with its version and where it is`() {
+        val theirs = tmp.resolve("bin/seatd")
+        val facts = bare().copy(
+            seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
+            seatdReady = true,
+            seatdSaid = SeatdAnswer("0.1.0", "9b4852b", 1, null),
+        )
+
+        assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade().filter { "seatd" in it.text })
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        assertEquals(ToolLevel.OK, row.level)
+        assertEquals("installed (0.1.0, installed outside splice, at $theirs)", row.said)
+    }
+
+    @Test
+    fun `an older copy of splice's seatd is said as older, and the upgrade still says how to bring this release's`() {
+        val older = tmp.resolve("seatd/0.0.9/seatd")
+        val facts = bare().copy(
+            seatd = SeatdOnMachine.Found(older, older.resolveSibling("seatd-pipe"), ours = true, version = "0.0.9"),
+        )
+
+        assertTrue(CapabilityGaps(facts, false).afterUpgrade().any { it.kind == GapKind.SEATD })
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        assertTrue("an older copy of splice's (0.0.9)" in row.said, row.said)
+        assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
+    }
+
+    @Test
+    fun `a seatd that lacks what splice uses is a warning that names it and whose it is to update`() {
+        val theirs = tmp.resolve("bin/seatd")
+        val facts = bare().copy(
+            seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
+            seatdReady = true,
+            seatdSaid = SeatdAnswer("0.0.9", null, 1, setOf("seat-lifecycle", "seat-status", "pipe-seats")),
+        )
+
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        assertEquals(ToolLevel.WARN, row.level)
+        assertTrue("0.0.9" in row.said && "pipe-control" in row.said, row.said)
+        assertEquals("update the seatd at $theirs", row.fix)
     }
 
     @Test

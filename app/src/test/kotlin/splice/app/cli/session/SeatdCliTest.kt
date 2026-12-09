@@ -20,11 +20,10 @@ import java.nio.file.attribute.PosixFilePermissions
 class SeatdCliTest {
 
     @Test
-    fun `locator prefers managed seatdRoot versioned binary over PATH`(@TempDir tmp: Path) {
+    fun `locator runs the seatd on the PATH, and splice's own copy when the PATH has none`(@TempDir tmp: Path) {
         val shareDir = tmp.resolve("share/splice")
         val pathDir = tmp.resolve("usr-bin")
-        val managed = makeExecutable(shareDir.resolve("seatd/0.1.0/seatd"))
-        makeExecutable(pathDir.resolve("seatd"))
+        val managed = seatdIn(shareDir.resolve("seatd/0.1.0"))
 
         val env = envOf(
             "HOME" to tmp.toString(),
@@ -32,6 +31,10 @@ class SeatdCliTest {
             "PATH" to pathDir.toString(),
         )
         assertEquals(managed.toAbsolutePath().normalize(), DefaultSeatdLocator(env).find())
+
+        // The person's own install is the one their daemon runs, so it is the one splice talks to.
+        val theirs = seatdIn(pathDir)
+        assertEquals(theirs, DefaultSeatdLocator(env).find())
     }
 
     @Test
@@ -39,7 +42,7 @@ class SeatdCliTest {
         val shareDir = tmp.resolve("share/splice")
         val pathDir = tmp.resolve("path-bin")
         val binDir = tmp.resolve("local-bin")
-        val onPath = makeExecutable(pathDir.resolve("seatd"))
+        val onPath = seatdIn(pathDir)
 
         val envWithPath = envOf(
             "HOME" to tmp.toString(),
@@ -50,7 +53,7 @@ class SeatdCliTest {
         assertEquals(onPath, DefaultSeatdLocator(envWithPath).find())
 
         Files.delete(onPath)
-        val inBinDir = makeExecutable(binDir.resolve("seatd"))
+        val inBinDir = seatdIn(binDir)
         assertEquals(inBinDir, DefaultSeatdLocator(envWithPath).find())
 
         Files.delete(inBinDir)
@@ -206,6 +209,12 @@ class SeatdCliTest {
         assertTrue(bridge.sendAsPeer("beta", "hi") is PeerSendOutcome.NotReady)
         assertTrue(bridge.sendAsPeer("beta", "hi") is PeerSendOutcome.NotReady)
         assertTrue(bridge.sendAsPeer("beta", "hi") is PeerSendOutcome.Failed)
+    }
+
+    /** A seatd as its release lays it: the program with `seatd-pipe` beside it. */
+    private fun seatdIn(dir: Path): Path {
+        makeExecutable(dir.resolve("seatd-pipe"))
+        return makeExecutable(dir.resolve("seatd"))
     }
 
     private fun makeExecutable(path: Path): Path {

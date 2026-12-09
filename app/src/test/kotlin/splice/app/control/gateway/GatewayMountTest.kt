@@ -318,6 +318,7 @@ internal class GatewayMountTest {
         realBin.toFile().setExecutable(true)
         val link = binDir.resolve("seatd")
         Files.createSymbolicLink(link, realBin)
+        Files.createSymbolicLink(libDir.resolve("seatd-pipe"), Path.of("seatd"))
 
         val standalone = snapshot.resolveSeatd(env)
         assertTrue(standalone.installed)

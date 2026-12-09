@@ -393,7 +393,7 @@ Any word after `splice launch` other than `claude` or `claude-desktop` prints us
 
 ### `splice session`
 
-`splice session` lists and controls the seats seatd runs for splice, by seat name, without your typing `seatd` yourself. splice looks for `seatd` in its own managed seatd folder first, then on `PATH`, then in the bin folder. [SessionCommand.kt](../../app/src/main/kotlin/splice/app/cli/session/SessionCommand.kt); [SeatdLocator.kt](../../app/src/main/kotlin/splice/app/cli/session/SeatdLocator.kt)
+`splice session` lists and controls the seats seatd runs for splice, by seat name, without your typing `seatd` yourself. splice runs the `seatd` this machine runs: the first on your `PATH` or in the bin folder, which is your own install when you have one, and otherwise splice's own copy. Every part of splice asks the same place, so `splice doctor`, the console, `splice session` and the Desktop launchers agree on which `seatd` that is ([Your own seatd](claude-desktop.md#your-own-seatd)). [SessionCommand.kt](../../app/src/main/kotlin/splice/app/cli/session/SessionCommand.kt); [SeatdOnMachine.kt](../../core/src/main/kotlin/splice/core/install/SeatdOnMachine.kt)
 
 ```bash
 splice session list

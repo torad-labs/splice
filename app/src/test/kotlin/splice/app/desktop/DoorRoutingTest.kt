@@ -197,11 +197,66 @@ internal class DoorRoutingTest {
         assertEquals("claude" to "claude-haiku-4-5", sideCall?.let { it.provider.key to it.upstream })
     }
 
+    @Test
+    fun `a model check before a switch to a Claude model is answered by the provider that serves it`() {
+        // Codex names a model for the sonnet tier that it no longer serves, as a roster change leaves it.
+        val codex = fakeProvider(
+            key = "codex",
+            pinned = "gpt-6.2-sol",
+            models = listOf(ModelEntry("gpt-6.2-sol", "GPT-6.2 Sol", contextWindow = 272_000)),
+            tiers = mapOf("sonnet" to "gpt-retired"),
+        )
+        val claude = fakeProvider(
+            key = "claude",
+            pinned = "claude-sonnet-5",
+            models = listOf(ModelEntry("claude-sonnet-5", "Sonnet 5", contextWindow = 200_000)),
+        )
+        val lineup = lineupOf(
+            codex to listOf(doorModel("codex", "gpt-6.2-sol")),
+            claude to listOf(doorModel("claude", "claude-sonnet-5")),
+        )
+        val routing = DoorRouting()
+
+        // A session on Codex is switched to Claude Sonnet: the check runs where the turn will.
+        routing.of(lineup, ask("codex--gpt-6.2-sol", session = "sw-1"), default = null, named = true)
+        val held = routing.of(lineup, check("claude-sonnet-5", session = "sw-1"), default = null, named = true)
+        assertEquals("claude" to "claude-sonnet-5", held?.let { it.provider.key to it.upstream })
+
+        // So does the check of a session the door has not seen, whose caller's default model is a Codex one.
+        val cold = DoorRouting().of(
+            lineup,
+            check("claude-sonnet-5", session = "sw-2"),
+            default = "codex--gpt-6.2-sol",
+            named = true,
+        )
+        assertEquals("claude" to "claude-sonnet-5", cold?.let { it.provider.key to it.upstream })
+
+        // With no provider serving the Claude model, the check still runs the default, as at start-up.
+        val alone = lineupOf(codex to listOf(doorModel("codex", "gpt-6.2-sol")))
+        val unserved = DoorRouting().of(
+            alone,
+            check("claude-sonnet-5", session = "sw-3"),
+            default = "codex--gpt-6.2-sol",
+            named = true,
+        )
+        assertEquals("codex" to "gpt-retired", unserved?.let { it.provider.key to it.upstream })
+    }
+
     private fun ask(model: String, session: String, autoModeReview: Boolean = false): DoorAsk = DoorAsk(
         request = buildJsonObject { put("model", model) },
         model = model,
         session = session,
         autoModeReview = autoModeReview,
+    )
+
+    /** Claude Code's one-token model check, as it sends it before a model switch. */
+    private fun check(model: String, session: String): DoorAsk = DoorAsk(
+        request = buildJsonObject {
+            put("model", model)
+            put("max_tokens", 1)
+        },
+        model = model,
+        session = session,
     )
 
     private fun lineupOf(vararg providers: Pair<ServedProvider, List<DoorModel>>): DesktopLineup =

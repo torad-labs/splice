@@ -184,6 +184,8 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # [desktop]
 # code_window = 200000       # a model picked as itself
 # code_window_1m = 1000000   # a model picked as its 1M variant; never below code_window
+# code_config_dir = "~/.claude-door"  # Claude Code's config folder for Code sessions on the door, in place of an
+#                                       inherited CLAUDE_CONFIG_DIR (a managed machine's); other launches keep theirs
 
 # ── terminal launch profiles: `splice launch claude --profile <name>` ──
 # A Claude folder of the profile's own, rebuilt from your ~/.claude before each launch (never written there), so the
@@ -1104,6 +1106,10 @@ context_window = 1000000
 #                           a TEST SEAM, not an operator setting: overrides the Mac `/Applications` folder when
 #                           installing, refreshing, migrating, or uninstalling `Claude (Splice).app` so sandboxes
 #                           never touch the host's real `/Applications` folder
+#   SPLICE_LINUX_SYSTEM_ROOT
+#                           a TEST SEAM, not an operator setting: the folder Linux's system paths for Claude
+#                           Desktop's program (`usr/bin`, `usr/local/bin`, `opt/Claude`) are read under, in
+#                           place of `/`, so a sandbox never finds the Claude Desktop installed on its host
 #   SPLICE_CONSOLE_DIR      an absolute folder the console serves its pages from instead of the jar,
 #                           so an edit to a page shows on reload; unset serves the packaged pages
 #   XDG_CONFIG_HOME         where the config and key store live when it is set

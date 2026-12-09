@@ -481,6 +481,19 @@ code_window_1m = 1000000
 
 The daemon reads this table at startup. Restart it and reopen Desktop after changing either value. See [how the Code tab compacts](claude-desktop.md#code-tab-context-windows).
 
+### The door's Claude Code folder
+
+`code_config_dir` names the Claude Code config folder of Code sessions that run on the door. It takes an absolute path or one that starts with `~/`.
+
+```toml
+[desktop]
+code_config_dir = "~/.claude-door"
+```
+
+Set it when Desktop inherits a `CLAUDE_CONFIG_DIR` that is not meant for door sessions, such as an organization's managed folder whose hooks, plugins and limits were written for its own provider. When it is set, the launcher splice lays (`desktop-launch`) exports `CLAUDE_CONFIG_DIR` as this folder for a launch on the door, and leaves every other launch with the folder it was started with. splice reads the setting each time it lays the launcher, at the daemon's start and on `splice launch claude-desktop`, so it stays through every rewrite. Claude Code creates the folder on first use.
+
+Desktop's own readers are not moved: it still looks for earlier Claude Code sessions to import under the folder it inherited.
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:

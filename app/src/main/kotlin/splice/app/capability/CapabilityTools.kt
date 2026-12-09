@@ -13,11 +13,27 @@ internal class CapabilityTools(private val facts: Capabilities) {
     fun readings(): List<ToolReading> =
         listOfNotNull(desktop(), managed(), seatd(), agy(), shim(), codex(), codexHooks(), hub())
 
+    /** The seatd this machine runs, whoever installed it, with what it said of itself. One that lacks something
+     *  splice uses is a warning that names it, and whose it is to update. */
     private fun seatd(): ToolReading {
-        val installed = facts.seatd
-        if (installed != null) return ToolReading("seatd", ToolLevel.OK, "installed (${installed.version})")
-        val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
-        return ToolReading("seatd", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
+        val found = facts.seatd
+        if (found == null) {
+            val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
+            return ToolReading("seatd", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
+        }
+        val said = facts.seatdSaid
+        val what = listOfNotNull(
+            said?.version ?: found.version,
+            "installed outside splice, at ${found.seatd}".takeUnless { found.ours },
+        ).joinToString(", ").ifEmpty { "at ${found.seatd}" }
+        val lacking = said?.lacking().orEmpty()
+        if (lacking.isEmpty()) return ToolReading("seatd", ToolLevel.OK, "installed ($what)")
+        return ToolReading(
+            "seatd",
+            ToolLevel.WARN,
+            "installed ($what), but it cannot do what splice uses it for: it lacks ${lacking.joinToString(", ")}",
+            if (found.ours) SeatdAdvice.how else "update the seatd at ${found.seatd}",
+        )
     }
 
     /** Claude Desktop, said when splice has it on, or its Claude (Splice) app launcher is installed, or when it is

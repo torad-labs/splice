@@ -3,7 +3,8 @@
 // and what `splice setup` reports it found. One reader, so the three never disagree about what is installed.
 // It only reads: the PATH, Claude Desktop's program and splice's record of its mode, the side-by-side launchers,
 // Claude Code's managed settings (for the Code tab), the Antigravity shim, the MCP hub's programs and each
-// harness's MCP file. Nothing here writes, starts a process or opens a socket.
+// harness's MCP file. Nothing here writes or opens a socket, and the one program it runs is the seatd it found, asked
+// what it is (`seatd version --json`).
 package splice.app.capability
 
 import splice.app.mcp.McpHarnessDiscovery
@@ -15,6 +16,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.launch.install.GeminiShim
+import splice.lifecycle.seatd.SeatdAsk
+import splice.lifecycle.seatd.SeatdAsking
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.topology.TopologyLoader
@@ -27,11 +30,21 @@ internal class CapabilityLook(
     private val osName: String = System.getProperty("os.name").orEmpty(),
     private val desktop: DesktopFactsRead = DesktopFactsRead(env, osName),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
+    private val asking: SeatdAsking = SeatdAsk(),
 ) {
     /** What [topology] (splice.toml as parsed; by default read from disk, null where it is missing or broken) and
      *  this machine say. Its `[daemon] state_dir` decides where Desktop's record is read, as the daemon reads it. */
-    fun read(topology: Topology? = topology()): Capabilities =
-        Capabilities(desktop.read(topology), harness(), hub(topology), topology?.daemon?.autoUpdate, seatd.installed())
+    fun read(topology: Topology? = topology()): Capabilities {
+        val found = seatd.onMachine()
+        return Capabilities(
+            desktop.read(topology),
+            harness(),
+            hub(topology),
+            topology?.daemon?.autoUpdate,
+            found,
+            found?.let { asking.ask(it.seatd) },
+        )
+    }
 
     private fun harness(): HarnessFacts {
         val home = UserHome.dir(env)

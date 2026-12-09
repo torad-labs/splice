@@ -1,0 +1,115 @@
+package splice.core.install
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.core.config.InstallPaths
+import splice.core.util.EnvReader
+import java.nio.file.Files
+import java.nio.file.Path
+
+class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
+    private val home = tmp.resolve("home")
+    private val share = tmp.resolve("share")
+    private val bin = home.resolve(".local/bin")
+    private val onPath = tmp.resolve("usr-bin")
+    private val env = EnvReader { key ->
+        when (key) {
+            "HOME" -> home.toString()
+            "SPLICE_SHARE_DIR" -> share.toString()
+            "SPLICE_BIN_DIR" -> bin.toString()
+            "PATH" -> onPath.toString()
+            else -> null
+        }
+    }
+    private val pinned = checkNotNull(InstallPaths(envReader = env).seatdBin)
+
+    @Test
+    fun `a machine with no seatd has none, and its launchers are laid for where splice's copy will land`() {
+        assertNull(SeatdOnMachine(env).find())
+        assertEquals(pinned.resolveSibling("seatd-pipe"), SeatdOnMachine(env).launcherPipe())
+    }
+
+    @Test
+    fun `a seatd the person installed themselves is the one this machine runs, even beside splice's copy`() {
+        install(pinned.parent)
+        val theirs = install(tmp.resolve("lib/seatd"))
+        Files.createDirectories(bin)
+        val linked = Files.createSymbolicLink(bin.resolve("seatd"), theirs)
+        Files.createSymbolicLink(bin.resolve("seatd-pipe"), theirs.resolveSibling("seatd-pipe"))
+
+        val found = checkNotNull(SeatdOnMachine(env).find())
+
+        assertEquals(linked, found.seatd)
+        assertEquals(bin.resolve("seatd-pipe"), found.pipe)
+        assertFalse(found.ours)
+        assertNull(found.version)
+        assertEquals(found.pipe, SeatdOnMachine(env).launcherPipe())
+    }
+
+    @Test
+    fun `splice's own copy is found where it was installed, and through the link splice put on the PATH`() {
+        val ours = install(pinned.parent)
+        val version = pinned.parent.fileName.toString()
+
+        val direct = checkNotNull(SeatdOnMachine(env).find())
+        assertEquals(ours, direct.seatd)
+        assertTrue(direct.ours)
+        assertEquals(version, direct.version)
+
+        Files.createDirectories(bin)
+        val linked = Files.createSymbolicLink(bin.resolve("seatd"), ours)
+        val through = checkNotNull(SeatdOnMachine(env).find())
+        assertEquals(linked, through.seatd)
+        assertEquals(ours.toRealPath(), through.pipe.toRealPath())
+        assertTrue(through.ours)
+        assertEquals(version, through.version)
+    }
+
+    @Test
+    fun `an older copy of splice's still runs when this release's is not installed yet`() {
+        val older = install(share.resolve("seatd/0.0.9"))
+
+        val found = checkNotNull(SeatdOnMachine(env).find())
+
+        assertEquals(older, found.seatd)
+        assertTrue(found.ours)
+        assertEquals("0.0.9", found.version)
+    }
+
+    @Test
+    fun `another program named seatd, with no seatd-pipe beside it, is not taken for seatd`() {
+        program(onPath.resolve("seatd"))
+        assertNull(SeatdOnMachine(env).find())
+
+        val ours = install(pinned.parent)
+        assertEquals(ours, SeatdOnMachine(env).find()?.seatd)
+    }
+
+    @Test
+    fun `a store that is a link is not read as splice's own`() {
+        val elsewhere = tmp.resolve("elsewhere")
+        install(elsewhere.resolve(pinned.parent.fileName))
+        Files.createDirectories(share)
+        Files.createSymbolicLink(share.resolve("seatd"), elsewhere)
+
+        assertNull(SeatdOnMachine(env).find())
+    }
+
+    /** A seatd as its release lays it: the program, and `seatd-pipe` as a link to it. */
+    private fun install(dir: Path): Path {
+        val seatd = program(dir.resolve("seatd"))
+        Files.createSymbolicLink(dir.resolve("seatd-pipe"), Path.of("seatd"))
+        return seatd
+    }
+
+    private fun program(file: Path): Path {
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "#!/bin/sh\nexit 0\n")
+        file.toFile().setExecutable(true)
+        return file
+    }
+}

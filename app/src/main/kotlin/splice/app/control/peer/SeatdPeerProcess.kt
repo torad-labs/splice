@@ -3,14 +3,12 @@ package splice.app.control.peer
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
-import splice.core.config.InstallPaths
+import splice.core.install.SeatdOnMachine
 import splice.core.process.ProcessTree
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -39,16 +37,7 @@ internal class ProcessSeatdCommandRunner(
         exec(process, timeoutMs)
     }
 
-    private fun resolveBinary(): String {
-        val paths = InstallPaths(envReader = env)
-        val candidates = listOfNotNull(
-            paths.binDir.resolve("seatd"),
-            paths.desktopPipe?.resolveSibling("seatd"),
-            Path.of("/usr/local/bin/seatd"),
-            Path.of("/opt/homebrew/bin/seatd"),
-        )
-        return candidates.firstOrNull { Files.isExecutable(it) }?.toString() ?: "seatd"
-    }
+    private fun resolveBinary(): String = SeatdOnMachine(env).find()?.seatd?.toString() ?: "seatd"
 
     private fun exec(process: Process, timeoutMs: Long): SeatdExecResult {
         val stdoutTask = FutureTask { process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }

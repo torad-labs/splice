@@ -1,6 +1,7 @@
 package splice.lifecycle.seatd
 
 import splice.core.config.InstallPaths
+import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.lifecycle.upgrade.JdkUpgradeFetch
@@ -15,6 +16,12 @@ private const val SEATD_INSTALL_LOCK = ".install.lock"
 
 /** Local availability and consented installation of the optional seatd bundle. */
 public interface SeatdCompanion {
+    /** The seatd this machine runs, wherever it came from: the person's own install, or splice's copy (SeatdOnMachine).
+     *  This is the answer to "is seatd here"; [installed] is only about the copy splice itself lays. */
+    public fun onMachine(): SeatdOnMachine.Found? = installed()?.let {
+        SeatdOnMachine.Found(it.path, it.path.resolveSibling(SEATD_PIPE_BINARY), ours = true, version = it.version)
+    }
+
     /** A launchable bundle at the pinned version path, even if a same-version refresh failed. */
     public fun installed(): SeatdInstaller.Location?
 
@@ -52,6 +59,8 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         NO_REVIEWED_RELEASE,
         INSTALL_IN_PROGRESS,
     }
+
+    override fun onMachine(): SeatdOnMachine.Found? = SeatdOnMachine(env).find()
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }

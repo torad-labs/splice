@@ -3,9 +3,9 @@
 package splice.launch.install
 
 import splice.client.wrap.UNWRAPPED_CLAUDE
-import splice.core.config.InstallPaths
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.install.SeatdOnMachine
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
@@ -30,7 +30,7 @@ public sealed class GeminiShimLaid {
 /** The Antigravity shim under [env]'s home, for [pipe] when it is installed. */
 public class GeminiShim(
     private val env: EnvReader,
-    private val pipe: Path? = InstallPaths(envReader = env).desktopPipe,
+    private val pipe: Path? = SeatdOnMachine(env).launcherPipe(),
 ) {
     /** Where the shim lives: `~/.local/lib/splice/gemini/claude`, as install.sh lays it. */
     public fun path(): Path = UserHome.dir(env).resolve(LIB_DIR).resolve(GEMINI_DIR).resolve(SHIM)

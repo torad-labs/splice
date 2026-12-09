@@ -16,7 +16,12 @@ internal class SetupSeatd(
 ) {
     private val recovery = prompts.recovery()
 
-    fun installed(): Boolean = installer.installed() != null
+    /** Nothing is left to install: this release's copy is here, or the person runs a seatd of their own, which is
+     *  theirs to keep. An older copy of splice's is neither, so it is still asked about. */
+    fun installed(): Boolean = pinned() || installer.onMachine()?.ours == false
+
+    /** This release's own copy is here and launches. */
+    fun pinned(): Boolean = installer.installed() != null
 
     fun offer(defaultYes: Boolean = false): SeatdChoice? {
         if (!prompts.hasConsole() || installed()) return null
@@ -51,7 +56,7 @@ internal class SetupSeatd(
     fun update(): UpdateOutcome {
         // offer() never asks while a launchable seatd is here, so a rebuilt same-version one would go unnoticed; any
         // other stale install is still asked, because that is a new question about a different version.
-        if (installed()) refresh()?.let { return if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
+        if (pinned()) refresh()?.let { return if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
         val choice = offer() ?: return UpdateOutcome.NOTHING
         val applied = apply(choice)
         return when {

@@ -31,7 +31,7 @@ internal data class SideBySideUi(
 ) {
     /** Ensures `seatd` is installed or the user explicitly chose to continue without it; false cancels launch. */
     fun ensureSeatdBeforeLaunch(env: EnvReader, out: TerminalOutput): Boolean {
-        if (seatd.installed() != null) return true
+        if (seatd.onMachine() != null) return true
         if (!stdin.isTerminal()) {
             out.line(
                 "splice: seatd is not installed; launching basic side-by-side without Code-tab Gemini/live-switch " +

@@ -2,9 +2,9 @@ package splice.app.mods.install
 
 import splice.core.config.InstallPaths
 import splice.core.config.UserHome
+import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.lifecycle.seatd.SeatdInstaller
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -50,10 +50,10 @@ internal class ModBun(private val env: EnvReader = EnvReader(System::getenv)) {
     private fun seatdPipe(): Path? {
         val home = UserHome.dir(env)
         val installPaths = InstallPaths(envReader = env)
-        val installed = SeatdInstaller(env).installed()
+        val found = SeatdOnMachine(env).find()
         val candidates = listOfNotNull(
-            installed?.path?.resolveSibling(SEATD_PIPE_NAME),
-            installed?.path,
+            found?.pipe,
+            found?.seatd,
             installPaths.desktopPipe,
             home.resolve(".local/lib/splice/seatd/$SEATD_PIPE_NAME"),
             home.resolve(".local/lib/seatd/$SEATD_PIPE_NAME"),

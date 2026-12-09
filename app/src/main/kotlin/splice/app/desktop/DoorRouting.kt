@@ -66,7 +66,11 @@ internal class DoorRouting {
         // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) and its
         // auto-mode security review are not user-chosen models: when no available Anthropic provider serves the exact
         // Claude ID, they fall back to the session's provider (using its tier slot or pinned model) or caller default.
-        val exact = native?.takeIf { picked || ask.autoModeReview }?.let { served(lineup, ask, it) }
+        // Claude Code's one-token check runs there too: it sends the same check before a model switch and refuses the
+        // switch when the check fails, so the check must be answered by the provider the turn will run on. Sent to
+        // the session's old provider instead, a switch to a Claude model failed whenever that provider's tier slot
+        // named a model it had stopped serving. With no provider serving the model, the check still runs the default.
+        val exact = native?.takeIf { named || ask.autoModeReview }?.let { served(lineup, ask, it) }
         val decided = Tier(tier, native, default, picked)
         return routeOf(lineup, ask, decided, exact, heldProvider(lineup, ask))
     }

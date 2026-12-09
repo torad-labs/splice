@@ -534,6 +534,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       SPLICE_STATE_DIR: state,
       SPLICE_CONTROL_PORT: String(controlPort),
       SPLICE_MAC_APPLICATIONS_DIR: macAppsDir,
+      // The host's own Claude Desktop is not the sandbox's: no program is installed under this root.
+      SPLICE_LINUX_SYSTEM_ROOT: join(box.dir, "system"),
       SPLICE_SUPERVISOR_UNIT: "splice-env-e2e-absent.service",
       SPLICE_RELEASE_BASE_URL: r2.versionUrl,
       SPLICE_JVM_OPTS: "-Xms64m -Xmx256m",

@@ -189,11 +189,10 @@ internal class SideBySideDesktop(
                 .split(':')
                 .filter { it.isNotBlank() }
                 .map { Path.of(it, "claude-desktop") }
-            fromPath + listOf(
-                Path.of("/usr/bin/claude-desktop"),
-                Path.of("/usr/local/bin/claude-desktop"),
-                Path.of("/opt/Claude/claude-desktop"),
-            )
+            // The root is this machine's, unless a test names another: a test of a machine without Desktop must
+            // not find the Desktop installed on the machine that runs it.
+            val system = env(LINUX_SYSTEM_ROOT_ENV)?.takeIf { it.isNotBlank() }?.let(Path::of) ?: Path.of("/")
+            fromPath + LINUX_DESKTOP_PROGRAMS.map(system::resolve)
         }
         return candidates.firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
     }
@@ -218,3 +217,13 @@ private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 
 // why: best-effort first-launch publish must not stall launching Claude Desktop if the daemon is busy or older
 private const val PUBLISH_TIMEOUT_MS = 3_000
+
+// Where a Linux package puts Claude Desktop's program, under the system root.
+private val LINUX_DESKTOP_PROGRAMS = listOf(
+    "usr/bin/claude-desktop",
+    "usr/local/bin/claude-desktop",
+    "opt/Claude/claude-desktop",
+)
+
+/** The folder Linux's system paths are read under, in place of `/`. */
+internal const val LINUX_SYSTEM_ROOT_ENV = "SPLICE_LINUX_SYSTEM_ROOT"

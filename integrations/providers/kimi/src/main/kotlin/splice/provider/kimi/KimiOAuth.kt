@@ -1,6 +1,8 @@
 // NEW: Kimi (Moonshot) OAuth building blocks — RFC 8628 device flow against auth.kimi.com, the
 // login the official kimi-cli / kimi-code CLIs drive (wire contract verified byte-for-byte across
-// four reference implementations, 2026-07-18). Pinned here so a constant drift (client id, host,
+// four reference implementations, 2026-07-18). The device code alone is asked of auth.kimi.ai, so the
+// sign-in link is the international page (KimiOAuthEndpoints.signInHost, Dec 9, 2026); the token is
+// still polled and refreshed at auth.kimi.com. Pinned here so a constant drift (client id, host,
 // endpoints, grant-type encoding, auth-file field names) is a test failure, not a silent broken
 // login. Invariants: the client id is public (no secret exists — reused so no separate kimi binary
 // is needed); the device-code grant_type is percent-encoded (colons → %3A); the persisted auth
@@ -36,15 +38,41 @@ public object KimiOAuthEndpoints {
     public const val DEFAULT_INTERVAL_S: Long = 5
     public const val MIN_INTERVAL_S: Long = 1
 
+    /** The host a token is polled for and refreshed at. A credential already on disk refreshes where it always
+     *  has: naming one of Kimi's own hosts in `KIMI_OAUTH_HOST` chooses the sign-in page ([signInHost]), never this. */
     public fun host(env: EnvReader): String =
-        LoopbackOverride.url(env, "KIMI_OAUTH_HOST", "https://auth.kimi.com").trimEnd('/')
+        if (kimiOwn(env) != null) TOKEN_HOST else LoopbackOverride.url(env, OAUTH_HOST_ENV, TOKEN_HOST).trimEnd('/')
+
+    /** The host a sign-in asks for its device code, which decides the page the person approves it on: each host
+     *  answers with a link on its own site. kimi.ai, the international site, unless `KIMI_OAUTH_HOST` names
+     *  Kimi's other host (kimi.com, the site for mainland China) or a stand-in on this machine. Measured Dec 9,
+     *  2026: auth.kimi.com answers `www.kimi.com/code/authorize_device` and auth.kimi.ai answers
+     *  `www.kimi.ai/code/authorize_device` to the same request, and a device code either one issues is
+     *  `authorization_pending` at the other's token URL (a made-up code is `invalid_grant` at both), so the two are
+     *  doors onto one authorization server and a code from here is polled at [host]. */
+    public fun signInHost(env: EnvReader): String =
+        kimiOwn(env) ?: LoopbackOverride.url(env, OAUTH_HOST_ENV, INTERNATIONAL_HOST).trimEnd('/')
 
     public fun deviceAuthorizationUrl(env: EnvReader): String =
-        "${host(env)}/api/oauth/device_authorization"
+        "${signInHost(env)}/api/oauth/device_authorization"
 
     public fun tokenUrl(env: EnvReader): String =
         "${host(env)}/api/oauth/token"
+
+    /** `KIMI_OAUTH_HOST` when it is exactly one of Kimi's own two auth hosts, else null. Only the whole address
+     *  matches: another scheme, port, path or look-alike name is not Kimi's, and falls to the loopback rule. */
+    private fun kimiOwn(env: EnvReader): String? =
+        env(OAUTH_HOST_ENV)?.trim()?.trimEnd('/')?.takeIf { it == TOKEN_HOST || it == INTERNATIONAL_HOST }
 }
+
+private const val OAUTH_HOST_ENV = "KIMI_OAUTH_HOST"
+
+// kimi.com: the token and refresh endpoint every Kimi credential has been issued by, and the sign-in page for
+// mainland China.
+private const val TOKEN_HOST = "https://auth.kimi.com"
+
+// kimi.ai: the international sign-in page.
+private const val INTERNATIONAL_HOST = "https://auth.kimi.ai"
 
 // wire field names (extracted so a drift is a single-point edit, not a scatter).
 private const val F_CLIENT_ID = "client_id"

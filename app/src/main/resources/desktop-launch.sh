@@ -45,6 +45,8 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
     fi
   fi
   [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
+  # splice.toml's [desktop] code_config_dir: a door session's own Claude Code folder, whatever Desktop inherited.
+  if [ -n "${code_config_dir:-}" ]; then export CLAUDE_CONFIG_DIR="$code_config_dir"; fi
   if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
     case "$*" in
       *'"splice-peers"'*) ;;

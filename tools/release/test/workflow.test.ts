@@ -10,6 +10,7 @@ import {
   commentDecoy,
   GATED_STAGE_RUN,
   parseWorkflow,
+  PREFLIGHT_SKIP_GUARD,
   prereleaseProblem,
   releaseFilesProblem,
   releaseGateProblem,
@@ -77,6 +78,12 @@ describe("release.yml, parsed", () => {
 
     const bypassedPreflight = text.replace("  gate:\n", "  gate_without_preflight:\n");
     expect(releaseGateProblem(parsed(bypassedPreflight))).toContain("declares no gate job");
+
+    const unskippedFanout = text.replace(`    if: ${PREFLIGHT_SKIP_GUARD}\n`, "");
+    expect(releaseGateProblem(parsed(unskippedFanout))).toContain("must skip when preflight marks the version already published");
+
+    const failingOnPublished = text.replace('echo "skip=true" >> "$GITHUB_OUTPUT"\n            exit 0', "exit 1");
+    expect(releaseGateProblem(parsed(failingOnPublished))).toContain("must skip cleanly when the release is already published");
 
     const serialGate = text.replace(
       "      - name: place the qualified hub pair",

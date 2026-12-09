@@ -17,8 +17,8 @@ internal data class DoorAsk(
     val appMode: Boolean = false,
     val autoModeReview: Boolean = false,
 ) {
-    /** Whether this is Claude Code's start-up check: one token, not streamed (desktop-door.md's table), whose answer
-     *  no one reads. */
+    /** Whether this is Claude Code's model check: one token, not streamed (desktop-door.md's table). It is sent at
+     *  start-up, where no one reads the answer, and before a model switch, where a failure refuses the switch. */
     val probe: Boolean
         get() = JsonScalars.long(request, REQUEST_MAX_TOKENS) == 1L &&
             JsonScalars.str(request, REQUEST_STREAM) != "true"

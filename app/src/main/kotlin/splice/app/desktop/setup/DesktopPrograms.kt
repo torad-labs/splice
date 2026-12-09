@@ -4,7 +4,8 @@
 //   <state dir>/desktop-credential   splice's configuration's `inferenceCredentialHelper`; runs `splice desktop
 //                                    credential`, which prints the desktop key
 //   <state dir>/desktop-launch       what a managed processWrapper can name; runs the optional Desktop companion
-//                                    or the original Claude Code, restoring the key only for this splice's door
+//                                    or the original Claude Code, restoring the key only for this splice's door,
+//                                    where it also names the Claude Code folder splice.toml states for it
 //   <state dir>/desktop-mcp          what `claude_desktop_config.json` names for an MCP server reached at a URL
 //                                    (desktop-3p-parity); runs `splice mcp stdio <name>`, the stdio bridge to it
 //
@@ -29,6 +30,7 @@ internal class DesktopPrograms(
     private val stateDir: Path,
     private val env: EnvReader = EnvReader(System::getenv),
     private val pipe: Path? = InstallPaths(envReader = env).desktopPipe,
+    private val codeConfig: DesktopCodeConfigDir = DesktopCodeConfigDir(env),
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val hooks = DesktopHooks(paths)
@@ -74,6 +76,7 @@ internal class DesktopPrograms(
                     "code_launch" to codeLaunch.toString(),
                     "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
+                    "code_config_dir" to codeConfig.path(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
             ),

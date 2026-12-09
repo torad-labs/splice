@@ -481,6 +481,19 @@ code_window_1m = 1000000
 
 The daemon reads this table at startup. Restart it and reopen Desktop after changing either value. See [how the Code tab compacts](claude-desktop.md#code-tab-context-windows).
 
+### The door's Claude Code folder
+
+`code_config_dir` names the Claude Code config folder of Code sessions that run on the door. It takes an absolute path or one that starts with `~/`.
+
+```toml
+[desktop]
+code_config_dir = "~/.claude-door"
+```
+
+Set it when Desktop inherits a `CLAUDE_CONFIG_DIR` that is not meant for door sessions, such as an organization's managed folder whose hooks, plugins and limits were written for its own provider. When it is set, the launcher splice lays (`desktop-launch`) exports `CLAUDE_CONFIG_DIR` as this folder for a launch on the door, and leaves every other launch with the folder it was started with. splice reads the setting each time it lays the launcher, at the daemon's start and on `splice launch claude-desktop`, so it stays through every rewrite. Claude Code creates the folder on first use.
+
+Desktop's own readers are not moved: it still looks for earlier Claude Code sessions to import under the folder it inherited.
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:
@@ -824,7 +837,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 
 A test home isolates local files. It does not change the endpoint rule: splice accepts these endpoint overrides only for loopback hosts and logs a refused variable once before using the built-in address.
 
-Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
+Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. `KIMI_OAUTH_HOST` also accepts Kimi's own two auth hosts, written exactly as `https://auth.kimi.ai` (the default, the international sign-in page) or `https://auth.kimi.com` (the page for mainland China): either picks the page a Kimi sign-in opens and leaves the token URL, `auth.kimi.com`, where it is. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
 
 ## Related pages
 

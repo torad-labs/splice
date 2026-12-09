@@ -26,8 +26,62 @@ class KimiOAuthTest {
         val local: (String) -> String? = { if (it == "KIMI_OAUTH_HOST") "http://127.0.0.1:31990/" else null }
         assertEquals("http://127.0.0.1:31990", KimiOAuthEndpoints.host(local))
         assertEquals("http://127.0.0.1:31990/api/oauth/token", KimiOAuthEndpoints.tokenUrl(local))
+        assertEquals(
+            "http://127.0.0.1:31990/api/oauth/device_authorization",
+            KimiOAuthEndpoints.deviceAuthorizationUrl(local),
+        )
         val remote: (String) -> String? = { if (it == "KIMI_OAUTH_HOST") "https://auth.example.test/" else null }
         assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(remote))
+        assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(remote))
+    }
+
+    // Dec 9, 2026: auth.kimi.com answers a device code with a www.kimi.com link, the sign-in page for mainland
+    // China, and auth.kimi.ai with a www.kimi.ai one. Mutant: ask auth.kimi.com again, and every `splice login kimi`
+    // outside China opens the wrong page.
+    @Test
+    fun `a sign-in asks kimi ai for its device code and still polls and refreshes the token at kimi com`() {
+        val unset: (String) -> String? = { null }
+        assertEquals("https://auth.kimi.ai", KimiOAuthEndpoints.signInHost(unset))
+        assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(unset))
+        assertEquals("https://auth.kimi.com", KimiOAuthEndpoints.host(unset))
+        assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(unset))
+    }
+
+    // Mutant: let the variable move the token URL too, and a credential issued before this change refreshes at a
+    // host it never used.
+    @Test
+    fun `naming one of Kimi's own hosts picks the sign-in page and never moves the token URL`() {
+        for (named in listOf("https://auth.kimi.com", "https://auth.kimi.com/", " https://auth.kimi.com ")) {
+            val china: (String) -> String? = { if (it == "KIMI_OAUTH_HOST") named else null }
+            assertEquals(
+                "https://auth.kimi.com/api/oauth/device_authorization",
+                KimiOAuthEndpoints.deviceAuthorizationUrl(china),
+                named,
+            )
+            assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(china), named)
+        }
+        val international: (String) -> String? = { if (it == "KIMI_OAUTH_HOST") "https://auth.kimi.ai" else null }
+        assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(international))
+        assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(international))
+    }
+
+    // The device-code request carries the device identity and the poll carries the code that becomes a token, so a
+    // name that only resembles Kimi's is refused like any other host. Mutant: match on a prefix or on the host alone.
+    @Test
+    fun `an address that only resembles one of Kimi's hosts is not Kimi's`() {
+        val lookalikes = listOf(
+            "http://auth.kimi.com",
+            "https://auth.kimi.com:8443",
+            "https://auth.kimi.com.example.test",
+            "https://auth.kimi.com@example.test",
+            "https://auth.kimi.ai/elsewhere",
+            "https://AUTH.KIMI.AI.example.test",
+        )
+        for (named in lookalikes) {
+            val env: (String) -> String? = { if (it == "KIMI_OAUTH_HOST") named else null }
+            assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(env), named)
+            assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(env), named)
+        }
     }
 
     @Test
@@ -147,3 +201,5 @@ class KimiOAuthTest {
         assertFalse(oauth.isPlanTierRejection("expired_token"))
     }
 }
+
+private const val INTERNATIONAL_DEVICE_URL = "https://auth.kimi.ai/api/oauth/device_authorization"

@@ -26,8 +26,9 @@ name: release
 # draft, which creates the tag.
 #
 # The tag is created when `bun tools/release publish` publishes the draft from the maintainer's machine, with their
-# gh login rather than this workflow's GITHUB_TOKEN. If that tag's push fires the tag path below, its resolve step
-# finds the release already published and stops before building, so a publish can never start a second release.
+# gh login rather than this workflow's GITHUB_TOKEN. When that tag's push fires the tag path below, its resolve step
+# finds the release already published and skips the rest of the workflow cleanly, so a publish never starts a second
+# release or leaves a red duplicate run on the tag.
 on:
   push:
     tags:
@@ -40,9 +41,9 @@ permissions: {}
 # ONE group for BOTH entry points (review of #86): ref-scoped grouping put a prod promotion
 # (refs/heads/prod) and a manual tag push (refs/tags/vX.Y.Z) in DIFFERENT groups, so the same
 # version could build twice concurrently — each passing its own existence check before the other
-# published, then both publishing competing drafts. Serialized, the loser of either ordering now
-# fails its resolve step inside the critical section: a promotion finds the tag already created,
-# a tag re-push finds the release already published.
+# published, then both publishing competing drafts. Serialized, the second run enters after the
+# first finishes and skips cleanly when the version is already published (while an unpublished tag
+# collision on a prod promotion without a version bump still refuses).
 concurrency:
   group: release
   cancel-in-progress: false
@@ -58,6 +59,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
       - name: checkout without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,15 +81,6 @@ jobs:
         run: |
           if [ "$REF_TYPE" = "tag" ]; then
             version="${REF_NAME#v}"
-            # The serialized-concurrency partner guard: a tag run whose release already exists is
-            # a re-release attempt (or the losing side of a promotion race) and must stop here,
-            # not upload competing assets. Deliberate re-release means deleting the release first.
-            # Drafts are invisible to this read-scoped token, so a mid-flight failed run can still
-            # be re-run — only a PUBLISHED release refuses.
-            if gh release view "v${version}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              echo "release: v${version} is already published — deliberate re-release requires deleting the release first" >&2
-              exit 1
-            fi
           else
             # Promotion path: the promoted CODE is the version authority — the same shim marker
             # accept.sh compares against the jar, so resolve and accept can never disagree.
@@ -96,23 +89,35 @@ jobs:
               echo "release: could not read SPLICE_GATEWAY_VERSION from app/src/main/dist/bin/splice-launch" >&2
               exit 1
             fi
-            if git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
-              echo "release: tag v${version} already exists — promotion without a version bump" >&2
-              exit 1
-            fi
           fi
+          # Drafts are invisible to this read-scoped token, so a mid-flight failed run can still
+          # be re-run before publishing. Once `bun tools/release publish` publishes the draft (and
+          # creates the `v*` tag with the maintainer's gh login), any duplicate trigger for that
+          # published version skips cleanly before fanning out to gate/build/publish.
+          if gh release view "v${version}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release: v${version} is already published — skipping duplicate run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$REF_TYPE" != "tag" ] && git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
+            echo "release: tag v${version} already exists without a published release — promotion without a version bump" >&2
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "release version: ${version}"
 
       - name: release notes from the CHANGELOG
         # V4-198: the release page opens with the version's CHANGELOG section, above GitHub's
         # generated PR list. A version with no section stops here, before anything is built.
+        if: steps.version.outputs.skip != 'true'
         env:
           RESOLVED_VERSION: ${{ steps.version.outputs.version }}
         run: bun tools/release notes "$RESOLVED_VERSION" --out "$RUNNER_TEMP/release-notes.md"
 
       - name: transfer the release notes to publisher
         # Beside the bundle, never in it: dist/ is the enumerated asset set accept verified.
+        if: steps.version.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
@@ -125,12 +130,14 @@ jobs:
     # packaged, 4 JVM shards, release rehearsal, macOS, and exact-candidate receipt collection) in
     # parallel with `build` (~10 min wall clock instead of 39+ min serially on one runner).
     needs: preflight
+    if: needs.preflight.outputs.skip != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
 
   build:
     needs: preflight
+    if: needs.preflight.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

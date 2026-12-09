@@ -37,6 +37,27 @@ class DesktopWindowConfigTest {
     }
 
     @Test
+    fun `the door's Claude Code folder parses as written, absolute or under the home`() {
+        val home = assertInstanceOf(
+            ConfigRead.Ready::class.java,
+            read("[desktop]\ncode_config_dir = \"~/.claude-door\"\n"),
+        )
+        assertEquals(DesktopConfig(codeConfigDir = "~/.claude-door"), home.topology.desktop)
+        val absolute = assertInstanceOf(
+            ConfigRead.Ready::class.java,
+            read("[desktop]\ncode_window = 320000\ncode_config_dir = \"/srv/door claude\"\n"),
+        )
+        assertEquals(DesktopConfig(codeWindow = 320_000, codeConfigDir = "/srv/door claude"), absolute.topology.desktop)
+    }
+
+    @Test
+    fun `a Claude Code folder that is no anchored path refuses boot at its key`() {
+        assertEquals(listOf("desktop.code_config_dir"), refusedAt("[desktop]\ncode_config_dir = \"claude-door\"\n"))
+        assertEquals(listOf("desktop.code_config_dir"), refusedAt("[desktop]\ncode_config_dir = \"\"\n"))
+        assertEquals(listOf("desktop.code_config_dir"), refusedAt("[desktop]\ncode_config_dir = 7\n"))
+    }
+
+    @Test
     fun `a window of zero or below refuses boot at its key`() {
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = 0\n"))
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = -1\n"))

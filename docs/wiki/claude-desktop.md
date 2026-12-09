@@ -272,6 +272,8 @@ Antigravity in the **Code** tab and live model switching need Claude Desktop to 
 
 Each also has a `managed-settings.d/` folder beside it whose `*.json` drop-ins Claude Code merges after the main file, in filename order. This is **Claude Code's** managed file, not the **Claude Desktop** provider configuration under `/etc/claude-desktop`.
 
+splice rewrites the launcher whole each time it lays it, so a line added to it by hand is lost. To give door sessions a Claude Code config folder of their own, in place of a `CLAUDE_CONFIG_DIR` that Desktop inherited, set [`code_config_dir`](configuration-reference.md#the-doors-claude-code-folder) in the `[desktop]` table of `splice.toml`.
+
 ### Why `merge` is required
 
 `processWrapper` names splice's launcher for the Code tab's sessions. `parentSettingsBehavior` set to `"merge"` layers the limits in Claude Desktop's own policy under the administrator's, but only from the source that wins: Claude Code takes the key from the highest managed source that sets it, and its default, `"first-wins"`, drops the policy Desktop hands each Code session wherever managed settings exist. While no source sets `"merge"`, Desktop logs a `[custom-3p] configuration warning` at every start and shows "The policy from your inference configuration isn't fully applied on this computer" in every Code session. (Claude Code defaults to `"merge"` only for Desktop's own gateway mode with an interactive sign-in; Desktop on splice uses a key, so the default is `"first-wins"` and the key matters.)

@@ -204,6 +204,35 @@ class DesktopLaunchFilesTest {
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
             assertEquals("", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
         }
+
+    @Test
+    fun `door launches run in the Claude Code folder splice toml names, through every rewrite of the launcher`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            val organization = home.resolve("organization claude").toString()
+            val door = mapOf(
+                "ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door",
+                "CLAUDE_CONFIG_DIR" to organization,
+            )
+            f.putIn(4567)
+            f.run(door)
+            assertEquals(organization, f.env("CLAUDE_CONFIG_DIR"), "no setting: the launch keeps its folder")
+
+            f.configure("[desktop]\ncode_config_dir = \"~/door's claude\"\n")
+            val own = home.resolve("door's claude").toString()
+            f.putIn(4567)
+            f.run(door)
+            assertEquals(own, f.env("CLAUDE_CONFIG_DIR"))
+
+            // The launcher is rewritten whole each time it is laid: the folder is in the next one too.
+            f.putIn(4567)
+            f.run(door)
+            assertEquals(own, f.env("CLAUDE_CONFIG_DIR"))
+
+            // A launch that is not on the door keeps the folder it was started with.
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid", "CLAUDE_CONFIG_DIR" to organization))
+            assertEquals(organization, f.env("CLAUDE_CONFIG_DIR"))
+        }
 }
 
 internal class DesktopFileRig(private val home: Path) {
@@ -220,6 +249,13 @@ internal class DesktopFileRig(private val home: Path) {
     private val env = EnvReader { vars[it] }
     val wordsWithPeer: List<String> =
         listOf(claude.toString(), "--mcp-config=${PeerMcpLaunch(env).inlineConfig()}") + words.drop(1)
+
+    /** splice.toml as this home's splice reads it. */
+    fun configure(toml: String) {
+        val file = home.resolve("config/splice/splice.toml")
+        Files.createDirectories(file.parent)
+        Files.writeString(file, toml)
+    }
 
     private fun standIns() {
         for (program in listOf(pipe, claude)) {

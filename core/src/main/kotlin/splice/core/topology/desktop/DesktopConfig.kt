@@ -9,6 +9,11 @@
 // so each wrong value is a finding of its own at its key path, all listed at once, and it rides the topology
 // through TopologyExtensions rather than widening Topology. The values are read as whole numbers here and
 // checked here, so a bad one never hides the rest behind a decode error.
+//
+// The table also names the Claude Code folder of Desktop Code sessions on the door (issue #1001). A managed machine
+// can give every app one CLAUDE_CONFIG_DIR, the organization's, whose hooks, plugins and limits were written for
+// sessions on its own provider. A gateway states its own folder here, and the launcher splice lays exports it for
+// door launches alone, so the setting outlives every rewrite of that launcher.
 package splice.core.topology.desktop
 
 import kotlinx.serialization.json.JsonElement
@@ -29,6 +34,9 @@ public data class DesktopConfig(
     val codeWindow: Long? = null,
     /** Explicit `[desktop] code_window_1m` for a model picked as its 1M variant, or null when unconfigured. */
     val codeWindow1m: Long? = null,
+    /** `[desktop] code_config_dir` as written: the Claude Code folder of Code sessions on the door, absolute or
+     *  under `~/`, or null when a door session keeps the folder Desktop started it with. */
+    val codeConfigDir: String? = null,
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -118,7 +126,7 @@ private class DesktopTableCheck {
     }
 
     fun read(): DesktopRead {
-        keys.keys.filter { it !in WINDOW_KEYS }.forEach { name ->
+        keys.keys.filter { it !in SETTING_KEYS }.forEach { name ->
             fault(listOf(name), NOT_A_SETTING, lines[name] ?: tableLine)
         }
         val standard = window(CODE_WINDOW_KEY)
@@ -131,8 +139,26 @@ private class DesktopTableCheck {
                 lines[CODE_WINDOW_1M_KEY] ?: lines[CODE_WINDOW_KEY] ?: tableLine,
             )
         }
-        return DesktopRead(DesktopConfig(standard, million), findings)
+        return DesktopRead(DesktopConfig(standard, million, folder()), findings)
     }
+
+    /** The folder `code_config_dir` states: null when the table is silent or the value cannot be one, with its
+     *  finding. A relative path is refused, since the launcher runs wherever Desktop starts it. */
+    private fun folder(): String? {
+        val value = keys[CODE_CONFIG_DIR_KEY] ?: return null
+        val written = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+        val fault = when {
+            written.isNullOrEmpty() -> FOLDER_PATH
+            !isAnchored(written) -> ANCHORED_PATH
+            else -> return written
+        }
+        fault(listOf(CODE_CONFIG_DIR_KEY), fault, lines[CODE_CONFIG_DIR_KEY])
+        return null
+    }
+
+    // The launcher is a POSIX shell script, so an absolute path is one from the root.
+    private fun isAnchored(written: String): Boolean =
+        written == HOME || written.startsWith("$HOME/") || written.startsWith("/")
 
     private fun isSmallerMillion(standard: Long?, million: Long?): Boolean {
         if (standard == null || million == null) return false
@@ -156,11 +182,15 @@ private class DesktopTableCheck {
 /** The table splice.toml states Claude Desktop's Code-tab windows in: `[desktop]`. */
 private const val DESKTOP_TABLE = "desktop"
 
-/** A `[desktop]` table's two keys, as written in splice.toml. */
+/** A `[desktop]` table's keys, as written in splice.toml. */
 private const val CODE_WINDOW_KEY = "code_window"
 private const val CODE_WINDOW_1M_KEY = "code_window_1m"
+private const val CODE_CONFIG_DIR_KEY = "code_config_dir"
 
-private val WINDOW_KEYS = setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY)
+private val SETTING_KEYS = setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY)
+
+// The person's home, as a path in splice.toml starts with it.
+private const val HOME = "~"
 
 private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
 private const val NOT_A_TABLE = "is not a table; write it as a [desktop] table"
@@ -169,4 +199,6 @@ private const val ALREADY_DECLARED = "already declared"
 private const val LIST_OF_TABLES = "is a list of tables; write it as one [desktop] table"
 private const val WHOLE_NUMBER = "must be a whole number of tokens"
 private const val POSITIVE = "must be positive"
+private const val FOLDER_PATH = "must be a folder's path, in quotes"
+private const val ANCHORED_PATH = "must be an absolute path or start with ~/"
 private const val AT_LEAST_STANDARD = "must be at least code_window, the window for a model picked as itself"

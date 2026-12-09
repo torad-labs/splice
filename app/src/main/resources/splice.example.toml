@@ -184,6 +184,8 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # [desktop]
 # code_window = 200000       # a model picked as itself
 # code_window_1m = 1000000   # a model picked as its 1M variant; never below code_window
+# code_config_dir = "~/.claude-door"  # Claude Code's config folder for Code sessions on the door, in place of an
+#                                       inherited CLAUDE_CONFIG_DIR (a managed machine's); other launches keep theirs
 
 # ── terminal launch profiles: `splice launch claude --profile <name>` ──
 # A Claude folder of the profile's own, rebuilt from your ~/.claude before each launch (never written there), so the

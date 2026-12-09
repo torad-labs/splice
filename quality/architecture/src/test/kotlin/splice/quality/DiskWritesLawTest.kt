@@ -528,6 +528,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.createFile(" to 1,
         "Files.createSymbolicLink(" to 1,
         "Files.move(" to 2,
+        "Files.writeString(" to 1,
     ),
     // A release asset streamed into its `.part` sibling in the stage and renamed onto its own name once its sha256
     // matches (2026-11-10, replacing UpgradeRelease's whole-file write), in the releases/.staging disk page row.

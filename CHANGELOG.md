@@ -47,6 +47,22 @@
   `version`/`doctor` preflight without invoking `gh attestation verify` or `gh auth status` on user machines (eliminating
   corporate-network timeouts against Azure attestation blob storage while keeping CI provenance attestation enforced at
   release publish time).
+- **Switching a Code-tab session to a Claude model no longer fails on another provider's retired model.** Before a
+  model switch, Claude Code sends a one-token check naming the new model and refuses the switch when the check fails.
+  The door ran that check on the session's provider, or the default one, as that provider's `model_slots` model for
+  the tier, so a switch from Gemini to Claude Fable was refused with `codex does not serve gpt-6-astra` once Codex
+  stopped listing that model. The check now runs on the provider that serves the Claude model, where the turn runs.
+- **`[desktop] code_config_dir`: a Claude Code config folder for Code sessions on the door (#1001).** On a machine
+  that gives every app one `CLAUDE_CONFIG_DIR`, such as an organization's managed folder, door sessions inherited
+  that folder's hooks, plugins and limits, and a line added to `desktop-launch` by hand was lost each time splice
+  laid the launcher again. With `code_config_dir = "~/.claude-door"` (an absolute path or one under `~/`) in
+  `splice.toml`, the launcher exports `CLAUDE_CONFIG_DIR` as that folder for launches on the door alone, through
+  every rewrite; launches that are not on the door keep the folder they were started with.
+- **`splice login kimi`, `splice add kimi` and the console's Sign in open Kimi's international page (#1002).** The
+  device code is asked of `auth.kimi.ai`, which answers with a `www.kimi.ai` link, in place of `auth.kimi.com`, whose
+  link is the sign-in page for mainland China. Tokens are still polled for and refreshed where they were.
+- **The bundled seatd v0.1.0 is its build of Dec 9, 2026 (seatd #54).** A message sent to a seat never touches a draft
+  the person is typing, `delivery-status` says what each state means, and a draft is submitted only on request.
 
 ## splice v0.7.0: a provider is served with no head, Claude Desktop sets itself up, and one model catalog - 2026-11-30
 

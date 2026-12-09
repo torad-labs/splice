@@ -163,7 +163,7 @@ splice setup
 
 After you confirm, setup does the work in this order: it writes the starter `splice.toml` if there is none and links the commands, adds each plan, restarts the daemon once after the last one, and retires the command each `splice add` linked, because a plan's models run in `claude` through the Splice gateway (`/model`) and custom head commands are deprecated (`splice claude restore <name>` brings one back). It then installs the chosen launchers, the local model, `seatd`, the MCP and hook choices, the modes and the auto-update flag, turns Desktop on, offers the managed `processWrapper` policy, and checks `agy`'s readiness. Last come a sign-in prompt for each plan that still needs one, the optional live turns, and `splice doctor`, which runs whether or not you connected a plan. It closes with the next command to type (`splice launch claude`, or `claude-splice` when setup linked it) and the one anonymous request splice makes by itself, an hourly price-table fetch that `refresh_prices = false` under `[daemon]` turns off.
 
-Your own `claude` and Claude Desktop stay on your personal account. Setup names `splice desktop on` for putting all of Claude Desktop on Splice instead. Claude's models on your own Claude plan run on a head of their own, which is deprecated, added with `splice add claude`.
+Your own `claude` and Claude Desktop stay on your personal account. Setup offers `splice desktop on` for an isolated Claude (Splice) gateway app beside your personal Desktop; run `splice desktop on --replace-default` yourself to put all of Claude Desktop on Splice instead. Claude's models on your own Claude plan run on a head of their own, which is deprecated, added with `splice add claude`.
 
 ### `splice setup --update`
 
@@ -192,7 +192,7 @@ The one gap it only reports is systemd for the MCP hub, a program splice doesn't
 
 | What needs `seatd` | Without it |
 | --- | --- |
-| `splice desktop on` (all of Claude Desktop on Splice) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
+| `splice desktop on` (Claude (Splice) gateway mode, or all of Claude Desktop on Splice with `--replace-default`) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
 | Gemini through Antigravity and live `set_model` switching in the Code tab | both stay off; `splice doctor` and `splice setup --update` say that `seatd` is missing |
 | `splice launch claude` (a named seat with peer registration), and its `--name`, `--detach`, `--brief` and `--json` options; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options) | plain `splice launch claude` prints `seatd is not installed (run 'splice setup --update' or 'splice desktop on'); launching claude directly` and runs Claude Code directly; the four options refuse with `seatd is not installed` and exit 1. `--direct` always skips `seatd` |
 | `splice session list`, `read`, `screen`, `stop` and `resume` | each prints `seatd is not installed; run 'splice setup --update' or 'splice desktop on' to install it` and exits 1 |
@@ -219,7 +219,7 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 | `install.sh` | only when it runs in a terminal with input and output both attached (`bash install.sh`), not when piped from `curl`. It runs `splice offer-seatd-pipe`, the installer's hand-off to the same offer and record that setup uses, with `--show` to explain only |
 | `splice setup` | step 11 of the guided flow |
 | `splice setup --update` | step 2, and again as part of putting Desktop on Splice |
-| `splice desktop on` | before it changes Desktop (`Install seatd? [Y/n]`) |
+| `splice desktop on` | before it changes Desktop (`Install seatd? [y/N]`) |
 | `splice launch claude-desktop` | before the first side-by-side launch, in a terminal |
 | `splice upgrade` | no question: when you opted in earlier and an older `seatd` is installed, the upgrade's aftercare installs the version the new release pins |
 

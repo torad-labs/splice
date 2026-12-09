@@ -69,6 +69,8 @@ public class SeatdRehearsal(private val env: EnvReader) {
         return object : SeatdCompanion by installer {
             override fun installed(): SeatdInstaller.Location? = installer.installed(pin, platform)
 
+            override fun ready(): Boolean = installer.ready(pin, platform)
+
             override fun current(): Boolean = installer.current(pin, platform)
 
             override fun install(retryCommand: String): SeatdInstaller.Result =

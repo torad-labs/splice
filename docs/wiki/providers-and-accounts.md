@@ -258,6 +258,11 @@ and apply on the next request with no restart. A login that has no reference yet
 In a terminal, `splice login claudex [--label <name>]` opens the browser flow, as before. Kimi and Muse use the device
 code in both places.
 
+A Kimi sign-in opens Kimi's international page, `www.kimi.ai`. To approve it on `www.kimi.com`, the site for mainland
+China, set `KIMI_OAUTH_HOST=https://auth.kimi.com` for the command that signs in (`splice login kimi`), and for the
+daemon when you sign in from the console. The variable picks only the page: the token is polled for, stored and
+refreshed the same way with either.
+
 ```bash
 splice login                       # open Console Accounts
 splice login claudex               # ChatGPT, browser flow, primary account

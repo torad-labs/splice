@@ -221,7 +221,9 @@ class SetupLocalModelTest {
                     detect = { SetupFacts(emptySet(), emptySet(), false, false) },
                     localModel = local,
                     effects = SetupEffects(
-                        EnvReader(System::getenv),
+                        // The machine's own PATH is not the temporary home's: a seatd installed on the machine that
+                        // runs this test is not one the wizard's person has.
+                        EnvReader { name -> System.getenv(name).takeUnless { name == "PATH" } },
                         add = ProfileAdd { name ->
                             events += "add $name"
                             true

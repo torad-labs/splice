@@ -15,9 +15,9 @@ package splice.app.desktop.setup
 
 import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.catalog.DesktopCodeWindows
-import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.StatePaths
+import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.SecureFile
 import java.net.URI
@@ -29,7 +29,7 @@ import java.nio.file.attribute.PosixFilePermission
 internal class DesktopPrograms(
     private val stateDir: Path,
     private val env: EnvReader = EnvReader(System::getenv),
-    private val pipe: Path? = InstallPaths(envReader = env).desktopPipe,
+    private val pipe: Path? = SeatdOnMachine(env).launcherPipe(),
     private val codeConfig: DesktopCodeConfigDir = DesktopCodeConfigDir(env),
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)

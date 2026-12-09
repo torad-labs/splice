@@ -4,8 +4,9 @@
 package splice.app.capability
 
 import splice.app.desktop.setup.DesktopMode
+import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
-import splice.lifecycle.seatd.SeatdInstaller
+import splice.lifecycle.seatd.SeatdAnswer
 import java.nio.file.Path
 
 /** Claude Desktop: its [program] (null when not installed), the [mode] splice has it in, whether `claude-splice`
@@ -40,5 +41,7 @@ internal data class Capabilities(
     val harness: HarnessFacts,
     val hub: HubFacts,
     val autoUpdate: Boolean?,
-    val seatd: SeatdInstaller.Location? = null,
+    val seatd: SeatdOnMachine.Found? = null,
+    val seatdReady: Boolean = false,
+    val seatdSaid: SeatdAnswer? = null,
 )

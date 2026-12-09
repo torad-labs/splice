@@ -156,9 +156,9 @@ private class DesktopTableCheck {
         return null
     }
 
-    // The launcher is a POSIX shell script, so an absolute path is one from the root.
+    // The launcher is a POSIX shell script, so an absolute path is one from the root; `~` is the person's home.
     private fun isAnchored(written: String): Boolean =
-        written == HOME || written.startsWith("$HOME/") || written.startsWith("/")
+        written == "~" || written.startsWith("~/") || written.startsWith("/")
 
     private fun isSmallerMillion(standard: Long?, million: Long?): Boolean {
         if (standard == null || million == null) return false
@@ -188,9 +188,6 @@ private const val CODE_WINDOW_1M_KEY = "code_window_1m"
 private const val CODE_CONFIG_DIR_KEY = "code_config_dir"
 
 private val SETTING_KEYS = setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY)
-
-// The person's home, as a path in splice.toml starts with it.
-private const val HOME = "~"
 
 private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
 private const val NOT_A_TABLE = "is not a table; write it as a [desktop] table"

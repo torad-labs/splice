@@ -93,17 +93,25 @@ private fun buildBundleArchive(
         files[extra] = "fixture $extra\n".toByteArray()
     }
     val bytes = ByteArrayOutputStream()
+    // Every entry carries one fixed time. An entry is stamped with the clock's second otherwise, so two builds of the
+    // same release differed, and so did their checksums, whenever the second changed between them.
     TarArchiveOutputStream(GZIPOutputStream(bytes)).use { tar ->
-        tar.putArchiveEntry(TarArchiveEntry(prefix, TarConstants.LF_DIR))
+        tar.putArchiveEntry(TarArchiveEntry(prefix, TarConstants.LF_DIR).apply { setModTime(0L) })
         tar.closeArchiveEntry()
         for ((name, content) in files) {
-            val entry = TarArchiveEntry("$prefix$name", true).apply { size = content.size.toLong() }
+            val entry = TarArchiveEntry("$prefix$name", true).apply {
+                size = content.size.toLong()
+                setModTime(0L)
+            }
             tar.putArchiveEntry(entry)
             tar.write(content)
             tar.closeArchiveEntry()
         }
         for (link in REHEARSAL_SYMLINKS) {
-            val entry = TarArchiveEntry("$prefix$link", TarConstants.LF_SYMLINK).apply { linkName = "seatd" }
+            val entry = TarArchiveEntry("$prefix$link", TarConstants.LF_SYMLINK).apply {
+                linkName = "seatd"
+                setModTime(0L)
+            }
             tar.putArchiveEntry(entry)
             tar.closeArchiveEntry()
         }

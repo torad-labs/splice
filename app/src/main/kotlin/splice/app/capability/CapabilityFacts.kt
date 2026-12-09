@@ -42,5 +42,6 @@ internal data class Capabilities(
     val hub: HubFacts,
     val autoUpdate: Boolean?,
     val seatd: SeatdOnMachine.Found? = null,
+    val seatdReady: Boolean = false,
     val seatdSaid: SeatdAnswer? = null,
 )

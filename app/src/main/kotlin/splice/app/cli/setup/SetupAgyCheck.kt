@@ -67,7 +67,7 @@ internal class SetupAgyCheck(
         .firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
 
     private fun checkSeatd(): Boolean {
-        val ok = seatd.onMachine() != null
+        val ok = seatd.ready()
         out.line(
             if (ok) {
                 "  ok: seatd is installed"

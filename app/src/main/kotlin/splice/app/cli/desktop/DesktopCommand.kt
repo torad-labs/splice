@@ -83,7 +83,7 @@ internal class DesktopCommand(
     }
 
     private fun resolveCompanion(): CompanionGate {
-        if (seatd.onMachine() != null) return CompanionGate.Proceed(allowWithoutSeatd = false)
+        if (seatd.ready()) return CompanionGate.Proceed(allowWithoutSeatd = false)
         if (!acceptCompanion()) return recoverCompanion(failedMessage = null)
         return runCompanionInstall()
     }

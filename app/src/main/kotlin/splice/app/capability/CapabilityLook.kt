@@ -4,7 +4,7 @@
 // It only reads: the PATH, Claude Desktop's program and splice's record of its mode, the side-by-side launchers,
 // Claude Code's managed settings (for the Code tab), the Antigravity shim, the MCP hub's programs and each
 // harness's MCP file. Nothing here writes or opens a socket, and the one program it runs is the seatd it found, asked
-// what it is (`seatd version --json`).
+// what it is (`seatd version --json`), and only for the doctor, which says the answer.
 package splice.app.capability
 
 import splice.app.mcp.McpHarnessDiscovery
@@ -34,7 +34,7 @@ internal class CapabilityLook(
 ) {
     /** What [topology] (splice.toml as parsed; by default read from disk, null where it is missing or broken) and
      *  this machine say. Its `[daemon] state_dir` decides where Desktop's record is read, as the daemon reads it. */
-    fun read(topology: Topology? = topology()): Capabilities {
+    fun read(topology: Topology? = topology(), askSeatd: Boolean = false): Capabilities {
         val found = seatd.onMachine()
         return Capabilities(
             desktop.read(topology),
@@ -42,7 +42,8 @@ internal class CapabilityLook(
             hub(topology),
             topology?.daemon?.autoUpdate,
             found,
-            found?.let { asking.ask(it.seatd) },
+            seatd.ready(),
+            found?.takeIf { askSeatd }?.let { asking.ask(it.seatd) },
         )
     }
 

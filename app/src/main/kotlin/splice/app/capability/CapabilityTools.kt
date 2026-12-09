@@ -5,6 +5,7 @@ package splice.app.capability
 
 import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdAdvice
+import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
@@ -13,14 +14,19 @@ internal class CapabilityTools(private val facts: Capabilities) {
     fun readings(): List<ToolReading> =
         listOfNotNull(desktop(), managed(), seatd(), agy(), shim(), codex(), codexHooks(), hub())
 
-    /** The seatd this machine runs, whoever installed it, with what it said of itself. One that lacks something
-     *  splice uses is a warning that names it, and whose it is to update. */
+    /** The seatd this machine runs, whoever installed it. An older copy of splice's is not this release's, which is
+     *  the one the launchers run, so it reads as not there yet. */
     private fun seatd(): ToolReading {
         val found = facts.seatd
-        if (found == null) {
-            val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
-            return ToolReading("seatd", level, "not installed. ${SeatdAdvice.about}", SeatdAdvice.how)
-        }
+        if (found != null && facts.seatdReady) return seatdHere(found)
+        val level = if (facts.desktop.mode == DesktopMode.OFF) ToolLevel.INFO else ToolLevel.WARN
+        val older = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
+        return ToolReading("seatd", level, (older ?: "not installed. ") + SeatdAdvice.about, SeatdAdvice.how)
+    }
+
+    /** What the seatd said of itself. One that lacks something splice uses is a warning that names it, and whose it
+     *  is to update. */
+    private fun seatdHere(found: SeatdOnMachine.Found): ToolReading {
         val said = facts.seatdSaid
         val what = listOfNotNull(
             said?.version ?: found.version,

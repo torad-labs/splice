@@ -9,6 +9,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.File
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
@@ -18,22 +19,27 @@ import java.nio.file.Path
 public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::getenv)) {
     private val paths = InstallPaths(envReader = env)
 
-    /** The [seatd] program and the [pipe] beside it. [ours] says the copy sits in splice's own store, where its folder
-     *  names its [version]; only asking another install tells its version. */
+    /** The [seatd] program and the [pipe] of the same install. [ours] says the copy sits in splice's own store, where
+     *  its folder names its [version]; only asking another install tells its version. */
     public data class Found(val seatd: Path, val pipe: Path, val ours: Boolean, val version: String?)
 
-    /** The seatd this machine runs: the first on the PATH or in the bin folder, else splice's own copy, newest first.
-     *  A `seatd` with no `seatd-pipe` beside it is another program of that name (Linux's seat daemon) and is passed. */
+    /** The seatd this machine runs: the first on the PATH or in the bin folder, else splice's own copy, this
+     *  release's first and then the newest. A `seatd` with no `seatd-pipe` in its install is another program of that
+     *  name (Linux's seat daemon) and is passed. */
     public fun find(): Found? = (onPath() + inStore()).firstNotNullOfOrNull(::read)
 
-    /** The `seatd-pipe` a launcher runs: the found one, else where splice's own copy lands once it is installed, so a
-     *  launcher laid before the install starts using it without being laid again. */
-    public fun launcherPipe(): Path? = find()?.pipe ?: paths.desktopPipe
+    /** The `seatd-pipe` a launcher names. The person's own when they run one. Otherwise where this release's copy of
+     *  splice's is, or will be once it is installed: a launcher laid before the install, or while an older copy is
+     *  still the one on the PATH, starts running the new one the moment it lands, without being laid again. */
+    public fun launcherPipe(): Path? = find()?.takeUnless(Found::ours)?.pipe ?: paths.desktopPipe
 
+    /** A relative PATH entry means another folder to each program that reads it, and is passed. */
     private fun onPath(): List<Path> = env("PATH").orEmpty().split(File.pathSeparator)
         .filter(String::isNotBlank)
         .mapNotNull(::folder)
+        .filter(Path::isAbsolute)
         .plus(listOf(paths.binDir))
+        .distinct()
         .map { it.resolve(SEATD) }
 
     /** Splice's store is never followed through a link: what a link points at is not what splice installed. */
@@ -45,20 +51,31 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
             .flatMap { listOf(it.resolve(SEATD), it.resolve("bin").resolve(SEATD)) }
     }
 
+    /** The store's version folders, newest first, each number of a version compared as a number. */
     private fun versions(root: Path): List<Path> = try {
         Files.list(root).use { all ->
             all.filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
-                .sorted(compareByDescending<Path> { it.fileName.toString() })
                 .toList()
+                .sortedByDescending { order(it.fileName.toString()) }
         }
     } catch (failure: IOException) {
         HandledFailures.record("seatd_on_machine.list_store", failure)
         emptyList()
+    } catch (failure: UncheckedIOException) {
+        HandledFailures.record("seatd_on_machine.list_store_entries", failure)
+        emptyList()
     }
 
+    private fun order(version: String): String =
+        version.split('.', '-').joinToString(".") { part ->
+            part.toLongOrNull()?.let { ORDER_WIDTH.format(it) } ?: part
+        }
+
+    /** The pipe beside the program itself comes first: a `seatd-pipe` left in the bin folder by another install is
+     *  not this seatd's. */
     private fun read(seatd: Path): Found? {
         val real = seatd.takeIf(::program)?.let(::real)
-        val pipe = real?.let { listOf(seatd.resolveSibling(PIPE), it.resolveSibling(PIPE)).firstOrNull(::program) }
+        val pipe = real?.let { listOf(it.resolveSibling(PIPE), seatd.resolveSibling(PIPE)).firstOrNull(::program) }
         if (real == null || pipe == null) return null
         val store = paths.seatdRoot.takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }?.let(::real)
         val inStore = store?.takeIf(real::startsWith)?.relativize(real)
@@ -89,3 +106,6 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
 private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
+
+// Wide enough for any number a version holds, so text order is number order.
+private const val ORDER_WIDTH = "%019d"

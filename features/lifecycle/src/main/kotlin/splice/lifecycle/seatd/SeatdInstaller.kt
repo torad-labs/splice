@@ -16,11 +16,15 @@ private const val SEATD_INSTALL_LOCK = ".install.lock"
 
 /** Local availability and consented installation of the optional seatd bundle. */
 public interface SeatdCompanion {
-    /** The seatd this machine runs, wherever it came from: the person's own install, or splice's copy (SeatdOnMachine).
-     *  This is the answer to "is seatd here"; [installed] is only about the copy splice itself lays. */
+    /** The seatd this machine runs, wherever it came from: the person's own install, or a copy of splice's
+     *  (SeatdOnMachine). [installed] is only about this release's own copy. */
     public fun onMachine(): SeatdOnMachine.Found? = installed()?.let {
         SeatdOnMachine.Found(it.path, it.path.resolveSibling(SEATD_PIPE_BINARY), ours = true, version = it.version)
     }
+
+    /** The Code tab can run through seatd now: this release's copy is here, or the person runs their own. An older
+     *  copy of splice's is neither, because the launchers name this release's. */
+    public fun ready(): Boolean = installed() != null || onMachine()?.ours == false
 
     /** A launchable bundle at the pinned version path, even if a same-version refresh failed. */
     public fun installed(): SeatdInstaller.Location?
@@ -61,6 +65,12 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     }
 
     override fun onMachine(): SeatdOnMachine.Found? = SeatdOnMachine(env).find()
+
+    override fun ready(): Boolean = ready(installed())
+
+    internal fun ready(pin: SeatdPin, platform: SeatdPlatform): Boolean = ready(installed(pin, platform))
+
+    private fun ready(own: Location?): Boolean = own != null || onMachine()?.ours == false
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }

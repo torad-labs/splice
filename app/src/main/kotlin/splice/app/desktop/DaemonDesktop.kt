@@ -169,7 +169,7 @@ internal class DaemonDesktop(
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
         val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log).also {
-            it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).onMachine() != null }
+            it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).ready() }
         }
         switch.tidy()
         this.door = door

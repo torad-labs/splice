@@ -44,10 +44,41 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
         val found = checkNotNull(SeatdOnMachine(env).find())
 
         assertEquals(linked, found.seatd)
-        assertEquals(bin.resolve("seatd-pipe"), found.pipe)
+        assertEquals(theirs.toRealPath(), found.pipe.toRealPath())
         assertFalse(found.ours)
         assertNull(found.version)
         assertEquals(found.pipe, SeatdOnMachine(env).launcherPipe())
+    }
+
+    @Test
+    fun `a seatd-pipe another install left in the bin folder is not taken for splice's`() {
+        val ours = install(pinned.parent)
+        Files.createDirectories(bin)
+        Files.createSymbolicLink(bin.resolve("seatd"), ours)
+        program(bin.resolve("seatd-pipe"))
+
+        val found = checkNotNull(SeatdOnMachine(env).find())
+
+        assertTrue(found.ours)
+        assertEquals(ours.toRealPath(), found.pipe.toRealPath())
+    }
+
+    @Test
+    fun `while an older copy of splice's is the one on the PATH, launchers name this release's place`() {
+        val older = install(share.resolve("seatd/0.0.9"))
+        Files.createDirectories(bin)
+        Files.createSymbolicLink(bin.resolve("seatd"), older)
+
+        assertEquals("0.0.9", SeatdOnMachine(env).find()?.version)
+        assertEquals(pinned.resolveSibling("seatd-pipe"), SeatdOnMachine(env).launcherPipe())
+    }
+
+    @Test
+    fun `the newest of splice's older copies is the one with the greater number, not the later text`() {
+        install(share.resolve("seatd/0.0.9"))
+        install(share.resolve("seatd/0.0.10"))
+
+        assertEquals("0.0.10", SeatdOnMachine(env).find()?.version)
     }
 
     @Test

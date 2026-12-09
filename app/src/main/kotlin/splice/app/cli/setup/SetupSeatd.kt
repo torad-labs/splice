@@ -18,7 +18,7 @@ internal class SetupSeatd(
 
     /** Nothing is left to install: this release's copy is here, or the person runs a seatd of their own, which is
      *  theirs to keep. An older copy of splice's is neither, so it is still asked about. */
-    fun installed(): Boolean = pinned() || installer.onMachine()?.ours == false
+    fun installed(): Boolean = installer.ready()
 
     /** This release's own copy is here and launches. */
     fun pinned(): Boolean = installer.installed() != null

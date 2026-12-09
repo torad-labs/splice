@@ -6,11 +6,15 @@ package splice.lifecycle.seatd
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.process.ProcessTree
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** [version] and [commit] name the build and [protocol] the wire it speaks. [capabilities] is null when neither the
  *  build nor a running daemon listed any. */
@@ -37,16 +41,31 @@ public class SeatdAsk : SeatdAsking {
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
         process.outputStream.close()
-        // The answer is a few kilobytes, less than a pipe holds, so waiting before reading cannot stall the program.
-        if (process.waitFor(ANSWER_WAIT_SECONDS, TimeUnit.SECONDS)) {
-            read(process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-        } else {
-            process.destroyForcibly()
-            null
-        }
+        said(process)?.let(::read)
     } catch (failure: IOException) {
         HandledFailures.record("seatd_ask.run", failure)
         null
+    }
+
+    /** What the program wrote, or null when it did not end in time. The read has its own bound and its own thread: a
+     *  program that leaves something running behind it holds the pipe open past its own exit. Whatever is still alive
+     *  at the end is ended, the program's children with it. */
+    private fun said(process: Process): String? {
+        val reading = FutureTask { process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }
+        Thread.ofVirtual().start(reading)
+        return try {
+            val ended = process.waitFor(ANSWER_WAIT_SECONDS, TimeUnit.SECONDS)
+            if (ended) reading.get(ANSWER_READ_MS, TimeUnit.MILLISECONDS) else null
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("seatd_ask.drain", failure)
+            null
+        } catch (failure: ExecutionException) {
+            HandledFailures.record("seatd_ask.read_answer", failure)
+            null
+        } finally {
+            if (process.isAlive) ProcessTree(process).kill()
+            reading.cancel(true)
+        }
     }
 
     private fun read(said: String): SeatdAnswer? {
@@ -71,3 +90,6 @@ private val SEATD_USED = listOf("seat-lifecycle", "seat-status", "pipe-seats", "
 
 // A seatd answers in well under a second; one that has not by now is not going to.
 private const val ANSWER_WAIT_SECONDS = 5L
+
+// The program has ended, so what it wrote is already in the pipe.
+private const val ANSWER_READ_MS = 1_000L

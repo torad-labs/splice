@@ -58,15 +58,15 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     private val share = home.resolve("share")
     private val platformDir = home.resolve("etc/claude-code")
     private val managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
-    private val env = EnvReader { key ->
-        when (key) {
-            "HOME" -> home.toString()
-            "XDG_CONFIG_HOME" -> home.resolve("config").toString()
-            "SPLICE_STATE_DIR" -> state.toString()
-            "SPLICE_SHARE_DIR" -> share.toString()
-            else -> null
-        }
-    }
+    private val vars = mapOf(
+        "HOME" to home.toString(),
+        "XDG_CONFIG_HOME" to home.resolve("config").toString(),
+        "SPLICE_STATE_DIR" to state.toString(),
+        "SPLICE_SHARE_DIR" to share.toString(),
+        // This machine's own Claude Desktop is not the test's: no program is installed under this root.
+        "SPLICE_LINUX_SYSTEM_ROOT" to home.resolve("system").toString(),
+    )
+    private val env = EnvReader { vars[it] }
 
     @Test
     fun `SetupRecovery returns null without blocking on non-TTY and parses numbered choices on TTY`() {

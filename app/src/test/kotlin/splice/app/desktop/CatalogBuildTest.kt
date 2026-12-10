@@ -3,6 +3,9 @@
 // .modelCatalogFile).
 package splice.app.desktop
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -50,8 +53,11 @@ internal class CatalogBuildTest {
         assertTrue(model.reasons)
     }
 
+    // Dec 9, 2026: until then this row had no levels and so no effort control in Claude Desktop, while each turn it
+    // ran was already sent an effort. Mutant: give the default only for `reasoning_effort = true` or a list that says
+    // the model reasons, and a model splice.toml alone declares has no levels.
     @Test
-    fun `a model no list names carries splice toml's label and nothing guessed about its reasoning`() {
+    fun `a model no list names carries splice toml's label and low, medium and high as its reasoning levels`() {
         val entry = ModelEntry(id = "acme-coder", label = "Acme Coder", contextWindow = 128_000)
         val catalog = catalogOf(entry)
 
@@ -60,9 +66,44 @@ internal class CatalogBuildTest {
         val model = built.models.single()
         assertEquals("Acme Coder", model.label)
         assertEquals("", model.description)
+        assertEquals(listOf("low", "medium", "high"), model.reasoningLevels)
+        assertEquals("high", model.defaultReasoningLevel)
+        assertEquals(true, model.reasons)
+    }
+
+    // Mutant: believe a list that says a model takes no reasoning, and that model loses its effort control.
+    @Test
+    fun `a list that says a model does not reason leaves its levels, and reasoning_effort false takes them`() {
+        val row = buildJsonObject {
+            put("supports_reasoning", false)
+            putJsonObject("capabilities") { putJsonObject("effort") { put("supported", false) } }
+        }
+        val entry = ModelEntry(
+            id = "acme-fast",
+            contextWindow = 128_000,
+            listed = DiscoveredModel(
+                id = "acme-fast",
+                runtimeMetadata = ModelRuntimeMetadata(listing = ModelListing(source = row)),
+            ),
+        )
+
+        val served = CatalogBuild().of(listOf(CatalogSource("work", catalogOf(entry)))).models.single()
+        assertEquals(listOf("low", "medium", "high"), served.reasoningLevels)
+        assertEquals("high", served.defaultReasoningLevel)
+
+        val off = CatalogBuild().of(
+            listOf(CatalogSource("work", catalogOf(entry), reasoningEffort = false)),
+        ).models.single()
+        assertEquals(emptyList<String>(), off.reasoningLevels)
+    }
+
+    @Test
+    fun `one of Claude's own models keeps the levels its list names and is given no others`() {
+        val entry = ModelEntry(id = "claude-opus-5-5", contextWindow = 200_000)
+
+        val model = CatalogBuild().of(listOf(CatalogSource("claude", catalogOf(entry)))).models.single()
+
         assertEquals(emptyList<String>(), model.reasoningLevels)
-        assertEquals(null, model.defaultReasoningLevel)
-        assertEquals(false, model.reasons)
     }
 
     @Test
@@ -93,7 +134,11 @@ internal class CatalogBuildTest {
         assertEquals(listOf("low", "high", "max"), glm.reasoningLevels)
         assertEquals("high", glm.defaultReasoningLevel)
         assertTrue(glm.reasons)
-        assertEquals(emptyList<String>(), built.models.single { it.id == "GLM-other" }.reasoningLevels)
+        // A model the vocabulary's pattern misses is sent the three budget tiers, so those are its levels.
+        assertEquals(
+            listOf("low", "medium", "high"),
+            built.models.single { it.id == "GLM-other" }.reasoningLevels,
+        )
     }
 
     @Test
@@ -229,7 +274,10 @@ internal class CatalogBuildTest {
         val spark = models.first { it.id == "muse-spark-1.3" }
         assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max"), spark.reasoningLevels)
         assertEquals("high", spark.defaultReasoningLevel)
-        assertEquals(emptyList<String>(), models.first { it.id == "assetgen-pro-1.0" }.reasoningLevels)
+        assertEquals(
+            listOf("low", "medium", "high"),
+            models.first { it.id == "assetgen-pro-1.0" }.reasoningLevels,
+        )
     }
 
     @Test

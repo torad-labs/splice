@@ -46,9 +46,10 @@ internal interface ServedProvider {
      *  these as the row's reasoning levels, so a client's picker offers the effort the wire actually takes. */
     val effortVocabulary: ChatEffortVocabularyConfig? get() = null
 
-    /** The provider's explicit `quirks.reasoning_effort` setting: `true` enables default `low`/`medium`/`high`
-     *  catalog effort levels when neither the endpoint nor [effortVocabulary] names levels; `false` suppresses
-     *  reasoning levels on the catalog; `null` leaves the decision to the endpoint and metadata. */
+    /** The provider's explicit `quirks.reasoning_effort` setting. `false` takes reasoning levels off its models in
+     *  the catalog, as it takes the effort off their requests, and nothing else does. `true` and `null` leave them: a
+     *  model whose endpoint, [effortVocabulary] and known metadata name no levels is given `low`/`medium`/`high`,
+     *  and `true` says so of one of Claude's own models too. */
     val reasoningEffort: Boolean? get() = null
 
     /** Where the provider's plan windows are read, which the usage meter reads. */

@@ -366,6 +366,30 @@ internal class DoorPickerRowsTest {
         assertEquals("max", row.getValue("maxEffort").jsonPrimitive.content)
     }
 
+    // Dec 9, 2026: a provider with a plain model list and no Claude Opus beside it, the install most people start
+    // with. Until then its models had no effort control in Desktop. Mutant: give default levels only where the
+    // provider sets `reasoning_effort = true`, and the row has no `maxEffort`.
+    @Test
+    fun `a model whose provider names no reasoning levels has Desktop's effort control from low to high`() {
+        val id = "acme-coder"
+        val lineup = catalogued(
+            lineupOf(
+                provider("work", rows = listOf(ModelEntry(id, contextWindow = 128_000))) to listOf(model("work", id)),
+            ),
+        )
+        val catalog = DoorCatalog(lineup)
+
+        val configured = catalog.inferenceModels(null).single().jsonObject
+        assertEquals("claude-opus-4-8", configured.getValue("behavesAs").jsonPrimitive.content)
+        assertEquals("high", configured.getValue("maxEffort").jsonPrimitive.content)
+        val discovered = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single()
+            .jsonObject
+        val options = discovered.getValue("thinking").jsonObject.getValue("effort_options").jsonArray
+        val ids = options.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertEquals(listOf("low", "medium", "high"), ids)
+        assertEquals("true", discovered.getValue("supports_reasoning").jsonPrimitive.content)
+    }
+
     @Test
     fun `reasoning without named effort levels does not invent an effort selector`() {
         val fact = CatalogModel(provider = "work", id = "model", label = "Model", reasons = true)

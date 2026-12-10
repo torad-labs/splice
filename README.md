@@ -41,7 +41,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 | --- | --- | --- |
 | **One model list** | Every provider in `splice.toml` is served at the door as `claude-<provider>--<model id>`; Claude Code, Claude Desktop, a LAN door and a team server read the same catalog | [Door and launchers](docs/wiki/door-and-launchers.md) |
 | **Your subscriptions** | ChatGPT, Grok, Kimi and Muse sign-ins, account pools with automatic switching, API keys shown as accounts | [Providers and accounts](docs/wiki/providers-and-accounts.md) |
-| **Claude Desktop** | Opt in with `splice desktop on` to use Chat, Cowork and the Code tab on splice, with the reasoning picker and Gemini through Antigravity | [Claude Desktop](docs/wiki/claude-desktop.md) |
+| **Claude Desktop** | Opt in with `splice desktop on` for an isolated **Claude (Splice)** app beside your regular Desktop (or `--replace-default` to run Chat, Cowork and the Code tab of your installed Desktop on splice), with the reasoning picker and Gemini through Antigravity | [Claude Desktop](docs/wiki/claude-desktop.md) |
 | **Models that work together** | Sessions on different models find each other with `ListAgents` and talk with `SendMessage`; Codex threads join as peers | [Peers and harnesses](docs/wiki/peers-and-harnesses.md) |
 | **Long sessions that recover** | Compaction resumes from its saved answer, identical retries pick up work already underway, restarts hand over without cutting turns | [Architecture and troubleshooting](docs/wiki/architecture-and-troubleshooting.md#long-session-reliability) |
 | **Usage you can see** | Plan usage in Claude Code's status line, daily budgets, a web console with sessions, projects and model comparison | [Console and sessions](docs/wiki/console-and-sessions.md) |
@@ -58,7 +58,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >
-> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. If the optional verified `seatd` runtime bundle is missing, it asks before installing it; `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up Chat, Cowork and the Code tab on splice with nothing to paste. Gemini models arrive through Antigravity (`agy`).
+> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. If the optional verified `seatd` runtime bundle is missing, it asks before installing it; `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up an isolated **Claude (Splice)** gateway app with nothing to paste, leaving your regular Desktop and its claude.ai sign-in untouched; add `--replace-default` to put your installed Desktop's Chat, Cowork and Code tab on splice directly. Gemini models arrive through Antigravity (`agy`).
 >
 > **MCP import and sync.** Bring your existing MCP servers into splice's registry and keep agy, Codex and Desktop in step, with safe pruning of stale entries.
 >
@@ -115,7 +115,7 @@ splice console                # the web console: sessions, accounts, usage, sett
 splice login                  # the console's Accounts page, to sign in or add a key
 splice upgrade                # fetch, verify and activate the latest release
 splice setup --update         # offer what a new release adds
-splice desktop on             # put Claude Desktop on splice; splice desktop off undoes it
+splice desktop on             # set up the isolated Claude (Splice) gateway app; splice desktop off undoes it
 splice logs --tail 50         # the daemon's recent log
 ```
 

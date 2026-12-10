@@ -48,7 +48,8 @@ joins discovery rows by ID for descriptions and names without a `labelOverride`.
 `modelDiscoveryEnabled` on and generate `inferenceModels` from the same catalog:
 `DesktopModelSettings` uses `behavesAs` with the
 newest served Claude Opus and `maxEffort` to enable the control for other providers. Without a
-served Opus, that projection does not provide their control. `DaemonDesktop` republishes the list
+served Opus, that projection falls back to the built-in `claude-opus-4-8` and still provides their
+control. `DaemonDesktop` republishes the list
 at startup and when credentials or provider rosters change; Desktop reads the configuration at
 launch, so quit the whole app and reopen it when verifying a change.
 

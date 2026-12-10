@@ -39,9 +39,9 @@ For general daemon/config/provider operations, use the `splice` skill.
 
 ## 2. 3P Gateway Mode vs Side-by-Side Profile
 
-- **Primary 3P gateway mode (`splice desktop on [--model <id>] [--yes]`):** Switches your main Claude Desktop installation onto Splice's `/door`, publishes your effective policy + model picker, and remembers the starting model. Use `splice desktop off` to restore your prior Desktop configuration.
-- **Side-by-side profile (`splice launch claude-desktop`):** Opens an isolated **Claude (Splice)** profile (`~/.config/claude-splice` on Linux or `~/Library/Application Support/claude-splice` on macOS) beside your personal Claude Desktop without touching your personal profile. Policy overrides from **Settings -> Claude Code Desktop Policy** automatically reach both primary and side-by-side 3P profiles.
-- **System-managed Desktop blocker:** If a system-managed Desktop file exists (`/etc/claude-desktop/managed-settings.json` on Linux, or managed preferences on macOS), `splice desktop on` refuses because system policy overrides the local `Claude-3p/configLibrary/` file.
+- **Isolated side-by-side profile, the default (`splice desktop on [--model <id>] [--yes]`):** Sets up the isolated **Claude (Splice)** profile (`~/.config/claude-splice` on Linux or `~/Library/Application Support/claude-splice` on macOS) pointed at Splice's `/door`, publishes your effective policy + model picker, and remembers the starting model — without touching your personal Claude Desktop installation or its claude.ai sign-in. It doesn't start the app: open **Claude (Splice)** from Applications or run `splice launch claude-desktop` (which does the same setup first if `on` hasn't run yet). Use `splice desktop off` to take the configuration back out.
+- **Primary 3P gateway mode (`splice desktop on --replace-default [--model <id>] [--yes]`):** Switches your main Claude Desktop installation onto Splice's `/door` instead (Chat, Cowork and the Code tab), with a confirmation that names the cost first. Policy overrides from **Settings -> Claude Code Desktop Policy** automatically reach every 3P profile on the door, primary and side-by-side alike.
+- **System-managed Desktop blocker:** If a system-managed Desktop file exists (`/etc/claude-desktop/managed-settings.json` on Linux, or managed preferences on macOS), both default `splice desktop on` and `splice desktop on --replace-default` refuse because system policy overrides the local `Claude-3p/configLibrary/` file.
 
 ---
 
@@ -88,7 +88,7 @@ curl -fsS -X PATCH \
 
 - **Fail-closed validation:** Any locked key, unknown key, wrong JSON type, out-of-range integer, or credentialed marketplace URL rejects the entire PATCH with `400` and `{ "error": "...", "keys": { ... } }`.
 - **Malformed overrides file:** If `desktop-policy-overrides.json` is invalid JSON on disk, `GET` reports `overrides_error` and `PATCH` returns `409 Conflict` until fixed or moved aside.
-- **Applied config location:** `~/.config/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/Claude-3p/configLibrary/<id>.json` (macOS).
+- **Applied config location:** by default, the isolated profile's `~/.config/claude-splice/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/claude-splice/Claude-3p/configLibrary/<id>.json` (macOS); with `--replace-default`, `~/.config/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/Claude-3p/configLibrary/<id>.json` (macOS).
 
 ---
 
@@ -135,8 +135,9 @@ Required keys:
 ```bash
 splice desktop                                 # mode, door, default model, picker, whether Desktop reloaded
 splice desktop --json                          # machine-readable Desktop state
-splice desktop on [--model <id>] [--yes]       # enable 3P gateway mode (then quit + reopen Desktop)
-splice desktop off                             # restore prior Desktop config (then quit + reopen Desktop)
+splice desktop on [--model <id>] [--yes]       # set up isolated Claude (Splice) gateway app (open it from Applications or `splice launch claude-desktop`)
+splice desktop on --replace-default [--model <id>] [--yes]  # switch your installed Claude Desktop onto splice (then quit + reopen Desktop)
+splice desktop off                             # take splice's configuration back out (then quit + reopen whichever app was on splice)
 splice desktop rotate-key                      # rotate Desktop key only (does not touch terminal or mgmt keys)
 splice desktop wrapper --check                 # check managed processWrapper and parentSettingsBehavior
 splice desktop wrapper --install               # merge managed processWrapper + parentSettingsBehavior with backup

@@ -38,6 +38,19 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
     }
 
+    // Dec 9, 2026, on the published 0.7.1: `splice doctor` warned about seatd on a new install whose regular app had
+    // a gateway configuration of the person's own applied, and an upgrade said nothing of Claude (Splice) to them.
+    @Test
+    fun `a regular app on the person's own configuration is no seatd warning and is still told of Claude (Splice)`() {
+        val theirs = bare().copy(desktop = desktop(mode = DesktopMode.OTHER))
+        assertEquals(ToolLevel.INFO, CapabilityTools(theirs).readings().single { it.name == "seatd" }.level)
+        val told = CapabilityGaps(theirs, claudeWrapped = false).all().map { it.text }
+        assertTrue(told.any { "Claude (Splice) gateway mode" in it }, told.toString())
+        val managed = bare().copy(desktop = desktop(mode = DesktopMode.OTHER).copy(managedDesktop = true))
+        val untold = CapabilityGaps(managed, claudeWrapped = false).all().map { it.text }
+        assertTrue(untold.none { "Claude (Splice) gateway mode" in it }, untold.toString())
+    }
+
     @Test
     fun `a Desktop setup without Claude Desktop warns, and never fails`() {
         val facts = bare().copy(desktop = desktop(program = null, mode = DesktopMode.APP))

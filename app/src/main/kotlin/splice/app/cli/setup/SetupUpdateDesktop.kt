@@ -69,13 +69,13 @@ internal class SetupUpdateDesktop(
      *  older Code-tab door. Never silently hides the offer when seatd is missing: explains that Desktop needs seatd
      *  and lets the user opt in to install seatd and enable Claude (Splice) right here. */
     suspend fun desktop(desktop: DesktopFacts?): SetupUpdate.Outcome {
-        val mode = desktop?.takeIf { it.program != null }?.mode
-        if (mode == null || mode !in INSTALLABLE_DESKTOP_MODES) return SetupUpdate.Outcome(SetupOffer.NOTHING)
-        val question = DESKTOP_QUESTIONS.getValue(mode)
+        if (desktop == null || !desktop.offersGateway()) return SetupUpdate.Outcome(SetupOffer.NOTHING)
+        val question = if (desktop.mode == DesktopMode.STANDARD) MOVE_QUESTION else TURN_ON_QUESTION
         frame.step(DESKTOP_REASSURANCE)
+        // Enter turns it on in every mode offered (Dec 9, 2026; only the move off the older door was Yes).
         return when {
             !seatd.installed() -> desktopNeedingSeatd()
-            !frame.confirm(question, mode == DesktopMode.STANDARD) -> SetupUpdate.Outcome(SetupOffer.DECLINED)
+            !frame.confirm(question, true) -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
                 SetupUpdate.Outcome(SetupOffer.DONE)
             else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
@@ -108,7 +108,7 @@ internal class SetupUpdateDesktop(
 
     private suspend fun desktopNeedingSeatd(): SetupUpdate.Outcome {
         frame.step("Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.")
-        val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", false)
+        val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", true)
         return when {
             !optIn -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             !seatd.apply(SeatdChoice.OPTED_IN) -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
@@ -119,10 +119,7 @@ internal class SetupUpdateDesktop(
     }
 }
 
-private val INSTALLABLE_DESKTOP_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)
+private const val MOVE_QUESTION =
+    "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode (`splice desktop on`)?"
 
-private val DESKTOP_QUESTIONS = mapOf(
-    DesktopMode.STANDARD to
-        "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode (`splice desktop on`)?",
-    DesktopMode.OFF to "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?",
-)
+private const val TURN_ON_QUESTION = "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"

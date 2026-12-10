@@ -191,7 +191,7 @@ splice upgrade --check: the newest release was not read (<reason>)
 2. **Plans to connect.** Plans already installed are named. `api-key`, `local` and `claude` are listed as `splice add …` commands, not ticked. Escape or Ctrl-C ends setup.
 3. For each ticked plan: which models to write, whether to keep their context windows, and whether to run one short live turn.
 4. **Optional side-by-side launchers:** `claude-splice` (`~/.local/bin/claude-splice`) and the Claude (Splice) app launcher, which is offered only where Claude Desktop is installed. None is ticked by default; cancelling ends setup.
-5. **Put all of Claude Desktop on splice** (default no). Asked only on a terminal, with Desktop installed and off or on the older door. A yes shows the cost and asks for confirmation (default yes).
+5. **Turn on Claude (Splice) gateway mode** (default yes). Asked only on a terminal, once a plan or provider is there to serve it, with Desktop installed and not run by splice: off, on the older door, or applying a configuration of your own in the regular app, which stays applied. Never asked beside a managed Desktop configuration.
 6. **Local model.** Asked only on Linux x86-64 with an NVIDIA card and no `bonsai` head (default no).
 7. **Share MCP servers between sessions?** (default yes). Asked only when `[daemon].mcp_share` isn't set yet. Then MCP import and harness sync, when there are servers to import or `agy`/`codex` is found.
 8. **Codex peer hooks**, when `codex` is found.
@@ -222,7 +222,7 @@ splice upgrade --check: the newest release was not read (<reason>)
 - Lays the Antigravity shim if it is missing or stale; a failure counts as an open item.
 - Offers seatd.
 - Offers the side-by-side launchers not installed yet.
-- Offers to put all of Desktop on splice. Where seatd is missing, it explains why and offers to install seatd and enable Desktop together.
+- Offers Claude (Splice) gateway mode (default yes) where Desktop is installed and splice doesn't run it. Where seatd is missing, it explains why and offers to install seatd and turn the mode on together (default yes).
 - Offers the managed-settings install, when the settings are missing.
 - Offers MCP import and harness sync, the Codex hooks, the Modes that are off and automatic updates.
 - Checks agy readiness: seatd, the managed policy, the shim, and the agy sign-in.

@@ -113,6 +113,21 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
         assertFalse(Files.exists(state.resolve("seatd.json")))
     }
 
+    @Test
+    fun `a seatd the person installed themselves is theirs, so nothing is offered, installed or recorded`() {
+        val bin = Files.createDirectories(home.resolve(".local/bin"))
+        val theirs = Files.writeString(bin.resolve("seatd"), "their own\n")
+        theirs.toFile().setExecutable(true)
+        Files.createSymbolicLink(bin.resolve("seatd-pipe"), Path.of("seatd"))
+
+        assertEquals(0, offer(answer = null))
+
+        assertEquals("their own\n", Files.readString(theirs))
+        assertFalse(Files.exists(share.resolve("seatd")), "splice laid a second seatd")
+        assertFalse(Files.exists(state.resolve("seatd.json")))
+        assertFalse("seatd" in said, said.toString())
+    }
+
     private fun offer(
         answer: Boolean?,
         version: String = "0.1.0",

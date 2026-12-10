@@ -4,20 +4,33 @@
 package splice.app.capability
 
 import splice.app.desktop.setup.DesktopMode
+import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
-import splice.lifecycle.seatd.SeatdInstaller
+import splice.lifecycle.seatd.SeatdAnswer
 import java.nio.file.Path
 
 /** Claude Desktop: its [program] (null when not installed), the [mode] splice has it in, whether `claude-splice`
  *  ([sideBySideCli]) and the `Claude (Splice)` app launcher ([sideBySideApp]) are installed, and what Claude Code's
- *  managed settings say for its Code tab ([managed], null where they were not read). */
+ *  managed settings say for its Code tab ([managed], null where they were not read). [managedDesktop] is whether a
+ *  managed Claude Desktop configuration exists, which decides every profile's provider, Claude (Splice)'s too. */
 internal data class DesktopFacts(
     val program: Path?,
     val mode: DesktopMode,
     val sideBySideCli: Boolean,
     val sideBySideApp: Boolean,
     val managed: WrapperSettings? = null,
-)
+    val managedDesktop: Boolean = false,
+) {
+    /** Whether Claude (Splice) gateway mode is there to offer: Desktop is installed and splice does not run it yet.
+     *  A configuration of the person's own applied in the regular app ([DesktopMode.OTHER], unmanaged) is no reason to
+     *  stay quiet, since Claude (Splice) keeps a profile of its own and leaves that one applied. Until Dec 9, 2026
+     *  the installer, `splice setup` and `splice setup --update` said nothing of Desktop to anyone who had one. */
+    fun offersGateway(): Boolean = program != null && when (mode) {
+        DesktopMode.OFF, DesktopMode.STANDARD -> true
+        DesktopMode.OTHER -> !managedDesktop
+        DesktopMode.APP, DesktopMode.SIDE_BY_SIDE -> false
+    }
+}
 
 /** The other harnesses: Antigravity's [agy] and [codex] on the PATH (null when absent), whether the Antigravity
  *  [geminiShim] is laid, the harnesses whose MCP file already points at splice ([synced]), and what `~/.codex/hooks.json`
@@ -40,5 +53,7 @@ internal data class Capabilities(
     val harness: HarnessFacts,
     val hub: HubFacts,
     val autoUpdate: Boolean?,
-    val seatd: SeatdInstaller.Location? = null,
+    val seatd: SeatdOnMachine.Found? = null,
+    val seatdReady: Boolean = false,
+    val seatdSaid: SeatdAnswer? = null,
 )

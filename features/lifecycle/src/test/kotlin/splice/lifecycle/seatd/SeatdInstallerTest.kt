@@ -68,6 +68,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         assertEquals(archives.notices, Files.readString(target.resolveSibling("THIRD_PARTY_NOTICES.md")))
         val screenLib = if (platform.linux) "libseatd_screen.so" else "libseatd_screen.dylib"
         assertTrue(Files.isRegularFile(target.resolveSibling(screenLib)))
+        assertEquals("splice\nsplice setup --update\n", Files.readString(target.resolveSibling(".managed-by")))
         assertEquals(target, Files.readSymbolicLink(bin.resolve("seatd")))
         assertEquals(target.resolveSibling("seat"), Files.readSymbolicLink(bin.resolve("seat")))
     }

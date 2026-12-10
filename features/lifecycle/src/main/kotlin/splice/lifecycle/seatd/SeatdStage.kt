@@ -19,6 +19,10 @@ import java.nio.file.attribute.PosixFilePermissions
 private val SEATD_BINARY_MODE = PosixFilePermissions.fromString("rwxr-xr-x")
 private val BIN_LINKS = listOf(SEATD_BINARY, SEAT_BINARY)
 
+// Who installed this seatd, then the command that updates it: what `seatd upgrade` says when it declines.
+private const val SEATD_MANAGED_FILE = ".managed-by"
+private const val SEATD_MANAGED_TEXT = "splice\nsplice setup --update\n"
+
 /** Only a verified archive is read. The complete version directory is published with one rename. */
 internal class SeatdStage(
     private val versions: SeatdVersions,
@@ -75,6 +79,9 @@ internal class SeatdStage(
         }
         Files.setPosixFilePermissions(payload.resolve(SEATD_BINARY), SEATD_BINARY_MODE)
         Files.createFile(payload.resolve(asset.receipt))
+        // seatd's own updater reads this and leaves the folder alone. Two updaters on one copy end with the older
+        // of their two builds over a database the newer one already changed.
+        Files.writeString(payload.resolve(SEATD_MANAGED_FILE), SEATD_MANAGED_TEXT)
         val rollback = publishDirectory(payload, location.path.parent, work, leftovers)
         SeatdBinLinks(versions.root, binDir).link(location.path.parent)
         return Result.Installed(location, versions.prune(location, rollback))

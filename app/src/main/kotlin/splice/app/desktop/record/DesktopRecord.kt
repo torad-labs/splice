@@ -45,6 +45,10 @@ internal data class DesktopRecord(
     /** The rows the door answered Desktop's last app-mode discovery with, kept across daemon restarts. */
     @SerialName("picker_read") val pickerRead: DesktopPickerRead? = null,
 ) {
+    /** Whether Desktop is on with nothing of splice's in the regular app's library: on through a profile beside it
+     *  (Claude (Splice)) or an older splice's environment-store door, and never through the regular app's own. */
+    fun onBeside(): Boolean = on && appLibrary == null
+
     /** Whether an app-mode request of Desktop's reached the door after splice last changed its configuration: Desktop
      *  reads its configuration only at launch, so it has been reopened since. */
     fun seenSinceWritten(): Boolean {

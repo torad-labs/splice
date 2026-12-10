@@ -143,11 +143,8 @@ internal class SetupCommand(
     }
 
     private fun offerDesktopGateway(desktop: DesktopFacts?, hasProvider: Boolean): Boolean {
-        val eligible = hasProvider &&
-            prompts.hasConsole() &&
-            desktop?.program != null &&
-            desktop.mode in setOf(DesktopMode.OFF, DesktopMode.STANDARD)
-        if (!eligible) return false
+        val offered = hasProvider && prompts.hasConsole() && desktop?.offersGateway() == true
+        if (desktop == null || !offered) return false
         frame.step(DESKTOP_REASSURANCE)
         val question = if (desktop.mode == DesktopMode.STANDARD) {
             "Move Claude Desktop from the older Code-tab door to Claude (Splice) gateway mode now " +
@@ -155,7 +152,8 @@ internal class SetupCommand(
         } else {
             "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
         }
-        return frame.confirm(question, false)
+        // Enter turns it on (Dec 9, 2026; it was No): Claude (Splice) leaves the regular app as it is.
+        return frame.confirm(question, true)
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {

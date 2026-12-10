@@ -43,17 +43,20 @@ internal class DesktopFactsRead(
             val launch = DesktopPrograms(TopologyStatePaths(env).of(topology).stateDir).launch
             managed?.reading(env)?.let { WrapperSettings(it, launch) }
         }.onFailure { HandledFailures.record("capability.desktop.managed_settings", it) }.getOrNull()
-        return DesktopFacts(program, mode(topology), cli, app, settings)
+        val (mode, managedDesktop) = mode(topology)
+        return DesktopFacts(program, mode, cli, app, settings, managedDesktop)
     }
 
     /** Desktop's mode as `splice doctor` reads it (DesktopLook): splice's record, in [topology]'s state folder, against
-     *  Desktop's library. */
-    private fun mode(topology: Topology?): DesktopMode = Cancellables.runCatchingBestEffort {
+     *  Desktop's library; and whether a managed Desktop configuration exists. */
+    private fun mode(topology: Topology?): Pair<DesktopMode, Boolean> = Cancellables.runCatchingBestEffort {
         val paths = TopologyStatePaths(env).of(topology)
-        DesktopAppMode(
+        val library = DesktopAppLibrary(DesktopAppConfig(env, osName))
+        val mode = DesktopAppMode(
             DesktopRecords(paths.desktopFile, LogSink { }),
-            DesktopAppLibrary(DesktopAppConfig(env, osName)),
+            library,
             DesktopPrograms(paths.stateDir),
         ).mode()
-    }.onFailure { HandledFailures.record("capability.desktop.mode", it) }.getOrDefault(DesktopMode.OFF)
+        mode to library.managed()
+    }.onFailure { HandledFailures.record("capability.desktop.mode", it) }.getOrDefault(DesktopMode.OFF to false)
 }

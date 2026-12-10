@@ -129,6 +129,44 @@ class DesktopSetupDaemonTest {
         }
     }
 
+    // Dec 9, 2026, on the published 0.7.1: with a gateway configuration of the person's own applied in the regular
+    // app, a default `on` set Claude (Splice) up and `GET /api/desktop` went on answering mode "other", "so it does not
+    // use splice". Mutant: ask the regular app's library before the profile beside it.
+    @Test
+    fun `Claude (Splice) is on beside a regular app that applies the person's own configuration, left as it was`(
+        @TempDir tmp: Path,
+    ) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val xdg = Files.createDirectories(tmp.resolve("config"))
+        val fixture = mapOf(
+            "HOME" to home.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+        )
+        val fixtureEnv = EnvReader { fixture[it] }
+        val library = Files.createDirectories(DesktopAppConfig(fixtureEnv).library)
+        val theirs = "0b7e3c1a-1111-4c2d-9e8f-123456789abc"
+        val meta = """{"appliedId":"$theirs","entries":[{"id":"$theirs","name":"Work Bedrock"}]}"""
+        Files.writeString(library.resolve("_meta.json"), meta)
+        Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
+        withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
+            assertEquals("other", get(mgmt, "/api/desktop").str("mode"))
+            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
+            val on = get(mgmt, "/api/desktop")
+            assertEquals("side_by_side", on.str("mode"))
+            assertTrue(on.str("mode_said").contains("your regular Claude Desktop stays untouched"), on.toString())
+            assertEquals(meta, Files.readString(library.resolve("_meta.json")))
+            assertEquals("""{"inferenceProvider":"bedrock"}""", Files.readString(library.resolve("$theirs.json")))
+            post(mgmt, "/api/desktop/off")
+            // Off again, the regular app's own configuration is what there is to say of Desktop.
+            val off = get(mgmt, "/api/desktop")
+            assertEquals("other", off.str("mode"))
+            assertEquals("Work Bedrock", off.str("other"))
+            assertEquals(meta, Files.readString(library.resolve("_meta.json")))
+        }
+    }
+
     @Test
     fun `POST api desktop publish populates inferenceModels into a newly created beside library`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))

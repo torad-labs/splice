@@ -11,7 +11,7 @@ import java.nio.file.Path
 
 internal const val SEATD_BINARY = "seatd"
 internal const val SEAT_BINARY = "seat"
-public const val SEATD_PIPE_BINARY: String = "seatd-pipe"
+internal const val SEATD_PIPE_BINARY: String = "seatd-pipe"
 
 internal val seatdBinaryNames = setOf(
     SEATD_BINARY,

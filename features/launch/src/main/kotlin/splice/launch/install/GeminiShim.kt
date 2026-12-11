@@ -6,6 +6,7 @@ import splice.client.wrap.UNWRAPPED_CLAUDE
 import splice.core.config.InstallPaths
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.install.SeatdOnMachine
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
@@ -30,7 +31,7 @@ public sealed class GeminiShimLaid {
 /** The Antigravity shim under [env]'s home, for [pipe] when it is installed. */
 public class GeminiShim(
     private val env: EnvReader,
-    private val pipe: Path? = InstallPaths(envReader = env).desktopPipe,
+    private val pipe: Path? = null,
 ) {
     /** Where the shim lives: `~/.local/lib/splice/gemini/claude`, as install.sh lays it. */
     public fun path(): Path = UserHome.dir(env).resolve(LIB_DIR).resolve(GEMINI_DIR).resolve(SHIM)
@@ -54,9 +55,18 @@ public class GeminiShim(
 
     private fun text(): String = buildString {
         appendLine("#!/bin/sh")
-        if (pipe != null) {
-            appendLine("pipe=${word(pipe)}")
+        val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
+        val fallbackPipe = InstallPaths(envReader = env).desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
+        if (resolvedPipe != null) {
+            appendLine("pipe=${word(resolvedPipe)}")
             appendLine("if [ -f \"\$pipe\" ] && [ -x \"\$pipe\" ]; then exec \"\$pipe\" --acp \"\$@\"; fi")
+        }
+        if (fallbackPipe != null) {
+            appendLine("fallback_pipe=${word(fallbackPipe)}")
+            appendLine(
+                "if [ -f \"\$fallback_pipe\" ] && [ -x \"\$fallback_pipe\" ]; then " +
+                    "exec \"\$fallback_pipe\" --acp \"\$@\"; fi",
+            )
         }
         val layout = InstallLayout()
         appendLine("local_claude=${word(layout.localBin(env).resolve("claude"))}")

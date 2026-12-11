@@ -392,7 +392,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. |
 | `code_mode_models` | string array | Also run native Code Mode for these upstream IDs (context suffix ignored); must list at least one nonblank ID when present. |
 | `zstd_request_body` | bool | Zstd-compress upstream request bodies; off when unset. |
-| `reasoning_effort` | bool | Send reasoning fields on Chat Completions; generic default true. |
+| `reasoning_effort` | bool | Send reasoning fields on Chat Completions; generic default true. `false` also takes the reasoning selector off the provider's models in Claude Desktop, which every model otherwise has. |
 | `chat_effort_vocabulary` | table | Explicit Chat effort mapping, below; unset keeps the existing policy. |
 | `stream_usage` | bool | Ask Chat Completions streams for usage. Unset, on for local, `command`-auth and Grok sign-in Chat profiles; off for generic hosted Chat. |
 | `replay_reasoning` | bool | Replay earlier assistant `reasoning_content` in translated Chat requests. Unset retains the local default (on) or the non-local dialect default. Set explicitly to opt in or out independently of discovery. |

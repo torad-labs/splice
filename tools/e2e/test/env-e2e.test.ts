@@ -340,7 +340,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       steps: [
         { match: "Install seatd? [y/N] ", reply: "n\n" },
         { match: "space ticks a row · enter continues", reply: "\r" },
-        { match: "Install seatd and enable Claude (Splice) gateway mode? [y/N] ", reply: "n\n" },
+        { match: "Install seatd and enable Claude (Splice) gateway mode? [Y/n] ", reply: "n\n" },
       ],
       trailingReplies: [
         { match: "space ticks a row · enter continues", reply: "\r" },

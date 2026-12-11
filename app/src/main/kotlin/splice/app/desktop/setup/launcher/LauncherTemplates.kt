@@ -56,13 +56,27 @@ internal object LauncherTemplates {
         appendLine(BUNDLE_MANAGED_COMMENT)
         appendLine("Name=$SIDE_BY_SIDE_APP_NAME")
         appendLine("Comment=Claude Desktop on Splice's gateway, every model")
-        appendLine("Exec=$spliceBin launch claude-desktop %U")
+        appendLine("Exec=${desktopExecArg(spliceBin.toString())} launch claude-desktop %U")
         appendLine("Icon=claude-desktop")
         appendLine("Type=Application")
         appendLine("StartupNotify=true")
         appendLine("StartupWMClass=$SIDE_BY_SIDE_WM_CLASS")
         appendLine("SingleMainWindow=true")
         appendLine("Categories=Utility;Development;")
+    }
+
+    /** Quotes a Freedesktop Desktop Entry Exec argument only when it carries characters that require quoting. */
+    private fun desktopExecArg(arg: String): String {
+        val pctSafe = arg.replace("%", "%%")
+        if (pctSafe.none { it in DESKTOP_EXEC_QUOTE_CHARS }) return pctSafe
+        return buildString {
+            append('"')
+            for (ch in pctSafe) {
+                if (ch in DESKTOP_EXEC_ESCAPE_CHARS) append('\\')
+                append(ch)
+            }
+            append('"')
+        }
     }
 
     fun currentJavaBin(): Path? =
@@ -147,6 +161,8 @@ internal object LauncherTemplates {
     }
 }
 
+private const val DESKTOP_EXEC_QUOTE_CHARS = " \t\n\"'\\><~|&;\$*?()#`="
+private const val DESKTOP_EXEC_ESCAPE_CHARS = "\"`\$\\"
 private const val PLIST_DOCTYPE =
     "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" " +
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"

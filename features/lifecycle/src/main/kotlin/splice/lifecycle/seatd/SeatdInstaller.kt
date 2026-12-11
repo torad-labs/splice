@@ -1,10 +1,13 @@
 package splice.lifecycle.seatd
 
 import splice.core.config.InstallPaths
+import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
+import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
 import java.io.IOException
 import java.nio.file.Files
@@ -15,6 +18,16 @@ private const val SEATD_INSTALL_LOCK = ".install.lock"
 
 /** Local availability and consented installation of the optional seatd bundle. */
 public interface SeatdCompanion {
+    /** The seatd this machine runs, wherever it came from: the person's own install, or a copy of splice's
+     *  (SeatdOnMachine). [installed] is only about this release's own copy. */
+    public fun onMachine(): SeatdOnMachine.Found? = installed()?.let {
+        SeatdOnMachine.Found(it.path, it.path.resolveSibling(SEATD_PIPE_BINARY), ours = true, version = it.version)
+    }
+
+    /** The Code tab can run through seatd now: this release's copy is here, or the person runs their own. An older
+     *  copy of splice's is neither, because the launchers name this release's. */
+    public fun ready(): Boolean = installed() != null || onMachine()?.ours == false
+
     /** A launchable bundle at the pinned version path, even if a same-version refresh failed. */
     public fun installed(): SeatdInstaller.Location?
 
@@ -53,6 +66,26 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         INSTALL_IN_PROGRESS,
     }
 
+    override fun onMachine(): SeatdOnMachine.Found? = SeatdOnMachine(env).find()
+
+    override fun ready(): Boolean = SeatdPins.current()?.let { ready(it, SeatdPlatform()) }
+        ?: (onMachine()?.ours == false)
+
+    internal fun ready(pin: SeatdPin, platform: SeatdPlatform): Boolean =
+        installed(pin, platform) != null || satisfiesOutsidePin(pin)
+
+    private fun satisfiesOutsidePin(pin: SeatdPin): Boolean {
+        val found = onMachine() ?: return false
+        return !found.ours || hasNewerStoreVersion(found, pin.version)
+    }
+
+    /** A newer copy already in splice's store (for example after `splice upgrade --rollback`) must stay in place
+     *  rather than being treated as missing or downgraded over a migrated `seatd.db`. */
+    private fun hasNewerStoreVersion(found: SeatdOnMachine.Found, pinVersion: String): Boolean =
+        found.version?.takeIf(ReleaseDirectories::isVersion)?.let {
+            ReleaseDirectories.isVersion(pinVersion) && ReleaseOrder(it) > ReleaseOrder(pinVersion)
+        } == true
+
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }
 
@@ -74,7 +107,9 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     internal fun current(pin: SeatdPin, platform: SeatdPlatform): Boolean {
         val asset = pin.takeIf(SeatdPin::reviewed)?.download(platform) ?: return false
         val versions = versions(platform)
-        return versions.matches(versions.location(pin.version), asset)
+        val found = onMachine()
+        return versions.matches(versions.location(pin.version), asset) ||
+            (found != null && found.ours && hasNewerStoreVersion(found, pin.version))
     }
 
     internal fun install(

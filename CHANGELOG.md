@@ -1,5 +1,14 @@
 # Changelog
 
+## splice v0.7.2: single `seatd` discovery, host-state reconciliation, Desktop effort selector, and `seatd` 0.1.1 - 2026-12-10
+
+### Highlights
+- **One `seatd` resolver across CLI, daemon, doctor, and launchers (#1012, #1013, #1014).** Every place that runs `seatd`, writes a launcher, or reports status now resolves through `SeatdOnMachine` — finding the user's own `seatd` on `PATH` and canonical user/OS bin directories (`~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) before Splice's own store, asking it for its version and capabilities via `seatd version --json`, never replacing or relinking an externally installed `seatd`, and marking Splice-managed copies with `.managed-by` so `seatd upgrade` leaves them to Splice.
+- **Host-state reconciliation across real machine layouts and upgrades (#1014).** Automatic Desktop setup refuses to overwrite foreign `processWrapper` entries (only explicit `splice desktop wrapper --install` replaces them, with backup/restore and sudo rollback), `desktop-launch` and `GeminiShim` resolve `seatd-pipe` dynamically with live fallback, `desktop-credential` / `desktop-mcp` fall back to the live `splice` shim if Java moves, cold-start model publication retries HTTP `503` up to 12 s, `splice desktop off` cleans both primary and isolated `Claude (Splice)` profiles, `[daemon] state_dir`, `[daemon] control_port`, and `[desktop] code_config_dir` / `CLAUDE_CONFIG_DIR` are honored consistently, `install.sh` runs upgrade aftercare without double-fetching `seatd` or interrupting a live daemon, and `splice upgrade --rollback` runs aftercare on the restored build.
+- **Desktop effort selector for every served model (#1011).** Every served model now declares its reasoning effort levels in Desktop's `inferenceModels` so the effort selector appears automatically in Claude Desktop.
+- **Isolated `Claude (Splice)` onboarding default (#1003, #1004).** Defaults the isolated `Claude (Splice)` gateway offer to yes and prevents regular `Claude.app` configuration from hiding it.
+- **Bundled `seatd` updated to `v0.1.1` (torad-labs/seatd#55, torad-labs/seatd#58).** Ships static capability reporting in `seatd version --json`, self-updating `seatd upgrade` / `--rollback` for standalone installs, and Linux session-containment fallback on systemd-less containers/WSL when `SEATD_ALLOW_UNCAPPED=1` is set.
+
 ## splice v0.7.1: default `claude-splice` CLI, macOS Applications launcher, Desktop gateway self-healing, and native Code compaction caps - 2026-12-06
 
 ### Highlights

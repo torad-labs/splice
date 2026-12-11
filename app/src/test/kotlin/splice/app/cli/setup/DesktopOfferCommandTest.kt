@@ -187,20 +187,123 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             assertTrue(desktopEnabled, said.toString())
         }
 
-    private fun desktop(mode: DesktopMode, program: Path? = Path.of("/usr/bin/claude-desktop")) = DesktopFacts(
+    // Dec 9, 2026: Enter was No at both questions, so an install left Claude (Splice) gateway mode off unless the
+    // person typed y. Mutant: default either question to No again.
+    @Test
+    fun `Enter at the offer turns Claude (Splice) gateway mode on, and runs setup first where no provider is`() =
+        inHome {
+            val said = StringBuilder()
+            var desktopEnabled = false
+            val withProvider = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = null),
+                seatd = SeatdRehearsal(env).installer(),
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn {
+                    desktopEnabled = true
+                    true
+                },
+                setupRunner = SetupFallback { error("a provider is connected already") },
+            )
+            assertEquals(0, withProvider.run(showOnly = false))
+            assertTrue(desktopEnabled, said.toString())
+
+            var setupRan = false
+            val fresh = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = null),
+                seatd = SeatdRehearsal(env).installer(),
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
+                providersProbe = ProvidersConfiguredProbe { false },
+                desktopOn = DesktopOn { error("needs a provider first") },
+                setupRunner = SetupFallback {
+                    setupRan = true
+                    true
+                },
+            )
+            assertEquals(0, fresh.run(showOnly = false))
+            assertTrue(setupRan, said.toString())
+        }
+
+    // Dec 9, 2026, on the published 0.7.1: someone with a gateway configuration of their own applied in the regular app
+    // was told nothing of Desktop by the installer, though Claude (Splice) leaves that configuration applied. A managed
+    // configuration decides Claude (Splice)'s provider too, so there is still nothing to offer beside one.
+    @Test
+    fun `a configuration of the person's own in the regular app gets the offer, and a managed one does not`() =
+        inHome {
+            val said = StringBuilder()
+            var desktopEnabled = false
+            val theirs = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = true),
+                seatd = SeatdRehearsal(env).installer(),
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OTHER) },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn {
+                    desktopEnabled = true
+                    true
+                },
+                setupRunner = SetupFallback { error("a provider is connected already") },
+            )
+            assertEquals(0, theirs.run(showOnly = false))
+            assertTrue("your regular Claude Desktop and claude.ai sign-in stay untouched" in said, said.toString())
+            assertTrue("Turn on Claude (Splice) gateway mode now" in said, said.toString())
+            assertTrue(desktopEnabled, said.toString())
+
+            said.clear()
+            val managed = DesktopOfferCommand(
+                env = env,
+                prompts = prompts(said, console = true, answer = true),
+                seatd = SeatdRehearsal(env).installer(),
+                desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OTHER, managedDesktop = true) },
+                providersProbe = ProvidersConfiguredProbe { true },
+                desktopOn = DesktopOn { error("a managed configuration decides Desktop's provider") },
+                setupRunner = SetupFallback { error("not expected") },
+            )
+            assertEquals(0, managed.run(showOnly = false))
+            assertEquals("", said.toString())
+        }
+
+    // `splice desktop on` refuses with no provider in the door, so a piped install on a new machine names the command
+    // that gets there. Mutant: name `splice desktop on` alone, as it did until Dec 9, 2026.
+    @Test
+    fun `an install with no terminal and no provider yet names splice setup as the way to turn Desktop on`() = inHome {
+        val said = StringBuilder()
+        val cmd = DesktopOfferCommand(
+            env = env,
+            prompts = prompts(said, console = false, answer = false),
+            seatd = SeatdRehearsal(env).installer(),
+            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
+            providersProbe = ProvidersConfiguredProbe { false },
+            desktopOn = DesktopOn { error("must not run non-interactively") },
+            setupRunner = SetupFallback { error("must not run non-interactively") },
+        )
+        assertEquals(0, cmd.run(showOnly = true))
+        assertTrue("run: splice setup (it connects a provider" in said, said.toString())
+        assertFalse("run: splice desktop on" in said, said.toString())
+    }
+
+    private fun desktop(
+        mode: DesktopMode,
+        program: Path? = Path.of("/usr/bin/claude-desktop"),
+        managedDesktop: Boolean = false,
+    ) = DesktopFacts(
         program = program,
         mode = mode,
         sideBySideCli = false,
         sideBySideApp = false,
+        managedDesktop = managedDesktop,
     )
 
-    private fun prompts(said: StringBuilder, console: Boolean, answer: Boolean): SetupPrompts = SetupPrompts(
+    /** [answer] is what the person types at each question; null is Enter, which takes the question's default. */
+    private fun prompts(said: StringBuilder, console: Boolean, answer: Boolean?): SetupPrompts = SetupPrompts(
         frame = WizardFrame(
             out = said,
-            ask = ConfirmPrompt { question, _ ->
+            ask = ConfirmPrompt { question, default ->
                 said.appendLine(question)
                 if (!console) error("must not prompt when non-interactive")
-                answer
+                answer ?: default
             },
         ),
         spinner = Spinner(tty = false),

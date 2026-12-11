@@ -1,6 +1,8 @@
 // Guided Claude Desktop onboarding offer shared by interactive `install.sh` and `splice upgrade --aftercare`.
 // Reassures users up front that enabling Desktop support preserves their default setup and reverts cleanly via
 // `splice desktop off`, then installs seatd (if missing), enables Desktop, and installs the Code-tab wrapper.
+// Enter turns Claude (Splice) gateway mode on (Dec 9, 2026; it was No): the mode keeps a profile of its own and leaves
+// the regular app as it is, so on is what an install lands on. Nothing here opens the app: the person does.
 package splice.app.cli.setup
 
 import splice.app.capability.CapabilityLook
@@ -55,20 +57,17 @@ internal class DesktopOfferCommand(
 
     suspend fun run(showOnly: Boolean, quietWhenUnattended: Boolean = false): Int {
         val desktop = desktopProbe.read()
-        if (desktop.program == null || desktop.mode !in OFFERABLE_MODES) return 0
+        if (!desktop.offersGateway()) return 0
+        val hasProviders = providersProbe.hasProviders()
         if (showOnly || !prompts.hasConsole()) {
             if (!quietWhenUnattended) {
                 prompts.frame.step("Claude Desktop detected. $DESKTOP_REASSURANCE")
-                prompts.frame.step("To turn on Claude Desktop support later, run: splice desktop on")
+                prompts.frame.step(if (hasProviders) TURN_ON_LATER else SETUP_TURNS_ON)
             }
             return 0
         }
         prompts.frame.step(DESKTOP_REASSURANCE)
-        return if (providersProbe.hasProviders()) {
-            offerEnableNow(desktop.mode)
-        } else {
-            offerSetupForDesktop()
-        }
+        return if (hasProviders) offerEnableNow(desktop.mode) else offerSetupForDesktop()
     }
 
     private suspend fun offerEnableNow(mode: DesktopMode): Int {
@@ -79,7 +78,7 @@ internal class DesktopOfferCommand(
             DesktopMode.OFF, DesktopMode.APP, DesktopMode.SIDE_BY_SIDE, DesktopMode.OTHER ->
                 "Turn on Claude (Splice) gateway mode now (`splice desktop on`)?"
         }
-        if (!prompts.frame.confirm(question, false)) {
+        if (!prompts.frame.confirm(question, true)) {
             prompts.frame.step("Left Claude Desktop unchanged; run `splice desktop on` anytime.")
             return 0
         }
@@ -100,7 +99,7 @@ internal class DesktopOfferCommand(
     private suspend fun offerSetupForDesktop(): Int {
         val runNow = prompts.frame.confirm(
             "Run `splice setup` now to connect a provider and turn on Claude Desktop support?",
-            false,
+            true,
         )
         if (runNow) {
             Cancellables.runCatchingBestEffort { setupRunner.run() }.onFailure { failure ->
@@ -117,4 +116,9 @@ internal class DesktopOfferCommand(
     }
 }
 
-private val OFFERABLE_MODES = setOf(DesktopMode.OFF, DesktopMode.STANDARD)
+// What an install with no terminal to ask on says next, once a provider is connected.
+private const val TURN_ON_LATER = "To turn on Claude Desktop support later, run: splice desktop on"
+
+// The same with no provider connected yet, where `splice desktop on` would refuse: setup connects one, then asks.
+private const val SETUP_TURNS_ON = "To turn on Claude Desktop support, run: splice setup (it connects a provider, " +
+    "then turns on Claude (Splice) gateway mode)"

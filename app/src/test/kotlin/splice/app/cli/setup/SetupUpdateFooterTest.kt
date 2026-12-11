@@ -166,6 +166,22 @@ class SetupUpdateFooterTest {
         assertTrue("${GREEN}Up to date.$RESET" in said, said)
     }
 
+    // Dec 9, 2026: Enter was No here, so the checkup left Claude (Splice) gateway mode off unless the person typed y.
+    // Mutant: default the question to No again.
+    @Test
+    fun `Enter at the checkup's Desktop question turns Claude (Splice) gateway mode on`(@TempDir home: Path) {
+        var enabled = false
+        val said = runDesktopOutcome(
+            home,
+            confirmDesktop = null,
+            desktopOn = {
+                enabled = true
+                true
+            },
+        )
+        assertTrue(enabled, said)
+    }
+
     @Test
     fun `activating desktop exposes a managed-settings gap and reports it as open`(@TempDir home: Path) {
         val said = StringBuilder()
@@ -270,13 +286,14 @@ class SetupUpdateFooterTest {
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said.toString())
     }
 
-    private fun runDesktopOutcome(home: Path, confirmDesktop: Boolean, desktopOn: DesktopOn): String {
+    /** [confirmDesktop] is the person's answer at the Desktop question; null is Enter, which takes its default. */
+    private fun runDesktopOutcome(home: Path, confirmDesktop: Boolean?, desktopOn: DesktopOn): String {
         val said = StringBuilder()
         UserHome.within(home) {
             seedToml(home)
             val env = EnvReader { null }
-            val ask = ConfirmPrompt { question, _ ->
-                if ("Claude (Splice) gateway mode" in question) confirmDesktop else true
+            val ask = ConfirmPrompt { question, default ->
+                if ("Claude (Splice) gateway mode" in question) confirmDesktop ?: default else true
             }
             val prompts = SetupPrompts(
                 frame = WizardFrame(out = said, ask = ask),

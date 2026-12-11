@@ -38,13 +38,19 @@ internal class ManagedSettingsInstaller(
     internal val windows: Boolean = osName.lowercase().startsWith("windows")
     internal val priorStore: ManagedSettingsPriorStore = ManagedSettingsPriorStore(stateDir)
 
-    /** Installs or merges `processWrapper` and `parentSettingsBehavior: "merge"` for [launch]. */
-    fun install(launch: Path, allowSudo: Boolean = true): ManagedInstallResult {
+    /** Installs or merges `processWrapper` and `parentSettingsBehavior: "merge"` for [launch]. When [replaceForeign] is
+     *  false (automatic installs from `desktop on` or side-by-side launch), an existing non-Splice `processWrapper` is
+     *  never overwritten silently. */
+    fun install(
+        launch: Path,
+        allowSudo: Boolean = true,
+        replaceForeign: Boolean = true,
+    ): ManagedInstallResult {
         val reading = managed.reading(env)
         val wrapper = WrapperSettings(reading, launch)
         if (wrapper.right) return ManagedInstallResult.AlreadyCurrent(managed.file)
         return try {
-            when (val plan = buildPlan(reading, wrapper, launch)) {
+            when (val plan = buildPlan(reading, wrapper, launch, replaceForeign)) {
                 is WritePlan.Manual ->
                     ManagedInstallResult.ManualRequired(plan.file, plan.reason, manualCommands(launch))
                 is WritePlan.Ready -> applyPlan(plan, launch, allowSudo)
@@ -85,17 +91,19 @@ internal class ManagedSettingsInstaller(
         }
     }
 
-    private fun buildPlan(reading: ManagedReading, wrapper: WrapperSettings, launch: Path): WritePlan {
+    private fun buildPlan(
+        reading: ManagedReading,
+        wrapper: WrapperSettings,
+        launch: Path,
+        replaceForeign: Boolean,
+    ): WritePlan {
         val dropInConflict = wrapper.edits().keys.any { it != managed.file }
         val state = reading.state
         val mainBlocked = state == ManagedFile.Unreadable || state is ManagedFile.Unlistable
         return when {
-            mainBlocked || dropInConflict -> dropInPlan(launch, mainBlocked)
-            state is ManagedFile.Read -> {
-                val merged = mergeJson(state.settings, launch)
-                val prior = priorStore.capture(managed.file, state.settings, launch)
-                WritePlan.Ready(managed.file, backupFor(managed.file), merged, dropIn = false, prior = prior)
-            }
+            mainBlocked || dropInConflict -> dropInPlan(launch, mainBlocked, replaceForeign)
+            state is ManagedFile.Read ->
+                planExisting(PlanTarget(managed.file, dropIn = false), state.settings, launch, replaceForeign)
             else -> {
                 val merged = INSTALL_JSON.encodeToString(JsonObject.serializer(), wrapper.wanted()) + "\n"
                 val prior = priorStore.capture(managed.file, existing = null, launch = launch)
@@ -104,7 +112,26 @@ internal class ManagedSettingsInstaller(
         }
     }
 
-    private fun dropInPlan(launch: Path, mainBlocked: Boolean): WritePlan {
+    private fun planExisting(
+        target: PlanTarget,
+        existing: JsonObject,
+        launch: Path,
+        replaceForeign: Boolean,
+    ): WritePlan {
+        val foreign = if (replaceForeign) null else priorStore.foreignWrapper(target.file, existing, launch)
+        if (foreign != null) {
+            return WritePlan.Manual(
+                target.file,
+                "${target.file} already sets processWrapper to '$foreign' (not owned by Splice); " +
+                    "run `splice desktop wrapper --install` to replace it with backup and automatic restore",
+            )
+        }
+        val backup = if (target.existed) backupFor(target.file) else null
+        val prior = priorStore.capture(target.file, existing.takeIf { target.existed }, launch)
+        return WritePlan.Ready(target.file, backup, mergeJson(existing, launch), dropIn = target.dropIn, prior = prior)
+    }
+
+    private fun dropInPlan(launch: Path, mainBlocked: Boolean, replaceForeign: Boolean): WritePlan {
         val dropInDir = managed.file.parent?.resolve(MANAGED_DROP_IN_FOLDER)
         if (dropInDir == null || !Files.isDirectory(dropInDir)) {
             val why = if (mainBlocked) {
@@ -120,9 +147,7 @@ internal class ManagedSettingsInstaller(
         return if (existing == null) {
             WritePlan.Manual(target, "$target exists but could not be parsed as a JSON object")
         } else {
-            val backup = if (existed) backupFor(target) else null
-            val prior = priorStore.capture(target, existing.takeIf { existed }, launch)
-            WritePlan.Ready(target, backup, mergeJson(existing, launch), dropIn = true, prior = prior)
+            planExisting(PlanTarget(target, dropIn = true, existed = existed), existing, launch, replaceForeign)
         }
     }
 
@@ -157,11 +182,15 @@ internal class ManagedSettingsInstaller(
             writeManagedFile(staged, plan.json)
             val backup = plan.backup?.takeIf { Files.exists(plan.target) }
             val command = ManagedSettingsOs.buildSudoCommand(plan.target, staged, backup)
+            val priorBefore = priorStore.find(plan.target)
             priorStore.save(plan.target, plan.prior)
             val exit = runner(command)
             if (exit.code == 0) {
                 ManagedInstallResult.Installed(plan.target, backup, usedSudo = true, dropIn = plan.dropIn)
             } else {
+                val live = plan.target.takeIf(Files::isRegularFile)?.let(::readJsonObject)
+                    ?.let { JsonScalars.str(it, PROCESS_WRAPPER_KEY) }
+                priorStore.restoreIfUnchanged(plan.target, launch, live, priorBefore)
                 val detail = exit.output.trim().ifEmpty { "sudo exited with code ${exit.code}" }
                 ManagedInstallResult.Failed(plan.target, detail, manualCommands(launch))
             }
@@ -199,6 +228,8 @@ internal class ManagedSettingsInstaller(
     internal fun writeManagedFile(path: Path, text: String) {
         SecureFile.writeAtomic(path, text, MANAGED_FILE_MODE)
     }
+
+    private data class PlanTarget(val file: Path, val dropIn: Boolean, val existed: Boolean = true)
 
     private sealed class WritePlan {
         data class Ready(

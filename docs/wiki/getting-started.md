@@ -152,7 +152,7 @@ splice setup
 | 2. Plans to connect | A tick list: `codex` (ChatGPT), `grok`, `kimi`, `muse`, `deepseek`, `openrouter`. A row starts ticked when splice already holds its sign-in or key, or the vendor's own app is signed in. A plan already in `splice.toml` shows as `already installed`. Escape or Ctrl-C ends setup. It then names the three kinds added by command: `splice add claude`, `splice add api-key --name NAME --base-url URL` and `splice add local --name NAME --base-url URL --model ID:WINDOW` | per plan, what `splice add <plan> --yes` writes: a provider and head in `splice.toml`, and for a key plan an API key in `~/.config/splice/keys.toml` (0600) |
 | 3. Models | For each ticked plan, which of its models to write and their context windows, and whether to run one short live turn against it once it is up (default no) | the `--model id:window` rows of that plan's `splice add` |
 | 4. Launchers | `claude-splice` command in `~/.local/bin` (pre-selected by default on Linux and macOS), and, where Claude Desktop is installed, the `Claude (Splice)` app launcher in your applications folder (pre-selected on macOS) | the chosen links and launcher |
-| 5. Claude Desktop | Only where Desktop is installed and off Splice (or on the older Code-tab door): put all of Desktop on Splice with `splice desktop on`? (default no, with a second confirmation that names what it costs) | what `splice desktop on` writes, then the managed `processWrapper` offer |
+| 5. Claude Desktop | Only where Desktop is installed and Splice doesn't run it yet (off, on the older Code-tab door, or with a configuration of your own applied in the regular app; never beside a managed one): turn on Claude (Splice) gateway mode with `splice desktop on`? (default yes; your regular Desktop stays as it is, and nothing opens the app) | what `splice desktop on` writes, then the managed `processWrapper` offer |
 | 6. Local model | Only on Linux x86-64 with an NVIDIA card and no `bonsai` head yet: hand the card to `rig`, which downloads about 9 GB (about 18 GB of disk in all), writes a systemd user unit and starts the runtime (default no) | `rig`'s files under `~/.local/share/rig`, a `bonsai` head |
 | 7. MCP | Share MCP servers between sessions, which uses less memory (default yes; not asked when `[daemon] mcp_share` is already set), then, only when there is something to bring in or `agy` or `codex` is present, an opt-in import of MCP servers you already have and a sync to the harnesses you pick | `[daemon] mcp_share`, the hub's systemd units when sharing is on, the Splice MCP registry and the harness files (backed up first). See [MCP hub and sync](mcp-hub-and-sync.md) |
 | 8. Codex peer hooks | Only when `codex` is installed: install (default no) or migrate (default yes) the peer hooks in `~/.codex/hooks.json` | the hooks, with the old file kept as `hooks.json.bak` |
@@ -163,7 +163,7 @@ splice setup
 
 After you confirm, setup does the work in this order: it writes the starter `splice.toml` if there is none and links the commands, adds each plan, restarts the daemon once after the last one, and retires the command each `splice add` linked, because a plan's models run in `claude` through the Splice gateway (`/model`) and custom head commands are deprecated (`splice claude restore <name>` brings one back). It then installs the chosen launchers, the local model, `seatd`, the MCP and hook choices, the modes and the auto-update flag, turns Desktop on, offers the managed `processWrapper` policy, and checks `agy`'s readiness. Last come a sign-in prompt for each plan that still needs one, the optional live turns, and `splice doctor`, which runs whether or not you connected a plan. It closes with the next command to type (`splice launch claude`, or `claude-splice` when setup linked it) and the one anonymous request splice makes by itself, an hourly price-table fetch that `refresh_prices = false` under `[daemon]` turns off.
 
-Your own `claude` and Claude Desktop stay on your personal account. Setup names `splice desktop on` for putting all of Claude Desktop on Splice instead. Claude's models on your own Claude plan run on a head of their own, which is deprecated, added with `splice add claude`.
+Your own `claude` and Claude Desktop stay on your personal account. Setup offers `splice desktop on` for an isolated Claude (Splice) gateway app beside your personal Desktop; run `splice desktop on --replace-default` yourself to put all of Claude Desktop on Splice instead. Claude's models on your own Claude plan run on a head of their own, which is deprecated, added with `splice add claude`.
 
 ### `splice setup --update`
 
@@ -176,7 +176,7 @@ splice setup --update
 1. **Upkeep, no question.** The Antigravity shim is laid where it is missing or stale (`Laid the Antigravity shim at <path>`).
 2. **`seatd`**, when it is not installed (default no).
 3. **Launchers** you do not have yet: `claude-splice` and the `Claude (Splice)` app.
-4. **Claude Desktop on Splice** (`splice desktop on`), or a move off the older Code-tab door. With no `seatd` it offers to install it and enable Desktop together.
+4. **Claude (Splice) gateway mode** (`splice desktop on`), or a move off the older Code-tab door (default yes). With no `seatd` it offers to install it and turn the mode on together (default yes).
 5. **Managed `processWrapper` policy**, when Claude Code's managed settings do not name both keys: install or merge it now (what `splice desktop wrapper --install` does, with a backup and `sudo` where needed), show the commands, or skip ([Claude Desktop](claude-desktop.md#managed-code-tab-launcher)).
 6. **MCP import and harness sync.**
 7. **Codex peer hooks**, installed or migrated.
@@ -192,7 +192,7 @@ The one gap it only reports is systemd for the MCP hub, a program splice doesn't
 
 | What needs `seatd` | Without it |
 | --- | --- |
-| `splice desktop on` (all of Claude Desktop on Splice) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
+| `splice desktop on` (Claude (Splice) gateway mode, or all of Claude Desktop on Splice with `--replace-default`) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
 | Gemini through Antigravity and live `set_model` switching in the Code tab | both stay off; `splice doctor` and `splice setup --update` say that `seatd` is missing |
 | `splice launch claude` (a named seat with peer registration), and its `--name`, `--detach`, `--brief` and `--json` options; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options) | plain `splice launch claude` prints `seatd is not installed (run 'splice setup --update' or 'splice desktop on'); launching claude directly` and runs Claude Code directly; the four options refuse with `seatd is not installed` and exit 1. `--direct` always skips `seatd` |
 | `splice session list`, `read`, `screen`, `stop` and `resume` | each prints `seatd is not installed; run 'splice setup --update' or 'splice desktop on' to install it` and exits 1 |
@@ -219,7 +219,7 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 | `install.sh` | only when it runs in a terminal with input and output both attached (`bash install.sh`), not when piped from `curl`. It runs `splice offer-seatd-pipe`, the installer's hand-off to the same offer and record that setup uses, with `--show` to explain only |
 | `splice setup` | step 11 of the guided flow |
 | `splice setup --update` | step 2, and again as part of putting Desktop on Splice |
-| `splice desktop on` | before it changes Desktop (`Install seatd? [Y/n]`) |
+| `splice desktop on` | before it changes Desktop (`Install seatd? [y/N]`) |
 | `splice launch claude-desktop` | before the first side-by-side launch, in a terminal |
 | `splice upgrade` | no question: when you opted in earlier and an older `seatd` is installed, the upgrade's aftercare installs the version the new release pins |
 

@@ -191,7 +191,7 @@ splice upgrade --check: the newest release was not read (<reason>)
 2. **Plans to connect.** Plans already installed are named. `api-key`, `local` and `claude` are listed as `splice add …` commands, not ticked. Escape or Ctrl-C ends setup.
 3. For each ticked plan: which models to write, whether to keep their context windows, and whether to run one short live turn.
 4. **Optional side-by-side launchers:** `claude-splice` (`~/.local/bin/claude-splice`) and the Claude (Splice) app launcher, which is offered only where Claude Desktop is installed. None is ticked by default; cancelling ends setup.
-5. **Put all of Claude Desktop on splice** (default no). Asked only on a terminal, with Desktop installed and off or on the older door. A yes shows the cost and asks for confirmation (default yes).
+5. **Turn on Claude (Splice) gateway mode** (default yes). Asked only on a terminal, once a plan or provider is there to serve it, with Desktop installed and not run by splice: off, on the older door, or applying a configuration of your own in the regular app, which stays applied. Never asked beside a managed Desktop configuration.
 6. **Local model.** Asked only on Linux x86-64 with an NVIDIA card and no `bonsai` head (default no).
 7. **Share MCP servers between sessions?** (default yes). Asked only when `[daemon].mcp_share` isn't set yet. Then MCP import and harness sync, when there are servers to import or `agy`/`codex` is found.
 8. **Codex peer hooks**, when `codex` is found.
@@ -222,7 +222,7 @@ splice upgrade --check: the newest release was not read (<reason>)
 - Lays the Antigravity shim if it is missing or stale; a failure counts as an open item.
 - Offers seatd.
 - Offers the side-by-side launchers not installed yet.
-- Offers to put all of Desktop on splice. Where seatd is missing, it explains why and offers to install seatd and enable Desktop together.
+- Offers Claude (Splice) gateway mode (default yes) where Desktop is installed and splice doesn't run it. Where seatd is missing, it explains why and offers to install seatd and turn the mode on together (default yes).
 - Offers the managed-settings install, when the settings are missing.
 - Offers MCP import and harness sync, the Codex hooks, the Modes that are off and automatic updates.
 - Checks agy readiness: seatd, the managed policy, the shim, and the agy sign-in.
@@ -393,7 +393,7 @@ Any word after `splice launch` other than `claude` or `claude-desktop` prints us
 
 ### `splice session`
 
-`splice session` lists and controls the seats seatd runs for splice, by seat name, without your typing `seatd` yourself. splice looks for `seatd` in its own managed seatd folder first, then on `PATH`, then in the bin folder. [SessionCommand.kt](../../app/src/main/kotlin/splice/app/cli/session/SessionCommand.kt); [SeatdLocator.kt](../../app/src/main/kotlin/splice/app/cli/session/SeatdLocator.kt)
+`splice session` lists and controls the seats seatd runs for splice, by seat name, without your typing `seatd` yourself. splice runs the `seatd` this machine runs: the first on your `PATH` or in the bin folder, which is your own install when you have one, and otherwise splice's own copy. Every part of splice asks the same place, so `splice doctor`, the console, `splice session` and the Desktop launchers agree on which `seatd` that is ([Your own seatd](claude-desktop.md#your-own-seatd)). [SessionCommand.kt](../../app/src/main/kotlin/splice/app/cli/session/SessionCommand.kt); [SeatdOnMachine.kt](../../core/src/main/kotlin/splice/core/install/SeatdOnMachine.kt)
 
 ```bash
 splice session list
@@ -414,20 +414,21 @@ A seat's status is `exited` when its process ended, otherwise the activity seatd
 
 ### Claude Desktop: `splice desktop`
 
-`splice desktop` puts all of Claude Desktop (Chat, Cowork and the Code tab) on splice's door, or takes it back off. It also reports what is set up. `on`, `off`, `rotate-key` and the bare or `--json` status ask the running daemon through the management key on disk, and start the daemon if none is running. `credential`, `launch`, `acp` and `wrapper` work without a daemon. See [Claude Desktop on splice](claude-desktop.md#claude-desktop-on-splice).
+`splice desktop` sets up an isolated **Claude (Splice)** gateway app beside your regular Desktop, or, with `--replace-default`, puts all of Claude Desktop (Chat, Cowork and the Code tab) on splice's door directly; either way `off` takes it back off. It also reports what is set up. `on`, `off`, `rotate-key` and the bare or `--json` status ask the running daemon through the management key on disk, and start the daemon if none is running. `credential`, `launch`, `acp` and `wrapper` work without a daemon. See [Claude Desktop on splice](claude-desktop.md#claude-desktop-on-splice).
 
 ```bash
 splice desktop                    # status in words
 splice desktop --json             # the same as JSON
-splice desktop on --model claude-opus-5-5 --yes
+splice desktop on --model claude-opus-5-5 --yes      # isolated Claude (Splice) app; --yes is a no-op here
+splice desktop on --replace-default --model claude-opus-5-5 --yes
 splice desktop off
 splice desktop wrapper --check
 ```
 
 | Invocation | Arguments, defaults and effect | Source |
 | --- | --- | --- |
-| `splice desktop [--json]` | Reads `GET /api/desktop`. Text lists, in order: Desktop's mode (plus a "quit and reopen" note when Desktop hasn't read the latest change), the door address, the default model, the models, the providers left out with their reasons, each feature in the current mode (`standard` unless Desktop is in app mode), and the last turn sent. `--json` prints the daemon's body unchanged. No other word is accepted. | [DoorVerbs.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DoorVerbs.kt); [DesktopSaid.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopSaid.kt); [DesktopService.kt](../../app/src/main/kotlin/splice/app/desktop/DesktopService.kt) |
-| `splice desktop on [--model <id>] [--yes]` | `--yes` may appear anywhere. `--model` takes one value: a served selector, or the ID Desktop lists a model under. The command checks its arguments, then the seatd gate (below), then asks for confirmation. Before asking it says what putting Desktop on splice costs, then asks `Put Claude Desktop on splice? [y/N]`. A "no" prints `nothing was changed.` and exits 1. With no terminal and no `--yes` it refuses and exits 1. On success it sends `POST /api/desktop/on`, prints `splice: <said>.` and `splice: a session starts on <model> (<rule>).`, installs or merges the Code-tab wrapper automatically (below), and runs the agy readiness check when `agy` is on `PATH`. The starting model is the `--model` you named, otherwise the model chosen last time if the door still serves it, otherwise the pinned model of the first provider in the door. | [DesktopCommand.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopCommand.kt); [DesktopOnRecovery.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopOnRecovery.kt); [DesktopSwitch.kt](../../app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt); [StartingModel.kt](../../app/src/main/kotlin/splice/app/desktop/catalog/StartingModel.kt) |
+| `splice desktop [--json]` | Reads `GET /api/desktop`. Text lists, in order: Desktop's mode (plus a "quit and reopen" note when Desktop hasn't read the latest change), the door address, the default model, the models, the providers left out with their reasons, each feature in the current mode (`standard` unless Desktop is in `app` or `side_by_side` mode), and the last turn sent. `--json` prints the daemon's body unchanged. No other word is accepted. | [DoorVerbs.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DoorVerbs.kt); [DesktopSaid.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopSaid.kt); [DesktopService.kt](../../app/src/main/kotlin/splice/app/desktop/DesktopService.kt) |
+| `splice desktop on [--model <id>] [--replace-default] [--yes]` | `--yes` may appear anywhere. `--model` takes one value: a served selector, or the ID Desktop lists a model under. The command checks its arguments, then the seatd gate (below). By default it then applies the isolated Claude (Splice) gateway profile with no further question. With `--replace-default` it asks for confirmation first: it says what putting your default Claude Desktop on splice costs, then asks `Put your default Claude Desktop on splice? [y/N]`. A "no" prints `nothing was changed.` and exits 1. With no terminal and no `--yes`, `--replace-default` refuses and exits 1. On success it sends `POST /api/desktop/on`, prints `splice: <said>.` and `splice: a session starts on <model> (<rule>).`, installs or merges the Code-tab wrapper automatically (below), and runs the agy readiness check when `agy` is on `PATH`. The starting model is the `--model` you named, otherwise the model chosen last time if the door still serves it, otherwise the pinned model of the first provider in the door. | [DesktopCommand.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopCommand.kt); [DesktopOnRecovery.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopOnRecovery.kt); [DesktopSwitch.kt](../../app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt); [StartingModel.kt](../../app/src/main/kotlin/splice/app/desktop/catalog/StartingModel.kt) |
 | `splice desktop off` | No arguments. `POST /api/desktop/off`: takes splice's configuration out of Desktop's library and closes the door to the Desktop key. For a door an older splice opened through Desktop's environment variables, it names the variables to remove. Prints `splice: <said>.` | [DesktopSwitch.kt](../../app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt) |
 | `splice desktop rotate-key` | No arguments. `POST /api/desktop/rotate-key`: replaces the Desktop key, and the old one is refused from then on. In app mode, Desktop's credential helper picks up the new key within five minutes. | [DesktopSwitch.kt](../../app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt) |
 | `splice desktop credential` | Internal: Desktop's `inferenceCredentialHelper`. No arguments, no daemon. Prints the key from `<state>/desktop-key` on one line and exits 0, creating a key if none exists. When stdout is a terminal it prints no key and exits 1. | [DesktopCredential.kt](../../app/src/main/kotlin/splice/app/cli/desktop/DesktopCredential.kt) |
@@ -444,7 +445,7 @@ splice desktop wrapper --check
 - Exit 0 when installed; 1 when it needs a manual step or fails, after printing the commands to run. Source: [ManagedSettingsInstaller.kt](../../app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt), [ManagedSettingsTypes.kt](../../app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsTypes.kt).
 
 **The seatd gate on `on`.** `splice desktop on` needs the optional seatd runtime.
-- If seatd isn't installed, the command explains what seatd does and asks `Install seatd? [Y/n]`, then records your answer in `<state>/seatd.json`.
+- If seatd isn't installed, the command explains what seatd does and asks `Install seatd? [y/N]`, then records your answer in `<state>/seatd.json`.
 - If you decline, or the install fails, a menu offers *Retry*, *Continue without seatd* (sends `allow_without_seatd`) or *Cancel*. Cancel prints `left Desktop unchanged` and **exits 0**.
 - With no terminal to ask on, it changes nothing and **exits 1, even with `--yes`**, printing `splice desktop: there is no terminal to ask about seatd on, so nothing was changed; run `splice desktop on` in a terminal, or `splice setup --update` first`. A script can tell this apart from success by the exit code.
 
@@ -1517,7 +1518,7 @@ A running front keeps the values it started with. A changed `mcp-front.env` take
 | `splice [args...]` | Runs `java -jar <jar> <args>` in the sandbox environment (60-second limit) and exits with its status. |
 | `relaunch` | Stops Desktop and starts it again in the running sandbox. Prints `relaunched desktop pid=<pid>`. |
 | `stop [--clean]` | Stops Desktop, the daemon and the display, then prints `stopped`. `--clean` also deletes the root. |
-| `check` | Runs an unattended round: start without the app, `splice desktop on --model claude-sandbox--sandbox-model`, launch Desktop, wait up to 90 seconds for it to ask the sandbox door, take a screenshot, stop Desktop and run `splice desktop off`. It prints `step:` lines and `PASS`. Without `--root` it uses a fresh temp root and removes it afterward. With `--root` it keeps the root. |
+| `check` | Runs an unattended round: start without the app, post `/api/desktop/on` with `replace_default: true` (`--model claude-sandbox--sandbox-model`, the way the CLI's "Continue without seatd" would, since a sandbox `HOME` has no seatd to ask about), launch Desktop, wait up to 90 seconds for it to ask the sandbox door, take a screenshot, stop Desktop and run `splice desktop off`. It prints `step:` lines and `PASS`. Without `--root` it uses a fresh temp root and removes it afterward. With `--root` it keeps the root. |
 
 Sources: [main.ts](../../tools/desktop-sandbox/main.ts), [paths.ts](../../tools/desktop-sandbox/lib/paths.ts), [runtime.ts](../../tools/desktop-sandbox/lib/runtime.ts).
 

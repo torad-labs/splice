@@ -1217,19 +1217,29 @@ fi
 # The installed jar owns the explanation, the prompt and the consent record.
 # Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
 # never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
+_interactive_tty=0
+if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
 seatd_offer=(offer-seatd-pipe)
-if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+if [ "$_interactive_tty" != 1 ]; then
   seatd_offer+=(--show)
 fi
 if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
   echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
+fi
+# On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
+# Seatd was already offered/refreshed by `offer-seatd-pipe` above, so pass `--skip-seatd` to avoid double-fetching.
+if [ "$HAD_JAR" = 1 ]; then
+  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
+    echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
+  fi
 fi
 # Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
 # refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
 release_lock
 
 # Offer to restart an already-running daemon for existing users on an interactive terminal.
-if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
+# Piped/non-interactive upgrades intentionally leave a live daemon running until `splice restart` or the next wrapper handover.
+if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ] && [ "$_interactive_tty" = 1 ]; then
   if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
     case "$PROMPT_REPLY" in
       "" | y | Y | yes | YES)

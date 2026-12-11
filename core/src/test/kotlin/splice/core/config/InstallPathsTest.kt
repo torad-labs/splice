@@ -5,6 +5,8 @@ package splice.core.config
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.install.seatdPipePinDocument
+import splice.core.util.JsonScalars
 import java.nio.file.Paths
 
 class InstallPathsTest {
@@ -44,8 +46,9 @@ class InstallPathsTest {
 
     @Test
     fun `seatdBin and desktopPipe both resolve inside the pinned version folder`() {
+        val version = requireNotNull(JsonScalars.str(seatdPipePinDocument, "version"))
         val paths = InstallPaths(shareOverride = Paths.get("/pinned/share"), envReader = { null })
-        assertEquals(Paths.get("/pinned/share/seatd/0.1.0/seatd"), paths.seatdBin)
-        assertEquals(Paths.get("/pinned/share/seatd/0.1.0/seatd-pipe"), paths.desktopPipe)
+        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd"), paths.seatdBin)
+        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd-pipe"), paths.desktopPipe)
     }
 }

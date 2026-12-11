@@ -11,6 +11,7 @@ package splice.app.desktop.setup
 import kotlinx.serialization.json.JsonArray
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
+import splice.app.desktop.record.DesktopAppRecord
 import splice.app.desktop.record.DesktopRecord
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopConfigId
@@ -118,16 +119,28 @@ internal class DesktopAppMode(
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
 
-    /** splice's configuration taken out, as it was put in, and its helper removed; whether it was in. */
-    fun takeOut(): Boolean {
+    /** splice's configuration taken out (primary takeover and optionally isolated `Claude (Splice)`), and its helpers
+     *  removed. Returns true when a primary takeover configuration was removed. */
+    fun takeOut(includeIsolated: Boolean = false): Boolean {
         val record = records.get()
         val id = record.appId
         val held = record.appLibrary
-        if (id == null || held == null) return false
-        library.takeOut(id, held)
-        helper.remove()
-        records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
-        return true
+        val tookOutPrimary = id != null && held != null
+        if (tookOutPrimary) {
+            library.takeOut(id, held)
+            records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
+        }
+        if (includeIsolated) {
+            val target = library.isolated
+            if (target.applies(SIDE_BY_SIDE_CONFIG_ID)) {
+                target.takeOut(
+                    SIDE_BY_SIDE_CONFIG_ID,
+                    DesktopAppRecord(replacedApplied = null, metaBefore = null, madeLibrary = false),
+                )
+            }
+        }
+        if (tookOutPrimary || includeIsolated) helper.remove()
+        return tookOutPrimary
     }
 
     /** At a daemon start with splice's configuration active on disk: lays the helper again so it follows an upgrade,
@@ -150,15 +163,16 @@ internal class DesktopAppMode(
         } else {
             false
         }
-        if (record.on) {
+        val besideRefreshed = if (record.on) {
             refreshBeside(beside, door, laid = laid, repair = repair)
         } else {
             beside.forEach { sibling ->
                 Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
                     .onFailure { HandledFailures.record("desktop.repair.sibling_off", it) }
             }
+            false
         }
-        return primaryRefreshed
+        return primaryRefreshed || besideRefreshed
     }
 
     private fun refreshBeside(
@@ -166,14 +180,17 @@ internal class DesktopAppMode(
         door: String,
         laid: Path?,
         repair: LegacyBesideRepair,
-    ) {
-        val program = laid ?: if (beside.any { it.onDoor(door) != null }) helper.lay(door) else null
-        repair.repairAll(beside, door, helper, laidHelper = program)
-        beside.forEach { sibling ->
+    ): Boolean {
+        val needsHelper = laid != null || beside.any { it.onDoor(door) != null || it.applies(SIDE_BY_SIDE_CONFIG_ID) }
+        val program = laid ?: if (needsHelper) helper.lay(door) else null
+        val repaired = repair.repairAll(beside, door, helper, laidHelper = program)
+        val cleared = beside.count { sibling ->
             Cancellables.runCatchingCancellable {
-                if (sibling.onDoor(door) != null) repair.clearHybridPointer(sibling.config)
-            }.onFailure { HandledFailures.record("desktop.repair.sibling_hybrid", it) }
-        }
+                sibling.onDoor(door) != null && repair.clearHybridPointer(sibling.config)
+            }.onFailure { HandledFailures.record("desktop.repair.sibling_hybrid", it) }.getOrDefault(false)
+        } > 0
+        if (repaired || cleared) records.update { it.copy(configWrittenAt = now()) }
+        return repaired || cleared
     }
 
     private fun refreshPrimary(
@@ -210,17 +227,22 @@ internal class DesktopAppMode(
     /** Whether a side-by-side Claude (Splice) profile exists beside the user's default Claude Desktop. */
     fun hasBeside(): Boolean = library.beside().any { it.appliedOther(null) != null }
 
-    /** Which mode Desktop is in: another configuration (or a managed one) decides over splice's own state; then
-     *  splice's configuration applied; then side-by-side Claude (Splice); then an older splice's environment-store door;
-     *  else off. */
+    /** Which mode Desktop is in: a managed configuration decides over every profile; then side-by-side Claude
+     *  (Splice), whatever the regular app applies beside it; then another configuration the regular app applies; then
+     *  splice's configuration applied there; then an older splice's environment-store door; else off.
+     *  Claude (Splice) reads its own profile's library and never the regular app's, so a configuration of the
+     *  person's own applied there does not take it off splice. Until Dec 9, 2026 that configuration was asked first:
+     *  with one applied, a default `splice desktop on` set Claude (Splice) up and this still answered [OTHER], "it
+     *  does not use splice", to `splice desktop`, `splice doctor` and the console. */
     fun mode(): DesktopMode {
         val record = records.get()
         return when {
+            library.managed() -> DesktopMode.OTHER
+            record.onBeside() && hasBeside() -> DesktopMode.SIDE_BY_SIDE
             other(record) != null -> DesktopMode.OTHER
             !record.on -> DesktopMode.OFF
             appliesApp(record) -> DesktopMode.APP
             record.appLibrary != null -> DesktopMode.OFF
-            hasBeside() -> DesktopMode.SIDE_BY_SIDE
             else -> DesktopMode.STANDARD
         }
     }

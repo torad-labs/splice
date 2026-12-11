@@ -17,6 +17,7 @@ import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /** What a managed settings file held before Splice installed its wrapper there. */
@@ -37,6 +38,7 @@ internal data class ManagedSettingsPriorBook(
 )
 
 internal class ManagedSettingsPriorStore(stateDir: Path) {
+    private val ownStateDir: Path = stateDir.toAbsolutePath().normalize()
     private val file: Path = stateDir.resolve(MANAGED_PRIOR_FILE)
 
     fun find(target: Path): ManagedSettingsPrior? = readBook().entries[keyOf(target)]
@@ -63,6 +65,12 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
 
     fun remove(target: Path) {
         update(target, null)
+    }
+
+    /** Rolls back a pre-saved prior receipt when a privileged write exited non-zero without switching to [launch]. */
+    fun restoreIfUnchanged(target: Path, launch: Path, liveWrapper: String?, priorBefore: ManagedSettingsPrior?) {
+        if (sameWrapperPath(liveWrapper, launch.toString())) return
+        update(target, priorBefore)
     }
 
     private fun update(target: Path, prior: ManagedSettingsPrior?) {
@@ -94,6 +102,36 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
         }
     }
 
+    /** Returns the existing `processWrapper` value when it is owned by someone other than Splice; null otherwise. */
+    fun foreignWrapper(target: Path, existing: JsonObject, launch: Path): String? {
+        val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY)?.takeIf(String::isNotBlank) ?: return null
+        val prior = find(target)
+        val ours = sameWrapperPath(current, launch.toString()) ||
+            (prior != null && recognizes(prior, current)) ||
+            isSpliceLaunchPath(current)
+        return if (ours) null else current
+    }
+
+    private fun isSpliceLaunchPath(value: String): Boolean = try {
+        val path = Path.of(value).toAbsolutePath().normalize()
+        path == ownStateDir.resolve(PRIOR_DESKTOP_LAUNCH_NAME) || hasSpliceLaunchMarker(path)
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("cli.managed_settings_prior.parse_wrapper", failure)
+        false
+    }
+
+    private fun hasSpliceLaunchMarker(path: Path): Boolean = try {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            false
+        } else {
+            val head = Files.newInputStream(path).use { it.readNBytes(LAUNCH_MARKER_BYTES).decodeToString() }
+            "SPLICE_FOREGROUND_OWNER" in head || "CLAUDE_SPLICE_DESKTOP" in head
+        }
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.managed_settings_prior.read_wrapper", failure)
+        false
+    }
+
     private fun keyOf(target: Path): String = target.toAbsolutePath().normalize().toString()
 
     private fun readBook(): ManagedSettingsPriorBook {
@@ -116,3 +154,7 @@ private val PRIOR_JSON = Json {
     explicitNulls = false
 }
 private const val MANAGED_PRIOR_FILE = "managed-settings-prior.json"
+private const val PRIOR_DESKTOP_LAUNCH_NAME = "desktop-launch"
+
+// why: Splice's desktop-launch script is ~1 KB; reading 4 KiB checks the marker without loading arbitrary files.
+private const val LAUNCH_MARKER_BYTES = 4_096

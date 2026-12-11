@@ -132,7 +132,7 @@ internal class DesktopSwitch(
         val was = records.get().on
         val beside = app.hasBeside()
         val tidied = settingsTidy.tidied()
-        val tookOut = app.takeOut()
+        val tookOut = app.takeOut(includeIsolated = beside)
         records.update { it.copy(on = false, replaced = null) }
         val said = when {
             tookOut -> "Desktop is off: splice's configuration was taken out of Claude Desktop. $OFF_APP"

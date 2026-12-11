@@ -127,7 +127,7 @@ internal object LifecycleWiring {
 
     /** `splice upgrade` for the CLI: what it says and where, the restart onto the version it installed, which does
      *  not wait for compactions, the units it lays again, and the update settings it reads. */
-    fun upgradeVerb(): UpgradeVerb {
+    fun upgradeVerb(includeSeatdAftercare: Boolean = true): UpgradeVerb {
         val env = EnvReader(System::getenv)
         return UpgradeVerb(
             TerminalOutput(::println),
@@ -139,7 +139,7 @@ internal object LifecycleWiring {
             cliUpdateSettings(),
             // What the new jar does once its upgrade passed: the maintenance and the "action needed" list.
             CapabilityAftercare(env, AftercareStep { InstallWiring.refreshHub(env) })
-                .aftercare(TerminalOutput(::println)),
+                .aftercare(TerminalOutput(::println), includeSeatd = includeSeatdAftercare),
         )
     }
 

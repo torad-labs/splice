@@ -12,7 +12,7 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
 
     fun canonicalOf(provider: ServedProvider, upstream: String): String {
         val base = ModelTierSuffix.strip(upstream)
-        return tiers.modelOf(base) ?: provider.catalog.names.nameOf(base)
+        return tiers.modelOf(base) ?: provider.catalog.live().names.nameOf(base)
     }
 
     fun canonicalId(selector: String): String {
@@ -70,7 +70,7 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     }
 
     private fun standingFor(selector: String): String? = lineup.aliases.canonical(selector).takeIf { it != selector }
-        ?: lineup.providers.firstNotNullOfOrNull { it.catalog.names.selectorOf(selector) }
+        ?: lineup.providers.firstNotNullOfOrNull { it.catalog.live().names.selectorOf(selector) }
 
     private fun findDesktopOnlyDirect(selector: String): Pair<ServedProvider, DoorModel>? {
         val model = matchRow(lineup.desktopModels, selector)
@@ -79,7 +79,7 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     }
 
     private fun desktopStandingFor(selector: String): String? =
-        lineup.desktopOnly.firstNotNullOfOrNull { it.catalog.names.selectorOf(selector) }
+        lineup.desktopOnly.firstNotNullOfOrNull { it.catalog.live().names.selectorOf(selector) }
 
     private fun findDesktopOnlyByUpstream(stripped: String): Pair<ServedProvider, DoorModel>? {
         val model = lineup.desktopModels.firstOrNull { ModelTierSuffix.strip(it.upstream) == stripped } ?: return null

@@ -21,7 +21,7 @@ interface ProviderRow {
   account_status: string;
   account_detail: string;
   desktop_only: boolean;
-  mode: "all" | "latest" | "custom";
+  mode: "all" | "latest" | "none";
   total_count: number;
   served_count: number;
   latest_ids: string[];
@@ -136,6 +136,7 @@ beforeAll(async () => {
   fixture = makeFixture();
   s = stub({
     "GET /api/gateway": () => fixture.state,
+    "POST /api/gateway/refresh": () => ({ ...fixture.state, refreshed: true }),
     "PATCH /api/gateway/models": (_url: URL, body: unknown) => {
       const b = (body || {}) as Record<string, unknown>;
       if (b.preset === "all") {
@@ -151,14 +152,13 @@ beforeAll(async () => {
       } else if (typeof b.provider === "string") {
         const p = fixture.state.providers.find((x) => x.key === b.provider);
         if (p) {
-          const mode = b.mode as "all" | "latest" | "custom";
+          const mode = b.mode as "all" | "latest" | "none";
           p.mode = mode;
-          if (mode === "all") for (const m of p.models) m.served = true;
-          else if (mode === "latest") for (const m of p.models) m.served = m.is_latest;
-          else if (mode === "custom" && Array.isArray(b.enabled_ids)) {
-            const allow = new Set(b.enabled_ids as string[]);
-            for (const m of p.models) m.served = allow.has(m.id);
-          }
+          const inc = new Set(Array.isArray(b.enabled_ids) ? (b.enabled_ids as string[]) : []);
+          const exc = new Set(Array.isArray(b.disabled_ids) ? (b.disabled_ids as string[]) : []);
+          if (mode === "all") for (const m of p.models) m.served = !exc.has(m.id);
+          else if (mode === "none") for (const m of p.models) m.served = false;
+          else if (mode === "latest") for (const m of p.models) m.served = (m.is_latest || inc.has(m.id)) && !exc.has(m.id);
         }
       }
       fixture.recompute();
@@ -214,11 +214,16 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     await expect(page.locator(".gw-summary")).toContainText("4 / 5");
     await expect(page.locator(".gw-preview")).toContainText("claude-opus-4-6");
 
-    // Toggle individual model on ChatGPT -> automatically transitions to Custom
+    // Toggle individual model on ChatGPT -> stays in Latest only with override (never freezes out new releases)
     const codexCard = page.locator('[data-provider="codex"]');
     await codexCard.getByRole("switch", { name: "Serve GPT-6.1" }).click();
-    await expect(codexCard.getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+    await expect(codexCard.getByRole("radio", { name: "Latest only" })).toHaveAttribute("aria-checked", "true");
     await expect(codexCard).toContainText("2 / 2 served");
+
+    // Refresh models button calls POST /api/gateway/refresh
+    await page.getByRole("button", { name: "Refresh models" }).click();
+    const refreshCall = s.calls.findLast((c) => c.method === "POST" && c.path === "/api/gateway/refresh");
+    bunExpect(refreshCall).toBeTruthy();
 
     // Search filters without losing focus
     const search = page.getByLabel("Filter models or providers");

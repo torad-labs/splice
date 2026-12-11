@@ -35,9 +35,9 @@ class DeepSeekProfileTest {
         // topology and BUILDING a head from it are different claims and only the second is the one
         // an operator experiences at daemon boot.
         val provider = requireNotNull(topology.providers["deepseek"]) { "deepseek provider absent" }
+        assertTrue(provider.models.isEmpty(), "cloud profiles discover models live instead of hardcoding rows")
         val catalog = provider.catalogFor(GatewayProviderRoute("deepseek", provider).assembly)
-        assertEquals(2, catalog.models.size, "both declared rows must resolve")
-        assertEquals("deepseek-flash", catalog.pinnedModel)
+        assertTrue(catalog.models.isEmpty(), "no hardcoded models before live discovery runs")
     }
 
     // §1 Deviation, 2026-10-10: DeepSeek runs on an API key over the Anthropic wire, Muse on its own login over Responses.

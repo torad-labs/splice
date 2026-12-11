@@ -202,7 +202,7 @@ internal class AddPrepare(
 
     /** [profile] here is the resolved one: base URL and models already filled in. */
     private fun valueProblem(profile: AddProfile): AddRefusal? {
-        val rows = modelRows.problem(profile.models)
+        val rows = modelRows.problem(profile.models, allowEmpty = profile.policy.discoverModels)
         return when {
             profile.baseUrl.isNullOrEmpty() -> AddRefusal.BaseUrlRequired(profile.name)
             rows != null -> AddRefusal.Models(rows)

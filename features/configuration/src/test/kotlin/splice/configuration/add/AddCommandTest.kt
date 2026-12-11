@@ -467,9 +467,9 @@ class AddLiveCommandTest {
         if (name != "claude") seedCredential(profile.provider.authKind)
         val output = mutableListOf<String>()
         val events = mutableListOf<String>()
-        val models = profile.models.joinToString(",") { """{"id":"${it.id}"}""" }
+        val discoveredId = "live-$name-model"
         val http = AddHttp { _, url, _, _ ->
-            AddHttpReply(200, if (url.contains("/models")) """{"data":[$models]}""" else "{}")
+            AddHttpReply(200, if (url.contains("/models")) """{"data":[{"id":"$discoveredId"}]}""" else "{}")
         }
         val ports = AddPorts(
             login = { _, _, _ -> error("the synthetic credential is already present") },
@@ -480,12 +480,10 @@ class AddLiveCommandTest {
                 assertTrue(provider in TopologyLoader.parse(Files.readString(config)).providers)
                 assertEquals(listOf("restarted"), events)
                 assertEquals(profile.head.key, provider)
-                val ids = profile.models.map { it.id }
                 if (name == "claude") {
-                    assertTrue(model in ids, "a Claude model is named by its own id: $model")
+                    assertEquals("claude", model, "client-auth Claude uses its own model without hardcoded ids")
                 } else {
-                    assertTrue(model.startsWith("claude-$provider--"), "the gateway's selector: $model")
-                    assertTrue(model.removePrefix("claude-$provider--") in ids, model)
+                    assertEquals("claude-$provider--$discoveredId", model, "live turn uses the API-discovered model")
                 }
                 events += "checked"
                 if (throws) throw java.io.IOException("synthetic failure")

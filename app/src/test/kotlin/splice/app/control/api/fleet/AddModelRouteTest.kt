@@ -25,7 +25,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -126,31 +125,14 @@ class AddModelRouteTest {
         control.ports.lifecycle.supervised = DaemonSupervised { true }
     }
 
-    /** RED before V4-220: GET and POST /api/add-model answered 404; the console could not add a model. */
     @Test
-    fun `the catalogue rows a provider lacks are offered, and one added reaches it before the drain`() =
+    fun `openrouter discovers models live so add-model offers no hardcoded catalogue rows`() =
         runBlocking {
             val listed = get("/api/add-model")
             assertEquals(HttpStatusCode.OK, listed.status, listed.bodyAsText())
             val provider = body(listed)["providers"]!!.jsonArray.single().jsonObject
             assertEquals(PROVIDER, provider["provider"]!!.jsonPrimitive.content)
-            val offered = ids(provider)
-            assertTrue(offered.isNotEmpty(), "the configured provider already declares every catalogue row")
-            assertTrue(offered.none { it in declared() }, "a model the provider declares was offered again: $offered")
-
-            val pick = offered.first()
-            val added = post("/api/add-model", """{"provider":"$PROVIDER","models":["$pick"]}""")
-            assertEquals(HttpStatusCode.OK, added.status, added.bodyAsText())
-            val answer = body(added)
-            assertEquals(PROVIDER, answer["provider"]!!.jsonPrimitive.content)
-            assertEquals(listOf(pick), answer["added"]!!.jsonArray.map { it.jsonPrimitive.content })
-            assertEquals("draining", answer["restart"]!!.jsonObject["status"]!!.jsonPrimitive.content)
-            assertTrue(pick in declared(), "the added id never reached the provider's models")
-            assertTrue(TopologyLoader.parse(Files.readString(config)).heads.isEmpty(), "add-model wrote a head")
-            assertEquals(1, drainsAfter(TIMEOUT_MS), "the restart that serves the model was not taken")
-            assertFalse(pick in ids(body(get("/api/add-model"))["providers"]!!.jsonArray.single().jsonObject))
-            val line = "[control] add-model $PROVIDER: $pick to $config; restart draining\n"
-            assertEquals(listOf(line), logged.filter { it.startsWith("[control] add-model") })
+            assertTrue(ids(provider).isEmpty(), "cloud profiles carry no hardcoded catalogue rows to add")
         }
 
     @Test

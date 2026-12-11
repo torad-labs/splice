@@ -34,8 +34,11 @@ import splice.app.desktop.catalog.ServedModel
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.client.models.AnthropicTiers
+import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.ModelListing
+import splice.core.model.ModelRuntimeMetadata
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFull
@@ -309,33 +312,27 @@ internal class DoorPickerRowsTest {
     }
 
     @Test
-    fun `Muse metadata reaches both discovery paths without changing its selector`() {
+    fun `API-supplied provider metadata reaches both discovery paths without changing its selector`() {
         val id = "muse-spark-1.3-contributor"
-        val row = ModelEntry(id, contextWindow = 1_000_000)
-        val lineup = catalogued(
-            lineupOf(
-                provider("muse", rows = listOf(row), baseUrl = "https://api.meta.ai/v1") to
-                    listOf(model("muse", id)),
-            ),
+        val listing = ModelListing(
+            description = "Contributor mode: content may be used to train Meta models.",
+            efforts = listOf("minimal", "low", "medium", "high", "xhigh"),
+            defaultEffort = "high",
+            reasons = true,
         )
+        val row = listedEntry(id, "Muse Spark 1.3 Contributor", listing)
+        val museProvider = provider("muse", rows = listOf(row), baseUrl = "https://api.meta.ai/v1")
+        val lineup = catalogued(lineupOf(museProvider to listOf(model("muse", id))))
         val catalog = DoorCatalog(lineup)
         val gateway = catalog.discovery().getValue("data").jsonArray.single().jsonObject
         val desktop = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single().jsonObject
-
         assertEquals("Muse Spark 1.3 Contributor", desktop.getValue("display_name").jsonPrimitive.content)
         assertTrue("train Meta" in desktop.getValue("description").jsonPrimitive.content)
-        val thinking = desktop.getValue("thinking").jsonObject
-        assertEquals("effort", thinking.getValue("type").jsonPrimitive.content)
-        val options = thinking.getValue("effort_options").jsonArray.map { it.jsonObject }
-        assertEquals(
-            listOf("minimal", "low", "medium", "high", "xhigh"),
-            options.map { it.getValue("id").jsonPrimitive.content },
-        )
-        assertEquals(
-            "true",
-            options.single { it.getValue("id").jsonPrimitive.content == "high" }
-                .getValue("recommended").jsonPrimitive.content,
-        )
+        val options = desktop.getValue("thinking").jsonObject.getValue("effort_options").jsonArray.map { it.jsonObject }
+        val ids = options.map { it.getValue("id").jsonPrimitive.content }
+        assertEquals(listOf("minimal", "low", "medium", "high", "xhigh"), ids)
+        val highRec = options.single { it.getValue("id").jsonPrimitive.content == "high" }.getValue("recommended")
+        assertEquals("true", highRec.jsonPrimitive.content)
         assertEquals(gateway - "id", desktop - "id")
         val selector = desktop.getValue("id").jsonPrimitive.content
         assertEquals(id, DoorRouting().of(lineup, ask(selector), null, named = true)?.upstream)
@@ -345,26 +342,29 @@ internal class DoorPickerRowsTest {
     fun `Desktop settings and discovery use the same models while reasoning reaches the picker`() {
         val opus = "claude-opus-5-5"
         val muse = "muse-spark-1.3"
+        val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max")
+        val museEntry = listedEntry(muse, "", ModelListing(efforts = efforts, defaultEffort = "high", reasons = true))
+        val claudeProvider = provider("claude", rows = listOf(ModelEntry(opus, "Opus", contextWindow = 200_000)))
+        val museProvider = provider("muse", rows = listOf(museEntry), baseUrl = "https://api.meta.ai/v1")
         val lineup = catalogued(
-            lineupOf(
-                provider("claude", rows = listOf(ModelEntry(opus, "Opus", contextWindow = 200_000))) to
-                    listOf(model("claude", opus)),
-                provider(
-                    "muse",
-                    rows = listOf(ModelEntry(muse, contextWindow = 1_000_000)),
-                    baseUrl = "https://api.meta.ai/v1",
-                ) to listOf(model("muse", muse)),
-            ),
+            lineupOf(claudeProvider to listOf(model("claude", opus)), museProvider to listOf(model("muse", muse))),
         )
         val catalog = DoorCatalog(lineup)
         val discovery = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray
         val configured = catalog.inferenceModels(null).map { it.jsonObject }
-
         assertEquals(discovery.map { it.jsonObject.getValue("id") }, configured.map { it.getValue("name") })
         val row = configured.single { it.getValue("name").jsonPrimitive.content.endsWith(muse) }
         assertEquals("claude-opus-5-5", row.getValue("behavesAs").jsonPrimitive.content)
         assertEquals("max", row.getValue("maxEffort").jsonPrimitive.content)
     }
+
+    private fun listedEntry(id: String, label: String, listing: ModelListing): ModelEntry = ModelEntry(
+        id = id,
+        label = label,
+        contextWindow = 1_000_000,
+        discovered = true,
+        listed = DiscoveredModel(id, label, 1_000_000, runtimeMetadata = ModelRuntimeMetadata(listing = listing)),
+    )
 
     // Dec 9, 2026: a provider with a plain model list and no Claude Opus beside it, the install most people start
     // with. Until then its models had no effort control in Desktop. Mutant: give default levels only where the

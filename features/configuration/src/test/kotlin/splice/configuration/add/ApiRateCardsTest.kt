@@ -9,9 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.model.LongContextRates
 import splice.core.model.ModelCatalog
-import splice.core.model.ModelRates
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.topology.gateway.GatewayProviderRoute
@@ -26,24 +24,19 @@ class ApiRateCardsTest {
         return provider.catalogFor(GatewayProviderRoute(key, provider).assembly)
     }
 
-    private fun cardOf(profileName: String, key: String, modelId: String): ModelRates? {
-        val catalog = catalogOf(profileName, key)
-        return catalog.models.first { catalog.stripSuffixes(it.id) == modelId }.rates
-    }
-
     @Test
-    fun `gpt-6-sol carries OpenAI's card and its over-272K tier`() {
-        val tier = LongContextRates(
-            overInputTokens = 272_000,
-            input = 4.0,
-            cacheRead = 0.4,
-            output = 15.0,
-            cacheWrite = 5.0,
+    fun `discovered codex models price from published rates without hardcoded profile rows`() {
+        val counters = mapOf(
+            PerfKeys.IN_TOKENS to 1_000_000L,
+            PerfKeys.CACHED_TOKENS to 0L,
+            PerfKeys.CACHE_WRITE_TOKENS to 0L,
+            PerfKeys.OUT_TOKENS to 1_000_000L,
         )
-        assertEquals(
-            ModelRates(input = 2.0, cacheRead = 0.2, output = 10.0, cacheWrite = 2.5, longContext = tier),
-            cardOf("codex", "codex", "gpt-6-sol"),
-        )
+        val catalog = catalogOf("codex", "codex")
+        assertTrue(catalog.models.isEmpty(), "codex profile hardcodes no model rows")
+        val price = TurnPrice(catalog)
+        val usd = requireNotNull(price.usd("gpt-6-sol", counters)) { "gpt-6-sol must price from published-rates.tsv" }
+        assertTrue(usd > 0.0, "expected positive USD from published rate card, got $usd")
     }
 
     // V4-270: a default claude-splice install takes its turns on whichever models Claude Code picks, and each

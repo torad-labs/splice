@@ -139,7 +139,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
         control.ports.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
         control.start()
         rosters.start(scope, mapOf("synthetic" to provider))
-        check(awaiting.receive() == 3_600_000L)
+        check(awaiting.receive() == 900_000L)
     }
 
     private fun controlServer() = controlServerFor(
@@ -175,7 +175,7 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
 
     suspend fun refresh() {
         tick.send(true)
-        check(awaiting.receive() == 3_600_000L) // next tick is requested after publication
+        check(awaiting.receive() == 900_000L) // next tick is requested after publication
     }
 
     fun headGet(path: String): HttpResponse<String> = request(managed.head.port, path)

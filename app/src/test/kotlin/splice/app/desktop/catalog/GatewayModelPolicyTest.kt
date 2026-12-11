@@ -34,18 +34,43 @@ internal class GatewayModelPolicyTest {
     }
 
     @Test
-    fun `all mode serves every model, custom filters exact IDs, and latest restores default`() {
+    fun `all mode serves every model, overrides stay non-blocking for new API models, and latest restores default`() {
         val candidates = listOf("gpt-6.2", "gpt-6.1", "gpt-6.2-codex", "gpt-5.3-codex")
         val allPolicy = GatewayModelPolicy().withProvider("codex", ProviderModelPolicy(ModelServeMode.ALL))
         assertEquals(candidates.toSet(), allPolicy.servedIds("codex", candidates))
 
-        val customPolicy = allPolicy.withProvider(
+        // Hiding gpt-6.2-codex in LATEST + pinning gpt-6.1 still auto-admits newly released gpt-6.3-codex.
+        val overridden = allPolicy.withProvider(
             "codex",
-            ProviderModelPolicy(ModelServeMode.CUSTOM, listOf("gpt-6.1", "gpt-6.2-codex")),
+            ProviderModelPolicy(
+                ModelServeMode.LATEST,
+                enabledIds = listOf("gpt-6.1"),
+                disabledIds = listOf("gpt-6.2-codex"),
+            ),
         )
-        assertEquals(setOf("gpt-6.1", "gpt-6.2-codex"), customPolicy.servedIds("codex", candidates))
+        assertEquals(setOf("gpt-6.2", "gpt-6.1"), overridden.servedIds("codex", candidates))
+        assertEquals(
+            setOf("gpt-6.2", "gpt-6.1", "gpt-6.3-codex"),
+            overridden.servedIds("codex", candidates + "gpt-6.3-codex"),
+            "newly discovered latest model must appear automatically without editing policy",
+        )
 
-        val resetPolicy = customPolicy.withProvider("codex", ProviderModelPolicy(ModelServeMode.LATEST))
+        // Legacy CUSTOM with non-empty enabled_ids never blocks newly discovered latest models.
+        val legacyCustom = GatewayModelPolicy(
+            providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, listOf("gpt-6.1", "gpt-6.2"))),
+        )
+        assertEquals(
+            setOf("gpt-6.1", "gpt-6.2", "gpt-6.3-codex"),
+            legacyCustom.servedIds("codex", candidates + "gpt-6.3-codex"),
+        )
+
+        // Legacy CUSTOM with empty enabled_ids stays off (NONE).
+        val legacyOff = GatewayModelPolicy(
+            providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())),
+        )
+        assertEquals(emptySet<String>(), legacyOff.servedIds("codex", candidates))
+
+        val resetPolicy = overridden.withProvider("codex", ProviderModelPolicy(ModelServeMode.LATEST))
         assertTrue(resetPolicy.providers.isEmpty(), "resetting to LATEST clears the provider override")
         assertEquals(setOf("gpt-6.2", "gpt-6.2-codex"), resetPolicy.servedIds("codex", candidates))
     }
@@ -58,8 +83,15 @@ internal class GatewayModelPolicyTest {
 
         store.update { current ->
             current
-                .withProvider("claude", ProviderModelPolicy(ModelServeMode.ALL))
-                .withProvider("codex", ProviderModelPolicy(ModelServeMode.CUSTOM, listOf("gpt-6.2")))
+                .withProvider(
+                    "claude",
+                    ProviderModelPolicy(ModelServeMode.ALL, disabledIds = listOf("claude-opus-4-6")),
+                )
+                .withProvider(
+                    "codex",
+                    ProviderModelPolicy(ModelServeMode.LATEST, enabledIds = listOf("gpt-6.1")),
+                )
+                .withProvider("kimi", ProviderModelPolicy(ModelServeMode.NONE))
         }
         val file = stateDir.resolve(GATEWAY_MODELS_FILE)
         assertTrue(Files.isRegularFile(file))
@@ -67,8 +99,10 @@ internal class GatewayModelPolicyTest {
 
         val reloaded = GatewayModelPolicyStore(stateDir) {}.get()
         assertEquals(ModelServeMode.ALL, reloaded.forProvider("claude").mode)
-        assertEquals(ModelServeMode.CUSTOM, reloaded.forProvider("codex").mode)
-        assertEquals(listOf("gpt-6.2"), reloaded.forProvider("codex").enabledIds)
+        assertEquals(listOf("claude-opus-4-6"), reloaded.forProvider("claude").disabledIds)
+        assertEquals(ModelServeMode.LATEST, reloaded.forProvider("codex").mode)
+        assertEquals(listOf("gpt-6.1"), reloaded.forProvider("codex").enabledIds)
+        assertEquals(ModelServeMode.NONE, reloaded.forProvider("kimi").mode)
         assertEquals(ModelServeMode.LATEST, reloaded.forProvider("grok").mode)
         assertFalse("grok" in reloaded.providers)
     }
@@ -134,14 +168,17 @@ internal class GatewayModelPolicyTest {
             policy.servedIds(subscription, servedModels),
             "explicit slot is kept, fallback pinnedModel is not leaked, and unslotted older versions collapse",
         )
-        val custom = policy.withProvider(
+        val hidden = policy.withProvider(
             "claude",
-            ProviderModelPolicy(ModelServeMode.CUSTOM, listOf("claude-opus-5-5")),
+            ProviderModelPolicy(
+                ModelServeMode.LATEST,
+                disabledIds = listOf("claude-opus-4-6", "claude-sonnet-5-5"),
+            ),
         )
         assertEquals(
             setOf("claude-opus-5-5"),
-            custom.servedIds(subscription, servedModels),
-            "custom mode strictly follows enabledIds even when slots are configured",
+            hidden.servedIds(subscription, servedModels),
+            "explicit disabledIds hide even slotted or latest models",
         )
     }
 

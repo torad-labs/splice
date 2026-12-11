@@ -19,18 +19,17 @@ prerequisites, the gate commands, PR titles and releasing.
 ## Claude Desktop gateway models and reasoning
 
 Desktop's picker must follow the available providers' model catalog, including their names,
-descriptions and reasoning options. `CatalogBuild` builds that catalog from provider listings;
-`KnownModelMetadata` fills missing facts by provider host and model ID. The door and Desktop paths
-share `DoorModelWire`, so preserve the provider's other properties and keep model IDs consistent
-between discovery and Desktop's configuration. `GET /door/v1/models` and `/desktop/v1/models`
-serve the same catalog; Desktop receives the descriptions through discovery.
+descriptions and reasoning options. `CatalogBuild` builds that catalog from provider listings (never
+hardcoding cloud provider models). The door and Desktop paths share `DoorModelWire`, so preserve the
+provider's other properties and keep model IDs consistent between discovery and Desktop's
+configuration. `GET /door/v1/models` and `/desktop/v1/models` serve the same catalog; Desktop
+receives the descriptions through discovery.
 
 Every model has reasoning levels in the catalog, with nothing for the person to set: the provider's
-own, else its declared `chat_effort_vocabulary`, else `KnownModelMetadata`, else `low`, `medium` and
-`high` starting at `high`. Never leave a model without them because its provider's list names none
-or says it does not reason. The one exception is a provider the person set
-`quirks.reasoning_effort = false` for, whose requests carry no effort. Claude's own models keep what
-their list names: Desktop holds their levels itself.
+own, else its declared `chat_effort_vocabulary`, else `low`, `medium` and `high` starting at `high`.
+Never leave a model without them because its provider's list names none or says it does not reason.
+The one exception is a provider the person set `quirks.reasoning_effort = false` for, whose requests
+carry no effort. Claude's own models keep what their list names: Desktop holds their levels itself.
 
 For a model with named reasoning levels whose provider did not supply `thinking`, the gateway
 builds it in this shape using the provider's actual levels and default when known. Preserve an

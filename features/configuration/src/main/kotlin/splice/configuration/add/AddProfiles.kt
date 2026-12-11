@@ -125,6 +125,9 @@ internal data class AddModelPolicy(
     /** The client shows its own models and picks among them, as Claude Code does on its own login: the head names
      *  no launch default and no roster, so a model the vendor ships tomorrow is there without a line changing. */
     val clientRoster: Boolean = false,
+    /** Built-in cloud providers discover their models live from their API rather than hardcoding rows in splice.toml.
+     *  Only custom inference endpoints and local runtimes prompt for or require manually declared models. */
+    val discoverModels: Boolean = false,
 )
 
 public class AddProfiles {
@@ -158,15 +161,33 @@ public class AddProfiles {
         } else {
             """auth = { kind = "$authKind" }"""
         }
+        val extras = profile.provider.extra.map { it.replace(KEY_SLOT, key) }
+        val (mergedExtras, trailingFamily) = mergeFamily(extras, key, family)
         return listOfNotNull(
             "[providers.$key]",
             "dialect = \"${profile.provider.dialect}\"",
             "base_url = \"${profile.baseUrl.orEmpty()}\"",
             auth,
-            "pinned_model = \"${profile.models.first().id}\"".takeUnless { profile.policy.clientRoster },
+            profile.models.firstOrNull()?.id
+                ?.takeUnless { profile.policy.clientRoster }
+                ?.let { "pinned_model = \"$it\"" },
             tierLine(profile),
-        ) + profile.provider.extra.map { it.replace(KEY_SLOT, key) } + modelTables(profile.models, key) +
-            family?.let { listOf("[providers.$key.discovery]", "family = \"$it\"") }.orEmpty()
+        ) + mergedExtras + modelTables(profile.models, key) + trailingFamily
+    }
+
+    private fun mergeFamily(extras: List<String>, key: String, family: String?): Pair<List<String>, List<String>> {
+        if (family == null) return extras to emptyList()
+        val inlineIdx = extras.indexOfFirst { line ->
+            val code = line.substringBefore('#').trim()
+            code.startsWith("discovery = {") && code.endsWith("}")
+        }
+        if (inlineIdx < 0) return extras to listOf("[providers.$key.discovery]", "family = \"$family\"")
+        val raw = extras[inlineIdx]
+        val comment = if ('#' in raw) " #" + raw.substringAfter('#') else ""
+        val inner = raw.substringBefore('#').trim().removePrefix("discovery = {").removeSuffix("}").trim().trimEnd(',')
+        val body = if (inner.isEmpty()) "family = \"$family\"" else "$inner, family = \"$family\""
+        val merged = "discovery = { $body }$comment"
+        return extras.mapIndexed { idx, s -> if (idx == inlineIdx) merged else s } to emptyList()
     }
 
     private fun tierLine(profile: AddProfile): String? {

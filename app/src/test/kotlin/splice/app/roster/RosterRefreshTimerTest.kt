@@ -65,7 +65,7 @@ class RosterRefreshTimerTest {
             val job = rosters.start(this, mapOf("synthetic" to provider))
             try {
                 withTimeout(5_000) {
-                    assertEquals(3_600_000L, tick.asked.receive())
+                    assertEquals(900_000L, tick.asked.receive())
                     assertTrue(asked.tryReceive().isFailure, "no immediate duplicate request after startup")
                     models = models + DiscoveredModel("synthetic-second")
                     refresh(asked, tick) // publication precedes asking for the next tick

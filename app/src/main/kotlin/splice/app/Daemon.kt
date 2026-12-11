@@ -474,10 +474,18 @@ public class Daemon(
     }
 
     /** desktop-antigravity: Antigravity's models are asked of agy in the background, since agy asks Google for them;
-     *  once they arrive Desktop's list is published again with them. */
+     *  once they arrive Desktop's list is published again with them, and refreshed periodically afterwards. */
     private fun joinAntigravity() {
+        desktop.onDemandDesktopRefresh = splice.app.desktop.DesktopRosterRefresh {
+            antigravity.refresh(controlPlane.probeScope, providers)
+        }
         controlPlane.probeScope.launch {
             if (antigravity.join(controlPlane.probeScope, providers)) desktop.republish()
+            antigravity.startRefresh(
+                controlPlane.probeScope,
+                providers,
+                splice.app.provider.AntigravityChanged { desktop.republish() },
+            )
         }
     }
 
@@ -643,11 +651,11 @@ public class Daemon(
      *  means a SingleFlight token refresh raised by a turn still streaming inside the drain is cancelled by a job
      *  that turn does not own — a foreign CancellationException in a live turn. */
     private suspend fun closeBackground() {
-        antigravity.close()
         prices.close()
         headProbes.stop()
         managedHeadFactory.closeEvidenceLoads()
         controlPlane.cancelProbes()
+        antigravity.close()
         performance.close()
         topologyWindows.close()
     }

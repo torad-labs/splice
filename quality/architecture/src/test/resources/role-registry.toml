@@ -819,7 +819,9 @@ reason = """Three suspend yes-or-no answers with distinct roles. ProviderProbe (
 signature = "suspend ()->Unit"
 dated = "2026-11-06"
 names = [
+    "AntigravityChanged",
     "CurrentModels",
+    "DesktopRosterRefresh",
     "HeadRestart",
     "Heartbeat",
     "MgmtRoute",
@@ -832,7 +834,9 @@ reason = """Heartbeat is "the one frame the pinger may write for the turn: a `pi
 
 PerfControlWork executes one performance control operation only after PerfHttpWork admits it into the shared two-slot, no-queue budget, and under its operation deadline; the slot is released in finally on success, failure or cancellation. MgmtRoute and RouteBody instead identify work authorized by their respective bearer or head doors. The performance capacity boundary does not authenticate a route, and authenticated work alone does not acquire the performance slot or deadline.
 
-ADDED 2026-11-15 (server mode, F4): RelayedTurn is one key holder's request as the server listener relays it, a turn handed to a head or an OpenAI-style client's request handed to the provider's own server. WatchedRelay runs it beside a watch on the client's connection, and cancels it and gives its person's slot back the moment that client hangs up. It is not a tick, a stop, a restart or a route body behind a door: a Heartbeat or a Teardown run as one would be cut off by a client leaving, and a RelayedTurn passed as a RouteBody or a MgmtRoute would relay with nothing watching its client, so a person's slot would stay held by an answer nobody is waiting for."""
+ADDED 2026-11-15 (server mode, F4): RelayedTurn is one key holder's request as the server listener relays it, a turn handed to a head or an OpenAI-style client's request handed to the provider's own server. WatchedRelay runs it beside a watch on the client's connection, and cancels it and gives its person's slot back the moment that client hangs up. It is not a tick, a stop, a restart or a route body behind a door: a Heartbeat or a Teardown run as one would be cut off by a client leaving, and a RelayedTurn passed as a RouteBody or a MgmtRoute would relay with nothing watching its client, so a person's slot would stay held by an answer nobody is waiting for.
+
+ADDED 2026-12-11 (live model discovery): AntigravityChanged is the callback AntigravityJoin invokes only when a periodic agy probe returns a different offered model list, so Daemon republishes Desktop's catalog without polling on every unchanged tick. DesktopRosterRefresh is the on-demand hook Daemon wires into DaemonDesktop so POST /api/gateway/refresh re-queries Desktop-only providers (Antigravity) alongside ModelRosters before republishing. Neither is a turn gate (CurrentModels), a route body, a head restart, or daemon teardown."""
 
 # ── 2 names, suspend (String) -> Boolean ──────────────────────────────────────────────────────────
 [[groups]]

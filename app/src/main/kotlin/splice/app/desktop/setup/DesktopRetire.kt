@@ -16,12 +16,12 @@ import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DESKTOP_ENV_PLACE
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopEnvironment
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.topology.TopologyStatePaths
 
 internal class DesktopRetire(
     env: EnvReader,
@@ -29,10 +29,10 @@ internal class DesktopRetire(
     private val managedInstaller: ManagedSettingsInstaller = ManagedSettingsInstaller(env),
     private val stdin: StreamTerminal = StreamDevice(),
 ) {
-    private val paths = StatePaths(envReader = env)
+    private val paths = TopologyStatePaths(env).current()
     private val config = DesktopAppConfig(env)
     private val records = DesktopRecords(paths.desktopFile, LogSink { output.line(it.trimEnd()) })
-    private val programs = DesktopPrograms(paths.stateDir)
+    private val programs = DesktopPrograms(paths.stateDir, env)
     private val app = DesktopAppMode(records, DesktopAppLibrary(config), programs)
 
     fun retire() {
@@ -44,7 +44,7 @@ internal class DesktopRetire(
                 DesktopEnvironment().names.forEach { output.line("  $it") }
             }
             record.on -> {
-                programs.remove()
+                app.takeOut(includeIsolated = true)
                 records.update { it.copy(on = false) }
             }
         }
@@ -102,7 +102,7 @@ internal class DesktopRetire(
     /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off. */
     private fun takeOut() {
         Cancellables.runCatchingCancellable {
-            app.takeOut()
+            app.takeOut(includeIsolated = true)
             records.update { it.copy(on = false) }
         }.fold(
             onSuccess = { output.line(TOOK_OUT) },

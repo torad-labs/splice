@@ -5,6 +5,7 @@
 package splice.core.install
 
 import splice.core.config.InstallPaths
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.File
@@ -28,19 +29,72 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  name (Linux's seat daemon) and is passed. */
     public fun find(): Found? = (onPath() + inStore()).firstNotNullOfOrNull(::read)
 
-    /** The `seatd-pipe` a launcher names. The person's own when they run one. Otherwise where this release's copy of
-     *  splice's is, or will be once it is installed: a launcher laid before the install, or while an older copy is
-     *  still the one on the PATH, starts running the new one the moment it lands, without being laid again. */
-    public fun launcherPipe(): Path? = find()?.takeUnless(Found::ours)?.pipe ?: paths.desktopPipe
+    /** The `seatd-pipe` a launcher names. The person's own when they run one, or a newer version already in splice's
+     *  store (e.g. after `splice upgrade --rollback`). Otherwise where this release's copy of splice's is, or will be
+     *  once it is installed: a launcher laid before the install, or while an older copy is still the one on the PATH,
+     *  starts running the new one the moment it lands, without being laid again. */
+    public fun launcherPipe(): Path? {
+        val found = find()
+        val pinnedVersion = paths.seatdBin?.parent?.fileName?.toString()
+        val keepFound = found != null && (
+            !found.ours ||
+                (found.version != null && pinnedVersion != null && isNewerStoreVersion(found.version, pinnedVersion))
+            )
+        return if (keepFound) found.pipe else paths.desktopPipe
+    }
 
-    /** A relative PATH entry means another folder to each program that reads it, and is passed. */
-    private fun onPath(): List<Path> = env("PATH").orEmpty().split(File.pathSeparator)
-        .filter(String::isNotBlank)
-        .mapNotNull(::folder)
-        .filter(Path::isAbsolute)
-        .plus(listOf(paths.binDir))
-        .distinct()
+    private fun isNewerStoreVersion(candidate: String, pinned: String): Boolean =
+        SEMVER_VERSION.matches(candidate) && SEMVER_VERSION.matches(pinned) && order(candidate) > order(pinned)
+
+    /** A relative PATH entry means another folder to each program that reads it, and is passed. Canonical user and OS
+     *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell.
+     *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH
+     *  includes /usr/bin outside temp sandboxes (a real OS environment rather than a sandboxed test PATH). */
+    private fun onPath(): List<Path> = (
+        env("PATH").orEmpty().split(File.pathSeparator)
+            .filter(String::isNotBlank)
+            .mapNotNull(::folder)
+            .filter(Path::isAbsolute) +
+            listOf(paths.binDir) +
+            canonicalBinDirs()
+        ).distinct()
         .map { it.resolve(SEATD) }
+
+    private fun canonicalBinDirs(): List<Path> {
+        val home = UserHome.dir(env)
+        val userDirs = listOf(
+            home.resolve(".local/bin"),
+            home.resolve(".bun/bin"),
+            home.resolve(".cargo/bin"),
+        )
+        val explicitRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder)
+        val systemDirs = when {
+            explicitRoot != null -> listOf(
+                explicitRoot.resolve("opt/homebrew/bin"),
+                explicitRoot.resolve("usr/local/bin"),
+            )
+            probesRealSystemDirs(home) -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
+            else -> emptyList()
+        }
+        return userDirs + systemDirs
+    }
+
+    /** Probes host `/opt/homebrew/bin` and `/usr/local/bin` only in real OS environments (PATH includes `/usr/bin`
+     *  and home/share are not sandboxed under temp directories), keeping synthetic unit tests hermetic. */
+    private fun probesRealSystemDirs(home: Path): Boolean {
+        val pathEntries = env("PATH").orEmpty().split(File.pathSeparator)
+        if ("/usr/bin" !in pathEntries) return false
+        return !underTemp(home) && !underTemp(paths.shareDir)
+    }
+
+    private fun underTemp(path: Path): Boolean {
+        val normalized = path.toAbsolutePath().normalize()
+        val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let(::folder)
+        val roots = listOfNotNull(Path.of("/tmp"), Path.of("/private/tmp"), Path.of("/var/folders"), tmpProp)
+        return roots.any { root ->
+            normalized.startsWith(root) || real(root)?.let { real(normalized)?.startsWith(it) == true } == true
+        }
+    }
 
     /** Splice's store is never followed through a link: what a link points at is not what splice installed. */
     private fun inStore(): List<Path> {
@@ -106,6 +160,8 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
 private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
+private const val SEATD_SYSTEM_ROOT_ENV = "SPLICE_SYSTEM_ROOT"
+private val SEMVER_VERSION = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
 
 // Wide enough for any number a version holds, so text order is number order.
 private const val ORDER_WIDTH = "%019d"

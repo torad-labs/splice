@@ -14,12 +14,12 @@ import splice.app.desktop.acp.DesktopAcpCommand
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
 import splice.app.seatd.SeatdConsent
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.topology.TopologyStatePaths
 
 internal const val DESKTOP_USAGE =
     "[--json] | on [--model <id>] [--replace-default] [--yes] | off | rotate-key | credential | " +
@@ -58,7 +58,8 @@ internal class DesktopCommand(
 
     suspend fun run(args: List<String>): Int = when {
         args.firstOrNull() == "acp" -> DesktopAcpCommand(env, err).run(args.drop(1))
-        args == listOf("credential") -> DesktopCredential(out, err).run(StatePaths(envReader = env).desktopKeyFile)
+        args == listOf("credential") ->
+            DesktopCredential(out, err).run(TopologyStatePaths(env).current().desktopKeyFile)
         args.firstOrNull() == "launch" -> DesktopLaunch(env, err).run(args.drop(1))
         args.firstOrNull() == "wrapper" -> DesktopWrapper(env, out, err).run(args.drop(1))
         args.firstOrNull() == "on" -> on(args)

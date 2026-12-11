@@ -21,6 +21,7 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
             "HOME" -> home.toString()
             "SPLICE_SHARE_DIR" -> share.toString()
             "SPLICE_BIN_DIR" -> bin.toString()
+            "SPLICE_SYSTEM_ROOT" -> tmp.resolve("sysroot").toString()
             "PATH" -> onPath.toString()
             else -> null
         }
@@ -128,6 +129,26 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
         Files.createSymbolicLink(share.resolve("seatd"), elsewhere)
 
         assertNull(SeatdOnMachine(env).find())
+    }
+
+    @Test
+    fun `minimal daemon PATH still finds external seatd in canonical homebrew or user bin dirs`() {
+        val sysRoot = tmp.resolve("sysroot")
+        val brewSeatd = install(sysRoot.resolve("opt/homebrew/bin"))
+        val daemonEnv = EnvReader { key ->
+            when (key) {
+                "HOME" -> home.toString()
+                "SPLICE_SHARE_DIR" -> share.toString()
+                "SPLICE_BIN_DIR" -> bin.toString()
+                "SPLICE_SYSTEM_ROOT" -> sysRoot.toString()
+                "PATH" -> "/usr/bin:/bin"
+                else -> null
+            }
+        }
+
+        val found = checkNotNull(SeatdOnMachine(daemonEnv).find())
+        assertEquals(brewSeatd, found.seatd)
+        assertFalse(found.ours)
     }
 
     /** A seatd as its release lays it: the program, and `seatd-pipe` as a link to it. */

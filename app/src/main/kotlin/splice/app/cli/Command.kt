@@ -224,7 +224,9 @@ public sealed class Command {
             if (args == listOf("--aftercare")) {
                 splice.app.cli.setup.DesktopOfferCommand().run(showOnly = false, quietWhenUnattended = true)
             }
-            return outcomeExitCode(LifecycleWiring.upgradeVerb().upgrade(args))
+            val skipSeatd = args == listOf("--aftercare", "--auto", "--skip-seatd")
+            val forwardArgs = if (skipSeatd) listOf("--aftercare", "--auto") else args
+            return outcomeExitCode(LifecycleWiring.upgradeVerb(includeSeatdAftercare = !skipSeatd).upgrade(forwardArgs))
         }
     }
 

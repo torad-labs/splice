@@ -36,16 +36,16 @@ internal class CapabilityAftercare(
 ) {
     private val quiet = TerminalOutput { }
 
-    fun aftercare(output: TerminalOutput): UpgradeAftercare = UpgradeAftercare(
+    fun aftercare(output: TerminalOutput, includeSeatd: Boolean = true): UpgradeAftercare = UpgradeAftercare(
         output,
-        listOf(
-            AftercareStep(::refreshSeatd),
-            AftercareStep { shim() },
-            AftercareStep { plugin() },
-            AftercareStep(SideBySideAftercare(env, seatd, osName)::run),
-            AftercareStep(::syncAgyMcp),
-            hub,
-        ),
+        buildList {
+            if (includeSeatd) add(AftercareStep(::refreshSeatd))
+            add(AftercareStep { shim() })
+            add(AftercareStep { plugin() })
+            add(AftercareStep(SideBySideAftercare(env, seatd, osName)::run))
+            add(AftercareStep(::syncAgyMcp))
+            add(hub)
+        },
         AftercareGaps { gaps().afterUpgrade().map { it.text } },
     )
 

@@ -1237,42 +1237,16 @@ fi
 # refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
 release_lock
 
-# Offer to restart an already-running daemon for existing users on an interactive terminal,
-# or hand over automatically in piped/non-interactive upgrades when this install's daemon is already running.
-if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
-  if [ "$_interactive_tty" = 1 ]; then
-    if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
-      case "$PROMPT_REPLY" in
-        "" | y | Y | yes | YES)
-          SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
-            echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
-          ;;
-      esac
-    fi
-  elif [ "${SPLICE_NO_RESTART:-0}" != 1 ]; then
-    _unit="${SPLICE_SUPERVISOR_UNIT:-splice.service}"
-    _port="${SPLICE_CONTROL_PORT:-${CONTROL_PROXY_PORT:-}}"
-    if [ -z "$_port" ] && [ -f "$CONFIG_FILE" ]; then
-      _port="$(awk '
-        /^[[:space:]]*\[daemon\][[:space:]]*$/ { in_daemon=1; next }
-        /^[[:space:]]*\[/ { in_daemon=0; next }
-        in_daemon && /^[[:space:]]*control_port[[:space:]]*=/ {
-          sub(/^[^=]*=[[:space:]]*/, ""); sub(/[^0-9].*$/, ""); print; exit
-        }
-      ' "$CONFIG_FILE")"
-    fi
-    _port="${_port:-3096}"
-    _daemon_running=0
-    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet "$_unit" 2>/dev/null; then
-      _daemon_running=1
-    elif command -v curl >/dev/null 2>&1 &&
-      curl -fsS --max-time 1 "http://127.0.0.1:${_port}/health" >/dev/null 2>&1; then
-      _daemon_running=1
-    fi
-    if [ "$_daemon_running" = 1 ]; then
-      SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
-        echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
-    fi
+# Offer to restart an already-running daemon for existing users on an interactive terminal.
+# Piped/non-interactive upgrades intentionally leave a live daemon running until `splice restart` or the next wrapper handover.
+if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ] && [ "$_interactive_tty" = 1 ]; then
+  if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
+    case "$PROMPT_REPLY" in
+      "" | y | Y | yes | YES)
+        SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
+          echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+        ;;
+    esac
   fi
 fi
 

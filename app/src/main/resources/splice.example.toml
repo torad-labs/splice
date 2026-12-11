@@ -1110,6 +1110,9 @@ context_window = 1000000
 #                           a TEST SEAM, not an operator setting: the folder Linux's system paths for Claude
 #                           Desktop's program (`usr/bin`, `usr/local/bin`, `opt/Claude`) are read under, in
 #                           place of `/`, so a sandbox never finds the Claude Desktop installed on its host
+#   SPLICE_SYSTEM_ROOT      a TEST SEAM, not an operator setting: the folder `SeatdOnMachine` reads OS system bin
+#                           directories (`opt/homebrew/bin`, `usr/local/bin`) under, in place of `/`, so a sandbox
+#                           never picks up a host-installed `seatd`
 #   SPLICE_CONSOLE_DIR      an absolute folder the console serves its pages from instead of the jar,
 #                           so an edit to a page shows on reload; unset serves the packaged pages
 #   XDG_CONFIG_HOME         where the config and key store live when it is set

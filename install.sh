@@ -1227,8 +1227,9 @@ if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
   echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
 fi
 # On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
+# Seatd was already offered/refreshed by `offer-seatd-pipe` above, so pass `--skip-seatd` to avoid double-fetching.
 if [ "$HAD_JAR" = 1 ]; then
-  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto; then
+  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
     echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
   fi
 fi

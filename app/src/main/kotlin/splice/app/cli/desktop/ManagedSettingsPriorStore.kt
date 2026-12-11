@@ -155,4 +155,6 @@ private val PRIOR_JSON = Json {
 }
 private const val MANAGED_PRIOR_FILE = "managed-settings-prior.json"
 private const val PRIOR_DESKTOP_LAUNCH_NAME = "desktop-launch"
+
+// why: Splice's desktop-launch script is ~1 KB; reading 4 KiB checks the marker without loading arbitrary files.
 private const val LAUNCH_MARKER_BYTES = 4_096

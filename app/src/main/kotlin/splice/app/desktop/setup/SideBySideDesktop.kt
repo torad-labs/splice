@@ -229,7 +229,11 @@ private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 
 // why: cold-start provider discovery can exceed 3 s; wait long enough so Claude Desktop gets its inferenceModels.
 private const val PUBLISH_TIMEOUT_MS = 15_000
+
+// why: keep retrying HTTP 503 NOT_OPEN during daemon cold start up to 12 s before giving up.
 private const val PUBLISH_READY_WAIT_NS = 12_000_000_000L
+
+// why: poll every 250 ms while waiting for the daemon door to open so launch stays fast without busy-spinning.
 private const val PUBLISH_RETRY_MS = 250L
 
 // Where a Linux package puts Claude Desktop's program, under the system root.

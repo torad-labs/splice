@@ -9,8 +9,18 @@ on_door() {
 if [ "${CLAUDE_SPLICE_DESKTOP:-}" = 1 ]; then
   unset XDG_CONFIG_HOME CHROME_DESKTOP CLAUDE_SPLICE_DESKTOP CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS
 fi
+# Resolve seatd-pipe dynamically if an external install was removed or added after this script was laid.
+active_pipe=""
+if [ -n "${pipe:-}" ] && [ -f "$pipe" ] && [ -x "$pipe" ]; then
+  active_pipe="$pipe"
+elif [ -n "${fallback_pipe:-}" ] && [ -f "$fallback_pipe" ] && [ -x "$fallback_pipe" ]; then
+  active_pipe="$fallback_pipe"
+elif [ -n "${seatd_bin_dir:-}" ] && [ -f "$seatd_bin_dir/seatd" ] && [ -x "$seatd_bin_dir/seatd" ] &&
+  [ -f "$seatd_bin_dir/seatd-pipe" ] && [ -x "$seatd_bin_dir/seatd-pipe" ]; then
+  active_pipe="$seatd_bin_dir/seatd-pipe"
+fi
 # Hooks need one owner for the session, not a new one for each callback.
-if [ -f "$pipe" ] && [ -x "$pipe" ]; then
+if [ -n "$active_pipe" ]; then
   export SPLICE_STATE_DIR
   export SPLICE_CONTROL_PORT="$port"
   if [ -r /proc/sys/kernel/random/uuid ]; then
@@ -58,11 +68,11 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
     esac
   fi
 fi
-if [ -f "$pipe" ] && [ -x "$pipe" ]; then
+if [ -n "$active_pipe" ]; then
   if [ "$apply_windows" = 1 ]; then
-    exec "$perl_bin" "$code_launch" "$windows" "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
+    exec "$perl_bin" "$code_launch" "$windows" "$active_pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
   fi
-  exec "$pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"
+  exec "$active_pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" "$@"
 fi
 if [ "$apply_windows" = 1 ]; then exec "$perl_bin" "$code_launch" "$windows" -- "$@"; fi
 exec "$@"

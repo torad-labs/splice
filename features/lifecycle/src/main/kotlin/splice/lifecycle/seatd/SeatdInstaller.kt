@@ -6,6 +6,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
+import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
 import java.io.IOException
 import java.nio.file.Files
@@ -66,11 +67,21 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
 
     override fun onMachine(): SeatdOnMachine.Found? = SeatdOnMachine(env).find()
 
-    override fun ready(): Boolean = ready(installed())
+    override fun ready(): Boolean = SeatdPins.current()?.let { ready(it, SeatdPlatform()) }
+        ?: (onMachine()?.ours == false)
 
-    internal fun ready(pin: SeatdPin, platform: SeatdPlatform): Boolean = ready(installed(pin, platform))
+    internal fun ready(pin: SeatdPin, platform: SeatdPlatform): Boolean =
+        installed(pin, platform) != null || satisfiesOutsidePin(pin)
 
-    private fun ready(own: Location?): Boolean = own != null || onMachine()?.ours == false
+    private fun satisfiesOutsidePin(pin: SeatdPin): Boolean {
+        val found = onMachine() ?: return false
+        return !found.ours || hasNewerStoreVersion(found, pin.version)
+    }
+
+    /** A newer copy already in splice's store (for example after `splice upgrade --rollback`) must stay in place
+     *  rather than being treated as missing or downgraded over a migrated `seatd.db`. */
+    private fun hasNewerStoreVersion(found: SeatdOnMachine.Found, pinVersion: String): Boolean =
+        found.version?.let { ReleaseOrder(it) > ReleaseOrder(pinVersion) } == true
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }
@@ -93,7 +104,9 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     internal fun current(pin: SeatdPin, platform: SeatdPlatform): Boolean {
         val asset = pin.takeIf(SeatdPin::reviewed)?.download(platform) ?: return false
         val versions = versions(platform)
-        return versions.matches(versions.location(pin.version), asset)
+        val found = onMachine()
+        return versions.matches(versions.location(pin.version), asset) ||
+            (found != null && found.ours && hasNewerStoreVersion(found, pin.version))
     }
 
     internal fun install(

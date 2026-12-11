@@ -54,9 +54,16 @@ internal class SetupSeatd(
     }
 
     fun update(): UpdateOutcome {
-        // offer() never asks while a launchable seatd is here, so a rebuilt same-version one would go unnoticed; any
-        // other stale install is still asked, because that is a new question about a different version.
-        if (pinned()) refresh()?.let { return if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
+        val refreshed = when {
+            installer.onMachine()?.ours == false -> UpdateOutcome.NOTHING
+            pinned() || installer.hasInstallation() ->
+                refresh()?.let { if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
+            else -> null
+        }
+        return refreshed ?: offerAndApply()
+    }
+
+    private fun offerAndApply(): UpdateOutcome {
         val choice = offer() ?: return UpdateOutcome.NOTHING
         val applied = apply(choice)
         return when {

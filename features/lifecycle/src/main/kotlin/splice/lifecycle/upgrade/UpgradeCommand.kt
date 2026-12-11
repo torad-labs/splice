@@ -280,7 +280,10 @@ internal class UpgradeCommand(
         return activation.activate(previous, installed).then {
             daemonUnit.refresh(layout.liveJar)
             when (val verdict = finish(target, installed, a.now, a.wait)) {
-                is Finished.Passed -> Upgraded.Ok(true).also { layout.rejected.recordRefusal(installed, output) }
+                is Finished.Passed -> Upgraded.Ok(true).also {
+                    layout.rejected.recordRefusal(installed, output)
+                    daemon.aftercare(java, layout.liveJar, auto = true)
+                }
                 is Finished.Failed -> {
                     output.line(
                         "  $RED✗$RESET ${"putting back".padEnd(UPGRADE_PAD)} $installed, " +

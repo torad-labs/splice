@@ -1224,11 +1224,18 @@ fi
 if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
   echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
 fi
+# Refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade` on upgrades.
+if [ "$HAD_JAR" = 1 ]; then
+  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto; then
+    echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
+  fi
+fi
 # Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
 # refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
 release_lock
 
-# Offer to restart an already-running daemon for existing users on an interactive terminal.
+# Offer to restart an already-running daemon for existing users on an interactive terminal,
+# or hand over automatically in piped/non-interactive upgrades when a daemon is already running.
 if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
   if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
     case "$PROMPT_REPLY" in
@@ -1237,6 +1244,18 @@ if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
           echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
         ;;
     esac
+  elif [ "${SPLICE_NO_RESTART:-0}" != 1 ]; then
+    _daemon_running=0
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet splice.service 2>/dev/null; then
+      _daemon_running=1
+    elif command -v curl >/dev/null 2>&1 &&
+      curl -fsS --max-time 1 "http://127.0.0.1:${SPLICE_CONTROL_PORT:-3096}/health" >/dev/null 2>&1; then
+      _daemon_running=1
+    fi
+    if [ "$_daemon_running" = 1 ]; then
+      SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
+        echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+    fi
   fi
 fi
 

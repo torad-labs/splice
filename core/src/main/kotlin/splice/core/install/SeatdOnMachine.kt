@@ -5,6 +5,7 @@
 package splice.core.install
 
 import splice.core.config.InstallPaths
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import java.io.File
@@ -33,14 +34,29 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  still the one on the PATH, starts running the new one the moment it lands, without being laid again. */
     public fun launcherPipe(): Path? = find()?.takeUnless(Found::ours)?.pipe ?: paths.desktopPipe
 
-    /** A relative PATH entry means another folder to each program that reads it, and is passed. */
-    private fun onPath(): List<Path> = env("PATH").orEmpty().split(File.pathSeparator)
-        .filter(String::isNotBlank)
-        .mapNotNull(::folder)
-        .filter(Path::isAbsolute)
-        .plus(listOf(paths.binDir))
-        .distinct()
+    /** A relative PATH entry means another folder to each program that reads it, and is passed. Canonical user and OS
+     *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell. */
+    private fun onPath(): List<Path> = (
+        env("PATH").orEmpty().split(File.pathSeparator)
+            .filter(String::isNotBlank)
+            .mapNotNull(::folder)
+            .filter(Path::isAbsolute) +
+            listOf(paths.binDir) +
+            canonicalBinDirs()
+        ).distinct()
         .map { it.resolve(SEATD) }
+
+    private fun canonicalBinDirs(): List<Path> {
+        val home = UserHome.dir(env)
+        val systemRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder) ?: Path.of("/")
+        return listOf(
+            home.resolve(".local/bin"),
+            home.resolve(".bun/bin"),
+            home.resolve(".cargo/bin"),
+            systemRoot.resolve("opt/homebrew/bin"),
+            systemRoot.resolve("usr/local/bin"),
+        )
+    }
 
     /** Splice's store is never followed through a link: what a link points at is not what splice installed. */
     private fun inStore(): List<Path> {
@@ -106,6 +122,7 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
 private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
+private const val SEATD_SYSTEM_ROOT_ENV = "SPLICE_SYSTEM_ROOT"
 
 // Wide enough for any number a version holds, so text order is number order.
 private const val ORDER_WIDTH = "%019d"

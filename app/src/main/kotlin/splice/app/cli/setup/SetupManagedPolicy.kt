@@ -38,15 +38,16 @@ internal class SetupManagedPolicy(
 
     /** Installs or merges Splice's Code-tab wrapper automatically without a separate opt-in menu.
      *  Writes directly when writable, uses `sudo` when [allowSudo] is true, and prints exact manual commands
-     *  only when privileges are unavailable or installation fails. */
+     *  when privileges are unavailable, a foreign processWrapper is already set, or installation fails. */
     fun install(
         launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
         allowSudo: Boolean = true,
         knownSettings: WrapperSettings? = null,
+        replaceForeign: Boolean = false,
     ): ManagedPolicyOutcome {
         val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
         if (current.right) return ManagedPolicyOutcome.ALREADY_SET
-        return installNow(launch, allowSudo = allowSudo)
+        return installNow(launch, allowSudo = allowSudo, replaceForeign = replaceForeign)
     }
 
     /** Checks managed settings for [launch] and guides the user to install, view manual commands, or skip. */
@@ -68,14 +69,18 @@ internal class SetupManagedPolicy(
                 out.line("To install or merge managed settings later, run: splice desktop wrapper --install")
                 ManagedPolicyOutcome.NON_INTERACTIVE
             }
-            0 -> installNow(launch)
+            0 -> installNow(launch, replaceForeign = true)
             1 -> showManual(launch)
             else -> skip()
         }
     }
 
-    private fun installNow(launch: Path, allowSudo: Boolean = true): ManagedPolicyOutcome =
-        when (val result = installer.install(launch, allowSudo = allowSudo)) {
+    private fun installNow(
+        launch: Path,
+        allowSudo: Boolean = true,
+        replaceForeign: Boolean = true,
+    ): ManagedPolicyOutcome =
+        when (val result = installer.install(launch, allowSudo = allowSudo, replaceForeign = replaceForeign)) {
             is ManagedInstallResult.AlreadyCurrent -> {
                 out.line("Managed settings at ${result.file} already hold both Splice keys.")
                 ManagedPolicyOutcome.ALREADY_SET

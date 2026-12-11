@@ -29,7 +29,7 @@ internal class DesktopProfileSync(
     private val mcp: DesktopMcpSource = SpliceDesktopMcp(env, home),
 ) {
     private val extensionsSync = DesktopExtensionsSync(files, DesktopTreeCopy())
-    private val skillsSync = DesktopSkillsSync(files, DesktopTreeCopy(), home.resolve(UserHome.CLAUDE_DIR))
+    private val skillsSync = DesktopSkillsSync(files, DesktopTreeCopy(), resolveClaudeDir(env, home))
 
     /** Migrates safe non-auth 1P Desktop settings and connectors, Desktop-only MCP modes, missing 1P Desktop
      *  extensions and the person's skills into [targetAppData] (e.g. `~/.config/claude-splice/Claude-3p`). Returns
@@ -117,9 +117,14 @@ internal class DesktopProfileSync(
         if (bridge == null || before == null) return JsonMapMerger.mergeMissing(current, missing, KEY_MCP_SERVERS)
         return DesktopMcpEntries(bridge).merged(before, bridged, missing).takeIf { it != before }
     }
+    private fun resolveClaudeDir(env: EnvReader, home: Path): Path =
+        DesktopCodeConfigDir(env).path().takeIf(String::isNotBlank)?.let(Path::of)
+            ?: env(SYNC_CLAUDE_CONFIG_DIR)?.takeIf(String::isNotBlank)?.let(Path::of)
+            ?: home.resolve(UserHome.CLAUDE_DIR)
 }
 
 private const val SYNC_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
+private const val SYNC_CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 private const val DEFAULT_CLAUDE_DIR = "Claude"
 private const val DESKTOP_CONFIG_FILE = "claude_desktop_config.json"
 private const val KEY_MCP_SERVERS = "mcpServers"

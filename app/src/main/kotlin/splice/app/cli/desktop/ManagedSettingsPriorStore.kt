@@ -65,6 +65,12 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
         update(target, null)
     }
 
+    /** Rolls back a pre-saved prior receipt when a privileged write exited non-zero without switching to [launch]. */
+    fun restoreIfUnchanged(target: Path, launch: Path, liveWrapper: String?, priorBefore: ManagedSettingsPrior?) {
+        if (sameWrapperPath(liveWrapper, launch.toString())) return
+        update(target, priorBefore)
+    }
+
     private fun update(target: Path, prior: ManagedSettingsPrior?) {
         Files.createDirectories(file.toAbsolutePath().parent)
         TopologyFileLock.held(file) {
@@ -94,6 +100,24 @@ internal class ManagedSettingsPriorStore(stateDir: Path) {
         }
     }
 
+    /** Returns the existing `processWrapper` value when it is owned by someone other than Splice; null otherwise. */
+    fun foreignWrapper(target: Path, existing: JsonObject, launch: Path): String? {
+        val current = JsonScalars.str(existing, PROCESS_WRAPPER_KEY)?.takeIf(String::isNotBlank) ?: return null
+        val prior = find(target)
+        val ours = sameWrapperPath(current, launch.toString()) ||
+            (prior != null && recognizes(prior, current)) ||
+            isSpliceLaunchPath(current)
+        return if (ours) null else current
+    }
+
+    private fun isSpliceLaunchPath(value: String): Boolean = try {
+        val path = Path.of(value).normalize()
+        path.fileName?.toString() == PRIOR_DESKTOP_LAUNCH_NAME && path.parent?.fileName?.toString() == "state"
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("cli.managed_settings_prior.parse_wrapper", failure)
+        false
+    }
+
     private fun keyOf(target: Path): String = target.toAbsolutePath().normalize().toString()
 
     private fun readBook(): ManagedSettingsPriorBook {
@@ -116,3 +140,4 @@ private val PRIOR_JSON = Json {
     explicitNulls = false
 }
 private const val MANAGED_PRIOR_FILE = "managed-settings-prior.json"
+private const val PRIOR_DESKTOP_LAUNCH_NAME = "desktop-launch"

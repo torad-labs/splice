@@ -11,15 +11,17 @@ import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopConfigId
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.PostReading
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -37,7 +39,7 @@ internal class SideBySideDesktop(
     private val starter: DesktopProcessStarter = DesktopProcessStarter(DefaultSideBySideUi::startProcess),
     private val ui: SideBySideUi = DefaultSideBySideUi.create(env, out),
 ) {
-    private val paths = StatePaths(envReader = env)
+    private val paths = TopologyStatePaths(env).current()
     private val mac: Boolean get() = osName.startsWith("Mac", ignoreCase = true)
 
     /** The isolated config root (`~/.config/claude-splice` on Linux, `~/Library/Application Support/claude-splice` on
@@ -169,7 +171,17 @@ internal class SideBySideDesktop(
             Cancellables.runCatchingCancellable {
                 val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key
                     ?: return@runCatchingCancellable
-                ControlPlaneClient.post("http://127.0.0.1:$port/api/desktop/publish", key, "{}", PUBLISH_TIMEOUT_MS)
+                val url = "http://127.0.0.1:$port/api/desktop/publish"
+                // A freshly started daemon answers 503 on /api/desktop/publish until DaemonDesktop.open() finishes
+                // initial provider catalog discovery; wait briefly so Claude Desktop does not boot with an empty picker.
+                val deadline = System.nanoTime() + PUBLISH_READY_WAIT_NS
+                var retry: Boolean
+                do {
+                    val reading = ControlPlaneClient.post(url, key, "{}", PUBLISH_TIMEOUT_MS)
+                    val status = (reading as? PostReading.Answered)?.reply?.status
+                    retry = status == HttpStatus.SERVICE_UNAVAILABLE && System.nanoTime() < deadline
+                    if (retry) Thread.sleep(PUBLISH_RETRY_MS)
+                } while (retry)
             },
             "desktop.side_by_side.publish",
         )
@@ -215,8 +227,10 @@ internal const val SIDE_BY_SIDE_CONFIG_ID: String = "7148b1a4-cf16-4acb-8147-275
 
 private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 
-// why: best-effort first-launch publish must not stall launching Claude Desktop if the daemon is busy or older
-private const val PUBLISH_TIMEOUT_MS = 3_000
+// why: cold-start provider discovery can exceed 3 s; wait long enough so Claude Desktop gets its inferenceModels.
+private const val PUBLISH_TIMEOUT_MS = 15_000
+private const val PUBLISH_READY_WAIT_NS = 12_000_000_000L
+private const val PUBLISH_RETRY_MS = 250L
 
 // Where a Linux package puts Claude Desktop's program, under the system root.
 private val LINUX_DESKTOP_PROGRAMS = listOf(

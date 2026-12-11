@@ -15,6 +15,7 @@ package splice.app.desktop.setup
 
 import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.catalog.DesktopCodeWindows
+import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.StatePaths
 import splice.core.install.SeatdOnMachine
@@ -29,10 +30,11 @@ import java.nio.file.attribute.PosixFilePermission
 internal class DesktopPrograms(
     private val stateDir: Path,
     private val env: EnvReader = EnvReader(System::getenv),
-    private val pipe: Path? = SeatdOnMachine(env).launcherPipe(),
+    private val pipe: Path? = null,
     private val codeConfig: DesktopCodeConfigDir = DesktopCodeConfigDir(env),
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
+    private val installPaths = InstallPaths(envReader = env)
     private val hooks = DesktopHooks(paths)
     private val codeLaunch = paths.stateDir.resolve("desktop-code-launch")
 
@@ -53,13 +55,20 @@ internal class DesktopPrograms(
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
         val splice = spliceWords()
+        val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
         val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
+        val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
+        val fallbackPipe = installPaths.desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
+        val binDirForSeatd = installPaths.binDir.takeIf { pipe == null }
         SecureFile.writeAtomic(
             credential,
             "#!/bin/sh\n" +
                 "# Laid by splice for Claude Desktop. It holds no key: it runs `splice desktop credential`,\n" +
                 "# which reads the desktop key from splice's state folder.\n" +
-                "SPLICE_STATE_DIR=$state exec $splice desktop credential\n",
+                "SPLICE_STATE_DIR=$state\n" +
+                "export SPLICE_STATE_DIR\n" +
+                "if [ -x $spliceBin ]; then exec $spliceBin desktop credential; fi\n" +
+                "exec $splice desktop credential\n",
             ownerOnlyExecutable,
         )
         SecureFile.writeAtomic(
@@ -70,7 +79,9 @@ internal class DesktopPrograms(
                 mapOf(
                     "desktop_key" to paths.desktopKeyFile.toString(),
                     "port" to port.toString(),
-                    "pipe" to pipe?.toString().orEmpty(),
+                    "pipe" to resolvedPipe?.toString().orEmpty(),
+                    "fallback_pipe" to fallbackPipe?.toString().orEmpty(),
+                    "seatd_bin_dir" to binDirForSeatd?.toString().orEmpty(),
                     "harness_map" to paths.desktopHarnessesFile.toString(),
                     "hooks" to hooks.file.toString(),
                     "code_launch" to codeLaunch.toString(),
@@ -88,10 +99,14 @@ internal class DesktopPrograms(
     /** The MCP bridge laid for this process's Java and jar where it does not already read so; its absolute path. */
     fun layMcp(): Path {
         val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
+        val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
         val text = "#!/bin/sh\n" +
             "# Laid by splice for Claude Desktop. It holds no key: it runs `splice mcp stdio <name>`,\n" +
             "# which reads the MCP access key from splice's state folder.\n" +
-            "SPLICE_STATE_DIR=$state exec ${spliceWords()} mcp stdio \"\$@\"\n"
+            "SPLICE_STATE_DIR=$state\n" +
+            "export SPLICE_STATE_DIR\n" +
+            "if [ -x $spliceBin ]; then exec $spliceBin mcp stdio \"\$@\"; fi\n" +
+            "exec ${spliceWords()} mcp stdio \"\$@\"\n"
         val held = if (Files.isRegularFile(mcp, LinkOption.NOFOLLOW_LINKS)) Files.readString(mcp) else null
         val mode = if (held == null) null else Files.getPosixFilePermissions(mcp, LinkOption.NOFOLLOW_LINKS)
         if (held != text || mode != ownerOnlyExecutable) SecureFile.writeAtomic(mcp, text, ownerOnlyExecutable)

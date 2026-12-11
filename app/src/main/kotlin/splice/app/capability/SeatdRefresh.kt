@@ -20,10 +20,10 @@ import splice.lifecycle.seatd.SeatdInstaller
 internal class SeatdRefresh(private val env: EnvReader, private val seatd: SeatdCompanion) {
     /** Null when there is nothing to refresh; otherwise what the installer did, and a failure says what to run. */
     fun run(): SeatdInstaller.Result? {
-        if (SeatdConsent(env).choice() != SeatdChoice.OPTED_IN) return null
-        // current(), never installed(): a legacy or same-version-older directory still launches, so installed() says
-        // yes to it, and only the archive's own identity says it is not the pin this release ships.
-        if (seatd.current() || !seatd.hasInstallation()) return null
-        return seatd.install(SeatdAdvice.SETUP)
+        val skip = SeatdConsent(env).choice() != SeatdChoice.OPTED_IN ||
+            seatd.onMachine()?.ours == false ||
+            seatd.current() ||
+            !seatd.hasInstallation()
+        return if (skip) null else seatd.install(SeatdAdvice.SETUP)
     }
 }

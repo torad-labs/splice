@@ -242,19 +242,20 @@ internal class LegacyBesideRepair(private val files: DesktopLibraryFiles = Deskt
         laidHelper: Path?,
     ): Pair<Boolean, Path?> {
         val config = library.config
-        val meta = files.read(config.meta)
-        val applied = meta?.let(config::applied)
-        val nonUuidOnDoor = applied != null &&
-            !DesktopConfigId.valid(applied) &&
-            library.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
-        if (nonUuidOnDoor) {
-            val program = laidHelper ?: helper.lay(door)
+        val applied = files.read(config.meta)?.let(config::applied)
+        val currentDoor = applied?.let(library::doorOf)?.trimEnd('/')
+        val targetDoor = door.trimEnd('/')
+        val nonUuid = applied != null && !DesktopConfigId.valid(applied) && currentDoor == targetDoor
+        val portChanged = applied == SIDE_BY_SIDE_CONFIG_ID && currentDoor != null && currentDoor != targetDoor
+        if (!nonUuid && !portChanged) return retire(config) to laidHelper
+        val program = laidHelper ?: helper.lay(door)
+        if (nonUuid) {
             library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, program, held = null)
-            retire(config)
-            return true to program
+        } else {
+            library.rewrite(SIDE_BY_SIDE_CONFIG_ID, door, program)
         }
-        val retired = retire(config)
-        return retired to laidHelper
+        retire(config)
+        return true to program
     }
 }
 

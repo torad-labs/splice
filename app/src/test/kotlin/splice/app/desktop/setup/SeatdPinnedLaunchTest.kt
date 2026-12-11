@@ -11,6 +11,7 @@ import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.install.seatdPipePinDocument
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
@@ -27,6 +28,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
+    private val bundledVersion = requireNotNull(JsonScalars.str(seatdPipePinDocument, "version"))
     private val exchangeKeys = listOf("linux-x86_64", "linux-aarch64", "darwin-x86_64", "darwin-arm64")
     private val share = home.resolve("share")
     private val launch = home.resolve("state/desktop-launch")
@@ -62,7 +64,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `same-version aftercare switches already-laid launchers only after verification`() {
-        val version = "0.1.0"
+        val version = bundledVersion
         val old = laidOriginal(version)
         val next = SeatdRehearsal(EnvReader { null }).release(version, "#!/bin/sh\nprintf 'replacement\\n'\n")
         val pin = Files.writeString(home.resolve("recut.json"), next.pin)
@@ -87,7 +89,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `a broken or missing exchange library leaves the launchers on the original and the next update still works`() {
-        val version = "0.1.0"
+        val version = bundledVersion
         laidOriginal(version)
         val next = SeatdRehearsal(EnvReader { null }).release(version, "#!/bin/sh\nprintf 'replacement\\n'\n")
         val pin = Files.writeString(home.resolve("recut.json"), next.pin)
@@ -124,7 +126,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `two different replacements in one fresh JVM each reach the launchers and keep the previous seatd runnable`() {
-        val version = "0.1.0"
+        val version = bundledVersion
         laidOriginal(version)
         val rehearsal = SeatdRehearsal(EnvReader { null })
         val first = rehearsal.release(version, "#!/bin/sh\nprintf 'first\\n'\n")

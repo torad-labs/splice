@@ -48,8 +48,8 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     /** A relative PATH entry means another folder to each program that reads it, and is passed. Canonical user and OS
      *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell.
-     *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH is
-     *  unset / includes /usr/bin (a real OS environment rather than a sandboxed test PATH). */
+     *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH
+     *  includes /usr/bin outside temp sandboxes (a real OS environment rather than a sandboxed test PATH). */
     private fun onPath(): List<Path> = (
         env("PATH").orEmpty().split(File.pathSeparator)
             .filter(String::isNotBlank)
@@ -68,17 +68,32 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
             home.resolve(".cargo/bin"),
         )
         val explicitRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder)
-        val rawPath = env("PATH")
-        val realOsPath = rawPath == null || "/usr/bin" in rawPath.split(File.pathSeparator)
         val systemDirs = when {
             explicitRoot != null -> listOf(
                 explicitRoot.resolve("opt/homebrew/bin"),
                 explicitRoot.resolve("usr/local/bin"),
             )
-            realOsPath -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
+            probesRealSystemDirs(home) -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
             else -> emptyList()
         }
         return userDirs + systemDirs
+    }
+
+    /** Probes host `/opt/homebrew/bin` and `/usr/local/bin` only in real OS environments (PATH includes `/usr/bin`
+     *  and home/share are not sandboxed under temp directories), keeping synthetic unit tests hermetic. */
+    private fun probesRealSystemDirs(home: Path): Boolean {
+        val pathEntries = env("PATH").orEmpty().split(File.pathSeparator)
+        if ("/usr/bin" !in pathEntries) return false
+        return !underTemp(home) && !underTemp(paths.shareDir)
+    }
+
+    private fun underTemp(path: Path): Boolean {
+        val normalized = path.toAbsolutePath().normalize()
+        val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let(::folder)
+        val roots = listOfNotNull(Path.of("/tmp"), Path.of("/private/tmp"), Path.of("/var/folders"), tmpProp)
+        return roots.any { root ->
+            normalized.startsWith(root) || real(root)?.let { real(normalized)?.startsWith(it) == true } == true
+        }
     }
 
     /** Splice's store is never followed through a link: what a link points at is not what splice installed. */

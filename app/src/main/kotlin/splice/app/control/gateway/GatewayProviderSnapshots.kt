@@ -2,8 +2,8 @@
 package splice.app.control.gateway
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -75,28 +75,43 @@ internal class GatewayProviderSnapshots {
             put("desktop_only", desktopOnly)
             put("books_key", provider.booksKey)
             provider.health()?.let { put("health", healthJson(it)) }
-            put("mode", rule.mode.wire)
+            putPolicyFields(this, rule)
             put("total_count", models.size)
             put("served_count", servedCount)
             putJsonArray("latest_ids") {
                 candidateIds.filter { it in latestIds }.distinct().forEach { add(JsonPrimitive(it)) }
             }
             putJsonArray("models") {
-                models.forEach { servedModel ->
-                    val canonicalId = ModelTierSuffix.strip(servedModel.fact.id)
-                    addJsonObject {
-                        put("id", canonicalId)
-                        put("label", servedModel.fact.label)
-                        put("selector", servedModel.rows.firstOrNull()?.model ?: servedModel.gatewayId)
-                        put("gateway_id", servedModel.gatewayId)
-                        put("served", canonicalId in servedIds)
-                        put("is_latest", canonicalId in latestIds)
-                        put("context_window", servedModel.fact.contextWindow)
-                    }
-                }
+                models.forEach { servedModel -> add(modelRowJson(servedModel, servedIds, latestIds)) }
             }
         }
         return ProviderSummary(models.size, servedCount, json)
+    }
+
+    private fun putPolicyFields(
+        builder: JsonObjectBuilder,
+        rule: splice.app.desktop.catalog.ProviderModelPolicy,
+    ) {
+        builder.put("mode", rule.effectiveMode.wire)
+        builder.putJsonArray("enabled_ids") { rule.enabledIds.forEach { add(JsonPrimitive(it)) } }
+        builder.putJsonArray("disabled_ids") { rule.disabledIds.forEach { add(JsonPrimitive(it)) } }
+    }
+
+    private fun modelRowJson(
+        servedModel: ServedModel,
+        servedIds: Set<String>,
+        latestIds: Set<String>,
+    ): JsonObject {
+        val canonicalId = ModelTierSuffix.strip(servedModel.fact.id)
+        return buildJsonObject {
+            put("id", canonicalId)
+            put("label", servedModel.fact.label)
+            put("selector", servedModel.rows.firstOrNull()?.model ?: servedModel.gatewayId)
+            put("gateway_id", servedModel.gatewayId)
+            put("served", canonicalId in servedIds)
+            put("is_latest", canonicalId in latestIds)
+            put("context_window", servedModel.fact.contextWindow)
+        }
     }
 
     private fun leftOutSummary(
@@ -116,7 +131,9 @@ internal class GatewayProviderSnapshots {
             put("account_detail", leftOut.reason)
             put("desktop_only", false)
             put("books_key", BooksKeys(daemon.topology).forProvider(leftOut.provider))
-            put("mode", rule.mode.wire)
+            put("mode", rule.effectiveMode.wire)
+            putJsonArray("enabled_ids") { rule.enabledIds.forEach { add(JsonPrimitive(it)) } }
+            putJsonArray("disabled_ids") { rule.disabledIds.forEach { add(JsonPrimitive(it)) } }
             put("total_count", 0)
             put("served_count", 0)
             putJsonArray("latest_ids") { }

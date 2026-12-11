@@ -49,20 +49,16 @@ internal class GatewayPatchParser {
         body: JsonObject,
         opened: DesktopService,
     ): ModelPatchResult {
-        val mode = parseMode(preset)
-        val hasKeys = body["provider_keys"] != null
-        val explicitKeys = parseStringList(body["provider_keys"])
+        val mode = parseMode(preset)?.takeIf { it == ModelServeMode.ALL || it == ModelServeMode.LATEST }
+        val explicitKeys = optionalStringList(body, "provider_keys")
+        val hasExplicit = "provider_keys" in body && body["provider_keys"] !is JsonNull
         return when {
-            mode == null || mode == ModelServeMode.CUSTOM ->
-                ModelPatchResult.Invalid("preset must be `all` or `latest`")
-            hasKeys && explicitKeys == null ->
-                ModelPatchResult.Invalid("`provider_keys` must be an array of provider keys")
-            mode == ModelServeMode.LATEST && explicitKeys == null ->
-                ModelPatchResult.Valid(emptyMap(), resetAll = true)
+            mode == null -> ModelPatchResult.Invalid("preset must be `all` or `latest`")
+            explicitKeys == null -> ModelPatchResult.Invalid("`provider_keys` must be an array of provider keys")
+            mode == ModelServeMode.LATEST && !hasExplicit -> ModelPatchResult.Valid(emptyMap(), resetAll = true)
             else -> {
-                val keys = explicitKeys ?: activeKeys(opened)
-                val reset = explicitKeys == null
-                ModelPatchResult.Valid(keys.associateWith { ProviderModelPolicy(mode) }, resetAll = reset)
+                val keys = if (hasExplicit) explicitKeys else activeKeys(opened)
+                ModelPatchResult.Valid(keys.associateWith { ProviderModelPolicy(mode) }, resetAll = !hasExplicit)
             }
         }
     }
@@ -93,17 +89,29 @@ internal class GatewayPatchParser {
     }
 
     private fun parseProviderPolicy(obj: JsonObject): ProviderModelPolicy? {
-        val mode = JsonScalars.str(obj, "mode")?.let(::parseMode)
-        return when (mode) {
-            null -> null
-            ModelServeMode.CUSTOM -> parseStringList(obj["enabled_ids"])?.let { ProviderModelPolicy(mode, it) }
-            ModelServeMode.ALL, ModelServeMode.LATEST -> ProviderModelPolicy(mode)
+        val mode = JsonScalars.str(obj, "mode")?.let(::parseMode) ?: return null
+        val enabled = optionalStringList(obj, "enabled_ids")
+        val disabled = optionalStringList(obj, "disabled_ids")
+        return if (enabled == null || disabled == null) {
+            null
+        } else {
+            when (mode) {
+                ModelServeMode.CUSTOM ->
+                    if ("enabled_ids" in obj) ProviderModelPolicy(mode, enabled, disabled) else null
+                ModelServeMode.LATEST -> ProviderModelPolicy(mode, enabled, disabled)
+                ModelServeMode.ALL -> ProviderModelPolicy(mode, disabledIds = disabled)
+                ModelServeMode.NONE -> ProviderModelPolicy(mode)
+            }
         }
     }
+
+    private fun optionalStringList(obj: JsonObject, key: String): List<String>? =
+        if (key !in obj || obj[key] is JsonNull) emptyList() else parseStringList(obj[key])
 
     private fun parseMode(raw: String): ModelServeMode? = when (raw.trim().lowercase()) {
         ModelServeMode.ALL.wire -> ModelServeMode.ALL
         ModelServeMode.LATEST.wire -> ModelServeMode.LATEST
+        ModelServeMode.NONE.wire -> ModelServeMode.NONE
         ModelServeMode.CUSTOM.wire -> ModelServeMode.CUSTOM
         else -> null
     }
@@ -224,4 +232,5 @@ internal sealed class DefaultsParse {
     data class Invalid(val reason: String) : DefaultsParse()
 }
 
-private const val INVALID_MODE_MSG = "mode must be `all`, `latest`, or `custom` (with `enabled_ids` array)"
+private const val INVALID_MODE_MSG =
+    "mode must be `all`, `latest`, or `none` (with optional `enabled_ids` / `disabled_ids` arrays)"

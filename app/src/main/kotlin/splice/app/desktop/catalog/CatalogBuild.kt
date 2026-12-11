@@ -42,13 +42,10 @@ internal class CatalogBuild {
     private fun model(source: CatalogSource, catalog: ModelCatalog, entry: ModelEntry): CatalogModel {
         val id = catalog.stripSuffixes(entry.id)
         val listing = entry.listed?.listing ?: ModelListing()
-        val known = KnownModelMetadata.find(catalog.vendorBaseUrl, id)
-            ?: KnownModelMetadata.findByProvider(source.provider, id)
-        val label = label(id, entry, known)
+        val label = label(id, entry)
         val contextWindow = ModelServeWindows.forRow(catalog, entry.id)
-        val resolved = reasoning.resolve(source, id, listing, known)
+        val resolved = reasoning.resolve(source, id, listing)
         val description = listing.description.ifBlank { entry.description }
-            .ifBlank { known?.description.orEmpty() }
             .ifBlank { fallbackDescription(source.provider, contextWindow, resolved.levels) }
         return CatalogModel(
             provider = source.provider,
@@ -75,12 +72,11 @@ internal class CatalogBuild {
         return if (traits.isEmpty()) "Antigravity model." else "Antigravity model with $traits."
     }
 
-    private fun label(id: String, entry: ModelEntry, known: KnownModel?): String {
+    private fun label(id: String, entry: ModelEntry): String {
         val published = entry.listed?.label?.takeIf(String::isNotBlank)
         val declared = entry.label.takeIf(String::isNotBlank)
         return published?.takeUnless { rawName(it, id) }
             ?: declared?.takeUnless { rawName(it, id) }
-            ?: known?.label?.takeIf(String::isNotBlank)
             ?: readable(id, published ?: declared)
     }
 
@@ -123,14 +119,9 @@ private class CatalogReasoning {
     private val tiers = AnthropicTiers()
 
     /** [id]'s reasoning levels, from the first that names any: its provider's list, the provider's declared
-     *  vocabulary, the known-model table, else low, medium and high. Every model has levels, whatever its list says
-     *  or leaves out, but one on a provider the person set `quirks.reasoning_effort = false` for, whose requests
-     *  carry no effort.
-     *  Until Dec 9, 2026 the last step asked for `reasoning_effort = true` or a list that said the model reasons,
-     *  and a list that said it did not was believed, so a model on a provider with a plain model list, or one only
-     *  splice.toml declares, had no effort control in Claude Desktop, while every turn it ran was already sent an
-     *  effort (the wire sends one unless the quirk is false). */
-    fun resolve(source: CatalogSource, id: String, listing: ModelListing, known: KnownModel?): ResolvedReasoning {
+     *  vocabulary, else low, medium and high. Every model has levels, whatever its list says or leaves out, but one
+     *  on a provider the person set `quirks.reasoning_effort = false` for, whose requests carry no effort. */
+    fun resolve(source: CatalogSource, id: String, listing: ModelListing): ResolvedReasoning {
         if (source.reasoningEffort == false) return ResolvedReasoning(emptyList(), null, reasons = false)
         val declared = source.effortVocabulary?.takeIf { declaredMatches(it, id) }
         // One of Claude's own models keeps what its list says: Claude Code and Desktop hold its ladder themselves.
@@ -138,21 +129,18 @@ private class CatalogReasoning {
         val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { presumed }.orEmpty()
         val levels = listing.efforts
             .ifEmpty { declared?.let { declaredLevels(it, id) }.orEmpty() }
-            .ifEmpty { known?.reasoningLevels.orEmpty() }
             .ifEmpty { fallbackLevels }
-        val defaultLevel = defaultLevel(listing, declared, known, levels, levels === fallbackLevels)
+        val defaultLevel = defaultLevel(listing, declared, levels, levels === fallbackLevels)
         return ResolvedReasoning(levels, defaultLevel, reasons = listing.reasons || levels.isNotEmpty())
     }
 
     private fun defaultLevel(
         listing: ModelListing,
         declared: ChatEffortVocabularyConfig?,
-        known: KnownModel?,
         levels: List<String>,
         usedFallback: Boolean,
     ): String? = listing.defaultEffort
         ?: declared?.default?.takeIf { it in levels }
-        ?: known?.defaultEffort?.takeIf { it in levels }
         ?: DEFAULT_REASONING_LEVEL.takeIf { usedFallback && it in levels }
 
     /** Whether a provider-declared vocabulary speaks for [id]: the same model scope the wire honours

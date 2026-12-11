@@ -151,28 +151,42 @@ internal class AddCommand(
             output.line("  $RED✗$RESET $daemonLabel restart failed. '${c.key}' is saved; $then")
             return
         }
-        val pick = if (c.resolved.ownModels) {
-            "Claude's models are in /model"
-        } else {
-            "/model $CYAN${selector(c)}$RESET"
+        val pick = when {
+            c.resolved.ownModels -> "Claude's models are in /model"
+            else -> staticSelector(c)?.let { "/model $CYAN$it$RESET" }
+                ?: "'${c.key}' models are discovered automatically in /model"
         }
         output.line("  ${"use".padEnd(ADD_PAD)} $CYAN$LAUNCH_CLAUDE$RESET, then $pick")
     }
 
-    /** The model the live turn and the use line name: the gateway's selector for the provider's pinned model, or a
-     *  Claude model's own id where Claude Code picks among Claude's models. */
-    private fun selector(c: AddCandidate): String {
-        val model = c.models.first()
+    /** The configured selector when the provider declares static models (local or custom endpoints); null for
+     *  API-discovered cloud providers. */
+    private fun staticSelector(c: AddCandidate): String? {
+        val model = c.models.firstOrNull() ?: return ConfiguredHeadSelector.forProvider(c.key, c.provider)
         if (c.resolved.ownModels) return model
         return ConfiguredHeadSelector.forProvider(c.key, c.provider) ?: GatewaySelectorPrefixes.canonical(c.key) + model
     }
 
+    /** The model a live check runs: the declared selector if any, else the first model returned by the provider's
+     *  live `/models` endpoint (or `"claude"` for client-auth Claude). */
+    private fun liveSelector(c: AddCandidate, env: EnvReader): String? {
+        staticSelector(c)?.let { return it }
+        val discovered = (checks.listedModels(c.provider, c.key, env) as? ListedModels.Listed)
+            ?.ids?.firstOrNull()
+        return when {
+            c.resolved.ownModels -> discovered ?: "claude"
+            discovered != null -> GatewaySelectorPrefixes.canonical(c.key) + discovered
+            else -> null
+        }
+    }
+
     private fun liveCheck(c: AddCandidate, env: EnvReader, activated: Boolean) {
-        val result = if (!activated) {
-            AddLiveResult(false, "the daemon must be restarted before the gateway serves '${c.key}'")
-        } else {
-            Cancellables.runCatchingBestEffort {
-                ports.liveTurn(c.key, selector(c), env)
+        val chosen = if (activated) liveSelector(c, env) else null
+        val result = when {
+            !activated -> AddLiveResult(false, "the daemon must be restarted before the gateway serves '${c.key}'")
+            chosen == null -> AddLiveResult(false, "no model discovered from '${c.key}' yet for a live turn")
+            else -> Cancellables.runCatchingBestEffort {
+                ports.liveTurn(c.key, chosen, env)
             }.getOrElse { failure ->
                 AddLiveResult(false, "the check could not run: ${SafeFailureText.render(failure)}")
             }

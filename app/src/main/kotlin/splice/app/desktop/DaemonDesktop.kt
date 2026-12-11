@@ -60,6 +60,11 @@ import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
 
+/** Re-queries Desktop-only providers (such as Antigravity) during an on-demand catalog refresh. */
+internal fun interface DesktopRosterRefresh {
+    suspend fun refresh()
+}
+
 internal class DaemonDesktop(
     internal val topology: Topology,
     internal val statePaths: StatePaths,
@@ -128,6 +133,13 @@ internal class DaemonDesktop(
     private var desktopOnly: ServingProviders? = null
 
     @Volatile
+    private var rosters: ModelRosters? = null
+
+    /** Wired by Daemon once Antigravity is set up so on-demand refreshes also re-read agy. */
+    @Volatile
+    internal var onDemandDesktopRefresh: DesktopRosterRefresh? = null
+
+    @Volatile
     private var door: String? = null
     private val io = ProcessDispatchers().io()
     private val publishing = Mutex()
@@ -158,6 +170,7 @@ internal class DaemonDesktop(
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
+        this.rosters = rosters
         withContext(io) { harnesses.publish() }
         this.lineups = lineups
         rosters.credentialChanged = CredentialChanged { republish() }
@@ -201,6 +214,13 @@ internal class DaemonDesktop(
             val source = lineups ?: return
             door?.let { publish(it, source.lineup()) }
         }
+    }
+
+    /** Re-queries every provider's live model endpoint (plus Antigravity when wired) and republishes the catalog. */
+    suspend fun refreshModels() {
+        rosters?.resolve()
+        onDemandDesktopRefresh?.refresh()
+        republish()
     }
 
     override fun antigravityServed(): Boolean? = desktopOnly?.invoke()?.any { it.key == ANTIGRAVITY_KEY }

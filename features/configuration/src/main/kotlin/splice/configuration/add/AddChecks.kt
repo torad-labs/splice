@@ -74,7 +74,7 @@ internal class AddChecks(
         ) + listOfNotNull(
             refused.ifEmpty { null }?.let { AddCheck("local runtime", false, "the runtime refuses $it") },
             runtime.unchecked?.let { AddCheck("local runtime", true, "rows not checked: $it") },
-            if (live) liveTurn(c.provider, c.key, c.models.first(), checkEnv) else null,
+            if (live) AddModelChecks.liveCheck(this, c, listed, checkEnv) else null,
         )
     }
 
@@ -130,7 +130,7 @@ internal class AddChecks(
      *  openai-responses it does not stop the add. */
     fun listedModels(provider: ProviderConfig, key: String, env: EnvReader): ListedModels {
         val passthrough = provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH
-        if (passthrough && provider.auth.kind != API_KEY) return ListedModels.NoCredential
+        if (provider.auth.kind == AuthKind.Client.wire) return ListedModels.NoCredential
         // A server with no model list is normal, and the person typed the models themselves, so a missing or
         // unreadable list never stops an add. Only a key the server refuses on an openai-chat
         // or an API-key passthrough endpoint does: the key would fail the first request too.

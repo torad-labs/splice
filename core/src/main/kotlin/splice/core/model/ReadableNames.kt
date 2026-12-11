@@ -11,10 +11,20 @@ public class ReadableNames internal constructor(private val catalog: ModelCatalo
     private val names: Map<String, String> by lazy { models.entries.associate { (name, model) -> model to name } }
 
     /** The id Claude's clients keep for upstream [model]: its readable name, or its selector when they keep that. A
-     *  window hint stays on it. */
+     *  window hint stays on it. Models discovered after this table was materialized still get neutralized rather than
+     *  falling back to an un-neutralized selector that Claude Desktop would drop. */
     public fun nameOf(model: String): String {
         val base = ModelTierSuffix.strip(model)
-        return names[base]?.let { it + model.removePrefix(base) } ?: catalog.wrap(model)
+        val suffix = model.removePrefix(base)
+        return (names[base] ?: fallbackNameOf(base)) + suffix
+    }
+
+    private fun fallbackNameOf(base: String): String {
+        val selector = catalog.wrap(base)
+        if (ClientModelNames.kept(selector)) return selector
+        val given = catalog.client.readable
+        return given?.let { it.prefix + it.nameOf(base) }
+            ?: ClientModelNames.readable(selector, catalog.discoveryPrefix)
     }
 
     /** Every name a model answers to: its readable name, and its whole one (no lab's name left out) where that is

@@ -33,7 +33,7 @@ internal class AddViews {
         putJsonArray("asks") {
             if (p.head.key.isEmpty()) add("name")
             if (p.baseUrl == null) add("base_url")
-            if (p.models.isEmpty()) add(MODELS)
+            if (p.models.isEmpty() && !p.policy.discoverModels) add(MODELS)
         }
     }
 

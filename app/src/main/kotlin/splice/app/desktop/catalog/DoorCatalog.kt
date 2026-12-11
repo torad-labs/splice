@@ -40,7 +40,7 @@ internal data class ServedModel(
     val explicitMillionBar: Boolean = false,
 ) {
     /** The one canonical selector every door surface lists for this model. */
-    val desktopId: String get() = claude ?: provider.catalog.names.nameOf(fact.id)
+    val desktopId: String get() = claude ?: provider.catalog.live().names.nameOf(fact.id)
 
     /** Backward-compatible alias for [desktopId]. */
     val gatewayId: String get() = desktopId

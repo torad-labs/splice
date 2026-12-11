@@ -8,7 +8,11 @@
 package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import splice.app.desktop.AntigravityDoorAdapter
 import splice.core.config.ConfigService
 import splice.core.model.ModelCatalog
@@ -27,6 +31,11 @@ import splice.upstream.codemode.ProcessWaiter
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 
+/** Called when Antigravity's periodic agy refresh discovers a changed model list. */
+internal fun interface AntigravityChanged {
+    suspend fun changed()
+}
+
 /** Antigravity once agy has said what it offers ([join]); no provider before. Read with [config]'s limits; what each
  *  try came to goes to [log]. [enabled] is whether Antigravity is on (DesktopHarnesses): false never asks agy. */
 internal class AntigravityJoin(
@@ -35,6 +44,11 @@ internal class AntigravityJoin(
     private val enabled: Boolean = true,
     private val waiter: Waiter = ProcessWaiter(),
 ) : ServingProviders {
+    private val stateLock = Any()
+
+    @Volatile
+    private var closed = false
+
     @Volatile
     private var doorEngine: AntigravityDoorEngine? = null
 
@@ -45,8 +59,12 @@ internal class AntigravityJoin(
 
     /** Closes any pooled `agy acp` door chat sessions on daemon shutdown. */
     fun close() {
-        doorEngine?.close()
-        doorEngine = null
+        val engine = synchronized(stateLock) {
+            closed = true
+            joined = null
+            doorEngine.also { doorEngine = null }
+        }
+        engine?.close()
     }
 
     /** Asks agy, reading its output in [scope], and joins Antigravity when it offers models: true when it joined. It
@@ -54,30 +72,65 @@ internal class AntigravityJoin(
      *  that fails is tried again after each of [RETRY_WAITS_MS]; a missing or signed-out agy is not, since only an
      *  install or a sign-in, and a restart, change that. */
     suspend fun join(scope: CoroutineScope, door: ServingProviders): Boolean {
-        if (!enabled) {
-            log("[antigravity] off (Desktop harnesses or splice.toml's [daemon] antigravity): agy is not asked\n")
-            return false
-        }
-        if (door().any { it.key == ANTIGRAVITY_KEY }) {
-            log("[antigravity] not served: splice.toml has a provider of its own named '$ANTIGRAVITY_KEY'\n")
+        val skip = skipReason(door)
+        if (skip != null) {
+            log("$skip\n")
             return false
         }
         val io = ProcessDispatchers().io()
         val read = ask(AgyModels(log, scope, io))
-        when (read) {
-            is AgyRead.Offered -> {
-                val engine = AntigravityDoorEngine(scope, io, log)
-                doorEngine = engine
-                joined = AntigravityProvider(read.catalog, config, engine)
-                log("[antigravity] served: ${read.catalog.models.size} models from agy\n")
-            }
-            is AgyRead.Absent -> log("[antigravity] not served: ${read.reason}\n")
-            AgyRead.SignedOut ->
-                log("[antigravity] not served: agy is signed in to no account; sign in with `agy`, then restart\n")
-            is AgyRead.Failed -> Unit
-        }
-        return read is AgyRead.Offered
+        return applyJoin(read, scope, io)
     }
+
+    private fun skipReason(door: ServingProviders): String? = when {
+        !enabled -> "[antigravity] off (Desktop harnesses or splice.toml's [daemon] antigravity): agy is not asked"
+        door().any { it.key == ANTIGRAVITY_KEY } ->
+            "[antigravity] not served: splice.toml has a provider of its own named '$ANTIGRAVITY_KEY'"
+        else -> null
+    }
+
+    private fun applyJoin(read: AgyRead, scope: CoroutineScope, io: CoroutineDispatcher): Boolean = when (read) {
+        is AgyRead.Offered -> publish(read, scope, io).also { updated ->
+            if (updated) log("[antigravity] served: ${read.catalog.models.size} models from agy\n")
+        }
+        is AgyRead.Absent -> false.also { log("[antigravity] not served: ${read.reason}\n") }
+        AgyRead.SignedOut -> false.also {
+            log("[antigravity] not served: agy is signed in to no account; sign in with `agy`, then restart\n")
+        }
+        is AgyRead.Failed -> false
+    }
+
+    /** Re-asks agy once and updates the served catalog when its model list changed. Preserves any active door
+     *  engine so open Chat turns are undisturbed. */
+    suspend fun refresh(scope: CoroutineScope, door: ServingProviders): Boolean {
+        if (closed || skipReason(door) != null) return false
+        val io = ProcessDispatchers().io()
+        val read = AgyModels(log, scope, io).read() as? AgyRead.Offered ?: return false
+        return publish(read, scope, io).also { updated ->
+            if (updated) log("[antigravity] refreshed: ${read.catalog.models.size} models from agy\n")
+        }
+    }
+
+    private fun publish(read: AgyRead.Offered, scope: CoroutineScope, io: CoroutineDispatcher): Boolean =
+        synchronized(stateLock) {
+            if (closed || joined?.catalog?.models == read.catalog.models) {
+                false
+            } else {
+                val engine = doorEngine ?: AntigravityDoorEngine(scope, io, log).also { doorEngine = it }
+                joined = AntigravityProvider(read.catalog, config, engine)
+                true
+            }
+        }
+
+    /** Periodically re-reads agy so new Antigravity models appear without restarting the daemon. */
+    fun startRefresh(scope: CoroutineScope, door: ServingProviders, onChanged: AntigravityChanged): Job =
+        scope.launch {
+            while (isActive) {
+                waiter.wait(ANTIGRAVITY_REFRESH_MS)
+                if (!isActive) break
+                if (refresh(scope, door)) onChanged.changed()
+            }
+        }
 
     /** What [agy] offers, asked again after each of [RETRY_WAITS_MS] while a try fails. */
     private suspend fun ask(agy: AgyModels): AgyRead {
@@ -133,5 +186,8 @@ private const val HALF_A_MINUTE_MS = 30_000L
 
 /** The last try, for an outage longer than that. */
 private const val TWO_MINUTES_MS = 120_000L
+
+// why: match ModelRosters' 15-minute discovery cadence so newly released Antigravity models join without a restart.
+private const val ANTIGRAVITY_REFRESH_MS = 900_000L
 
 private const val DESKTOP_ONLY = "Antigravity models run only in Claude Desktop (Chat or Code tab)."

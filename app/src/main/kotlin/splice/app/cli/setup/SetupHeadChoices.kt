@@ -41,7 +41,7 @@ internal class SetupHeadChoices(
             val said = when {
                 picked.isNotEmpty() -> picked.joinToString(", ") { it.id }
                 profile?.ownModels == true -> "Claude Code's own models"
-                else -> "its default models"
+                else -> "discovered automatically from its API"
             }
             HeadChoice(args, live, "$name: $said${if (live) ", then a live turn" else ""}")
         }.also { answers = it }

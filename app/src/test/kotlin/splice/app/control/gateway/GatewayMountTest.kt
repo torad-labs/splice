@@ -11,6 +11,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
+import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -222,13 +223,22 @@ internal class GatewayMountTest {
             assertEquals(HttpStatusCode.OK, allPresetRes.status)
             assertEquals(6, doorModelIds().size)
 
-            // Custom mode on codex keeps only gpt-6.2
-            val customRes = patchModels("""{"provider":"codex","mode":"custom","enabled_ids":["gpt-6.2"]}""")
-            assertEquals(HttpStatusCode.OK, customRes.status, customRes.bodyAsText())
-            val idsAfterCustom = doorModelIds()
-            assertTrue("claude-oai--6.2" in idsAfterCustom)
-            assertFalse("claude-oai--6.1" in idsAfterCustom)
-            assertFalse("claude-oai--6.2-oai" in idsAfterCustom)
+            // Latest mode with disabled_ids hides gpt-6.2-codex while keeping gpt-6.2 (and never blocking new releases)
+            val overrideRes = patchModels(
+                """{"provider":"codex","mode":"latest","disabled_ids":["gpt-6.2-codex"]}""",
+            )
+            assertEquals(HttpStatusCode.OK, overrideRes.status, overrideRes.bodyAsText())
+            val idsAfterOverride = doorModelIds()
+            assertTrue("claude-oai--6.2" in idsAfterOverride)
+            assertFalse("claude-oai--6.1" in idsAfterOverride)
+            assertFalse("claude-oai--6.2-oai" in idsAfterOverride)
+
+            // POST /api/gateway/refresh re-queries providers and returns refreshed snapshot
+            val refreshRes = client.post("$baseUrl/api/gateway/refresh") {
+                header("Authorization", "Bearer $mgmtKey")
+            }
+            assertEquals(HttpStatusCode.OK, refreshRes.status, refreshRes.bodyAsText())
+            assertEquals("true", jsonObj(refreshRes).getValue("refreshed").jsonPrimitive.content)
 
             // Preset latest restores default latest-per-family selection (4 models)
             val resetRes = patchModels("""{"preset":"latest"}""")
@@ -237,16 +247,14 @@ internal class GatewayMountTest {
         }
 
     @Test
-    fun `antigravity catalog resolves wire descriptions, known metadata, and factual fallback descriptions`() {
+    fun `antigravity catalog resolves wire descriptions and factual fallback descriptions without hardcoded models`() {
         val entries = listOf(
             agyEntry("gemini-4-carbon", "Gemini 4 Carbon", "Wire description from agy", listOf("low", "high")),
-            agyEntry("gemini-4-neon", "Gemini 4 Neon", "", emptyList()),
             agyEntry("gemini-5-quartz", "Gemini 5 Quartz", "", listOf("low", "high")),
         )
         val catalog = ModelCatalog("claude-antigravity--", entries, defaultContextWindow = 1_048_576)
         val built = CatalogBuild().of(listOf(CatalogSource(ANTIGRAVITY_KEY, catalog))).models.associateBy { it.id }
         assertEquals("Wire description from agy", built.getValue("gemini-4-carbon").description)
-        assertTrue("Flagship Gemini 4" in built.getValue("gemini-4-neon").description)
         assertEquals(
             "Antigravity model with 1M context window and adjustable reasoning effort.",
             built.getValue("gemini-5-quartz").description,

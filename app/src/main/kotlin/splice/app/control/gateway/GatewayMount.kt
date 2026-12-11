@@ -1,7 +1,8 @@
 // Control-plane routes for the Gateway console page, behind the management key:
 //
 //   GET   /api/gateway           live gateway overview, terminal/Desktop status, defaults, per-provider model catalog
-//   PATCH /api/gateway/models    live per-provider model serving policy (`all` | `latest` | `custom` + `enabled_ids`)
+//   PATCH /api/gateway/models    live per-provider model serving policy (`all` | `latest` | `none` + overrides)
+//   POST  /api/gateway/refresh   re-query every provider's live model list now and republish
 //   PATCH /api/gateway/defaults  terminal/Desktop starting models and live gateway reasoning/effort defaults
 package splice.app.control.gateway
 
@@ -13,6 +14,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -30,6 +32,7 @@ import splice.app.desktop.catalog.GatewayModelPolicy
 import splice.app.desktop.setup.DesktopAct
 import splice.core.config.ConfigService
 import splice.core.config.PatchResult
+import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -49,10 +52,27 @@ internal class GatewayMount(
     private val snapshot = GatewaySnapshot()
     private val parser = GatewayPatchParser()
     private val mutation = Mutex()
+    private val refreshLock = Mutex()
 
     fun register(route: Route) {
         route.get("/api/gateway") { guard.guarded(call) { read(call) } }
         route.patch("/api/gateway/models") { guard.guarded(call) { patchModels(call) } }
+        route.post("/api/gateway/refresh") {
+            guard.guarded(call) {
+                val (daemon, opened) = ready(call) ?: return@guarded
+                val answer = refreshLock.withLock {
+                    Cancellables.runCatchingCancellable {
+                        daemon.refreshModels()
+                        val fresh = snapshot.build(daemon, opened, config)
+                        GatewayAnswer(HttpStatusCode.OK, JsonObject(fresh + ("refreshed" to JsonPrimitive(true))))
+                    }.getOrElse { failure ->
+                        val why = "gateway model refresh failed: ${SafeFailureText.render(failure)}"
+                        GatewayAnswer(HttpStatusCode.InternalServerError, errorJson(why))
+                    }
+                }
+                reply(call, answer.status, answer.body)
+            }
+        }
         route.patch("/api/gateway/defaults") { guard.guarded(call) { patchDefaults(call) } }
     }
 

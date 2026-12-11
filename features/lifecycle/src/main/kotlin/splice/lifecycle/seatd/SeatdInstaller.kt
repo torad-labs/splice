@@ -4,6 +4,7 @@ import splice.core.config.InstallPaths
 import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
 import splice.lifecycle.upgrade.ReleaseOrder
@@ -81,7 +82,9 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     /** A newer copy already in splice's store (for example after `splice upgrade --rollback`) must stay in place
      *  rather than being treated as missing or downgraded over a migrated `seatd.db`. */
     private fun hasNewerStoreVersion(found: SeatdOnMachine.Found, pinVersion: String): Boolean =
-        found.version?.let { ReleaseOrder(it) > ReleaseOrder(pinVersion) } == true
+        found.version?.takeIf(ReleaseDirectories::isVersion)?.let {
+            ReleaseDirectories.isVersion(pinVersion) && ReleaseOrder(it) > ReleaseOrder(pinVersion)
+        } == true
 
     /** Read-only lookup by file presence, with no download, hash or subprocess. */
     override fun installed(): Location? = SeatdPins.current()?.let { installed(it, SeatdPlatform()) }

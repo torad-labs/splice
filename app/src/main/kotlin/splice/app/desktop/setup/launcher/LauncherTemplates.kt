@@ -67,10 +67,11 @@ internal object LauncherTemplates {
 
     /** Quotes a Freedesktop Desktop Entry Exec argument only when it carries characters that require quoting. */
     private fun desktopExecArg(arg: String): String {
-        if (arg.none { it in DESKTOP_EXEC_QUOTE_CHARS }) return arg
+        val pctSafe = arg.replace("%", "%%")
+        if (pctSafe.none { it in DESKTOP_EXEC_QUOTE_CHARS }) return pctSafe
         return buildString {
             append('"')
-            for (ch in arg) {
+            for (ch in pctSafe) {
                 if (ch in DESKTOP_EXEC_ESCAPE_CHARS) append('\\')
                 append(ch)
             }

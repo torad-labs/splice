@@ -29,13 +29,27 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  name (Linux's seat daemon) and is passed. */
     public fun find(): Found? = (onPath() + inStore()).firstNotNullOfOrNull(::read)
 
-    /** The `seatd-pipe` a launcher names. The person's own when they run one. Otherwise where this release's copy of
-     *  splice's is, or will be once it is installed: a launcher laid before the install, or while an older copy is
-     *  still the one on the PATH, starts running the new one the moment it lands, without being laid again. */
-    public fun launcherPipe(): Path? = find()?.takeUnless(Found::ours)?.pipe ?: paths.desktopPipe
+    /** The `seatd-pipe` a launcher names. The person's own when they run one, or a newer version already in splice's
+     *  store (e.g. after `splice upgrade --rollback`). Otherwise where this release's copy of splice's is, or will be
+     *  once it is installed: a launcher laid before the install, or while an older copy is still the one on the PATH,
+     *  starts running the new one the moment it lands, without being laid again. */
+    public fun launcherPipe(): Path? {
+        val found = find()
+        val pinnedVersion = paths.seatdBin?.parent?.fileName?.toString()
+        val keepFound = found != null && (
+            !found.ours ||
+                (found.version != null && pinnedVersion != null && isNewerStoreVersion(found.version, pinnedVersion))
+            )
+        return if (keepFound) found.pipe else paths.desktopPipe
+    }
+
+    private fun isNewerStoreVersion(candidate: String, pinned: String): Boolean =
+        SEMVER_VERSION.matches(candidate) && SEMVER_VERSION.matches(pinned) && order(candidate) > order(pinned)
 
     /** A relative PATH entry means another folder to each program that reads it, and is passed. Canonical user and OS
-     *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell. */
+     *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell.
+     *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH is
+     *  unset / includes /usr/bin (a real OS environment rather than a sandboxed test PATH). */
     private fun onPath(): List<Path> = (
         env("PATH").orEmpty().split(File.pathSeparator)
             .filter(String::isNotBlank)
@@ -48,14 +62,23 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     private fun canonicalBinDirs(): List<Path> {
         val home = UserHome.dir(env)
-        val systemRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder) ?: Path.of("/")
-        return listOf(
+        val userDirs = listOf(
             home.resolve(".local/bin"),
             home.resolve(".bun/bin"),
             home.resolve(".cargo/bin"),
-            systemRoot.resolve("opt/homebrew/bin"),
-            systemRoot.resolve("usr/local/bin"),
         )
+        val explicitRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder)
+        val rawPath = env("PATH")
+        val realOsPath = rawPath == null || "/usr/bin" in rawPath.split(File.pathSeparator)
+        val systemDirs = when {
+            explicitRoot != null -> listOf(
+                explicitRoot.resolve("opt/homebrew/bin"),
+                explicitRoot.resolve("usr/local/bin"),
+            )
+            realOsPath -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
+            else -> emptyList()
+        }
+        return userDirs + systemDirs
     }
 
     /** Splice's store is never followed through a link: what a link points at is not what splice installed. */
@@ -123,6 +146,7 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
 private const val SEATD_SYSTEM_ROOT_ENV = "SPLICE_SYSTEM_ROOT"
+private val SEMVER_VERSION = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
 
 // Wide enough for any number a version holds, so text order is number order.
 private const val ORDER_WIDTH = "%019d"

@@ -54,21 +54,16 @@ internal class DesktopPrograms(
         hooks.lay(port)
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
-        val splice = spliceWords()
-        val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
-        val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
         val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
         val fallbackPipe = installPaths.desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
         val binDirForSeatd = installPaths.binDir.takeIf { pipe == null }
         SecureFile.writeAtomic(
             credential,
-            "#!/bin/sh\n" +
+            spliceExecScript(
                 "# Laid by splice for Claude Desktop. It holds no key: it runs `splice desktop credential`,\n" +
-                "# which reads the desktop key from splice's state folder.\n" +
-                "SPLICE_STATE_DIR=$state\n" +
-                "export SPLICE_STATE_DIR\n" +
-                "if [ -x $spliceBin ]; then exec $spliceBin desktop credential; fi\n" +
-                "exec $splice desktop credential\n",
+                    "# which reads the desktop key from splice's state folder.\n",
+                "desktop credential",
+            ),
             ownerOnlyExecutable,
         )
         SecureFile.writeAtomic(
@@ -98,15 +93,11 @@ internal class DesktopPrograms(
 
     /** The MCP bridge laid for this process's Java and jar where it does not already read so; its absolute path. */
     fun layMcp(): Path {
-        val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
-        val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
-        val text = "#!/bin/sh\n" +
+        val text = spliceExecScript(
             "# Laid by splice for Claude Desktop. It holds no key: it runs `splice mcp stdio <name>`,\n" +
-            "# which reads the MCP access key from splice's state folder.\n" +
-            "SPLICE_STATE_DIR=$state\n" +
-            "export SPLICE_STATE_DIR\n" +
-            "if [ -x $spliceBin ]; then exec $spliceBin mcp stdio \"\$@\"; fi\n" +
-            "exec ${spliceWords()} mcp stdio \"\$@\"\n"
+                "# which reads the MCP access key from splice's state folder.\n",
+            "mcp stdio \"\$@\"",
+        )
         val held = if (Files.isRegularFile(mcp, LinkOption.NOFOLLOW_LINKS)) Files.readString(mcp) else null
         val mode = if (held == null) null else Files.getPosixFilePermissions(mcp, LinkOption.NOFOLLOW_LINKS)
         if (held != text || mode != ownerOnlyExecutable) SecureFile.writeAtomic(mcp, text, ownerOnlyExecutable)
@@ -117,8 +108,23 @@ internal class DesktopPrograms(
     fun remove(): Boolean =
         listOf(credential, launch, mcp, codeLaunch, hooks.file, hooks.foreground).map(Files::deleteIfExists).any { it }
 
-    /** This splice as shell words (SpliceSelf). */
-    private fun spliceWords(): String = SpliceSelf().command().joinToString(" ", transform = DesktopShell::word)
+    private fun spliceExecScript(header: String, args: String): String {
+        val selfCmd = SpliceSelf().command()
+        val splice = selfCmd.joinToString(" ", transform = DesktopShell::word)
+        val selfJava = DesktopShell.word(selfCmd.first())
+        val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
+        val shareDir = DesktopShell.word(installPaths.shareDir.toAbsolutePath().toString())
+        val state = DesktopShell.word(stateDir.toAbsolutePath().toString())
+        return "#!/bin/sh\n" +
+            header +
+            "SPLICE_STATE_DIR=$state\n" +
+            "export SPLICE_STATE_DIR\n" +
+            "if [ -x $selfJava ]; then exec $splice $args; fi\n" +
+            "if [ -x $spliceBin ]; then\n" +
+            "  SPLICE_HEAD=splice SPLICE_SHARE_DIR=$shareDir exec $spliceBin $args\n" +
+            "fi\n" +
+            "exec $splice $args\n"
+    }
 }
 
 // Read, written and run by its owner alone (0700).

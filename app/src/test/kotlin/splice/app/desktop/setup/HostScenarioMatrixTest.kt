@@ -104,6 +104,14 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         assertEquals(ManagedPolicyOutcome.MANUAL_SHOWN, outcome)
         assertEquals(original, Files.readString(managedFile))
         assertTrue(lines.any { "claude-door-launcher" in it }, lines.toString())
+
+        // A third-party wrapper that happens to live under `<other>/state/desktop-launch` is still foreign.
+        val foreignStateLaunch = tmp.resolve("third-party/state/desktop-launch")
+        executable(foreignStateLaunch, "#!/bin/sh\necho third-party\n")
+        val foreignJson = """{"processWrapper":"$foreignStateLaunch"}"""
+        Files.writeString(managedFile, foreignJson)
+        assertEquals(ManagedPolicyOutcome.MANUAL_SHOWN, policy.install(launch, allowSudo = false))
+        assertEquals(foreignJson, Files.readString(managedFile))
     }
 
     @Test
@@ -150,6 +158,15 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
             assertFalse(Files.exists(programs.launch))
             assertFalse(Files.exists(programs.credential))
             assertFalse(library.isolated.applies(SIDE_BY_SIDE_CONFIG_ID))
+
+            // Even when BOTH primary takeover and isolated Claude (Splice) exist, takeOut(includeIsolated = true)
+            // cleans both profiles and removes helpers.
+            app.putInIsolated("http://127.0.0.1:3096/door")
+            app.putIn("http://127.0.0.1:3096/door")
+            assertTrue(library.isolated.applies(SIDE_BY_SIDE_CONFIG_ID))
+            assertTrue(app.takeOut(includeIsolated = true))
+            assertFalse(library.isolated.applies(SIDE_BY_SIDE_CONFIG_ID))
+            assertFalse(Files.exists(programs.launch))
         }
 
     @Test
@@ -172,9 +189,10 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         Files.delete(externalDir.resolve("seatd"))
         assertEquals("store-pipe", runShell(programs.launch, "dummy-claude"))
 
-        // desktop-credential prefers installed $BIN_DIR/splice over baked JVM/jar path.
-        executable(bin.resolve("splice"), "#!/bin/sh\nprintf 'from-live-splice:%s\\n' \"\$*\"\n")
-        assertEquals("from-live-splice:desktop credential", runShell(programs.credential))
+        // desktop-credential runs SpliceSelf when Java is live and falls back to SPLICE_HEAD=splice $BIN_DIR/splice.
+        val credentialText = Files.readString(programs.credential)
+        assertTrue("SPLICE_HEAD=splice" in credentialText, credentialText)
+        assertTrue("SPLICE_SHARE_DIR=" in credentialText, credentialText)
     }
 
     @Test
@@ -198,7 +216,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         assertNull(SeatdRefresh(env, fakeCompanion).run())
         assertFalse(installCalled)
 
-        // After a Splice rollback, a newer store version (9.9.9) stays ready without forcing downgrade.
+        // After a Splice rollback, a newer store version (9.9.9) stays ready AND launcherPipe() resolves it.
         Files.delete(bin.resolve("seatd"))
         Files.delete(bin.resolve("seatd-pipe"))
         val newerDir = share.resolve("seatd/9.9.9")
@@ -207,6 +225,15 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         val realInstaller = SeatdInstaller(env)
         assertTrue(realInstaller.ready())
         assertTrue(realInstaller.current())
+        assertEquals(newerDir.resolve("seatd-pipe").toRealPath(), SeatdOnMachine(env).launcherPipe()?.toRealPath())
+
+        // Non-SemVer store subfolder (e.g. share/seatd/bin/seatd) must never crash ReleaseOrder.
+        Files.delete(newerDir.resolve("seatd-pipe"))
+        Files.delete(newerDir.resolve("seatd"))
+        val nonSemverDir = share.resolve("seatd/bin")
+        executable(nonSemverDir.resolve("seatd"), "#!/bin/sh\nexit 0\n")
+        Files.createSymbolicLink(nonSemverDir.resolve("seatd-pipe"), Path.of("seatd"))
+        assertFalse(realInstaller.current())
     }
 
     @Test

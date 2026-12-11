@@ -119,7 +119,7 @@ internal class DesktopProfileSync(
     }
     private fun resolveClaudeDir(env: EnvReader, home: Path): Path =
         DesktopCodeConfigDir(env).path().takeIf(String::isNotBlank)?.let(Path::of)
-            ?: env(SYNC_CLAUDE_CONFIG_DIR)?.takeIf(String::isNotBlank)?.let(Path::of)
+            ?: env(SYNC_CLAUDE_CONFIG_DIR)?.takeIf(String::isNotBlank)?.let { UserHome.declared(it, home) }
             ?: home.resolve(UserHome.CLAUDE_DIR)
 }
 

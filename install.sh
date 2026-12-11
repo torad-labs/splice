@@ -1217,14 +1217,16 @@ fi
 # The installed jar owns the explanation, the prompt and the consent record.
 # Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
 # never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
+_interactive_tty=0
+if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
 seatd_offer=(offer-seatd-pipe)
-if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+if [ "$_interactive_tty" != 1 ]; then
   seatd_offer+=(--show)
 fi
 if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
   echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
 fi
-# Refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade` on upgrades.
+# On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
 if [ "$HAD_JAR" = 1 ]; then
   if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto; then
     echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
@@ -1235,21 +1237,35 @@ fi
 release_lock
 
 # Offer to restart an already-running daemon for existing users on an interactive terminal,
-# or hand over automatically in piped/non-interactive upgrades when a daemon is already running.
+# or hand over automatically in piped/non-interactive upgrades when this install's daemon is already running.
 if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ]; then
-  if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
-    case "$PROMPT_REPLY" in
-      "" | y | Y | yes | YES)
-        SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
-          echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
-        ;;
-    esac
+  if [ "$_interactive_tty" = 1 ]; then
+    if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
+      case "$PROMPT_REPLY" in
+        "" | y | Y | yes | YES)
+          SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
+            echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+          ;;
+      esac
+    fi
   elif [ "${SPLICE_NO_RESTART:-0}" != 1 ]; then
+    _unit="${SPLICE_SUPERVISOR_UNIT:-splice.service}"
+    _port="${SPLICE_CONTROL_PORT:-${CONTROL_PROXY_PORT:-}}"
+    if [ -z "$_port" ] && [ -f "$CONFIG_FILE" ]; then
+      _port="$(awk '
+        /^[[:space:]]*\[daemon\][[:space:]]*$/ { in_daemon=1; next }
+        /^[[:space:]]*\[/ { in_daemon=0; next }
+        in_daemon && /^[[:space:]]*control_port[[:space:]]*=/ {
+          sub(/^[^=]*=[[:space:]]*/, ""); sub(/[^0-9].*$/, ""); print; exit
+        }
+      ' "$CONFIG_FILE")"
+    fi
+    _port="${_port:-3096}"
     _daemon_running=0
-    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet splice.service 2>/dev/null; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet "$_unit" 2>/dev/null; then
       _daemon_running=1
     elif command -v curl >/dev/null 2>&1 &&
-      curl -fsS --max-time 1 "http://127.0.0.1:${SPLICE_CONTROL_PORT:-3096}/health" >/dev/null 2>&1; then
+      curl -fsS --max-time 1 "http://127.0.0.1:${_port}/health" >/dev/null 2>&1; then
       _daemon_running=1
     fi
     if [ "$_daemon_running" = 1 ]; then

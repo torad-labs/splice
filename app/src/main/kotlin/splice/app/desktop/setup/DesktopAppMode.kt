@@ -119,17 +119,16 @@ internal class DesktopAppMode(
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
 
-    /** splice's configuration taken out (primary takeover or isolated `Claude (Splice)`), and its helper removed.
-     *  Returns true when a primary takeover configuration was removed. */
+    /** splice's configuration taken out (primary takeover and optionally isolated `Claude (Splice)`), and its helpers
+     *  removed. Returns true when a primary takeover configuration was removed. */
     fun takeOut(includeIsolated: Boolean = false): Boolean {
         val record = records.get()
         val id = record.appId
         val held = record.appLibrary
-        if (id != null && held != null) {
+        val tookOutPrimary = id != null && held != null
+        if (tookOutPrimary) {
             library.takeOut(id, held)
-            helper.remove()
             records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
-            return true
         }
         if (includeIsolated) {
             val target = library.isolated
@@ -139,9 +138,9 @@ internal class DesktopAppMode(
                     DesktopAppRecord(replacedApplied = null, metaBefore = null, madeLibrary = false),
                 )
             }
-            helper.remove()
         }
-        return false
+        if (tookOutPrimary || includeIsolated) helper.remove()
+        return tookOutPrimary
     }
 
     /** At a daemon start with splice's configuration active on disk: lays the helper again so it follows an upgrade,

@@ -10,6 +10,7 @@
 package splice.launch.recipe
 
 import splice.client.ClaudeArgv
+import splice.client.ClaudeOptions
 import splice.client.desktop.DoorOverlayMerge
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.client.mcp.OwnMcpLaunch
@@ -20,11 +21,13 @@ import splice.core.client.NO_HOLD_HEADER
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
 import splice.launch.LaunchOutcome
 import splice.sessions.registry.LaunchMarker
 import java.io.IOException
 import java.nio.file.Path
+import kotlin.io.path.isSymbolicLink
 
 internal class DoorRecipe(
     private val wrap: WrappedHead,
@@ -43,6 +46,8 @@ internal class DoorRecipe(
 ) {
     private val ambient = LaunchAmbient(envReader)
     private val settingsFiles = DoorSettingsFiles(settingsDir)
+    private val cliPlugin = wrap.ownHome().configDir.resolve("splice-terminal-plugin")
+    private val isolatedOptions = setOf("--bare", "--setting-sources", "--print", "-p", "--safe-mode", "--desktop")
 
     /** The launch [door] carries, with the person's [extraArgs]. An inherited CLAUDE_CONFIG_DIR that is one of
      *  [headDirs] (a session started inside a head's) is taken out, and a root of the person's own is kept; [door]'s
@@ -58,22 +63,15 @@ internal class DoorRecipe(
         if (chosen is ClaudeToRun.Refused) return LaunchOutcome.Refused(chosen.reason)
         // custom-provider (cp-overlay): the person's own --settings are merged into the one overlay, never a second one.
         val noHold = caller.ambient.noHold == true
-        val modelGiven = ClaudeArgv.options(extraArgs).namesModel
-        val held = held(door, modelGiven, caller.ambient)
+        val options = ClaudeArgv.options(extraArgs)
+        val held = held(door, options.namesModel, caller.ambient)
+        val config = wrap.ownHome().configRootUnsets(caller.inheritedConfigDir, headDirs)
+        val plugin = terminalPlugin(caller, config, door, options)
         return when (val merged = DoorOverlayMerge(door.overlay, caller.cwd, held).merge(extraArgs)) {
             is DoorOverlayMerge.Merged.Refused -> LaunchOutcome.Refused(merged.reason)
             is DoorOverlayMerge.Merged.Ready -> try {
                 val settingsArg = settingsArg(merged, caller.launch)
-                val argv = buildList {
-                    add((chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary)
-                    if (dangerouslySkipPermissions) add("--dangerously-skip-permissions")
-                    addAll(LaunchMarker.settingsArgs(settingsArg))
-                    // the file of the daemon's own servers goes with splice's words, in front of the person's; the door
-                    // runs no head here, so a mode's every-head value decides, and its server is asked for with none
-                    addAll(ownMcp()?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, merged.args).orEmpty())
-                    addAll(merged.args)
-                }
-                val config = wrap.ownHome().configRootUnsets(caller.inheritedConfigDir, headDirs)
+                val argv = arguments(chosen, dangerouslySkipPermissions, settingsArg, plugin, merged.args)
                 val wallMs = door.wallMs?.let { LaunchClientTimers.wallMs(it, noHold) }
                 val ownHeaders = if (noHold) listOf("$NO_HOLD_HEADER: 1") else emptyList()
                 val headers = ambient.customHeaders(
@@ -86,8 +84,7 @@ internal class DoorRecipe(
                 val cleared = held.filterValues(String::isEmpty).keys
                 val env = door.env - cleared + held.filterValues(String::isNotEmpty) + headers
                 val unset = door.unset + config + cleared
-                val danger = "dangerouslySkipPermissions engaged: $DANGER".takeIf { dangerouslySkipPermissions }
-                val warning = listOfNotNull(danger, door.notice).takeIf { it.isNotEmpty() }?.joinToString("\n")
+                val warning = launchWarning(door.notice, dangerouslySkipPermissions)
                 val launch = LaunchEnvironment(env, (unset - env.keys).distinct())
                 LaunchOutcome.Ready(launch.recipe(argv, warning, caller, notices()))
             } catch (e: IOException) {
@@ -96,6 +93,45 @@ internal class DoorRecipe(
                 )
             }
         }
+    }
+
+    private fun launchWarning(notice: String?, skip: Boolean): String? {
+        val danger = "dangerouslySkipPermissions engaged: $DANGER".takeIf { skip }
+        return listOfNotNull(danger, notice).takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private fun terminalPlugin(
+        caller: LaunchCaller,
+        unset: List<String>,
+        door: DoorLaunchSpec,
+        options: ClaudeOptions,
+    ): String? {
+        // Only a terminal launch names a command. Headless workers may append their print flags later.
+        if (caller.command == null || options.names.any(isolatedOptions::contains)) return null
+        val inherited = caller.inheritedConfigDir?.takeUnless { "CLAUDE_CONFIG_DIR" in unset }
+        val ownRoot = inherited.isNullOrEmpty() || PathProbe.spelled(inherited)?.normalize() == cliPlugin.parent
+        val eligible = ownRoot && "CLAUDE_CONFIG_DIR" !in door.env
+        if (!eligible || !cliPlugin.isSymbolicLink()) return null
+        return PathProbe.resolved(cliPlugin)?.toString()?.takeUnless { path ->
+            path in options.pluginDirs || cliPlugin.toString() in options.pluginDirs
+        }
+    }
+
+    private fun arguments(
+        chosen: ClaudeToRun,
+        skip: Boolean,
+        settings: String,
+        plugin: String?,
+        args: List<String>,
+    ): List<String> = buildList {
+        add((chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary)
+        if (skip) add("--dangerously-skip-permissions")
+        addAll(LaunchMarker.settingsArgs(settings))
+        // The door runs no head, so a mode's every-head value decides.
+        addAll(ownMcp()?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, args).orEmpty())
+        // A terminal's dialog integrations must not register permission hooks in Desktop.
+        if (plugin != null) add("--plugin-dir=$plugin")
+        addAll(args)
     }
 
     private fun settingsArg(merged: DoorOverlayMerge.Merged.Ready, launchId: String?): String =

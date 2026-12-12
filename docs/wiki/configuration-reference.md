@@ -354,6 +354,13 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 
 ## Door, launch profiles, local harnesses and LAN sharing
 
+**Terminal-only Claude Code plugin (opt-in).** For a local integration that should run beside the terminal
+dialog but never register with Desktop, link `~/.claude/splice-terminal-plugin` to a trusted plugin
+directory. Splice passes its resolved path as one `--plugin-dir` on ordinary gateway terminal launches
+using the default Claude folder. Removing the link opts out on the next launch. Existing plugins and
+permission rules are unchanged. Background workers, alternate config roots, filtered profiles,
+`--bare`, `--safe-mode`, `--desktop`, `--print` (`-p`) and `--setting-sources` launches do not inherit the link.
+
 - `[door]` ([DoorConfig.kt](../../core/src/main/kotlin/splice/core/topology/DoorConfig.kt)): `commands` and `selector_aliases`, both empty maps by default. `[door.commands.<name>]` takes `provider` (string, `""`, a provider key), `head` (string, `""`, an older spelling naming a head whose provider is used) and `models` (string, unset meaning `head`: the provider's own rows; `door` lists the door's whole picker). The provider must resolve, must not use `client` auth, and the command must not collide with a head's command or plain `claude`. `[door.selector_aliases]` maps an old selector prefix ending in `--` to a provider key, so a selector issued under a removed head's custom prefix keeps working; it cannot take another provider's canonical prefix.
 - `[launch.profiles.<name>]` ([LaunchProfileConfig.kt](../../core/src/main/kotlin/splice/core/topology/LaunchProfileConfig.kt)), used by `splice launch claude --profile <name>`; `profiles` is empty by default:
   - `dir` (string, unset means `<splice root>/launch-profiles/<name>`): the isolated Claude folder, rebuilt on launch. Must be absolute after `~/` expansion and must not contain or sit inside the vanilla Claude or Gemini folders.

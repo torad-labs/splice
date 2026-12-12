@@ -5,6 +5,7 @@
 // `--model` left to start the session, and a caller's own `statusLine` kept.
 package splice.launch.recipe
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -63,9 +64,65 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         door: DoorLaunchSpec = spec(),
         noProxy: List<String> = emptyList(),
     ): LaunchRecipe {
-        val caller = LaunchCaller(cwd = tmp.toString(), ambient = LaunchCallerAmbient(noProxy = noProxy))
+        val caller = LaunchCaller(
+            cwd = tmp.toString(),
+            command = "claude",
+            ambient = LaunchCallerAmbient(noProxy = noProxy),
+        )
         val outcome = service(ambient).onDoor.outcome(door, args, false, caller, emptyList())
         return (outcome as LaunchOutcome.Ready).recipe
+    }
+
+    @Test
+    fun `a background worker never loads the terminal plugin even when it adds its print flag later`() = runTest {
+        val plugin = Files.createDirectory(tmp.resolve("terminal-only")).toRealPath()
+        val configDir = Files.createDirectories(tmp.resolve(".claude"))
+        Files.createSymbolicLink(configDir.resolve("splice-terminal-plugin"), plugin)
+        val service = service().apply {
+            door = object : ClaudeDoor {
+                override suspend fun launch() = spec()
+                override fun onDoor() = true
+            }
+        }
+        val outcome = HeadlessLaunch(service).onDoor(tmp) as LaunchOutcome.Ready
+        assertFalse("--plugin-dir=$plugin" in outcome.recipe.argv)
+    }
+
+    @Test
+    fun `a terminal plugin belongs only to normal launches in the default user folder`() {
+        val plugin = Files.createDirectory(tmp.resolve("terminal questions")).toRealPath()
+        val link = Files.createDirectories(tmp.resolve(".claude")).resolve("splice-terminal-plugin")
+        val option = "--plugin-dir=$plugin"
+        val args = listOf("--plugin-dir=/other", "--", "my prompt")
+        val plain = launch(args)
+        assertFalse(plain.argv.any { it.startsWith("--plugin-dir=") && it !in args })
+        Files.createSymbolicLink(link, plugin)
+        assertEquals(listOf(option) + args, launch(args).argv.takeLast(args.size + 1))
+        assertEquals(1, launch(listOf(option)).argv.count { it == option })
+        val split = listOf("--plugin-dir", plugin.toString())
+        val explicit = launch(split).argv
+        assertEquals(split, explicit.takeLast(2))
+        assertFalse(option in explicit)
+        for (prefix in listOf("--", "--system-prompt")) {
+            val literal = listOf(prefix, option)
+            assertEquals(listOf(option) + literal, launch(literal).argv.takeLast(3))
+        }
+        for (flag in listOf("--bare", "-p", "-cp", "--print", "--safe-mode", "--desktop")) {
+            assertFalse(option in launch(listOf(flag)).argv)
+        }
+        assertFalse(option in launch(listOf("--setting-sources=project")).argv)
+        val profile = spec().let { it.copy(env = it.env + ("CLAUDE_CONFIG_DIR" to tmp.resolve("profile").toString())) }
+        assertFalse(option in launch(args, door = profile).argv)
+        val caller = LaunchCaller(
+            cwd = tmp.toString(),
+            command = "claude",
+            inheritedConfigDir = tmp.resolve("other").toString(),
+        )
+        val custom = service().onDoor.outcome(spec(), args, false, caller, emptyList())
+        assertFalse(option in (custom as LaunchOutcome.Ready).recipe.argv)
+        val own = caller.copy(inheritedConfigDir = link.parent.toString())
+        val regular = service().onDoor.outcome(spec(), args, false, own, emptyList())
+        assertTrue(option in (regular as LaunchOutcome.Ready).recipe.argv)
     }
 
     /** The one `--settings` overlay the recipe hands Claude Code, reading its 0600 file when a path is passed. */

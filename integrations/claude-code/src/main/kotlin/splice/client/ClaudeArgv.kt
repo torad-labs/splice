@@ -27,19 +27,19 @@ public object ClaudeArgv {
      *  the values it takes, up to the `--` that is no option's value (`--system-prompt --` takes it). A word that
      *  cannot be placed is passed over alone. */
     public fun options(args: List<String>): ClaudeOptions {
-        val names = mutableListOf<String>()
+        val options = OptionList()
         var at = 0
         while (at < args.size && args[at] != END_OF_OPTIONS) {
             val word = args[at]
-            val next = when {
-                !isFlag(word) -> at + 1
-                word.startsWith(LONG) -> longWords(args, at, emptySet())?.next ?: (at + 1)
-                else -> shortWords(args, at, emptySet())?.next ?: (at + 1)
+            val read = when {
+                !isFlag(word) -> null
+                word.startsWith(LONG) -> longWords(args, at, emptySet())
+                else -> shortWords(args, at, emptySet())
             }
-            if (isFlag(word)) names += word.substringBefore('=')
-            at = next
+            if (isFlag(word)) options.add(word, read, at)
+            at = read?.next ?: (at + 1)
         }
-        return ClaudeOptions(names)
+        return ClaudeOptions(options.names, options.pluginDirs)
     }
 
     /** [argv] with every prompt's text, and every word it cannot place, replaced by its length. The
@@ -175,7 +175,7 @@ public object ClaudeArgv {
 }
 
 /** The options of a launch's words by name, in order ([ClaudeArgv.options]): each flag before an inline `=value`. */
-public data class ClaudeOptions(val names: List<String>) {
+public data class ClaudeOptions(val names: List<String>, val pluginDirs: List<String> = emptyList()) {
     /** Whether an option named [name] is among them. */
     public fun has(name: String): Boolean = name in names
 
@@ -185,10 +185,30 @@ public data class ClaudeOptions(val names: List<String>) {
     public val namesModel: Boolean get() = has(MODEL_FLAG)
 }
 
+/** Collect flags without retaining prompts. Only plugin paths are needed to avoid adding a plugin twice. */
+private class OptionList {
+    val names = mutableListOf<String>()
+    val pluginDirs = mutableListOf<String>()
+
+    fun add(word: String, read: Read?, at: Int) {
+        if (!word.startsWith(LONG) && read != null) {
+            // Short switches may be clustered. Following argv words consumed by this read are values, not flags.
+            names += read.words.dropLast(read.next - at - 1)
+            return
+        }
+        val name = word.substringBefore('=')
+        names += name
+        if (name == PLUGIN_DIR_FLAG && read != null) {
+            pluginDirs += word.substringAfter('=', read.words.last())
+        }
+    }
+}
+
 /** The words read from one place in an argv, and where the next read starts. */
 private data class Read(val words: List<String>, val next: Int)
 
 private const val MODEL_FLAG = "--model"
+private const val PLUGIN_DIR_FLAG = "--plugin-dir"
 private const val RESUME_FLAG = "-r"
 
 /** What picks or starts another conversation, in every spelling: a resume names its session itself. */
@@ -286,7 +306,7 @@ private val OPTIONS: Map<String, OptionSpec> = mapOf(
     "--output-format" to ONE,
     "--permission-mode" to ONE,
     "--permission-prompts" to ONE,
-    "--plugin-dir" to ONE,
+    PLUGIN_DIR_FLAG to ONE,
     "--plugin-url" to ONE,
     "-p" to SWITCH,
     "--print" to SWITCH,

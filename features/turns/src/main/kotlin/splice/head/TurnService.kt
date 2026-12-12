@@ -122,9 +122,8 @@ internal class TurnService(
 
     /** The half of a drain that does not depend on how a request arrives. The caller has already refused new turns;
      *  this waits for running ones up to the stop-drain budget, then cuts whatever is still driving with the restart
-     *  line, and ends once no turn holds a gate slot and no call is still inside a handler ([activeCalls]), since a
-     *  turn's slot is released before its last chunk is written. Refusing new turns first is the caller's, so that a
-     *  listener can also stop accepting connections. */
+     *  line, and waits for the gate and the replies still being written ([activeCalls]) within the seal budget.
+     *  The listener closes admission first so it can also stop accepting connections. */
     suspend fun settle(activeCalls: ActiveCalls) {
         val gate = deps.traffic.gate
         val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deps.policy.stopDrainMs)

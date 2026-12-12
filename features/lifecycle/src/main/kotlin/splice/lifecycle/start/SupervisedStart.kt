@@ -19,8 +19,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
-/** The environment selectors that make a shell's daemon its own (a harness, a second install) —
- *  any of them set, even to whitespace, and the supervisor unit could not serve this shell. */
+/** An explicit config, binary or endpoint always selects a separate install. A launcher can also export
+ *  the service's own state directory, which does not select another daemon. */
 internal val harnessSelectors: List<String> = listOf(
     "SPLICE_CONFIG",
     "XDG_CONFIG_HOME",
@@ -33,10 +33,14 @@ internal val harnessSelectors: List<String> = listOf(
     "CONTROL_PORT",
 )
 
+private val STATE_SELECTORS = setOf("SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR")
+
 /** Where a cold start goes. */
 internal sealed class ColdStartRoute {
     /** Start [unit] and wait for it; never spawn a daemon beside it. */
-    data class Unit(val unit: String) : ColdStartRoute()
+    data class Unit(val unit: String, val owner: UnitOwner? = null) : ColdStartRoute() {
+        fun ownership(port: Int): UnitOwnership = owner?.of(port) ?: UnitOwnership.Ours
+    }
 
     /** Spawn here, for the [reason] named: no unit on the box, or a selector points this shell away. */
     data class Raw(val reason: String) : ColdStartRoute()
@@ -126,7 +130,10 @@ public class SupervisedStart internal constructor(
     /** [unit] is the operator's SPLICE_SUPERVISOR_UNIT (default splice.service), resolved at the
      *  call so a diagnostic that never cold-starts never loads the topology for it. */
     internal fun route(unit: String = unitName()): ColdStartRoute {
-        val selector = harnessSelectors.firstOrNull { !envReader(it).isNullOrEmpty() }
+        val candidate = candidate(unit)
+        val selectors = harnessSelectors.filterNot { envReader(it).isNullOrEmpty() }
+        val selector = selectors.firstOrNull { it !in STATE_SELECTORS || envReader(it).isNullOrBlank() }
+            ?: selectors.firstOrNull()?.takeUnless { candidate.owner?.namesState() == true }
         if (selector != null) {
             return ColdStartRoute.Raw("$selector is set, so this shell's daemon is its own, not $unit's")
         }
@@ -134,15 +141,16 @@ public class SupervisedStart internal constructor(
         if (systemctl(listOf("cat", unit)) != 0) {
             return ColdStartRoute.Raw("no $unit on this machine")
         }
-        return ColdStartRoute.Unit(unit)
+        return candidate
     }
 
-    private val owner = UnitOwner(unitDaemon, envReader)
+    private fun candidate(unit: String): ColdStartRoute.Unit =
+        ColdStartRoute.Unit(unit, unitDaemon?.let { UnitOwner(unit, it, envReader) })
 
     /** V4-395: whether [unit] runs the daemon this shell is about to act on, on [port]. [route] refuses a
      *  shell that names another daemon by an env selector; a home that sets none reaches the everyday unit
      *  through it, so a restart also asks this before it touches the unit. */
-    internal fun ownership(unit: String, port: Int): UnitOwnership = owner.of(unit, port)
+    internal fun ownership(unit: String, port: Int): UnitOwnership = candidate(unit).ownership(port)
 
     /** `systemctl --user start [unit]`: true when systemd accepted the start job. On a unit waiting
      *  out its restart backoff, systemd takes a manual start as "restart now" (service_start in

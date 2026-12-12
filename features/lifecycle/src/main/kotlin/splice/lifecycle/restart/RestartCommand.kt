@@ -15,6 +15,7 @@ import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.start.RestartRoute
 import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.lifecycle.upgrade.CompactionWait
@@ -67,8 +68,6 @@ public class RestartCommand(
         val topology = topologyRead.read() ?: return false
         val port = settings.controlPort(topology, env)
 
-        // V4-395: before any stop or unit verb. A unit that is another home's is never this verb's to touch.
-        val refusal = coldStart.foreignUnitRefusal(port)
         val targets = RestartTargets(
             listeners = topologyRead.listenerTargets(topology, port),
             controlPort = port,
@@ -80,11 +79,13 @@ public class RestartCommand(
             waitAll -> WaitPolicy.ALL
             else -> WaitPolicy.DEFAULT
         }
-        return if (refusal == null) {
-            restartOwn(targets, expectedVersion, policy, sockets)
-        } else {
-            output.line(refusal)
-            false
+        return when (val route = coldStart.restartRoute(port)) {
+            is RestartRoute.Refused -> {
+                output.line(route.reason)
+                false
+            }
+            is RestartRoute.Managed -> restartManaged(route.unit, targets, expectedVersion, policy, sockets)
+            RestartRoute.Standalone -> restartStandalone(targets, expectedVersion, policy)
         }
     }
 
@@ -97,29 +98,32 @@ public class RestartCommand(
         val drainSeconds: Int,
     )
 
-    /** The daemon on [targets.controlPort] is this home's, or no unit claims it: restart it through its unit when the
-     *  unit runs it, else stop it here (the head ports must free too) and cold-start. */
-    private fun restartOwn(
+    /** Only the unit can replace its daemon: stopping it here would race systemd and its inherited listeners. */
+    private fun restartManaged(
+        unit: String,
         targets: RestartTargets,
         expectedVersion: String,
         policy: WaitPolicy,
         sockets: RestartSockets,
     ): Boolean {
         val port = targets.controlPort
-        val unit = coldStart.activeUnit()
-        if (unit != null) {
-            val view = DaemonProbe.healthView(port)
-            if (policy != WaitPolicy.NONE && view != null) {
-                val mode = if (policy == WaitPolicy.ALL || view.process.launcher != SHIM_VERSION) {
-                    CompactionWaitMode.ALL_REQUESTED
-                } else {
-                    CompactionWaitMode.STOPS_WHOLE_ONLY
-                }
-                CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+        val view = DaemonProbe.healthView(port)
+        if (policy != WaitPolicy.NONE && view != null) {
+            val mode = if (policy == WaitPolicy.ALL || view.process.launcher != SHIM_VERSION) {
+                CompactionWaitMode.ALL_REQUESTED
+            } else {
+                CompactionWaitMode.STOPS_WHOLE_ONLY
             }
-            sockets.prepare(unit, targets.listeners)
-            return restartThroughUnit(unit, port, expectedVersion)
+            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
         }
+        sockets.prepare(unit, targets.listeners)
+        val restarted = coldStart.restartUnit(unit, port, expectedVersion)
+        if (restarted) output.line("splice: daemon restarted")
+        return restarted
+    }
+
+    private fun restartStandalone(targets: RestartTargets, expectedVersion: String, policy: WaitPolicy): Boolean {
+        val port = targets.controlPort
         val stopped = stopIfRunning(
             port,
             targets.headPorts,
@@ -136,17 +140,6 @@ public class RestartCommand(
         }
     }
 
-    /** V4-243: the daemon is [unit]'s, so systemd restarts it. Stopping it here and then starting the
-     *  unit reached a unit still active in its shutdown tail, a no-op, and the daemon's exit then
-     *  waited out the unit's restart backoff (46 s at the sixth restart, 2026-09-25). systemd's stop
-     *  drains the in-flight turns the way the shutdown route does, so only the compaction wait stays
-     *  in restartOwn, and it runs only when a daemon answers, before the sockets are handed to systemd. */
-    private fun restartThroughUnit(unit: String, port: Int, expectedVersion: String): Boolean {
-        val restarted = coldStart.restartUnit(unit, port, expectedVersion)
-        if (restarted) output.line("splice: daemon restarted")
-        return restarted
-    }
-
     // The env is the constructor's (the splitBrainChecks / DaemonSettings idiom) so the stop decision
     // and its message are drivable against a temp CLAUDEX_STATE_DIR — DR-174's arms drive THIS
     // function, not the helper under it.
@@ -157,8 +150,9 @@ public class RestartCommand(
         waitAll: Boolean = false,
         drainSeconds: Int = 0,
     ): Boolean {
-        val running = running(port) ?: return true
-        val key = stopKeyOrExplain() ?: return false
+        val running = daemonStop.running(port) ?: return true
+        val key = if (daemonStop.refused(running)) null else stopKeyOrExplain()
+        if (key == null) return false
         if (waitForCompactions) {
             val mode = if (waitAll) CompactionWaitMode.ALL_REQUESTED else CompactionWaitMode.ALL_NO_UNIT
             CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
@@ -171,23 +165,10 @@ public class RestartCommand(
                     "unnoticed and the new daemon can hit EADDRINUSE.",
             )
         }
-        output.line("splice: stopping daemon $running on :$port…")
+        output.line("splice: stopping daemon ${running.version} on :$port…")
         // The daemon's own count, heads and gateway routes alike; a read that could not count is no zero.
         val inFlight = (JdkUpgradeInflight(env, port)() as? InflightRead.Count)?.turns
-        return daemonStop.stopDaemon(port, key, scope.ports, drainSeconds, inFlight).also { stopped ->
-            if (!stopped) output.line("splice: the daemon did not stop; terminate it manually and retry")
-        }
-    }
-
-    /** How the daemon on [port] is named as it is stopped: its version, or that it is slow to answer; null when there
-     *  is no splice daemon there to stop. A daemon too busy to answer /health in the probe's window is still one to
-     *  stop: taken for none, the cold start after it found the port held, and the restart failed with the old daemon
-     *  still serving. */
-    private fun running(port: Int): String? = when (val probe = DaemonProbe.healthProbe(port)) {
-        is DaemonProbe.HealthProbe.Up -> probe.view.version
-        is DaemonProbe.HealthProbe.Slow -> "(slow to answer)"
-        // Nothing listens, or what listens is no splice daemon: there is nothing of ours to stop.
-        DaemonProbe.HealthProbe.Down, is DaemonProbe.HealthProbe.Odd -> null
+        return daemonStop.stopDaemon(running, key, scope.ports, drainSeconds, inFlight)
     }
 
     /** DR-174: the stop key, or null having SAID which of the two states it is.

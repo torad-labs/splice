@@ -7,6 +7,7 @@ package splice.lifecycle.restart
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import splice.daemonclient.DaemonProbe
 
 /**
  * Delivers one signal to the daemon process — `destroy()` (TERM) or `destroyForcibly()` (KILL).
@@ -20,22 +21,55 @@ internal fun interface SignalSend {
     operator fun invoke(handle: ProcessHandle): Boolean
 }
 
+/** The process at the beginning of a standalone restart, before even the compaction wait. The port can
+ *  pass to a successor without ever becoming free. A health PID identifies a candidate, not authority to
+ *  signal it: the same handle must still own the port and match the daemon command at escalation. */
+internal data class StopTarget(
+    val port: Int,
+    val version: String,
+    val process: DaemonProbe.HealthProcess?,
+    val handle: ProcessHandle?,
+    val sharedListener: Boolean,
+) {
+    val pid: Long? = process?.pid ?: handle?.pid()
+}
+
 /** The splice daemon holding a port, found through `ss` and scoped by its command line so a signal
  *  never reaches another process on the box. [errors] hears when the lookup itself fails. */
 internal class DaemonPortOwner(private val errors: TerminalOutput) {
 
-    fun daemonOnPort(port: Int): ProcessHandle? = pidsOnPort(port)
-        .firstNotNullOfOrNull { pid ->
-            ProcessHandle.of(pid).orElse(null)?.takeIf { ph ->
-                val cmd = ph.info().commandLine().orElse("")
-                cmd.contains("daemon") && (cmd.contains("splice.jar") || cmd.contains("app-all.jar"))
-            }
+    /** A busy or older daemon may not supply a PID. In that case only the original socket owner can be
+     *  a signal target; never discover one for the first time after asking for shutdown. */
+    fun running(port: Int): StopTarget? {
+        val probe = DaemonProbe.healthProbe(port)
+        val version = when (probe) {
+            is DaemonProbe.HealthProbe.Up -> probe.view.version ?: return null
+            is DaemonProbe.HealthProbe.Slow -> "(slow to answer)"
+            DaemonProbe.HealthProbe.Down, is DaemonProbe.HealthProbe.Odd -> return null
         }
+        val process = (probe as? DaemonProbe.HealthProbe.Up)?.view?.process
+        val pid = process?.pid
+        // A busy listener may still be shared by the supervisor and two generations. None is ours to pick.
+        val owners = if (pid == null) pidsOnPort(port) else emptyList()
+        val candidate = if (pid == null) soleDaemon(owners) else ProcessHandle.of(pid).orElse(null)
+        return StopTarget(port, version, process, candidate, sharedListener = owners.size > 1)
+    }
 
-    fun pidsOnPort(port: Int): List<Long> = Cancellables.runCatchingCancellable {
+    fun stillOnPort(target: StopTarget): ProcessHandle? =
+        target.handle?.takeIf { it.isAlive && it == soleDaemon(pidsOnPort(target.port)) }
+
+    private fun soleDaemon(owners: List<Long>): ProcessHandle? {
+        val pid = owners.singleOrNull() ?: return null
+        return ProcessHandle.of(pid).orElse(null)?.takeIf { ph ->
+            val cmd = ph.info().commandLine().orElse("")
+            cmd.contains("daemon") && (cmd.contains("splice.jar") || cmd.contains("app-all.jar"))
+        }
+    }
+
+    private fun pidsOnPort(port: Int): List<Long> = Cancellables.runCatchingCancellable {
         ProcessBuilder("ss", "-ltnpH", "( sport = :$port )").redirectErrorStream(true).start()
             .inputStream.bufferedReader().use { it.readText() }
-            .let { Regex("pid=(\\d+)").findAll(it).map { m -> m.groupValues[1].toLong() }.toList() }
+            .let { Regex("pid=(\\d+)").findAll(it).map { m -> m.groupValues[1].toLong() }.distinct().toList() }
     }.onFailure {
         // An empty list and "ss is missing / refused" read identically to the stop ladder, which is
         // the 2026-07-18 shape exactly: say which one happened.

@@ -55,13 +55,19 @@ class DaemonLaunchTest {
     @Test
     fun `the raw spawn tells the daemon its stderr is the boot log`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
-        val java = Files.writeString(bin.resolve("java"), "#!/bin/sh\nprintf 'argv:%s\\n' \"\$@\"\necho argv-end\n")
+        val java = Files.writeString(
+            bin.resolve("java"),
+            "#!/bin/sh\nprintf 'argv:%s\\n' \"\$@\"\n" +
+                "echo supervision:\$SPLICE_GENERATIONS:\$SPLICE_SUCCEEDS\necho argv-end\n",
+        )
         assertTrue(java.toFile().setExecutable(true), "the java stub must be executable")
         val logs = tmp.resolve("logs")
         val script = ProcessBuilder(launch().daemonLaunchArgv(tmp.resolve("splice.jar"), logs))
         script.environment().apply {
             put("PATH", "$bin:/usr/bin:/bin")
             remove("SPLICE_JVM_OPTS")
+            put("SPLICE_GENERATIONS", "parent-shim")
+            put("SPLICE_SUCCEEDS", "123")
         }
         assertEquals(0, script.start().waitFor(), "the launch script itself exits 0")
 
@@ -69,7 +75,9 @@ class DaemonLaunchTest {
         val bootLog = logs.resolve("daemon-boot.log")
         val deadline = System.nanoTime() + STUB_WAIT_NANOS
         while (!Files.readString(bootLog).contains("argv-end") && System.nanoTime() < deadline) Thread.onSpinWait()
-        val argv = Files.readAllLines(bootLog).filter { it.startsWith("argv:") }.map { it.removePrefix("argv:") }
+        val lines = Files.readAllLines(bootLog)
+        assertTrue("supervision::" in lines, "a standalone daemon inherited a different daemon's supervisor: $lines")
+        val argv = lines.filter { it.startsWith("argv:") }.map { it.removePrefix("argv:") }
         assertEquals(listOf("daemon", BOOT_LOG_FLAG), argv.dropWhile { it != "daemon" }, "the daemon's argv: $argv")
     }
 

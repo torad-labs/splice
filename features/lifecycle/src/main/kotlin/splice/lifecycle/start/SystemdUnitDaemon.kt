@@ -10,6 +10,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonSettings
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -74,7 +75,8 @@ internal class SystemdUnitDaemon(
             HandledFailures.record("systemd_unit_daemon.read_topology", failure)
             return null
         }
-        return UnitDaemon(Path.of(home), settings.controlPort(topology, env))
+        val state = TopologyStatePaths(env).of(topology).stateDir
+        return UnitDaemon(Path.of(home), settings.controlPort(topology, env), state)
     }
 
     /** The topology at [config]: success(null) when the file is absent, a failure when it is unreadable. */

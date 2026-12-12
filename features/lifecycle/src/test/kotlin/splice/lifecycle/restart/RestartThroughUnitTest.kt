@@ -21,6 +21,7 @@ import splice.daemonclient.DaemonSettings
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.SupervisedStart
 import splice.lifecycle.start.Systemctl
+import splice.lifecycle.start.SystemdUnitDaemon
 import splice.lifecycle.start.UnitActiveState
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -32,6 +33,7 @@ private const val UNIT = "splice-test.service"
 private const val OLD = "old-version"
 private const val NEW = "new-version"
 private const val SHORT_STARTUP_POLLS = 8
+private const val LEGACY_STATE = ".claude-codex/state"
 
 /** `systemctl is-active` for a unit that is not running. */
 private const val INACTIVE = 3
@@ -50,14 +52,26 @@ class RestartThroughUnitTest {
         @Volatile
         var process: String = ""
 
+        @Volatile var onHeads: () -> Unit = {}
+
+        @Volatile var onShutdown: (() -> Unit)? = null
+
+        @Volatile var replacedAtPost = false
+
         private fun serve(on: Int): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", on), 0).apply {
             createContext("/health") { ex -> ex.reply("""{"ok":true,"version":"$version"$process}""") }
-            createContext("/api/heads") { ex -> ex.reply("""{"heads":[]}""") }
+            createContext("/api/heads") { ex ->
+                onHeads()
+                ex.reply("""{"heads":[]}""")
+            }
             createContext("/api/daemon/shutdown") { ex ->
-                shutdowns.incrementAndGet()
-                ex.sendResponseHeaders(202, -1)
+                val conflict = replacedAtPost && ex.requestURI.query == "standalone=101"
+                if (!conflict) shutdowns.incrementAndGet()
+                val replacement = onShutdown
+                replacement?.invoke()
+                ex.sendResponseHeaders(if (conflict) 409 else 202, -1)
                 ex.close()
-                Thread { stop(0) }.start()
+                if (replacement == null) Thread { stop(0) }.start()
             }
             start()
         }
@@ -85,6 +99,7 @@ class RestartThroughUnitTest {
         private val onRestart: () -> Unit = {},
         private val onStart: () -> Unit = {},
         private val onSignal: () -> Unit = {},
+        val environment: String? = null,
     ) : Systemctl {
         val calls = CopyOnWriteArrayList<List<String>>()
         override fun invoke(args: List<String>): Int {
@@ -110,24 +125,130 @@ class RestartThroughUnitTest {
      *  cold start whose systemctl is [ctl] and whose unit is [UNIT]: no host config, no real unit. [state] is what
      *  systemd says the unit is doing; with none, the unit is asked by exit code alone, as [ctl] answers
      *  `is-active`. */
-    private fun command(tmp: Path, port: Int, ctl: FakeSystemctl, state: UnitActiveState? = null): RestartCommand {
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
+    private fun command(
+        tmp: Path,
+        port: Int,
+        ctl: FakeSystemctl,
+        selectors: Map<String, String> = emptyMap(),
+        state: UnitActiveState? = null,
+    ): RestartCommand {
+        val stateDir = Files.createDirectories(tmp.resolve(LEGACY_STATE))
         Files.writeString(stateDir.resolve("mgmt-key"), "test-mgmt-key")
-        val config = tmp.resolve("splice.toml")
+        val config = Files.createDirectories(tmp.resolve(".config/splice")).resolve("splice.toml")
         Files.writeString(config, "[daemon]\ncontrol_port = $port\n")
-        val env = EnvReader { name ->
-            when (name) {
-                "CLAUDEX_STATE_DIR" -> stateDir.toString()
-                "SPLICE_CONFIG" -> config.toString()
-                else -> null
+        val env = EnvReader { name -> if (name == "HOME") tmp.toString() else selectors[name] }
+        val out = TerminalOutput { lines += it }
+        val settings = DaemonSettings(out)
+        val supervised = SupervisedStart(
+            ctl,
+            env,
+            settings,
+            unitName = { UNIT },
+            unitDaemon = SystemdUnitDaemon(settings) { ctl.environment ?: "HOME=$tmp\n" },
+            unitState = state,
+        )
+        val coldStart = DaemonColdStart(out, out, env, RunningJar { null }, supervised, SHORT_STARTUP_POLLS)
+        return RestartCommand(out, out, env, RunningJar { null }, coldStart)
+    }
+
+    @Test
+    fun `matching the unit's state does not authorize a different home or endpoint`(@TempDir tmp: Path) {
+        val state = Files.createDirectories(tmp.resolve(LEGACY_STATE))
+        val selectors = mapOf("SPLICE_STATE_DIR" to state.toString())
+        val daemon = FakeDaemon(OLD)
+        val managers = listOf(
+            "HOME=$tmp/other\nSPLICE_CONTROL_PORT=${daemon.port}\nSPLICE_STATE_DIR=$state\n",
+            "HOME=$tmp\nSPLICE_CONTROL_PORT=${daemon.port - 1}\n",
+        )
+        try {
+            for (manager in managers) {
+                lines.clear()
+                val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW }, environment = manager)
+                val verb = command(tmp, daemon.port, ctl, selectors)
+                assertFalse(verb.restart(NEW, waitForCompactions = false), lines.toString())
+                assertTrue(lines.any { "not restarting $UNIT" in it }, lines.toString())
+                assertEquals(0, daemon.shutdowns.get())
+                assertEquals(OLD, daemon.version)
+            }
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `an isolated shell cannot stop a managed daemon even on a shared control port`(@TempDir tmp: Path) {
+        val root = Files.createDirectories(tmp.resolve(LEGACY_STATE))
+        val state = mapOf("SPLICE_STATE_DIR" to root.toString())
+        val other = Files.createDirectory(tmp.resolve("other"))
+        Files.writeString(other.resolve("mgmt-key"), "other-key")
+        val arms = listOf(
+            mapOf("SPLICE_STATE_DIR" to other.toString()),
+            state + ("SPLICE_JAR" to "other.jar"),
+            state + ("SPLICE_SHARE_DIR" to other.toString()),
+            state + ("SPLICE_CONFIG" to tmp.resolve(".config/splice/splice.toml").toString()),
+        )
+        for (selectors in arms) {
+            val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+            val ctl = FakeSystemctl(active = true, onSignal = { daemon.version = NEW })
+            try {
+                val verb = command(tmp, daemon.port, ctl, selectors)
+                assertFalse(verb.restart(NEW, waitForCompactions = false), "$selectors: $lines")
+                assertEquals(0, daemon.shutdowns.get(), "$selectors: $lines")
+                assertEquals(OLD, daemon.version)
+            } finally {
+                daemon.close()
             }
         }
-        val out = TerminalOutput { lines += it }
-        val supervised =
-            SupervisedStart(ctl, EnvReader { null }, DaemonSettings(out), unitName = { UNIT }, unitState = state)
-        val coldStart =
-            DaemonColdStart(out, out, EnvReader { null }, RunningJar { null }, supervised, SHORT_STARTUP_POLLS)
-        return RestartCommand(out, out, env, RunningJar { null }, coldStart)
+    }
+
+    @Test
+    fun `a replacement during the wait must not receive the original daemon's shutdown`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            onHeads = { process = ""","pid":202""" }
+        }
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            assertFalse(verb.stopIfRunning(daemon.port, emptyList(), waitForCompactions = false), lines.toString())
+            assertEquals(0, daemon.shutdowns.get(), "the replacement received a shutdown:\n$lines")
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a shutdown declined by a replacement aborts the restart without escalation`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            replacedAtPost = true
+        }
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            assertFalse(verb.stopIfRunning(daemon.port, emptyList(), waitForCompactions = false), lines.toString())
+            assertEquals(0, daemon.shutdowns.get())
+            assertTrue(lines.any { "not stopping" in it }, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a replacement on the inherited port is not escalated against or offered for manual termination`(
+        @TempDir tmp: Path,
+    ) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            onShutdown = { process = ""","pid":202""" }
+        }
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            assertFalse(verb.stopIfRunning(daemon.port, emptyList(), waitForCompactions = false), lines.toString())
+            val said = lines.joinToString("\n")
+            assertTrue("pid 202" in said && "pid 101" in said, said)
+            assertFalse("SIGTERM" in said || "SIGKILL" in said || "terminate it manually" in said, said)
+        } finally {
+            daemon.close()
+        }
     }
 
     @Test
@@ -221,26 +342,38 @@ class RestartThroughUnitTest {
     fun `a daemon whose launcher starts the next one beside it is not stopped, and the verb says what finishes`(
         @TempDir tmp: Path,
     ) {
-        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
-        val ctl = FakeSystemctl(
-            active = true,
-            onSignal = {
-                daemon.version = NEW
-                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
-            },
+        val state = Files.createDirectories(tmp.resolve(LEGACY_STATE))
+        val alias = Files.createSymbolicLink(tmp.resolve("alias"), state)
+        val shells = listOf(
+            emptyMap(),
+            mapOf("SPLICE_STATE_DIR" to state.toString()),
+            mapOf("CLAUDEX_STATE_DIR" to alias.toString()),
         )
-        try {
-            val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
-            val said = lines.joinToString("\n")
-            assertTrue(restarted, "the restart must report the next daemon up:\n$said")
-            assertTrue(
-                "An answer or compaction already arriving finishes on the running one, " +
-                    "except on a Muse command" in said,
-                said,
+        for (selectors in shells) {
+            lines.clear()
+            val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+            val ctl = FakeSystemctl(
+                active = true,
+                onSignal = {
+                    daemon.version = NEW
+                    daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
+                },
             )
-            assertFalse("restarting $UNIT" in said, "the unit was restarted whole:\n$said")
-        } finally {
-            daemon.close()
+            try {
+                val verb = command(tmp, daemon.port, ctl, selectors)
+                val restarted = verb.restart(NEW, waitForCompactions = false)
+                val said = lines.joinToString("\n")
+                assertEquals(0, daemon.shutdowns.get(), "$selectors must not take the shutdown route:\n$said")
+                assertTrue(restarted, "$selectors: the restart must report the next daemon up:\n$said")
+                assertTrue(
+                    "An answer or compaction already arriving finishes on the running one, " +
+                        "except on a Muse command" in said,
+                    said,
+                )
+                assertFalse("restarting $UNIT" in said, "the unit was restarted whole:\n$said")
+            } finally {
+                daemon.close()
+            }
         }
     }
 

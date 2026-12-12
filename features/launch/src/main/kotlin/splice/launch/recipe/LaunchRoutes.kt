@@ -156,7 +156,7 @@ public class LaunchRoutes(
         }
         val door = ready.spec
         val request = received.copy(extraArgs = ready.args)
-        val caller = request.caller()
+        val caller = request.caller(command = key)
         val headDirs = heads.all().mapNotNull { it.spec?.trees?.own }
         val skip = request.dangerouslySkipPermissions
         val notices = listOfNotNull(door.notice, inHeadFolder(request.inheritedConfigDir, service))

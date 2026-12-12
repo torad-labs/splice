@@ -7,9 +7,11 @@ import kotlinx.serialization.json.jsonObject
 import splice.core.memory.HeapLines
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapText
+import splice.core.util.JsonWire
 import splice.provider.codex.CodeModeNativeSegment
 import splice.provider.codex.CodeModePersistedState
 import splice.provider.codex.CodeModeRecordSnapshot
+import splice.provider.codex.stream.CodeModeFunctionOutput
 import java.nio.file.Path
 
 /** The source and complete checkpoint stay charged until current cells adopt independent reservations. */
@@ -83,15 +85,22 @@ internal object CodeModeNativeCopies {
             segment.copy(items = segment.items.filter(slot::add)).takeIf { it.items.isNotEmpty() }
         }
         val kept = segments.sumOf { it.items.size }
-        if (kept == record.nativeSegments.sumOf { it.items.size }) return record
-        return withNatives(record, segments)
+        // A completed cell stores the same output as JSON and as serialized text. Normalize both before the
+        // snapshot is charged and measured, so the live record can share its payload instead of allocating again.
+        val native = record.nativeOutput?.let(CodeModeFunctionOutput::compact)
+        if (native === record.nativeOutput && kept == record.nativeSegments.sumOf { it.items.size }) return record
+        return withNatives(record, segments, native)
     }
 
     // The fields outside the constructor are not carried by copy(); each is carried here by name.
     private fun withNatives(
         record: CodeModeRecordSnapshot,
         segments: List<CodeModeNativeSegment>,
-    ): CodeModeRecordSnapshot = record.copy(nativeSegments = segments).also {
+        native: JsonElement?,
+    ): CodeModeRecordSnapshot = record.copy(
+        nativeSegments = segments,
+        output = if (native === record.nativeOutput) record.output else native?.let(JsonWire::string),
+    ).also {
         it.completionError = record.completionError
         it.issued = record.issued
         it.sessionId = record.sessionId
@@ -103,7 +112,7 @@ internal object CodeModeNativeCopies {
         it.dispatchStarted = record.dispatchStarted
         it.nativeBatch = record.nativeBatch
         it.deliveredOnly = record.deliveredOnly
-        it.nativeOutput = record.nativeOutput
+        it.nativeOutput = native
         it.nativeNotifications = record.nativeNotifications
         it.replayAnchors = record.replayAnchors
         it.sourceState = record.sourceState

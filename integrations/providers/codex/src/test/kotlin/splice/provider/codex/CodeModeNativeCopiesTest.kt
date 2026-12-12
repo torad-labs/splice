@@ -2,14 +2,23 @@
 package splice.provider.codex
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.memory.HeapBudget
+import splice.provider.codex.state.CodeModeCellPatch
 import splice.provider.codex.state.CodeModeHistoryAnchor
 import splice.provider.codex.state.CodeModeJournalEncoding
 import splice.provider.codex.state.CodeModeReplayAnchors
+import splice.provider.codex.state.CodeModeStateDirectory
+import splice.provider.codex.state.CodeModeStateJournal
+import splice.provider.codex.state.CodeModeStatePatch
 import splice.provider.codex.stream.CodeModeSourceState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -58,6 +67,33 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         assertTrue(CodeModeJournalEncoding.same(expected.snapshot(), loaded), "every other field is the stored one")
         assertEquals(1, lines(file), "the journal is rewritten as one checkpoint")
         assertTrue(Files.size(file) < MAX_REWRITTEN_BYTES, "the journal stayed ${Files.size(file)} bytes")
+    }
+
+    @ParameterizedTest(name = "oversized output in a patch: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `a saved script resumes within budget without a matching posted request`(patched: Boolean) {
+        // Enough to read the old record, but not to re-encode thousands of individual text objects.
+        val heap = HeapBudget(Long.MAX_VALUE, 96L * 1024 * 1024)
+        val directory = CodeModeStateDirectory(Files.createDirectories(stateFiles.dir), Json, {}, heap)
+        val file = directory.path("alpha")
+        val piece = buildJsonObject { put("type", "input_text"); put("text", "x") }
+        val items = JsonArray(List(16_385) { piece })
+        val original = record(emptyList()).apply {
+            progress.nativeOutput = items
+            progress.output = items.toString()
+        }.snapshot()
+        val initial = if (patched) record(emptyList()).snapshot() else original
+        CodeModeStateJournal.write(file, Json.encodeToString(CodeModePersistedState(records = listOf(initial))))
+        if (patched) {
+            val fields = buildJsonObject { put("nativeOutput", items); put("output", original.output) }
+            val patch = CodeModeStatePatch("alpha", listOf(CodeModeCellPatch(original.id, fields)), emptyList())
+            CodeModeStateJournal.write(file, Json.encodeToString(patch))
+        }
+
+        val resumed = directory.restore("alpha").records.single().restore()
+        val expected = JsonPrimitive("x\n".repeat(16_384) + "x")
+        assertEquals(expected, resumed.progress.nativeOutput as? JsonPrimitive)
+        assertEquals(expected.toString(), resumed.progress.output)
     }
 
     private fun record(natives: List<CodeModeNativeSegment>) = CodeModeRecords.of("alpha", 3).apply {

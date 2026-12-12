@@ -44,6 +44,40 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
     esac
   fi
 fi
+# Claude Desktop 19.9903.1 pins Claude Code 2.1.345, which emits server_policy_ask_only=false ("own_hook") when
+# any PermissionRequest hook exists (ignoring its matcher), causing Desktop to prompt on every start_session even in
+# bypassPermissions mode. Anthropic fixed this in 2.1.346; prefer an installed 2.1.346..2.1.375 binary when Desktop
+# specifically asks for 2.1.345 (Desktop accepts patch_numbers_past_asked <= 30 from processWrapper).
+if [ "$#" -ge 1 ]; then
+  case "$1" in
+    */claude-code/2.1.345/*/claude)
+      cc_versions="${XDG_DATA_HOME:-$HOME/.local/share}/claude/versions"
+      best_cc=""
+      best_patch=345
+      if [ -d "$cc_versions" ]; then
+        for cand in "$cc_versions"/2.1.*; do
+          [ -f "$cand" ] && [ -x "$cand" ] || continue
+          base=${cand##*/}
+          case "$base" in
+            2.1.*) patch=${base#2.1.} ;;
+            *) continue ;;
+          esac
+          case "$patch" in
+            ''|0*|*[!0-9]*) continue ;;
+          esac
+          if [ "$patch" -gt "$best_patch" ] && [ "$patch" -le 375 ]; then
+            best_patch=$patch
+            best_cc=$cand
+          fi
+        done
+      fi
+      if [ -n "$best_cc" ]; then
+        shift
+        set -- "$best_cc" "$@"
+      fi
+      ;;
+  esac
+fi
 apply_windows=0
 perl_bin=
 if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE_URL:-}"; then

@@ -233,6 +233,58 @@ class DesktopLaunchFilesTest {
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid", "CLAUDE_CONFIG_DIR" to organization))
             assertEquals(organization, f.env("CLAUDE_CONFIG_DIR"))
         }
+
+    @Test
+    fun `desktop launch upgrades pinned Claude Code 2 1 345 to newest installed patch in 346 through 375`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(4567)
+            val dataHome = home.resolve("xdg-data")
+            val versions = dataHome.resolve("claude/versions")
+            Files.createDirectories(versions)
+            val v346 = makeExecutable(versions.resolve("2.1.346"))
+            val v348 = makeExecutable(versions.resolve("2.1.348"))
+            Files.writeString(versions.resolve("2.1.349"), "#!/bin/sh\n") // non-executable, must be skipped
+            makeExecutable(versions.resolve("2.1.376")) // beyond Desktop's +30 patch window
+            makeExecutable(versions.resolve("2.1.350-rc.1")) // pre-release, must be skipped
+            val pinnedLinux = home.resolve("Claude-3p/claude-code/2.1.345/6a14abf06806/claude")
+            val pinnedMac = home.resolve(
+                "Claude-3p/claude-code/2.1.345/6a14abf06806/claude.app/Contents/MacOS/claude",
+            )
+            val pinnedNewer = home.resolve("Claude-3p/claude-code/2.1.346/abc123/claude")
+            val door = mapOf(
+                "ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door",
+                "XDG_DATA_HOME" to dataHome.toString(),
+            )
+
+            // Linux 2.1.345 pin picks 2.1.348 (highest valid executable in 346..375) and preserves remaining args.
+            f.runProgram(pinnedLinux, door, listOf("--model", "claude-oai--6.3-astra"))
+            assertEquals(v348.toString(), f.launchedProgram())
+            assertTrue(f.args().containsAll(listOf("--model", "claude-oai--6.3-astra")))
+
+            // macOS .app bundle 2.1.345 pin also upgrades to 2.1.348.
+            f.runProgram(pinnedMac, door, listOf("--permission-mode", "bypassPermissions"))
+            assertEquals(v348.toString(), f.launchedProgram())
+
+            // Removing 2.1.348 falls back to 2.1.346; removing 2.1.346 fails open to the original 2.1.345 path.
+            Files.delete(v348)
+            f.runProgram(pinnedLinux, door, emptyList())
+            assertEquals(v346.toString(), f.launchedProgram())
+            Files.delete(v346)
+            f.runProgram(pinnedLinux, door, emptyList())
+            assertEquals(pinnedLinux.toString(), f.launchedProgram())
+
+            // Once Desktop itself pins 2.1.346+, the launcher does not rewrite the binary path.
+            makeExecutable(versions.resolve("2.1.350"))
+            f.runProgram(pinnedNewer, door, emptyList())
+            assertEquals(pinnedNewer.toString(), f.launchedProgram())
+        }
+
+    private fun makeExecutable(path: Path): Path {
+        Files.writeString(path, "#!/bin/sh\nexit 0\n")
+        check(path.toFile().setExecutable(true))
+        return path
+    }
 }
 
 internal class DesktopFileRig(private val home: Path) {
@@ -288,7 +340,15 @@ internal class DesktopFileRig(private val home: Path) {
     }
 
     fun run(extra: Map<String, String>, extraWords: List<String> = emptyList()) {
-        val process = ProcessBuilder(listOf(launch.toString()) + words + extraWords).directory(home.toFile())
+        runCommand(words + extraWords, extra)
+    }
+
+    fun runProgram(program: Path, extra: Map<String, String>, programArgs: List<String>) {
+        runCommand(listOf(program.toString()) + programArgs, extra)
+    }
+
+    private fun runCommand(command: List<String>, extra: Map<String, String>) {
+        val process = ProcessBuilder(listOf(launch.toString()) + command).directory(home.toFile())
             .redirectErrorStream(true).apply {
                 environment().clear()
                 environment().putAll(vars + ("PATH" to "/usr/bin:/bin") + extra)
@@ -299,6 +359,14 @@ internal class DesktopFileRig(private val home: Path) {
     }
 
     fun args(): List<String> = Files.readAllLines(home.resolve("argv"))
+
+    /** The program path passed to seatd-pipe after `--extra-settings <file>`. */
+    fun launchedProgram(): String {
+        val all = args()
+        val idx = all.indexOf("--extra-settings")
+        check(idx >= 0 && idx + 2 < all.size) { "unexpected pipe argv: $all" }
+        return all[idx + 2]
+    }
     fun env(name: String): String = Files.readAllLines(home.resolve("environment"))
         .firstOrNull { it.startsWith("$name=") }?.substringAfter('=').orEmpty()
 }

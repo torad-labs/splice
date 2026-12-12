@@ -8,6 +8,7 @@
 - **Non-freezing gateway model policy (#1018).** Gateway serving policy uses `Latest only / All / Off` plus per-model pin/hide overrides, and automatically migrates existing `custom` allowlists to `latest` + pinned overrides so newly released provider models appear automatically without dropping older pinned models.
 - **15-minute periodic refresh, Antigravity refresh, and on-demand refresh (#1018).** Lowered provider model roster refresh from 60 minutes to 15 minutes, wired Antigravity onto the same refresh schedule, added `POST /api/gateway/refresh`, and added a **Refresh models** button to the Console Gateway view.
 - **Bundled `seatd` updated to `v0.1.2` (torad-labs/seatd#60).** Fixes subagent task cards getting stuck open in resumed Claude Desktop Antigravity sessions by binding subagent conversation IDs from parent-transcript spawn entries and closing tracked subagents when `manage_subagents` `kill` or `kill_all` completes.
+- **Desktop `bypassPermissions` `start_session` fix on Claude Desktop 19.9903.1.** When Claude Desktop requests its pinned Claude Code `2.1.345` binary (which emits `server_policy_ask_only=false` whenever any `PermissionRequest` hook is configured and causes repeated `start_session` approval prompts in bypass mode), `desktop-launch` automatically prefers an installed `2.1.346`–`2.1.375` binary from Claude Code's native versions directory and falls back cleanly when absent.
 
 ## splice v0.7.2: single `seatd` discovery, host-state reconciliation, Desktop effort selector, and `seatd` 0.1.1 - 2026-12-10
 

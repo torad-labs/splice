@@ -110,53 +110,30 @@ migration oracle), the `/api/*` payload shapes (`WebuiContractTest`), the state-
 
 ## Releasing
 
-The `prod` branch is the release line, and **merging the `main -> prod` PR starts the release**.
-GitHub builds and attests it as a draft; the maintainer's machine then puts the files on
-splice.torad.ai/download and publishes the draft, which creates the tag. Nothing is attached to the
-GitHub release itself, only its notes:
+The `prod` branch is the release line, and **merging the `main -> prod` PR publishes the release directly to `splice.torad.ai/download` (Cloudflare R2)**. No GitHub Release is created; `install.sh` and `splice upgrade` read directly from `splice.torad.ai/download`:
 
 1. Land a version-bump PR on `main` (all three sites move together: `Versions.kt`
    `GATEWAY_VERSION`, `app/src/main/dist/bin/splice-launch` `SPLICE_GATEWAY_VERSION`, `package.json`), with
    the `CHANGELOG.md` cut for the release: a `## splice vX.Y.Z: theme - date` section. The gate
-   fails a bump without one (`tools/release/test/changelog.test.ts`), and that section is the body
-   of the GitHub release (`bun tools/release notes`). GitHub refuses a body over 125,000 characters, so a section
-   too long to fit with room for the generated PR list is cut at its `### Added` heading and ends with a link to the
-   full section; the tool, and so the gate, fails when even the cut does not fit.
+   fails a bump without one (`tools/release/test/changelog.test.ts`).
 2. Open the promotion PR, base `prod`, head `main` — in the UI, or `npm run promote` which
    opens the same PR after a courtesy version preflight. `promotion-check` fails the PR before
-   merge if the promoted version is already tagged (a promotion that would release nothing).
+   merge if the promoted version is already published on `splice.torad.ai/download` or tagged.
 3. **Merge it with a merge commit** (never squash: squashing collapses main's promoted history
    into one alien commit on prod; `prod` has no linear-history rule, so GitHub allows it). The
-   resulting push fires `release.yml` on `prod`: full gate, build, `release accept`, attestations, and a
-   draft GitHub release that carries the `CHANGELOG.md` notes and no file. The version is derived from
-   the promoted code, so the tag can never disagree with what shipped.
+   resulting push fires `release.yml` on `prod`: full gate, build, `release accept`, SLSA attestations,
+   direct upload of every verified file + `releases.json` to Cloudflare R2 (`splice-releases` bucket)
+   via the `prod`-only GitHub Environment, live download verification, and creation of the `vX.Y.Z`
+   git tag at the exact gated commit. The version is derived from the promoted code, so the tag can
+   never disagree with what shipped.
    `release accept` also runs the end-to-end provider sign-in check (`bun tools/e2e signin`) over the
    accepted jar before installation rehearsal, so any broken sign-in fails both `release.yml` and
    `bun tools/release beta`. Run it alone with `bun tools/e2e signin [--kind <kind>] [--jar <path>]`,
    or run a local install gated by the same check with `bun tools/release local [--jar <path>]`.
-   For the 0.7.0 same-version recut, retain the original published platform bundle and its checksum
-   manifest separately before staging the replacement. Set `SPLICE_PUBLISHED_MANIFEST_SHA256` to
-   the independently retained digest of that original manifest. With a normally packaged candidate,
-   run `bun tools/release accept dist --version 0.7.0 --recut-from <published-directory>` on the target
-   platform. A regular install rehearsal or a skipped recut test is not a recut acceptance result.
-4. Once that run is green, publish it from the maintainer's machine:
-
-   ```bash
-   bun tools/release publish X.Y.Z --run <release.yml run id>
-   ```
-
-   The run id is `gh run list --workflow release.yml --branch prod --limit 1 --json databaseId --jq '.[0].databaseId'`.
-   The command downloads the run's accepted bundle, refuses any file whose `gh attestation verify` does not
-   bind it to `release.yml`, uploads every file to splice.torad.ai/download (R2 through the S3 API, with a
-   bucket-scoped token from the keyring, never one in the shell or the repository), writes `releases.json` last,
-   and only then runs `gh release edit vX.Y.Z --draft=false`, which creates the `vX.Y.Z` tag at the promoted
-   commit. `install.sh` and `splice upgrade` read from that site, not from GitHub.
 
 ### Betas
 
 A beta (`X.Y.Z-beta.N`) is cut from `origin/main` on the maintainer's machine, outside `release.yml`:
 `bun tools/release beta X.Y.Z-beta.N`. It needs the same three-site version bump and `CHANGELOG.md`
 section on `main` first, builds the jar and bundle in a throwaway tree under `/tmp`, runs `release accept`,
-publishes the files on splice.torad.ai/download and creates a GitHub prerelease with the notes alone. It
-carries no attestation, so `install.sh` run with a signed-in `gh` refuses it; the notes say so and give the
-install command for a signed-out `gh`.
+publishes the files on `splice.torad.ai/download`, and pushes the `vX.Y.Z-beta.N` git tag.

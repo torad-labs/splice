@@ -11,7 +11,8 @@ import {
   GATED_STAGE_RUN,
   parseWorkflow,
   PREFLIGHT_SKIP_GUARD,
-  prereleaseProblem,
+  PUBLISH_RUN,
+  publishJobProblem,
   releaseFilesProblem,
   releaseGateProblem,
   REUSABLE_CI_WORKFLOW,
@@ -31,7 +32,7 @@ function parsed(source: string): Workflow {
 describe("release.yml, parsed", () => {
   test("the real workflow passes all parsed legs", () => {
     const workflow = parsed(text);
-    expect(prereleaseProblem(workflow)).toBeNull();
+    expect(publishJobProblem(workflow)).toBeNull();
     expect(stageStepProblem(workflow)).toBeNull();
     expect(releaseFilesProblem(workflow)).toBeNull();
     expect(releaseGateProblem(workflow)).toBeNull();
@@ -105,21 +106,37 @@ describe("release.yml, parsed", () => {
     expect(stageStepProblem(parsed(noRequirement))).toContain("accepted with the reviewed companion");
   });
 
-  test("a hardcoded prerelease input fails", () => {
-    const hardcoded = text.replace(
-      "prerelease: ${{ contains(needs.build.outputs.version, '-') }}",
-      "prerelease: false",
-    );
-    expect(prereleaseProblem(parsed(hardcoded))).toContain("prerelease input is");
+  test("publish job must run in the prod environment, verify checksums first, and publish straight to R2", () => {
+    const noEnv = text.replace("    environment: prod\n", "");
+    expect(publishJobProblem(parsed(noEnv))).toContain("publish job environment");
+
+    const wrongEnv = text.replace("    environment: prod\n", "    environment: staging\n");
+    expect(publishJobProblem(parsed(wrongEnv))).toContain("publish job environment");
+
+    const missingSecret = text.replace("          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n", "");
+    expect(publishJobProblem(parsed(missingSecret))).toContain("env.R2_SECRET_ACCESS_KEY");
+
+    const noPublish = text.replace(`        run: ${PUBLISH_RUN}\n`, "        run: true\n");
+    expect(publishJobProblem(parsed(noPublish))).toContain("expected one Cloudflare R2 publish step");
+
+    const noChecksums = text.replace("        run: sha256sum -c sha256sums.txt\n", "        run: true\n");
+    expect(publishJobProblem(parsed(noChecksums))).toContain("must verify sha256sums.txt before publishing");
+
+    const forcedPublish = text.replace("    environment: prod\n", "    if: always()\n    environment: prod\n");
+    expect(publishJobProblem(parsed(forcedPublish))).toContain("must not override default success() gating");
+
+    const noTag = text.replace('gh api "repos/${GITHUB_REPOSITORY}/git/refs"', "true");
+    expect(publishJobProblem(parsed(noTag))).toContain("must tag the released commit after publishing");
   });
 
-  // Since Oct 31, 2026 the downloads live on splice.torad.ai (the download does not belong on GitHub):
-  // the GitHub release carries the notes and nothing to download, and the whole accepted dist/ is what the publisher
-  // takes to the site, so no asset can be dropped on the way by a hand list.
-  test("a file attached to the GitHub release fails", () => {
-    const attached = text.replace("          generate_release_notes: true\n", "          generate_release_notes: true\n          files: dist/splice.jar\n");
-    expect(attached).not.toBe(text);
-    expect(releaseFilesProblem(parsed(attached))).toContain("attaches files to the GitHub release");
+  test("re-introducing softprops/action-gh-release fails", () => {
+    const withGhRelease = text.replace(
+      "      - name: tag released commit\n",
+      "      - name: legacy github release\n        uses: softprops/action-gh-release@deadbeef\n      - name: tag released commit\n",
+    );
+    expect(withGhRelease).not.toBe(text);
+    expect(publishJobProblem(parsed(withGhRelease))).toContain("must not use action-gh-release");
+    expect(releaseFilesProblem(parsed(withGhRelease))).toContain("must not use action-gh-release");
   });
 
   test("transferring less than the whole accepted dist/ fails", () => {

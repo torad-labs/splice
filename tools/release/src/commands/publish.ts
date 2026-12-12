@@ -1,14 +1,11 @@
 // `release publish <version> (--dist <dir> | --run <id>)` — put an accepted release on splice.torad.ai/download, where
-// install.sh and `splice upgrade` download it since Oct 31, 2026 (the download does not belong on GitHub,
-// and Cloudflare suits it better). It runs on the maintainer's machine, through R2's S3 API with a
-// token scoped to the bucket that the keyring holds, because a Cloudflare token is never set in the shell or in the
-// repository's secrets.
+// install.sh and `splice upgrade` download it (Cloudflare R2 `splice-releases` bucket; no GitHub Releases).
+// Runs automatically in release.yml's `prod`-protected publish job (reading bucket-scoped R2_* secrets from env), or
+// locally for betas / manual recovery (falling back to the local keyring when R2_* env vars are absent).
 //
-//   --run <id>   the accepted-release artifact of a release.yml run, downloaded with gh. Every file its
-//                sha256sums.txt names must carry release.yml's build provenance attestation before anything goes
-//                up. Once the site serves every file, the run's draft GitHub release is published, which creates the
-//                tag at the gated commit.
-//   --dist <dir> a bundle already on disk, such as a local beta's dist/. No GitHub release is touched.
+//   --dist <dir> a staged, verified bundle on disk (used by release.yml on prod and local beta runs).
+//   --run <id>   the accepted-release artifact of a release.yml run, downloaded with gh and checked against
+//                release.yml's build provenance attestation before anything goes up.
 //
 // The bundle's launcher must name the version being published, the same marker `release accept` pins the jar against,
 // so a run's artifact can never go up under another version's folder. src/lib/downloads.ts does the rest: every file
@@ -16,11 +13,11 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keyringAccess, publish, s3Store, SITE } from "../lib/downloads.ts";
+import { publish, resolveAccess, s3Store, SITE } from "../lib/downloads.ts";
 import { ACCEPTED_ARTIFACT } from "../lib/workflow.ts";
 
 export const usage =
-  "publish <version> --run <id> | --dist <dir>  put an accepted release on splice.torad.ai/download; --run then publishes its draft";
+  "publish <version> --dist <dir> | --run <id>  put an accepted release on splice.torad.ai/download (Cloudflare R2)";
 
 /** The launcher's own release marker, the line release.yml derives the tag from. */
 function launcherVersion(dist: string): string | null {
@@ -52,7 +49,7 @@ function unattested(dist: string, repoRoot: string): Error | undefined {
 export async function publishDist(dist: string, version: string): Promise<Error | undefined> {
   const named = launcherVersion(dist);
   if (named !== version) return new Error(`${dist}/splice-launch names ${named ?? "no version"}, not ${version}`);
-  const access = keyringAccess();
+  const access = resolveAccess();
   if (access instanceof Error) return access;
   try {
     return await publish(s3Store(access), { version, dist, now: () => new Date() });
@@ -92,15 +89,7 @@ export async function publishCommand(argv: string[], repoRoot: string): Promise<
       console.error(`release publish: ${refused.message}`);
       return 1;
     }
-    console.log(`release publish: ${tag} is on ${SITE}/${tag}/ and listed in ${SITE}/releases.json`);
-    if (flag === "--run") {
-      const made = Bun.spawnSync(["gh", "release", "edit", tag, "--draft=false"], { cwd: repoRoot, stdout: "inherit", stderr: "inherit" });
-      if (made.exitCode !== 0) {
-        console.error(`release publish: the files are on ${SITE}, but publishing the ${tag} draft on GitHub failed; run gh release edit ${tag} --draft=false`);
-        return 1;
-      }
-      console.log(`release publish: the ${tag} release notes are public on GitHub`);
-    }
+    console.log(`release publish: ${tag} is live on ${SITE}/${tag}/ and listed in ${SITE}/releases.json`);
     return 0;
   } finally {
     if (downloaded) rmSync(downloaded, { recursive: true, force: true });

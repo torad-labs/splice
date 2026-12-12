@@ -280,9 +280,12 @@ internal object ReleaseReadiness {
                 UNPINNED_ACTION.find(text)?.let { "$rel uses an action by tag, not by SHA: ${it.value.trim()}" }
             }
         },
-        Rule("release-draft-first") { repo -> repo.contains(RELEASE_WORKFLOW, "draft: true") },
-        // The GitHub release carries notes only and splice.torad.ai serves every staged file, so the
-        // licenses ship when the stage task stages them, beside the jar and bound by sha256sums.txt.
+        Rule("release-prod-environment") { repo ->
+            repo.contains(RELEASE_WORKFLOW, "environment: prod")
+                ?: repo.lacks(RELEASE_WORKFLOW, "softprops/action-gh-release")
+        },
+        // splice.torad.ai serves every staged file directly from Cloudflare R2, so the licenses ship
+        // when the stage task stages them, beside the jar and bound by sha256sums.txt.
         Rule("release-ships-licenses") { repo -> repo.contains(STAGE_BUILD, "THIRD_PARTY_LICENSES.txt") },
     )
 
@@ -409,7 +412,7 @@ private class Tree(val root: File) {
         file(RUNBOOK, "# runbook\n")
         file(LAUNCH_SERVICE, "// dangerously-skip-permissions is opt-in\n")
         file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@3d3c42e5aac5 # v7.0.1\n")
-        file(RELEASE_WORKFLOW, "permissions: {}\n  draft: true\n")
+        file(RELEASE_WORKFLOW, "permissions: {}\n  environment: prod\n")
         file(STAGE_BUILD, "val staged = listOf(\"LICENSE\", \"THIRD_PARTY_LICENSES.txt\")\n")
         // The compliant installer CARRIES both allowed swallows: an allowlist never exercised on the
         // green side proves only that the file had nothing to match.
@@ -493,8 +496,11 @@ private fun workflowMutations(): List<Mutation> = listOf(
     Mutation("a dotted tag is a tag too", "workflow-pinned-actions", "checkout@v4.2.1") {
         file(CI_WORKFLOW, "permissions: {}\nsteps:\n  - uses: actions/checkout@v4.2.1  \n")
     },
-    Mutation("release.yml publishing directly", "release-draft-first", "draft: true") {
+    Mutation("release.yml without prod environment", "release-prod-environment", "environment: prod") {
         file(RELEASE_WORKFLOW, "permissions: {}\n")
+    },
+    Mutation("release.yml re-adding action-gh-release", "release-prod-environment", "softprops/action-gh-release") {
+        file(RELEASE_WORKFLOW, "permissions: {}\n  environment: prod\n  uses: softprops/action-gh-release@deadbeef\n")
     },
     Mutation("the stage task not staging the licenses", "release-ships-licenses", "THIRD_PARTY_LICENSES.txt") {
         file(STAGE_BUILD, "val staged = listOf(\"LICENSE\")\n")

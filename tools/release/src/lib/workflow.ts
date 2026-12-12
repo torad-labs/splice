@@ -23,6 +23,7 @@ export interface WorkflowJob {
   readonly if?: unknown;
   readonly uses?: unknown;
   readonly needs?: unknown;
+  readonly environment?: unknown;
   readonly outputs?: Record<string, unknown>;
   readonly steps?: readonly WorkflowStep[];
 }
@@ -30,9 +31,12 @@ export interface Workflow {
   readonly jobs: Record<string, WorkflowJob>;
 }
 
-/** The publish step's action, pinned by SHA in the workflow; matched by prefix as the script did. */
+/** Disallowed GitHub Release action: releases publish straight to Cloudflare R2 (`splice.torad.ai/download`). */
 export const RELEASE_ACTION = "softprops/action-gh-release@";
 export const REUSABLE_CI_WORKFLOW = "./.github/workflows/ci.yml";
+export const PUBLISH_ENVIRONMENT = "prod";
+export const PUBLISH_RUN = 'bun tools/release publish "$RESOLVED_VERSION" --dist dist';
+export const RELEASES_LIST_URL = "https://splice.torad.ai/download/releases.json";
 export const HUB_LINK_TASKS = [
   ":integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64",
   ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64",
@@ -48,8 +52,8 @@ export const GATED_STAGE_RUN =
 /** What makes a step "the stage step", independently of how it is spelled. */
 export const STAGE_TASK = ":app:stageRelease";
 export const RESOLVED_VERSION = "${{ needs.preflight.outputs.version }}";
+export const BUILD_VERSION = "${{ needs.build.outputs.version }}";
 export const PREFLIGHT_SKIP_GUARD = "needs.preflight.outputs.skip != 'true'";
-export const PRERELEASE_INPUT = "${{ contains(needs.build.outputs.version, '-') }}";
 const SEATD_FETCH_RUN = 'bun tools/release seatd fetch "$RUNNER_TEMP/seatd"';
 const ACCEPT_RUN = 'SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd';
 
@@ -100,15 +104,47 @@ function everyStep(workflow: Workflow): readonly WorkflowStep[] {
   return Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
 }
 
-/** Exactly one action-gh-release step, and its `prerelease` input is the version-derived expression. */
-export function prereleaseProblem(workflow: Workflow): string | null {
-  const releaseSteps = steps(workflow, "publish").filter((step) => String(step.uses ?? "").startsWith(RELEASE_ACTION));
-  if (releaseSteps.length !== 1) {
-    return `release verify: expected one action-gh-release step, found ${releaseSteps.length}`;
+/**
+ * The publish job deploys straight to Cloudflare R2 under the `prod`-only GitHub Environment (never via
+ * GitHub Releases), verifies checksums before publishing, and threads the resolved version + R2 secrets.
+ */
+export function publishJobProblem(workflow: Workflow): string | null {
+  const publishJob = workflow.jobs.publish;
+  if (!publishJob) return "release verify: release.yml declares no publish job";
+  if (publishJob.if !== undefined) {
+    return `release verify: publish job must not override default success() gating with if: ${JSON.stringify(publishJob.if)}`;
   }
-  const actual = releaseSteps[0]!.with?.prerelease;
-  if (actual !== PRERELEASE_INPUT) {
-    return `release verify: action-gh-release prerelease input is ${JSON.stringify(actual)}, expected ${JSON.stringify(PRERELEASE_INPUT)}`;
+  if (publishJob.environment !== PUBLISH_ENVIRONMENT) {
+    return `release verify: publish job environment is ${JSON.stringify(publishJob.environment)}, expected ${JSON.stringify(PUBLISH_ENVIRONMENT)}`;
+  }
+  const publishSteps = steps(workflow, "publish");
+  if (publishSteps.some((step) => String(step.uses ?? "").startsWith(RELEASE_ACTION))) {
+    return "release verify: publish job must not use action-gh-release; releases publish directly to Cloudflare R2";
+  }
+  const r2Steps = publishSteps.filter((step) => String(step.run ?? "").trim() === PUBLISH_RUN);
+  if (r2Steps.length !== 1) {
+    return `release verify: expected one Cloudflare R2 publish step (${PUBLISH_RUN}), found ${r2Steps.length}`;
+  }
+  const r2Step = r2Steps[0]!;
+  const checksumAt = publishSteps.findIndex((step) => String(step.run ?? "").includes("sha256sum -c sha256sums.txt"));
+  const publishAt = publishSteps.indexOf(r2Step);
+  if (checksumAt < 0 || checksumAt >= publishAt) {
+    return "release verify: publish job must verify sha256sums.txt before publishing to Cloudflare R2";
+  }
+  const requiredEnv: readonly (readonly [string, string])[] = [
+    ["RESOLVED_VERSION", BUILD_VERSION],
+    ["R2_ENDPOINT", "${{ secrets.R2_ENDPOINT }}"],
+    ["R2_ACCESS_KEY_ID", "${{ secrets.R2_ACCESS_KEY_ID }}"],
+    ["R2_SECRET_ACCESS_KEY", "${{ secrets.R2_SECRET_ACCESS_KEY }}"],
+  ];
+  for (const [key, expected] of requiredEnv) {
+    if (r2Step.env?.[key] !== expected) {
+      return `release verify: publish step env.${key} is ${JSON.stringify(r2Step.env?.[key])}, expected ${JSON.stringify(expected)}`;
+    }
+  }
+  const tagAt = publishSteps.findIndex((step) => String(step.run ?? "").includes('repos/${GITHUB_REPOSITORY}/git/refs'));
+  if (tagAt <= publishAt) {
+    return "release verify: publish job must tag the released commit after publishing to Cloudflare R2";
   }
   return null;
 }
@@ -168,7 +204,7 @@ export function releaseGateProblem(workflow: Workflow): string | null {
   }
   const resolveStep = steps(workflow, "preflight").find((step) => step.id === "version");
   const resolveRun = String(resolveStep?.run ?? "");
-  if (!resolveRun.includes('gh release view "v${version}"') || !resolveRun.includes('echo "skip=true" >> "$GITHUB_OUTPUT"')) {
+  if (!resolveRun.includes(RELEASES_LIST_URL) || !resolveRun.includes('echo "skip=true" >> "$GITHUB_OUTPUT"')) {
     return "release verify: preflight version step must skip cleanly when the release is already published";
   }
   for (const job of ["gate", "build"]) {
@@ -201,17 +237,13 @@ export function releaseGateProblem(workflow: Workflow): string | null {
 export const ACCEPTED_ARTIFACT = "accepted-release";
 
 /**
- * Since Oct 31, 2026 the downloads are served from splice.torad.ai, never from GitHub (the download does not belong
- * on GitHub): the GitHub release carries the notes and no file, and the build job keeps the WHOLE accepted
- * dist/ as the run's artifact, which `bun tools/release publish --run <id>` takes to the site. DR-25's worry, an asset
- * dropped by a hand list and shipped absent under a green build, has no list left to drop it from: the publisher sends
- * every file sha256sums.txt binds, and the stage task writes the sums over the whole staged set.
+ * Downloads are served directly from Cloudflare R2 (`splice.torad.ai/download`), never from GitHub Releases:
+ * no `action-gh-release` step is allowed, and the build job hands the WHOLE accepted `dist/` to `publish` as
+ * `accepted-release` so no asset can be dropped by a hand list.
  */
 export function releaseFilesProblem(workflow: Workflow): string | null {
-  const release = steps(workflow, "publish").find((step) => String(step.uses ?? "").startsWith(RELEASE_ACTION));
-  if (!release) return "release verify: the publish job has no action-gh-release step";
-  if (release.with?.files !== undefined) {
-    return `release verify: release.yml attaches files to the GitHub release (${JSON.stringify(release.with.files)}); downloads are served from splice.torad.ai`;
+  if (everyStep(workflow).some((step) => String(step.uses ?? "").startsWith(RELEASE_ACTION))) {
+    return "release verify: release.yml must not use action-gh-release; downloads publish directly to splice.torad.ai";
   }
   const kept = steps(workflow, "build").find((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@") && step.with?.name === ACCEPTED_ARTIFACT);
   if (!kept) return `release verify: the build job does not keep the accepted bundle as the ${ACCEPTED_ARTIFACT} artifact`;

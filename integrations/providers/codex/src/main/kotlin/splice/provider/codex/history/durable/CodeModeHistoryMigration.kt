@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapText
 import splice.core.util.LogSink
+import splice.provider.codex.stream.CodeModeFunctionOutput
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -44,7 +45,8 @@ internal class CodeModeHistoryMigration(
         var digest: String? = null
         old.posts.sortedBy { it.id }.forEach { entry ->
             val next = state.copy(revision = state.revision + 1L)
-            val prepared = CodeModeHistoryDeltas.prepare(next, entry, state.posts.firstOrNull())
+            val restored = entry.copy(sent = entry.sent.map(CodeModeFunctionOutput::replay))
+            val prepared = CodeModeHistoryDeltas.prepare(next, restored, state.posts.firstOrNull())
             CodeModeHistoryDeltas.own(prepared, heap)
             val committed = checkNotNull(journal.append(staging, prepared.delta, bytes)) {
                 "the history migration's staging file was removed while it was written"

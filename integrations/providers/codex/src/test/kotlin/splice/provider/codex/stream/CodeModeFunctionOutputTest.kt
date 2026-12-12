@@ -19,6 +19,18 @@ class CodeModeFunctionOutputTest {
     }
 
     @Test
+    fun `text output beyond the Responses item limit keeps the actual text without empty entries`() {
+        val empty = text("")
+        val atLimit = List(16_384) { if (it == 0) text("header") else empty }
+        assertEquals(JsonArray(atLimit), CodeModeFunctionOutput.body(atLimit))
+        val overflow = atLimit + listOf(text(" "), text("tail"))
+        assertEquals(JsonPrimitive("header\n \ntail"), CodeModeFunctionOutput.body(overflow) as? JsonPrimitive)
+        val tiny = text("x")
+        val output = CodeModeFunctionOutput.body(List(16_385) { tiny })
+        assertEquals(JsonPrimitive("x\n".repeat(16_384) + "x"), output as? JsonPrimitive)
+    }
+
+    @Test
     fun `empty multiple and media content keep their item arrays`() {
         val image = Json.parseToJsonElement("""{"type":"input_image","image_url":"fixture"}""").jsonObject
         val audio = Json.parseToJsonElement("""{"type":"input_audio","audio_url":"fixture"}""").jsonObject

@@ -5,6 +5,7 @@ import splice.core.memory.HeapText
 import splice.provider.codex.CodeModeStorageException
 import splice.provider.codex.CodeModeStorageProblem
 import splice.provider.codex.history.CodeModeLedgerEntry
+import splice.provider.codex.stream.CodeModeFunctionOutput
 
 /** Revisions form an acyclic persistent graph; completed output updates a post without changing its stable id. */
 internal class CodeModeHistoryReplay(private val key: String, private val heap: HeapReservations) {
@@ -26,13 +27,17 @@ internal class CodeModeHistoryReplay(private val key: String, private val heap: 
         val parent = post.base?.let {
             revisions[it] ?: throw CodeModeStorageException.Invalid(CodeModeStorageProblem.MISSING_PARENT)
         }
-        val entry = CodeModeHistoryDeltas.apply(delta, parent)
-        CodeModeHistoryDeltas.own(CodeModeHistoryPrepared(delta, entry), heap)
+        // Rejected posts are saved before the response arrives. Repair only their sent suffix, never the
+        // client's covered history or the digest of the original journal line.
+        val sent = post.sent.copy(items = post.sent.items.map(CodeModeFunctionOutput::replay))
+        val restored = delta.copy(post = post.copy(sent = sent))
+        val entry = CodeModeHistoryDeltas.apply(restored, parent)
+        CodeModeHistoryDeltas.own(CodeModeHistoryPrepared(restored, entry), heap)
         revisions[delta.revision] = entry
         posts[entry.id] = entry
         revision = delta.revision
         nextId = delta.nextId
-        memoryBytes += CodeModeHistoryDeltas.weight(delta)
+        memoryBytes += CodeModeHistoryDeltas.weight(restored)
         lastDigest = splice.core.perf.InputDigest.hex(stage.text)
         committedBytes += splice.provider.codex.state.CodeModeStateText(stage.text).bytes + 1L
     }

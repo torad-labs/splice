@@ -1,7 +1,12 @@
 package splice.provider.codex
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -23,6 +28,7 @@ import splice.provider.codex.history.CodeModeCallbackReceipt
 import splice.provider.codex.history.CodeModeClientDelta
 import splice.provider.codex.history.CodeModeLedgerEntry
 import splice.provider.codex.history.CodeModeUpstreamLedger
+import splice.provider.codex.history.durable.CodeModeHistoryState
 import splice.provider.codex.history.durable.CodeModeHistoryStorage
 import java.nio.file.Files
 
@@ -75,6 +81,36 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
         val client = covered + assistant("Same words. Same words.") + user("next")
         assertEquals(listOf(user("next")), CodeModeClientDelta(codec).after(entry, client))
         assertEquals(covered + listOf(native, first, second), entry.sent)
+    }
+
+    @Test
+    fun `a legacy post can continue on first load and after the next restart`() {
+        val key = "legacy"
+        val covered = listOf(user("start"))
+        val empty = item("""{"type":"input_text","text":""}""")
+        val header = item("""{"type":"input_text","text":"header"}""")
+        val output = buildJsonObject {
+            put("type", "function_call_output")
+            put("call_id", "wait")
+            put("output", JsonArray(listOf(header) + List(16_384) { empty }))
+        }
+        val image = item(
+            """{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}""",
+        )
+        val entry = CodeModeLedgerEntry(covered, covered + output + image, emptyList(), id = 1)
+        val folder = Files.createDirectories(stateLocation().dir.resolve("history"))
+        val legacy = CodeModeHistoryState(key, listOf(entry), nextId = 2)
+        Files.writeString(folder.resolve(InputDigest.hex(key) + ".json"), json.encodeToString(legacy))
+
+        val first = ledger()
+        val restored = first.entries(key).single()
+        assertEquals(JsonPrimitive("header"), restored.sent[1].jsonObject["output"] as? JsonPrimitive)
+        assertEquals(image, restored.sent.last())
+        val next = user("continue")
+        first.record(key, CodeModeLedgerEntry(covered + next, restored.sent + next, emptyList()), restored.id)
+        val restarted = ledger().entries(key)
+        assertEquals(restored.sent + next, restarted.first().sent)
+        assertEquals(restored.sent, restarted.last().sent)
     }
 
     @Test

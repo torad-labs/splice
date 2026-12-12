@@ -39,7 +39,8 @@ internal class DaemonLaunch(
             // generation), never /dev/null; an unwritable logs dir degrades the redirect
             // instead of breaking the launch. V4-258: [BOOT_LOG_FLAG] tells the daemon its stderr
             // is that file, so daemon.log's lines are not copied into it.
-            "L=\"\$2\"; " +
+            // This daemon is not a child of the supervisor that started the calling shell's ancestor.
+            "unset SPLICE_GENERATIONS SPLICE_SUCCEEDS; L=\"\$2\"; " +
                 "B=\"\$L/daemon-boot.log\"; mkdir -p \"\$L\" 2>/dev/null; " +
                 "[ -f \"\$B\" ] && [ \"\$(wc -c <\"\$B\" 2>/dev/null || echo 0)\" -gt 1048576 ] " +
                 "&& mv -f \"\$B\" \"\$B.1\" 2>/dev/null; " +
@@ -80,7 +81,7 @@ internal class DaemonLaunch(
             }
             // OtherVersion keeps today's handling: never waited on further, just the normal start/spawn below.
             BoundDaemon.OtherVersion, BoundDaemon.Free -> when (val route = supervised.route()) {
-                is ColdStartRoute.Unit -> startUnit(route.unit, port, expectedVersion)
+                is ColdStartRoute.Unit -> startUnit(route, port, expectedVersion)
                 is ColdStartRoute.Raw -> spawnHere(route.reason, port, expectedVersion)
             }
         }
@@ -89,10 +90,11 @@ internal class DaemonLaunch(
     /** V4-190: the supervisor unit exists and this shell is on its defaults, so the unit is the only
      *  thing that may start a daemon here. A unit that never answers is reported with its journal;
      *  a second daemon is never spawned beside it (that is how every squatter of 2026-09-21 was born). */
-    private fun startUnit(unit: String, port: Int, expectedVersion: String): Boolean {
+    private fun startUnit(route: ColdStartRoute.Unit, port: Int, expectedVersion: String): Boolean {
+        val unit = route.unit
         // V4-409: the unit is only this shell's to start when it runs this home's daemon; `splice dashboard`
         // from a scratch home used to start the everyday daemon here and then wait on its own port.
-        refusalFor(unit, port, "starting")?.let { refusal ->
+        refusalFor(route, port, "starting")?.let { refusal ->
             output.line(refusal)
             return false
         }
@@ -114,21 +116,24 @@ internal class DaemonLaunch(
     internal fun supervisorUnit(): String? = (supervised.route() as? ColdStartRoute.Unit)?.unit
 
     /** V4-243: the unit whose running daemon a restart replaces, when the route is the unit's. */
-    internal fun activeUnit(): String? = supervisorUnit()?.takeIf { supervised.active(it) }
+    internal fun activeUnit(unit: String? = supervisorUnit()): String? = unit?.takeIf { supervised.active(it) }
 
-    /** V4-395: the refusal sentence, composed here from [SupervisedStart.ownership]'s reason. The remedy it
-     *  names is real: SPLICE_CONFIG is a harness selector, so [SupervisedStart.route] sends that shell's
-     *  daemon to the raw path, stopped and spawned here, and never to the unit. */
-    internal fun foreignUnitRefusal(port: Int): String? {
-        val unit = (supervised.route() as? ColdStartRoute.Unit)?.unit ?: return null
-        return refusalFor(unit, port, "restarting")
+    /** Resolve the route once: a second lookup must not authorize a unit we never checked. */
+    internal fun restartRoute(port: Int): RestartRoute {
+        val route = supervised.route() as? ColdStartRoute.Unit ?: return RestartRoute.Standalone
+        val refusal = refusalFor(route, port, "restarting")
+        return when {
+            refusal != null -> RestartRoute.Refused(refusal)
+            activeUnit(route.unit) != null -> RestartRoute.Managed(route.unit)
+            else -> RestartRoute.Standalone
+        }
     }
 
     /** V4-409: one composer for the sentence, so a start and a restart refuse in the same words, each naming
      *  what it was about to do ([doing]). The clause after the reason is true of both. */
-    private fun refusalFor(unit: String, port: Int, doing: String): String? {
-        val foreign = supervised.ownership(unit, port) as? UnitOwnership.Foreign ?: return null
-        return "splice: not $doing $unit: ${foreign.reason}. Nothing was stopped, started or restarted. " +
+    private fun refusalFor(route: ColdStartRoute.Unit, port: Int, doing: String): String? {
+        val foreign = route.ownership(port) as? UnitOwnership.Foreign ?: return null
+        return "splice: not $doing ${route.unit}: ${foreign.reason}. Nothing was stopped, started or restarted. " +
             "To run this home's own daemon apart from the unit, set SPLICE_CONFIG to its splice.toml."
     }
 

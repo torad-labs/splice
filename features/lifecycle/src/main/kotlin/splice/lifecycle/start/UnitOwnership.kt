@@ -5,16 +5,21 @@
 // the invoking home with the daemon the unit runs: the same HOME and the same control port, or it is foreign.
 package splice.lifecycle.start
 
+import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The daemon a supervisor unit runs, as far as ownership goes: the HOME it lives under and the control port
- *  it resolves there. */
-internal data class UnitDaemon(val home: Path, val controlPort: Int)
+/** The home, control endpoint and state root resolved by the service, not the calling shell. */
+internal data class UnitDaemon(
+    val home: Path,
+    val controlPort: Int,
+    val stateDir: Path = StatePaths(envReader = EnvReader { null }, homeDir = home).stateDir,
+)
 
 /** The [UnitDaemon] behind [unit], or null when its environment cannot be read. A test names a unit's daemon
  *  with a lambda; [SystemdUnitDaemon] asks the unit manager. */
@@ -31,18 +36,30 @@ internal sealed class UnitOwnership {
     data class Foreign(val reason: String) : UnitOwnership()
 }
 
-/** Decides [UnitOwnership] for the shell whose environment is [envReader]. A null [unitDaemon] skips the
- *  check, which is the seam for a test that does not exercise it; [HostSupervisedStart] always supplies the
- *  real reader. */
+/** One route, one reading of the manager's environment. A later command gets a fresh route. */
 internal class UnitOwner(
-    private val unitDaemon: UnitDaemonReader?,
+    unit: String,
+    unitDaemon: UnitDaemonReader,
     private val envReader: EnvReader,
 ) {
-    /** Whether [unit] runs the daemon this shell is about to act on, on [port]. A unit whose environment
-     *  cannot be read is not shown to be ours, so it is not treated as ours. */
-    fun of(unit: String, port: Int): UnitOwnership {
-        val reader = unitDaemon ?: return UnitOwnership.Ours
-        val theirs = reader(unit) ?: return UnitOwnership.Foreign(
+    private val daemon by lazy { unitDaemon(unit) }
+
+    /** A state selector can simply repeat the installed root (including a legacy root or a symlink to it).
+     *  Only a real, matching directory is evidence of that; the home and port still have to match in [of]. */
+    fun namesState(): Boolean {
+        val theirs = daemon ?: return false
+        val selected = StatePaths(envReader = envReader).stateDir
+        return try {
+            selected.toRealPath() == theirs.stateDir.toRealPath()
+        } catch (failure: IOException) {
+            HandledFailures.record("unit_ownership.resolve_state", failure)
+            false // A missing or unreadable directory cannot establish that a selector is redundant.
+        }
+    }
+
+    /** A unit whose environment cannot be read is not shown to be ours. */
+    fun of(port: Int): UnitOwnership {
+        val theirs = daemon ?: return UnitOwnership.Foreign(
             "its environment could not be read, so it cannot be shown to run this home's daemon",
         )
         val ours = UserHome.dir(envReader)

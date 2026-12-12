@@ -604,6 +604,42 @@ class ControlServerTest {
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 24 * HOUR_MS
 
+class StandaloneShutdownTest {
+    @Test
+    fun `standalone shutdown only stops the intended unmanaged generation`(@TempDir tmp: Path) = runTest {
+        val paths = StatePaths(baseOverride = tmp.resolve("state"))
+        val mgmt = MgmtKey(paths)
+        val stopped = CountDownLatch(1)
+        val server = controlServerFor(
+            port = 0,
+            heads = emptyMap(),
+            config = ConfigService(paths),
+            auth = ControlAuth(mgmtKey = mgmt, log = {}),
+            runtime = ControlRuntime(shutdownDaemon = { stopped.countDown() }),
+        )
+        server.start()
+        try {
+            HttpClient(CIO).use { client ->
+                val endpoint = "http://127.0.0.1:${server.listeningPort}/api/daemon/shutdown?standalone="
+                suspend fun stop(pid: String) = client.post(endpoint + pid) {
+                    header("Authorization", "Bearer ${mgmt.get()}")
+                }.status
+
+                val current = ProcessHandle.current().pid()
+                assertEquals(HttpStatusCode.Conflict, stop((current + 1).toString()))
+                server.ports.lifecycle.handOver = HandOver(retire = {}, next = { true })
+                assertEquals(HttpStatusCode.Conflict, stop(""))
+                server.ports.lifecycle.handOver = null
+                assertEquals(1L, stopped.count)
+                assertEquals(HttpStatusCode.Accepted, stop(current.toString()))
+                assertTrue(stopped.await(10, TimeUnit.SECONDS))
+            }
+        } finally {
+            server.stop()
+        }
+    }
+}
+
 // JW-06 lives in its own class: ControlServerTest sits at detekt's LargeClass ceiling.
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ControlServerPerHeadConfigTest {

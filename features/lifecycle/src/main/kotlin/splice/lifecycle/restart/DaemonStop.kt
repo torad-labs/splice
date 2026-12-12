@@ -16,6 +16,9 @@ import splice.daemonclient.DaemonProbe
 import splice.daemonclient.Reading
 import java.util.concurrent.TimeUnit
 
+/** A restart may only stop a standalone process. Its PID, when known, binds the POST to that generation. */
+public const val STANDALONE_STOP_PARAM: String = "standalone"
+
 /** Stopping the daemon: ask over the control plane, then escalate through OS signals until every
  *  port it owned is free. Constructed by the `restart` verb (Kotlin style law, 2026-08-15: main
  *  sources carry no top-level functions); every member keeps the old function's name. */
@@ -24,21 +27,34 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
     private val owner = DaemonPortOwner(errors)
     private val health = DaemonHealth()
 
-    /** Ask the daemon to shut down (bearer-guarded) and wait until the LISTENER is actually gone.
-     *  The POST is fire-and-observe: a graceful teardown can drop the connection mid-response
-     *  (read-timeout) before it 2xx's, so the POST outcome is NOT the signal — the stop poll is.
-     *  Failure is reported only when the port is still bound after the whole poll budget. */
-    fun stopDaemon(
-        port: Int,
-        key: String,
-        headPorts: List<Int> = emptyList(),
-        drainSeconds: Int = 0,
-        turnsInFlight: Int? = null,
-    ): Boolean {
+    fun running(port: Int): StopTarget? = owner.running(port)
+
+    /** An isolated shell can still reach a managed port. Neither its launcher nor a later occupant is
+     *  this standalone stop's to act on, even if it accepts the same management key. */
+    fun refused(target: StopTarget, serving: DaemonProbe.HealthProcess? = target.process): Boolean {
+        val reason = when {
+            target.sharedListener -> "multiple processes share this listener; restart it through its service"
+            target.pid != null && serving?.pid != null && target.pid != serving.pid ->
+                "pid ${serving.pid} replaced pid ${target.pid}"
+            !serving?.launcher.isNullOrBlank() -> "a launcher supervises this daemon; restart it through its service"
+            else -> return false
+        }
+        output.line("splice: not stopping the daemon on :${target.port}: $reason")
+        return true
+    }
+
+    /** A graceful teardown can drop the connection mid-response. Observe the port, not the POST result. */
+    private fun requestShutdown(target: StopTarget, key: String): Boolean {
+        val port = target.port
+        val url = "http://127.0.0.1:$port/api/daemon/shutdown?$STANDALONE_STOP_PARAM=${target.pid ?: ""}"
         // F1: SEE the shutdown status — a 401/403 names the root cause (mgmt-key mismatch), which
         // the old fire-and-forget silently swallowed, then escalated as if the daemon were merely
         // slow (observed twice on 2026-08-11). statusOf does not gate on 2xx the way request() does.
-        when (val status = ControlPlaneClient.statusOf("http://127.0.0.1:$port/api/daemon/shutdown", "POST", key)) {
+        when (val status = ControlPlaneClient.statusOf(url, "POST", key)) {
+            HttpStatus.CONFLICT -> {
+                output.line("splice: not stopping the daemon on :$port: it is no longer the standalone target")
+                return false
+            }
             HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN -> output.line(
                 "splice: shutdown request REJECTED: the mgmt key on disk does not match the " +
                     "running daemon's. Escalating to OS signals (scoped to the daemon on :$port).",
@@ -50,13 +66,19 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
             // whole graceful rung waiting on a request the daemon never honoured.
             else -> output.line("splice: shutdown returned HTTP $status, which is not an accepted stop; escalating.")
         }
+        return true
+    }
 
-        // Escalation ladder. Each rung advances only while a port is still bound (release is the
-        // sole success signal — BS-4), and every kill is SCOPED to the process actually holding the
-        // TARGET control port (F2): a bare cmdline match would SIGKILL every splice daemon on the
-        // box, production and a mid-run oracle daemon included. When `[server] drain_seconds` is
-        // configured, both graceful and SIGTERM rungs scale by that drain + close margin so the CLI
-        // never escalates mid-drain (#885).
+    /** Recheck the original identity after the compaction wait, then observe it through every rung.
+     *  Both graceful and SIGTERM rungs wait out the configured server drain and close margin (#885). */
+    fun stopDaemon(
+        target: StopTarget,
+        key: String,
+        headPorts: List<Int>,
+        drainSeconds: Int,
+        turnsInFlight: Int?,
+    ): Boolean {
+        if (refused(target, health.healthView(target.port)?.process) || !requestShutdown(target, key)) return false
         val extraPolls = if (drainSeconds > 0) {
             (TimeUnit.SECONDS.toMillis(drainSeconds.toLong() + SERVER_CLOSE_MARGIN_S) / POLL_INTERVAL_MS).toInt()
         } else {
@@ -72,11 +94,17 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
                     "for in-flight turns to finish before the daemon stops (a held turn is the feature, not a hang).",
             )
         }
-        if (pollStopped(port, headPorts, gracefulPolls)) return true
-        escalate(port, "SIGTERM", "ignored the shutdown request") { it.destroy() }
-        if (pollStopped(port, headPorts, sigtermPolls)) return true
-        escalate(port, "SIGKILL", "survived SIGTERM past the halt floor") { it.destroyForcibly() }
-        return pollStopped(port, headPorts, SIGKILL_POLLS)
+        var state = pollStopped(target, headPorts, gracefulPolls)
+        if (state == StopState.BOUND) {
+            escalate(target, "SIGTERM", "ignored the shutdown request") { it.destroy() }
+            state = pollStopped(target, headPorts, sigtermPolls)
+        }
+        if (state == StopState.BOUND) {
+            escalate(target, "SIGKILL", "survived SIGTERM past the halt floor") { it.destroyForcibly() }
+            state = pollStopped(target, headPorts, SIGKILL_POLLS)
+        }
+        if (state == StopState.BOUND) output.line("splice: the daemon's ports did not become free; restart aborted")
+        return state == StopState.FREE
     }
 
     /** Send one rung's signal, and SAY SO when it could not be sent.
@@ -89,11 +117,12 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
      *  nothing was ever signalled. destroy()/destroyForcibly() also RETURN whether the signal was
      *  delivered, and both returns were discarded while the preceding println already claimed it
      *  had been sent. */
-    private fun escalate(port: Int, signal: String, why: String, send: SignalSend) {
-        val handle = owner.daemonOnPort(port)
+    private fun escalate(target: StopTarget, signal: String, why: String, send: SignalSend) {
+        val port = target.port
+        val handle = owner.stillOnPort(target)
         if (handle == null) {
             output.line(
-                "splice: could not identify the process holding :$port; cannot send $signal " +
+                "splice: cannot confirm the original daemon still holds :$port; cannot send $signal " +
                     "(is `ss` on PATH? was the daemon started from a non-standard jar?)",
             )
             return
@@ -104,22 +133,30 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         }
     }
 
-    private fun pollStopped(port: Int, headPorts: List<Int>, polls: Int): Boolean {
+    private enum class StopState { BOUND, FREE, REFUSED }
+
+    private fun pollStopped(target: StopTarget, headPorts: List<Int>, polls: Int): StopState {
         repeat(polls) {
-            if (stopped(port, headPorts)) return true
+            val state = stopState(target, headPorts)
+            if (state != StopState.BOUND) return state
             Thread.sleep(POLL_INTERVAL_MS)
         }
-        return stopped(port, headPorts)
+        return stopState(target, headPorts)
     }
 
     /** "Stopped" means EVERY port this daemon owned is free — the control port AND the head ports.
      *  Checking only the control port (F3) let the ladder report success while :3099 lingered on
      *  non-daemon Netty threads; the next restart then boots a head into EADDRINUSE and it lands
      *  permanently failed. A daemon whose control server quit answering can still hold its ports. */
-    private fun stopped(port: Int, headPorts: List<Int>): Boolean =
-        DaemonProbe.healthVersion(port) == null &&
-            !health.controlPortBound(port) &&
-            headPorts.none { health.controlPortBound(it) }
+    private fun stopState(target: StopTarget, headPorts: List<Int>): StopState {
+        val view = health.healthView(target.port)
+        return when {
+            refused(target, view?.process) -> StopState.REFUSED
+            view?.version != null || health.controlPortBound(target.port) -> StopState.BOUND
+            headPorts.any { health.controlPortBound(it) } -> StopState.BOUND
+            else -> StopState.FREE
+        }
+    }
 }
 
 /** Which ports a stop must see FREED, and whether that list can be trusted, from the running daemon's own list

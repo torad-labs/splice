@@ -82,11 +82,38 @@ internal class CodeModeNativeSteps(
 
 /** Matches core/tools/context.rs::function_tool_response before its function/custom envelope is written. */
 internal object CodeModeFunctionOutput {
-    fun body(content: List<JsonObject>): JsonElement {
-        val item = content.singleOrNull()?.takeIf { JsonScalars.str(it, "type") == "input_text" }
-        val text = item?.let { JsonScalars.str(it, "text") }
-        return text?.let(::JsonPrimitive) ?: JsonArray(content)
+    fun body(content: List<JsonObject>): JsonElement =
+        text(content.singleOrNull())?.let(::JsonPrimitive) ?: compact(JsonArray(content))
+
+    /** Responses counts entries even when the text token budget charges nothing. Keep legal arrays byte-for-byte;
+     *  for oversized text, use the scalar form without changing media or the order of nonempty text. */
+    fun compact(output: JsonElement): JsonElement {
+        if (output !is JsonArray || output.size <= MAX_OUTPUT_ITEMS) return output
+        val joined = buildString {
+            for (item in output) {
+                val part = text(item) ?: return output
+                if (part.isEmpty()) continue
+                if (isNotEmpty()) append('\n')
+                append(part)
+            }
+        }
+        return JsonPrimitive(joined)
     }
+
+    fun replay(item: JsonElement): JsonElement {
+        val output = (item as? JsonObject)?.get("output") as? JsonArray ?: return item
+        val type = JsonScalars.str(item, "type")
+        if (type != "custom_tool_call_output" && type != "function_call_output") return item
+        val value = compact(output)
+        return if (value === output) item else JsonObject(item + ("output" to value))
+    }
+
+    private fun text(item: JsonElement?): String? =
+        (item as? JsonObject)?.takeIf { JsonScalars.str(it, "type") == "input_text" }
+            ?.let { JsonScalars.str(it, "text") }
+
+    // why: the Responses response.create schema caps a tool's output array independently of its token count.
+    private const val MAX_OUTPUT_ITEMS = 16_384
 }
 
 internal object CodeModeLocalOutcome {

@@ -93,6 +93,34 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `a saved screenshot turn with oversized empty output replays the header and image once`() = runTest {
+        val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
+        val manager = bridge(runtime)
+        val id = start(manager, runtime)
+        val turn = turnWithResults(manager, id to IMAGE_A)
+        manager.interceptor(turn, null, disableParallel = false)
+            .intercept(history(turn, id to "shot"), RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
+
+        val empty = buildJsonObject { put("type", "input_text"); put("text", "") }
+        val saved = buildJsonArray {
+            add(buildJsonObject { put("type", "input_text"); put("text", "header") })
+            repeat(16_384) { add(empty) }
+        }
+        stateFiles.replaceExecOutput(saved)
+        val reloaded = bridge(ScriptedRuntime(ArrayDeque()))
+        var replay = ""
+        reloaded.interceptor(turn, null, disableParallel = false)
+            .intercept(history(turn, id to "shot", tail = ANSWER_AND_NEXT), RecordingSink()) {
+                replay = it
+                RoundResult.Outcome(completedOutcome())
+            }
+        val items = input(replay)
+        val output = items.single { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") }
+        assertEquals(JsonPrimitive("header"), output.jsonObject["output"] as? JsonPrimitive)
+        assertEquals(turn.rendering.media.getValue(id), imageMessages(items))
+    }
+
+    @Test
     fun `several results keep their order across serialization`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1", "r2"), CodeModeStep.Completed("done"))))
         val manager = bridge(runtime)

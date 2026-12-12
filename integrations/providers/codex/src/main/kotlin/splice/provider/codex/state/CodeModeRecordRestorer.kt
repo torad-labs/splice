@@ -10,6 +10,7 @@ import splice.provider.codex.CodeModePhase
 import splice.provider.codex.CodeModeProgress
 import splice.provider.codex.CodeModeRecord
 import splice.provider.codex.CodeModeRecordSnapshot
+import splice.provider.codex.stream.CodeModeFunctionOutput
 
 internal class CodeModeRecordRestorer {
     fun restore(saved: CodeModeRecordSnapshot): CodeModeRecord {
@@ -35,7 +36,7 @@ internal class CodeModeRecordRestorer {
             record.dispatchStarted = saved.dispatchStarted
             record.nativeBatch = saved.nativeBatch
             record.deliveredOnly = saved.deliveredOnly
-            record.progress.nativeOutput = saved.nativeOutput
+            record.progress.nativeOutput = saved.nativeOutput?.let(CodeModeFunctionOutput::compact)
             record.progress.nativeNotifications = saved.nativeNotifications
             record.replayAnchors = saved.replayAnchors
             record.retainedBytes = saved.retainedBytes

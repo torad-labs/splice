@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.HandledFailures
+import splice.provider.codex.history.durable.CodeModeHistoryDelta
 import splice.provider.codex.state.CodeModeStateJournal
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -80,6 +81,28 @@ class CodeModeStateFiles(val dir: Path) {
         val saved = conversation["records"]?.jsonArray ?: return@forEach
         val records = saved.map { edit(it.jsonObject) }
         Files.writeString(file, JsonObject(conversation + ("records" to JsonArray(records))).toString())
+    }
+
+    /** Recreate what the old daemon kept in both the completed script and the already-posted request. */
+    fun replaceExecOutput(saved: JsonArray) {
+        val file = Files.list(dir.resolve("history")).use { paths ->
+            paths.filter { it.fileName.toString().endsWith(".jsonl") }.findFirst().orElseThrow()
+        }
+        val posts = Files.readAllLines(file).map { line ->
+            val delta = Json.decodeFromString<CodeModeHistoryDelta>(line)
+            val post = delta.post
+            val items = post.sent.items.map { item ->
+                val obj = item.jsonObject
+                if (obj["type"] == JsonPrimitive("custom_tool_call_output")) {
+                    JsonObject(obj + ("output" to saved))
+                } else {
+                    item
+                }
+            }
+            Json.encodeToString(delta.copy(post = post.copy(sent = post.sent.copy(items = items))))
+        }
+        Files.write(file, posts)
+        rewriteRecords { JsonObject(it + ("nativeOutput" to saved)) }
     }
 
     private fun held(): Path = dir.resolveSibling("${dir.fileName}.held")

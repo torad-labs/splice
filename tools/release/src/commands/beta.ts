@@ -8,11 +8,9 @@
 //   2. builds    the reproducible jar and the staged bundle in a throwaway tree under /tmp at that main sha,
 //                through `gate slot` like every gradle run here, with release.yml's steps: stageRelease with the
 //                tag threaded in, `release accept`, and the hub pair checked against mcp-hub.sha256;
-//   3. publishes the accepted dist/ on splice.torad.ai/download (`release publish`, the keyring's bucket token), where the beta
-//                channel's updater and install.sh download it since Oct 31, 2026, and then
-//                `gh release create v<version> --prerelease --target <main sha>` with the notes alone, saying the
-//                build was local and unattested. The GitHub release carries no file (the download does not
-//                belong on GitHub).
+//   3. publishes the accepted dist/ on splice.torad.ai/download (`release publish`, the keyring's bucket token),
+//                where the beta channel's updater and install.sh download it, and pushes the git tag v<version>
+//                at that main sha (no GitHub Release).
 //
 // The MCP hub pair is never linked in the tree: Kotlin/Native writes each source file's absolute path into the
 // binary, so a tree build cannot hash to the qualified pair. The kept folder under
@@ -30,7 +28,7 @@ import { SITE } from "../lib/downloads.ts";
 import { publishDist } from "./publish.ts";
 
 export const usage =
-  "beta <X.Y.Z-beta.N>                  cut a local, unattested beta from origin/main: build in /tmp, accept, publish on splice.torad.ai, notes as a GitHub prerelease";
+  "beta <X.Y.Z-beta.N>                  cut a local, unattested beta from origin/main: build in /tmp, accept, publish on splice.torad.ai, and tag";
 
 const PINS = "tools/release/mcp-hub.sha256";
 const HUB_KEPT = "../artifacts/mcp-hub";
@@ -97,18 +95,10 @@ function provenanceSection(sha: string, version: string): string {
   ].join("\n");
 }
 
-/** The version's own CHANGELOG section under the local-build line, read from the main sha's tree. */
-function notesFor(changelog: string, version: string, sha: string): string {
+/** Validate the version's CHANGELOG section exists before building. */
+function checkNotes(changelog: string, version: string): void {
   const section = releaseNotes(changelog, version);
   if (section instanceof Error) throw new Refusal(`release beta: on main, ${section.message}`);
-  return [
-    `**Built locally from ${sha} on main without GitHub attestation, not by release.yml.** The tag points at`,
-    `that commit. Its files are on ${SITE}/v${version}/, not on this page. Install with:`,
-    "",
-    `    curl -fsSL ${SITE}/v${version}/install.sh | SPLICE_VERSION=v${version} bash`,
-    "",
-    section,
-  ].join("\n");
 }
 
 export async function beta(argv: string[], repoRoot: string): Promise<number> {
@@ -120,8 +110,15 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
   const tag = `v${version}`;
   const tree = `/tmp/splice-beta-${version}`;
   try {
-    if (Bun.spawnSync(["gh", "release", "view", tag], { cwd: repoRoot, stdout: "ignore", stderr: "ignore" }).exitCode === 0) {
-      throw new Refusal(`release beta: ${tag} is already published; a re-release deletes it first`);
+    const listedRes = await fetch(`${SITE}/releases.json`);
+    if (listedRes.ok) {
+      const list = (await listedRes.json()) as { tag_name?: string }[];
+      if (Array.isArray(list) && list.some((entry) => entry.tag_name === tag)) {
+        throw new Refusal(`release beta: ${tag} is already published on ${SITE}`);
+      }
+    }
+    if (Bun.spawnSync(["git", "ls-remote", "--exit-code", "--tags", "origin", `refs/tags/${tag}`], { cwd: repoRoot, stdout: "ignore", stderr: "ignore" }).exitCode === 0) {
+      throw new Refusal(`release beta: tag ${tag} already exists on origin`);
     }
     run(["git", "fetch", "origin", "main"], repoRoot);
     const sha = run(["git", "rev-parse", "FETCH_HEAD"], repoRoot);
@@ -131,7 +128,7 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
         throw new Refusal(`release beta: origin/main (${short}) ${path} does not say ${version}`);
       }
     }
-    const notes = notesFor(run(["git", "show", `${sha}:CHANGELOG.md`], repoRoot), version, short);
+    checkNotes(run(["git", "show", `${sha}:CHANGELOG.md`], repoRoot), version);
 
     const pinned = parseHubPins(run(["git", "show", `${sha}:${PINS}`], repoRoot));
     const hub = qualifiedHub(repoRoot, pinned);
@@ -156,13 +153,11 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
 
     const published = await publishDist(join(tree, "dist"), version);
     if (published) throw new Refusal(`release beta: ${published.message}`);
-    console.log(`release beta: ${tag} is on ${SITE}/${tag}/`);
-    const notesFile = join(tree, "release-notes.md");
-    writeFileSync(notesFile, notes);
-    run(["gh", "release", "create", tag, "--prerelease", "--target", sha, "--title", `splice ${tag}`,
-      "--notes-file", notesFile], repoRoot, Bun.env, false);
+    console.log(`release beta: ${tag} is live on ${SITE}/${tag}/`);
+    run(["git", "tag", tag, sha], repoRoot);
+    run(["git", "push", "origin", `refs/tags/${tag}`], repoRoot);
     console.log(`release beta: jar ${sha256(join(tree, "dist/splice.jar"))}`);
-    console.log(run(["gh", "release", "view", tag, "--json", "url", "-q", ".url"], repoRoot));
+    console.log(`release beta: install with: curl -fsSL ${SITE}/${tag}/install.sh | SPLICE_VERSION=${tag} bash`);
     run(["git", "worktree", "remove", "--force", tree], repoRoot);
     rmSync(tree, { recursive: true, force: true });
     return 0;

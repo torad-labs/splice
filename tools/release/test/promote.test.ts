@@ -117,30 +117,18 @@ describe("release promote", () => {
     delete process.env.GH_PR_LIST;
   });
 
-  // Since Oct 31, 2026 release.yml only drafts: the release goes public when the maintainer runs `release publish`
-  // on the run, which puts the files on splice.torad.ai/download first. promote says so, never that the push publishes.
-  const PUBLISH_HINT = `bun tools/release publish ${VERSION} --run <run id>`;
-  // The run id is the release.yml run the push to prod fired, so the hint says how to read it.
-  const RUN_ID_LOOKUP = "gh run list --workflow release.yml --branch prod --limit 1 --json databaseId --jq '.[0].databaseId'";
-
-  test("the help line says the promotion drafts the release, never that merging is the release", () => {
-    expect(usage).toContain("drafts the release");
-    expect(usage).not.toContain("IS the release");
+  test("the help line says merging publishes straight to splice.torad.ai/download", () => {
+    expect(usage).toContain("merging it publishes to splice.torad.ai/download");
+    expect(usage).not.toContain("drafts");
   });
 
-  test("the publish hint says how to find the run id", async () => {
-    const result = await run(fixture(), { env: { PROMOTE_YES: "1" } });
-    expect(result.output).toContain(RUN_ID_LOOKUP);
-  });
-
-  test("the first promotion creates prod at the pinned SHA and says how the draft goes public", async () => {
+  test("the first promotion creates prod at the pinned SHA and says release.yml publishes directly", async () => {
     const f = fixture();
     const result = await run(f, { env: { PROMOTE_YES: "1" } });
     expect(result.code).toBe(0);
-    expect(result.output).toContain(`release.yml will fire and draft v${VERSION} from ${f.mainSha}.`);
-    expect(result.output).toContain(`prod created at ${f.mainSha} — release.yml is drafting v${VERSION}.`);
-    expect(result.output).toContain(PUBLISH_HINT);
-    expect(result.output).not.toMatch(/publish(?:es|ing)? v/);
+    expect(result.output).toContain(`release.yml will fire and publish v${VERSION} to splice.torad.ai/download from ${f.mainSha}.`);
+    expect(result.output).toContain(`prod created at ${f.mainSha} — release.yml is publishing v${VERSION} to splice.torad.ai/download.`);
+    expect(result.output).not.toContain("draft");
     expect(prodSha(f)).toBe(f.mainSha);
   });
 
@@ -230,12 +218,10 @@ describe("release promote", () => {
       expect(result.code).toBe(0);
       const log = readFileSync(f.ghLog, "utf8");
       expect(log).toContain(`pr create --base prod --head main --title chore(release): promote main to prod (v${VERSION})`);
-      expect(log).toContain(`drafts **v${VERSION}**`);
-      expect(log).toContain(PUBLISH_HINT);
-      expect(log).not.toContain(`publishes **v${VERSION}**`);
+      expect(log).toContain(`publishes **v${VERSION}** directly to \`splice.torad.ai/download\``);
+      expect(log).not.toContain("draft");
       expect(log).toContain("Merge with a **merge commit**, not squash.");
-      expect(result.output).toContain(`promote: promotion PR opened — merging it drafts v${VERSION}.`);
-      expect(result.output).toContain(PUBLISH_HINT);
+      expect(result.output).toContain(`promote: promotion PR opened — merging it publishes v${VERSION} to splice.torad.ai/download.`);
     });
   });
 

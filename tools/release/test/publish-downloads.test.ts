@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import worker, { type Bucket } from "../downloads/worker.ts";
-import { publish, type Store } from "../src/lib/downloads.ts";
+import { envAccess, publish, type Store } from "../src/lib/downloads.ts";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -142,5 +142,24 @@ describe("release publish to splice.torad.ai", () => {
     const list = await site.get("/download/releases.json");
     expect(list.headers.get("cache-control")).toBe("no-cache");
     expect(list.headers.get("content-type")).toBe("application/json");
+  });
+
+  test("envAccess reads complete R2 credentials from env, refuses partial sets, and returns null when unset", () => {
+    expect(envAccess({})).toBeNull();
+    expect(
+      envAccess({
+        R2_ENDPOINT: "https://acct.r2.cloudflarestorage.com",
+        R2_ACCESS_KEY_ID: "key-id",
+        R2_SECRET_ACCESS_KEY: "secret-val",
+      }),
+    ).toEqual({
+      endpoint: "https://acct.r2.cloudflarestorage.com",
+      accessKeyId: "key-id",
+      secretAccessKey: "secret-val",
+    });
+    const partial = envAccess({ R2_ENDPOINT: "https://acct.r2.cloudflarestorage.com", R2_ACCESS_KEY_ID: "key-id" });
+    expect(partial).toBeInstanceOf(Error);
+    expect(String(partial)).toContain("R2_SECRET_ACCESS_KEY");
+    expect(String(partial)).not.toContain("key-id");
   });
 });

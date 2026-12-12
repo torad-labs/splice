@@ -104,7 +104,7 @@ public class HeapIngress(
             if (entry == null) {
                 proceed()
             } else {
-                entry.lease?.let { call.attributes.put(IngressLeases.key, it) }
+                call.attributes.put(IngressLeases.key, entry)
                 try {
                     if (entry.refusal == null) {
                         proceed()

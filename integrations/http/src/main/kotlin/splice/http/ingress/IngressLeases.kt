@@ -8,8 +8,8 @@ import splice.core.memory.HeapLease
 
 /** The bridge from a routed call to the ingress charge bound before its request was wrapped. */
 public object IngressLeases {
-    /** Where [HeapIngress] binds a request's charge on its call. */
-    internal val key: AttributeKey<HeapLease> = AttributeKey("splice.heap.request")
+    /** The original request owns both the heap charge and the lifetime of this particular response. */
+    internal val key: AttributeKey<IngressRequest> = AttributeKey("splice.heap.request")
 
-    public fun borrow(call: ApplicationCall): HeapLease? = call.attributes.getOrNull(key)?.share()
+    public fun borrow(call: ApplicationCall): HeapLease? = call.attributes.getOrNull(key)?.lease?.share()
 }

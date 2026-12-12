@@ -30,8 +30,8 @@ import splice.head.usage.CompareSends
 import splice.head.usage.HeadCompareSends
 import splice.head.usage.HeadProviderReplies
 import splice.head.usage.ProviderReplyObserver
+import splice.http.ingress.IngressCalls
 import splice.upstream.Provider
-import java.util.concurrent.atomic.AtomicInteger
 
 // why: a provider the gateway serves binds no listener of its own; its turns arrive on the gateway's door.
 private const val NO_PORT = 0
@@ -54,9 +54,9 @@ public class ProviderRuntime(
         GatewayUpstreamHeaders(CallerHeaders(deps, forwarded), deps.policy.forwardClientAuth),
     )
 
-    /** Calls still inside [serve] or [countTokens]: the drain waits for them as a head's engine does for its own. */
-    private val calls = AtomicInteger()
-    private val activeCalls = ActiveCalls(calls::get)
+    /** Only this provider's replies, not unrelated traffic on the gateway's shared listener. */
+    private val calls = IngressCalls()
+    private val activeCalls = ActiveCalls { calls.count }
     private val lifecycle = Mutex()
 
     /** Read off the lock by [head]'s health, so a status read never waits behind a stop's drain. */
@@ -86,7 +86,7 @@ public class ProviderRuntime(
     /** The gateway's own [turn], with no door of this provider's own: [call] is served straight into admission, the
      *  body, door and window being [turn]'s and every header the call's. */
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
-        counted {
+        calls.track(call) {
             GatewayTurns.attach(call, turn)
             turns.admission.handleMessages(call, turns.admission.arrivalTime())
         }
@@ -94,7 +94,7 @@ public class ProviderRuntime(
 
     /** A count of [turn]'s body, scaled to the window [turn] names. */
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
-        counted {
+        calls.track(call) {
             GatewayTurns.attach(call, turn)
             turns.countTokens.handleCountTokens(call)
         }
@@ -164,15 +164,6 @@ public class ProviderRuntime(
     }
 
     private enum class Phase { SERVING, RETIRED, CLOSED }
-
-    private suspend inline fun counted(block: () -> Unit) {
-        calls.incrementAndGet()
-        try {
-            block()
-        } finally {
-            calls.decrementAndGet()
-        }
-    }
 
     /** The runtime's readings and lifetime under a head's name; its lifetime is the runtime's own. */
     private inner class AsHead : Head {

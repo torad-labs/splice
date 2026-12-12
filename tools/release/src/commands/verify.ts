@@ -6,15 +6,14 @@
 //      box without it on PATH is a refusal naming the install remedy — never a skipped leg (the
 //      script this replaced exited 127 under `set -e` when the binary was missing);
 //   2. the launch shim's rehearsal (src/lib/launcher.ts);
-//   3. the release workflow, PARSED: one action-gh-release step with the version-derived
-//      `prerelease`, exactly one parsed stage step carrying the gated command and the resolved
-//      version, plus the comment-decoy mutant that proves the parse cannot be fooled by a comment;
+//   3. the release workflow, PARSED: publish job in `prod` environment with zero action-gh-release
+//      steps and Cloudflare R2 publish after checksum verification, exactly one parsed stage step
+//      carrying the gated command and the resolved version, plus the comment-decoy mutant;
 //   4. the SemVer/tag-equality mutants, driven through the REAL `:app:stageRelease` task;
 //   5. the rehearsal proper — build and stage through the slot, accept, then install the staged companion in a sandbox;
-//   6. release.yml's `files:` list against the STAGED manifest (DR-25), and the dist enumeration
-//      against the actual directory, with its four mutants (undispositioned extra file, blank
-//      reason, placeholder reason, substantive-reason positive control) and the zero-byte artifact
-//      that must red on accept's EMPTY leg.
+//   6. release.yml's accepted-release bundle and dist enumeration against the actual directory, with its
+//      four mutants (undispositioned extra file, blank reason, placeholder reason, substantive-reason
+//      positive control) and the zero-byte artifact that must red on accept's EMPTY leg.
 //
 // The jar is BUILT here, through the slot, exactly as verify-OSS-D.sh did: this verb runs in the
 // gate's post-slot phase, where the slot is free, and a rehearsal that assumes someone else's
@@ -31,7 +30,7 @@ import {
   commentDecoy,
   HUB_LINK_EXCLUDES,
   parseWorkflow,
-  prereleaseProblem,
+  publishJobProblem,
   releaseFilesProblem,
   releaseGateProblem,
   stageStepProblem,
@@ -110,7 +109,7 @@ export async function verify(argv: readonly string[], repoRoot: string): Promise
   const workflowText = readFileSync(workflowPath, "utf8");
   const workflow = parseWorkflow(workflowText);
   if (workflow instanceof Error) return fail(workflow.message);
-  for (const problem of [prereleaseProblem(workflow), stageStepProblem(workflow), releaseGateProblem(workflow)]) {
+  for (const problem of [publishJobProblem(workflow), stageStepProblem(workflow), releaseGateProblem(workflow)]) {
     if (problem) return fail(problem);
   }
   // The mutant that keeps the parse honest: the gated line moved into a comment satisfies a TEXT

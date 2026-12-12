@@ -1,26 +1,24 @@
 // `release promote` — OPEN THE PROMOTION PR (main -> prod). Port of checks/promote.sh; the header
 // below is that script's, because it is the mechanism's only written statement.
 //
-// THE MECHANISM IS GITHUB-NATIVE: merging the main -> prod PR is the promotion. The push that merge
+// THE MECHANISM IS GITHUB-NATIVE: merging the main -> prod PR IS the release. The push that merge
 // produces fires release.yml on prod, which derives the version FROM THE PROMOTED CODE (the launch
 // shim's SPLICE_GATEWAY_VERSION — the same marker `release accept` pins against the jar), re-runs
-// the full gate, builds, attests, and drafts the release. Since Oct 31, 2026 the draft goes public
-// only through `bun tools/release publish <version> --run <id>`, which puts every file on
-// splice.torad.ai/download first; publishing the draft creates the vX.Y.Z tag at the promoted
-// commit. Nothing local touches prod.
+// the full gate, builds, attests, publishes every file directly to Cloudflare R2
+// (`splice.torad.ai/download`), and tags `vX.Y.Z` at the promoted commit. Nothing local touches prod.
 //
 // Merge the promotion PR with a MERGE COMMIT, never squash: squashing collapses all of main's
 // promoted history into one alien commit on prod and breaks the next promotion's diff.
 //
 // The forgot-to-bump case is guarded twice, both server-side: promotion-check.yml fails the PR
-// BEFORE merge when the version's tag already exists, and release.yml's resolve step refuses again
-// at build time. The preflight here is a courtesy third look, not the net.
+// BEFORE merge when the version is already published or tagged, and release.yml's preflight refuses
+// again at build time. The preflight here is a courtesy third look, not the net.
 import { readSync } from "node:fs";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SHIM_RELATIVE } from "../lib/shim.ts";
 
 export const usage =
-  "promote                              open the promotion PR (main -> prod); merging it drafts the release, publish makes it public";
+  "promote                              open the promotion PR (main -> prod); merging it publishes to splice.torad.ai/download";
 
 /** stdin, one line, EOF-tolerant — `read -r answer || answer=""`. */
 export interface PromoteIo {
@@ -99,11 +97,11 @@ export async function promote(
   // prod is created on first use; a PR needs the base ref to exist. Seeding it at main's tip is a
   // no-op promotion (same tree, no release fires until the NEXT prod push differs... it does fire —
   // a push event is a push event). So seed from the CURRENT PROD-LESS state only via the API ref
-  // create, which is a push of main's tip and WILL fire release.yml once, drafting v<version>.
+  // create, which is a push of main's tip and WILL fire release.yml once, publishing v<version>.
   // That is the correct first promotion, stated rather than hidden.
   if (!run(repoRoot, ["git", "ls-remote", "--exit-code", "origin", "refs/heads/prod"]).ok) {
     console.log("promote: prod does not exist yet. Creating it IS the first promotion:");
-    console.log(`         release.yml will fire and draft v${version} from ${mainSha}.`);
+    console.log(`         release.yml will fire and publish v${version} to splice.torad.ai/download from ${mainSha}.`);
     if (Bun.env.PROMOTE_YES !== "1") {
       const answer = io.prompt(`Type the version to confirm the FIRST promotion (${version}): `);
       if (answer !== version) return fail(`promote: aborted (typed '${answer === "" ? "<eof>" : answer}')`);
@@ -122,8 +120,7 @@ export async function promote(
     }
     const pushed = run(repoRoot, ["git", "push", "origin", `${mainSha}:refs/heads/prod`]);
     if (!pushed.ok) return fail(pushed.stderr || "promote: pushing prod failed");
-    console.log(`promote: prod created at ${mainSha} — release.yml is drafting v${version}.`);
-    console.log(publishHint(version));
+    console.log(`promote: prod created at ${mainSha} — release.yml is publishing v${version} to splice.torad.ai/download.`);
     return 0;
   }
 
@@ -143,10 +140,9 @@ export async function promote(
   }
 
   const body =
-    `Merging this PR IS the promotion: the resulting push to prod fires release.yml, which re-gates, ` +
-    `builds, attests, and drafts **v${version}**. The release goes public when the maintainer runs ` +
-    `\`bun tools/release publish ${version} --run <run id>\` on that run: it puts every file on ` +
-    `splice.torad.ai/download, then publishes the draft, which creates the tag at the promoted commit.\n\n` +
+    `Merging this PR IS the release: the resulting push to prod fires release.yml, which re-gates, ` +
+    `builds, attests, publishes **v${version}** directly to \`splice.torad.ai/download\` (Cloudflare R2), ` +
+    `and tags \`v${version}\` at the promoted commit.\n\n` +
     "Merge with a **merge commit**, not squash.";
   const created = run(repoRoot, [
     "gh", "pr", "create", "--base", "prod", "--head", "main",
@@ -155,15 +151,6 @@ export async function promote(
   ]);
   if (!created.ok) return fail(created.stderr || "promote: gh failed creating the promotion PR");
   if (created.stdout !== "") console.log(created.stdout);
-  console.log(`promote: promotion PR opened — merging it drafts v${version}.`);
-  console.log(publishHint(version));
+  console.log(`promote: promotion PR opened — merging it publishes v${version} to splice.torad.ai/download.`);
   return 0;
-}
-
-/** release.yml drafts; the release goes public only through `release publish` on the run (since Oct 31, 2026). */
-function publishHint(version: string): string {
-  return [
-    `         then, once the run is green: bun tools/release publish ${version} --run <run id>`,
-    "         (the run id: gh run list --workflow release.yml --branch prod --limit 1 --json databaseId --jq '.[0].databaseId')",
-  ].join("\n");
 }

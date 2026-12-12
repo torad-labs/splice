@@ -23,15 +23,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: the promoted version must not already be tagged
+      - name: the promoted version must not already be released
         run: |
+          set -euo pipefail
           version="$(awk -F'"' '/^SPLICE_GATEWAY_VERSION="/ { print $2; exit }' app/src/main/dist/bin/splice-launch)"
           if [ -z "$version" ]; then
             echo "::error::could not read SPLICE_GATEWAY_VERSION from app/src/main/dist/bin/splice-launch"
+            exit 1
+          fi
+          releases_json="$(curl -fsSL --retry 3 --retry-all-errors "https://splice.torad.ai/download/releases.json")"
+          jq -e 'type == "array"' <<<"$releases_json" >/dev/null
+          if jq -e --arg tag "v${version}" 'any(.[]; .tag_name == $tag)' <<<"$releases_json" >/dev/null; then
+            echo "::error::v${version} is already published on splice.torad.ai/download — bump the version on main first (Versions.kt, app/src/main/dist/bin/splice-launch, package.json move together)."
             exit 1
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null 2>&1; then
             echo "::error::tag v${version} already exists — this promotion would release nothing. Bump the version on main first (Versions.kt, app/src/main/dist/bin/splice-launch, package.json move together)."
             exit 1
           fi
-          echo "promotion releases v${version} on merge"
+          echo "promotion publishes v${version} to splice.torad.ai/download on merge"

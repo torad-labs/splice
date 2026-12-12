@@ -100,13 +100,38 @@ export async function publish(store: Store, release: { version: string; dist: st
 /** The keyring entry holding the S3 access of a token scoped to the splice-releases bucket. */
 export const KEYRING = ["service", "cloudflare-torad-r2", "key", "splice-releases-s3"] as const;
 
+/** Bucket-scoped S3 access from CI environment variables (`prod` GitHub environment), or null when none are set. */
+export function envAccess(env: Record<string, string | undefined> = process.env): S3Access | Error | null {
+  const endpoint = env.R2_ENDPOINT?.trim() ?? "";
+  const accessKeyId = env.R2_ACCESS_KEY_ID?.trim() ?? "";
+  const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim() ?? "";
+  if (!endpoint && !accessKeyId && !secretAccessKey) return null;
+  const missing = [
+    !endpoint && "R2_ENDPOINT",
+    !accessKeyId && "R2_ACCESS_KEY_ID",
+    !secretAccessKey && "R2_SECRET_ACCESS_KEY",
+  ].filter((name): name is string => typeof name === "string");
+  if (missing.length > 0) {
+    return new Error(`incomplete R2 environment credentials for ${BUCKET}: missing ${missing.join(", ")}`);
+  }
+  return { endpoint, accessKeyId, secretAccessKey };
+}
+
 /** The bucket's S3 access from this machine's keyring; an Error says what is missing, never what the entry holds. */
 export function keyringAccess(): S3Access | Error {
-  const found = Bun.spawnSync(["secret-tool", "lookup", ...KEYRING], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const where = `the keyring entry ${KEYRING.join(" ")}`;
-  if (found.exitCode !== 0 || found.stdout.length === 0) return new Error(`${where} is missing: it holds the S3 access of a token scoped to ${BUCKET}`);
+  let raw = "";
   try {
-    const access = JSON.parse(found.stdout.toString()) as Partial<S3Access>;
+    const found = Bun.spawnSync(["secret-tool", "lookup", ...KEYRING], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    if (found.exitCode !== 0 || found.stdout.length === 0) {
+      return new Error(`${where} is missing: it holds the S3 access of a token scoped to ${BUCKET}`);
+    }
+    raw = found.stdout.toString();
+  } catch (err) {
+    return new Error(`secret-tool is unavailable to read ${where}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    const access = JSON.parse(raw) as Partial<S3Access>;
     if (typeof access.endpoint === "string" && typeof access.accessKeyId === "string" && typeof access.secretAccessKey === "string") {
       return { endpoint: access.endpoint, accessKeyId: access.accessKeyId, secretAccessKey: access.secretAccessKey };
     }
@@ -115,6 +140,11 @@ export function keyringAccess(): S3Access | Error {
     if (!(err instanceof SyntaxError)) throw err;
   }
   return new Error(`${where} is not {endpoint, accessKeyId, secretAccessKey}`);
+}
+
+/** Resolve R2 S3 access: prefer CI environment variables when present, otherwise fall back to the local keyring. */
+export function resolveAccess(env: Record<string, string | undefined> = process.env): S3Access | Error {
+  return envAccess(env) ?? keyringAccess();
 }
 
 const PART = 64 * 1024 * 1024;

@@ -1566,21 +1566,17 @@ Sources: [main.ts](../../tools/desktop-sandbox/main.ts), [paths.ts](../../tools/
 
 The installer, launcher and hub pair are 0755. Everything else is 0644. The platform-jar list describes jar payloads, not `install.sh` support for native Windows.
 
-[release.yml](../../.github/workflows/release.yml) runs on a push of a `v*` tag, or on a merge to `prod`. Its steps, in order:
+[release.yml](../../.github/workflows/release.yml) runs automatically on a merge to `prod`. Its steps, in order:
 
-1. Resolve the version from the tag, or from `SPLICE_GATEWAY_VERSION` in the launcher.
-2. Run the repository gate.
-3. Build the jar.
-4. Place the committed, qualified hub pair with `bun tools/release hub place`.
-5. Fetch the reviewed seatd archives.
-6. Stage the bundle.
-7. Accept the bundle with `bun tools/release accept --with-seatd`.
-8. Check each hub binary's hash against `tools/release/mcp-hub.sha256`.
-9. Verify the transferred checksums.
-10. Attest the checksums, and attest the CycloneDX SBOM for `splice.jar`.
-11. Leave a draft GitHub release that carries notes and no files.
+1. Resolve the version from `SPLICE_GATEWAY_VERSION` in the launcher and check `releases.json` + git tags.
+2. Run the repository gate (`ci.yml`) in parallel with bundle assembly.
+3. Build the jar, place the committed qualified hub pair (`bun tools/release hub place`), fetch the reviewed seatd archives, stage the bundle, and accept it (`bun tools/release accept --with-seatd`).
+4. Check each hub binary's hash against `tools/release/mcp-hub.sha256`.
+5. In the `prod`-only GitHub Environment, verify the transferred checksums and attest the checksums + CycloneDX SBOM for `splice.jar`.
+6. Publish the verified bundle and updated `releases.json` directly to Cloudflare R2 (`splice.torad.ai/download`) via `bun tools/release publish "$RESOLVED_VERSION" --dist dist`.
+7. Verify `releases.json` and `sha256sums.txt` live on `splice.torad.ai/download`, then create the `v<version>` git tag at the exact released commit (no GitHub Release).
 
-The files are served from `splice.torad.ai/download`, which `bun tools/release publish <version> --run <id>` writes from a maintainer's machine. That command also publishes the draft, which creates the tag. The `bun tools/release` verbs are `accept`, `beta`, `hub`, `local`, `notes`, `promote`, `publish`, `seatd` and `verify`. It exits 0 on success, 1 when a check said no, and 2 for an unknown verb or no verb. Sources: [build.gradle.kts](../../app/build.gradle.kts), [IsolatePlatforms.kt](../../build-logic/src/main/kotlin/splice/release/IsolatePlatforms.kt), [index.ts](../../tools/release/index.ts), [seatd.json](../../tools/release/seatd.json), [release.yml](../../.github/workflows/release.yml).
+The files are served directly from `splice.torad.ai/download`. The `bun tools/release` verbs are `accept`, `beta`, `hub`, `local`, `notes`, `promote`, `publish`, `seatd` and `verify`. It exits 0 on success, 1 when a check said no, and 2 for an unknown verb or no verb. Sources: [build.gradle.kts](../../app/build.gradle.kts), [IsolatePlatforms.kt](../../build-logic/src/main/kotlin/splice/release/IsolatePlatforms.kt), [index.ts](../../tools/release/index.ts), [seatd.json](../../tools/release/seatd.json), [release.yml](../../.github/workflows/release.yml).
 
 ## HTTP API
 

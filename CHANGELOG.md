@@ -1,5 +1,14 @@
 # Changelog
 
+## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
+
+### Highlights
+- **Zero hardcoded cloud models (#1018).** Removed `KnownModelMetadata` and all hardcoded cloud model rows from `AddProfileCatalog` (`codex`, `grok`, `kimi`, `muse`, `deepseek`, `openrouter`, `claude`), keeping manual model declarations strictly for local and custom API-key endpoints, and tightened `ModelCatalogsSingleSourceLawTest` to enforce it.
+- **Live-discovered readable Desktop model IDs (#1018).** `ModelCatalog.names`, `DoorCatalog`, and `LineupResolver` now resolve readable names from the live-discovered roster instead of boot-time snapshots, and `ReadableNames.fallbackNameOf` neutralizes newly discovered cloud models immediately (for example, `gpt-6.3-astra` emits as `claude-oai--6.3-astra` without waiting for a restart or code update).
+- **Non-freezing gateway model policy (#1018).** Gateway serving policy uses `Latest only / All / Off` plus per-model pin/hide overrides, and automatically migrates existing `custom` allowlists to `latest` + pinned overrides so newly released provider models appear automatically without dropping older pinned models.
+- **15-minute periodic refresh, Antigravity refresh, and on-demand refresh (#1018).** Lowered provider model roster refresh from 60 minutes to 15 minutes, wired Antigravity onto the same refresh schedule, added `POST /api/gateway/refresh`, and added a **Refresh models** button to the Console Gateway view.
+- **Bundled `seatd` updated to `v0.1.2` (torad-labs/seatd#60).** Fixes subagent task cards getting stuck open in resumed Claude Desktop Antigravity sessions by binding subagent conversation IDs from parent-transcript spawn entries and closing tracked subagents when `manage_subagents` `kill` or `kill_all` completes.
+
 ## splice v0.7.2: single `seatd` discovery, host-state reconciliation, Desktop effort selector, and `seatd` 0.1.1 - 2026-12-10
 
 ### Highlights

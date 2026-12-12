@@ -1,6 +1,7 @@
 /* Gateway: Night Deck console page for the Splice gateway (`/door`), per-subscription model serving filters
-   (`All` · `Latest only` · `Custom`), terminal and Desktop starting models, and live gateway behavior defaults.
-   Reads GET /api/gateway; writes PATCH /api/gateway/models and PATCH /api/gateway/defaults. */
+   (`Latest only` · `All` · `Off` with per-model overrides that never block new API-discovered models),
+   terminal and Desktop starting models, and live gateway behavior defaults.
+   Reads GET /api/gateway; writes PATCH /api/gateway/models, POST /api/gateway/refresh, and PATCH /api/gateway/defaults. */
 (() => {
   'use strict';
   const { $, h } = Deck;
@@ -20,7 +21,7 @@
   };
 
   let state = { data: null, readOk: null, error: '', readAt: 0 };
-  let search = '', filterMode = 'all', previewOpen = false, copyFeedback = '';
+  let search = '', filterMode = 'all', previewOpen = false, copyFeedback = '', refreshing = false;
   let banner = { tone: '', text: '' }, drawnDigest = '';
   const expanded = new Map();
 
@@ -68,7 +69,8 @@
   function isExpanded(provider) {
     if (search.trim()) return true;
     if (expanded.has(provider.key)) return expanded.get(provider.key);
-    return provider.mode === 'custom' || (provider.models || []).length <= AUTO_EXPAND_LIMIT;
+    const hasOverrides = (provider.enabled_ids || []).length > 0 || (provider.disabled_ids || []).length > 0;
+    return hasOverrides || (provider.models || []).length <= AUTO_EXPAND_LIMIT;
   }
 
   async function read() {
@@ -83,6 +85,29 @@
     }
     paintHead();
     drawIfChanged();
+  }
+
+  async function refreshModelsNow() {
+    if (refreshing) return;
+    refreshing = true;
+    banner = { tone: '', text: 'Refreshing models from provider APIs…' };
+    drawIfChanged();
+    try {
+      const res = await API.post('/api/gateway/refresh', {});
+      if (res.ok && res.body && 'providers' in res.body) {
+        state.data = res.body;
+        state.readOk = true;
+        state.error = '';
+        state.readAt = Date.now();
+        banner = { tone: 'is-ok', text: 'Refreshed live models from provider APIs' };
+      } else {
+        banner = { tone: 'is-err', text: why(res) };
+      }
+    } finally {
+      refreshing = false;
+      paintHead();
+      drawIfChanged();
+    }
   }
 
   async function patchModels(payload, okText) {
@@ -185,7 +210,9 @@
     // 2. Models served
     const sModels = h('div', 'gw-stat');
     const providers = d.providers || [];
-    const allLatest = providers.length > 0 && providers.every(p => (p.mode || 'latest') === 'latest');
+    const allLatest = providers.length > 0 && providers.every(p =>
+      (p.mode || 'latest') === 'latest' && !(p.enabled_ids || []).length && !(p.disabled_ids || []).length
+    );
     const servedSub = d.total_served_models === d.total_discovered_models
       ? 'All discovered models'
       : allLatest ? 'Latest per family (default)' : 'Filtered live on /door/v1/models';
@@ -274,6 +301,11 @@
     left.append(input, filt);
 
     const right = h('div', 'gw-toolbar-right');
+    const refreshBtn = h('button', 'btn quiet press', refreshing ? 'Refreshing…' : 'Refresh models');
+    refreshBtn.type = 'button';
+    refreshBtn.disabled = refreshing;
+    refreshBtn.addEventListener('click', refreshModelsNow);
+
     const latestAll = h('button', 'btn quiet press', 'Reset all to Latest');
     latestAll.type = 'button';
     latestAll.addEventListener('click', () => patchModels({ preset: 'latest' }, 'Reset all providers to Latest only (default)'));
@@ -286,7 +318,7 @@
     prevBtn.type = 'button';
     prevBtn.addEventListener('click', () => { previewOpen = !previewOpen; drawIfChanged(); });
 
-    right.append(latestAll, serveAll, prevBtn);
+    right.append(refreshBtn, latestAll, serveAll, prevBtn);
     bar.append(left, right);
     panel.append(bar);
 
@@ -393,18 +425,16 @@
     ctrls.append(h('span', 'gw-provider-count', `${p.served_count} / ${p.total_count} served`));
 
     if (allModels.length) {
+      const currentMode = p.mode === 'custom'
+        ? ((p.served_count || 0) === 0 ? 'none' : 'latest')
+        : (p.mode || 'latest');
       const modeSwitch = segmented([
         { v: 'latest', label: 'Latest only' },
         { v: 'all', label: 'All' },
-        { v: 'custom', label: 'Custom' },
-      ], p.mode || 'latest', `${p.label || p.key} serving mode`, nextMode => {
-        if (nextMode === 'custom') {
-          const currentServed = allModels.filter(m => m.served).map(m => m.id);
-          expanded.set(p.key, true);
-          patchModels({ provider: p.key, mode: 'custom', enabled_ids: currentServed }, `${p.label || p.key} set to Custom`);
-        } else {
-          patchModels({ provider: p.key, mode: nextMode }, `${p.label || p.key} set to ${nextMode === 'latest' ? 'Latest only' : 'All models'}`);
-        }
+        { v: 'none', label: 'Off' },
+      ], currentMode, `${p.label || p.key} serving mode`, nextMode => {
+        const label = nextMode === 'latest' ? 'Latest only' : nextMode === 'all' ? 'All models' : 'Off';
+        patchModels({ provider: p.key, mode: nextMode }, `${p.label || p.key} set to ${label}`);
       });
       ctrls.append(modeSwitch);
 
@@ -461,14 +491,20 @@
     sw.setAttribute('aria-checked', String(!!model.served));
     sw.setAttribute('aria-label', `${model.served ? 'Hide' : 'Serve'} ${model.label || model.id}`);
     sw.addEventListener('click', () => {
-      const nextIds = (provider.models || [])
-        .filter(item => (item.id === model.id ? !model.served : !!item.served))
-        .map(item => item.id);
+      const all = provider.models || [];
+      const baseMode = provider.mode === 'all' ? 'all' : 'latest';
+      const nextServed = new Set(all.filter(item => (item.id === model.id ? !model.served : !!item.served)).map(item => item.id));
+      const enabledIds = [];
+      const disabledIds = [];
+      all.forEach(item => {
+        const inBase = baseMode === 'all' ? true : !!item.is_latest;
+        const want = nextServed.has(item.id);
+        if (want && !inBase) enabledIds.push(item.id);
+        if (!want && inBase) disabledIds.push(item.id);
+      });
       expanded.set(provider.key, true);
-      patchModels(
-        { provider: provider.key, mode: 'custom', enabled_ids: nextIds },
-        `${model.label || model.id} ${model.served ? 'hidden' : 'enabled'} (${provider.label || provider.key} switched to Custom)`,
-      );
+      const payload = { provider: provider.key, mode: baseMode, enabled_ids: enabledIds, disabled_ids: disabledIds };
+      patchModels(payload, `${model.label || model.id} ${model.served ? 'hidden' : 'enabled'}`);
     });
     right.append(sw);
     row.append(info, right);

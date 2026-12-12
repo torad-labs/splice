@@ -454,6 +454,7 @@ public data class ProviderConfig(
                 open = clientPicksModels && !publishedOnly,
                 firstModel = selection.policy,
                 publishedOnly = publishedOnly,
+                dynamicRoster = head.servedByGateway,
                 readable = head.claude.readable?.takeIf { it.prefix.isNotEmpty() },
             ),
             // A head whose client picks its own models takes a turn on an id no row names (this provider

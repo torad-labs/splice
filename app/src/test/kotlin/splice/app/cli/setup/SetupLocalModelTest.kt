@@ -162,7 +162,6 @@ class SetupLocalModelTest {
         // not off and not asked about.
         val expected = listOf(
             "pick heads",
-            "ask Keep these context windows for codex?",
             "ask Run one short live turn against 'codex' once it is up?",
             "ask local",
             "ask Share MCP servers between sessions? It uses less memory.",

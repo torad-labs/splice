@@ -49,8 +49,8 @@ class OpenRouterStatuslineCostTest {
     private val transcript = mutableListOf<String>()
 
     @Test
-    fun `a turn on a default model shows its figure on the status line at the shipped card`(@TempDir tmp: Path) {
-        val line = statusLineAfterTurn(tmp)
+    fun `a turn on a discovered model shows its figure on the status line at the listed card`(@TempDir tmp: Path) {
+        val line = statusLineAfterTurn(tmp, edit = ::listing)
         // 800,000 fresh input at $2, 200,000 cached at $0.20, 100,000 out at $10 per million: Sonnet 5's card.
         assertTrue("$2.64" in line, line)
         assertFalse("no rate card" in line, line)
@@ -103,8 +103,8 @@ class OpenRouterStatuslineCostTest {
         val topology = TopologyLoader.parse(config)
         val head = topology.heads.getValue("openrouter")
         val provider = topology.providers.getValue(head.provider)
-        require(head.models == null && provider.modelSlots.isNotEmpty()) {
-            "the shipped tiers must not limit discovery"
+        require(head.models == null && provider.models.isEmpty()) {
+            "cloud profiles must not hardcode models that limit discovery"
         }
         return config.replaceFirst(header, header + "local = false\n")
     }
@@ -268,6 +268,7 @@ private val LISTED = listOf(
 /** The two models with the `pricing` block OpenRouter puts on every row of GET /models: per TOKEN, as
  *  decimal strings. The first is priced at Sonnet 5's card, so the figure is the same 2.64. */
 private val PRICED_ROWS = listOf(
+    """{"id":"$MODEL","pricing":{"prompt":"0.000002","completion":"0.00001","input_cache_read":"0.0000002"}}""",
     """{"id":"$ADDED","pricing":{"prompt":"0.000002","completion":"0.00001","input_cache_read":"0.0000002"}}""",
     """{"id":"$UNPRICED","pricing":{"prompt":"-1","completion":"-1"}}""",
 )
@@ -297,7 +298,7 @@ private class FakeOpenRouter {
             chat(ex)
         } else {
             val body = if (path.endsWith("/models")) {
-                val rows = LISTED.map { """{"id":"$it"}""" } + PRICED_ROWS
+                val rows = LISTED.filterNot { it == MODEL }.map { """{"id":"$it"}""" } + PRICED_ROWS
                 rows.joinToString(",", """{"data":[""", "]}")
             } else {
                 "{}"

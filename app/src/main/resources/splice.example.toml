@@ -501,13 +501,9 @@ base_url = "https://openrouter.ai/api/v1"
 auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
 pinned_model = "meta-llama/llama-4-maverick"
 model_slots = { opus = "meta-llama/llama-4-maverick", sonnet = "z-ai/glm-5.3" }
-# THE TEN ROWS `splice add openrouter` SHIPS, in the roster's own order. This list and
-# AddProfileCatalog's are compared mechanically by ModelCatalogsSingleSourceLawTest, and THIS
-# file is the source of truth for the windows: the roster's WINDOW_* constants must agree with the
-# context_window values below, so a vendor raising a ceiling is a one-line change here plus the
-# constant. The tier bindings above are separate from the rows the gateway can serve.
-# Each family's latest as OpenRouter lists it, at its own context_length (read 2026-09-25
-# through `splice models --all`): Opus 5.5, GPT-6 Sol and Luna, DeepSeek V4.1 Flash.
+# ILLUSTRATIVE STATIC MODEL ROWS (optional): `splice add openrouter` writes no hardcoded
+# model rows because OpenRouter's live `/models` API supplies them automatically. The example
+# rows below only illustrate the `[[providers.<key>.models]]` schema for custom overrides.
 [[providers.openrouter.models]]
 id = "anthropic/claude-sonnet-5"
 label = "Claude Sonnet 5"

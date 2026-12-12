@@ -191,7 +191,7 @@ internal class CatalogBuildTest {
     }
 
     @Test
-    fun `explicit reasoning_effort false suppresses declared vocabulary and known reasoning levels`() {
+    fun `explicit reasoning_effort false suppresses declared vocabulary and default reasoning levels`() {
         val entry = ModelEntry(id = "muse-ember-1.1", contextWindow = 1_000_000)
         val catalog = catalogOf(entry).copy(vendorBaseUrl = "https://api.meta.ai/v1")
         val vocabulary = ChatEffortVocabularyConfig(
@@ -205,9 +205,15 @@ internal class CatalogBuildTest {
         assertEquals(null, disabled.defaultReasoningLevel)
         assertEquals(false, disabled.reasons)
 
-        val enabled = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models.single()
-        assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max"), enabled.reasoningLevels)
-        assertEquals("max", enabled.defaultReasoningLevel)
+        val withVocab = CatalogBuild().of(
+            listOf(CatalogSource("muse", catalog, effortVocabulary = vocabulary)),
+        ).models.single()
+        assertEquals(listOf("low", "max"), withVocab.reasoningLevels)
+        assertEquals("max", withVocab.defaultReasoningLevel)
+
+        val fallback = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models.single()
+        assertEquals(listOf("low", "medium", "high"), fallback.reasoningLevels)
+        assertEquals("high", fallback.defaultReasoningLevel)
     }
 
     @Test
@@ -255,29 +261,18 @@ internal class CatalogBuildTest {
     }
 
     @Test
-    fun `Meta's listed Muse models have names and descriptions without adding or removing models`() {
-        val ids = listOf(
-            "muse-wonder-full-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-ember-1.0",
-            "assetgen-nano-1.0", "assetgen-pro-1.0", "muse-wonder-full-1.0-contributor",
-            "muse-wonder-1.0-contributor", "muse-wonder-1.0", "muse-spark-1.3-contributor",
-            "muse-spark-1.2-contributor", "muse-spark-1.1",
-        )
+    fun `listed models derive readable names and default reasoning without hardcoded metadata tables`() {
+        val ids = listOf("muse-spark-1.3", "muse-ember-1.0", "assetgen-pro-1.0")
         val catalog = catalogOf(*ids.map { ModelEntry(it, contextWindow = 1_000_000) }.toTypedArray())
             .copy(vendorBaseUrl = "https://api.meta.ai/v1")
 
         val models = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models
 
         assertEquals(ids, models.map { it.id })
-        assertTrue(models.all { it.label.isNotBlank() && it.description.isNotBlank() })
-        assertEquals("AssetGen Nano 1.0", models.first { it.id == "assetgen-nano-1.0" }.label)
-        assertTrue(models.filter { it.id.endsWith("-contributor") }.all { "train" in it.description })
-        val spark = models.first { it.id == "muse-spark-1.3" }
-        assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max"), spark.reasoningLevels)
-        assertEquals("high", spark.defaultReasoningLevel)
-        assertEquals(
-            listOf("low", "medium", "high"),
-            models.first { it.id == "assetgen-pro-1.0" }.reasoningLevels,
-        )
+        assertTrue(models.all { it.label.isNotBlank() })
+        assertEquals("Muse Spark 1.3", models.first { it.id == "muse-spark-1.3" }.label)
+        assertEquals(listOf("low", "medium", "high"), models.first { it.id == "muse-spark-1.3" }.reasoningLevels)
+        assertEquals("high", models.first { it.id == "muse-spark-1.3" }.defaultReasoningLevel)
     }
 
     @Test

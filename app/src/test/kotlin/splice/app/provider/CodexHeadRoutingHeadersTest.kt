@@ -48,6 +48,7 @@ import splice.core.auth.RefreshAttempt
 import splice.core.config.ConfigService
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.model.DiscoveredModel
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.topology.gateway.GatewayProviderRoute
@@ -248,13 +249,7 @@ private class CodexRig(
                 kind,
                 """auth = { kind = "chatgpt-oauth", file = "${slashes(authFile)}" }""",
             )
-            val models = "[[providers.codex.models]]"
-            require(models in signedIn) { "the codex profile's model rows moved:\n$signedIn" }
-            val configured = if (extraHeaders.isEmpty()) {
-                signedIn
-            } else {
-                signedIn.replaceFirst(models, "$extraHeaders\n$models")
-            }
+            val configured = if (extraHeaders.isEmpty()) signedIn else "$signedIn\n$extraHeaders\n"
             return if (quirks.isEmpty()) configured else "$configured\n[providers.codex.quirks]\n$quirks\n"
         }
 
@@ -301,7 +296,10 @@ private class CodexRig(
                     key = "codex",
                     head = headCfg,
                     providerCfg = providerCfg,
-                    catalog = providerCfg.catalogFor(headCfg),
+                    catalog = providerCfg.catalogFor(
+                        headCfg,
+                        discovered = listOf(DiscoveredModel("gpt-6-luna", "GPT-6 Luna", 272_000L)),
+                    ),
                     faultPlan = UpstreamFaultPlan(
                         watchdog = WatchdogBudget(30.seconds, 30.seconds, 60.seconds),
                         loginCommand = "claudex login",

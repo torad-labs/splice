@@ -28,11 +28,11 @@ internal val addValuePattern = Regex("[^\"\\\\\\p{Cntrl}]+")
 internal class AddModelRows(private val output: TerminalOutput, private val prompt: AddPrompter) {
 
     /** The catalog keys models by id, so a repeated id would keep only the last window (review 2026-09-14). */
-    fun problem(models: List<AddModel>): AddModelProblem? {
+    fun problem(models: List<AddModel>, allowEmpty: Boolean = false): AddModelProblem? {
         val quoted = models.any { !addValuePattern.matches(it.id) || !addValuePattern.matches(it.label) }
         val duplicate = models.groupingBy { it.id }.eachCount().entries.firstOrNull { it.value > 1 }?.key
         return when {
-            models.isEmpty() -> AddModelProblem.None
+            models.isEmpty() && !allowEmpty -> AddModelProblem.None
             quoted -> AddModelProblem.Quoted
             models.any { it.contextWindow <= 0 } -> AddModelProblem.NonPositiveWindow
             duplicate != null -> AddModelProblem.Repeated(duplicate)
@@ -40,12 +40,12 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
         }
     }
 
-    /** `--model id:window` rows, else the profile's own, else what the operator types in (TTY only). A `--model`
-     *  that names one of the profile's own models keeps that row, its name, tier and prices, with the window given:
-     *  setup picks a profile's models and windows this way. */
+    /** `--model id:window` rows, else empty for API-discovered cloud profiles, else the profile's own, else what the
+     *  operator types in (TTY only) for custom/local endpoints. */
     fun resolve(args: AddArgs, profile: AddProfile): AddRows {
         val given = args.models.map { spec -> given(spec, profile) }
-        if (given.isNotEmpty() || profile.models.isNotEmpty()) return AddRows.Resolved(given.ifEmpty { profile.models })
+        val resolved = given.ifEmpty { profile.models }
+        if (resolved.isNotEmpty() || profile.policy.discoverModels) return AddRows.Resolved(resolved)
         val typed = mutableListOf<AddModel>()
         while (typed.size < MAX_PROMPTED_MODELS) {
             val id = prompt("model id (blank when done):", "")

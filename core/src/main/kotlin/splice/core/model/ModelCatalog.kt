@@ -136,7 +136,7 @@ public data class ModelCatalog(
     val vendorBaseUrl: String = "",
 ) {
     init {
-        val mayBeEmpty = client.open || client.firstModel != null || client.publishedOnly
+        val mayBeEmpty = client.open || client.firstModel != null || client.publishedOnly || client.dynamicRoster
         require(mayBeEmpty || models.isNotEmpty()) {
             "a catalog needs at least one picker model"
         }
@@ -188,8 +188,8 @@ public data class ModelCatalog(
 
     private val readableNames: ReadableNames by lazy { ReadableNames(this) }
 
-    /** This head's readable model names, the names Claude's clients keep for a selector they would drop. */
-    public val names: ReadableNames get() = readableNames
+    /** This head's readable model names, delegated to the live catalog when updated after boot. */
+    public val names: ReadableNames get() = windows.liveWindows?.current()?.names ?: readableNames
 
     /** True for a picker model owned by this head (wrapped or upstream id), and for any id on an
      *  [ClientModelPolicy.open] one. */

@@ -17,6 +17,8 @@ public data class ClientModelPolicy(
     val firstModel: FirstModelDefaults? = null,
     /** Checked publication owns membership; an empty catalog is closed, not an open client roster. */
     val publishedOnly: Boolean = false,
+    /** Gateway-served provider whose models come from live API discovery rather than hardcoded TOML rows. */
+    val dynamicRoster: Boolean = false,
 )
 
 /** The settings that resolve against the first live published model, not positional fallback. */

@@ -21,16 +21,32 @@ internal enum class ModelServeMode(val wire: String) {
     @SerialName("latest")
     LATEST("latest"),
 
+    @SerialName("none")
+    NONE("none"),
+
+    /** Legacy persisted mode; normalized on read/write so new API-discovered models are never frozen out. */
     @SerialName("custom")
     CUSTOM("custom"),
 }
 
-/** Serving policy for one provider: `latest` (default), `all`, or `custom` with explicit [enabledIds]. */
+/** Serving policy for one provider: `latest` (default), `all`, or `none`, plus optional per-model overrides.
+ *  New models discovered from a provider's API join `latest` (when newest in their family) and `all` automatically
+ *  unless explicitly listed in [disabledIds]. */
 @Serializable
 internal data class ProviderModelPolicy(
     val mode: ModelServeMode = ModelServeMode.LATEST,
     @SerialName("enabled_ids") val enabledIds: List<String> = emptyList(),
-)
+    @SerialName("disabled_ids") val disabledIds: List<String> = emptyList(),
+) {
+    /** Effective serving mode, folding legacy `custom` into `none` (when empty) or `latest` (preserving overrides). */
+    val effectiveMode: ModelServeMode
+        get() = when (mode) {
+            ModelServeMode.CUSTOM -> if (enabledIds.isEmpty()) ModelServeMode.NONE else ModelServeMode.LATEST
+            ModelServeMode.ALL -> ModelServeMode.ALL
+            ModelServeMode.LATEST -> ModelServeMode.LATEST
+            ModelServeMode.NONE -> ModelServeMode.NONE
+        }
+}
 
 /** Whole gateway model serving policy across all providers. Absent or empty = LATEST for every provider. */
 @Serializable
@@ -83,7 +99,9 @@ internal data class GatewayModelPolicy(
     )
 
     /** The canonical model IDs served for [providerKey] out of [candidateIds], preserving [preservedIds] in `latest`
-     *  mode so explicitly slotted, pinned, or manually declared static models are never hidden from `/v1/models`. */
+     *  mode so explicitly slotted, pinned, or manually declared static models are never hidden from `/v1/models`.
+     *  Models discovered later from a provider's API are never blocked by an allowlist — only [ProviderModelPolicy.disabledIds]
+     *  or [ModelServeMode.NONE] hides them. */
     fun servedIds(
         providerKey: String,
         candidateIds: List<String>,
@@ -93,17 +111,17 @@ internal data class GatewayModelPolicy(
         val canonical = candidateIds.map { ModelTierSuffix.strip(it) }.filter { it.isNotEmpty() }
         val canonicalSet = canonical.toSet()
         val rule = forProvider(providerKey)
-        return when (rule.mode) {
+        val excluded = rule.disabledIds.map { ModelTierSuffix.strip(it) }.toSet()
+        val included = rule.enabledIds.map { ModelTierSuffix.strip(it) }.filter { it in canonicalSet }
+        val base = when (rule.effectiveMode) {
             ModelServeMode.ALL -> canonicalSet
-            ModelServeMode.LATEST -> {
+            ModelServeMode.NONE -> emptySet()
+            ModelServeMode.LATEST, ModelServeMode.CUSTOM -> {
                 val preserved = preservedIds.map { ModelTierSuffix.strip(it) }.filter { it in canonicalSet }
-                selector.select(canonical) + preserved
-            }
-            ModelServeMode.CUSTOM -> {
-                val allowed = rule.enabledIds.map { ModelTierSuffix.strip(it) }.toSet()
-                canonical.filter { it in allowed }.toSet()
+                selector.select(canonical) + preserved + included
             }
         }
+        return (base - excluded).filterTo(LinkedHashSet()) { it in canonicalSet }
     }
 
     /** Filters [models] according to each provider's effective policy (defaulting unconfigured providers to LATEST). */
@@ -119,25 +137,33 @@ internal data class GatewayModelPolicy(
         }
     }
 
-    /** Returns a copy with [providerKey] set to [policy]; setting [ModelServeMode.LATEST] restores the default. */
+    /** Returns a copy with [providerKey] set to [policy]; setting bare [ModelServeMode.LATEST] restores the default.
+     *  Legacy [ModelServeMode.CUSTOM] writes normalize to [ModelServeMode.NONE] (empty) or [ModelServeMode.LATEST]
+     *  with overrides so future API-discovered models are never frozen out. */
     fun withProvider(providerKey: String, policy: ProviderModelPolicy): GatewayModelPolicy {
         val next = LinkedHashMap(providers)
-        if (policy.mode == ModelServeMode.LATEST) {
+        val mode = policy.effectiveMode
+        val disabled = cleanIds(policy.disabledIds)
+        val enabled = cleanIds(policy.enabledIds).filterNot { it in disabled }
+        val stored = when (mode) {
+            ModelServeMode.NONE -> ProviderModelPolicy(ModelServeMode.NONE)
+            ModelServeMode.ALL -> ProviderModelPolicy(ModelServeMode.ALL, disabledIds = disabled)
+            ModelServeMode.LATEST, ModelServeMode.CUSTOM ->
+                ProviderModelPolicy(ModelServeMode.LATEST, enabledIds = enabled, disabledIds = disabled)
+        }
+        if (stored == ProviderModelPolicy(ModelServeMode.LATEST)) {
             next.remove(providerKey)
         } else {
-            val cleaned = if (policy.mode == ModelServeMode.CUSTOM) {
-                policy.enabledIds
-                    .map { ModelTierSuffix.strip(it).trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .sorted()
-            } else {
-                emptyList()
-            }
-            next[providerKey] = ProviderModelPolicy(policy.mode, cleaned)
+            next[providerKey] = stored
         }
         return copy(version = GATEWAY_MODELS_VERSION, providers = next)
     }
+
+    private fun cleanIds(ids: List<String>): List<String> = ids
+        .map { ModelTierSuffix.strip(it).trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .sorted()
 }
 
 /** Live source of the current [GatewayModelPolicy], read per request without caching. */

@@ -56,8 +56,8 @@ import kotlin.time.Duration.Companion.seconds
 private val DISCOVERY_DEADLINE: Duration = 10.seconds
 private const val NONE_KEPT = "no list was kept, so the picker is splice.toml's rows"
 
-// why: a provider release joins every running head within an hour, without polling its endpoint per turn.
-private const val REFRESH_INTERVAL_MS = 3_600_000L
+// why: a provider release joins every running head within 15 minutes, without polling its endpoint per turn.
+private const val REFRESH_INTERVAL_MS = 900_000L
 
 // why: an opted-in endpoint can switch models between launches; only live defaults and local lists need this beat.
 private const val LIVE_REFRESH_INTERVAL_MS = 10_000L
@@ -145,8 +145,8 @@ internal class ModelRosters(
 
     /** Ask every head's provider at once — [heads] maps a head key to the provider AS THAT HEAD
      *  RESOLVES IT (legacy knobs applied), because that is the endpoint its turns dial — and hold the
-     *  answers. Returns when every head has one; never throws for a provider's sake. */
-    suspend fun resolve(heads: Map<String, ProviderConfig>) {
+     *  answers. With no argument, re-asks every provider already resolved. Never throws for a provider's sake. */
+    suspend fun resolve(heads: Map<String, ProviderConfig> = providers.toMap()) {
         coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true) } } }
     }
 

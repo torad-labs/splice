@@ -1,18 +1,6 @@
 // PORT-OF: server/src/config.mjs layers/getConfig @ pre-public-port-baseline — the MERGE ENGINE.
-// Invariants: layers are observed FRESH on every read, with immutable normalized snapshots reused
-// only for unchanged observations; precedence defaults <- headOverrides(TOML) <- state config.json (mtime-cached)
-// <- env (alias order) <- runtime PATCH <- perHead ([heads.<key>.overrides] TOML, a command's own value, which beats
-// every shared layer since Oct 12); PATCH persists to the state file best-effort (env still wins at next boot).
-// SEAM (recorded): env access is injected as a reader function so tests can fake the
-// environment (the JVM cannot setenv); production passes System::getenv.
-// HD-25 (2026-08-18) split three responsibilities out of this file, all into splice.core.config so
-// no consumer's imports moved: the per-knob coercion + the normalization floors -> ConfigCoercion.kt
-// (which carries those invariants in its own header), the typed accessor view -> SpliceConfig.kt,
-// the two return DTOs -> ConfigResults.kt. What stays here is one thing: the precedence order, and
-// the mutable state that order is read through. The three couplings that must NOT be split are
-// named at their sites below — layers()/layeredRaw (one precedence order expressed twice),
-// patch()/persistApplied (a concurrency contract over runtimeLayer + the fileCache invalidation),
-// and readFileLayer + MTIME_RESOLUTION_WINDOW_MS (one torn-read defence).
+// Observe the layers on every read; reuse immutable snapshots for unchanged observations. KnobValues chooses
+// the winning value and source together. PATCH persists to the state file best-effort; env wins again at boot.
 package splice.core.config
 
 import kotlinx.serialization.json.Json
@@ -43,8 +31,7 @@ public class ConfigService(
     // head-topology FILE ([defaults] + [daemon]), NOT a per-head dimension. Per-head lives in
     // [perHeadOverrides] below.
     headOverrides: Map<String, String> = emptyMap(),
-    // headKey -> knob map, from [heads.<key>.overrides]. Applied only by getConfig(headKey), so a
-    // head can hold its own maxInflight/timeouts without the value leaking onto its siblings.
+    // Each head's own overrides and each provider's, the latter keyed by PROVIDER_LAYER_PREFIX + provider.
     perHeadOverrides: Map<String, Map<String, String>> = emptyMap(),
     // Null is the process environment, which a JVM cannot change once it runs, so it is read once (below); a reader
     // passed here (tests) is asked on every read, as before.
@@ -66,10 +53,6 @@ public class ConfigService(
     // chunk (697 of 13,317 allocation samples on the live daemon, Oct 20, 2026).
     private val environmentFixed = envReader == null
 
-    // The dissolved companion's coercion/normalization half (Kotlin style law, 2026-08-16).
-    // Stateless apart from the injected [envReader], so one instance per service is enough.
-    private val coercion = ConfigCoercion(this.envReader)
-
     private val headOverrides = Collections.unmodifiableMap(LinkedHashMap(headOverrides))
     private val defaults: Map<String, Any?> =
         Collections.unmodifiableMap(Knob.entries.associate { it.key to it.default })
@@ -79,7 +62,7 @@ public class ConfigService(
     private val snapshots = ConfigSnapshotCache()
 
     private val effectiveChanges = EffectiveConfigPublications(snapshots)
-    private val processEnvironment: Map<String, String> by lazy { snapshots.environment(this.envReader) }
+    private val processEnvironment by lazy { snapshots.environment(this.envReader) }
 
     // PATCH publishes one immutable batch. Readers never retain a map another thread can mutate.
     private val runtimeLock = Any()
@@ -158,7 +141,7 @@ public class ConfigService(
                     applied[key] = null
                 }
                 else -> {
-                    val coerced = coercion.coerce(knob, raw.toString())
+                    val coerced = ConfigCoercion.coerce(knob, raw.toString())
                     if (coerced == null) {
                         rejected[key] = "invalid value"
                     } else {
@@ -195,7 +178,7 @@ public class ConfigService(
                 file,
                 environment,
                 runtimeLayer,
-                headLayer.all(),
+                headLayer.observation(),
                 envReader("CODEX_PROXY_TEST") == "1",
             )
         }
@@ -212,9 +195,9 @@ public class ConfigService(
         // a task on the one file-I/O lane at every read (config audit, Nov 2026). CAS like the config.json discard
         // latch, so racing readers log it once; a changed environment (tests inject one) is new news, said again.
         val seen = envRejectsLoggedFor.get()
-        val unsaid = generation.envRejected.isNotEmpty() && seen != environment
-        if (unsaid && envRejectsLoggedFor.compareAndSet(seen, environment)) {
-            val shown = ConfigRedaction.values(environment)
+        val unsaid = generation.envRejected.isNotEmpty() && seen != environment.values
+        if (unsaid && envRejectsLoggedFor.compareAndSet(seen, environment.values)) {
+            val shown = ConfigRedaction.values(environment.values)
             generation.envRejected.keys.forEach { key ->
                 log("[config] ignoring invalid env value for $key: '${shown[key]}'")
             }
@@ -238,22 +221,11 @@ public class ConfigService(
                 ?: coerceAll(raw).accepted
         }.let(Collections::unmodifiableMap)
         val layers = ConfigLayers(defaults, globalKnobs, inputs.file, env.accepted, inputs.runtime, perHead)
-        // Most-specific head values are LAST, above every shared layer, including runtime PATCH.
-        val globalRaw = LinkedHashMap(globalKnobs)
-        globalRaw.putAll(inputs.file)
-        globalRaw.putAll(env.accepted)
-        globalRaw.putAll(inputs.runtime)
-        val view = ConfigSnapshotCache.View(
-            defaults,
-            coercion,
-            layers,
-            ConfigSnapshotCache.HeadRead { getConfig(it) },
-            inputs.testIdleFloor,
-        )
+        val view = ConfigSnapshotCache.View(inputs, layers, ConfigSnapshotCache.HeadRead { getConfig(it) })
         return ConfigSnapshotCache.Generation(
             inputs,
-            view(globalRaw, null),
-            Collections.unmodifiableMap(perHead.mapValues { (head, values) -> view(globalRaw + values, head) }),
+            view(null),
+            Collections.unmodifiableMap(perHead.mapValues { (head, _) -> view(head) }),
             env.rejected,
         )
     }
@@ -266,12 +238,13 @@ public class ConfigService(
         val rejects = LinkedHashMap<String, String>()
         coerceAll(headOverrides).rejected.forEach { (key, why) -> rejects[key] = why }
         headOverrides.keys.filter { it in headOnlyKnobKeys }.forEach { rejects[it] = HEAD_ONLY }
-        headLayer.own().forEach { (head, raw) ->
+        val overrides = headLayer.observation()
+        overrides.own.forEach { (head, raw) ->
             // a provider's layer is written under its own table, a head's under the head's
             val where = if (head.startsWith(PROVIDER_LAYER_PREFIX)) "$head.overrides" else "heads.$head"
             coerceAll(raw).rejected.forEach { (key, why) -> rejects["$where.$key"] = why }
-            raw.keys.filter { headLayer.refuses(head, it) }.forEach { key ->
-                rejects["$where.$key"] = DAEMON_WIDE_OVERRIDE
+            raw.keys.forEach { key ->
+                overrides.refusal(head, key)?.let { why -> rejects["$where.$key"] = why }
             }
         }
         return rejects
@@ -287,7 +260,7 @@ public class ConfigService(
                 rejected[key] = retiredKnobsByKey[key]?.retired ?: UNKNOWN_KEY
                 continue
             }
-            val coerced = coercion.coerce(knob, value)
+            val coerced = ConfigCoercion.coerce(knob, value)
             if (coerced == null) {
                 rejected[key] = "not a valid ${knob.kind.name.lowercase()}"
             } else {
@@ -369,7 +342,7 @@ public class ConfigService(
         val parsed = json.parseToJsonElement(Files.readString(path)).jsonObject
         val raw = LinkedHashMap<String, String>()
         for (knob in Knob.entries) {
-            val scalar = parsed[knob.key]?.let(coercion::jsonScalar)
+            val scalar = parsed[knob.key]?.let(ConfigCoercion::jsonScalar)
             if (scalar != null) raw[knob.key] = scalar.toString()
         }
         val data = cached?.data?.takeIf { cached.raw == raw } ?: Collections.unmodifiableMap(
@@ -447,12 +420,6 @@ public class ConfigService(
         }
 }
 
-// Companion dissolved to file scope (Kotlin style law, 2026-08-16 — HD-M8): this is a plain
-// constant and a top-level `private const val` is its sanctioned home. `private` at file scope is
-// file-private in Kotlin, so nothing else in splice.core.config can see or collide with it — which
-// is also why HD-25 (2026-08-18) had to take the ten clamp/floor constants WITH ConfigCoercion into
-// ConfigCoercion.kt rather than leave them here. This one stays: it is part of the torn-read
-// defence in [ConfigService.readFileLayer], not of the clamp table.
 // Filesystem mtime granularity is 1s on many platforms; a same-second edit landing at an
 // identical byte count is otherwise indistinguishable from an unchanged file (CONF-3).
 private const val MTIME_RESOLUTION_WINDOW_MS = 2_000L
@@ -468,4 +435,4 @@ private data class CoercedLayer(
 
 private const val UNKNOWN_KEY: String = "unknown key"
 private const val HEAD_ONLY: String =
-    "set per head in [heads.<key>.overrides], never globally: it keeps that head's whole conversations"
+    "set on one route in [providers.<key>.overrides] or [heads.<key>.overrides], never globally"

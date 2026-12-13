@@ -110,6 +110,9 @@ internal fun interface ServingProviders {
     /** The providers splice.toml declares that could not be built, each with why: `splice status` and `splice doctor`
      *  say them on the provider's row (Nov 30, 2026), where the daemon's log alone used to. */
     fun unbuilt(): Map<String, String> = emptyMap()
+
+    /** Enabled providers not yet serving (e.g. awaiting async discovery) whose saved selectors stay reserved. */
+    fun pendingKeys(): Set<String> = emptySet()
 }
 
 /** What an act reaches for one provider the gateway serves: [managed], the record of the runtime that carries its

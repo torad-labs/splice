@@ -6,12 +6,11 @@
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonArrayBuilder
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.util.JsonScalars
+import splice.core.turn.ToolChanges
 import splice.core.util.JsonWire
 import splice.core.wire.ToolDefinition
 import splice.core.wire.ToolResultBlock
@@ -47,12 +46,12 @@ internal class ResponsesInputTools(
     private val resultRenderer =
         ResponsesToolResultRenderer(quirks, loopGuardDirectives, ToolResultOmission(::resultWords))
     private val toolWire = ToolWireObjects(names)
-    private val inject = ResponsesReasoningInject()
+    private val declaredNames = mutableSetOf<String>()
 
     internal fun appendToolUse(
         sink: JsonArrayBuilder,
         block: ToolUseBlock,
-        opts: BuildOptions,
+        inject: ResponsesReasoningInject,
         declareByName: Map<String, ToolDefinition>,
     ) {
         // A tool the conversation wrote into the history is one the model called through the caller, and its call
@@ -68,15 +67,13 @@ internal class ResponsesInputTools(
         // rides exactly like an eager tool's: degrade to status quo, never crash, never an
         // undeclared tool_search reference.
         declareByName[block.name]?.takeUnless { throughCaller }?.let { tool ->
-            if (opts.injectedToolDeclarationNames.add(tool.name)) appendToolDeclaration(sink, tool)
+            if (declaredNames.add(tool.name)) appendToolDeclaration(sink, tool)
         }
         // RC-3: reinject the turn's cached reasoning ONCE, immediately before its FIRST
         // function_call — the API rejects both an orphaned reasoning item and a function_call
         // whose reasoning was dropped (the replay_reasoning=false amnesia class this fixes).
         // Driven by the assistant's tool_use blocks, never by which tool_results arrived.
-        opts.handoff.lookup(block.id)?.forEach { envelope ->
-            opts.handoff.decode(envelope)?.let { inject.addReasoningOnce(sink, it, opts) }
-        }
+        inject.appendCached(sink, block.id)
         sink.add(
             buildJsonObject {
                 put("type", "function_call")
@@ -138,9 +135,10 @@ internal class ResponsesInputTools(
     }
 
     internal fun appendToolAddition(sink: JsonArrayBuilder, block: UnknownBlock) {
-        val tool = ResponsesSourceToolDefinitions.fromAddition(block, knownTools)
+        val target = ToolChanges.decode(block.raw)?.target
+        val tool = ResponsesSourceToolDefinitions.resolve(target, knownTools)
         if (tool == null) {
-            val name = changedToolName(block) ?: "unknown"
+            val name = target?.name ?: "unknown"
             sink.add(
                 parts.roleText(
                     ResponsesContextMessage.CLIENT_ROLE,
@@ -203,21 +201,11 @@ internal class ResponsesInputTools(
      *  nothing here, since its tool list or its allowed_tools drops the tool. */
     internal fun appendToolRemoval(sink: JsonArrayBuilder, block: UnknownBlock) {
         val held = arrived ?: return
-        val name = changedToolName(block) ?: return
+        val name = ToolChanges.decode(block.raw)?.target?.name ?: return
         val known = if (held.listsCurrent(name)) names.shorten(name) else name
         sink.add(
             parts.roleText(ResponsesContextMessage.CLIENT_ROLE, "[tool removed: $known. It can no longer be called.]"),
         )
-    }
-
-    private fun changedToolName(block: UnknownBlock): String? {
-        val tool = block.raw[SOURCE_TOOL_FIELD_TOOL] as? JsonObject ?: return null
-        return when (JsonScalars.str(tool, SOURCE_TOOL_FIELD_TYPE)) {
-            SOURCE_TOOL_REFERENCE -> JsonScalars.str(tool, SOURCE_TOOL_FIELD_NAME)
-            SOURCE_TOOL_DEFINITION ->
-                JsonScalars.str(tool[SOURCE_TOOL_FIELD_DEFINITION] as? JsonObject, SOURCE_TOOL_FIELD_NAME)
-            else -> null
-        }
     }
 
     internal fun appendToolResult(sink: JsonArrayBuilder, block: ToolResultBlock) {

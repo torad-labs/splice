@@ -9,8 +9,8 @@ import splice.client.login.TokenCaptureSpec
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
-import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 
 internal const val API_KEY = "api-key"
 
@@ -31,7 +31,7 @@ internal data class SignInPlan(
  *  (Kotlin style law, 2026-08-15); stateless, so Daemon holds one and the tests build their own. */
 internal class SignInPlanner {
 
-    internal fun signInPlan(providerCfg: ProviderConfig, head: HeadConfig, key: String): SignInPlan {
+    internal fun signInPlan(providerCfg: ProviderConfig, head: ServingSelection, key: String): SignInPlan {
         val wrapper = head.claude.command ?: key
         val command = "$wrapper login"
         return when (val kind = AuthKindRegistry.from(providerCfg.auth.kind)) {
@@ -58,7 +58,12 @@ internal class SignInPlanner {
     }
 
     /** The api-key branch, split out so [signInPlan] stays under detekt's complexity ceiling. */
-    private fun apiKeySignIn(providerCfg: ProviderConfig, head: HeadConfig, command: String, key: String): SignInPlan {
+    private fun apiKeySignIn(
+        providerCfg: ProviderConfig,
+        head: ServingSelection,
+        command: String,
+        key: String,
+    ): SignInPlan {
         val row = ApiKeyProviderRegistry.row(head.provider)
         val label = row?.label ?: head.provider
         // Capture only where the token shape is KNOWN and unambiguous (v1: OpenRouter). The token

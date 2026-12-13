@@ -11,9 +11,10 @@ private const val CONFIG_REFERENCE_BYTES = 16L
 
 /** Construction-only, overlapping retained-graph estimates. No admission charge or content leaves the owner. */
 internal object ConfigSnapshotSizes {
-    fun normalized(values: Map<String, Any?>, chosen: Set<String>): Long = HeapJson.add(
+    // One typed setting and its enum slot per scalar, shared by following() views.
+    fun normalized(values: Map<String, Any?>): Long = HeapJson.add(
         map(values),
-        HeapJson.add(CONFIG_CONTAINER_BYTES, HeapWeights.multiply(chosen.size.toLong(), CONFIG_REFERENCE_BYTES)),
+        HeapJson.add(CONFIG_CONTAINER_BYTES, HeapWeights.multiply(values.size.toLong(), CONFIG_CONTAINER_BYTES)),
     )
 
     fun layers(layers: ConfigLayers): Long = listOf(
@@ -30,7 +31,7 @@ internal object ConfigSnapshotSizes {
             CONFIG_CONTAINER_BYTES,
             HeapWeights.multiply(heads.toLong(), CONFIG_REFERENCE_BYTES),
         )
-        return listOf(inputs.file, inputs.env, inputs.runtime, inputs.heads, rejected)
+        return listOf(inputs.file, inputs.env, inputs.environment.names, inputs.runtime, inputs.heads, rejected)
             .fold(metadata) { total, layer -> HeapJson.add(total, map(layer)) }
     }
 

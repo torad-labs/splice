@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.PublishedCatalog
@@ -175,7 +174,7 @@ class DesktopDoorAntigravityTest {
         val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val engine = AntigravityDoorEngine(engineScope, Dispatchers.IO, log, agy = listOf(script.toString()))
         val provider = AntigravityProvider(catalog, ConfigService(statePaths), engine)
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
+        val published = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = ServingProviders { emptyList() },
             desktopOnly = ServingProviders { listOf(provider) },

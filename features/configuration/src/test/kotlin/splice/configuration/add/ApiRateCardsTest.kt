@@ -21,7 +21,7 @@ class ApiRateCardsTest {
         val profile = requireNotNull(AddProfiles().find(profileName)) { "$profileName profile missing" }
         val emitted = AddProfiles().toml(profile, key)
         val provider = TopologyLoader.parse("[daemon]\ncontrol_port = 3096\n$emitted").providers.getValue(key)
-        return provider.catalogFor(GatewayProviderRoute(key, provider).assembly)
+        return provider.catalogFor(GatewayProviderRoute(key, provider).selection)
     }
 
     @Test

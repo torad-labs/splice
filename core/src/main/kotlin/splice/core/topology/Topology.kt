@@ -421,7 +421,7 @@ public data class ProviderConfig(
      *  covers ([rosterWith]); an allowlist may name either kind. For an authoritative pool, [publishedOnly] makes
      *  the current publication the only source of membership, including when no model is ready. */
     public fun catalogFor(
-        head: HeadConfig,
+        head: ServingSelection,
         contextWindowOverride: Long? = null,
         discovered: List<DiscoveredModel> = emptyList(),
         liveDiscovered: List<DiscoveredModel> = discovered,
@@ -454,7 +454,7 @@ public data class ProviderConfig(
                 open = clientPicksModels && !publishedOnly,
                 firstModel = selection.policy,
                 publishedOnly = publishedOnly,
-                dynamicRoster = head.servedByGateway,
+                dynamicRoster = head is ServingSelection.Gateway,
                 readable = head.claude.readable?.takeIf { it.prefix.isNotEmpty() },
             ),
             // A head whose client picks its own models takes a turn on an id no row names (this provider
@@ -468,20 +468,22 @@ public data class ProviderConfig(
      *  one. The same decisions [catalogFor] takes, asked as a value: a writer that validates a topology names the
      *  refusal itself and catches nothing. */
     public fun catalogRefusal(
-        head: HeadConfig,
+        head: ServingSelection,
         discovered: List<DiscoveredModel> = emptyList(),
         publishedOnly: Boolean = false,
     ): String? {
         val statics = HeadCatalogStatics.refusal(head)?.detail
         if (publishedOnly) return statics ?: HeadModels(this).publishedRefusal(head)
-        val roster = HeadModels(this).select(head, rosterWith(discovered, head))
-        val needsRows = !clientPicksModels && !head.servedByGateway && !head.selectsFirstModel
-        return (roster as? HeadModels.Roster.Refused)?.detail ?: statics
-            ?: "a catalog needs at least one picker model".takeIf { needsRows && rowsFor(head, discovered).isEmpty() }
+        val needsRows = head is HeadConfig && !clientPicksModels && !head.selectsFirstModel
+        return when (val roster = HeadModels(this).select(head, rosterWith(discovered, head))) {
+            is HeadModels.Roster.Refused -> roster.detail
+            is HeadModels.Roster.Rows ->
+                statics ?: "a catalog needs at least one picker model".takeIf { needsRows && roster.entries.isEmpty() }
+        }
     }
 
     /** The rows [modelsFor] selected, once [catalogRefusal] has found no reason against them. */
-    private fun rowsFor(head: HeadConfig, discovered: List<DiscoveredModel>): List<ModelEntry> =
+    private fun rowsFor(head: ServingSelection, discovered: List<DiscoveredModel>): List<ModelEntry> =
         when (val roster = HeadModels(this).select(head, rosterWith(discovered, head))) {
             is HeadModels.Roster.Rows -> roster.entries
             is HeadModels.Roster.Refused -> emptyList()
@@ -526,7 +528,7 @@ public data class ProviderConfig(
      *  spellings (a `[1m]` row covers its bare id, an alias row covers the model it aliases) and that
      *  [discovery] admits, in the endpoint's order. A declared row always wins its model: its window,
      *  label, rates and place carry decisions no endpoint can supply. */
-    private fun rosterWith(discovered: List<DiscoveredModel>, head: HeadConfig): List<ModelEntry> {
+    private fun rosterWith(discovered: List<DiscoveredModel>, head: ServingSelection): List<ModelEntry> {
         // Declared-only local providers still use their window metadata without adding new picker rows.
         if (!discovery.enabled(this, head)) return models
         val extra = undeclared(discovered)
@@ -568,7 +570,7 @@ public data class ProviderConfig(
     /** [roster] with a row for [pinned] when no row serves it under its own spelling. A provider that
      *  lists no models keeps the pre-discovery rule: its declared rows are the catalog, and only an
      *  empty one gains the pinned row. */
-    internal fun withPinned(roster: List<ModelEntry>, head: HeadConfig): List<ModelEntry> {
+    internal fun withPinned(roster: List<ModelEntry>, head: ServingSelection): List<ModelEntry> {
         val pinned = head.pinnedModel
         if (pinned.isBlank() || pinned == FIRST_PUBLISHED_MODEL) return roster
         val bare = ModelTierSuffix.strip(pinned)

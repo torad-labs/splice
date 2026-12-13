@@ -8,7 +8,7 @@ internal data class HeadCatalogRefusal(val field: String, val detail: String)
 
 internal object HeadCatalogStatics {
     /** The first static reason [head] can never have a catalog, or null. */
-    fun refusal(head: HeadConfig): HeadCatalogRefusal? = when {
+    fun refusal(head: ServingSelection): HeadCatalogRefusal? = when {
         head.contextWindow?.let { it <= 0 } == true ->
             HeadCatalogRefusal("context_window", "head context_window must be positive")
         head.discoveryPrefix.isEmpty() ->

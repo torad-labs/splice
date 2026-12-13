@@ -4,16 +4,13 @@
 // same value, so the operator saw identical symptoms for problems with opposite fixes. A sealed
 // type makes the modes distinct and the single null-collapse boundary (credentialsOrNull) is the
 // ONE place they flatten for the SPI — after each branch has logged its own story.
-// G15: INVALID_GRANT_REASON is the canonical Rejected.reason marker a confirmed invalid_grant
-// classification (see RefreshAttempt.kt) produces, so InvalidGrantLatch can key its gate on it.
 package splice.core.auth
 
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 
-/** The Rejected.reason marker for a CONFIRMED invalid_grant (401/403/explicit invalid_grant body) —
- *  as opposed to any other non-retryable refresh rejection. Paired with [InvalidGrantLatch]. */
+/** Stable status and log text. Only [RefreshAttempt.InvalidGrant] identifies a dead token. */
 public const val INVALID_GRANT_REASON: String = "invalid_grant"
 
 /** Everything a provider's refresh attempt can resolve to — one branch per distinct failure story. */
@@ -27,8 +24,10 @@ public sealed class RefreshOutcome {
     /** Credential file exists but carries no refresh token — re-login is the only path forward. */
     public data object NoRefreshToken : RefreshOutcome()
 
-    /** The token endpoint answered and did not grant (invalid_grant, missing rotation fields, an unknown status). */
-    public data class Rejected(val reason: String) : RefreshOutcome()
+    /** Text alone is never evidence of an invalid grant. Only a confirmed refusal of this token can latch it. */
+    public data class Rejected(val reason: String, val kind: Kind = Kind.DENIED) : RefreshOutcome() {
+        public enum class Kind { DENIED, INVALID_GRANT, UNCONFIRMED }
+    }
 
     /** The token endpoint answered that it cannot exchange now (429 or a 5xx): busy, not a verdict on the login. The
      *  turn's retry engine asks again 2 s and then 4 s later (failure-handling slice 4). */

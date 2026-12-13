@@ -78,12 +78,20 @@ a shell redirect to an unquoted or literal path, reflection, and files written b
 | `~/.splice/state/moving-trust/<session>.json` | Which moves are in flight, while they are: the folder the session is moving out of and the moment you pressed. Written when you press Continue on and removed when the move ends, either way, and any left by a daemon that died mid-move are cleared at the next start. A launch reads it so a session in your home folder carries the trust you granted there, which Claude Code keeps for the session only | Only you (0600) | For the length of one move | `MovingTrust.kt` |
 | `~/.splice/state/transcript-originals/<project>/<session>.jsonl`, `<session>/…/*.jsonl`, `<session>.sources.json` and the store's empty `.lock` | Byte-exact main and nested transcript originals before the first cross-head rewrite, plus their local live transcript locations. Existing originals are never replaced. New nested files are preserved before a later rewrite. This is outside Claude Code's projects tree, so originals do not appear in its resume lists | Only you (0600 files in 0700 directories) | Until its session was last used more than `transcriptCopyDays` days ago (30 by default, set in Settings under Transcript copies), checked as each new copy is made, or until every recorded live transcript location is positively gone, checked at daemon start. An unreadable location keeps its original | `TranscriptOriginals.kt`, `TranscriptOriginalCopy.kt` |
 
-To stop trace capture, use your existing head's key in place of `example`, then restart:
+To stop recording a direct gateway route, set `trace = "false"` in the existing provider's `[providers.<key>.overrides]` table, then restart. Commands inherit the provider's choice unless they set their own in `[heads.<key>.overrides]`. If a listener and its provider share a key, the gateway also honors the listener's opt-out and limits wherever the provider does not set them. This preserves existing privacy settings without passing a listener's overrides to siblings. For example, this provider serves the gateway without a head and does not record new turns:
 
 ```toml
-[heads.example.overrides]
+[providers.sample]
+dialect = "openai-responses"
+base_url = "https://example.invalid/v1"
+auth = { kind = "api-key", env = "SAMPLE_API_KEY" }
+models = [{ id = "chat", context_window = 131072 }]
+
+[providers.sample.overrides]
 trace = "false"
 ```
+
+A same-key listener and gateway share one capture switch until either sets `trace`, `traceRetentionDays` or `traceMaxBodyChars` and the daemon restarts. After a split, the gateway keeps its own days under `providers.<key>` while earlier shared days stay under the plain key. The gateway keeps using its separate store while those days exist, even if the listener or overrides are removed. Use `splice trace providers.<key>` or `/api/heads/providers.<key>/capture` for that store and the plain key for the listener. Activity and session reads by the shared key consult both stores; a purge deletes only the named store.
 
 ### Content kept only when you turn it on
 
@@ -509,7 +517,7 @@ Splice launches Claude Code with its config directory set to `~/.claude-<head>/`
 
 ## Opt-in capture
 
-Two kinds of capture hold whole conversations. Both are head-only knobs, set per head under `[heads.<key>.overrides]`, and have no environment variable. The trace is **on by default**, so for it the choice is to turn it off; the wire tap is off by default.
+Two kinds of capture hold whole conversations. Set them per route under `[providers.<key>.overrides]` for the gateway or `[heads.<key>.overrides]` for a legacy command. Neither has an environment variable. The trace is **on by default**, so for it the choice is to turn it off; the wire tap is off by default.
 
 | Capture | Where | Default | Read with | Turn off or clear |
 | --- | --- | --- | --- | --- |
@@ -523,7 +531,7 @@ Two kinds of capture hold whole conversations. Both are head-only knobs, set per
 wireTap = "20"
 ```
 
-**Trace.** Each head records its requests, the upstream attempts and answers, and the client frames in UTC day files, with sign-in headers redacted ([Key leak withholding](#key-leak-withholding)). A body is kept whole up to `traceMaxBodyChars` (16 Mi characters by default) and marked truncated past it. Space is bounded by the 32 GiB body budget, the 16 GiB record cap and the free-space floor described in the trace row above. `splice doctor` names every head with the trace off. `PUT /api/heads/<head>/capture` takes `{"enabled": bool, "retention_days"?: int, "max_body_chars"?: int}`, writes `[heads.<head>.overrides]` in `splice.toml` through the same writer `PUT /api/topology` uses (with a backup), and answers the effective settings; a change of the retention or body cap needs a restart, and `enabled` alone does not. See the [interpretability page](interpretability-and-observability.md#traces-and-transcripts) for reading traces.
+**Trace.** Each head records its requests, the upstream attempts and answers, and the client frames in UTC day files, with sign-in headers redacted ([Key leak withholding](#key-leak-withholding)). A body is kept whole up to `traceMaxBodyChars` (16 Mi characters by default) and marked truncated past it. Space is bounded by the 32 GiB body budget, the 16 GiB record cap and the free-space floor described in the trace row above. `splice doctor` names every head with the trace off. `PUT /api/heads/<head>/capture` takes `{"enabled": bool, "retention_days"?: int, "max_body_chars"?: int}`, writes the owning provider or command overrides in `splice.toml` through the same writer `PUT /api/topology` uses (with a backup), and answers the effective settings; a change of the retention or body cap needs a restart, and `enabled` alone does not. See the [interpretability page](interpretability-and-observability.md#traces-and-transcripts) for reading traces.
 
 **Performance records and exports.** Numeric request statistics are collected locally by default (`perfCollectionEnabled`, restart to change) and kept as the [statistics rows](#settings-and-statistics) describe. Nothing leaves the machine unless you set a destination: `telemetryPrometheusEnabled` (default false) turns on `GET /api/perf/metrics` on the control plane (loopback, management key; answered 404 while disabled); `telemetryOtlpEndpoint` (default empty) with `telemetryOtlpSignals` sends metrics, traces or logs over OTLP, and with no endpoint or no signals there is no network activity. A full profile capture (`POST /api/perf/profiles`) is a separate, explicit request that writes a local artifact, deleted after an hour. See [Performance records](interpretability-and-observability.md#performance-records) and [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry).
 

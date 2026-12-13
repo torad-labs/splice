@@ -1,10 +1,3 @@
-// NEW: the shared base for every openai-responses Provider (codex / grok / openai-platform),
-// extracted 2026-07-18 (craft review). buildTurn + streamTranslator were byte-identical across the
-// three providers — the exact "port the neighbor, copies drift (v29 lesson)" failure the codebase
-// legislates against, moved one layer up from the dialect. Subclasses now supply ONLY what genuinely
-// differs: their quirk profile, extraHeaders, and (grok) a per-turn header hook. The reasoning-policy
-// wiring — include-encrypted when shown, input-replay only on operator opt-in, emit redacted_thinking
-// on the stream — lives here ONCE.
 package splice.dialect.responses
 
 import splice.core.auth.Credentials

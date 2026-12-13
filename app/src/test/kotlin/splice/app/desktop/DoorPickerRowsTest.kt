@@ -17,32 +17,40 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.CatalogModel
 import splice.app.desktop.catalog.DesktopCodeWindows
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopModelSettings
+import splice.app.desktop.catalog.DesktopOnly
+import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.catalog.DoorModel
 import splice.app.desktop.catalog.DoorModelWire
+import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.ModelDiscovery
-import splice.app.desktop.catalog.ProviderCatalog
 import splice.app.desktop.catalog.PublishedCatalog
 import splice.app.desktop.catalog.SelectorAliases
 import splice.app.desktop.catalog.ServedModel
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServingProviders
 import splice.client.models.AnthropicTiers
 import splice.core.model.DiscoveredModel
+import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelRuntimeMetadata
+import splice.core.model.ModelServeWindows
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.models.catalog.CatalogModel
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderCatalog
+import splice.models.catalog.ProviderModelPolicy
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files
@@ -92,8 +100,10 @@ internal class DoorPickerRowsTest {
             listOf(model("work-a", "m")),
             emptyList(),
             SelectorAliases(listOf("work-a")),
-            desktopOnly = listOf(provider("antigravity", login = true, rows = listOf(neon))),
-            desktopModels = listOf(model("antigravity", "gemini-4-neon")),
+            exclusive = DesktopOnly(
+                providers = listOf(provider("antigravity", login = true, rows = listOf(neon))),
+                models = listOf(model("antigravity", "gemini-4-neon")),
+            ),
         )
         val catalog = DoorCatalog(catalogued(lineup))
         assertEquals(listOf("work-a--m"), catalog.picker().map { it.model })
@@ -460,7 +470,7 @@ internal class DoorPickerRowsTest {
 
     /** [lineup] with the catalog its providers publish, as the daemon publishes it. */
     private fun catalogued(lineup: DesktopLineup): DesktopLineup {
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
+        val published = PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
         runBlocking { published.publish(lineup) }
         return lineup.copy(catalog = published.current)
     }
@@ -489,6 +499,136 @@ internal class DoorPickerRowsTest {
 
     private fun model(provider: String, id: String, discovered: Boolean = false): DoorModel =
         DoorModel("$provider--$id", id, provider, id, discovered = discovered)
+}
+
+internal class LiveSelectorTest {
+    @TempDir
+    lateinit var tmp: Path
+
+    @Test
+    fun `a refreshed roster gives Desktop a readable ID that routes to the same model the terminal lists`() =
+        runBlocking {
+            val old = ModelEntry("grok-4.6", contextWindow = 128_000, discovered = true)
+            val boot = ModelCatalog("claude-xai--", listOf(old), 128_000)
+            var current = boot
+            val live = boot.copy(windows = boot.windows.copy(liveWindows = LiveWindows { current }))
+            val provider = FakeProvider("xai", live, usesLogin = true)
+            val providers = DesktopProviders(
+                ServingProviders { listOf(provider) },
+                ServingProviders { emptyList() },
+                SelectorAliases(listOf("xai")),
+                PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined),
+            )
+            providers.publish()
+            assertEquals("claude-xai--4.6", DoorCatalog(providers.lineup()).desktopRead(null).single().id)
+
+            current = boot.copy(models = listOf(old, old.copy(id = "grok-4.7")))
+            providers.publish()
+            val lineup = providers.lineup()
+            val desktop = DoorCatalog(lineup).desktopRead(null).single().id
+            val terminal = GatewayModels().of(lineup).single().id
+            assertEquals("claude-xai--4.7", desktop)
+            assertEquals(desktop, terminal)
+            assertEquals("grok-4.7", lineup.find(desktop)?.second?.upstream)
+            assertEquals("grok-4.7", lineup.find(terminal)?.second?.upstream)
+            assertEquals("grok-4.6", lineup.find("claude-xai--grok-4.6")?.second?.upstream)
+
+            current = boot.copy(models = listOf(old.copy(id = "4.7"), old.copy(id = "grok-4.7")))
+            providers.publish()
+            val expanded = providers.lineup().copy(
+                modelPolicy = GatewayModelPolicy().withProvider("xai", ProviderModelPolicy(ModelServeMode.ALL)),
+            )
+            assertEquals("grok-4.7", expanded.find(desktop)?.second?.upstream)
+            val ids = DoorCatalog(expanded).desktopRead().map { it.id }
+            val expected = setOf("4.7", "grok-4.7")
+            assertEquals(expected, ids.map { expanded.find(it)?.second?.upstream }.toSet())
+            assertEquals(expected, GatewayModels().of(expanded).map { expanded.find(it.id)?.second?.upstream }.toSet())
+        }
+
+    @Test
+    fun `a new whole name cannot take a published short selector on successive live rosters`() = runBlocking {
+        val original = ModelEntry("kimi-k3", contextWindow = 128_000, discovered = true)
+        val boot = ModelCatalog("claude-kimi--", listOf(original), 128_000)
+        var current = boot
+        val live = boot.copy(windows = boot.windows.copy(liveWindows = LiveWindows { current }))
+        val provider = FakeProvider("kimi", live, usesLogin = true)
+        var policy = ProviderModelPolicy(ModelServeMode.ALL)
+        val providers = DesktopProviders(
+            ServingProviders { listOf(provider) },
+            ServingProviders { emptyList() },
+            SelectorAliases(listOf("kimi"), mapOf("claude-old--" to "kimi", "claude-moon--" to "kimi")),
+            PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined),
+            GatewayModelPolicySource { GatewayModelPolicy(providers = mapOf("kimi" to policy)) },
+        )
+        val routing = DoorRouting()
+        suspend fun publish(vararg ids: String): Map<String, String> {
+            val entries = ids.map { id ->
+                val window = if (id == "kimi-k3") 128_000L else 64_000L
+                original.copy(id = id, contextWindow = window, maxContextWindow = window * 2)
+            }
+            current = boot.copy(models = entries)
+            providers.publish()
+            val lineup = providers.lineup()
+            fun route(id: String): String? {
+                val ask = DoorAsk(buildJsonObject { put("model", id) }, id, "same-session")
+                return routing.of(lineup, ask, default = null, named = true)?.upstream
+            }
+            val rows = DoorCatalog(lineup).discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray
+            val selectors = rows.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+            assertEquals("kimi-k3", route("claude-moon--k3"))
+            assertEquals("kimi-k3", route("claude-old--kimi-k3"))
+            assertEquals("kimi-k3", route("claude-moon--k3[1m]"))
+            assertEquals("kimi-k3", route("claude-moon--moon-k3"))
+            rows.forEach { row ->
+                val id = row.jsonObject.getValue("id").jsonPrimitive.content
+                row.jsonObject["aliases"]?.jsonArray?.forEach { alias ->
+                    assertEquals(route(id), route(alias.jsonPrimitive.content), alias.toString())
+                }
+            }
+            val terminal = GatewayModels().of(lineup).map { route(it.id) }
+            assertEquals(terminal.toSet(), selectors.map { route(it) }.toSet())
+            assertEquals(terminal.size, selectors.distinct().size)
+            return selectors.associateBy { selector ->
+                val upstream = requireNotNull(route(selector))
+                val entry = current.models.single { it.id == upstream }
+                checkSelector(live, selector, entry)
+                upstream
+            }
+        }
+
+        assertEquals(mapOf("kimi-k3" to "claude-moon--k3"), publish("kimi-k3"))
+        val both = publish("k3", "kimi-k3")
+        assertEquals(setOf("k3", "kimi-k3"), both.keys)
+        assertEquals("k3", providers.lineup().find("claude-old--k3")?.second?.upstream)
+        assertEquals(both, publish("kimi-k3", "k3"))
+        val more = publish("moon-k3", "kimi-k3", "k3")
+        assertEquals(both, more.filterKeys { it in both })
+        assertEquals(more, publish("k3", "moon-k3", "kimi-k3"))
+        publish("kimi-k3")
+        assertNull(providers.lineup().find(both.getValue("k3")))
+        assertTrue(!live.contains(both.getValue("k3")))
+        current = boot.copy(models = listOf(original.copy(id = "k3", contextWindow = 64_000)))
+        providers.publish()
+        assertTrue(!live.contains("claude-moon--k3"))
+        assertNull(providers.lineup().find("claude-moon--k3"))
+        assertEquals(64_000L, live.contextWindowFor(both.getValue("k3")))
+        policy = ProviderModelPolicy(ModelServeMode.ALL, disabledIds = listOf("kimi-k3"))
+        assertEquals(mapOf("k3" to both.getValue("k3")), publish("kimi-k3", "k3"))
+    }
+
+    private fun checkSelector(live: ModelCatalog, selector: String, expected: ModelEntry) {
+        for (suffix in listOf("", "[500k]", "[1m]")) {
+            val id = selector + suffix
+            assertEquals(expected.id + suffix, live.unwrap(id))
+            assertTrue(live.contains(id), id)
+            assertEquals(expected.contextWindow, live.contextWindowFor(id), id)
+            assertEquals(expected.shownName(), live.labelFor(id))
+            if (suffix != "[1m]") assertEquals(expected.contextWindow, live.clientContextWindowFor(id))
+            assertEquals(expected.maxContextWindow, ModelServeWindows.forRow(live, id), id)
+            assertEquals(expected.id, live.live().stripSuffixes(id))
+            assertEquals(expected.id + suffix, live.refusals.unserved(id))
+        }
+    }
 }
 
 /** A provider the door reads, with nothing behind it: it is read for its catalog and never asked to serve a turn. */

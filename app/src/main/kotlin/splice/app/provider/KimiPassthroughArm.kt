@@ -10,7 +10,6 @@ import splice.provider.kimi.KimiDeviceIdentity
 import splice.provider.kimi.KimiQuirks
 import splice.provider.openai.ApiKeyAuthProvider
 import splice.topology.TopologyLoader
-import splice.upstream.CredentialHeaders
 import java.nio.file.Paths
 
 /** Kimi /coding 403s an unrecognized UA; the Anthropic wire needs its version on every request. */
@@ -31,30 +30,19 @@ internal class KimiPassthroughArm(
     private val kimiOAuth = KimiOAuth(probeScope, log, kimiRefresh)
 
     internal fun kimiOauthProvider(ctx: ProviderBuild, label: String): Wired {
-        val accounts = kimiOAuth.kimiOauthAccounts(ctx)
-        val default = kimiOAuth.providerAccount(accounts)
-        val headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(default.identity::headers))
+        val staticHeaders = PassthroughHeaders(KIMI_BASE_HEADERS).staticFor(ctx.providerCfg)
+        val logins = kimiOAuth.kimiOauthAccounts(ctx, SSE_HEADERS + staticHeaders)
+        val accounts = logins.map(KimiOAuthAccount::account)
+        val default = WiredAccounts.providerAccount(accounts)
+        val identity = logins.single { it.account === default }.identity
         val provider = passthroughAssembly.passthroughProviderFor(
             ctx = ctx,
             label = label,
             auth = default.auth,
             base = KimiQuirks().kimi(ctx.key),
-            headers = headers,
+            headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(identity::headers)),
         )
-        val staticHeaders = headers.staticFor(ctx.providerCfg)
-        val wiredAccounts = accounts.map { account ->
-            WiredAccount(
-                label = account.label,
-                primary = account.primary,
-                auth = account.auth,
-                quota = WiredAccountQuota(file = account.quotaFile),
-                credential = WiredAccountCredential(present = account.credentialPresent, refusal = account.refusal),
-                extraHeaders = CredentialHeaders {
-                    SSE_HEADERS + staticHeaders + account.identity.headers()
-                },
-            )
-        }
-        return Wired(provider, default.auth, wiredAccounts)
+        return Wired(provider, default.auth, accounts)
     }
 
     internal fun kimiApiKeyProvider(ctx: ProviderBuild, label: String): Wired {

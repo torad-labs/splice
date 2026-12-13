@@ -1,23 +1,18 @@
 package splice.core.config
 
+import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.export.PerfExportValidation
 import java.net.URI
 
-/** Empty endpoint/signals are deliberate disabled values, unlike ordinary text knobs. */
+/** Telemetry settings become one export configuration, including endpoint/protocol compatibility. */
 internal object TelemetryKnobValue {
-    private val validators: Map<Knob, TelemetryValueValidator> = mapOf(
-        Knob.TELEMETRY_OTLP_ENDPOINT to TelemetryValueValidator(PerfExportValidation::endpoint),
-        Knob.TELEMETRY_OTLP_PROTOCOL to TelemetryValueValidator(PerfExportValidation::protocol),
-        Knob.TELEMETRY_OTLP_HEADERS to TelemetryValueValidator { PerfExportValidation.parseHeaders(it) != null },
-        Knob.TELEMETRY_OTLP_SIGNALS to TelemetryValueValidator { PerfExportValidation.parseSignals(it) != null },
+    fun export(config: SpliceConfig): PerfExportConfig = PerfExportConfig(
+        prometheus = config.telemetryPrometheusEnabled,
+        endpoint = config.telemetryOtlpEndpoint.takeIf(String::isNotEmpty),
+        protocol = config.telemetryOtlpProtocol,
+        headers = requireNotNull(PerfExportValidation.parseHeaders(config.telemetryOtlpHeaders)),
+        signals = requireNotNull(PerfExportValidation.parseSignals(config.telemetryOtlpSignals)),
     )
-
-    val knobs: Set<Knob> = validators.keys
-
-    fun coerce(knob: Knob, raw: String?): String? {
-        val text = raw?.trim() ?: return null
-        return text.takeIf { validators[knob]?.accepts(it) == true }
-    }
 
     fun rejectCombination(
         applied: MutableMap<String, Any?>,
@@ -34,10 +29,6 @@ internal object TelemetryKnobValue {
             applied.remove(it)
             "gRPC telemetry endpoint cannot have a path"
         }
-    }
-
-    private fun interface TelemetryValueValidator {
-        fun accepts(text: String): Boolean
     }
 }
 

@@ -60,6 +60,7 @@ import splice.head.HeadDeps
 import splice.head.MessageEdges
 import splice.head.OtherAnswer
 import splice.head.OtherAsk
+import splice.head.OtherHeads
 import splice.head.ReceivedBody
 import splice.head.RefusedRequest
 import splice.head.RelayHeaders
@@ -167,6 +168,7 @@ internal class TurnPreparation(
      *  the call's own credential (GatewayUpstreamHeaders). */
     private val upstream: UpstreamHeaders,
     private val replay: CompactionReplay = CompactionReplay(),
+    private val others: OtherHeads? = null,
 ) {
     private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
     private val compactClassifier = CompactClassifier()
@@ -221,8 +223,8 @@ internal class TurnPreparation(
         val asked = RefusedRequest(parsed.typed.model, parsed.sessionId ?: headerSession, parsed.typed.stream, inbound)
         // door-default, decision 9: a model of another head is that head's to answer, before this head reads anything
         // else of the request.
-        val other = OtherAsk(parsed.typed.model, parsed.raw, asked.sessionId, counting = false)
-        deps.traffic.others.claim(other)?.let { return Preparation.Relayed(it) }
+        others?.claim(OtherAsk(parsed.typed.model, parsed.raw, asked.sessionId, counting = false))
+            ?.let { return Preparation.Relayed(it) }
         // The pre-drive boundary (2026-11-09 audit): everything from here to a Ready turn runs provider and prompt code
         // (refusal tables, buildTurn, the prompt layers, the tool loop), and a defect thrown there used to answer an
         // empty 500 with no log line, no perf row and no trace. It is now a refusal like any other, recorded as

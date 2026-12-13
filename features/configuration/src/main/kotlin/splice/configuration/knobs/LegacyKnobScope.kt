@@ -8,13 +8,18 @@
 package splice.configuration.knobs
 
 import splice.core.config.Knob
+import splice.core.config.LegacyKnobOwner
 import splice.core.topology.AuthKind
 import splice.core.topology.Topology
 
 internal class LegacyKnobScope(private val topology: Topology) {
     /** Why [head] cannot take its own value for [knob], or null when it can. */
     fun refusal(head: String, knob: Knob): String? {
-        val kind = KIND_OF[knob] ?: return null
+        val kind = when (knob.legacyOwner) {
+            LegacyKnobOwner.CHATGPT -> AuthKind.ChatgptOAuth.wire
+            LegacyKnobOwner.GROK -> AuthKind.GrokOAuth.wire
+            null -> return null
+        }
         val sole = topology.heads.keys.singleOrNull { kindOf(it) == kind }
         return when {
             sole == head -> null
@@ -30,13 +35,3 @@ internal class LegacyKnobScope(private val topology: Topology) {
     private fun kindOf(head: String): String? =
         topology.heads[head]?.provider?.let(topology.providers::get)?.auth?.kind
 }
-
-// why: each legacy knob and the sign-in kind of the one head it was named for.
-private val KIND_OF: Map<Knob, String> = mapOf(
-    Knob.PORT to AuthKind.ChatgptOAuth.wire,
-    Knob.PINNED_MODEL to AuthKind.ChatgptOAuth.wire,
-    Knob.CHATGPT_API_BASE to AuthKind.ChatgptOAuth.wire,
-    Knob.GROK_PORT to AuthKind.GrokOAuth.wire,
-    Knob.GROK_MODEL to AuthKind.GrokOAuth.wire,
-    Knob.XAI_API_BASE to AuthKind.GrokOAuth.wire,
-)

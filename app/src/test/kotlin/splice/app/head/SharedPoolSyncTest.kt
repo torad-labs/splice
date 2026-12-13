@@ -18,6 +18,8 @@ import splice.app.TokenUrlRefreshCall
 import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.ClaudeCredentialProfiles
 import splice.app.head.books.AssembledRoute
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
@@ -428,7 +430,7 @@ class SharedPoolSyncTest {
         assembled,
         ProviderLogins(),
         ServedTarget(
-            managed(ctx, assembled.wired, assembled.books, assembled.runtime.head, launchSpec = null),
+            managed(ctx, assembled.prepared, assembled.runtime.head, launchSpec = null),
             "providers.anthropic",
         ),
     )

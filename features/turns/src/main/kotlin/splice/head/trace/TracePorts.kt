@@ -27,6 +27,7 @@ public sealed class TraceHeads {
         override val path: String,
         public val names: Set<String>,
         public val providers: Map<String, String> = emptyMap(),
+        public val traceKeys: Map<String, String> = emptyMap(),
     ) : TraceHeads()
 
     public data class Unreadable(override val path: String, public val failure: IOException) : TraceHeads()

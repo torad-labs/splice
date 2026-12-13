@@ -24,6 +24,7 @@ import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.model.ModelTierSuffix
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFullWindow
+import splice.models.catalog.CatalogModel
 
 /** One catalog model as the door serves it now: its provider's facts ([fact]), the provider a turn on it runs on
  *  ([provider]), that provider's rows of it in the picker, one per window ([rows]), and the Claude model it is
@@ -39,8 +40,11 @@ internal data class ServedModel(
     /** Whether `[desktop] code_window_1m` explicitly asks Desktop to advertise a 1M variant for non-Claude models. */
     val explicitMillionBar: Boolean = false,
 ) {
+    /** Upstream identity for policy and control, never the selector presented to a client. */
+    val canonicalId: String = ModelTierSuffix.strip(fact.id)
+
     /** The one canonical selector every door surface lists for this model. */
-    val desktopId: String get() = claude ?: provider.catalog.live().names.nameOf(fact.id)
+    val desktopId: String by lazy { claude ?: provider.catalog.names.nameOf(fact.id) }
 
     /** Backward-compatible alias for [desktopId]. */
     val gatewayId: String get() = desktopId
@@ -87,53 +91,39 @@ internal class DoorCatalog(
     /** Claude's tiers, the one listed first between two models of one version. */
     private val tierOrder = listOf("fable", "opus", "sonnet", "haiku")
 
-    /** Every discovered catalog model a provider in the door can run (before per-provider serving policy filtering):
-     *  Claude's models first, newest version to oldest (a tier's order, fable, opus, sonnet, haiku, between two of one
-     *  version), then every other model in the catalog's order. */
-    val discovered: List<ServedModel> = lineup.catalog.models.mapNotNull(::served).let { all ->
-        val (claude, others) = all.partition { it.claude != null }
-        claude.sortedWith(::newestFirst) + others
+    /** Each live picker row joins only the published fact of its own provider and upstream model.
+     *  Desktop-only providers have a separate listing; no regular client can select them. */
+    val gateway: PickerListing by lazy {
+        val models = join(lineup.providers, lineup.picker, desktopOnly = false)
+        val (claude, others) = models.partition { it.claude != null }
+        PickerListing(lineup.providers, claude.sortedWith(::newestFirst) + others, lineup.modelPolicy)
     }
 
-    /** Every discovered catalog model of a provider only Desktop runs (before per-provider serving policy filtering). */
-    val discoveredDesktopOnly: List<ServedModel> = lineup.catalog.models.mapNotNull { fact ->
-        val id = ModelTierSuffix.strip(fact.id)
-        val rows = lineup.desktopModels
-            .filter { it.provider == fact.provider && ModelTierSuffix.strip(it.upstream) == id }
-        lineup.desktopOnly.firstOrNull { it.key == fact.provider }
-            ?.takeIf { rows.isNotEmpty() }
-            ?.let {
-                ServedModel(
-                    fact = fact,
-                    provider = it,
-                    rows = rows,
-                    claude = null,
-                    millionWindow = codeWindows.millionVariantBar,
-                    explicitMillionBar = codeWindows.codeWindow1m != null,
-                )
-            }
+    val desktopOnly: PickerListing by lazy {
+        val models = join(lineup.desktopOnly, lineup.desktopModels, desktopOnly = true)
+        PickerListing(lineup.desktopOnly, models, lineup.modelPolicy)
     }
 
-    /** Each catalog model a provider in the door serves after applying [ProviderCatalog.modelPolicy]. Unconfigured
-     *  providers default to LATEST (newest version per family plus configured slots, explicit pins, and declared
-     *  static models on non-login providers). */
-    val served: List<ServedModel> = lineup.catalog.modelPolicy.filterServed(discovered)
+    val served: List<ServedModel> get() = gateway.served
 
     /** Each tier's newest Claude model served: the one that tier's alias runs. */
-    private val newest: Map<String, String> = served.mapNotNull { it.claude }.distinct()
-        .groupBy { tiers.tierOf(it) }
-        .mapNotNull { (tier, ids) -> tier?.let { it to ids.maxWith(::newer) } }
-        .toMap()
-    private val wire = DoorModelWire(tiers, newest)
+    private val newest: Map<String, String> by lazy {
+        served.mapNotNull { it.claude }.distinct()
+            .groupBy { tiers.tierOf(it) }
+            .mapNotNull { (tier, ids) -> tier?.let { it to ids.maxWith(::newer) } }
+            .toMap()
+    }
+    private val wire by lazy { DoorModelWire(tiers, newest) }
 
     /** The door's list, as any caller but Claude Desktop discovers it: one per id Desktop asks by, so a Claude model two
      *  providers serve is listed once, on the first. */
-    private val door: List<ServedModel> = served.distinctBy { it.desktopId }
+    val door: List<ServedModel> by lazy { served.distinctBy { it.desktopId } }
 
     /** Claude Desktop's list: the door's, then the models of the providers only Desktop runs (desktop-antigravity),
      *  which are in this list alone. */
-    val desktop: List<ServedModel> =
-        (door + lineup.catalog.modelPolicy.filterServed(discoveredDesktopOnly)).distinctBy { it.desktopId }
+    val desktop: List<ServedModel> by lazy {
+        (door + desktopOnly.served).distinctBy { it.desktopId }
+    }
 
     /** Both paths use the same model-list format, with the one canonical id and deduplicated aliases per model. */
     fun discovery(
@@ -202,21 +192,28 @@ internal class DoorCatalog(
         }
     }
 
-    private fun served(fact: CatalogModel): ServedModel? {
-        val id = ModelTierSuffix.strip(fact.id)
-        val picker = lineup.picker.filter { ModelTierSuffix.strip(it.upstream) == id }
-        val provider = lineup.providers.firstOrNull { provider ->
-            provider.key == fact.provider && picker.any { it.provider == provider.key }
-        } ?: return null
-        val rows = picker.filter { it.provider == provider.key }
-        return ServedModel(
-            fact = fact,
-            provider = provider,
-            rows = rows,
-            claude = tiers.modelOf(id),
-            millionWindow = codeWindows.millionVariantBar,
-            explicitMillionBar = codeWindows.codeWindow1m != null,
-        )
+    private fun join(
+        providers: List<ServedProvider>,
+        rows: List<DoorModel>,
+        desktopOnly: Boolean,
+    ): List<ServedModel> {
+        if (rows.isEmpty()) return emptyList()
+        val byKey = providers.associateBy { it.key }
+        val byModel = rows.groupBy { it.provider to ModelTierSuffix.strip(it.upstream) }
+        return lineup.catalog.models.mapNotNull { fact ->
+            val provider = byKey[fact.provider] ?: return@mapNotNull null
+            val id = ModelTierSuffix.strip(fact.id)
+            val variants = byModel[fact.provider to id] ?: return@mapNotNull null
+            val claude = if (desktopOnly) null else tiers.modelOf(id)
+            ServedModel(
+                fact,
+                provider,
+                variants,
+                claude,
+                codeWindows.millionVariantBar,
+                explicitMillionBar = codeWindows.codeWindow1m != null,
+            )
+        }
     }
 
     /** [row]'s name: its provider's name for the model, with the window its hint names when the model has a row

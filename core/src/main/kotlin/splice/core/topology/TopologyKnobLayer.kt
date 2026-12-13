@@ -17,6 +17,7 @@
 // topology placement keeps the direction one-way.
 package splice.core.topology
 
+import splice.core.config.HeadOverrideLayer
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.gateway.HeadFallbacks
 
@@ -35,6 +36,13 @@ public class TopologyKnobLayer(private val topology: Topology) {
             topology.providers[head.provider]?.overrides?.takeIf { it.isNotEmpty() }?.let { key to it }
         }.toMap(),
     )
+
+    /** Republish this provider's boot projection only. A fallback belongs to the gateway, not its siblings. */
+    public fun publishProvider(provider: String, target: HeadOverrideLayer) {
+        val commands = topology.heads.filterValues { it.provider == provider }.keys
+        val projected = layers()
+        target.publish(commands + "$PROVIDER_LAYER_PREFIX$provider", projected.own, projected.inherited)
+    }
 
     /**
      * Flat knob map from topology TOML for ConfigService's headOverrides layer.

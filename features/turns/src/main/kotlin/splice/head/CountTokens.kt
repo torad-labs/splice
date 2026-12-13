@@ -30,6 +30,7 @@ internal class CountTokens(
     private val bodyReader: RequestBodyReader,
     private val bodyParse: AnthropicBodyParse,
     private val responses: AdmissionResponses,
+    private val others: OtherHeads? = null,
 ) {
     private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
 
@@ -51,7 +52,7 @@ internal class CountTokens(
                     Materialized.Done(
                         bodyParse.parse(read.body.text).map { body ->
                             val ask = counted(call, body)
-                            other = deps.traffic.others.claim(ask)
+                            other = others?.claim(ask)
                             scaled(call, ask, PromptTokenEstimate.forRequest(readBytes, body.typed))
                         },
                     )

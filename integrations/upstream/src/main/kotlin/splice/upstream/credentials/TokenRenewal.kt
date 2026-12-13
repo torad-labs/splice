@@ -15,9 +15,9 @@ import kotlinx.coroutines.Job
 import splice.core.auth.CredentialFileDigest
 import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
-import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.LoginAnswer
+import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -176,7 +176,7 @@ public class TokenRenewal(
             val absent = statFailure is NoSuchFileException && !Files.exists(authPath, LinkOption.NOFOLLOW_LINKS)
             return if (absent) RefreshOutcome.NoCredentialsFile else RefreshOutcome.ReadFailed(statFailure)
         }
-        if (latch.isLatched(identity())) return RefreshOutcome.Rejected(INVALID_GRANT_REASON)
+        if (latch.isLatched(identity())) return RefreshAttempt.InvalidGrant().rejection
         return Cancellables.runCatchingCancellable {
             // AUTH-002: the daemon log hears the lock's contention and its bounded unlocked degrade.
             CredentialLock.withLock(authPath, log = log) {
@@ -193,7 +193,7 @@ public class TokenRenewal(
      *  stage found it, under the lock, and the latch is set only when the file still stands so after the refusal: a
      *  file that moved meanwhile holds a pair this refusal says nothing about, so nothing is latched against it. */
     private fun latchRefusal(outcome: RefreshOutcome, read: CredentialFileIdentity?) {
-        if (outcome !is RefreshOutcome.Rejected || outcome.reason != INVALID_GRANT_REASON) return
+        if (outcome !is RefreshOutcome.Rejected || outcome.kind != RefreshOutcome.Rejected.Kind.INVALID_GRANT) return
         if (read != null && identity() == read) latch.latch(read)
     }
 

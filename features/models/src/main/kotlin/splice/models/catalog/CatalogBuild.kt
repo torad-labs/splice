@@ -3,35 +3,39 @@
 // live ModelCatalog into the catalog's facts. Which heads are signed in and configured, and which of several heads on
 // one provider to read, is the caller's decision (CatalogSource per provider); this never asks a socket or an auth
 // store itself.
-package splice.app.desktop.catalog
+package splice.models.catalog
 
-import splice.client.models.AnthropicTiers
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelServeWindows
 import splice.core.topology.ChatEffortVocabularyConfig
-import splice.provider.antigravity.ANTIGRAVITY_KEY
 
 /** One signed-in, configured provider's live catalog, as the caller reads it: [provider] is the key splice.toml (or
  *  the provider's own name) gives it, [catalog] the model catalog of the head the caller chose to read it from,
  *  [effortVocabulary] the effort vocabulary the provider declares, which names the levels its models take when their
  *  endpoint names none of its own, and [reasoningEffort] the provider's explicit `quirks.reasoning_effort` flag,
  *  where only `false` takes a model's levels away. */
-internal data class CatalogSource(
+public data class CatalogSource(
     val provider: String,
     val catalog: ModelCatalog,
     val effortVocabulary: ChatEffortVocabularyConfig? = null,
     val reasoningEffort: Boolean? = null,
 )
 
-internal class CatalogBuild {
-    private val reasoning = CatalogReasoning()
+/** Client classification and provider-specific wording supplied by the application. */
+public interface CatalogMetadata {
+    public fun nativeEffort(id: String): Boolean
+    public fun description(provider: String, contextWindow: Long, levels: List<String>): String
+}
+
+public class CatalogBuild(private val metadata: CatalogMetadata) {
+    private val reasoning = CatalogReasoning(metadata)
 
     /** The catalog of [signedIn]'s providers: every model each one's catalog carries now, each with the facts its
      *  provider's own list published for it. A model two providers serve is listed under each; a model one provider
      *  serves under two rows (a declared row and its `[1m]` variant) is listed once, on the first. */
-    fun of(signedIn: List<CatalogSource>): ProviderCatalog {
+    public fun of(signedIn: List<CatalogSource>): ProviderCatalog {
         val models = signedIn.flatMap { source ->
             val live = source.catalog.live()
             live.models.map { entry -> model(source, live, entry) }
@@ -46,7 +50,7 @@ internal class CatalogBuild {
         val contextWindow = ModelServeWindows.forRow(catalog, entry.id)
         val resolved = reasoning.resolve(source, id, listing)
         val description = listing.description.ifBlank { entry.description }
-            .ifBlank { fallbackDescription(source.provider, contextWindow, resolved.levels) }
+            .ifBlank { metadata.description(source.provider, contextWindow, resolved.levels) }
         return CatalogModel(
             provider = source.provider,
             id = id,
@@ -58,18 +62,6 @@ internal class CatalogBuild {
             contextWindow = contextWindow,
             source = listing.source,
         )
-    }
-
-    private fun fallbackDescription(provider: String, contextWindow: Long, levels: List<String>): String {
-        if (!provider.equals(ANTIGRAVITY_KEY, ignoreCase = true)) return ""
-        val window = when {
-            contextWindow >= ONE_MILLION_WINDOW -> "1M context window"
-            contextWindow >= ONE_THOUSAND_WINDOW -> "${contextWindow / ONE_THOUSAND_WINDOW}K context window"
-            else -> null
-        }
-        val effort = "adjustable reasoning effort".takeIf { levels.isNotEmpty() }
-        val traits = listOfNotNull(window, effort).joinToString(" and ")
-        return if (traits.isEmpty()) "Antigravity model." else "Antigravity model with $traits."
     }
 
     private fun label(id: String, entry: ModelEntry): String {
@@ -115,8 +107,7 @@ private const val DEFAULT_REASONING_LEVEL = "high"
 
 private data class ResolvedReasoning(val levels: List<String>, val defaultLevel: String?, val reasons: Boolean)
 
-private class CatalogReasoning {
-    private val tiers = AnthropicTiers()
+private class CatalogReasoning(private val metadata: CatalogMetadata) {
 
     /** [id]'s reasoning levels, from the first that names any: its provider's list, the provider's declared
      *  vocabulary, else low, medium and high. Every model has levels, whatever its list says or leaves out, but one
@@ -125,7 +116,7 @@ private class CatalogReasoning {
         if (source.reasoningEffort == false) return ResolvedReasoning(emptyList(), null, reasons = false)
         val declared = source.effortVocabulary?.takeIf { declaredMatches(it, id) }
         // One of Claude's own models keeps what its list says: Claude Code and Desktop hold its ladder themselves.
-        val presumed = source.reasoningEffort == true || listing.reasons || tiers.modelOf(id) == null
+        val presumed = source.reasoningEffort == true || listing.reasons || !metadata.nativeEffort(id)
         val fallbackLevels = DEFAULT_REASONING_LEVELS.takeIf { presumed }.orEmpty()
         val levels = listing.efforts
             .ifEmpty { declared?.let { declaredLevels(it, id) }.orEmpty() }
@@ -156,9 +147,3 @@ private class CatalogReasoning {
             .sortedBy { EFFORT_LADDER.indexOf(it).takeIf { rank -> rank >= 0 } ?: EFFORT_LADDER.size }
     }
 }
-
-// Context window threshold for formatting 1M windows in fallback Antigravity descriptions.
-private const val ONE_MILLION_WINDOW: Long = 1_000_000L
-
-// Context window divisor for formatting K-token windows in fallback Antigravity descriptions.
-private const val ONE_THOUSAND_WINDOW: Long = 1_000L

@@ -44,7 +44,7 @@ import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvi
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.credentials.HeldToken
-import splice.upstream.credentials.RenewalStage
+import splice.upstream.credentials.RefreshExchange
 import splice.upstream.credentials.RenewalWindows
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Path
@@ -104,9 +104,7 @@ public class GrokAuthProvider(
         clock,
         log,
         prefetchScope,
-        RenewalStage { prior ->
-            authFile.refreshLocked(prior, PersistRotation { rt, tokens, access -> persistRotation(rt, tokens, access) })
-        },
+        RefreshExchange(refreshCall, { it.accessToken }) { authJson.renewalPair(::persistRotation) },
     )
 
     private val authJson = GrokAuthJson(
@@ -121,7 +119,7 @@ public class GrokAuthProvider(
 
     private fun synthesizeExpiry(mtimeMs: Long, nowMs: Long): Long =
         CredentialExpiry.synthesizedExpiryMs(mtimeMs, nowMs)
-    private val authFile = GrokAuthDescribe(authPath, authJson, renewal, refreshCall)
+    private val authFile = GrokAuthDescribe(authPath, authJson, renewal)
 
     private val forbidden = GrokForbidden(authJson, clock, log)
 

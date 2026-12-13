@@ -69,6 +69,7 @@ internal object ConsoleWiring {
         srv.ports.traceDir = statePaths.traceDir
         srv.ports.turnStatistics = statePaths
         srv.ports.wires = console.wires
+        srv.ports.turns.providerTraces = console.providerTraces
         srv.ports.turns.live = console.liveTurns
         srv.ports.turns.replies = console.replies
     }

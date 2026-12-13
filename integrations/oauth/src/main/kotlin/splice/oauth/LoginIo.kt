@@ -159,6 +159,28 @@ internal class LoginIo(
 
     private val loginJson = Json { ignoreUnknownKeys = true }
 
+    /** Only an authored diagnosis crosses into the console. Extra CLI detail never enters a login record. */
+    internal fun failed(
+        account: OAuthLoginAccount?,
+        reason: String,
+        terminal: String = "splice: $reason",
+        kind: OAuthLoginRefusal = OAuthLoginRefusal.NOT_COMPLETED,
+    ) {
+        account?.recordRefusal(reason, kind)
+        output.line(terminal)
+    }
+
+    internal fun exchangeError(account: OAuthLoginAccount?, operation: String, failure: Throwable) {
+        val network = failure is java.io.IOException
+        val why = if (network) "could not reach the provider" else "could not read the provider's response"
+        failed(
+            account,
+            "$operation: $why",
+            "splice: $operation: ${SafeFailureText.render(failure)}",
+            if (network) OAuthLoginRefusal.NETWORK else OAuthLoginRefusal.NOT_COMPLETED,
+        )
+    }
+
     /** Best-effort open of a URL in the operator's default browser; false when unsupported/failed. */
     internal fun openBrowser(url: String): Boolean = browser.open(url)
 
@@ -197,7 +219,7 @@ internal class LoginIo(
         }.getOrNull()
         val token = parsed?.let(::accessTokenOf)
         if (token.isNullOrBlank()) {
-            output.line("splice: token endpoint returned no access token; NOT signed in, nothing written")
+            failed(account, "token endpoint returned no access token; NOT signed in, nothing written")
             return false
         }
         val target = Cancellables.runCatchingCancellable {
@@ -213,8 +235,7 @@ internal class LoginIo(
         }.getOrElse { failure ->
             val refused = failure as? OAuthAccountRefused
             val reason = refused?.reason ?: "credential persistence error: ${SafeFailureText.render(failure)}"
-            account?.recordRefusal(reason, refused?.kind ?: OAuthLoginRefusal.DISK)
-            output.line("splice: $reason")
+            failed(account, reason, kind = refused?.kind ?: OAuthLoginRefusal.DISK)
             null
         } ?: return false
         output.line("splice: signed in; credentials written to $target")
@@ -246,7 +267,7 @@ internal class LoginIo(
     private fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {
         val label = account.resolvedLabel(parsed)
         if (label.isNullOrBlank()) {
-            output.line("splice: token endpoint returned no stable account id; NOT signed in, nothing written")
+            failed(account, "token endpoint returned no stable account id; NOT signed in, nothing written")
             return null
         }
         val files = OAuthAccountFiles(loginJson)

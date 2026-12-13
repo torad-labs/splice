@@ -48,12 +48,14 @@ public class HeadServer(
     voiceFacts: VoiceFacts = VoiceFacts(),
     /** The caller's headers its provider's forward_headers names, which ride upstream on every turn (Nov 14, 2026). */
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
+    /** Only this listener may hand a request for a different model to another head. */
+    others: OtherHeads? = null,
 ) : Head {
 
     /** Everything a provider's turn needs, which a gateway's provider runtime builds too (TurnService). The turn path
      *  reads the call's headers through [CallerHeaders], the same forwarding the door below decides on, so what the door
      *  lets in and what rides upstream cannot disagree. */
-    private val turns = TurnService(provider, deps, voiceFacts, CallerHeaders(deps, forwarded))
+    private val turns = TurnRuntimeInputs(provider, deps, voiceFacts, forwarded).forListener(others)
 
     internal val compactionReplay get() = turns.compactionReplay
 

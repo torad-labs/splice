@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":integrations-upstream"))
     implementation(project(":integrations-dialects-openai-responses"))
+    implementation(project(":integrations-providers-openai-structured-output"))
     implementation(project(":integrations-dialects-openai-chat"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.cio)

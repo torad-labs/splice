@@ -60,7 +60,6 @@ import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
 import splice.core.topology.catalog.FirstModelSelection
 import splice.core.topology.gateway.GatewayMoveChecks
-import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.topology.gateway.HeadFallbacks
 import splice.core.topology.toml.TomlKeys
 import splice.core.topology.toml.TomlPatch
@@ -577,10 +576,8 @@ private class TopologyChecks(
         HeadCatalogStatics.refusal(head)?.let { why ->
             TopologyFinding("heads.$key.${why.field}", "${why.detail}; correct the value")
         }
-    } + HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
-        val route = GatewayProviderRoute(key, provider).assembly
-        FirstModelSelection(route).refusal(provider, key in topology.server.upstreams)
-            ?.let { TopologyFinding("providers.$key", it) }
+    } + HeadFallbacks(topology).routes().mapNotNull { (key, route) ->
+        route.staticRefusal()?.let { TopologyFinding("providers.$key", it) }
     } + topology.heads.mapNotNull { (key, head) ->
         val provider = topology.providers[head.provider] ?: return@mapNotNull null
         FirstModelSelection(head.servedOn(provider)).refusal(provider, head.provider in topology.server.upstreams)
@@ -588,9 +585,8 @@ private class TopologyChecks(
     }
 
     private fun rosters(): List<TopologyFinding> =
-        HeadFallbacks(topology).providers().mapNotNull { (key, provider) ->
-            val refusal = GatewayProviderRoute(key, provider, key in topology.server.upstreams).rosterRefusal()
-            refusal?.let { TopologyFinding("providers.$key.model_slots", it) }
+        HeadFallbacks(topology).routes().mapNotNull { (key, route) ->
+            route.rosterRefusal()?.let { TopologyFinding("providers.$key.model_slots", it) }
         } + topology.heads.mapNotNull { (key, head) ->
             topology.providers[head.provider]?.let { provider ->
                 val pooled = head.provider in topology.server.upstreams && !provider.discovery.disabledByExclude

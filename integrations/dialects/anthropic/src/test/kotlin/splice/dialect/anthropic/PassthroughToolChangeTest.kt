@@ -291,6 +291,44 @@ class PassthroughToolChangeTest {
     }
 
     @Test
+    fun `a nested search restores the exact added definition without its deferral`() {
+        val definition = JsonObject(
+            tool("lookup", setOf("query"), deferred = true) + ("future_field" to words("keep this")),
+        )
+        val addition = buildJsonObject {
+            put("type", "tool_addition")
+            putJsonObject("tool") {
+                put("type", "tool_definition")
+                put("definition", definition)
+            }
+        }
+        val removal = buildJsonObject {
+            put("type", "tool_removal")
+            putJsonObject("tool") { put("name", "lookup") }
+        }
+        val start = turn("user", JsonPrimitive("Start"))
+        val added = turn("system", JsonArray(listOf(words("Added"), addition)))
+        val removed = turn("system", JsonArray(listOf(words("Removed"), removal)))
+        val (deferred, _) = built(capped, changeRequest(emptyList(), listOf(start, added)))
+        assertEquals(definition, deferred.getValue("tools").jsonArray.single())
+        val (withdrawn, _) = built(capped, changeRequest(emptyList(), listOf(start, added, removed)))
+        assertEquals(JsonArray(emptyList()), withdrawn["tools"])
+
+        val found = buildJsonObject {
+            put("type", "tool_reference")
+            put("tool_name", "lookup")
+        }
+        fun result(id: String, child: JsonObject): JsonObject = buildJsonObject {
+            put("type", "tool_result")
+            put("tool_use_id", id)
+            put("content", JsonArray(listOf(child)))
+        }
+        val search = turn("user", JsonArray(listOf(result("outer", result("inner", found)))))
+        val (loaded, _) = built(capped, changeRequest(emptyList(), listOf(start, added, removed, search)))
+        assertEquals(JsonObject(definition - DEFER), loaded.getValue("tools").jsonArray.single())
+    }
+
+    @Test
     fun `a head whose upstream reads the change blocks gets the client's tools as sent`() {
         val random = Random(2027)
         repeat(RUNS) {

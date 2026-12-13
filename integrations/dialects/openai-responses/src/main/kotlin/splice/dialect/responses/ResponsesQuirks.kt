@@ -190,53 +190,12 @@ public data class ResponsesQuirks(
     /** Request-control semantics that only an upstream profile can state. */
     val request: ResponsesRequestControlQuirks = ResponsesRequestControlQuirks(),
 ) {
-    // ── TOML overlays ────────────────────────────────────────────────────────
-    // All five were file-level extensions on this type, spread across three files because
-    // ResponsesRequestBuilder.kt used to sit at detekt's per-FILE TooManyFunctions ceiling. Kotlin
-    // main sources carry no top-level functions, so they are members now — and since the receiver
-    // was always a ResponsesQuirks, every call site is unchanged; consumers only drop the import.
-
-    /**
-     * Overlay the TOML `[providers.*.quirks]` primitives onto a provider's base profile so the parsed
-     * table is REAL, not decorative (audit 2026-07-18: five of seven quirks were hard-coded and
-     * ignored). Unset TOML fields keep the base value.
-     */
-    // NB: TOML's effort_ceiling is deliberately NOT an overlay input — the effort LADDER (CODEX/GROK)
-    // already clamps the ceiling per provider; accepting a dead parameter here would just lie.
-    public fun withToml(
-        store: Boolean? = null,
-        cacheKey: String? = null,
-        summaryField: Boolean? = null,
-        toolChoice: Boolean? = null,
-    ): ResponsesQuirks = copy(
-        backend = backend.copy(
-            store = store ?: backend.store,
-            promptCache = backend.promptCache.copy(
-                key = when (cacheKey) {
-                    "session-id" -> CacheKeyStrategy.SESSION_ID
-                    "off" -> CacheKeyStrategy.OFF
-                    "first-message-hash" -> CacheKeyStrategy.FIRST_MESSAGE_HASH
-                    else -> backend.promptCache.key
-                },
-            ),
-        ),
-        reasoning = reasoning.copy(supportsSummary = summaryField ?: reasoning.supportsSummary),
-        tools = tools.copy(emitToolChoice = toolChoice ?: tools.emitToolChoice),
-    )
-
-    /** RC-5 overlay, chained after [withToml] (which sits at detekt's complexity ceiling). */
-    public fun withReasoningCacheToml(reasoningCache: Boolean?): ResponsesQuirks =
-        copy(roundTrip = roundTrip.copy(reasoningCache = reasoningCache ?: roundTrip.reasoningCache))
-
-    /** parallel_tool_calls overlay (2026-07-31), chained like [withReasoningCacheToml] for the same
-     *  reason. NULLABLE — absent TOML keeps the provider's own default, so the overlay can never stomp
-     *  it. */
+    // Single-setting copies for callers constructing profiles directly. The app resolves TOML against the
+    // provider's base profile in one pass; the dialect consumes only effective settings.
     public fun withParallelToolCallsToml(parallelToolCalls: Boolean?): ResponsesQuirks =
         copy(lite = lite.copy(liteParallelToolCalls = parallelToolCalls ?: lite.liteParallelToolCalls))
 
-    /** Apply the assembly-resolved tool policy. An absent table preserves Muse's hosted base;
-     *  an explicit opt-out or daemon-wide kill switch passes null. Chained after [withToml]
-     *  because that function already sits at the complexity ceiling. */
+    /** A null policy disables tool deferral. */
     public fun withToolSurfaceToml(policy: ToolDeferralPolicy?): ResponsesQuirks =
         copy(tools = tools.copy(toolSurface = policy))
 
@@ -248,19 +207,9 @@ public data class ResponsesQuirks(
     public fun withWebSocketPrefillToml(webSocketPrefill: Boolean?): ResponsesQuirks =
         copy(backend = backend.copy(webSocketPrefill = webSocketPrefill ?: backend.webSocketPrefill))
 
-    /** The [defaults] knobs wsIdleCloseMs and wsMaxAgeMs, read by the app overlay. */
-    public fun withWebSocketLifetime(idleCloseMs: Long, maxAgeMs: Long): ResponsesQuirks =
-        copy(backend = backend.copy(webSocketIdleCloseMs = idleCloseMs, webSocketMaxAgeMs = maxAgeMs))
-
-    /** The delivery mode sent as stream_options.reasoning_summary_delivery; null omits the field.
-     *  The TOML reading (absent keeps the provider default, `off` omits) is the app overlay's, because
-     *  a dialect does not import the topology (HD-9). */
+    /** The delivery mode sent as stream_options.reasoning_summary_delivery; null omits the field. */
     public fun withSummaryDelivery(wire: String?): ResponsesQuirks =
         copy(reasoning = reasoning.copy(summaryDelivery = wire))
-
-    /** The head's `verbosity` setting, read by the app overlay. Null keeps the provider's own (none). */
-    public fun withTextVerbosity(verbosity: String?): ResponsesQuirks =
-        copy(request = request.copy(textVerbosity = verbosity ?: request.textVerbosity))
 
     /** The backend's model list, wired by the provider that owns one: see [ResponsesLiteQuirks.listedModels]. */
     public fun withListedLite(listed: ResponsesListedLite): ResponsesQuirks =

@@ -14,46 +14,45 @@ window.SETTINGS_LIVE = (() => {
   const SEC = 1000, MIN = 60000, HR = 3600000, MB = 1048576, DAY = 864e5, ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const enc = encodeURIComponent;
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
-  const dur = ms => (ms >= HR ? `${+(ms / HR).toFixed(1)} h` : ms >= 2 * MIN || ms % MIN === 0 ? `${+(ms / MIN).toFixed(1)} min` : `${Math.round(ms / SEC)} s`);
+  const dur = ms => (ms == null ? '—' : ms >= HR ? `${+(ms / HR).toFixed(1)} h` : ms >= 2 * MIN || ms % MIN === 0 ? `${+(ms / MIN).toFixed(1)} min` : `${Math.round(ms / SEC)} s`);
   const exact = ms => { const m = Math.floor(ms / MIN), s = Math.round((ms % MIN) / SEC); return m ? `${m} min${s ? ` ${s} s` : ''}` : `${s} s`; };
   const bytes = b => (b == null ? '—' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
   const steps = (vs, f) => vs.map(v => ({ v, label: f(v) }));
   const days = d => (d === 'forever' ? 'Forever' : d === 0 ? 'Today' : d === 1 ? '1 day' : d === 365 ? '1 year' : `${d} days`);
 
-  /* the settings the page places, each with splice's default, and the ones it leaves to Providers */
-  const DEFAULTS = {
-    effort: 'high', summary: 'detailed', showReasoning: 'text', progressLine: true, replayReasoning: true, verbosity: null,
-    firstByteTimeoutMs: 90 * SEC, streamIdleMs: 90 * SEC, stallReanchorMs: 20 * SEC, upstreamTimeoutMs: 30 * MIN,
-    maxInflight: 12, maxQueued: 512, maxRequestBytes: 32 * MB, requestReadTimeoutMs: 30 * SEC, ingressReadIdleMs: 30 * SEC, materializationHeapBytes: 0,
-    usageWarnPct: 80, budgetDefaultAction: 'warn', quotaPoll: 'auto', quotaPollIntervalMs: 5 * MIN, usageWarnTokens5h: 0,
-    mcpMaxServers: 32, mcpIdleTimeoutMs: 30 * MIN, mcpRequestTimeoutMs: 30 * MIN, mcpInitializeTimeoutMs: 60 * SEC,
-    projectsFolders: '', statuslineGitRoots: '',
-    transcriptView: true, historyRetentionDays: 35, traceRetentionDays: 7, keepTranscriptCopies: true, transcriptCopyDays: 30, activityRetentionDays: 90,
-    messageEdges: true, keepCompactionSummaries: true, keepCodeModeWork: true, traceMaxBodyChars: 16 * MB, perfCollectionEnabled: true, perfArchiveRetentionDays: 90,
-    debug: false, controlPort: 3096, supervisorUnit: 'splice.service', mcpSlice: 'app-mcp.slice', activityStoreHeads: '*',
-    telemetryPrometheusEnabled: false, telemetryOtlpEndpoint: '', telemetryOtlpProtocol: 'http/protobuf', telemetryOtlpSignals: '', telemetryOtlpHeaders: '{}',
-  };
+  /* Settings owns the selection and search order, not the defaults. Other knobs belong to Providers. */
+  const SETTINGS = [
+    'effort', 'summary', 'showReasoning', 'progressLine', 'replayReasoning', 'verbosity',
+    'firstByteTimeoutMs', 'streamIdleMs', 'stallReanchorMs', 'upstreamTimeoutMs',
+    'maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes',
+    'usageWarnPct', 'budgetDefaultAction', 'quotaPoll', 'quotaPollIntervalMs', 'usageWarnTokens5h',
+    'mcpMaxServers', 'mcpIdleTimeoutMs', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs',
+    'projectsFolders', 'statuslineGitRoots',
+    'transcriptView', 'historyRetentionDays', 'traceRetentionDays', 'keepTranscriptCopies', 'transcriptCopyDays', 'activityRetentionDays',
+    'messageEdges', 'keepCompactionSummaries', 'keepCodeModeWork', 'traceMaxBodyChars', 'perfCollectionEnabled', 'perfArchiveRetentionDays',
+    'debug', 'controlPort', 'supervisorUnit', 'mcpSlice', 'activityStoreHeads',
+    'telemetryPrometheusEnabled', 'telemetryOtlpEndpoint', 'telemetryOtlpProtocol', 'telemetryOtlpSignals', 'telemetryOtlpHeaders',
+  ];
   const OFF = { quotaPoll: 'off', keepTranscriptCopies: false, perfCollectionEnabled: false };
   const ON = { quotaPoll: 'auto', keepTranscriptCopies: true, perfCollectionEnabled: true };
   const PENDING_KEY = 'splice-settings-at-restart';
 
   const S = { configRead: false, fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
     data: { stores: [] }, projects: { list: [], folders: [] }, alerts: { command: null, desktop: false, webhook: null }, version: { installed: null, previous: null, latest: null },
-    paths: {}, running: { requests: 0, cutRequests: 0, sessions: 0 }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null, history: null,
+    paths: {}, running: { requests: 0, cutRequests: 0, sessions: 0 }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
     // the modes splice carries, as GET /api/modes lists them (modes/README.md); null until read, or when splice did not answer
     modes: null };
-  const K = {};
+  let K = {};
   S.knob = key => K[key];
   const valueOf = (k, cmd) => (!k ? null : cmd && cmd in k.own ? k.own[cmd] : k.value);
   S.valueOf = (key, cmd) => valueOf(K[key], cmd);
-  S.isDefault = (key, cmd) => (cmd ? !(cmd in K[key].own) : K[key].scope === 'default');
+  S.isDefault = (key, cmd) => (cmd ? !(cmd in K[key].own) : K[key].scope && K[key].scope === 'default');
   /** where a value comes from, at rest: nothing for splice's default */
   S.sourceWord = (key, cmd) => {
     const k = K[key]; if (!k) return '';
-    if (!S.configRead) return 'Settings did not load';
-    if (cmd) return cmd in k.own ? 'Changed' : '';
-    if (k.scope === 'env') return 'Your shell' + (k.envNames && k.envNames[0] ? ` · ${k.envNames[0]}` : '');
-    return { file: 'Changed', runtime: 'Changed', toml: 'splice.toml', head: 'splice.toml', default: '' }[k.scope] || '';
+    const source = cmd && cmd in k.own ? k.sources[cmd] : k.scope;
+    if (source === 'env') return k.envName ? `Your shell · ${k.envName}` : 'Your shell';
+    return { file: 'Saved file', runtime: 'Runtime', toml: 'splice.toml', head: 'This command', provider: 'Provider' }[source] || '';
   };
 
   /* ---------- changes that wait for a restart, kept for this tab until splice restarts ---------- */
@@ -61,21 +60,49 @@ window.SETTINGS_LIVE = (() => {
   try { pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) || '[]'); } catch (err) { API.recordError('settings.loadPending', err); pending = []; }
   const keepPending = () => { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (err) { API.recordError('settings.savePending', err); } };
   S.pending = () => pending;
-  S.changes = [];
+  // A refresh replaces the whole snapshot. Replay only writes acknowledged since that refresh began.
+  let duringRead;
+  function confirm(change) {
+    apply(change);
+    duringRead?.push(change);
+  }
+  const historyKnob = (value, def, scope) => ({ key: 'historyRetentionDays', def, value, scope, own: {}, restart: false, editable: true });
+  function apply({ key, cmd, to, shared }) {
+    // A successful history PUT confirms the window even if the inventory GET failed. It says nothing about bytes held.
+    if (key === 'historyRetentionDays') { K[key] = historyKnob(to, K[key]?.def, 'file'); return; }
+    const k = K[key];
+    if (!k) return; // a failed or incomplete read removed this control
+    if (!cmd) { k.value = to; k.scope = 'runtime'; return; }
+    for (const { key: head, provider } of S.commands) {
+      if (head !== cmd) {
+        const member = shared && (shared.commands?.includes(head) ?? (provider && provider === shared.key));
+        // A write clears the selected command's pin, never a sibling's. Unknown isn't inheritance.
+        if (!member || (k.sources[head] !== 'provider' && k.sources[head] !== 'global')) continue;
+      }
+      if (to === null) { delete k.own[head]; k.sources[head] = 'global'; }
+      else { k.own[head] = to; k.sources[head] = shared ? 'provider' : 'head'; }
+    }
+  }
 
   /** save one value, for one command when [cmd] is given (null clears that command's own). The daemon's answer:
    *  { state: 'applied' | 'restart' | 'refused', why? } */
   S.save = async (key, to, cmd = null) => {
-    const k = K[key], from = valueOf(k, cmd);
+    const needsRestart = K[key]?.restart;
     const res = await API.patch('/api/config' + (cmd ? '?head=' + enc(cmd) : ''), { [key]: to });
     if (!res.ok) return { state: 'refused', why: why(res) };
     const rejected = res.body && res.body.rejected && res.body.rejected[key];
     if (rejected) return { state: 'refused', why: typeof rejected === 'string' ? rejected : rejected.reason || 'Not saved' };
-    if (cmd) { if (to === null) delete k.own[cmd]; else k.own[cmd] = to; } else { k.value = to; k.scope = 'file'; }
-    const restart = (res.body && (res.body.restart_required || []).includes(key)) || k.restart;
-    if (restart) { pending = pending.filter(c => !(c.key === key && c.cmd === cmd)); pending.push({ key, cmd, to }); keepPending(); }
-    S.changes.unshift({ key, cmd, from, to, at: Date.now() });
-    return { state: restart ? 'restart' : 'applied' };
+    const provider = res.body?.provider;
+    const shared = cmd && provider?.knobs?.includes(key) ? provider : null;
+    confirm({ key, cmd, to, shared });
+    const restart = res.body?.restart_required?.includes(key) || needsRestart;
+    if (restart) {
+      pending = pending.filter(c => c.key !== key || (shared ? c.provider !== provider.key : c.cmd !== cmd));
+      pending.push({ key, cmd, to, provider: shared ? provider.key : undefined }); keepPending();
+    }
+    if (restart) return { state: 'restart' };
+    const word = cmd && provider ? (shared ? 'Provider' : 'Command') + (to === null ? ' reset' : ' saved') : undefined;
+    return { state: 'applied', word };
   };
   /** a two-setting item (an on switch and its value) read as one value: 'off' or the value */
   S.comboValue = keys => (S.valueOf(keys[0]) === OFF[keys[0]] ? 'off' : S.valueOf(keys[1]));
@@ -248,7 +275,9 @@ window.SETTINGS_LIVE = (() => {
   S.shortenHistory = async (v, cutoff) => {
     const res = await API.put('/api/history', cutoff == null ? { days: v } : { days: v, delete_before_epoch_ms: cutoff });
     if (!res.ok) return { state: 'refused', why: why(res) };
-    K.historyRetentionDays.value = v; K.historyRetentionDays.scope = 'file';
+    if (cutoff != null) await S.read(); // refresh the inventory after deletion, before applying the confirmed window
+    confirm({ key: 'historyRetentionDays', to: v });
+    S.knobs = Object.values(K);
     return { state: 'applied' };
   };
   S.checkVersion = async () => { const res = await API.post('/api/upgrade/check', {}); if (res.ok) readVersion(res.body); return res.ok ? { state: 'applied' } : { state: 'refused', why: why(res) }; };
@@ -270,7 +299,7 @@ window.SETTINGS_LIVE = (() => {
 
   /* ---------- the page's deck: every word it shows, and how settings group (prototype settings/deck.ts) ---------- */
   function deck() {
-    const wk = Object.values(S.week), sum = f => (wk.length ? wk.reduce((n, w) => n + (f(w) || 0), 0) : null);
+    const wk = Object.values(S.week), sum = f => (wk.length && wk.every(w => f(w) != null) ? wk.reduce((n, w) => n + f(w), 0) : null);
     const longest = wk.length ? Math.max(0, ...wk.map(w => w.longestSilenceMs || 0)) : null;
     const busy = Object.entries(S.week).filter(([, w]) => w.peakToday > 0).sort((a, b) => b[1].peakToday - a[1].peakToday);
     const store = id => S.data.stores.find(s => s.id === id) || {};
@@ -386,36 +415,73 @@ window.SETTINGS_LIVE = (() => {
     return { requests: n('allweek'), cutByRestart: n('restarted'), gaveUp: n('gaveup'), waitedInLine: n('queued'), silentOverLimit: n('waited'),
       longestSilenceMs: (at('waited') || {}).longest_silence_ms ?? null, peakToday: held ? held.peak : null, peakAt: held ? held.at : null };
   }
+  async function readKnobs(cfg, history, commands, topology) {
+    const { effective, knobs, layers } = cfg || {};
+    const { defaults, perHead } = layers || {};
+    // perHead merges local and inherited values. Topology names their owners, even when values match.
+    const overrides = await Promise.all((perHead ? commands : []).map(async ({ key: cmd, provider }) => {
+      const values = perHead[cmd] || {}, sources = {};
+      const local = topology?.heads?.[cmd]?.overrides, pool = topology?.providers?.[provider]?.overrides;
+      const keys = Object.keys(values).filter(k => SETTINGS.includes(k));
+      for (const k of keys) {
+        if (local && Object.hasOwn(local, k)) sources[k] = 'head';
+        else if (pool && Object.hasOwn(pool, k)) sources[k] = 'provider';
+      }
+      // A missing or stale topology may leave a merged value unexplained. Only an explicit source can resolve it.
+      if (keys.some(k => !sources[k] && knobs?.[k]?.command_target != null)) {
+        const view = await get('/api/config?head=' + enc(cmd));
+        for (const k of keys) sources[k] ??= view?.knobs?.[k]?.source;
+      }
+      return { cmd, values, sources };
+    }));
+    const next = {};
+    for (const key of SETTINGS) {
+      const d = knobs?.[key], def = defaults?.[key], scope = d?.source ?? d?.scope;
+      // The resolved window belongs to /api/history, even when the config knob is unset.
+      if (key === 'historyRetentionDays') {
+        const w = history?.window;
+        if (w?.forever || Number.isFinite(w?.days)) {
+          next[key] = historyKnob(w.forever ? 'forever' : w.days, def, scope);
+        }
+        continue;
+      }
+      // Null is an explicit choice. Only the daemon's default scope can fill an absent value.
+      let value = d?.value;
+      if (value === undefined) value = effective?.[key];
+      if (value === undefined && effective && scope === 'default') value = def;
+      if (value === undefined) continue;
+      const own = {}, sources = {};
+      for (const o of overrides) {
+        if (!(key in o.values)) { sources[o.cmd] = 'global'; continue; }
+        own[o.cmd] = o.values[key];
+        sources[o.cmd] = o.sources[key];
+      }
+      next[key] = { key, def, value, scope, own, sources, restart: d?.disposition === 'restart',
+        editable: d?.editable !== false, readOnlyWhy: d?.read_only_reason, envName: d?.env_name, target: d?.command_target };
+    }
+    return next;
+  }
   S.read = async () => {
+    const changes = duringRead = [];
     const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, hrRes] = await Promise.all([
       ...['/api/config', '/api/heads', '/api/alerts', '/api/upgrade', '/api/sessions',
         '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run'].map(get),
       API.get('/api/mcp/harnesses'),
     ]);
-    if (!cfg) return false;
-    // a splice that answers without its settings is drawn at splice's defaults, every row saying they were not read
-    S.configRead = !!(cfg.effective && typeof cfg.effective === 'object');
-    if (!S.configRead) cfg.effective = { ...DEFAULTS };
-    const per = (cfg.layers && cfg.layers.perHead) || {};
-    for (const [key, def] of Object.entries(DEFAULTS)) {
-      const d = (cfg.knobs && cfg.knobs[key]) || null;
-      if (!d && !(cfg.effective && key in cfg.effective)) continue;   // a setting this splice does not have is not drawn
-      const own = {};
-      for (const [cmd, o] of Object.entries(per)) if (o && key in o) own[cmd] = o[key];
-      const k = K[key] || (K[key] = { key, def, own });
-      Object.assign(k, { value: d && d.value !== undefined ? d.value : cfg.effective && key in cfg.effective ? cfg.effective[key] : def, scope: (d && d.scope) || 'default',
-        restart: !!d && d.disposition === 'restart', editable: !d || d.editable !== false, readOnlyWhy: d && (d.read_only_reason || null), envNames: (d && d.env_names) || null, own });
-    }
-    // usage history's window is history's own (GET /api/history window, PUT /api/history), not a /api/config value
-    if (hist && hist.window && typeof hist.window === 'object') {
-      const k = K.historyRetentionDays || (K.historyRetentionDays = { key: 'historyRetentionDays', def: DEFAULTS.historyRetentionDays, own: {}, scope: 'default' });
-      Object.assign(k, { value: hist.window.forever ? 'forever' : hist.window.days, restart: false, editable: true, readOnlyWhy: null, envNames: null });
-    }
+    const topology = topo?.stale ? null : topo?.topology;
+    const commands = (hd?.heads || []).map(x => ({ key: x.key, provider: topology?.heads?.[x.key]?.provider,
+      label: x.label || x.key, gate: x.gate || {}, handsOver: x.hands_over !== false }));
+    const next = await readKnobs(cfg, hist, commands, topology);
+    if (duringRead !== changes) return false;
+    duringRead = null;
+    S.commands = commands;
+    K = next;
+    changes.forEach(apply);
     S.knobs = Object.values(K);
+    S.configRead = cfg && S.knobs.some(k => k.key !== 'historyRetentionDays');
     const cfgOf = (key, cmd) => S.valueOf(key, cmd);
     S.restartState = { status: (rst && rst.status) || 'idle', handsOver: !!(rst && rst.hands_over), drainMs: (rst && rst.drain_ms) ?? null, compactions: (rst && rst.compactions) || 0 };
     S.upgradeRun = (upr && upr.run) || null;
-    S.commands = ((hd && hd.heads) || []).map(x => ({ key: x.key, label: x.label || x.key, gate: x.gate || {}, handsOver: x.hands_over !== false }));
     S.running.requests = S.commands.reduce((n, c) => n + (c.gate.inflight || 0), 0);
     S.running.cutRequests = S.restartState.handsOver ? S.commands.filter(c => !c.handsOver).reduce((n, c) => n + (c.gate.inflight || 0), 0) : S.running.requests;
     S.running.sessions = ((ss && ss.sessions) || []).filter(s => s.availability === 'live').length;
@@ -425,7 +491,7 @@ window.SETTINGS_LIVE = (() => {
     S.alerts.command = daemon.alert_command ? true : null;
     readVersion(up);
     S.modes = modes && Array.isArray(modes.modes) ? modes.modes : null;
-    S.paths = (cfg.paths && typeof cfg.paths === 'object') ? cfg.paths : {};
+    S.paths = (cfg?.paths && typeof cfg.paths === 'object') ? cfg.paths : {};
     const mcpShared = daemon.mcp_share !== false && daemon.mcp_hosting !== false && !(mcp && mcp.hosting === false);
     const nextHarnesses = hrRes && hrRes.ok && hrRes.body ? hrRes.body : hrRes && hrRes.status === 404 ? null : S.mcp.harnesses;
     if (mem) S.mcp = { shared: mcpShared, sessions: mem.sessions ?? null, bytesNow: mem.bytes_now ?? null, bytesIfShared: mem.bytes_if_shared ?? null,
@@ -433,7 +499,6 @@ window.SETTINGS_LIVE = (() => {
       harnesses: nextHarnesses };
     else S.mcp = { ...S.mcp, shared: mcpShared, harnesses: nextHarnesses };
     const st = (stores && stores.stores) || {};
-    S.history = hist;
     S.data.stores = [
       hist && hist.held ? { id: 'history', bytes: hist.held.bytes, items: hist.held.turns, itemWord: 'requests', oldest: hist.held.oldest_epoch_ms, knob: 'historyRetentionDays' } : null,
       st.transcript_copies ? { id: 'transcript_copies', bytes: st.transcript_copies.bytes, items: st.transcript_copies.files, itemWord: 'backups', oldest: st.transcript_copies.oldest_epoch_ms, knob: 'transcriptCopyDays' } : null,
@@ -448,7 +513,7 @@ window.SETTINGS_LIVE = (() => {
     S.projects = { list: list.map(p => ({ name: p.name, root: p.root })), folders: (pr && pr.folders) || [], candidates: parents };
     S.deck = deck();
     readWeekAll(cfgOf);
-    return true;
+    return !!cfg;
   };
   let onWeek = () => {};
   S.onWeek = fn => { onWeek = fn; };

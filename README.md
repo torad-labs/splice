@@ -169,6 +169,8 @@ splice follows SemVer and is still `0.x`: a patch release never breaks a stable 
 
 ## Development
 
+Use the [contributor map](docs/wiki/architecture-and-troubleshooting.md#layout) to trace a request or find where to change a provider, setting or protocol.
+
 ```bash
 bun install --frozen-lockfile
 npm run gate   # Gradle, walls, hook tests, oracle/conformance replay, release rehearsal

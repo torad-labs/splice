@@ -26,38 +26,22 @@ package splice.dialect.anthropic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.serialization.json.JsonObject
-import splice.core.failure.FailureCause
-import splice.core.failure.FailureEvidence
-import splice.core.failure.Moment
-import splice.core.failure.Position
-import splice.core.failure.Tear
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
-import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
+import splice.upstream.failure.StreamFailures
 import splice.upstream.failure.TerminalStates
-import splice.upstream.retry.FIRST_OUTPUT_TIER
-import splice.upstream.retry.MID_OUTPUT_TIER
-import splice.upstream.retry.MS_PER_S
-import splice.upstream.retry.WatchdogFired
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BufferCapacity
-import java.io.IOException
-import java.util.concurrent.CancellationException
 
 public class PassthroughStreamTranslator(
     private val ctx: PassthroughTurnContext,
     private val quirks: PassthroughQuirks,
     names: ToolNameShortener = ToolNameShortener(),
 ) : StreamTranslator {
-
-    /** V4-116: the unrecognised throwable the generic catch swallowed, if any. Recorded rather than
-     *  turned into an outcome on the spot because the terminal decision must run AFTER `closeAll()`
-     *  — the wire has to be at a clean block boundary before anything says what happened. */
-    private var unexpected: RuntimeException? = null
 
     private val channels = PassthroughProseChannels()
     private val blocks = PassthroughBlockRegistry(ctx, quirks, channels, names)
@@ -68,140 +52,51 @@ public class PassthroughStreamTranslator(
     override fun prepareSink(sink: WireSink): Unit = sink.deferMessageStart()
 
     override suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome {
-        val streamAttempt = try {
-            Cancellables.runCatchingBestEffort {
-                upstream
-                    // NF-06: the shared runaway valve Chat already had. takeWhile (not a skip inside
-                    // collect) so the first breach CANCELS collection and Flow unwinds the upstream —
-                    // otherwise a still-streaming upstream keeps the turn slot and quota live until it
-                    // chooses to close, with every later event consumed and thrown away. Count the block
-                    // registry and tool arguments too — neither lives in the prose buffers.
-                    .takeWhile {
-                        val withinCapacity = !BufferCapacity.over(
-                            channels.textBuf.length,
-                            channels.thinkingBuf.length,
-                            toolIndexCount = blocks.trackedBlockCount,
-                            pendingArgsLen = blocks.bufferedToolArgsChars,
-                        )
-                        if (!withinCapacity) terminal.latchRunawayGuard()
-                        withinCapacity
-                    }
-                    .collect { evt -> router.onEvent(evt, sink) }
-            }
-        } catch (e: CancellationException) {
-            // Only a watchdog fire may swallow cancellation; a real cancel propagates.
-            if (ctx.watchdogFired() == null) throw e
-            Result.success(Unit)
+        val unexpected = StreamFailures.read(
+            canSettleCancellation = { ctx.watchdogFired() != null },
+            canSalvage = ::clientSawContent,
+            onIo = { HandledFailures.record("passthrough.stream_read_io", it) },
+        ) {
+            upstream
+                // NF-06: the shared runaway valve Chat already had. takeWhile (not a skip inside
+                // collect) so the first breach CANCELS collection and Flow unwinds the upstream —
+                // otherwise a still-streaming upstream keeps the turn slot and quota live until it
+                // chooses to close, with every later event consumed and thrown away. Count the block
+                // registry and tool arguments too — neither lives in the prose buffers.
+                .takeWhile {
+                    val withinCapacity = !BufferCapacity.over(
+                        channels.textBuf.length,
+                        channels.thinkingBuf.length,
+                        toolIndexCount = blocks.trackedBlockCount,
+                        pendingArgsLen = blocks.bufferedToolArgsChars,
+                    )
+                    if (!withinCapacity) terminal.latchRunawayGuard()
+                    withinCapacity
+                }
+                .collect { evt -> router.onEvent(evt, sink) }
         }
-        streamAttempt.exceptionOrNull()?.let(::handleStreamFailure)
         sink.closeAll()
-        return terminalOutcome()
+        return terminalOutcome(unexpected)
     }
 
-    private fun handleStreamFailure(failure: Throwable) {
-        when (failure) {
-            // stream read error: surface via the honest terminal decision, never a crash
-            is IOException -> HandledFailures.record("passthrough.stream_read_io", failure)
-            // V4-116, OPERATOR RULING 2026-09-18 "RETRY DEFAULT IS TOTAL": THE GENERIC FALLTHROUGH.
-            // Mid-stream runtime failures keep the round inside the translator so partial salvage survives;
-            // pre-content failures escape so upstream retry budgets and conn-reset provenance stay intact.
-            is RuntimeException -> {
-                if (!clientSawContent()) throw failure
-                unexpected = failure
-            }
-            else -> throw failure
-        }
-    }
-
-    // Ordering enforced by the shared spi.terminalPrecedence (a FINISHED turn beats a late
-    // watchdog fire — preferring watchdog here discarded successful kimi turns and burned quota).
-    private fun terminalOutcome(): TurnOutcome = TerminalStates(
+    private fun terminalOutcome(unexpected: RuntimeException?): TurnOutcome = TerminalStates(
         providerFailure = terminal.providerFailure()?.copy(salvagedUsage = usage.toUsage()),
         finished = terminal.finished,
         watchdogFired = ctx.watchdogFired(),
     ).terminalPrecedence(
         onFinished = ::successOutcome,
-        onWatchdog = ::stalledOutcome,
-        onUnfinished = ::unfinishedOutcome,
-    )
-
-    /** V4-116 (1): A STALL CARRIES THE SAME SALVAGE A TRUNCATION DOES.
-     *
-     *  This is the whole scar. The watchdog branch used to build a Failure with no `partial`, so
-     *  [splice.upstream.ReanchorPolicy.continuationForFailure]'s first line (`round.failure.partial
-     *  ?: return null`) answered before any eligibility rule was even read — a stalled round was
-     *  unrecoverable BY CONSTRUCTION, on every head, even one measured to continue from a prefill
-     *  and even mid-answer with real text already in the client's hands. Measured: claude-deepseek
-     *  session b10459ba streamed 3810 content frames, went silent, sat the full 300s mid-output tier
-     *  and then ended the turn as an error the client could do nothing with.
-     *
-     *  A stall and a truncation are the same fact about a round — the upstream stopped talking after
-     *  delivering content — so they are the same Failure, and recoverability stays the controller's
-     *  decision rather than this branch's. [partialRound] is deliberately the SAME builder
-     *  [unfinishedOutcome] uses, so a continuation and a success read identical buffers. */
-    private fun stalledOutcome(fired: WatchdogFired): TurnOutcome = TurnOutcome.Failure(
-        cause = fired.cause,
-        at = Position(Moment.MID_CONTENT, streamBegan = true),
-        evidence = FailureEvidence(
-            when (fired) {
-                is WatchdogFired.TotalCap -> fired.retryMessage
-                is WatchdogFired.Idle -> "${quirks.providerTag}: ${stallDetail(fired)}; retry"
-            },
-        ),
-        partial = if (fired is WatchdogFired.Idle) partialRound() else null,
-    )
-
-    /** The stall line names the TIER that fired and the number it compared, never a generic
-     *  "upstream stalled": an operator reading "300s idle cap" on a stall judged by a 20s tier is
-     *  reading a lie, which is the same defect the responses twin already fixed for its own two
-     *  tiers. [WatchdogFired.TotalCap] is the whole-turn wall and names its own elapsed figure —
-     *  it reaches here only when no round-level verdict won the precedence. */
-
-    /** V4-116: has the client already been shown content this round? The generic catch is
-     *  mid-stream-only, so this is the gate that decides whether a failure is OURS to
-     *  salvage or the upper layers' to retry. Mirrors what the partial carries. */
-    private fun clientSawContent(): Boolean = channels.emittedText || channels.emittedThinking
-
-    private fun stallDetail(fired: WatchdogFired.Idle): String =
-        "splice idle watchdog fired after ${fired.idleMs / MS_PER_S}s past the ${fired.limitMs / MS_PER_S}s " +
-            "${if (fired.sawClientFrame) MID_OUTPUT_TIER else FIRST_OUTPUT_TIER} tier"
-
-    private fun unfinishedOutcome(): TurnOutcome =
-        if (ctx.clientGone()) {
-            TurnOutcome.ClientAbandoned()
-        } else {
-            val partial = partialRound()
-            TurnOutcome.Failure(
-                // V4-117: two shapes in one expression, so two causes — the same split its chat twin
-                // makes. A TRUNCATION is the upstream going quiet; an UNRECOGNISED throwable is not
-                // attributed to the upstream at all, because the evidence below already refuses to
-                // report an undiagnosed failure under a diagnosis.
-                cause = if (unexpected != null) {
-                    FailureCause.Splice.Internal()
-                } else {
-                    FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = partial.toolTearOpen)
-                },
-                at = Position(Moment.MID_CONTENT, streamBegan = true),
-                // An UNRECOGNISED throwable says so in its own words rather than borrowing the
-                // truncation sentence: "truncated" is a diagnosis, and reporting a failure we did
-                // not diagnose under a diagnosis is the mislabelling the generic arm exists to
-                // avoid. Both endings are the same Failure and both carry the salvage — only the
-                // sentence the client reads differs, and it differs by telling the truth.
-                evidence = FailureEvidence(
-                    unexpected?.let { "${quirks.providerTag}: upstream stream failed ($it)$UNEXPECTED_TAIL" }
-                        ?: "${quirks.providerTag}: stream ended without a terminal event (truncated); retry",
-                ),
-                // The SALVAGE, and the reason this failure is now recoverable at all. Without it
-                // `partial` defaulted to null, which Provider.reanchorPolicy reads as "this
-                // dialect cannot continue" — so a truncated stream on THIS dialect (every OAuth
-                // head, kimi, muse, deepseek) ended the turn with attempts=1 while the connect-phase
-                // and G5 budgets sat unused, because neither can see a 2xx that EOFs early. The
-                // wire is at a clean block boundary here (closeAll ran above), so a continuation
-                // may APPEND. Measured 2026-09-16: three deepseek truncations in one minute, at
-                // 196, 44 and 989 content frames already delivered, every one of them terminal.
-                partial = partial,
+        onWatchdog = { StreamFailures.stalled(it, quirks.providerTag, ::partialRound) },
+        onUnfinished = {
+            StreamFailures.unfinished(
+                clientGone = ctx.clientGone,
+                missing = StreamFailures.MissingTerminal(quirks.providerTag, "terminal event"),
+                unexpected = unexpected,
+                partialRound = ::partialRound,
             )
-        }
+        },
+    )
+
+    private fun clientSawContent(): Boolean = channels.emittedText || channels.emittedThinking
 
     /** What this round produced before it died, for [ReanchorPolicy]. Mirrors successOutcome's
      *  reads so a continuation and a success see the SAME buffers. */
@@ -237,7 +132,3 @@ public class PassthroughStreamTranslator(
         ),
     )
 }
-
-// The tail of an unrecognised-throwable sentence: it is still retryable (the operator's default),
-// and the throwable's own rendering is what makes the failure identifiable next time.
-private const val UNEXPECTED_TAIL = "; retry"

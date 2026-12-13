@@ -10,7 +10,6 @@ import splice.core.util.LogSink
 import splice.core.util.TopologyRefusal
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCatalog
-import splice.modes.api.ModeCatalogReader
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
@@ -54,13 +53,14 @@ internal class ExternalModes(
             }
             return null
         }
-        val entries = Cancellables.runCatchingBestEffort { ModJarEntries.read(artifact.bytes) }.getOrElse { failure ->
+        val loader = Cancellables.runCatchingBestEffort {
+            ModJarClassLoader(parent, artifact.bytes)
+        }.getOrElse { failure ->
             val reason = (failure as? ModFileFailure)?.reason ?: "archive is not a valid JAR"
             findings += mod.finding(reason, field)
             return null
         }
-        val loader = ModJarClassLoader(parent, entries)
-        val catalog = ModeCatalogReader(loader, requireLocalProviders = true).read()
+        val catalog = loader.catalog()
         if (catalog.listed.isEmpty()) findings += mod.finding("archive has no modes in splice-modes/index")
         return LoadedMod(mod, artifact.path, artifact.takeIf { it.downloaded }, catalog)
     }

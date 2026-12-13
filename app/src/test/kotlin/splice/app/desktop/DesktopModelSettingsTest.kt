@@ -9,9 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.CatalogModel
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopModelSettings
 import splice.app.desktop.catalog.DoorCatalog
@@ -27,6 +25,7 @@ import splice.core.model.ModelEntry
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.models.catalog.CatalogModel
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path
@@ -88,7 +87,7 @@ internal class DesktopModelSettingsTest {
     }
 
     private fun catalogued(lineup: DesktopLineup): DesktopLineup {
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
+        val published = PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
         runBlocking { published.publish(lineup) }
         return lineup.copy(catalog = published.current)
     }

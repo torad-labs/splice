@@ -115,6 +115,7 @@ class GatewayNoHeadsDaemonTest {
                 port = $headPort
                 discovery_prefix = "claude-gamma--"
                 pinned_model = "gamma-1"
+                system_prompt = "Legacy listener only."
                 claude = { command = "claude-gamma" }
             """.trimIndent()
             running("$config\n$legacy\n") {
@@ -123,7 +124,10 @@ class GatewayNoHeadsDaemonTest {
                 val body = response.bodyAsText()
                 assertEquals(200, response.status.value, body)
                 assertTrue("gamma-ok" in body, body)
-                assertCredentials(gamma, gamma.turns.last())
+                val sent = gamma.turns.last()
+                assertCredentials(gamma, sent)
+                assertTrue("Provider instructions." in sent.body, sent.body)
+                assertFalse("Legacy listener only." in sent.body, sent.body)
             }
         } finally {
             stop()
@@ -187,6 +191,40 @@ class GatewayNoHeadsDaemonTest {
                 awaitRoster(emptyList())
                 assertEquals(400, post("anthropic.claude-opus-4-6", stream = false).status.value)
             }
+        } finally {
+            stop()
+        }
+    }
+
+    @Test
+    fun `a headless provider's trace opt-out leaves only the other provider's turns on disk`() = traceOptOut("")
+
+    @Test
+    fun `a same-key listener cannot turn capture back on for the gateway`() = traceOptOut(
+        """
+            [heads.xai]
+            provider = "xai"
+            port = $headPort
+            discovery_prefix = "claude-xai--"
+            pinned_model = "grok-fast"
+        """.trimIndent(),
+    )
+
+    private fun traceOptOut(listener: String) = runBlocking {
+        val config = toml(heads = false) + """
+            [providers.xai.overrides]
+            trace = "false"
+            traceRetentionDays = "2"
+        """.trimIndent() + "\n" + listener
+        try {
+            running(config) {
+                assertEquals(200, post("claude-xai--grok-fast", stream = false).status.value)
+                assertEquals(200, post("claude-alpha--alpha-1", stream = false).status.value)
+            }
+            val files = Files.list(statePaths.traceDir).use { paths ->
+                paths.map { it.fileName.toString() }.filter { it.endsWith(".jsonl") }.toList()
+            }
+            assertTrue(files.isNotEmpty() && files.all { it.startsWith("alpha-") }, files.toString())
         } finally {
             stop()
         }
@@ -345,6 +383,7 @@ class GatewayNoHeadsDaemonTest {
             dialect = "openai-responses"
             base_url = "${gamma.baseUrl}"
             auth = { kind = "chatgpt-oauth", file = "${auth.toString().replace("\\", "/")}" }
+            system_prompt = "Provider instructions."
             quirks = { code_mode = true }
             [[providers.gamma.models]]
             id = "gamma-1"

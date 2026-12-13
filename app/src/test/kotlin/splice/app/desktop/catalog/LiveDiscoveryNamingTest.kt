@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,6 +17,7 @@ import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
+import splice.app.provider.ServingProviders
 import splice.core.model.CatalogWindows
 import splice.core.model.ClientModelNames
 import splice.core.model.LiveWindows
@@ -23,6 +25,9 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderModelPolicy
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path
@@ -30,6 +35,243 @@ import java.nio.file.Path
 internal class LiveDiscoveryNamingTest {
     @TempDir
     lateinit var tmp: Path
+
+    private val grok = ModelEntry("grok-4.7", contextWindow = 128_000, discovered = true)
+    private val bare = ModelEntry("4.7", contextWindow = 64_000, discovered = true)
+
+    @Test
+    fun `a published exact selector beats another providers whole readable alias`() = runBlocking {
+        val codex = provider("codex", grok.copy(id = "gpt-6.2-sol"))
+        val oai = provider("oai", bare.copy(id = "oai-6.2-sol"))
+        for (order in listOf(listOf(codex, oai), listOf(oai, codex))) {
+            val lineup = door(order).published()
+            val ids = lineup.ids()
+            assertEquals(setOf("claude-oai--6.2-sol", "claude-oai--oai-6.2-sol"), ids)
+            lineup.checkRoute("claude-oai--oai-6.2-sol", "oai", "oai-6.2-sol", 64_000)
+            lineup.checkRoute("claude-oai--6.2-sol", "codex", "gpt-6.2-sol", 128_000)
+        }
+    }
+
+    @Test
+    fun `legacy and explicit prefixes can name a short readable model on the selected provider`() = runBlocking {
+        val xai = provider("xai", grok)
+        val original = door(listOf(xai)).published()
+        original.checkRoute("claude-grok--4.7", "xai", grok.id, 128_000, "claude-xai--4.7")
+        val alternate = provider("xai-alt", grok.copy(contextWindow = 96_000))
+        val redirected = door(listOf(xai, alternate), mapOf("claude-grok--" to "xai-alt")).published()
+        redirected.checkRoute("claude-grok--4.7", "xai-alt", grok.id, 96_000, "claude-xai-alt--4.7")
+    }
+
+    @Test
+    fun `a cold roster with no previous publication keeps the literal selector`() = runBlocking {
+        val lineup = door(listOf(provider("xai", grok, bare))).published()
+        lineup.checkRoute("claude-xai--4.7", "xai", bare.id, 64_000)
+        lineup.checkRoute("claude-grok--4.7", "xai", bare.id, 64_000, "claude-xai--4.7")
+    }
+
+    @Test
+    fun `a resumed selector keeps its model and window when a literal namesake appears`() = runBlocking {
+        var current = provider("xai", grok).catalog
+        val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
+        val running = door(listOf(LiveNamingProvider("xai", live)))
+        val first = running.published().ids().single()
+        assertEquals("claude-xai--4.7", first)
+
+        current = current.copy(models = listOf(bare, grok))
+        val both = running.published()
+        both.checkRoute(first, "xai", grok.id, 128_000)
+        val second = (both.ids() - first).single()
+        both.checkRoute(second, "xai", bare.id, 64_000)
+        both.checkRoute("claude-grok--4.7", "xai", bare.id, 64_000, second)
+
+        // Reopen the same catalog file with fresh providers, no in-memory name assignments and reversed order.
+        val resumed = door(listOf(provider("xai", grok, bare))).published()
+        resumed.checkRoute(first, "xai", grok.id, 128_000)
+        resumed.checkRoute(second, "xai", bare.id, 64_000)
+        assertEquals(setOf(first, second), resumed.ids())
+        val absent = door(listOf(provider("xai", bare))).published()
+        assertEquals(setOf(second), absent.ids())
+        assertNull(absent.find(first))
+        assertTrue(!absent.providers.single().catalog.contains(first))
+        val restarted = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
+        val returned = door(listOf(LiveNamingProvider("xai", restarted))).published()
+        returned.checkRoute(first, "xai", grok.id, 128_000)
+        returned.checkRoute(second, "xai", bare.id, 64_000)
+    }
+
+    @Test
+    fun `the first login after signed-out restarts respects an ordinary published selector`() = runBlocking {
+        val original = door(listOf(provider("xai", grok))).published().ids().single()
+        checkReentry(original)
+    }
+
+    @Test
+    fun `both disambiguated selectors survive signed-out restarts and withdrawal`() = runBlocking {
+        val original = door(listOf(provider("xai", grok))).published().ids().single()
+        val expanded = door(listOf(provider("xai", grok, bare))).published()
+        val second = (expanded.ids() - original).single()
+        expanded.checkRoute(original, "xai", grok.id, 128_000)
+        expanded.checkRoute(second, "xai", bare.id, 64_000)
+        checkReentry(original, second)
+    }
+
+    @Test
+    fun `a disambiguated whole-alias override never steals the original model alias on restart or withdrawal`() =
+        runBlocking {
+            val literalWhole = ModelEntry("xai-4.7", contextWindow = 64_000, discovered = true)
+            var current = provider("xai", grok).catalog
+            val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
+            val running = door(listOf(LiveNamingProvider("xai", live)))
+            assertEquals(setOf("claude-xai--4.7"), running.published().ids())
+
+            current = current.copy(models = listOf(grok, literalWhole))
+            val both = running.published()
+            assertEquals(setOf("claude-xai--4.7", "claude-xai--xai-4.7-2"), both.ids())
+            both.checkRoute("claude-xai--xai-4.7", "xai", grok.id, 128_000, "claude-xai--4.7")
+            both.checkRoute("claude-xai--xai-4.7-2", "xai", literalWhole.id, 64_000)
+
+            // Restart with the disambiguated model listed before grok-4.7.
+            val restarted = door(listOf(provider("xai", literalWhole, grok))).published()
+            assertEquals(setOf("claude-xai--4.7", "claude-xai--xai-4.7-2"), restarted.ids())
+            restarted.checkRoute("claude-xai--xai-4.7", "xai", grok.id, 128_000, "claude-xai--4.7")
+            restarted.checkRoute("claude-xai--xai-4.7-2", "xai", literalWhole.id, 64_000)
+
+            // Restart after grok-4.7 is withdrawn: xai-4.7 keeps -2 and cannot take grok-4.7's whole alias.
+            val withdrawn = door(listOf(provider("xai", literalWhole))).published()
+            assertEquals(setOf("claude-xai--xai-4.7-2"), withdrawn.ids())
+            assertNull(withdrawn.find("claude-xai--xai-4.7"))
+            withdrawn.checkRoute("claude-xai--xai-4.7-2", "xai", literalWhole.id, 64_000)
+        }
+
+    @Test
+    fun `pending desktop-only providers keep saved selectors across startup before async join`() = runBlocking {
+        val modelA = ModelEntry("gemini-4-neon", contextWindow = 128_000, discovered = true)
+        val modelB = ModelEntry("gem-4-neon", contextWindow = 64_000, discovered = true)
+        var current = provider("antigravity", modelA).catalog
+        val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
+        var joined: List<ServedProvider> = listOf(LiveNamingProvider("antigravity", live))
+        val desktopOnly = object : ServingProviders {
+            override fun invoke(): List<ServedProvider> = joined
+            override fun pendingKeys(): Set<String> = if (joined.isEmpty()) setOf("antigravity") else emptySet()
+        }
+        fun desktopDoor() = DesktopProviders(
+            ServingProviders { emptyList() },
+            desktopOnly,
+            SelectorAliases(listOf("antigravity")),
+            PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined),
+            GatewayModelPolicySource {
+                GatewayModelPolicy(providers = mapOf("antigravity" to ProviderModelPolicy(ModelServeMode.ALL)))
+            },
+        )
+        val firstDoor = desktopDoor()
+        val firstId = firstDoor.published().ids().single()
+        current = current.copy(models = listOf(modelA, modelB))
+        val both = firstDoor.published()
+        val secondId = (both.ids() - firstId).single()
+
+        // Simulate daemon restart: initial publish runs before Antigravity joins.
+        joined = emptyList()
+        val restarted = desktopDoor()
+        assertTrue(restarted.published().ids().isEmpty())
+
+        // Antigravity joins asynchronously and republishes with reversed roster order.
+        joined = listOf(provider("antigravity", modelB, modelA))
+        val afterJoin = restarted.published()
+        assertEquals(setOf(firstId, secondId), afterJoin.ids())
+        assertEquals(modelA.id, afterJoin.findDesktopOnly(firstId)?.second?.upstream)
+        assertEquals(modelB.id, afterJoin.findDesktopOnly(secondId)?.second?.upstream)
+    }
+
+    @Test
+    fun `removing a provider releases its reserved selectors`() = runBlocking {
+        val original = door(listOf(provider("xai", grok))).published().ids().single()
+        val hidden = provider("xai", grok, bare).apply { signedIn = false }
+        door(listOf(hidden)).published().checkAbsent(original)
+        door(emptyList()).published().checkAbsent(original)
+        val added = door(listOf(provider("xai", grok, bare))).published()
+        added.checkRoute(original, "xai", bare.id, 64_000)
+    }
+
+    private suspend fun checkReentry(original: String, previousSecond: String? = null) {
+        val hidden = provider("xai", grok).apply { signedIn = false }
+        val beforeRestart = door(listOf(hidden))
+        repeat(2) { beforeRestart.published().checkAbsent(original, previousSecond) }
+
+        var current = provider("xai", bare, grok).catalog
+        val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
+        val returning = LiveNamingProvider("xai", live).apply { signedIn = false }
+        val restarted = door(listOf(returning))
+        repeat(2) { restarted.published().checkAbsent(original, previousSecond) }
+
+        returning.signedIn = true
+        // A request can see the credential before the next publication updates discovery.
+        val first = restarted.lineup()
+        first.checkRoute(original, "xai", grok.id, 128_000)
+        previousSecond?.let { first.checkRoute(it, "xai", bare.id, 64_000) }
+        val visible = restarted.published()
+        val second = (visible.ids() - original).single()
+        if (previousSecond != null) assertEquals(previousSecond, second)
+        for (lineup in listOf(visible, restarted.lineup(), restarted.published())) {
+            assertEquals(setOf(original, second), lineup.ids())
+            lineup.checkRoute(original, "xai", grok.id, 128_000)
+            lineup.checkRoute(second, "xai", bare.id, 64_000)
+        }
+        current = current.copy(models = listOf(bare))
+        val withdrawn = restarted.published()
+        assertEquals(setOf(second), withdrawn.ids())
+        assertNull(withdrawn.find(original))
+        assertTrue(!live.contains(original))
+        withdrawn.checkRoute(second, "xai", bare.id, 64_000)
+    }
+
+    private fun DesktopLineup.checkAbsent(original: String, second: String? = null) {
+        assertTrue(ids().isEmpty())
+        assertTrue(catalog.models.isEmpty())
+        for (surface in ModelDiscovery.entries) {
+            val discovery = DoorCatalog(this).discovery(surface = surface)
+            assertTrue(discovery.getValue("data").jsonArray.isEmpty())
+            assertTrue("4.7" !in discovery.toString())
+        }
+        for (id in listOfNotNull(original, second, grok.id, bare.id)) assertNull(find(id))
+    }
+
+    private fun door(providers: List<ServedProvider>, explicit: Map<String, String> = emptyMap()): DesktopProviders {
+        val keys = providers.map { it.key }
+        return DesktopProviders(
+            ServingProviders { providers },
+            ServingProviders { emptyList() },
+            SelectorAliases(keys, explicit),
+            PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined),
+            GatewayModelPolicySource {
+                GatewayModelPolicy(providers = keys.associateWith { ProviderModelPolicy(ModelServeMode.ALL) })
+            },
+        )
+    }
+
+    private suspend fun DesktopProviders.published(): DesktopLineup {
+        publish()
+        return lineup()
+    }
+
+    private fun DesktopLineup.ids(): Set<String> = DoorCatalog(this).desktopRead().map { it.id }.toSet()
+
+    private fun DesktopLineup.checkRoute(
+        selector: String,
+        provider: String,
+        model: String,
+        window: Long,
+        canonical: String = selector,
+    ) {
+        for (suffix in listOf("", "[500k]", "[1m]")) {
+            val id = selector + suffix
+            val ask = DoorAsk(buildJsonObject { put("model", id) }, id, session = "resume")
+            val route = requireNotNull(DoorRouting().of(this, ask, null, named = true)) { "no route for $id" }
+            assertEquals(provider, route.provider.key, id)
+            assertEquals(model, route.upstream, id)
+            assertEquals(canonical, route.canonicalId, id)
+            assertEquals(window, route.provider.catalog.contextWindowFor(canonical + suffix), id)
+        }
+    }
 
     @Test
     fun `models discovered after daemon boot still get neutralized readable ids for Desktop`() {
@@ -61,7 +303,7 @@ internal class LiveDiscoveryNamingTest {
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("codex")),
         )
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
+        val published = PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
         runBlocking { published.publish(rawLineup) }
         val lineup = rawLineup.copy(catalog = published.current)
         val catalog = DoorCatalog(lineup)
@@ -82,6 +324,9 @@ internal class LiveDiscoveryNamingTest {
     }
 }
 
+private fun provider(key: String, vararg entries: ModelEntry) =
+    LiveNamingProvider(key, ModelCatalog("claude-$key--", entries.toList(), defaultContextWindow = 32_000))
+
 private class LiveNamingProvider(
     override val key: String,
     override val catalog: ModelCatalog,
@@ -97,7 +342,10 @@ private class LiveNamingProvider(
 
     override fun quotaFull(): QuotaFull? = null
 
-    override suspend fun login(): ProviderLogin = ProviderLogin.Ready
+    var signedIn = true
+
+    override suspend fun login(): ProviderLogin =
+        if (signedIn) ProviderLogin.Ready else ProviderLogin.Missing("signed out")
 
     override suspend fun serve(call: ApplicationCall, turn: GatewayTurn) = error("naming test serves no turn")
 

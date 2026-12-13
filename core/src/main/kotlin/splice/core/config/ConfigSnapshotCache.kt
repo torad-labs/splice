@@ -9,40 +9,39 @@ import splice.core.memory.HeapReservations
 import splice.core.util.EnvReader
 import java.util.Collections
 
-/** Keeps only one observed generation. ConfigService still owns every layer's precedence. */
+/** Keep one observed generation. Each view is resolved from that generation's immutable layers. */
 internal class ConfigSnapshotCache {
     fun interface HeadRead {
         operator fun invoke(head: String?): SpliceConfig
     }
 
     class View(
-        private val defaults: Map<String, Any?>,
-        private val coercion: ConfigCoercion,
+        private val inputs: Inputs,
         private val layers: ConfigLayers,
         private val read: HeadRead,
-        private val testIdleFloor: Boolean,
     ) {
-        operator fun invoke(raw: Map<String, Any?>, head: String?): ConfigSnapshot {
+        operator fun invoke(head: String?): ConfigSnapshot {
             // A held config must not capture this builder and retain every sibling head's old layers.
             val reader = read
             return ConfigSnapshot(
-                SpliceConfig(
-                    coercion.normalize(defaults + raw, testIdleFloor),
-                    FreshConfig { reader(head) },
-                    Collections.unmodifiableSet(LinkedHashSet(raw.keys)),
-                ),
+                SpliceConfig(KnobValues(layers, inputs, head), FreshConfig { reader(head) }),
                 layers,
             )
         }
     }
 
+    data class Environment(val values: Map<String, String>, val names: Map<String, String>)
+
     data class Inputs(
         val file: Map<String, Any?>,
-        val env: Map<String, String>,
+        val environment: Environment,
         val runtime: Map<String, Any?>,
-        val heads: Map<String, Map<String, String>>,
+        val overrides: HeadOverrideLayer.Observation,
         val testIdleFloor: Boolean,
-    )
+    ) {
+        val env: Map<String, String> get() = environment.values
+        val heads: Map<String, Map<String, String>> get() = overrides.merged
+    }
 
     data class Generation(
         val inputs: Inputs,
@@ -103,13 +102,17 @@ internal class ConfigSnapshotCache {
     }
 
     /** Capture alias precedence on every read, without re-coercing an unchanged layer. */
-    fun environment(reader: EnvReader): Map<String, String> {
+    fun environment(reader: EnvReader): Environment {
         val data = LinkedHashMap<String, String>()
+        val names = LinkedHashMap<String, String>()
         for (knob in Knob.entries) {
-            val raw = knob.envNames.firstNotNullOfOrNull { name -> reader(name)?.takeIf { it.isNotEmpty() } }
-            if (raw != null) data[knob.key] = raw
+            val selected = knob.envNames.firstNotNullOfOrNull { name ->
+                reader(name)?.takeIf { it.isNotEmpty() }?.let { name to it }
+            } ?: continue
+            names[knob.key] = selected.first
+            data[knob.key] = selected.second
         }
-        return Collections.unmodifiableMap(data)
+        return Environment(Collections.unmodifiableMap(data), Collections.unmodifiableMap(names))
     }
 
     /** A newer read or mutation prevents this read from publishing over it. */

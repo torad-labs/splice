@@ -45,6 +45,9 @@ internal const val TRACE_DELETED_CODE = "trace_deleted"
  *  control plane is handed it after construction. */
 public fun interface TraceDirPort {
     public operator fun invoke(): Path?
+
+    /** An existing turn or session may predate separate trace policies for two routes on one identity. */
+    public fun keysFor(key: String): List<String> = listOf(key)
 }
 
 /** The words to find in what a head's turns sent and got back: [q] the text, [since] the oldest instant to read back to
@@ -83,10 +86,8 @@ public class TraceRoute(
         rows.withRead { share ->
             val read = withContext(io) {
                 Cancellables.runCatchingCancellable {
-                    TraceSearch(ask, clock, Json { ignoreUnknownKeys = true }, share).use { search ->
-                        rows.days(traceDir, head.key).newestFirst(search)
-                        search.found()
-                    }
+                    val stores = dir.keysFor(head.key).map { key -> rows.days(traceDir, key) }
+                    TraceSearch(ask, clock, Json { ignoreUnknownKeys = true }, share).read(stores)
                 }
             }.getOrElse { return unreadable(head.key, traceDir, it) }
             JsonReply(HttpStatusCode.OK, TraceReplyBodies(share).search(head, read))
@@ -117,27 +118,31 @@ public class TraceRoute(
         outline: Boolean,
         document: TraceDocumentQuery?,
     ): JsonReply = rows.withRead { share ->
+        val owners = dir.keysFor(key)
         val turns = withContext(io) {
             Cancellables.runCatchingCancellable {
                 val ask = TraceAsk(1, turn = turn)
-                if (outline || document != null) {
-                    rows.references(traceDir, key, ask, share)
-                } else {
-                    rows.turns(traceDir, key, ask, share)
+                owners.firstNotNullOfOrNull { owner ->
+                    val found = if (outline || document != null) {
+                        rows.references(traceDir, owner, ask, share)
+                    } else {
+                        rows.turns(traceDir, owner, ask, share)
+                    }
+                    found.singleOrNull()
                 }
             }
         }.getOrElse { return unreadable(key, traceDir, it) }
-        if (turns.isEmpty()) {
-            if (DayFiles(traceDir, key).deleted()) {
+        if (turns == null) {
+            if (owners.any { DayFiles(traceDir, it).deleted() }) {
                 refuse(HttpStatusCode.BadRequest, TRACE_DELETED_REASON, TRACE_DELETED_CODE)
             } else {
                 refuse(HttpStatusCode.BadRequest, "no turn $turn in $key's trace")
             }
         } else if (document != null) {
-            document(turns.single(), traceDir, document, share)
+            document(turns, traceDir, document, share)
         } else {
             val bodies = TraceReplyBodies(share)
-            JsonReply(HttpStatusCode.OK, if (outline) bodies.outline(turns.single()) else bodies.turn(turns.single()))
+            JsonReply(HttpStatusCode.OK, if (outline) bodies.outline(turns) else bodies.turn(turns))
         }
     }
 

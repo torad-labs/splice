@@ -3,6 +3,7 @@
 // loader nor System.out itself.
 package splice.app
 
+import splice.core.storage.DayFileStores
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
@@ -33,8 +34,15 @@ internal class TopologyTraceHeads : TraceHeadSource {
         return try {
             val topology = TopologyLoader.parse(Files.readString(path))
             val keys = BooksKeys(topology)
-            val providers = topology.providers.keys.associateBy(keys::forProvider).filterKeys { it !in topology.heads }
-            TraceHeads.Configured(path.toString(), topology.heads.keys, providers)
+            val retained = DayFileStores(TopologyStatePaths(env).of(topology).traceDir).prefixes()
+            val providers = topology.providers.keys.associateBy(keys::forProvider) +
+                topology.providers.keys.associateBy { keys.traceForProvider(it, retained) }
+            val redirects = topology.providers.keys.mapNotNull { provider ->
+                val books = keys.forProvider(provider)
+                val active = keys.traceForProvider(provider, retained)
+                if (books !in topology.heads && active != books) books to active else null
+            }.toMap()
+            TraceHeads.Configured(path.toString(), topology.heads.keys, providers - topology.heads.keys, redirects)
         } catch (unreadable: IOException) {
             TraceHeads.Unreadable(path.toString(), unreadable)
         }

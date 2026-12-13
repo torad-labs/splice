@@ -23,31 +23,48 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     fun findAny(selector: String): Pair<ServedProvider, DoorModel>? = find(selector) ?: findClaude(selector)
 
     fun find(selector: String): Pair<ServedProvider, DoorModel>? =
-        findDirect(selector)
-            ?: ModelTierSuffix.strip(selector).takeIf { it != selector }?.let(::findDirect)
-            ?: findByRawUpstream(ModelTierSuffix.strip(selector))
+        findDirect(selector, lineup.providers, lineup.models) ?: findByRawUpstream(ModelTierSuffix.strip(selector))
 
     fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? =
-        findDesktopOnlyDirect(selector)
-            ?: ModelTierSuffix.strip(selector).takeIf { it != selector }?.let(::findDesktopOnlyDirect)
+        findDirect(selector, lineup.desktopOnly, lineup.desktopModels)
             ?: findDesktopOnlyByUpstream(ModelTierSuffix.strip(selector))
 
-    private fun findDirect(selector: String): Pair<ServedProvider, DoorModel>? {
-        val model = matchRow(lineup.models, selector)
-            ?: return standingFor(selector)?.takeIf { it != selector }?.let(::findDirect)
-        return lineup.providers.firstOrNull { it.key == model.provider }?.let { it to model }
+    private fun findDirect(
+        selector: String,
+        providers: List<ServedProvider>,
+        rows: List<DoorModel>,
+    ): Pair<ServedProvider, DoorModel>? {
+        // A row's own selector outranks another provider's compatibility spelling, even with a window hint.
+        val model = exact(rows, selector)
+            ?: discovery.selectorOf(selector)?.let { exact(rows, it) }
+            ?: byName(rows, providers, selector)
+            ?: return null
+        return providers.firstOrNull { it.key == model.provider }?.let { it to model }
     }
 
-    private fun matchRow(rows: List<DoorModel>, selector: String): DoorModel? =
-        rows.firstOrNull { it.model == selector }
-            ?: rows.firstOrNull { ModelTierSuffix.strip(it.model) == selector }
-            ?: discovery.selectorOf(selector)?.let { listed ->
-                rows.firstOrNull { it.model == listed || ModelTierSuffix.strip(it.model) == listed }
-            }
-            ?: findByAlias(rows, selector)
+    private fun exact(rows: List<DoorModel>, selector: String): DoorModel? {
+        val base = ModelTierSuffix.strip(selector)
+        return rows.firstOrNull { it.model == selector }
+            ?: rows.firstOrNull { it.model == base }
+            ?: rows.firstOrNull { ModelTierSuffix.strip(it.model) == base }
+    }
 
-    private fun findByAlias(rows: List<DoorModel>, selector: String): DoorModel? {
-        val aliased = lineup.aliases.of(selector) ?: return null
+    private fun byName(rows: List<DoorModel>, providers: List<ServedProvider>, selector: String): DoorModel? {
+        val alias = lineup.aliases.of(selector)
+        val canonical = lineup.aliases.canonical(selector)
+        val scope = if (canonical == selector) providers else providers.filter { it.key == alias?.provider }
+        // A readable name remains reserved even while its owner is absent. Never retry it as a namesake's raw ID.
+        readable(scope, selector)?.let { return byUpstream(rows, it) }
+        return alias?.let { byUpstream(rows, it) }
+            ?: canonical.takeIf { it != selector }?.let { readable(scope, it) }?.let { byUpstream(rows, it) }
+    }
+
+    private fun readable(providers: List<ServedProvider>, selector: String): AliasedSelector? =
+        providers.firstNotNullOfOrNull { provider ->
+            provider.catalog.names.upstreamOf(selector)?.let { AliasedSelector(provider.key, it) }
+        }
+
+    private fun byUpstream(rows: List<DoorModel>, aliased: AliasedSelector): DoorModel? {
         val stripped = ModelTierSuffix.strip(aliased.model)
         return rows.firstOrNull { it.provider == aliased.provider && it.upstream == aliased.model }
             ?: rows.firstOrNull { it.provider == aliased.provider && ModelTierSuffix.strip(it.upstream) == stripped }
@@ -68,18 +85,6 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
             ?: return null
         return lineup.providers.firstOrNull { it.key == model.provider }?.let { it to model }
     }
-
-    private fun standingFor(selector: String): String? = lineup.aliases.canonical(selector).takeIf { it != selector }
-        ?: lineup.providers.firstNotNullOfOrNull { it.catalog.live().names.selectorOf(selector) }
-
-    private fun findDesktopOnlyDirect(selector: String): Pair<ServedProvider, DoorModel>? {
-        val model = matchRow(lineup.desktopModels, selector)
-            ?: return desktopStandingFor(selector)?.takeIf { it != selector }?.let(::findDesktopOnlyDirect)
-        return lineup.desktopOnly.firstOrNull { it.key == model.provider }?.let { it to model }
-    }
-
-    private fun desktopStandingFor(selector: String): String? =
-        lineup.desktopOnly.firstNotNullOfOrNull { it.catalog.live().names.selectorOf(selector) }
 
     private fun findDesktopOnlyByUpstream(stripped: String): Pair<ServedProvider, DoorModel>? {
         val model = lineup.desktopModels.firstOrNull { ModelTierSuffix.strip(it.upstream) == stripped } ?: return null

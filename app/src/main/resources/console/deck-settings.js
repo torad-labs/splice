@@ -16,8 +16,18 @@
   const pc = cmd => (SP.providerOf(cmd) || {}).color || 'var(--ink-faint)';
   // some settings are still kept per legacy head (a key, never shown): each row reads as the provider that head serves
   const provName = cmd => { const p = SP.providerOf(cmd); return p ? SP.label(p) : 'Another provider'; };
+  const providerKey = cmd => S.topology?.heads?.[cmd]?.provider;
+  const targetHint = (key, cmd) => {
+    const target = S.knob(key).target;
+    if (target === null) return 'Set in splice.toml';
+    if (target === 'head') return 'Edits this command only';
+    if (target !== 'provider') return '';
+    const name = providerKey(cmd);
+    return `Edits provider${name ? ' ' + name : ''} · shared by its commands`;
+  };
   const days = d => (d === 'forever' ? 'Forever' : d === 0 ? 'Today' : d === 365 ? '1 year' : d === 1 ? '1 day' : `${d} d`);
-  const optLabel = (opts, v) => (opts.find(o => o.v === v) || {}).label || (v == null ? 'Default' : String(v));
+  const unread = 'Settings did not load';
+  const optLabel = (opts, v, loaded = true) => (opts.find(o => o.v === v) || {}).label || (v == null ? (loaded ? 'Default' : '—') : String(v));
   const n0 = n => (n == null ? '—' : Math.round(n).toLocaleString('en-US'));
   const READ_MS = 30000;
   const pctOf = n => (n == null ? '—' : `${n}%`);
@@ -50,7 +60,7 @@
   /** the rare settings: the Advanced part holds them, grouped by where they belong */
   const rareKey = key => S.deck.some(sec => sec.items.some(it => (it.adv && keysOf(it).includes(key)) || (it.rows || []).some(r => r.adv && keysOf({ rows: [r] }).includes(key))));
   const partKeys = p => (p === 'internals' ? S.knobs.filter(k => rareKey(k.key)).map(k => k.key) : PARTS[p].flatMap(id => keysOf(S.item(id))));
-  const changed = p => partKeys(p).some(k => !S.isDefault(k) || Object.keys(S.knob(k).own).length);
+  const changed = p => partKeys(p).some(k => S.isDefault(k) === false || Object.keys(S.knob(k).own).length);
   const waiting = p => S.pending().some(c => partKeys(p).includes(c.key));
 
   /* ---------- the parts on the field ---------- */
@@ -90,11 +100,12 @@
   }
   function draw() {
     const v = S.valueOf, eff = S.item('effort'), pair = S.item('reasoning');
-    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: String(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'))}` });
-    fill($('[data-part="reasoning"]'), { part: 'reasoning', name: NAME.reasoning, fig: `${optLabel(pair.parts[0].options, v('summary'))} · ${optLabel(pair.parts[1].options, v('showReasoning'))}` });
+    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: String(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'), !!S.knob('effort'))}` });
+    fill($('[data-part="reasoning"]'), { part: 'reasoning', name: NAME.reasoning, fig: `${optLabel(pair.parts[0].options, v('summary'), !!S.knob('summary'))} · ${optLabel(pair.parts[1].options, v('showReasoning'), !!S.knob('showReasoning'))}` });
     drawGates();
-    const sl = S.item('stallLine');
-    fill($('[data-part="watch"]'), { part: 'watch', name: NAME.watch, fig: n0(sl.silent), unit: 'this week', cap: `Stalled over ${F.dur(v('streamIdleMs'))} · ${n0(sl.gaveUp)} gave up`, vis: stallVis() });
+    const sl = S.item('stallLine'), tier = v('streamIdleMs');
+    fill($('[data-part="watch"]'), { part: 'watch', name: NAME.watch, fig: n0(sl.silent), unit: 'this week',
+      cap: (tier == null ? '' : `Stalled over ${F.dur(tier)} · `) + `${n0(sl.gaveUp)} gave up`, vis: tier == null ? null : stallVis() });
     const lv = h('div'), outs = h('div', 'outs');
     if (v('usageWarnPct') != null) lv.append(meterRow(pctOf(v('usageWarnPct')), 0, null, v('usageWarnPct') / 100));
     [['Command', !!S.alerts.command], ['Desktop', !!S.alerts.desktop], ['Webhook', !!S.alerts.webhook]].forEach(([w, on]) => { const o = h('span'); o.append(Deck.lamp(on ? 'ready' : 'next', on ? 'var(--verdigris)' : 'var(--ink-faint)'), w); outs.append(o); });
@@ -119,11 +130,12 @@
     fill($('[data-part="desktop"]'), { part: 'desktop', name: NAME.desktop, fig: dp.fig, unit: dp.unit, cap: dp.cap, wait: dp.waiting, dot: dp.changed });
     const dh = DH.summary();
     fill($('[data-part="harnesses"]'), { part: 'harnesses', name: NAME.harnesses, fig: dh.fig, unit: dh.unit, cap: dh.cap, wait: dh.waiting, dot: dh.changed });
-    const st = S.data.stores, total = st.length ? st.reduce((n, s) => n + (s.bytes || 0), 0) : null;
+    const st = S.data.stores.filter(s => s.bytes != null), total = st.length ? st.reduce((n, s) => n + s.bytes, 0) : null;
+    const history = v('historyRetentionDays');
     const sv = h('div');
     if (total) {
       const stk = h('div', 'stk'), keys = h('div', 'stk-k');
-      const big = [['transcript_copies', 'Backups', S.knob('keepTranscriptCopies') ? S.comboValue(['keepTranscriptCopies', 'transcriptCopyDays']) : null, 'var(--seg-a)'], ['history', 'History', v('historyRetentionDays'), 'var(--seg-b)']];
+      const big = [['transcript_copies', 'Backups', S.knob('keepTranscriptCopies') ? S.comboValue(['keepTranscriptCopies', 'transcriptCopyDays']) : null, 'var(--seg-a)'], ['history', 'History', history, 'var(--seg-b)']];
       let rest = total;
       big.forEach(([id, word, keep, a]) => {
         const s = st.find(x => x.id === id); if (!s) return; rest -= s.bytes || 0;
@@ -133,15 +145,21 @@
       const r = h('i'); r.style.setProperty('--share', Math.max(rest / total, 0.004)); r.style.setProperty('--a', 'var(--seg-d)'); stk.append(r);
       sv.append(stk, keys);
     }
-    fill($('[data-part="storage"]'), { part: 'storage', name: NAME.storage, fig: F.bytes(total), unit: 'on disk', vis: sv });
+    const windowOnly = history != null && !st.some(s => s.id === 'history');
+    fill($('[data-part="storage"]'), { part: 'storage', name: NAME.storage, fig: F.bytes(total), unit: 'on disk', vis: sv,
+      cap: windowOnly ? 'History ' + days(history) : null });
     const folders = S.folders('projectsFolders');
-    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: String(S.projects.list.length), cap: folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
+    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: String(S.projects.list.length), cap: !S.knob('projectsFolders') ? 'Not read' : folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
     const pend = S.pending().length;
     fill($('[data-part="splice"]'), { part: 'splice', name: NAME.splice, fig: S.version.installed || '—', cap: pend ? `${pend} waiting for restart` : S.version.previous ? `Rollback: ${S.version.previous}` : '' });
     const rare = S.knobs.filter(k => rareKey(k.key)).length;
-    fill($('[data-part="internals"]'), { part: 'internals', name: NAME.internals, fig: String(rare), unit: 'settings', cap: 'Queue, uploads, memory, logs, metrics' });
+    fill($('[data-part="internals"]'), { part: 'internals', name: NAME.internals, fig: S.configRead ? String(rare) : '—', unit: 'settings', cap: 'Queue, uploads, memory, logs, metrics' });
     $('#mcEyebrow').textContent = S.version.installed ? `Splice ${S.version.installed}` : 'Splice';
-    $('#mcRunning').textContent = `${Deck.count(S.running.requests, 'request')} running`;
+    const status = $('#mcRunning'), lamp = status.previousElementSibling;
+    lamp.classList.toggle('live', !!S.configRead);
+    lamp.classList.toggle('ring', !S.configRead);
+    lamp.style.setProperty('--c', S.configRead ? 'var(--verdigris)' : 'var(--vermilion)');
+    status.textContent = S.configRead ? `${Deck.count(S.running.requests, 'request')} running` : S.configRead == null ? 'Not answering' : unread;
     Deck.setNeed(pend, 'Restart · {n}', () => open('splice'));
     requestAnimationFrame(wires);
   }
@@ -152,10 +170,10 @@
     const byProv = new Map();
     for (const r of S.item('maxInflight').rows) {
       const k = (SP.providerOf(r.cmd) || { key: r.cmd }).key, lim = S.valueOf('maxInflight', r.cmd), was = byProv.get(k);
-      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: !lim });
-      else { was.peak += r.peak; was.lim += lim || 0; was.open = was.open || !lim; }
+      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: lim === 0, unknown: lim == null });
+      else { was.peak += r.peak; was.lim += lim || 0; was.open ||= lim === 0; was.unknown ||= lim == null; }
     }
-    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.open ? null : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
+    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.unknown ? null : r.open ? 0 : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
     const busy = rows.filter(r => r.peak > 0), shown = busy.length ? busy : rows.slice(0, 3), idle = rows.length - shown.length;
     const top = busy[0];
     fill(head, { part: 'gates', name: NAME.gates, fig: read ? String(top ? top.peak : 0) : '—', unit: 'peak today', cap: 'Peak today / limit, per provider' });
@@ -164,7 +182,7 @@
       const lim = r.lim, b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
       const nm = h('span', 'gl-nm'); nm.append(h('i'), provName(r.cmd));
       const bar = h('span', 'gl-bar'), fillI = h('i'); fillI.style.setProperty('--u', lim ? Math.max(0.015, r.peak / lim) : 0.015); bar.append(fillI);
-      const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), ` of ${lim || 'no limit'}`);
+      const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), lim == null ? ' peak' : ` of ${lim || 'no limit'}`);
       const go = h('span', 'pt-go'); go.innerHTML = GO;
       b.append(nm, bar, val, go); box.append(b);
     });
@@ -264,6 +282,7 @@
       el.append(hd);
       const body = h('div'); el.append(body);
       if (gate) gateLens(body, gate); else lensFor(part, body);
+      if (!body.childElementCount) body.append(h('div', 'lr', unread));
     }, mc, { quiet });
     if (focusItem) { const row = ins.el.querySelector(`[data-item="${CSS.escape(focusItem)}"]`); if (row) { row.classList.add('is-flash'); setTimeout(() => row.classList.remove('is-flash'), Deck.px('--dur') * 6); } }
   }
@@ -683,9 +702,8 @@
   function internalsLens(body) {
     for (const sec of S.deck) {
       const items = sec.items.filter(i => i.adv || (i.rows || []).some(r => r.adv));
-      if (!items.length) continue;
-      body.append(h('div', 'eyebrow lr-sec', sec.title));
-      items.forEach(i => body.append(...render(i, i.adv ? 'all' : 'rare')));
+      const rows = items.flatMap(i => render(i, i.adv ? 'all' : 'rare'));
+      if (rows.length) body.append(h('div', 'eyebrow lr-sec', sec.title), ...rows);
     }
   }
   const keepRow = (mode, r) => mode === 'all' || (mode === 'rare' ? !!r.adv : !r.adv);
@@ -695,9 +713,14 @@
     const r = h('div', 'lr'); r.dataset.item = id;
     const nm = h('div', 'lr-nm', name); if (sub) nm.append(h('small', '', sub));
     const sv = Deck.saveState({ rest: () => (key ? S.sourceWord(key, cmd) : '') });
-    const t = told.get(id);
+    if (key && S.knob(key)?.envName && !(cmd && cmd in S.knob(key).own)) {
+      sv.classList.add('lr-sub');
+      sv.style.maxWidth = 'none';
+    }
+    if (cmd) r.dataset.feedback = id + ':' + cmd;
+    const t = told.get(r.dataset.feedback || id);
     if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
-    else if (key) { const k = S.knob(key); if (k && !k.editable) sv.set('idle', k.readOnlyWhy || 'Set in splice.toml'); else if (k && S.pending().some(c => c.key === key && (c.cmd || null) === (cmd || null))) sv.set('restart'); }
+    else if (key) { const k = S.knob(key); const prov = cmd && k?.sources[cmd] === 'provider' ? providerKey(cmd) : null; if (k && !k.editable) sv.set('idle', k.readOnlyWhy || 'Set in splice.toml'); else if (k && S.pending().some(c => c.key === key && ((c.cmd || null) === (cmd || null) || (prov && c.provider === prov)))) sv.set('restart'); }
     const ctl = h('div', 'lr-ctl');
     r.append(nm, sv, ctl);
     return { r, sv, ctl };
@@ -707,13 +730,15 @@
   /** run a save, say on the row what splice answered, put the control back where it refused */
   async function commit(r, sv, run, revert) {
     r.querySelector('.lr-why')?.remove();
+    const snapshot = S.knobs;
     sv.set('saving'); busy++;
     let res;
     try { res = await run(); } finally { busy--; }
     sv.set(res.state, res.word);
-    if (r.dataset.item && (res.state === 'applied' || res.state === 'saved')) told.set(r.dataset.item, { state: res.state, word: res.word, at: Date.now() });
+    if (r.dataset.item && (res.state === 'applied' || res.state === 'saved')) told.set(r.dataset.feedback || r.dataset.item, { state: res.state, word: res.word, at: Date.now() });
     if (res.state === 'refused') { revert && revert(); r.append(h('div', 'lr-why', res.why || 'Not saved')); }
     draw();
+    if (snapshot !== S.knobs && res.state !== 'refused') reopen();
     return res;
   }
   const choice = (opts, v, on) => Deck.choice(opts, v, on);
@@ -739,7 +764,7 @@
         };
         ctl.append(make(null, sv, r));
         out.push(r);
-        if (item.perCommand) out.push(perCommand(item, make));
+        if (item.perCommand && S.knob(item.key).target !== null) out.push(perCommand(item, make));
         break;
       }
       case 'pair': {
@@ -757,7 +782,8 @@
           dim(); return wrap;
         };
         const w = build(null, sv, r); ctl.replaceWith(w);
-        out.push(r, perCommand({ ...item, key: parts[0].key, keys: parts.map(p => p.key) }, build));
+        out.push(r);
+        if (parts.every(p => S.knob(p.key).target !== null)) out.push(perCommand({ ...item, key: parts[0].key, keys: parts.map(p => p.key) }, build));
         break;
       }
       case 'combo': {
@@ -795,7 +821,7 @@
         }
         break;
       }
-      case 'stores': item.rows.filter(s => keepRow(mode, s) && keysOf({ rows: [s] }).length).forEach(s => out.push(storeRow(s))); break;
+      case 'stores': item.rows.filter(s => keepRow(mode, s) && (s.combo ? s.combo.keys.every(k => S.knob(k)) : S.knob(s.key || s.toggle))).forEach(s => out.push(storeRow(s))); break;
       case 'outlets': out.push(...outlets(item)); break;
       case 'share': {
         const { r, sv, ctl } = row(item.id, item.label);
@@ -829,30 +855,63 @@
     const keys = item.keys || [item.key];
     const box = h('div', 'lr'); box.dataset.item = item.id + ':cmds';
     const sub = h('div', 'lr-sub');
-    const cmds = [...new Set(keys.flatMap(k => Object.keys(S.knob(k) ? S.knob(k).own : {})))];
+    const cmds = [...new Set(keys.flatMap(k => Object.keys(S.knob(k).own)))];
+    const shared = S.knob(item.key).target === 'provider';
+    const shown = new Set();
     cmds.forEach(cmd => {
-      const line = h('div', 'lr-cmd'), nm = h('span'), dot = h('i'); dot.style.setProperty('--pc', pc(cmd)); nm.append(dot, provName(cmd));
-      const sv = Deck.saveState({ rest: () => '' });
+      const provider = shared && providerKey(cmd);
+      const ownKeys = keys.filter(k => cmd in S.knob(k).own);
+      const inherited = provider && ownKeys.length > 0 && ownKeys.every(k => S.knob(k).sources[cmd] === 'provider');
+      if (inherited && shown.has(provider)) return;
+      if (inherited) shown.add(provider);
+      const leadKey = ownKeys[0] || item.key;
+      const { r: line, sv, ctl } = row(item.id + ':' + cmd, inherited ? provider : provName(cmd),
+        inherited ? 'Shared by its commands' : targetHint(leadKey, cmd), leadKey, cmd);
       const back = h('button', 'btn quiet press', 'Back to default'); back.type = 'button';
-      back.addEventListener('click', () => commit(box, sv, async () => {
+      back.addEventListener('click', () => commit(line, sv, async () => {
         let st = { state: 'applied' };
         for (const k of keys) if (cmd in S.knob(k).own) { const res = await S.save(k, null, cmd); if (res.state === 'refused') return res; if (res.state === 'restart') st = res; }
         return st;
-      }).then(() => reopen(true)));
-      const ctl = make(cmd, sv, box), right = h('span', 'lr-acts'); right.append(back, sv);
-      line.append(nm, ctl, right); sub.append(line);
+      }).then(result => { if (result.state !== 'refused') reopen(true); }));
+      ctl.append(make(cmd, sv, line), back);
+      sub.append(line);
     });
-    const add = h('button', 'btn quiet press', 'Add provider'); add.type = 'button';
-    add.addEventListener('click', () => Deck.openMenu(add, S.commands.filter(c => !cmds.includes(c.key)).map(c => ({ label: provName(c.key), run: async () => {
-      for (const k of keys) await S.save(k, S.valueOf(k), c.key);
-      draw(); reopen();
-    } })), 'down'));
-    const acts = h('div', 'lr-acts'); acts.append(add); sub.append(acts);
+    const available = S.commands.filter(c => {
+      if (cmds.includes(c.key)) return false;
+      const provider = shared && providerKey(c.key);
+      if (!provider) return true;
+      if (shown.has(provider)) return false;
+      shown.add(provider);
+      return true;
+    });
+    if (available.length) {
+      const add = h('button', 'btn quiet press', S.knob(item.key).target === 'head' ? 'Add command' : 'Add provider');
+      const sv = Deck.saveState();
+      add.type = 'button';
+      add.addEventListener('click', () => Deck.openMenu(add, available.map(c => ({
+        label: shared && providerKey(c.key) || provName(c.key), sub: shared ? 'Shared by its commands' : targetHint(item.key, c.key),
+        run: () => commit(box, sv, async () => {
+          let st = { state: 'applied' };
+          for (const k of keys) {
+            const opts = item.parts ? item.parts.find(p => p.key === k)?.options : item.options;
+            const current = S.valueOf(k);
+            const seed = current != null ? current : (k === 'effort' ? 'high' : opts?.find(o => o.v != null)?.v);
+            if (seed == null) continue;
+            const result = await S.save(k, seed, c.key);
+            if (result.state === 'refused') return result;
+            if (result.state === 'restart') st = result;
+          }
+          return st;
+        }).then(result => { if (result.state !== 'refused') reopen(); }),
+      })), 'down'));
+      const acts = h('div', 'lr-acts'); acts.append(add, sv); sub.append(acts);
+    }
     box.append(sub); return box;
   }
 
   function gateLens(body, cmd) {
     const item = S.item('maxInflight');
+    if (!S.knob('maxInflight')) { body.append(h('div', 'lr', unread)); return; }
     if (cmd === '*') {
       const list = h('div', 'kvs');
       item.rows.filter(r => !r.peak).forEach(r => { const d = h('div'); d.append(h('span', '', provName(r.cmd)), h('b', '', `limit ${S.valueOf('maxInflight', r.cmd) || 'none'}`)); list.append(d); });
@@ -860,7 +919,12 @@
     }
     const r0 = item.rows.find(r => r.cmd === cmd) || { peak: 0 };
     const own = cmd in S.knob('maxInflight').own;
-    const { r, sv, ctl } = row('maxInflight', item.label, own ? 'Custom limit' : 'Default limit', 'maxInflight', cmd);
+    const { r, sv, ctl } = row('maxInflight', item.label, targetHint(item.key, cmd) || (own ? 'Custom limit' : 'Default limit'), item.key, cmd);
+    if (S.knob(item.key).target === null) {
+      ctl.append(String(S.valueOf(item.key, cmd) || 'No limit'));
+      body.append(r);
+      return;
+    }
     const cons = h('div', 'lr-cons');
     // the consequence, in this command's own figures: today's peak against the limit
     const say = lim => { cons.replaceChildren(h('span', '', lim ? `Limit ${lim}` : 'No limit'), h('span', '', lim && lim < r0.peak ? `Peak today: ${r0.peak}, so ${r0.peak - lim} would have queued` : `Peak today: ${r0.peak}, within the limit`)); };
@@ -888,7 +952,11 @@
       const a = h('div', 'lr-ask');
       a.append(h('span', '', `Deletes ${F.bytes(d.bytes)} · ${Deck.count(d.items, d.word.replace(/s$/, ''), d.word)}${d.estimated ? ', about' : ''}`));
       const del = h('button', 'btn primary press', 'Delete'), no = h('button', 'btn quiet press', 'Cancel'); del.type = no.type = 'button';
-      del.addEventListener('click', () => { a.remove(); commit(r, sv, () => (s.key === 'historyRetentionDays' ? S.shortenHistory(v, d.cutoff) : save(v)), () => c.set(cur())).then(() => S.read().then(() => { draw(); reopen(); })); });
+      del.addEventListener('click', () => {
+        a.remove();
+        if (s.key === 'historyRetentionDays') return commit(r, sv, () => S.shortenHistory(v, d.cutoff), () => c.set(cur()));
+        commit(r, sv, () => save(v), () => c.set(cur())).then(() => S.read().then(() => { draw(); reopen(); }));
+      });
       no.addEventListener('click', () => { a.remove(); c.set(cur()); });
       a.append(no, del); r.append(a);
     };
@@ -1055,7 +1123,7 @@
     const out = [], pend = S.pending();
     const hint = pend.length ? `${pend.length} waiting` : S.restartState.handsOver ? 'Answers in progress finish' : '';
     const { r, sv, ctl } = row('restart', 'Restart', hint);
-    pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
+    pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.provider ? ` · Provider ${c.provider}` : c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
     const now = h('button', 'btn' + (pend.length ? ' primary' : '') + ' press', 'Restart now'), idle = h('button', 'btn quiet press', 'Restart when idle'); now.type = idle.type = 'button';
     const run = h('span', 'faint small mono', `${n0(S.running.requests)} running`);
     // the row keeps saying Back once splice answers again; what waited for the restart has gone from it
@@ -1166,7 +1234,7 @@
     reading = true;
     try {
       const [ok] = await Promise.all([S.read(), DP.read(), DH.read()]);
-      if (ok) { draw(); reopen(); openFromHash(); } else $('#mcRunning').textContent = 'Not answering';
+      draw(); reopen(); if (ok) openFromHash();
     } finally { reading = false; }
   };
   SP.ready.then(readNow);

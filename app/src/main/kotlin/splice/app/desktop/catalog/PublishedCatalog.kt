@@ -10,14 +10,31 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import splice.app.provider.ServedProvider
+import splice.client.models.AnthropicTiers
+import splice.models.catalog.CatalogBuild
+import splice.models.catalog.CatalogMetadata
+import splice.models.catalog.CatalogSource
+import splice.models.catalog.ProviderCatalog
+import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.provider.antigravity.AntigravityModelMetadata
 
-/** The catalog published last ([current]), built by [build] and kept in [file]. */
+/** The catalog published last ([current]), kept in [file]. */
 internal class PublishedCatalog(
-    private val build: CatalogBuild,
     private val file: CatalogFile,
     private val io: CoroutineDispatcher,
 ) {
+    private val build = CatalogBuild(DoorCatalogMetadata)
     private val lock = Mutex()
+    private var saved = file.get()
+    private var pending = saved.publishedIds().toMutableMap()
+
+    /** Bind each provider's names before its first routable row, even if sign-in precedes republication. */
+    @Synchronized
+    fun resume(provider: ServedProvider) {
+        val ids = pending.remove(provider.key) ?: return
+        provider.catalog.resumeSelectors(ids, saved.selectors[provider.key].orEmpty())
+    }
 
     /** The catalog published last; empty before the first [publish]. */
     @Volatile
@@ -26,11 +43,48 @@ internal class PublishedCatalog(
 
     /** The catalog of the providers signed in to [lineup], each provider's models in splice.toml's order, written and
      *  then served. Two publications never interleave, so the file and what is served are the same catalog. */
-    suspend fun publish(lineup: DesktopLineup) = lock.withLock {
-        val signedIn = (lineup.providers + lineup.desktopOnly)
-            .map { CatalogSource(it.key, it.catalog, it.effortVocabulary, it.reasoningEffort) }
+    suspend fun publish(lineup: DesktopLineup, pendingDesktop: Set<String> = emptySet()) = lock.withLock {
+        val providers = lineup.providers + lineup.desktopOnly
+        providers.forEach(::resume)
+        val signedIn = providers.map { provider ->
+            CatalogSource(provider.key, provider.catalog.live(), provider.effortVocabulary, provider.reasoningEffort)
+        }
         val catalog = build.of(signedIn)
-        withContext(io) { file.keep(catalog) }
+        val active = catalog.models.groupBy({ it.provider }, { it.id })
+        val selectors = signedIn.associate { source ->
+            source.provider to source.catalog.names.overridesFor(active[source.provider].orEmpty().toSet())
+        }.filterValues { it.isNotEmpty() }
+        val present = providers.mapTo(hashSetOf()) { it.key }
+        val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingDesktop) - present
+        val next = snapshot(catalog, selectors, missing)
+        withContext(io) { file.keep(next) }
         current = catalog
     }
+
+    /** Only a missing login keeps its last IDs in reserve. Removing the provider releases them. */
+    @Synchronized
+    private fun snapshot(
+        catalog: ProviderCatalog,
+        selectors: Map<String, Map<String, String>>,
+        missing: Set<String>,
+    ): SavedCatalog {
+        val held = if (missing.isEmpty()) emptyMap() else saved.publishedIds().filterKeys { it in missing }
+        val exceptions = saved.selectors.filterKeys { it in missing }
+        saved = SavedCatalog(catalog.models, selectors + exceptions, held)
+        pending = held.toMutableMap()
+        return saved
+    }
+}
+
+internal object DoorCatalogMetadata : CatalogMetadata {
+    private val tiers = AnthropicTiers()
+
+    override fun nativeEffort(id: String): Boolean = tiers.modelOf(id) != null
+
+    override fun description(provider: String, contextWindow: Long, levels: List<String>): String =
+        if (provider.equals(ANTIGRAVITY_KEY, ignoreCase = true)) {
+            AntigravityModelMetadata.description(contextWindow, levels)
+        } else {
+            ""
+        }
 }

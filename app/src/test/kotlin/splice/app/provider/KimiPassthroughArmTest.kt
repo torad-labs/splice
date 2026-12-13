@@ -2,6 +2,8 @@
 package splice.app.provider
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,10 +18,12 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.topology.AuthConfig
+import splice.core.topology.AuthKind
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.turn.WatchdogBudget
+import splice.oauth.OAuthAccountFiles
 import splice.provider.openai.ApiKeyAuthProvider
 import java.nio.file.Files
 import java.nio.file.Path
@@ -66,6 +70,43 @@ class KimiPassthroughArmTest {
         assertEquals("text/event-stream", accountHeaders["Accept"])
         assertEquals("KimiCLI/1.5", accountHeaders["User-Agent"])
         assertEquals("splice", accountHeaders["X-Msh-Platform"])
+    }
+
+    @Test
+    fun `without a primary each route uses the first readable Kimi login with its own headers`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val primary = tmp.resolve("kimi.json")
+        val files = OAuthAccountFiles()
+        for (label in listOf("work", "home")) {
+            files.writeLabeled(
+                AuthKind.KimiOAuth,
+                primary,
+                label,
+                Json.parseToJsonElement(
+                    """{"access_token":"synthetic-$label","refresh_token":"refresh-$label",""" +
+                        """"expires_at":9999999999,"expires_in":3600}""",
+                ).jsonObject,
+            )
+        }
+        val arm = KimiPassthroughArm(StatePaths(baseOverride = tmp.resolve("state")), backgroundScope, log = {})
+        val ctx = context(tmp, primary, AuthKind.KimiOAuth.wire)
+        val routes = listOf("first", "second").associateWith { key ->
+            val config = ctx.providerCfg.copy(extraHeaders = mapOf("User-Agent" to key))
+            arm.kimiOauthProvider(ctx.copy(key = key, providerCfg = config), key)
+        }
+        for ((key, wired) in routes) {
+            assertEquals(listOf("primary", "home", "work"), wired.accounts.map(WiredAccount::label))
+            val credentials = requireNotNull(wired.auth.credentials())
+            assertEquals(Credentials.ApiKey("synthetic-home", header = "x-api-key", prefix = ""), credentials)
+            val headers = wired.provider.extraHeaders(credentials)
+            assertEquals(key, headers["User-Agent"])
+            assertEquals("splice", headers["X-Msh-Platform"])
+            for (account in wired.accounts.filter { it.credential.present }) {
+                val extraHeaders = requireNotNull(account.extraHeaders)
+                assertEquals(headers, extraHeaders(requireNotNull(account.auth.credentials())))
+            }
+        }
     }
 
     private fun context(tmp: Path, authFile: Path, kind: String): ProviderBuild {

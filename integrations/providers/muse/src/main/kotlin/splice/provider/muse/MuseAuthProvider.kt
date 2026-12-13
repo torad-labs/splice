@@ -14,9 +14,9 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
-import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.LoginAnswer
+import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.Cancellables
@@ -113,7 +113,7 @@ public class MuseAuthProvider(
                     val replacing = snapshot.keyReplacing(refusedKey)
                     when {
                         invalidAccountLatch.isLatched(snapshot.identity) ->
-                            RefreshOutcome.Rejected(INVALID_GRANT_REASON)
+                            RefreshAttempt.InvalidGrant().rejection
                         holds.suppresses(snapshot) -> RefreshOutcome.Rejected("key mint held")
                         replacing != null -> RefreshOutcome.Refreshed(Credentials.Bearer(replacing))
                         // V4-292: only a missing token says so; a failed exchange ran `?:` into this line too.
@@ -242,7 +242,7 @@ public class MuseAuthProvider(
                 invalidAccountLatch.latch(current.identity)
                 store.clearCache()
                 log("[muse-auth] account access token rejected; sign in again")
-                RefreshOutcome.Rejected(INVALID_GRANT_REASON)
+                RefreshAttempt.InvalidGrant().rejection
             }
             allowChangedTokenRetry && currentAccessToken != null ->
                 mint(currentAccessToken, current, allowChangedTokenRetry = false)

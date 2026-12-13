@@ -36,7 +36,7 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
      *  a mode whose server name is one of the person's own servers is not listed: the name is theirs. */
     fun on(head: String, caller: String): List<FoundMode> {
         val held = modes.held() ?: return emptyList()
-        val asking = ModeCaller.entries.firstOrNull { it.wire == caller } ?: return emptyList()
+        val asking = ModeSessions.caller(caller) ?: return emptyList()
         return held.catalog.modes.filter { mode ->
             servesMcp(mode) && held.state(mode, head, asking).on
         }.filterNot(held::taken)
@@ -54,7 +54,7 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
     override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? {
         val held = modes.held() ?: return null
         val mode = held.catalog.modes.firstOrNull { servesMcp(it) && it.manifest.server == name } ?: return null
-        val asking = ModeCaller.entries.firstOrNull { it.wire == caller }
+        val asking = ModeSessions.caller(caller)
         // a caller not known is answered for whichever caller the mode is on for: the name grants nothing either way
         val callers = asking?.let(::listOf) ?: (listOf(null) + mode.manifest.offer.onFor)
         val offered = callers.any { by ->

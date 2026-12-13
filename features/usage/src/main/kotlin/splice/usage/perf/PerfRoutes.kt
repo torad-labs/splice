@@ -36,6 +36,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire.TS
 import splice.core.perf.SpeedCounters
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
@@ -46,9 +47,6 @@ import splice.usage.UsageReadPreparation
 import splice.usage.perf.query.PerfQueryHttp
 import java.time.DateTimeException
 import java.time.ZoneId
-
-/** The durable row key — the one field the writer puts in BOTH the header and the numeric bag. */
-private const val TS = "ts"
 
 /** Answered for a head whose owner never wired a perf row source. NOT an empty `rows` array: an empty
  *  list says "this head served no turns", which is a confident false negative about a head that is

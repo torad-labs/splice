@@ -2,7 +2,7 @@
 // the history control that keeps its promise: the band says "Delete 1,203 turns" and this takes
 // exactly those 1,203.
 //
-// WHY A ROW AND NOT A FILE. PerfStats.sweepArchive already drops archived generations whose LAST
+// WHY A ROW AND NOT A FILE. PerfRotation already drops archived generations whose LAST
 // WRITE is older than the window, which is conservative and right for a background sweep: every row
 // in such a file is older than the cutoff, so it can never delete a row the window keeps. What it
 // cannot do is cut the generation that STRADDLES the cutoff, and that is the one a person is looking

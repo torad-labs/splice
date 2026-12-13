@@ -17,6 +17,9 @@
 // the operator chooses — the split lets the native apps and the splice heads use different accounts.
 package splice.core.topology
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
 /** The wire spelling of the one scheme that is deliberately NOT a registered [AuthKind]: a key
  *  splice holds, named by env var, with no credential file and no refresh to model. It is still a
  *  domain fact, and it was being re-typed as a bare "api-key" literal at each call site — which
@@ -108,15 +111,23 @@ public sealed class AuthKind(
     )
 }
 
-/** Api-key heads stay unregistered on AuthKind. [ApiKeyProviderRow.id] and
- *  [ApiKeyProviderRow.aliases] are load-bearing for provider selection: ApiKeyResponsesArm reads
- *  the xai row (and its grok alias) to pick GrokProvider over OpenAiResponsesProvider. Labels
- *  still feed login UX. */
+/** The wire contract for API-key Responses, independent of the credential and prompt-cache strategy. */
+@Serializable
+public enum class ApiKeyResponsesProfile {
+    @SerialName("openai")
+    OPENAI,
+
+    @SerialName("xai")
+    XAI,
+}
+
+/** API keys share a credential scheme, but a provider and its aliases can have their own Responses defaults. */
 public data class ApiKeyProviderRow(
     public val id: String,
     public val label: String,
     public val tokenPattern: String?,
     public val aliases: Set<String> = emptySet(),
+    public val responsesProfile: ApiKeyResponsesProfile = ApiKeyResponsesProfile.OPENAI,
 )
 
 public object ApiKeyProviderRegistry {
@@ -134,11 +145,23 @@ public object ApiKeyProviderRegistry {
         ApiKeyProviderRow("moonshot", "Moonshot", null),
         ApiKeyProviderRow("fireworks", "Fireworks", null),
         ApiKeyProviderRow("openai", "OpenAI", null),
-        ApiKeyProviderRow("xai", "xAI", null, aliases = setOf("grok")),
+        ApiKeyProviderRow("xai", "xAI", null, aliases = setOf("grok"), responsesProfile = ApiKeyResponsesProfile.XAI),
     )
 
     public fun row(id: String): ApiKeyProviderRow? =
         ROWS.firstOrNull { it.id == id || id in it.aliases }
+
+    /** An explicit profile takes precedence over both the table name and the legacy cache convention. */
+    public fun responsesProfile(provider: String, quirks: QuirksConfig): ApiKeyResponsesProfile =
+        quirks.responsesProfile ?: legacyResponsesProfile(provider, quirks.cacheKey)
+
+    // Before responses_profile, even a custom table could select Grok by asking for session affinity.
+    private fun legacyResponsesProfile(provider: String, cacheKey: String?): ApiKeyResponsesProfile =
+        if (cacheKey == "session-id") {
+            ApiKeyResponsesProfile.XAI
+        } else {
+            row(provider)?.responsesProfile ?: ApiKeyResponsesProfile.OPENAI
+        }
 
     /** The registered api-key provider rows. Exposed so login-matrix tests take their denominator
      *  from the registry rather than a second list that can omit a new id. */

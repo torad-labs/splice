@@ -4,9 +4,11 @@
 package splice.app
 
 import splice.app.auth.AddSignInSessions
+import splice.app.auth.LoginAttempt
 import splice.app.auth.LoginSessions
+import splice.app.auth.SignInResult
 import splice.app.cli.AdminSupport
-import splice.app.cli.auth.LoginCommand
+import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DoorLiveTurn
 import splice.app.provider.local.JdkLocalHttp
@@ -44,7 +46,9 @@ internal object AddWiring {
         output = TerminalOutput(::println),
         errors = TerminalOutput(System.err::println),
         ports = AddPorts(
-            login = AddLogin { key, provider, topology -> LoginCommand().runLoginFlow(key, provider, topology) },
+            login = AddLogin { key, provider, _ ->
+                TerminalSignIn().run(LoginAttempt(key, provider)) is SignInResult.SignedIn
+            },
             restart = restart,
             daemonUp = DaemonUpProbe { port -> AdminSupport.daemonUp(port) },
             prompt = ConsolePrompter(),

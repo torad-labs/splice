@@ -9,6 +9,7 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.VoiceFacts
 import splice.core.head.HeldTurnReading
 import splice.core.head.ProviderAnswer
+import splice.core.topology.ForwardHeaders
 import splice.core.util.AsyncFileIo
 import splice.core.util.WallClockTime
 import splice.head.admission.AdmissionGate
@@ -24,14 +25,30 @@ import splice.head.turn.TurnState
 import splice.upstream.Provider
 import java.util.concurrent.TimeUnit
 
+/** What both routes run on. Listening, admission at a legacy door and handing off to another
+ *  head belong to the listener, not to the provider's dependencies. */
+internal class TurnRuntimeInputs(
+    val provider: Provider,
+    val deps: HeadDeps,
+    val voiceFacts: VoiceFacts,
+    forwarded: ForwardHeaders,
+) {
+    private val callers = CallerHeaders(deps, forwarded)
+
+    fun forListener(others: OtherHeads?): TurnService = TurnService(provider, deps, voiceFacts, callers, others)
+
+    fun forGateway(): TurnService {
+        val headers = GatewayUpstreamHeaders(callers, deps.policy.forwardClientAuth)
+        return TurnService(provider, deps, voiceFacts, headers)
+    }
+}
+
 internal class TurnService(
     val provider: Provider,
     val deps: HeadDeps,
-    /** What this provider's lines name besides itself (failure-handling slice 2). The default names no provider. */
     voiceFacts: VoiceFacts,
-    /** What of a call rides upstream with its turn: the head's caller headers, or the gateway's (which carry none of the
-     *  call's own credential). */
     upstream: UpstreamHeaders,
+    others: OtherHeads? = null,
 ) {
     val compactionReplay = CompactionReplay(
         deps.stores.compaction.compactionRecordings,
@@ -89,11 +106,11 @@ internal class TurnService(
         deps,
         admissionGate,
         AdmissionTelemetry(deps.traffic.gate, deps.seams.clock),
-        TurnPreparation(provider, deps, bodyReader, bodyParse, upstream, compactionReplay),
+        TurnPreparation(provider, deps, bodyReader, bodyParse, upstream, compactionReplay, others),
         responses,
         driver,
     )
-    val countTokens = CountTokens(provider, deps, admissionGate, bodyReader, bodyParse, responses)
+    val countTokens = CountTokens(provider, deps, admissionGate, bodyReader, bodyParse, responses, others)
 
     fun open() {
         provider.onRouteStart()

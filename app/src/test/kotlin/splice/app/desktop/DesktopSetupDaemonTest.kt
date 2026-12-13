@@ -124,8 +124,14 @@ class DesktopSetupDaemonTest {
             val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             assertFalse(Files.exists(DesktopAppConfig(fixtureEnv).library), "primary Claude-3p must stay untouched")
-            assertIsolatedGatewayConfig(xdg, statePaths)
-            assertIsolatedRelaunchAndOff(mgmt, xdg, statePaths)
+            // Electron ignores XDG_CONFIG_HOME on macOS. Check both libraries at their real fixture paths.
+            val root = if (System.getProperty("os.name").startsWith("Mac")) {
+                home.resolve("Library/Application Support")
+            } else {
+                xdg
+            }
+            assertIsolatedGatewayConfig(root, statePaths)
+            assertIsolatedRelaunchAndOff(mgmt, root, statePaths)
         }
     }
 
@@ -405,8 +411,8 @@ class DesktopSetupDaemonTest {
         assertEquals("Work Bedrock", state.str("other"))
     }
 
-    private fun assertIsolatedGatewayConfig(xdg: Path, statePaths: StatePaths) {
-        val isolatedLib = xdg.resolve("claude-splice/Claude-3p/configLibrary")
+    private fun assertIsolatedGatewayConfig(root: Path, statePaths: StatePaths) {
+        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
         val meta = json.parseToJsonElement(Files.readString(isolatedLib.resolve("_meta.json"))).jsonObject
         assertEquals(SIDE_BY_SIDE_CONFIG_ID, meta.str("appliedId"))
         val written = json.parseToJsonElement(
@@ -426,7 +432,7 @@ class DesktopSetupDaemonTest {
         assertEquals(desktopKey, printed)
     }
 
-    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, xdg: Path, statePaths: StatePaths) {
+    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, root: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
         val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
@@ -440,7 +446,7 @@ class DesktopSetupDaemonTest {
         assertEquals("true", activeState.str("picker_current"))
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
-        assertFalse(Files.exists(xdg.resolve("Claude-3p")))
+        assertFalse(Files.exists(root.resolve("Claude-3p")))
     }
 
     private suspend fun post(key: String, path: String, body: String = "{}"): JsonObject {

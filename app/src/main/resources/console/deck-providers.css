@@ -42,9 +42,9 @@
 .pv-key b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); }
 
 .pv-sec { display: grid; gap: var(--sp-3); }
-.pv-grid { display: grid; grid-template-columns: repeat(var(--pv-cols), minmax(0, 1fr)); gap: var(--pv-gap); }
+.pv-grid, .pv-tools { display: grid; grid-template-columns: repeat(var(--pv-cols), minmax(0, 1fr)); gap: var(--pv-gap); }
 .pv-local { grid-template-columns: repeat(var(--pv-local-cols), minmax(0, 1fr)); }
-.pv-tools { display: grid; grid-template-columns: repeat(var(--pv-cols), minmax(0, 1fr)); gap: var(--pv-gap); padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
+.pv-tools { padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
 
 /* a part: content on the field, pressable, its glass grows out of it */
 .pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; min-height: var(--pt-min-h); padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }

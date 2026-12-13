@@ -4,6 +4,7 @@ package splice.app
 import splice.core.session.ActivityAction
 import splice.core.util.WallClock
 import splice.head.HeadEvents
+import splice.head.TurnsHead
 import splice.head.live.LiveReplies
 import splice.head.turn.LiveTurnsByHead
 import splice.head.wire.WireTaps
@@ -43,6 +44,9 @@ internal class ConsoleEventPublisher(
      *  GET /api/heads/{head}/wire. Here for the reason [slots] is: this is the one console object every
      *  head's factory already receives. */
     internal val wires: WireTaps = WireTaps()
+
+    /** A gateway route whose own trace is distinct from the same-key listener's. */
+    internal val providerTraces = java.util.concurrent.ConcurrentHashMap<String, TurnsHead>()
 
     /** V4-319: every head's live turns, registered by HeadServerFactory as it builds the head and read
      *  by the console's live-turn routes, here for the reason [wires] is. */

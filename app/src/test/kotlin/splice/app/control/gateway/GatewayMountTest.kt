@@ -1,6 +1,6 @@
 // End-to-end HTTP tests for `GET /api/gateway`, `PATCH /api/gateway/models`, and `PATCH /api/gateway/defaults`,
 // alongside live `GET /door/v1/models` and `DoorRouting` verification:
-// - Default serves all discovered models for unconfigured users.
+// - Default serves the newest model in each family plus explicitly configured models.
 // - Switching a provider to `latest` or `custom` updates `GET /door/v1/models` live with zero restart.
 // - In-flight routing (`DoorRouting`) still resolves hidden models so active sessions never break.
 // - Gateway defaults update terminal/Desktop starting models and live ConfigService knobs cleanly.
@@ -51,9 +51,7 @@ import splice.app.control.DesktopRoutes
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogSource
-import splice.app.desktop.catalog.GatewayModelPolicy
+import splice.app.desktop.catalog.DoorCatalogMetadata
 import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
@@ -76,6 +74,9 @@ import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.GatewayTurn
+import splice.models.catalog.CatalogBuild
+import splice.models.catalog.CatalogSource
+import splice.models.catalog.GatewayModelPolicy
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
@@ -247,13 +248,37 @@ internal class GatewayMountTest {
         }
 
     @Test
+    fun `custom preview uses terminal selectors while latest IDs stay independent of the saved choice`() =
+        runBlocking {
+            val request = """{"provider":"codex","mode":"latest","enabled_ids":["gpt-6.1[1m]","gone"],
+                "disabled_ids":["gpt-6.2","gpt-6.2-codex"]}"""
+            val snapshot = jsonObj(patchModels(request))
+            val preview = snapshot.getValue("door_models_preview").jsonArray.map {
+                it.jsonObject.getValue("id").jsonPrimitive.content
+            }
+            assertEquals(doorModelIds(), preview)
+            assertEquals(listOf("claude-oai--6.1"), preview.filter { it.startsWith("claude-oai--") })
+            val codex = snapshot.getValue("providers").jsonArray.map { it.jsonObject }
+                .single { it.getValue("key").jsonPrimitive.content == "codex" }
+            assertEquals(
+                listOf("gpt-6.2", "gpt-6.2-codex"),
+                codex.getValue("latest_ids").jsonArray.map { it.jsonPrimitive.content },
+            )
+            val selected = codex.getValue("models").jsonArray.map { it.jsonObject }
+                .single { it.getValue("served").jsonPrimitive.content == "true" }
+            assertEquals("gpt-6.1", selected.getValue("id").jsonPrimitive.content)
+            assertEquals("false", selected.getValue("is_latest").jsonPrimitive.content)
+        }
+
+    @Test
     fun `antigravity catalog resolves wire descriptions and factual fallback descriptions without hardcoded models`() {
         val entries = listOf(
             agyEntry("gemini-4-carbon", "Gemini 4 Carbon", "Wire description from agy", listOf("low", "high")),
             agyEntry("gemini-5-quartz", "Gemini 5 Quartz", "", listOf("low", "high")),
         )
         val catalog = ModelCatalog("claude-antigravity--", entries, defaultContextWindow = 1_048_576)
-        val built = CatalogBuild().of(listOf(CatalogSource(ANTIGRAVITY_KEY, catalog))).models.associateBy { it.id }
+        val source = CatalogSource(ANTIGRAVITY_KEY, catalog)
+        val built = CatalogBuild(DoorCatalogMetadata).of(listOf(source)).models.associateBy { it.id }
         assertEquals("Wire description from agy", built.getValue("gemini-4-carbon").description)
         assertEquals(
             "Antigravity model with 1M context window and adjustable reasoning effort.",

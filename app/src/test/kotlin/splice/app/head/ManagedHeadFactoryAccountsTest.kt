@@ -19,10 +19,9 @@ import splice.app.auth.SignInPlanner
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
-import splice.app.desktop.catalog.GatewayModelPolicy
-import splice.app.desktop.catalog.ModelServeMode
-import splice.app.desktop.catalog.ProviderModelPolicy
 import splice.app.desktop.setup.DesktopAppLibrary
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
@@ -53,6 +52,9 @@ import splice.core.usage.SEVEN_DAY_CLAIM
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.usage.QuotaTracker
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderModelPolicy
 import splice.oauth.OAuthAccountFiles
 import splice.upstream.credentials.Selection
 import splice.upstream.retry.RateLimitCooldown
@@ -114,7 +116,7 @@ class ManagedHeadFactoryAccountsTest {
         seed(authFile)
         val factory = factory(paths, backgroundScope)
         val route = factory.assembleRoute(ctx, "providers.codex")
-        val managed = factory.managed(ctx, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val managed = factory.managed(ctx, route.prepared, route.runtime.head, launchSpec = null)
         val target = ServedTarget(managed, "providers.codex")
         val served = ServedProviderRoute("codex", ctx, route, ProviderLogins(), target)
         val pool = requireNotNull(route.books.stores.accounts.pool)

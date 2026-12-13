@@ -15,6 +15,7 @@ import splice.app.sources.PerfNumericFields
 import splice.app.sources.PerfNumericPacking
 import splice.app.sources.PerfNumericSchema
 import splice.app.sources.PerfRetention
+import splice.core.perf.PerfRowWire
 import splice.core.perf.PerfTurnIds
 import splice.core.turn.CLAUDE_DOOR
 import splice.core.turn.DESKTOP_DOOR
@@ -91,7 +92,7 @@ internal data class PerfDenseState(var ts: Long = 0L, var end: Long = 0L)
 /** Turns lines into records and records into lines. [keys] are the numeric fields a record keeps, in the order that
  *  names their bits; `ts` is not among them, a record's ts is its own. */
 internal class PerfDenseCodec(private val names: PerfFieldNames, keys: List<String>) {
-    private val kept = keys.filter { it != "ts" }
+    private val kept = keys.filter { it != PerfRowWire.TS }
     private val strings = PerfStringTable()
     private val schemas = HashMap<Long, PerfNumericSchema>()
     private val scratch = PerfBytes()

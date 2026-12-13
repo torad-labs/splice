@@ -1,5 +1,8 @@
 # Instrumentation capacity desk
 
+For two modern builds, use [the paired streaming comparison](../../docs/benchmarks/gateway-comparison.md).
+The original budget study below keeps its historical baseline.
+
 A deterministic, content-free receipt harness for the unchanged source at
 `45cae7f4fcc3382ebc816fdfe52296aa8ce8a045` and candidate artifacts. Run this from the
 repository with Bun. It never starts or contacts the installed daemon. Its mock

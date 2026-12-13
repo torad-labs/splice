@@ -3,13 +3,13 @@ package splice.core.topology.catalog
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.model.ModelTierSuffix
-import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 
 /** A checked publication owns the IDs and order. Declarations can constrain and decorate it, not add to it. */
 internal class PoolCatalogRows(
     private val provider: ProviderConfig,
-    private val head: HeadConfig,
+    private val head: ServingSelection,
     live: List<DiscoveredModel>,
 ) {
     private val allowed = head.models?.mapTo(HashSet()) { ModelTierSuffix.strip(it.id) }
@@ -28,7 +28,7 @@ internal class PoolCatalogRows(
     }
 
     fun resolve(selection: ResolvedModels): ResolvedModels {
-        val pin = if (head.pinnedModel.isBlank() && head.servedByGateway) {
+        val pin = if (head is ServingSelection.Gateway && head.pinnedModel.isBlank()) {
             published.firstOrNull()?.id
         } else {
             canonical(selection.pinnedModel)

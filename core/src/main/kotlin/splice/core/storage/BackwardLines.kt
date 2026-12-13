@@ -39,7 +39,7 @@ public fun interface FileVisit<T : Any> {
 }
 
 /** One line of a file, read no further than its reader asks: [bytes] streams it a read at a time, [text]
- *  decodes it whole. It reads the file it came from, so it is good only inside the visit it was handed to. */
+ *  decodes it whole. It is good only inside its visit or until its [DayLineCursor] advances or closes. */
 public class DayLine internal constructor(
     private val reads: ChannelReads,
     private val start: Long,
@@ -140,14 +140,41 @@ internal class BackwardLines {
     /** What [visit] answers of [file] open as a [LineFile]; null when the file is not there. Any other failure
      *  throws. */
     @Throws(IOException::class)
-    fun <T : Any> open(file: Path, visit: FileVisit<T>): T? {
-        val channel = try {
-            FileChannel.open(file, StandardOpenOption.READ)
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("backward_lines.file_absent", failure)
-            return null
+    fun <T : Any> open(file: Path, visit: FileVisit<T>): T? =
+        channel(file)?.use { visit.file(LineFile(ChannelReads(it, file))) }
+
+    fun channel(file: Path): FileChannel? = try {
+        FileChannel.open(file, StandardOpenOption.READ)
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("backward_lines.file_absent", failure)
+        null
+    }
+}
+
+/** Pull one line at a time when merging stores. Owns at most one open generation and its scan window. */
+public class DayLineCursor(store: DayFiles) : AutoCloseable {
+    private val files = store.files().iterator()
+    private val backward = BackwardLines()
+    private var channel: FileChannel? = null
+    private var lines = emptyList<DayLine>().iterator()
+
+    /** The next older line, valid until the next call or close. */
+    public fun next(): DayLine? {
+        while (!lines.hasNext()) {
+            close()
+            if (!files.hasNext()) return null
+            val file = files.next()
+            val opened = backward.channel(file) ?: continue
+            channel = opened
+            val reads = ChannelReads(opened, file)
+            lines = BackwardCursor(reads, 0L).lines(reads.size())
         }
-        return channel.use { visit.file(LineFile(ChannelReads(it, file))) }
+        return lines.next()
+    }
+
+    override fun close() {
+        channel?.close()
+        channel = null
     }
 }
 
@@ -160,14 +187,17 @@ private class BackwardCursor(private val reads: ChannelReads, private val floor:
 
     /** Visits each line before [until], the last first; false when [visit] stopped the read. */
     fun each(until: Long, visit: LineVisit): Boolean {
+        for (line in lines(until)) if (!visit.line(line)) return false
+        return true
+    }
+
+    fun lines(until: Long): Iterator<DayLine> = iterator {
         var end = if (until <= floor) -1L else terminatorStart(until)
-        var going = true
-        while (going && end >= floor) {
+        while (end >= floor) {
             val cut = lastTerminatorBefore(end)
-            going = visit.line(DayLine(reads, cut + 1, end))
+            yield(DayLine(reads, cut + 1, end))
             end = if (cut < floor) -1L else terminatorStart(cut + 1)
         }
-        return going
     }
 
     /** Just past the last terminator before [end] that a byte appended at [end] cannot join, or [floor]. */

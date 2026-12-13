@@ -14,6 +14,26 @@ internal object TurnsHeadAdapter {
     fun lookup(resolver: HeadResolver): TurnsHeadLookup =
         TurnsHeadLookup { name -> resolver.headByName(name).map { adapt(it, resolver.configLayer(it)) } }
 
+    /** Only trace and capture routes may address a provider's separate trace, never a listener operation. */
+    fun traces(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
+        val ordinary = lookup(resolver)
+        return TurnsHeadLookup { name ->
+            ports.turns.providerTraces[name]?.let(::listOf) ?: ordinary.byName(name)
+        }
+    }
+
+    /** Kept-trace counts and purges target the route's own active store, including a detached provider store
+     *  after its same-key legacy listener has been removed. */
+    fun traceStores(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
+        val ordinary = lookup(resolver)
+        return TurnsHeadLookup { name ->
+            ports.turns.providerTraces[name]?.let(::listOf)
+                ?: ordinary.byName(name).map { found ->
+                    if (found.configKey != found.key) ports.turns.providerTraces[found.configKey] ?: found else found
+                }
+        }
+    }
+
     /** The live turns' lookup: a provider by the key its books are kept under, since every turn runs through the gateway
      *  on its provider's runtime, which holds that key's live turns (GatewayBooks, usage-gateway-turns). */
     fun providerLookup(books: GatewayBooksSource): TurnsHeadLookup =

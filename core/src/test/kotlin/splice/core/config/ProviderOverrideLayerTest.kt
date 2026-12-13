@@ -28,6 +28,23 @@ class ProviderOverrideLayerTest {
     )
 
     @Test
+    fun `the chosen alias follows the snapshot even when both aliases hold the same value`() {
+        val env = mutableMapOf("CLAUDEX_REASONING_EFFORT" to "low", "CODEX_REASONING_EFFORT" to "low")
+        val config = ConfigService(StatePaths(baseOverride = tmp.resolve("state")), envReader = { env[it] })
+        val before = config.getConfig()
+        env.remove("CLAUDEX_REASONING_EFFORT")
+        val after = before.current()
+
+        assertEquals("CLAUDEX_REASONING_EFFORT", before.environmentName(Knob.EFFORT))
+        assertEquals("CODEX_REASONING_EFFORT", after.environmentName(Knob.EFFORT))
+        assertEquals("low", after.effort)
+        val changed = config.patch(mapOf("effort" to "high")).effective
+        assertEquals(KnobSource.RUNTIME, changed.source(Knob.EFFORT))
+        assertEquals(null, changed.environmentName(Knob.EFFORT))
+        assertEquals("low", before.effort)
+    }
+
+    @Test
     fun `a provider's serving bound reaches the gateway's read and the heads on the provider`() {
         val bounds = mapOf("upstreamTimeoutMs" to "600000", "firstByteTimeoutMs" to "45000")
         val config = service(own = mapOf(provider to bounds, "peb" to emptyMap()), inherited = mapOf("peb" to bounds))
@@ -35,6 +52,53 @@ class ProviderOverrideLayerTest {
         assertEquals(600_000L, config.getConfig(provider).upstreamTimeoutMs)
         assertEquals(45_000L, config.getConfig(provider).firstByteTimeoutMs)
         assertEquals(600_000L, config.getConfig("peb").upstreamTimeoutMs, "a head reads its provider's bound")
+        assertTrue(config.coerceRejects().isEmpty(), config.coerceRejects().toString())
+    }
+
+    @Test
+    fun `a headless provider can opt out of capture and set retention without changing other routes`() {
+        val local = mapOf("trace" to "false", "traceRetentionDays" to "2")
+        val config = service(own = mapOf(provider to local))
+
+        assertTrue(config.coerceRejects().isEmpty(), config.coerceRejects().toString())
+        val direct = config.getConfig(provider)
+        assertFalse(direct.trace)
+        assertEquals(2, direct.traceRetentionDays)
+        assertEquals(KnobSource.PROVIDER, direct.source(Knob.TRACE))
+        assertTrue(config.getConfig().trace)
+        assertTrue(config.getConfig("providers.other").trace)
+        assertEquals(KnobSource.DEFAULT, config.getConfig().source(Knob.TRACE_RETENTION_DAYS))
+    }
+
+    @Test
+    fun `provider trace defaults reach commands but wire and Code Mode controls stay local`() {
+        val shared = mapOf(
+            "maxInflight" to "4",
+            "trace" to "false",
+            "traceRetentionDays" to "2",
+            "traceMaxBodyChars" to "1024",
+            "wireTap" to "2",
+            "codeModeUnifiedImageBudget" to "true",
+        )
+        val config = service(
+            own = mapOf(provider to shared, "peb" to mapOf("trace" to "false")),
+            inherited = mapOf("peb" to shared, "second" to shared),
+        )
+
+        assertEquals(4, config.getConfig(provider).maxInflight)
+        assertEquals(4, config.getConfig("peb").maxInflight)
+        assertEquals(4, config.getConfig("second").maxInflight)
+        assertFalse(config.getConfig("peb").trace)
+        assertFalse(config.getConfig("second").trace)
+        assertEquals(2, config.getConfig("second").traceRetentionDays)
+        assertFalse(config.getConfig(provider).trace)
+        assertEquals(2, config.getConfig(provider).traceKeptDays)
+        assertEquals(1024, config.getConfig(provider).traceMaxBodyChars)
+        assertEquals(2, config.getConfig(provider).wireTap)
+        assertTrue(config.getConfig(provider).codeModeUnifiedImageBudget)
+        assertEquals(0, config.getConfig("peb").wireTap)
+        assertFalse(config.getConfig("second").codeModeUnifiedImageBudget)
+        assertEquals(1024, config.getConfig("second").traceMaxBodyChars)
         assertTrue(config.coerceRejects().isEmpty(), config.coerceRejects().toString())
     }
 

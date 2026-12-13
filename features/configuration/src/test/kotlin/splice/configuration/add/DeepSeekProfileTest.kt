@@ -36,7 +36,7 @@ class DeepSeekProfileTest {
         // an operator experiences at daemon boot.
         val provider = requireNotNull(topology.providers["deepseek"]) { "deepseek provider absent" }
         assertTrue(provider.models.isEmpty(), "cloud profiles discover models live instead of hardcoding rows")
-        val catalog = provider.catalogFor(GatewayProviderRoute("deepseek", provider).assembly)
+        val catalog = provider.catalogFor(GatewayProviderRoute("deepseek", provider).selection)
         assertTrue(catalog.models.isEmpty(), "no hardcoded models before live discovery runs")
     }
 

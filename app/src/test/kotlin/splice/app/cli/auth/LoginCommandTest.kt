@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.auth.LoginFiles
+import splice.app.cli.Command
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
@@ -63,7 +65,7 @@ class LoginCommandTest {
         )
         assertEquals(
             Paths.get("/tmp/splice-custom-auth.json"),
-            LoginCommand().oauthAuthPath(provider),
+            LoginFiles.oauthAuthPath(provider),
         )
     }
 
@@ -76,7 +78,7 @@ class LoginCommandTest {
             baseUrl = "https://example.invalid",
             auth = AuthConfig("grok-oauth"),
         )
-        val path = LoginCommand().oauthAuthPath(provider)
+        val path = LoginFiles.oauthAuthPath(provider)
         assertEquals(Paths.get(TopologyLoader.expandHome("~/.config/splice/auth/grok.json")), path)
         assertFalse(path.endsWith(Paths.get(".grok", "auth.json")))
     }
@@ -88,30 +90,27 @@ class LoginCommandTest {
             baseUrl = "https://api.meta.ai",
             auth = AuthConfig("muse-oauth"),
         )
-        val path = LoginCommand().oauthAuthPath(provider)
+        val path = LoginFiles.oauthAuthPath(provider)
         assertEquals(Paths.get(TopologyLoader.expandHome("~/.config/splice/auth/muse.json")), path)
         assertFalse(path.endsWith(Paths.get("muse", "auth.json")))
     }
 
     @Test
-    fun `OAuth account refusal prints its authored reason`() {
-        val topology = TopologyLoader.parse(OAUTH_HEAD_TOML)
-        val provider = topology.providers.getValue("codex")
-        val out = java.io.ByteArrayOutputStream()
-        val saved = System.out
-        System.setOut(java.io.PrintStream(out))
-        val ok = try {
+    fun `OAuth account refusal prints its authored reason`(@TempDir home: Path) {
+        val out = mutableListOf<String>()
+        val ok = UserHome.within(home) {
+            val config = home.resolve(".config/splice/splice.toml")
+            Files.createDirectories(config.parent)
+            Files.writeString(config, OAUTH_HEAD_TOML)
+            assertEquals(config, TopologyLoader.configPath())
             kotlinx.coroutines.runBlocking {
-                LoginCommand().runLoginFlow("codex", provider, topology, label = "Private Email")
+                LoginCommand(output = { out += it }).login("codex", label = "Private Email")
             }
-        } finally {
-            System.setOut(saved)
         }
 
         assertFalse(ok)
-        assertTrue(out.toString().contains("invalid OAuth account label"), out.toString())
-        assertFalse(out.toString().contains("Private Email"), out.toString())
-        assertFalse(out.toString().contains("withheld"), out.toString())
+        assertTrue(out.any { "invalid OAuth account label" in it }, out.toString())
+        assertFalse(out.any { "Private Email" in it || "withheld" in it }, out.toString())
     }
 
     /** Nov 30, 2026: `splice login <provider>` signs that provider in by its own key, as the gateway reads it: the
@@ -205,7 +204,8 @@ class LoginCommandTest {
             UserHome.within(tmp) {
                 assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
                 val label = "work".takeIf { discard }
-                kotlinx.coroutines.runBlocking { LoginCommand().login(word, label = label, discard = discard) }
+                val status = runBlocking { Command.Login(word, label = label, discard = discard).run() }
+                assertEquals(1, status, "an unsuccessful provider login must exit nonzero")
             }
         } finally {
             System.setOut(savedOut)

@@ -7,6 +7,7 @@ import splice.app.auth.claude.ClaudeLimitResets
 import splice.app.auth.claude.ClaudeNativeQuota
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.head.books.SharedPools
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.Wired

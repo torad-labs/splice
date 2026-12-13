@@ -47,8 +47,8 @@ import splice.app.head.HeadServing
 import splice.app.head.HeadShutdown
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
-import splice.app.head.QuotaPollSeams
 import splice.app.head.ServedProviderAssembly
+import splice.app.head.books.QuotaPollSeams
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
@@ -409,7 +409,7 @@ public class Daemon(
         retiredHeads.all().filter { it.key in topology.heads }.forEach { retiredHeads.rejoin(it.key) }
         val retired = retiredHeads.all().map { it.key }
         // The providers a gateway turn runs on keep their state under their own keys, which no head of that name held.
-        HeadKeptFiles(statePaths, log).ofRemovedHeads(topology.heads.keys + retired + BooksKeys(topology).all())
+        val traces = HeadKeptFiles(statePaths, log).ofRemovedHeads(topology, retired)
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
@@ -422,7 +422,7 @@ public class Daemon(
         // that head's port; controlPlane.start below binds the control port, so it must run after.
         val failed = assembleHeads(controlPort, legacySolo)
         // After the heads, which build the shared books first: one runtime per provider, serving the gateway.
-        providers.open()
+        providers.open(traces)
         headProbes.startRuntimeWatch(
             topology.copy(heads = topology.heads.filterValues { it.provider !in topology.server.upstreams }),
             controlPlane.probeScope,

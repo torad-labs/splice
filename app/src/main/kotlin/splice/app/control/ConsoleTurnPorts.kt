@@ -2,11 +2,14 @@ package splice.app.control
 
 import splice.app.provider.codex.HeadCodeModeControls
 import splice.core.client.ForegroundToolActivity
+import splice.head.TurnsHead
 import splice.head.live.LiveReplies
 import splice.head.turn.LiveTurnsByHead
 
 /** Running turn capabilities are assigned before serving and read at request time. */
 internal class ConsoleTurnPorts {
+    internal var providerTraces: Map<String, TurnsHead> = emptyMap()
+
     /** Explicit conversation interruption reaches the provider assembly's live bridges. */
     internal var codeMode: HeadCodeModeControls? = null
 

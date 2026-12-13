@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.Command
 import splice.app.cli.CommandParser
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.PublishedCatalog
@@ -120,7 +119,6 @@ class SideBySideCliLaunchTest {
         val log = LogSink {}
         val statePaths = StatePaths(envReader = EnvReader { null })
         val published = PublishedCatalog(
-            CatalogBuild(),
             CatalogFile(statePaths.modelCatalogFile, log),
             kotlinx.coroutines.Dispatchers.IO,
         )

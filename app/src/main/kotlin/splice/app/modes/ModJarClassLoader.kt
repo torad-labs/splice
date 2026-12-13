@@ -2,6 +2,8 @@ package splice.app.modes
 
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
+import splice.modes.api.ModeCatalog
+import splice.modes.api.ModeCatalogReader
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.URI
@@ -22,10 +24,11 @@ import java.util.zip.CRC32
  * belong only to this archive. No file URLs are opened: lazy class/resource reads use the same bytes that were pinned,
  * including in a cold, read-only preflight. The loader has no open archive or file handles to keep alive.
  */
-internal class ModJarClassLoader(
-    parent: ClassLoader,
-    private val entries: Map<String, ByteArray>,
-) : URLClassLoader(emptyArray(), parent) {
+internal class ModJarClassLoader(parent: ClassLoader, archive: ByteArray) : URLClassLoader(emptyArray(), parent) {
+    private val entries = ModJarEntries.read(archive)
+
+    fun catalog(): ModeCatalog = ModeCatalogReader(this, requireLocalProviders = true).read()
+
     override fun findClass(name: String): Class<*> {
         val bytes = entries[classEntry(name)] ?: throw ClassNotFoundException(name)
         return defineClass(name, bytes, 0, bytes.size)
@@ -54,7 +57,7 @@ internal class ModJarClassLoader(
 }
 
 /** Reads through the central directory, checking each entry's actual length and CRC before exposing it. */
-internal object ModJarEntries {
+private object ModJarEntries {
     fun read(bytes: ByteArray): Map<String, ByteArray> = ZipFile.builder().setByteArray(bytes).get().use { zip ->
         val files = linkedMapOf<String, ByteArray>()
         var remaining = MAX_EXPANDED_BYTES

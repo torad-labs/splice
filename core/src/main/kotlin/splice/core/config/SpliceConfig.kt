@@ -6,8 +6,7 @@
 //   · [statuslineGitRoots] — the colon-split TRUST BOUNDARY: relative segments are DROPPED, so a
 //     roots list can never walk out of an absolute path.
 // The constructor stays `internal`: ConfigService is the only thing allowed to mint one, because
-// only a map that went through ConfigCoercion.normalize satisfies these getters' assumptions
-// (a raw map would read pre-clamp values and silently hand out un-floored timeouts).
+// only a KnobValues snapshot has normalized every value against its declared rule.
 package splice.core.config
 
 import splice.core.memory.HeapCategory
@@ -45,22 +44,26 @@ public fun interface ProgressLineOn {
 
 /** Typed view over the merged+normalized map. */
 public class SpliceConfig internal constructor(
-    private val m: Map<String, Any?>,
+    private val values: KnobValues,
     private val fresh: FreshConfig,
-    /** The keys a layer set (TOML, a command's own, env, Settings), as opposed to those at their default. */
-    private val chosen: Set<String> = emptySet(),
-    private val retainedBytes: Long = ConfigSnapshotSizes.normalized(m, chosen),
+    private val retainedBytes: Long = ConfigSnapshotSizes.normalized(values.scalars),
 ) {
     /** This view's own effective config read again now: a value a change must reach without a restart is read
      *  through it, where the view held at boot keeps the answer it had. */
     public fun current(): SpliceConfig = fresh.read()
 
     /** Reuse immutable values without retaining an unconfigured head in the service's cache. */
-    internal fun following(reader: FreshConfig): SpliceConfig = SpliceConfig(m, reader, chosen, retainedBytes)
+    internal fun following(reader: FreshConfig): SpliceConfig = SpliceConfig(values, reader, retainedBytes)
 
     internal fun observeHeap(heap: HeapReservations): HeapObservation =
         // Bind the shared normalized map, not a wrapper that following() can outlive.
-        HeapOwners.observe(m, heap, retainedBytes, HeapCategory.CONFIG_SNAPSHOT, HeapOwnerState.AWAITING_COLLECTION)
+        HeapOwners.observe(
+            values.scalars,
+            heap,
+            retainedBytes,
+            HeapCategory.CONFIG_SNAPSHOT,
+            HeapOwnerState.AWAITING_COLLECTION,
+        )
 
     public val port: Int get() = long(Knob.PORT).toInt()
     public val chatgptApiBase: String get() = string(Knob.CHATGPT_API_BASE).orEmpty()
@@ -89,7 +92,7 @@ public class SpliceConfig internal constructor(
      *  the reader's type lives here in core rather than beside either of them. Clamped before it narrows: a value
      *  past Int.MAX_VALUE wrapped to a negative or zero cap that answered 413 to every request, the PATCH that would
      *  fix it included. */
-    public val maxRequestBytes: Int get() = long(Knob.MAX_REQUEST_BYTES).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    public val maxRequestBytes: Int get() = long(Knob.MAX_REQUEST_BYTES).toInt()
 
     /** The heap bytes one request's materialized tree may spend, 0 meaning "derive from spare JVM heap". Read LIVE,
      *  per admission, through a [MaterializationBudgetBytes]; the coercion floors a set budget at the materialized
@@ -108,7 +111,7 @@ public class SpliceConfig internal constructor(
 
     /** How many days a transcript copy is kept, at least one; read each time a copy is made. */
     public val transcriptCopyDays: Int
-        get() = long(Knob.TRANSCRIPT_COPY_DAYS).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        get() = long(Knob.TRANSCRIPT_COPY_DAYS).toInt()
 
     /** Whether a compaction's answer is parked for Claude Code's retry. Read LIVE, per save. */
     public val keepCompactionSummaries: Boolean get() = bool(Knob.KEEP_COMPACTION_SUMMARIES)
@@ -127,7 +130,7 @@ public class SpliceConfig internal constructor(
 
     /** Optional larger schema declaration budget; absent retains the source default. */
     public val codeModeToolInputSchemaMaxBytes: Long?
-        get() = m[Knob.CODE_MODE_TOOL_INPUT_SCHEMA_MAX_BYTES.key] as? Long
+        get() = values.count(Knob.CODE_MODE_TOOL_INPUT_SCHEMA_MAX_BYTES)
 
     /** Whether the selected model's unified image budget replaces legacy detail guidance. */
     public val codeModeUnifiedImageBudget: Boolean get() = bool(Knob.CODE_MODE_UNIFIED_IMAGE_BUDGET)
@@ -144,7 +147,7 @@ public class SpliceConfig internal constructor(
     public val stallReanchorMs: Long get() = long(Knob.STALL_REANCHOR_MS)
     public val authCacheMs: Long get() = long(Knob.AUTH_CACHE_MS)
     public val debug: Boolean get() = bool(Knob.DEBUG)
-    public val contextWindowOverride: Long? get() = m[Knob.CONTEXT_WINDOW_OVERRIDE.key] as? Long
+    public val contextWindowOverride: Long? get() = values.count(Knob.CONTEXT_WINDOW_OVERRIDE)
     public val grokPort: Int get() = long(Knob.GROK_PORT).toInt()
     public val grokModel: String get() = string(Knob.GROK_MODEL).orEmpty()
     public val xaiApiBase: String get() = string(Knob.XAI_API_BASE).orEmpty()
@@ -155,14 +158,14 @@ public class SpliceConfig internal constructor(
     public val quotaPollOff: Boolean get() = string(Knob.QUOTA_POLL) == "off"
 
     /** V4-173: how many upstream request bodies this head keeps in memory; 0 (the default) keeps none. */
-    public val wireTap: Int get() = long(Knob.WIRE_TAP).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    public val wireTap: Int get() = long(Knob.WIRE_TAP).toInt()
 
-    /** V4-174: whether this head writes its full request/response trace; off unless the head opted in. */
+    /** V4-174: whether this head writes its full request/response trace; on unless the head opted out. */
     public val trace: Boolean get() = bool(Knob.TRACE)
 
     /** V4-174: how many UTC days of trace files a traced head keeps; at least one. */
     public val traceRetentionDays: Int
-        get() = long(Knob.TRACE_RETENTION_DAYS).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        get() = long(Knob.TRACE_RETENTION_DAYS).toInt()
 
     /**
      * How far back this install keeps its history: the hourly totals AND the request records, as
@@ -198,19 +201,19 @@ public class SpliceConfig internal constructor(
      * every day; a window of zero keeps the day that is running.
      */
     public val traceKeptDays: Int
-        get() = traceRetentionDays.takeIf { Knob.TRACE_RETENTION_DAYS.key in chosen }
+        get() = traceRetentionDays.takeIf { source(Knob.TRACE_RETENTION_DAYS) != KnobSource.DEFAULT }
             ?: (historyWindow.days ?: return Int.MAX_VALUE).coerceAtLeast(1)
 
     /** How many UTC days of message edges are kept, at least one; read at every write and sweep of the edge store. */
     public val activityRetentionDays: Int
-        get() = long(Knob.ACTIVITY_RETENTION_DAYS).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        get() = long(Knob.ACTIVITY_RETENTION_DAYS).toInt()
 
     /** Whether a new message edge is saved; read at every write. */
     public val messageEdges: Boolean get() = bool(Knob.MESSAGE_EDGES)
 
     /** V4-174: the longest body a trace record keeps whole, in characters; at least one. */
     public val traceMaxBodyChars: Int
-        get() = long(Knob.TRACE_MAX_BODY_CHARS).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        get() = long(Knob.TRACE_MAX_BODY_CHARS).toInt()
 
     /** V4-176: the systemd user unit that supervises this install, and the slice hosted MCP servers
      *  are spawned into. splice owns NEITHER — it reads these names, asks systemd about them, and
@@ -235,21 +238,18 @@ public class SpliceConfig internal constructor(
     public val telemetryOtlpHeaders: String get() = string(Knob.TELEMETRY_OTLP_HEADERS).orEmpty()
     public val telemetryOtlpSignals: String get() = string(Knob.TELEMETRY_OTLP_SIGNALS).orEmpty()
 
-    public fun perfExportConfig(): splice.core.perf.export.PerfExportConfig = splice.core.perf.export.PerfExportConfig(
-        prometheus = telemetryPrometheusEnabled,
-        endpoint = telemetryOtlpEndpoint.takeIf(String::isNotEmpty),
-        protocol = telemetryOtlpProtocol,
-        headers = requireNotNull(splice.core.perf.export.PerfExportValidation.parseHeaders(telemetryOtlpHeaders)),
-        signals = requireNotNull(splice.core.perf.export.PerfExportValidation.parseSignals(telemetryOtlpSignals)),
-    )
+    public fun perfExportConfig(): splice.core.perf.export.PerfExportConfig = TelemetryKnobValue.export(this)
 
-    public fun asMap(): Map<String, Any?> = m
+    public fun asMap(): Map<String, Any?> = values.scalars
 
-    private fun string(k: Knob): String? = m[k.key]?.toString()
+    /** Provenance and dynamic limits belong to this revision, not a second read of the layers. */
+    public fun source(knob: Knob): KnobSource = values.source(knob)
+    public fun environmentName(knob: Knob): String? = values.envName(knob)
+    public fun minimum(knob: Knob): Long? = values.minimum(knob)
 
-    private fun long(k: Knob): Long = (m[k.key] as? Long) ?: m[k.key]?.toString()?.toLongOrNull() ?: 0L
-
-    private fun bool(k: Knob): Boolean = m[k.key] == true
+    private fun string(k: Knob): String? = values.text(k)
+    private fun long(k: Knob): Long = checkNotNull(values.count(k))
+    private fun bool(k: Knob): Boolean = values.flag(k)
 }
 
 /** What a [SpliceConfig] reads itself again through: the one service that minted it. */

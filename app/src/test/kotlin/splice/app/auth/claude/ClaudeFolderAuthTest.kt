@@ -106,6 +106,18 @@ class ClaudeFolderAuthTest {
     }
 
     @Test
+    fun `only an invalid grant blocks renewal until a new credential arrives`() = runTest {
+        write("expired", "spent", expiresAt = NOW_MS - MINUTE_MS)
+        var reply: RefreshAttempt<ClaudeRefreshedTokens> = RefreshAttempt.InvalidGrant()
+        val provider = auth { reply }
+        assertNull(provider.refresh())
+        reply = RefreshAttempt.Granted(ClaudeRefreshedTokens("fresh", "next", NOW_MS + MINUTE_MS))
+        assertNull(provider.refresh(), "the refused credential stays blocked")
+        write("replacement", "new-grant", expiresAt = NOW_MS - MINUTE_MS)
+        assertEquals(Credentials.Bearer("fresh"), provider.refresh())
+    }
+
+    @Test
     fun `a 401 rotates a token outside the window instead of answering with the same token`() = runTest {
         write("access-live", "refresh-live", expiresAt = NOW_MS + 60 * MINUTE_MS)
         val auth = auth()

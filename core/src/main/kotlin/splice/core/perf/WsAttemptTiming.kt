@@ -10,7 +10,11 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
         it.attempt("ws")
     }
     private val lock = Any()
-    private val attempt = if (recordLegacy) perf.upstream.begin(observations) else 0L
+    private val attempt = if (recordLegacy) {
+        perf.upstream.begin(observations).also { perf.observed?.attempted(it, "ws") }
+    } else {
+        0L
+    }
     private val attemptStartedAt = perf.elapsedMs()
     private var acceptedAt: Long? = null
     private var fragmentAt: Long? = null

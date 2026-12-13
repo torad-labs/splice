@@ -27,7 +27,7 @@ class HeaderRedactionTest {
         listOf(
             "Authorization", "authorization", "x-api-key", "X-Goog-Api-Key", "Cookie", "Set-Cookie",
             "X-Session-Token", "x-auth-token", "Proxy-Authorization", "x-client-secret", "X-Amz-Signature",
-            "x-password", "x-credential",
+            "x-password", "x-credential", "X-Splice-Mod-Proof",
         ).forEach { name -> assertTrue(HeaderRedaction.isSecret(name), name) }
     }
 

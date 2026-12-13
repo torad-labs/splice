@@ -138,7 +138,7 @@ private val NEVER_FORWARDED: Set<String> = setOf(
     "authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie",
     "host", "content-length", "content-type", "content-encoding", "transfer-encoding", "accept-encoding",
     "connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade", "via",
-    LAUNCH_OWNER_HEADER,
+    LAUNCH_OWNER_HEADER, splice.core.client.MOD_PROOF_HEADER,
 )
 
 /** A provider's `forward_headers`: the caller's headers, by exact name, that ride on to this provider, on any head and

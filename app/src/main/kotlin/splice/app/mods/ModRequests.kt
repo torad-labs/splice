@@ -6,6 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.app.mods.events.RequestAnnotations
 import splice.app.mods.install.ModInstall
 import splice.app.mods.install.ModRefusal
 import splice.app.mods.install.ModSwitch
@@ -30,6 +33,32 @@ internal object ModRequests {
         val accept = boolean(body, "accept") ?: false
         if (accept && !enabled) throw ModRefusal("accepting changed files requires enabling the mod")
         return ModSwitch(enabled, accept)
+    }
+
+    private val opaque = Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+    private val taxonomy = mapOf(
+        "task" to setOf("code", "debug", "review", "test", "docs", "research", "other"),
+        "phase" to setOf("plan", "implement", "verify", "revise", "other"),
+        "role" to setOf("lead", "worker", "reviewer", "other"),
+    )
+
+    suspend fun annotations(call: ApplicationCall): RequestAnnotations {
+        val body = body(call, taxonomy.keys + setOf("session_id", "episode_id"))
+        fun id(key: String): String = string(body, key)?.takeIf(opaque::matches)
+            ?: throw ModRefusal("give $key as a lowercase UUIDv4")
+        val session = id("session_id")
+        val episode = id("episode_id")
+        if (session == episode) throw ModRefusal("use an independent episode_id")
+        val tags = buildJsonObject {
+            put("episode_id", episode)
+            put("session_id", java.util.UUID.randomUUID().toString())
+            for ((key, choices) in taxonomy) {
+                val value = string(body, key)?.takeIf(choices::contains)
+                    ?: throw ModRefusal("choose $key from ${choices.joinToString()}")
+                put(key, value)
+            }
+        }
+        return RequestAnnotations(session, tags)
     }
 
     private suspend fun body(call: ApplicationCall, fields: Set<String>): JsonObject {

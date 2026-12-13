@@ -1,12 +1,16 @@
 package splice.app.mods.run
 
 import kotlinx.serialization.json.JsonObject
+import splice.app.mods.events.ModRequestTags
+import splice.app.mods.events.RequestAnnotations
+import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import splice.app.mods.handover.ModHandover
 import splice.launch.ModsOff
 
 /** Subscriptions are published off the turn path. A turn only reads an immutable snapshot and offers. */
 internal class ModEventHub {
+    val tags = ModRequestTags()
     val deliveryLoss = ModHandoverLoss()
     val handoverDropped: Long get() = deliveryLoss.count
 
@@ -63,9 +67,18 @@ internal class ModEventHub {
         }
     }
 
+    /** Explicitly target the current subscriber. A manifest, a name or a future replacement cannot claim it. */
+    @Synchronized
+    fun arm(name: String, pid: Long, annotations: RequestAnnotations) {
+        val listener = byEvent[TAGGED_REQUEST]?.singleOrNull { it.mod == name && retiring == null }
+            ?: throw splice.app.mods.install.ModRefusal("select a running request.tagged handler")
+        tags.arm(pid, listener, annotations)
+    }
+
     @Synchronized
     fun handOver(forwarder: ModHandover) {
         val snapshot = byEvent
+        snapshot[TAGGED_REQUEST]?.forEach(tags::unbind)
         for (listener in snapshot.values.flatten().toSet()) listener.pipe.handOver(forwarder)
         retiring = Retiring(forwarder, snapshot.mapValues { (_, listeners) -> listeners.map(ModListener::mod) })
     }
@@ -82,6 +95,7 @@ internal class ModEventHub {
 
     @Synchronized
     fun unbind(listener: ModListener) {
+        tags.unbind(listener)
         byEvent = byEvent.mapValues { (_, targets) -> targets - listener }.filterValues(List<ModListener>::isNotEmpty)
     }
 }

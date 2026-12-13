@@ -40,7 +40,26 @@ internal class ModsMount(
             post { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { install(call, it) } } }
             put("/{name}") { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { switch(call, it) } } }
             delete("/{name}") { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { remove(call, it) } } }
+            route("/{name}/request-tags/{pid}") {
+                post { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { arm(call) } } }
+                delete { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { disarm(call) } } }
+            }
         }
+    }
+
+    private fun launcher(call: ApplicationCall): Long = call.parameters["pid"]?.toLongOrNull()?.takeIf { it > 0 }
+        ?: throw ModRefusal("name the launcher process id")
+
+    private suspend fun arm(call: ApplicationCall) {
+        val events = ports.modRunner?.events ?: throw ModRefusal("no mod runner")
+        events.arm(call.parameters["name"].orEmpty(), launcher(call), ModRequests.annotations(call))
+        answer(call, buildJsonObject { put("armed", true) })
+    }
+
+    private suspend fun disarm(call: ApplicationCall) {
+        val events = ports.modRunner?.events ?: throw ModRefusal("no mod runner")
+        events.tags.disable(launcher(call), call.parameters["name"].orEmpty())
+        answer(call, buildJsonObject { put("armed", false) })
     }
 
     private suspend fun one(call: ApplicationCall, mods: InstalledMods) {

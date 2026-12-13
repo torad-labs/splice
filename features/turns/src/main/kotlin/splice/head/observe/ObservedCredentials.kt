@@ -1,6 +1,10 @@
 package splice.head.observe
 
 import io.ktor.http.Headers
+import splice.core.client.AGENT_HEADER
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.MOD_PROOF_HEADER
+import splice.core.client.PARENT_AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.upstream.transport.HeaderRedaction
 
@@ -13,6 +17,15 @@ public class ObservedCredentials internal constructor(headers: Headers) {
             emptyList()
         }
     }.filter(String::isNotBlank).toSet()
+
+    private val proof = headers.getAll(MOD_PROOF_HEADER)?.singleOrNull()?.takeIf {
+        !headers.contains(AGENT_HEADER) && !headers.contains(PARENT_AGENT_HEADER) &&
+            headers.getAll(LAUNCH_OWNER_HEADER)?.size == 1
+    }
+    private val session = if (proof == null) null else headers.getAll(SESSION_HEADER)?.singleOrNull()
+
+    /** Missing, repeated or conflicting identity, including an agent sharing the main session, proves nothing. */
+    public fun provesLaunch(expected: String, sessionId: String): Boolean = proof == expected && session == sessionId
 
     public fun containsIn(text: String): Boolean = words.any { it in text }
 

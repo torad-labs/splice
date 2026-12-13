@@ -64,4 +64,11 @@ private const val LOOPBACK_HOSTS = "127.0.0.1,localhost"
 
 /** A launch's own headers, also dropped from the caller's headers by the shim (caller_headers). */
 private val planted: Set<String> =
-    setOf(CLIENT_WALL_HEADER, CLIENT_WINDOW_HEADER, LAUNCH_PROOF_HEADER, SPLICE_CLIENT_HEADER, LAUNCH_OWNER_HEADER)
+    setOf(
+        CLIENT_WALL_HEADER,
+        CLIENT_WINDOW_HEADER,
+        LAUNCH_PROOF_HEADER,
+        SPLICE_CLIENT_HEADER,
+        LAUNCH_OWNER_HEADER,
+        splice.core.client.MOD_PROOF_HEADER,
+    )

@@ -25,6 +25,7 @@ const cases: ReadonlyArray<readonly [file: string, type: string]> = [
   [join(here, "examples/mod-stop.json"), "ModStop"],
   [join(here, "examples/turn-start.json"), "TurnStart"],
   [join(here, "examples/request-send.json"), "RequestSend"],
+  [join(here, "examples/request-tagged.json"), "RequestTagged"],
   [join(here, "examples/response-receive.json"), "ResponseReceive"],
   [join(here, "examples/stream-event.json"), "StreamEvent"],
   [join(here, "examples/tool-call.json"), "ToolCall"],

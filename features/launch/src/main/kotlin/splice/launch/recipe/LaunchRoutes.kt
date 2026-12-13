@@ -22,6 +22,7 @@ import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
 import splice.launch.LaunchModelSelection
 import splice.launch.LaunchOutcome
+import splice.launch.LaunchRecipe
 import splice.launch.LaunchReplies
 import splice.launch.LaunchSpec
 import splice.launch.RemoteLaunch
@@ -46,6 +47,18 @@ private data class LaunchRequest(
 /** The head one launch runs, and [wrapped] when it came through the wrapped `claude` (V4-129). */
 private data class Resolved(val head: LaunchHead, val wrapped: WrappedLaunch?)
 
+/** An optional proof for this reply only. The launch notice and settings file never carry it. */
+public fun interface LaunchProof {
+    public fun token(call: ApplicationCall, recipe: LaunchRecipe): String?
+
+    public fun attach(call: ApplicationCall, recipe: LaunchRecipe): LaunchRecipe {
+        val token = token(call, recipe) ?: return recipe
+        val name = splice.client.desktop.GATEWAY_HEADERS
+        val headers = listOfNotNull(recipe.env[name], "${splice.core.client.MOD_PROOF_HEADER}: $token")
+        return recipe.copy(env = recipe.env + (name to headers.joinToString("\n")))
+    }
+}
+
 public class LaunchRoutes(
     private val heads: LaunchHeads,
     private val launchService: LaunchService?,
@@ -53,6 +66,7 @@ public class LaunchRoutes(
     private val jsonBody: JsonBody,
 ) {
     private val launchResponse = LaunchResponse()
+    public var proof: LaunchProof? = null
 
     public suspend fun launch(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
@@ -212,7 +226,8 @@ public class LaunchRoutes(
         when (outcome) {
             is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict)
             is LaunchOutcome.Ready -> {
-                val recipe = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val launch = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val recipe = proof?.attach(call, launch) ?: launch
                 audit.launched(key, recipe.argv)
                 recipe.warning?.let(audit::warned)
                 // A shim that names the line form in Accept is answered in it; everything else keeps the JSON body.

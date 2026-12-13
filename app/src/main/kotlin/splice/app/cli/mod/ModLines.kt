@@ -103,6 +103,9 @@ internal class ModLines {
             value(row, MOD_RUNTIME_STATE_FIELD) == "failed" -> "It is not running: $why"
             value(row, MOD_RUNTIME_STATE_FIELD) == "starting" -> "Still loading. See splice mod list for its state."
             value(row, MOD_RUNTIME_STATE_FIELD) == "restarting" -> why
+            (row["served"] as? JsonArray)?.singleOrNull()?.let(JsonScalars::str) ==
+                splice.app.mods.events.TAGGED_REQUEST ->
+                "Request tags are off. Use splice mod tags to authorize one launch."
             else -> "It will hear turns from now on, including in sessions already running. $SESSION_NOTICE"
         }
         return (notices(row) + message).joinToString("\n")

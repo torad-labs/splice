@@ -103,6 +103,7 @@ export const register: Register = (on) => {
 
 - **Import confinement:** Runtime imports may only target files inside the mod's own folder (including its own `node_modules`) and Bun built-ins (`bun:`, `node:`). `import type` is erased at runtime.
 - **Served events:** `mod.start`, `mod.stop`, `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (filter `{ server?, tool? }`), `response.receive`, `turn.complete` (metadata only — never bodies or tool arguments).
+- **Private request tags:** `request.tagged` is a separate, owner-authorized observation, not a label. It is off by default, even when the mod runs. See [the reference](references/ts-mod-v2.md#private-request-observations) for scope and revocation.
 - **Served `$` handle:** `$.store` (`get`, `set`, `delete`, `list`), `$.clock` (`now`, `after`), `$.log`, `$.sessions.list()`.
 - **Labels & opt-out:** `SPLICE_LABEL_<KEY>=<value>` (lowercased in `e.labels`), `SPLICE_MODS_OFF=1` or comma-separated mod names.
 

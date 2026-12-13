@@ -61,6 +61,16 @@ Every turn event includes `TurnFacts`: `session: string | null`, `turn: string`,
 
 `usage.input` **includes** `cacheRead` and `cacheWrite` (every token sent in the request; uncached input is `input - cacheRead - cacheWrite`).
 
+### Private request observations
+
+`on("request.tagged", ...)` receives only `RequestTagged` (see contract.ts), not `TurnFacts`. The local
+owner must grant the specific running mod one launch of a live PID and one explicit session through
+`splice mod tags NAME PID on SESSION EPISODE TASK PHASE ROLE` before that process execs a local Splice
+door command with `--session-id SESSION`. Use independent lowercase UUIDv4s. No existing launch, child,
+agent, restarted mod, or subsequent run inherits the grant. `splice mod tags NAME PID off` revokes it.
+A subscription, a manifest, launch labels and ordinary telemetry cannot grant access. Do not use a tool
+request as an execution result or infer a task outcome from a successful turn.
+
 ## 4. Handle `$` API
 
 | Member | Status | Behavior |

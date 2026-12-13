@@ -134,6 +134,8 @@ internal class ControlGuard(
     /** Mints the management key now, before the port opens, so a dashboard load never races the minting. */
     fun mintKey(): String = mgmtKey.get()
 
+    fun managementOwner(call: ApplicationCall): Boolean = mgmtKey.matchesBearer(call.request.headers["Authorization"])
+
     /** [keylessNotice] answers a call that carries NO Authorization header at all with a 200 and that one line,
      *  instead of the JSON refusal: a status line command from a session launched before 0.4.0 sends no
      *  bearer, and the line it prints is the only place the user would see what to do. The door stays shut: a

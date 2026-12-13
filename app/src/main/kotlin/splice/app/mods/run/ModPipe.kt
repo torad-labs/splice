@@ -4,6 +4,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import splice.app.mods.handover.ModHandover
 import splice.core.util.WallClock
@@ -29,18 +30,24 @@ internal class ModPipe(
     val writingSince: Long get() = queue.writingSince
 
     fun offer(delivery: ModDelivery) {
-        if (!queue.subscribes(delivery.event.name)) return
+        if (!queue.subscribes(delivery.event.name)) return delivery.event.done()
         if (queue.offer(delivery)) {
             wake.trySend(Unit)
         } else {
             val forwarder = handover
-            if (forwarder == null) queue.drop(delivery) else forwarder.offer(delivery)
+            when {
+                delivery.event.name == TAGGED_REQUEST -> delivery.event.done()
+                forwarder == null -> queue.drop(delivery)
+                else -> forwarder.offer(delivery)
+            }
         }
     }
 
     fun handOver(forwarder: ModHandover) {
         handover = forwarder
-        queue.handOver().forEach(forwarder::prefix)
+        queue.handOver().forEach {
+            if (it.event.name == TAGGED_REQUEST) it.event.done() else forwarder.prefix(it)
+        }
     }
 
     fun loaded(names: Set<String>) {

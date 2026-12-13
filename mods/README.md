@@ -121,7 +121,8 @@ administrator's alone.
   exports `register(on)`.
 - **Events:** `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`,
   `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and
-  `turn.complete`. A handler's `.catch` is served too.
+  `turn.complete`. The separate [`request.tagged`](requesttags/README.md) observer needs a local owner's
+  one-launch grant; installing, enabling or subscribing never grants it. A handler's `.catch` is served too.
 - **The handle `$`:** `$.store`, `$.clock`, `$.log` and `$.sessions.list()`.
 
 ### What a handler is told

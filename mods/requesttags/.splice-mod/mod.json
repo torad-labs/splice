@@ -1,0 +1,6 @@
+{
+  "name": "requesttags",
+  "version": "0.1.0",
+  "description": "Writes owner-authorized request metadata to a private local FIFO for Shape. No history or network.",
+  "capabilities": ["watch-turns"]
+}

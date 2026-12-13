@@ -9,7 +9,8 @@
  *
  * WHAT RUNS NOW. A mod runs in its own Bun process, as an observer. Splice serves `mod.start`, `mod.stop`,
  * `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call`,
- * `response.receive` and `turn.complete`, and the handle's `store`, `clock`, `log` and `sessions.list`.
+ * `response.receive`, `turn.complete`, the separately authorized `request.tagged`, and the handle's
+ * `store`, `clock`, `log` and `sessions.list`.
  * A handler's answer, and a changed event passed to `next`, change nothing. Everything else here (rows,
  * `ui.render`, `command.run`, `http.request`, `launch.prepare`, `sessions.list`, a mod's own tools, and the
  * handle's `sessions.invalidate` and `ui.respond`) is the contract's wider shape: a mod that registers an event
@@ -498,6 +499,7 @@ export interface Events {
   "sessions.list": { payload: SessionsList; filter: never; result: readonly SessionRow[] };
   "turn.start": { payload: FullTurnStart; filter: never; result: void };
   "request.send": { payload: FullRequestSend; filter: never; result: FullRequestSend };
+  "request.tagged": { payload: RequestTagged; filter: never; result: void };
   "stream.event": { payload: FullStreamEvent; filter: never; result: FullStreamEvent | null };
   "tool.call": { payload: FullToolCall; filter: { readonly server?: string; readonly tool?: string }; result: ToolResult };
   "response.receive": { payload: FullResponseReceive; filter: never; result: FullResponseReceive };
@@ -540,6 +542,36 @@ export interface RequestSend extends TurnFacts {
   readonly model: string;
   readonly round: number;
 }
+
+/** Only the mod instance selected by the local owner receives these. No ordinary session id or labels. */
+interface TagContext {
+  readonly event_id: string;
+  readonly episode_id: string;
+  readonly session_id: string;
+  readonly turn_id: string;
+  readonly timestamp_ms: number;
+  readonly task: "code" | "debug" | "review" | "test" | "docs" | "research" | "other";
+  readonly phase: "plan" | "implement" | "verify" | "revise" | "other";
+  readonly role: "lead" | "worker" | "reviewer" | "other";
+}
+
+interface TaggedRound {
+  readonly request_id: string;
+  readonly round: number;
+  /** An exact public upstream model id shipped with Splice, or "other". */
+  readonly model: string;
+}
+
+export type RequestTagged = TagContext & (TaggedRound & (
+  | { readonly kind: "request" }
+  | { readonly kind: "attempt"; readonly attempt: number; readonly transport: "http" | "ws" }
+  | { readonly kind: "response"; readonly attempt: number; readonly status: number }
+  | { readonly kind: "tool_requested"; readonly tool: "read" | "write" | "shell" | "search" | "mcp" | "other" }
+) | {
+  readonly kind: "turn_complete";
+  readonly outcome: "ok" | "stopped" | "error" | "empty";
+  readonly usage: TurnComplete["usage"];
+});
 
 export interface StreamEvent extends TurnFacts {
   readonly seq: number;

@@ -19,6 +19,9 @@ internal fun interface ModEventProjection {
     operator fun invoke(): ModEvent?
 
     val unresolved: Boolean get() = false
+
+    /** Release a revocable projection on acknowledgement or discard. */
+    fun done() {}
 }
 
 internal fun interface ModEventAudience {
@@ -37,6 +40,10 @@ internal data class ModEvent(
 
     /** Only the pipe writer or handover sender projects a pending event. */
     fun sealed(): ModEvent? = if (projection == null) this else projection()
+
+    fun done() {
+        projection?.done()
+    }
 
     fun message(): JsonObject = buildJsonObject {
         put("type", "event")

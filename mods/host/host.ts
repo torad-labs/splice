@@ -15,7 +15,7 @@ const SESSION_CALLS = 16;
 const protocol = process.argv[2] === undefined ? null : Number(process.argv[2]);
 const served = new Set<string>([
   "mod.start", "mod.stop", "session.start", "session.end", "turn.start", "request.send",
-  "stream.event", "tool.call", "response.receive", "turn.complete",
+  "stream.event", "tool.call", "response.receive", "turn.complete", "request.tagged",
 ] satisfies EventName[]);
 const unserved = {
   "sessions.list": "sessions.list is not served yet.",

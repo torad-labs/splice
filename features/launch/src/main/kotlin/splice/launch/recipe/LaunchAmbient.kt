@@ -5,15 +5,29 @@
 // itself, so a header that holds a secret of theirs never reaches the daemon.
 package splice.launch.recipe
 
+import io.ktor.server.application.ApplicationCall
 import splice.client.desktop.GATEWAY_HEADERS
 import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.model.CLIENT_WINDOW_HEADER
 import splice.core.util.EnvReader
+import splice.launch.LaunchRecipe
 import java.net.URI
+
+/** An optional proof for this reply only. The launch notice and settings file never carry it. */
+public fun interface LaunchProof {
+    public fun token(call: ApplicationCall, recipe: LaunchRecipe): String?
+
+    public fun attach(call: ApplicationCall, recipe: LaunchRecipe): LaunchRecipe {
+        val token = token(call, recipe) ?: return recipe
+        val headers = listOfNotNull(recipe.env[GATEWAY_HEADERS], "$MOD_PROOF_HEADER: $token")
+        return recipe.copy(env = recipe.env + (GATEWAY_HEADERS to headers.joinToString("\n")))
+    }
+}
 
 internal class LaunchAmbient(private val envReader: EnvReader) {
     /** NO_PROXY and no_proxy, both: the caller's lists ([caller], LaunchCallerAmbient.noProxy) and the daemon's, with loopback
@@ -70,5 +84,5 @@ private val planted: Set<String> =
         LAUNCH_PROOF_HEADER,
         SPLICE_CLIENT_HEADER,
         LAUNCH_OWNER_HEADER,
-        splice.core.client.MOD_PROOF_HEADER,
+        MOD_PROOF_HEADER,
     )

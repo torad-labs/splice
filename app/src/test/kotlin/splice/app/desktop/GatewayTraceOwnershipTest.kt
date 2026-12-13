@@ -31,9 +31,10 @@ import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.AsyncFileIo
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.head.awaitPerfRow
+import splice.head.perfRows
 import splice.head.trace.TraceCommand
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -79,13 +80,11 @@ internal abstract class GatewayTraceSupport {
         assertEquals("true", get("providers.box/capture").text("enabled"))
         turn(gateway = true)
         turn(gateway = false)
-        assertTrue(AsyncFileIo.drain())
         assertEquals(legacyId, read("box").text("turn"))
         val next = read("providers.box").text("turn")
         assertTrue(next != directId)
         disable("providers.box")
         turn(gateway = true)
-        assertTrue(AsyncFileIo.drain())
         assertEquals(next, read("providers.box").text("turn"))
         val saved = TopologyLoader.parse(Files.readString(config))
         assertEquals("false", saved.providers.getValue("box").overrides["trace"])
@@ -139,6 +138,8 @@ internal abstract class GatewayTraceSupport {
         }
         val url = if (gateway) "$control/door" else "$head"
         val text = if (gateway) "gateway-message" else "listener-message"
+        val ledger = paths.perfStatsFile("box")
+        val before = perfRows(ledger).size
         val response = client.post("http://127.0.0.1:$url/v1/messages") {
             header("Authorization", "Bearer $key")
             header("Content-Type", "application/json")
@@ -148,6 +149,9 @@ internal abstract class GatewayTraceSupport {
             )
         }
         assertEquals(200, response.status.value, response.bodyAsText())
+        // The client can finish before the server queues the trace. The turn's perf row follows it
+        // on the same file lane, even with capture off, so both positive and negative reads are safe.
+        checkNotNull(awaitPerfRow(ledger, from = before) { true }) { "No completed turn for $text" }
     }
 
     protected fun read(key: String): JsonObject {
@@ -201,7 +205,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
                     awaitListening(head)
                     turn(gateway = true)
                     turn(gateway = false)
-                    assertTrue(AsyncFileIo.drain())
                     assertTrue(Files.exists(older), "a listener's shorter retention cannot delete a gateway day")
                     assertFalse(Files.exists(expired), "gateway retention must not extend a listener's days")
                     val direct = read("providers.box")
@@ -247,7 +250,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             running {
                 turn(gateway = true)
                 turn(gateway = false)
-                assertTrue(AsyncFileIo.drain())
                 assertEquals("false", get("box/capture").text("enabled"))
                 assertEquals("false", get("providers.box/capture").text("enabled"))
                 assertEquals((origin == "listener").toString(), get("sibling/capture").text("enabled"))
@@ -268,7 +270,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             running {
                 turn(gateway = false)
                 turn(gateway = true)
-                assertTrue(AsyncFileIo.drain())
                 old = read("box").text("turn")
                 id = read("providers.box").text("turn")
             }
@@ -324,7 +325,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             running {
                 turn(gateway = false)
                 turn(gateway = true)
-                assertTrue(AsyncFileIo.drain())
                 for (key in listOf("box", "providers.box")) {
                     assertEquals("2", get("$key/trace/kept").text("kept_days"))
                     assertEquals(32, read(key).getValue("client").jsonObject.text("body").length)
@@ -340,7 +340,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             running {
                 turn(gateway = false)
                 turn(gateway = true)
-                assertTrue(AsyncFileIo.drain())
                 val direct = read("providers.box").text("turn")
                 val hits = get("box/trace/search?q=gateway-message").getValue("hits").jsonArray
                 assertEquals(listOf(direct), hits.map { it.jsonObject.text("turn") })
@@ -355,7 +354,6 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             running {
                 turn(gateway = false)
                 turn(gateway = true)
-                assertTrue(AsyncFileIo.drain())
                 val direct = read("providers.box").text("turn")
                 val listener = read("box").text("turn")
                 val removed = client.delete("$api/providers.box/trace/kept") {
@@ -412,7 +410,6 @@ internal class GatewayTracePolicyTest : GatewayTraceSupport() {
                 running {
                     assertEquals(snapshots, settings())
                     turn(gateway = true)
-                    assertTrue(AsyncFileIo.drain())
                     assertEquals("0", get("providers.box/trace/kept").text("records"))
                 }
             }

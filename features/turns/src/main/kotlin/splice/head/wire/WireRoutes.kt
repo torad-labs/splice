@@ -50,7 +50,7 @@ public class WireRoutes(private val heads: TurnsHeadLookup, private val taps: Wi
 
     /** [last] is the `last` query parameter: absent or blank keeps the whole ring, as the verb does. */
     public fun read(head: String, last: String?): JsonReply {
-        val key = heads.byName(head).firstOrNull()?.key
+        val key = heads.byName(head).firstOrNull()?.configKey
         val asked = last?.takeIf { it.isNotBlank() }
         val count = if (asked == null) 0 else asked.toIntOrNull()?.takeIf { it > 0 }
         val registry = taps()

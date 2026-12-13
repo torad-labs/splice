@@ -20,7 +20,7 @@ public class BooksKeys(private val topology: Topology) {
     public fun forProvider(provider: String): String =
         if (headNamedLikeServingAnother(provider)) "$PROVIDER_LAYER_PREFIX$provider" else provider
 
-    /** Keep writing a split store while it holds days, even if the listener or its policy went away.
+    /** Keep an established split store even after a purge or the removal of its listener or policy.
      *  A same-key listener still shares accounting, never a different trace policy. */
     public fun traceForProvider(provider: String, retained: Set<String> = emptySet()): String {
         val direct = "$PROVIDER_LAYER_PREFIX$provider"

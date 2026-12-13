@@ -195,6 +195,14 @@ internal class LiveDiscoveryNamingTest {
     }
 
     @Test
+    fun `a provider returning after failed assembly keeps the published selector`() = runBlocking {
+        val original = door(listOf(provider("xai", grok))).published().ids().single()
+        door(emptyList(), unbuilt = mapOf("xai" to "unavailable")).published().checkAbsent(original)
+        val recovered = door(listOf(provider("xai", bare, grok))).published()
+        recovered.checkRoute(original, "xai", grok.id, 128_000)
+    }
+
+    @Test
     fun `removing a provider releases its reserved selectors`() = runBlocking {
         val original = door(listOf(provider("xai", grok))).published().ids().single()
         val hidden = provider("xai", grok, bare).apply { signedIn = false }
@@ -247,10 +255,17 @@ internal class LiveDiscoveryNamingTest {
         for (id in listOfNotNull(original, second, grok.id, bare.id)) assertNull(find(id))
     }
 
-    private fun door(providers: List<ServedProvider>, explicit: Map<String, String> = emptyMap()): DesktopProviders {
-        val keys = providers.map { it.key }
+    private fun door(
+        providers: List<ServedProvider>,
+        explicit: Map<String, String> = emptyMap(),
+        unbuilt: Map<String, String> = emptyMap(),
+    ): DesktopProviders {
+        val keys = providers.map { it.key } + unbuilt.keys
         return DesktopProviders(
-            ServingProviders { providers },
+            object : ServingProviders {
+                override fun invoke(): List<ServedProvider> = providers
+                override fun unbuilt(): Map<String, String> = unbuilt
+            },
             ServingProviders { emptyList() },
             SelectorAliases(keys, explicit),
             PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined),

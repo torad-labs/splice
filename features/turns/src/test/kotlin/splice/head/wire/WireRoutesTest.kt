@@ -84,7 +84,10 @@ class WireRoutesTest {
         val off = WireRoutes(heads) { registry(null) }.read(HEAD, null)
 
         assertEquals(HttpStatusCode.Conflict, off.status)
-        assertEquals(WIRE_TAP_OFF.replace("KEY", HEAD), off.body)
+        assertEquals(
+            "wire tap is off for head $HEAD: set [heads.$HEAD.overrides] wireTap = N (bodies to keep) and restart",
+            Json.parseToJsonElement(off.body).jsonObject.getValue("error").jsonPrimitive.content,
+        )
         assertTrue(off.body.contains("[heads.$HEAD.overrides] wireTap = N"), off.body)
     }
 

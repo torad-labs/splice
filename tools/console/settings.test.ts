@@ -60,6 +60,8 @@ beforeEach(() => {
   s.calls.length = 0;
   delete s.answers["GET /api/config"];
   delete s.answers["GET /api/history"];
+  delete s.answers["GET /api/heads"];
+  delete s.answers["GET /api/daemon/restart"];
   delete s.answers["GET /api/topology"];
   delete s.answers["GET /api/upgrade"];
   delete s.answers["PATCH /api/config"];
@@ -552,6 +554,39 @@ for (const last of ["save", "refresh"]) for (const read of ["failed", "stale"]) 
     }
   }, 30_000);
 }
+
+test("full prompts follow history until a retention is explicitly saved", async () => {
+  s.answers["GET /api/history"] = { window: { forever: true } };
+  s.answers["GET /api/config"] = { effective, knobs: { traceRetentionDays: { value: 7, source: "default" } } };
+  const page = await at();
+  try {
+    await page.locator('[data-part="storage"]').click();
+    const row = glass(page).locator('[data-item="traces"]');
+    await row.getByRole("button", { name: "Follows usage history" }).click();
+    await page.getByRole("menuitem", { name: "7 days", exact: true }).click();
+    await expect.poll(() => sent("PATCH", "/api/config").map(c => c.body)).toEqual([{ traceRetentionDays: 7 }]);
+    await expect(row.getByRole("button", { name: "7 days" })).toBeVisible();
+  } finally { await page.close(); }
+}, 30_000);
+
+test("a gateway-only restart warns only about requests that cannot hand over", async () => {
+  s.answers["GET /api/heads"] = { heads: [], providers: [
+    { key: "safe", gate: { inflight: 3 }, hands_over: true },
+    { key: "cut", gate: { inflight: 2 }, hands_over: false },
+  ] };
+  s.answers["GET /api/daemon/restart"] = { status: "idle", hands_over: true };
+  const page = await at();
+  try {
+    await page.locator('[data-part="splice"]').click();
+    const row = glass(page).locator('[data-item="restart"]');
+    await expect(row).toContainText("5 running");
+    await expect(row).not.toContainText("Answers in progress finish");
+    await row.getByRole("button", { name: "Restart now" }).click();
+    await expect(row.locator(".lr-ask")).toContainText("Restarting will interrupt 2 requests.");
+    await expect(row.locator(".lr-ask")).toBeInViewport({ ratio: 1 });
+    bunExpect(sent("POST", "/api/daemon/restart")).toHaveLength(0);
+  } finally { await page.close(); }
+}, 30_000);
 
 test("a shorter usage history asks first, says what it deletes, and deletes only on the yes", async () => {
   const page = await at();

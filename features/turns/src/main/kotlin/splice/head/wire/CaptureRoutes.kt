@@ -82,9 +82,18 @@ private class CaptureEdit(
     private val serving = current.heads.filterValues { it.provider == provider }
     private val listener = split && key == provider
 
+    private fun localChanges(changes: Map<String, String>): Map<String, String> {
+        val command = serving[key] ?: return emptyMap()
+        // Once split, a sibling's required enabled field must not replace the gateway's inherited opt-out.
+        return when {
+            split -> changes
+            key == provider -> emptyMap()
+            else -> changes.filterKeys { it in command.overrides }
+        }
+    }
+
     fun requested(changes: Map<String, String>): Topology {
-        val own = serving[key]?.overrides.orEmpty()
-        val local = changes.filterKeys { listener || (key != provider && it in own) }
+        val local = localChanges(changes)
         val defaults = if (listener) preserved(direct, table.overrides, changes) else changes - local.keys
         val updated = table.copy(overrides = table.overrides + defaults)
         val commands = serving.mapValues { (name, command) ->

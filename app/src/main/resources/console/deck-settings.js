@@ -941,7 +941,10 @@
     const key = s.key || s.toggle || s.combo.keys[1];
     const { r, sv, ctl } = row(s.id, s.label, s.size == null ? '' : F.bytes(s.size), key);
     let c;
-    const cur = () => (s.combo ? S.comboValue(s.combo.keys) : S.valueOf(s.key || s.toggle));
+    const cur = () => {
+      if (s.follows && S.isDefault(key)) return null;
+      return s.combo ? S.comboValue(s.combo.keys) : S.valueOf(key);
+    };
     const save = v => (s.combo ? S.saveCombo(s.combo.keys, v) : s.key === 'historyRetentionDays' ? S.shortenHistory(v, null) : S.save(s.key || s.toggle, v));
     // a shorter keep asks first, saying what it deletes, and saves only on the yes
     const ask = async v => {
@@ -960,7 +963,13 @@
       no.addEventListener('click', () => { a.remove(); c.set(cur()); });
       a.append(no, del); r.append(a);
     };
-    c = s.toggle ? choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), v => commit(r, sv, () => save(v), () => c.set(cur()))) : notch(s.stops, cur(), ask);
+    if (s.follows) {
+      const options = s.stops.slice();
+      if (cur() != null && !options.some(o => o.v === cur())) options.push({ v: cur(), label: `${cur()} days` });
+      c = Deck.choice(options, cur(), ask, { max: 0, empty: s.follows });
+    } else if (s.toggle) {
+      c = choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), ask);
+    } else c = notch(s.stops, cur(), ask);
     ctl.append(c); return r;
   }
 
@@ -1085,8 +1094,9 @@
     if (!cut) { go(); return; }
     const b = (cls, w, f) => { const x = h('button', cls + ' press', w); x.type = 'button'; x.addEventListener('click', f); return x; };
     const a = h('div', 'lr-ask');
-    a.append(h('span', '', `Restarts splice · ${Deck.count(cut, 'request')} running ${cut === 1 ? 'is' : 'are'} cut`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
+    a.append(h('span', '', `Restarting will interrupt ${Deck.count(cut, 'request')}.`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
     r.append(a);
+    ins.el.scrollIntoView({ block: 'nearest' });
   }
   function upgradeSteps(run) {
     const out = (run && Array.isArray(run.output) ? run.output : []).join('\n');
@@ -1121,7 +1131,8 @@
 
   function restartRows() {
     const out = [], pend = S.pending();
-    const hint = pend.length ? `${pend.length} waiting` : S.restartState.handsOver ? 'Answers in progress finish' : '';
+    const seamless = S.restartState.handsOver && !S.running.cutRequests;
+    const hint = pend.length ? `${pend.length} waiting` : seamless ? 'Answers in progress finish' : '';
     const { r, sv, ctl } = row('restart', 'Restart', hint);
     pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.provider ? ` · Provider ${c.provider}` : c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
     const now = h('button', 'btn' + (pend.length ? ' primary' : '') + ' press', 'Restart now'), idle = h('button', 'btn quiet press', 'Restart when idle'); now.type = idle.type = 'button';
@@ -1129,7 +1140,7 @@
     // the row keeps saying Back once splice answers again; what waited for the restart has gone from it
     const back = res => { if (res.state !== 'refused') r.querySelectorAll('.ch').forEach(x => x.remove()); };
     const startNow = () => {
-      if (S.restartState.handsOver) sv.set('saving', 'Answers in progress finish');
+      if (seamless) sv.set('saving', 'Answers in progress finish');
       return S.restart(S.restartState.handsOver ? 'default' : 'now');
     };
     now.addEventListener('click', () => askIfRunning(r, 'Restart now', () => commit(r, sv, startNow).then(back)));

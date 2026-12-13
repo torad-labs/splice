@@ -365,7 +365,7 @@ window.SETTINGS_LIVE = (() => {
         { id: 'keep', kind: 'stores', label: 'Retention', rows: [
           { id: 'history', label: 'Usage history', size: store('history').bytes, key: 'historyRetentionDays', asks: true, stops: steps([0, 7, 14, 35, 90, 365, 'forever'], days) },
           { id: 'copies', label: 'Conversation backups', size: store('transcript_copies').bytes, combo: { keys: ['keepTranscriptCopies', 'transcriptCopyDays'] }, asks: true, stops: [{ v: 'off', label: 'Off' }, ...steps([7, 14, 30, 90, 365], days)] },
-          { id: 'traces', label: 'Full prompts', size: null, key: 'traceRetentionDays', stops: steps([1, 3, 7, 14, 30], days) },
+          { id: 'traces', label: 'Full prompts', size: null, key: 'traceRetentionDays', follows: 'Follows usage history', stops: steps([1, 3, 7, 14, 30], days) },
           { id: 'labels', label: 'Activity history', size: store('labels').bytes, key: 'activityRetentionDays', asks: true, stops: steps([7, 30, 90, 180, 365], days) },
           { id: 'edges', label: 'Agent messages', size: store('edges').bytes, toggle: 'messageEdges' },
           { id: 'codemode', label: 'Code mode journal', size: store('code_mode').bytes, toggle: 'keepCodeModeWork' },
@@ -470,7 +470,7 @@ window.SETTINGS_LIVE = (() => {
     ]);
     const topology = topo?.stale ? null : topo?.topology;
     const commands = (hd?.heads || []).map(x => ({ key: x.key, provider: topology?.heads?.[x.key]?.provider,
-      label: x.label || x.key, gate: x.gate || {}, handsOver: x.hands_over !== false }));
+      label: x.label || x.key }));
     const next = await readKnobs(cfg, hist, commands, topology);
     if (duringRead !== changes) return false;
     duringRead = null;
@@ -482,8 +482,11 @@ window.SETTINGS_LIVE = (() => {
     const cfgOf = (key, cmd) => S.valueOf(key, cmd);
     S.restartState = { status: (rst && rst.status) || 'idle', handsOver: !!(rst && rst.hands_over), drainMs: (rst && rst.drain_ms) ?? null, compactions: (rst && rst.compactions) || 0 };
     S.upgradeRun = (upr && upr.run) || null;
-    S.running.requests = S.commands.reduce((n, c) => n + (c.gate.inflight || 0), 0);
-    S.running.cutRequests = S.restartState.handsOver ? S.commands.filter(c => !c.handsOver).reduce((n, c) => n + (c.gate.inflight || 0), 0) : S.running.requests;
+    // A listener and a gateway route can share a key but have independent in-flight requests.
+    const routes = [...(hd?.heads || []), ...(hd?.providers || [])];
+    const count = rows => rows.reduce((n, r) => n + (r.gate?.inflight || 0), 0);
+    S.running.requests = count(routes);
+    S.running.cutRequests = S.restartState.handsOver ? count(routes.filter(r => r.hands_over === false)) : S.running.requests;
     S.running.sessions = ((ss && ss.sessions) || []).filter(s => s.availability === 'live').length;
     if (al) S.alerts = { command: S.alerts.command, desktop: !!al.desktop, webhook: al.webhook_url || null };
     S.topology = topo && topo.topology ? topo.topology : S.topology;

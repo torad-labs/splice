@@ -50,7 +50,7 @@ internal class PublishedCatalog(
 
     /** The catalog of the providers signed in to [lineup], each provider's models in splice.toml's order, written and
      *  then served. Two publications never interleave, so the file and what is served are the same catalog. */
-    suspend fun publish(lineup: DesktopLineup, pendingDesktop: Set<String> = emptySet()) = lock.withLock {
+    suspend fun publish(lineup: DesktopLineup, pendingProviders: Set<String> = emptySet()) = lock.withLock {
         val providers = lineup.providers + lineup.desktopOnly
         providers.forEach(::resume)
         val signedIn = providers.map { provider ->
@@ -62,7 +62,7 @@ internal class PublishedCatalog(
             source.provider to source.catalog.names.overridesFor(active[source.provider].orEmpty().toSet())
         }.filterValues { it.isNotEmpty() }
         val present = providers.mapTo(hashSetOf()) { it.key }
-        val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingDesktop) - present
+        val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingProviders) - present
         val next = snapshot(catalog, selectors, missing)
         withContext(io) { file.keep(next) }
         current = catalog

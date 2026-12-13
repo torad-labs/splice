@@ -197,7 +197,7 @@ internal class DesktopProviders(
 
     /** The catalog of the providers signed in now, built, written and served from here on. */
     suspend fun publish() {
-        published.publish(read(), desktopOnly.pendingKeys())
+        published.publish(read(), serving.unbuilt().keys + desktopOnly.pendingKeys())
     }
 
     private suspend fun read(): DesktopLineup {

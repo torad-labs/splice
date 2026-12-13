@@ -34,7 +34,7 @@ internal class TopologyTraceHeads : TraceHeadSource {
         return try {
             val topology = TopologyLoader.parse(Files.readString(path))
             val keys = BooksKeys(topology)
-            val retained = DayFileStores(TopologyStatePaths(env).of(topology).traceDir).prefixes()
+            val retained = DayFileStores(TopologyStatePaths(env).of(topology).traceDir).owners(keys.traceKeys())
             val providers = topology.providers.keys.associateBy(keys::forProvider) +
                 topology.providers.keys.associateBy { keys.traceForProvider(it, retained) }
             val redirects = topology.providers.keys.mapNotNull { provider ->

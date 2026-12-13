@@ -154,7 +154,10 @@ internal abstract class GatewayTraceSupport {
         checkNotNull(awaitPerfRow(ledger, from = before) { true }) { "No completed turn for $text" }
     }
 
-    protected fun read(key: String): JsonObject {
+    protected fun read(key: String): JsonObject =
+        trace(key, "--last", "1", "--json").map { Json.parseToJsonElement(it).jsonObject }.first { "client" in it }
+
+    protected fun trace(key: String, vararg args: String): List<String> {
         val lines = mutableListOf<String>()
         val command = TraceCommand(
             TerminalOutput { lines += it },
@@ -163,8 +166,8 @@ internal abstract class GatewayTraceSupport {
             { paths.traceDir },
         )
         val env = EnvReader { if (it == "SPLICE_CONFIG") "$config" else null }
-        assertTrue(command.trace(listOf(key, "--last", "1", "--json"), env))
-        return lines.map { Json.parseToJsonElement(it).jsonObject }.first { "client" in it }
+        assertTrue(command.trace(listOf(key, *args), env))
+        return lines
     }
 
     protected suspend fun get(path: String): JsonObject {
@@ -334,6 +337,29 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
     }
 
     @Test
+    fun `repeating a provider purge never switches to the detached listener`() = runBlocking {
+        withProvider { upstream ->
+            val split = topology(upstream)
+            Files.writeString(config, split)
+            running {
+                turn(gateway = false)
+                turn(gateway = true)
+            }
+            Files.writeString(config, split.substringBefore("[heads.box]"))
+            running {
+                val listener = read("heads.box").text("turn")
+                repeat(2) { trace("box", "--purge") }
+                assertEquals("0", get("providers.box/trace/kept").text("records"))
+                assertEquals(listener, read("heads.box").text("turn"))
+            }
+            running {
+                assertTrue(get("heads.box/trace/kept").text("records").toInt() > 0)
+                assertEquals("0", get("box/trace/kept").text("records"))
+            }
+        }
+    }
+
+    @Test
     fun `activity finds a direct turn by the shared key`() = runBlocking {
         withProvider { upstream ->
             Files.writeString(config, topology(upstream).replace("\"32\"", "\"4096\""))
@@ -463,7 +489,12 @@ internal class GatewayTracePolicyTest : GatewayTraceSupport() {
             val base = topology(upstream).replace(Regex("""trace(RetentionDays|MaxBodyChars) = "\d+""""), "")
             val listener = base.replace("[heads.box.overrides]", "[heads.box.overrides]\nwireTap = \"20\"")
             Files.writeString(config, listener)
-            running { assertEquals("20", get("box/wire").text("keep")) }
+            running {
+                assertEquals("20", get("box/wire").text("keep"))
+                val off = client.get("$api/providers.box/wire") { header("Authorization", "Bearer $management") }
+                assertEquals(409, off.status.value)
+                assertTrue("[providers.box.overrides]" in off.bodyAsText())
+            }
             val both = listener.replace("[providers.box.overrides]", "[providers.box.overrides]\nwireTap = \"4\"")
             Files.writeString(config, both)
             running {
@@ -482,6 +513,35 @@ internal class GatewayTracePolicyTest : GatewayTraceSupport() {
         val body = reply.bodyAsText()
         assertEquals(200, reply.status.value, body)
         return Json.parseToJsonElement(body).jsonObject.text("retention_days")
+    }
+
+    @Test
+    fun `editing a sibling leaves the gateway and same-key listener opted out`() = runBlocking {
+        withProvider { upstream ->
+            val sibling = """
+                trace = "false"
+                [heads.sibling]
+                provider = "box"
+                port = ${TestPorts.reserve()}
+                discovery_prefix = "claude-sibling--"
+                pinned_model = "chat"
+            """.trimIndent()
+            Files.writeString(config, topology(upstream) + "\n" + sibling)
+            running {
+                assertEquals("false", get("providers.box/capture").text("enabled"))
+                assertEquals("7", retention("sibling"))
+                assertEquals("false", get("providers.box/capture").text("enabled"))
+                assertEquals("6", get("providers.box/capture").text("retention_days"))
+            }
+            running {
+                assertEquals("true", get("sibling/capture").text("enabled"))
+                assertEquals("7", get("sibling/capture").text("retention_days"))
+                assertEquals("false", get("box/capture").text("enabled"))
+                assertEquals("false", get("providers.box/capture").text("enabled"))
+                turn(gateway = true)
+                assertEquals("0", get("providers.box/trace/kept").text("records"))
+            }
+        }
     }
 
     @Test

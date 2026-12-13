@@ -77,7 +77,7 @@ internal class HeadKeptFiles(private val statePaths: StatePaths, private val log
             .map { it.removeSuffix(CODE_MODE_STATE_SUFFIX) }
             .filter { it !in heads }
             .forEach { key -> dropCodeMode(key, "the head is no longer in splice.toml") }
-        val traces = listed(statePaths.traceDir) { DayFileStores(it).prefixes() }
+        val traces = listed(statePaths.traceDir) { DayFileStores(it).owners(traceKeys) }
         traces.filter { it !in traceKeys }.forEach { key ->
             dropTrace(key, "the head is no longer in splice.toml")
         }

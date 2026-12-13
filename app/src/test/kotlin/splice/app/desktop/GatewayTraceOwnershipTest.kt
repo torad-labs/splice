@@ -264,9 +264,12 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
             val split = topology(upstream)
             Files.writeString(config, split)
             lateinit var id: String
+            lateinit var old: String
             running {
+                turn(gateway = false)
                 turn(gateway = true)
                 assertTrue(AsyncFileIo.drain())
+                old = read("box").text("turn")
                 id = read("providers.box").text("turn")
             }
             val merged = if (removeHead) split.substringBefore("[heads.box]") else split
@@ -276,6 +279,13 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
                 assertEquals(id, read("providers.box").text("turn"))
                 assertTrue(get("providers.box/trace/kept").text("records").toInt() > 0)
                 if (removeHead) {
+                    assertEquals(old, read("heads.box").text("turn"))
+                    assertTrue(get("heads.box/trace/kept").text("records").toInt() > 0)
+                    val purge = client.delete("$api/heads.box/trace/kept") {
+                        header("Authorization", "Bearer $management")
+                    }
+                    assertEquals(200, purge.status.value, purge.bodyAsText())
+                    assertEquals("0", get("heads.box/trace/kept").text("records"))
                     assertEquals(id, read("box").text("turn"))
                     assertTrue(get("box/trace/kept").text("records").toInt() > 0)
                     val deleted = client.delete("$api/box/trace/kept") {
@@ -451,24 +461,61 @@ internal class GatewayTracePolicyTest : GatewayTraceSupport() {
     }
 
     @Test
-    fun `split capture retention edits under forever history never freeze Int MAX_VALUE`() = runBlocking {
+    fun `wire taps stay with their route even when trace stores are shared`() = runBlocking {
         withProvider { upstream ->
-            val forever = "[defaults]\nhistoryRetentionDays = \"forever\"\n[providers.box.overrides]"
-            val base = topology(upstream)
-                .replace(Regex("""trace(RetentionDays|MaxBodyChars) = "\d+""""), "")
-                .replace("[providers.box.overrides]", forever)
-                .replace("[heads.box.overrides]", "[heads.box.overrides]\ntrace = \"false\"")
-            Files.writeString(config, base)
+            val base = topology(upstream).replace(Regex("""trace(RetentionDays|MaxBodyChars) = "\d+""""), "")
+            val listener = base.replace("[heads.box.overrides]", "[heads.box.overrides]\nwireTap = \"20\"")
+            Files.writeString(config, listener)
+            running { assertEquals("20", get("box/wire").text("keep")) }
+            val both = listener.replace("[providers.box.overrides]", "[providers.box.overrides]\nwireTap = \"4\"")
+            Files.writeString(config, both)
             running {
-                val reply = client.put("$api/providers.box/capture") {
-                    header("Authorization", "Bearer $management")
-                    header("Content-Type", "application/json")
-                    setBody("""{"enabled":true,"retention_days":7}""")
-                }
-                assertEquals(200, reply.status.value, reply.bodyAsText())
-                val saved = TopologyLoader.parse(Files.readString(config))
-                assertEquals("7", saved.providers.getValue("box").overrides["traceRetentionDays"])
-                assertFalse("traceRetentionDays" in saved.heads.getValue("box").overrides)
+                assertEquals("20", get("box/wire").text("keep"))
+                assertEquals("4", get("providers.box/wire").text("keep"))
+            }
+        }
+    }
+
+    private suspend fun retention(owner: String): String {
+        val reply = client.put("$api/$owner/capture") {
+            header("Authorization", "Bearer $management")
+            header("Content-Type", "application/json")
+            setBody("""{"enabled":true,"retention_days":7}""")
+        }
+        val body = reply.bodyAsText()
+        assertEquals(200, reply.status.value, body)
+        return Json.parseToJsonElement(body).jsonObject.text("retention_days")
+    }
+
+    @Test
+    fun `a command can change its own retention while inheriting capture`() = runBlocking {
+        withProvider { upstream ->
+            Files.writeString(config, topology(upstream).replace("[heads.box", "[heads.other"))
+            running {
+                assertEquals("7", retention("other"))
+                assertEquals("7", get("other/capture").text("retention_days"))
+                assertEquals("6", get("box/capture").text("retention_days"))
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["box", "providers.box"])
+    fun `split capture edits leave the other route following history`(owner: String) = runBlocking {
+        withProvider { upstream ->
+            val other = if (owner == "box") "providers.box" else "box"
+            val base = topology(upstream).replace(Regex("""traceRetentionDays = "\d+""""), "")
+            Files.writeString(config, "[defaults]\nhistoryRetentionDays = \"forever\"\n$base")
+            running {
+                assertEquals("7", retention(owner))
+                assertEquals(Int.MAX_VALUE.toString(), get("$other/capture").text("retention_days"))
+            }
+            val saved = Files.readString(config)
+            assertFalse(Int.MAX_VALUE.toString() in saved)
+            Files.writeString(config, saved.replace("forever", "30"))
+            running {
+                assertEquals("30", get("$other/capture").text("retention_days"))
+                assertEquals("7", get("$owner/capture").text("retention_days"))
             }
         }
     }

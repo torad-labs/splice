@@ -63,6 +63,19 @@ internal class LiveDiscoveryNamingTest {
     }
 
     @Test
+    fun `an upgrade keeps the first published owner of a short selector`() = runBlocking {
+        java.nio.file.Files.writeString(
+            tmp.resolve("model-catalog.json"),
+            """{"models":[{"provider":"codex","id":"grok-4.7","label":"First"},
+                {"provider":"codex","id":"gpt-4.7","label":"Second"}]}""",
+        )
+        val gpt = bare.copy(id = "gpt-4.7")
+        val lineup = door(listOf(provider("codex", gpt, grok))).published()
+        lineup.checkRoute("claude-oai--4.7", "codex", grok.id, 128_000)
+        lineup.checkRoute("claude-oai--oai-4.7", "codex", gpt.id, 64_000)
+    }
+
+    @Test
     fun `a cold roster with no previous publication keeps the literal selector`() = runBlocking {
         val lineup = door(listOf(provider("xai", grok, bare))).published()
         lineup.checkRoute("claude-xai--4.7", "xai", bare.id, 64_000)
@@ -147,9 +160,7 @@ internal class LiveDiscoveryNamingTest {
     fun `pending desktop-only providers keep saved selectors across startup before async join`() = runBlocking {
         val modelA = ModelEntry("gemini-4-neon", contextWindow = 128_000, discovered = true)
         val modelB = ModelEntry("gem-4-neon", contextWindow = 64_000, discovered = true)
-        var current = provider("antigravity", modelA).catalog
-        val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
-        var joined: List<ServedProvider> = listOf(LiveNamingProvider("antigravity", live))
+        var joined: List<ServedProvider> = listOf(provider("antigravity", modelA))
         val desktopOnly = object : ServingProviders {
             override fun invoke(): List<ServedProvider> = joined
             override fun pendingKeys(): Set<String> = if (joined.isEmpty()) setOf("antigravity") else emptySet()
@@ -165,8 +176,9 @@ internal class LiveDiscoveryNamingTest {
         )
         val firstDoor = desktopDoor()
         val firstId = firstDoor.published().ids().single()
-        current = current.copy(models = listOf(modelA, modelB))
+        joined = listOf(provider("antigravity", modelA, modelB))
         val both = firstDoor.published()
+        assertEquals(modelA.id, both.findDesktopOnly(firstId)?.second?.upstream)
         val secondId = (both.ids() - firstId).single()
 
         // Simulate daemon restart: initial publish runs before Antigravity joins.

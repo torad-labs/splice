@@ -91,7 +91,7 @@ models = [{ id = "chat", context_window = 131072 }]
 trace = "false"
 ```
 
-A same-key listener and gateway share one capture switch until either sets `trace`, `traceRetentionDays` or `traceMaxBodyChars` and the daemon restarts. After a split, the gateway keeps its own days under `providers.<key>` while earlier shared days stay under the plain key. The gateway keeps using its separate store while those days exist, even if the listener or overrides are removed. Use `splice trace providers.<key>` or `/api/heads/providers.<key>/capture` for that store and the plain key for the listener. Activity and session reads by the shared key consult both stores; a purge deletes only the named store.
+A same-key listener and gateway share one capture switch until either sets `trace`, `traceRetentionDays` or `traceMaxBodyChars` and the daemon restarts. After a split, the gateway keeps its own days under `providers.<key>` while earlier shared days stay under the plain key. The gateway keeps using its separate store while those days exist, even if the listener or overrides are removed. Use `splice trace providers.<key>` or `/api/heads/providers.<key>/capture` for that store and the plain key for the listener. Activity and session reads by the shared key consult both stores; a purge deletes only the named store. After listener removal the plain key targets the active gateway. While its store is separate, use `splice trace heads.<key> --purge` or GET/DELETE `/api/heads/heads.<key>/trace/kept` for the old listener alone. A capture edit can save `traceRetentionDays = "history"` on the untouched route so it continues following the history window.
 
 ### Content kept only when you turn it on
 

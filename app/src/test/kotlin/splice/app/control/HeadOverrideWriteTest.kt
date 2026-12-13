@@ -14,6 +14,8 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -141,6 +143,23 @@ class HeadOverrideWriteTest {
             assertEquals(null, provider()["maxInflight"])
             assertEquals(config.getConfig().maxInflight, config.getConfig("local").maxInflight, "falls back to global")
             assertEquals(config.getConfig().maxInflight, config.getConfig("second").maxInflight)
+        }
+    }
+
+    @Test
+    fun `concurrent sibling saves both survive on disk and in the running configuration`() {
+        serve { patch, config ->
+            coroutineScope {
+                val first = async { patch(ROUTE, """{"projectsFolders":"/tmp/one"}""") }
+                val second = patch("/api/config?head=second", """{"statuslineGitRoots":"/tmp/two"}""")
+                assertEquals(200, first.await().status.value)
+                assertEquals(200, second.status.value)
+            }
+            val saved = TopologyLoader.parse(Files.readString(file))
+            assertEquals("/tmp/one", saved.heads.getValue("local").overrides["projectsFolders"])
+            assertEquals("/tmp/two", saved.heads.getValue("second").overrides["statuslineGitRoots"])
+            assertEquals(listOf("/tmp/one"), config.getConfig("local").projectsFolders)
+            assertEquals(listOf("/tmp/two"), config.getConfig("second").statuslineGitRoots)
         }
     }
 

@@ -42,7 +42,13 @@ internal class TopologyTraceHeads : TraceHeadSource {
                 val active = keys.traceForProvider(provider, retained)
                 if (books !in topology.heads && active != books) books to active else null
             }.toMap()
-            TraceHeads.Configured(path.toString(), topology.heads.keys, providers - topology.heads.keys, redirects)
+            val detached = redirects.keys.associateBy { "heads.$it" }
+            TraceHeads.Configured(
+                path.toString(),
+                topology.heads.keys + detached.keys,
+                providers - topology.heads.keys,
+                redirects + detached,
+            )
         } catch (unreadable: IOException) {
             TraceHeads.Unreadable(path.toString(), unreadable)
         }

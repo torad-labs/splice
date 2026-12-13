@@ -77,6 +77,9 @@ public object PerfRowWire {
 
         public operator fun get(field: Flag): Boolean? = flag[field.ordinal]
 
+        /** Streaming readers can skip the contents of every other non-numeric scalar. */
+        public fun consumesText(key: String): Boolean = key in texts || key in flags || key == PerfKeys.ASYNC_IO_DROPS
+
         public fun accept(key: String, value: String?) {
             if (key == PerfKeys.ASYNC_IO_DROPS) drops = parseSignedLong(value)
             val field = texts[key]

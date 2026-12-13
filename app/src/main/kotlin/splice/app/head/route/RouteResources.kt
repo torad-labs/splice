@@ -23,7 +23,7 @@ import splice.upstream.retry.ObservedInflightGate
  *  `[heads.<key>.overrides]` for a head and the provider's own layer for the gateway; and
  *  [forwardClientAuth] is
  *  whether it forwards its caller's own login rather than running on one splice holds. */
-internal data class RouteScope(val configKey: String?, val forwardClientAuth: Boolean)
+internal data class RouteScope(val configKey: String, val forwardClientAuth: Boolean)
 
 /** One set of per-route resources, registered with the control plane only for the route owning this key. */
 internal class RouteResources(
@@ -65,6 +65,7 @@ internal class RouteResources(
         ctx: ProviderBuild,
         stores: HeadStores,
         compactionRecordings: CompactionRecordings,
+        scope: RouteScope,
     ): HeadDeps.HeadStores = HeadDeps.HeadStores(
         usageStore = stores.usageStore,
         perfStats = stores.telemetry.perfStats,
@@ -81,7 +82,7 @@ internal class RouteResources(
             // every other head's bodies unkept. V4-239: registered, or its old one taken out, in the
             // console's registry, which GET /api/heads/{head}/wire reads.
             wireTap = ctx.cfg.wireTap.takeIf { it > 0 }?.let { WireTap(it) }
-                .also { tap -> console?.wires?.put(ctx.key, tap) },
+                .also { tap -> console?.wires?.put(scope.configKey, tap) },
             trace = stores.trace?.also { trace ->
                 if (trace.head != ctx.key) {
                     val compact = CompactStatsSource(stores.telemetry.compactStats)

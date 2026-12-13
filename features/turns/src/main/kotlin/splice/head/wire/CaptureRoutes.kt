@@ -32,6 +32,7 @@ import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.config.KnobSource
 import splice.core.config.PROVIDER_LAYER_PREFIX
+import splice.core.topology.TRACE_FOLLOW_HISTORY
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
@@ -70,7 +71,7 @@ private data class CaptureWrite(
 private class CaptureEdit(
     private val current: Topology,
     private val provider: String,
-    key: String,
+    private val key: String,
     private val heads: TurnsHeadLookup,
     private val config: ConfigService,
 ) {
@@ -79,29 +80,20 @@ private class CaptureEdit(
     private val split = gateway != null && current.heads[provider]?.provider == provider
     private val table = current.providers.getValue(provider)
     private val serving = current.heads.filterValues { it.provider == provider }
-    val layer = when {
-        split && key == provider -> key
-        key != provider && Knob.TRACE.key in serving[key]?.overrides.orEmpty() -> key
-        else -> direct
-    }
-
-    private fun defaults(changes: Map<String, String>): Map<String, String> = when {
-        layer == direct -> changes
-        split && layer == provider -> preserved(direct, table.overrides, changes)
-        else -> emptyMap()
-    }
+    private val listener = split && key == provider
 
     fun requested(changes: Map<String, String>): Topology {
-        val defaults = defaults(changes)
+        val own = serving[key]?.overrides.orEmpty()
+        val local = changes.filterKeys { listener || (key != provider && it in own) }
+        val defaults = if (listener) preserved(direct, table.overrides, changes) else changes - local.keys
         val updated = table.copy(overrides = table.overrides + defaults)
         val commands = serving.mapValues { (name, command) ->
-            val local = when {
-                name == layer -> changes
-                layer != direct -> preserved(name, command.overrides, defaults)
-                split && name == provider -> preserved(name, command.overrides, changes)
+            val edits = when {
+                name == key -> local
+                listener || (split && name == provider) -> preserved(name, command.overrides, defaults)
                 else -> emptyMap()
             }
-            command.copy(overrides = command.overrides + local)
+            command.copy(overrides = command.overrides + edits)
         }
         return current.copy(providers = current.providers + (provider to updated), heads = current.heads + commands)
     }
@@ -111,9 +103,9 @@ private class CaptureEdit(
         val before = config.getConfig(name)
         val currentValues = buildMap {
             put(Knob.TRACE.key, before.trace.toString())
-            if (before.source(Knob.TRACE_RETENTION_DAYS) != KnobSource.DEFAULT) {
-                put(Knob.TRACE_RETENTION_DAYS.key, before.traceRetentionDays.toString())
-            }
+            val followsHistory = before.source(Knob.TRACE_RETENTION_DAYS) == KnobSource.DEFAULT
+            val days = if (followsHistory) TRACE_FOLLOW_HISTORY else before.traceRetentionDays.toString()
+            put(Knob.TRACE_RETENTION_DAYS.key, days)
             put(Knob.TRACE_MAX_BODY_CHARS.key, before.traceMaxBodyChars.toString())
         }
         return currentValues.filter { (field, value) -> field !in own && field in changes && changes[field] != value }
@@ -152,7 +144,7 @@ public class CaptureRoutes(
      *  required, because a capture toggle with no state to change makes no sense. */
     public fun write(head: String, body: String): JsonReply {
         val writer = topology() ?: return refuse(HttpStatusCode.ServiceUnavailable, CAPTURE_UNWIRED)
-        return writeWith(writer, head, body)
+        return synchronized(config.headLayer) { writeWith(writer, head, body) }
     }
 
     // Split out of write() (ReturnCount: max 3 per function) — the unwired-writer guard lives in
@@ -196,9 +188,8 @@ public class CaptureRoutes(
 
     private fun writtenJson(key: String, parsed: CaptureWrite): String {
         val effective = config.getConfig(key)
-        val retentionDays = parsed.retentionDays ?: effective.traceKeptDays
         val sizing = parsed.retentionDays != null || parsed.maxBodyChars != null
-        return captureJson(parsed.enabled, retentionDays, sizing)
+        return captureJson(effective.trace, effective.traceKeptDays, sizing)
     }
 
     private fun refusalMessage(result: TopologyWriteResult.Refused): String =

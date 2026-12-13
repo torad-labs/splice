@@ -111,7 +111,7 @@ internal class HeadServerFactory(
 
     /** gateway-no-heads: the provider's runtime for the gateway, over [stores] (the provider's books), built from the
      *  same deps a head's is. [scope] says which config layer it reads. It takes the console's registries for its key
-     *  (live turns, wire tap, inflight gate) over a head of the same key: the gateway carries the key's turns now. */
+     *  (live turns and inflight gate) over a head of the same key: the gateway carries the key's turns now. */
     internal fun runtimeFor(
         ctx: ProviderBuild,
         provider: Provider,
@@ -147,7 +147,7 @@ internal class HeadServerFactory(
             // feature — a head may legitimately run without economics or quota, and the tests
             // that decline them say so through ONE testFixtures builder — but a DEFAULT let a
             // caller that simply forgot get the same head as one that chose.
-            stores = resources.headStores(ctx, stores, compactionRecordings),
+            stores = resources.headStores(ctx, stores, compactionRecordings, scope),
             quotaBundle = HeadDeps.HeadQuota(
                 quota = stores.quota,
                 accountPool = stores.accounts.pool,

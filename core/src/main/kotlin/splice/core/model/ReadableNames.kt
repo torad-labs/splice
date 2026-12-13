@@ -20,7 +20,7 @@ public class ReadableNames internal constructor(
         // On restart the published model IDs already tell us every ordinary name. A collision or
         // withdrawal is the only time the saved catalog needs to remember more than those IDs.
         if (overrides.isEmpty()) {
-            if (published.isNotEmpty()) extend(published)
+            if (published.isNotEmpty()) extend(published.toSet())
         } else {
             val restored = LinkedHashMap<String, String>()
             published.forEach { id -> restored[id] = overrides[id] ?: fallbackNameOf(id) }
@@ -32,7 +32,8 @@ public class ReadableNames internal constructor(
             }
             restored.forEach { (id, name) -> claimWhole(id, name) }
         }
-        extend(catalog.models.map { ModelTierSuffix.strip(it.id) })
+        // Only newcomers are sorted. Legacy catalogs assigned short names in publication order.
+        extend(catalog.models.map { ModelTierSuffix.strip(it.id) }.filterNot { it in names }.toSortedSet())
     }
 
     private fun claimWhole(model: String, name: String) {
@@ -46,8 +47,7 @@ public class ReadableNames internal constructor(
     public fun overridesFor(published: Set<String>): Map<String, String> =
         names.filter { (id, name) -> id !in published || name != fallbackNameOf(id) }
 
-    private fun extend(ids: Collection<String>) {
-        val fresh = ids.filterNot { it in names }.toSortedSet()
+    private fun extend(fresh: Set<String>) {
         // Reserve a client's already usable selectors before shortening the other IDs in this batch.
         fresh.forEach { id ->
             val raw = prefix + id

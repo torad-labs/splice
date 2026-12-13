@@ -12,6 +12,8 @@ import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
+const live = await Bun.file(new URL("../../app/src/test/resources/settings-live.json", import.meta.url)).json() as Record<string, unknown>;
+const effortWords = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const NOW = Date.now(), DAY = 86_400_000;
 const effective: Record<string, unknown> = {
   effort: "high", summary: "detailed", showReasoning: "text", replayReasoning: true, maxInflight: 12, maxQueued: 512,
@@ -31,7 +33,7 @@ beforeAll(async () => {
         const b = body as Record<string, unknown>, rejected = Object.fromEntries(Object.keys(b).filter((k) => k in refuse).map((k) => [k, refuse[k]]));
         return { applied: b, rejected, restart_required: Object.keys(b).filter((k) => RESTART.has(k)), persisted: "state/config.json" };
       }
-      return { effective, layers: { perHead: {} }, knobs: Object.fromEntries(Object.entries(effective).map(([k, v]) => [k, { value: v, scope: "default", disposition: RESTART.has(k) ? "restart" : "live", editable: true }])) };
+      return { effective, layers: { perHead: {} }, knobs: Object.fromEntries(Object.entries(effective).map(([k, v]) => [k, { value: v, words: k === "effort" ? effortWords : undefined, scope: "default", disposition: RESTART.has(k) ? "restart" : "live", editable: true }])) };
     },
     "/api/perf/turns": (url: URL) => {
       const head = url.searchParams.get("head") ?? "";
@@ -72,6 +74,46 @@ async function at(): Promise<Page> {
 const glass = (page: Page) => page.locator(".lens:not([hidden])").first();
 const sent = (method: string, path: string) => s.calls.filter((c) => c.method === method && c.path === path);
 
+test("Settings offers the daemon's effort choices in order and can restore Minimal", async () => {
+  s.answers["GET /api/config"] = { effective, knobs: { effort: { value: "minimal", words: ["minimal", "high", "none"] } } };
+  const page = await at();
+  try {
+    await page.locator('[data-part="cc"]').click();
+    const choices = glass(page).locator('[data-item="effort"]').getByRole("radio");
+    await expect(choices).toHaveText(["Minimal", "High", "None"]);
+    await choices.nth(1).click();
+    await expect(page.locator('[data-part="cc"]')).toContainText("Default effort: High");
+    await choices.first().click();
+    await expect.poll(() => sent("PATCH", "/api/config").map(c => c.body)).toEqual([{ effort: "high" }, { effort: "minimal" }]);
+  } finally { await page.close(); }
+});
+
+test("every live daemon setting has an enabled control in a Settings panel", async () => {
+  s.answers["GET /api/config"] = { effective: { ...effective, ...live, quotaPoll: "auto" }, knobs: { effort: { words: effortWords } } };
+  const page = await at();
+  const rows: Record<string, string> = {
+    quotaPollIntervalMs: "planPoll", historyRetentionDays: "history", keepTranscriptCopies: "copies",
+    transcriptCopyDays: "copies", activityRetentionDays: "labels", messageEdges: "edges",
+    keepCodeModeWork: "codemode", keepCompactionSummaries: "compaction",
+  };
+  const seen = new Set<string>();
+  try {
+    for (const part of ["cc", "reasoning", "gates", "watch", "limits", "mcp", "storage", "projects", "internals"]) {
+      await page.locator(`[data-part="${part}"]`).click();
+      await expect(glass(page)).toBeVisible();
+      const controls = glass(page).locator("[data-item]:has(button:enabled:visible, input:enabled:visible)");
+      for (const id of await controls.evaluateAll(nodes => nodes.map(n => n.getAttribute("data-item")!))) seen.add(id);
+      if (part === "reasoning") {
+        await expect(glass(page).locator('[data-item="reasoning"] [role="radiogroup"]:visible')).toHaveCount(2);
+        seen.add("summary");
+        seen.add("showReasoning");
+      }
+      await page.keyboard.press("Escape");
+    }
+    bunExpect(Object.keys(live).filter(key => !seen.has(rows[key] ?? key))).toEqual([]);
+  } finally { await page.close(); }
+});
+
 test("Settings uses the daemon's defaults only for unset values, keeping explicit null, false and zero", async () => {
   s.answers["GET /api/config"] = {
     effective: { ...effective, effort: "medium", progressLine: false, verbosity: null, maxInflight: 0, historyRetentionDays: null },
@@ -80,7 +122,7 @@ test("Settings uses the daemon's defaults only for unset values, keeping explici
       perHead: { beta: { maxInflight: 8 } },
     },
     knobs: {
-      effort: { scope: "default", value: "medium" }, usageWarnPct: { scope: "default" },
+      effort: { scope: "default", value: "medium", words: effortWords }, usageWarnPct: { scope: "default" },
       progressLine: { source: "env", scope: "env", value: false, env_names: ["CLAUDEX_PROGRESS_LINE", "SPLICE_PROGRESS_LINE"], env_name: "SPLICE_PROGRESS_LINE" },
       verbosity: { scope: "file", value: null }, maxInflight: { scope: "toml", value: 0 },
       historyRetentionDays: { scope: "default", value: null },
@@ -183,7 +225,7 @@ function commandConfig(target: "provider" | "head" | null) {
       layers: { defaults: effective, perHead: { "providers.pool": { maxInflight: 8 }, acme: { maxInflight: 8 }, beta: { maxInflight: 8 } } },
       knobs: {
         maxInflight: { value: head ? 8 : 12, scope: head ? "head" : "default", source, command_target: target },
-        effort: { value: "high", source: "default", command_target: target },
+        effort: { value: "high", words: effortWords, source: "default", command_target: target },
       },
     };
   };
@@ -226,7 +268,10 @@ for (const { last, shared, failed } of [
       await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
       await started;
       if (shared) await row.locator('button[title="16"]').click();
-      else await row.getByRole("radio", { name: "Low" }).click();
+      else {
+        await row.getByRole("button", { name: "High" }).click();
+        await page.getByRole("menuitem", { name: "Low", exact: true }).click();
+      }
       await expect(row.locator(".sv")).toHaveText("Saving");
       const expected = shared ? "of 16" : "Default effort: Low";
       if (last === "refresh") {
@@ -243,7 +288,7 @@ for (const { last, shared, failed } of [
       } else {
         await expect(tile).toContainText(expected);
         if (shared) await idleLimit(page, 16);
-        else await expect(row.getByRole("radio", { name: "Low" })).toBeChecked();
+        else await expect(row.getByRole("button", { name: "Low" })).toBeVisible();
       }
     } finally {
       read.resolve();
@@ -568,7 +613,7 @@ test("an MCP server splice cannot share says why", async () => {
 test("fresh null effort shows Default, partial provider reasoning deduplicates, and Add provider keeps restart state", async () => {
   const baseEffective = { ...effective, effort: null };
   const baseKnobs = Object.fromEntries(Object.entries(baseEffective).map(([k, v]) => [
-    k, { value: v, scope: "default", source: "default", disposition: k === "effort" ? "restart" : "live", editable: true, command_target: "provider" },
+    k, { value: v, words: k === "effort" ? effortWords : undefined, scope: "default", source: "default", disposition: k === "effort" ? "restart" : "live", editable: true, command_target: "provider" },
   ]));
   s.answers["GET /api/topology"] = { topology: {
     heads: { acme: { provider: "pool" }, beta: { provider: "pool" } }, providers: { pool: {} },

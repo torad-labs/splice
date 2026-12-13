@@ -14,6 +14,10 @@ internal object TurnsHeadAdapter {
     fun lookup(resolver: HeadResolver): TurnsHeadLookup =
         TurnsHeadLookup { name -> resolver.headByName(name).map { adapt(it, resolver.configLayer(it)) } }
 
+    fun wires(resolver: HeadResolver): TurnsHeadLookup = TurnsHeadLookup { name ->
+        listOfNotNull(resolver.wireTarget(name)?.let { adapt(it, resolver.configLayer(it)) })
+    }
+
     /** Only trace and capture routes may address a provider's separate trace, never a listener operation. */
     fun traces(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
         val ordinary = lookup(resolver)
@@ -27,10 +31,14 @@ internal object TurnsHeadAdapter {
     fun traceStores(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
         val ordinary = lookup(resolver)
         return TurnsHeadLookup { name ->
-            ports.turns.providerTraces[name]?.let(::listOf)
-                ?: ordinary.byName(name).map { found ->
-                    if (found.configKey != found.key) ports.turns.providerTraces[found.configKey] ?: found else found
-                }
+            val stores = ports.turns.providerTraces
+            val key = name.removePrefix("heads.")
+            if (key != name) {
+                ordinary.byName(key).filter { it.key == key && it.configKey != key && it.configKey in stores }
+                    .map { it.copy(trace = null, configKey = key) }
+            } else {
+                stores[name]?.let(::listOf) ?: ordinary.byName(name).map { stores[it.configKey] ?: it }
+            }
         }
     }
 

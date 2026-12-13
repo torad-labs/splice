@@ -75,7 +75,7 @@ internal class HeadOverrideWrite(
     /** [partial] is knob key to the value to set, or JSON null to clear the command's own value. */
     fun write(head: String, partial: JsonObject): JsonReply {
         val writer = topology() ?: return refuse(HttpStatusCode.ServiceUnavailable, HEAD_WRITE_UNWIRED)
-        return writeWith(writer, head, partial)
+        return synchronized(config.headLayer) { writeWith(writer, head, partial) }
     }
 
     private fun writeWith(writer: TopologyWriter, head: String, partial: JsonObject): JsonReply {

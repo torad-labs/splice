@@ -42,7 +42,6 @@ internal class TraceMount(
     private val ports: ConsolePorts,
     private val guard: ControlGuard,
 ) {
-    private val turnsLookup = TurnsHeadAdapter.lookup(resolver)
     private val traces = TurnsHeadAdapter.traces(resolver, ports)
     private val fileIo = ProcessDispatchers().io()
     private val traceRoute = TraceRoute(
@@ -55,7 +54,7 @@ internal class TraceMount(
         TraceFiles(ports),
         config,
     )
-    private val wireRoutes = WireRoutes(turnsLookup, WireTapsSource { ports.wires })
+    private val wireRoutes = WireRoutes(TurnsHeadAdapter.wires(resolver), WireTapsSource { ports.wires })
 
     fun register(route: Route) {
         registerKeptTrace(route)

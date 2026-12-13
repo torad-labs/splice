@@ -48,8 +48,8 @@ internal class PerfRowDecode(private val pool: PerfFieldNames) {
                         val value = parser.longValue
                         numbers.put(key, value)
                         header.acceptNumber(key, value)
-                    } else if (token != JsonToken.VALUE_NULL) {
-                        header.accept(key, parser.text)
+                    } else if (header.consumesText(key)) {
+                        header.accept(key, parser.valueAsString)
                     }
                 }
                 require(parser.currentToken() == JsonToken.END_OBJECT) { "unterminated perf row" }

@@ -306,7 +306,7 @@ window.SETTINGS_LIVE = (() => {
     return [
       { id: 'models', title: 'Reasoning', items: [
         { id: 'effort', kind: 'pick', key: 'effort', label: 'Default effort', hint: 'Applies to new sessions', perCommand: true,
-          options: [{ v: 'low', label: 'Low' }, { v: 'medium', label: 'Medium' }, { v: 'high', label: 'High' }, { v: 'xhigh', label: 'Extra high' }, { v: 'max', label: 'Max' }] },
+          options: (K.effort?.words || []).map(v => ({ v, label: v === 'xhigh' ? 'Extra high' : v[0].toUpperCase() + v.slice(1) })) },
         { id: 'reasoning', kind: 'pair', label: 'Reasoning display', perCommand: true, parts: [
           { key: 'summary', label: 'Detail', options: [{ v: 'detailed', label: 'Full' }, { v: 'concise', label: 'Short' }, { v: 'auto', label: 'Auto' }, { v: 'none', label: 'None' }] },
           { key: 'showReasoning', label: 'Show in', options: [{ v: 'thinking', label: 'Thinking block' }, { v: 'text', label: 'Reply' }, { v: 'off', label: 'Hidden' }] },
@@ -456,7 +456,7 @@ window.SETTINGS_LIVE = (() => {
         own[o.cmd] = o.values[key];
         sources[o.cmd] = o.sources[key];
       }
-      next[key] = { key, def, value, scope, own, sources, restart: d?.disposition === 'restart',
+      next[key] = { key, def, value, scope, own, sources, words: d?.words, restart: d?.disposition === 'restart',
         editable: d?.editable !== false, readOnlyWhy: d?.read_only_reason, envName: d?.env_name, target: d?.command_target };
     }
     return next;

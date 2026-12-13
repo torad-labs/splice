@@ -71,6 +71,10 @@ internal class HeadResolver(
         }
     }
 
+    /** Wire taps are addressed by the route layer even when both routes share the same books. */
+    fun wireTarget(name: String): ManagedHead? =
+        served().firstOrNull { it.configLayer == name }?.managed ?: headByName(name).firstOrNull()
+
     /** Whether [managed] is a provider the gateway serves rather than one of the heads. */
     fun isServed(managed: ManagedHead): Boolean = heads[managed.head.key] !== managed
 

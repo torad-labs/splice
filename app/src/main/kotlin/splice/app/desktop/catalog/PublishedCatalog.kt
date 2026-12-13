@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splice.app.provider.ServedProvider
 import splice.client.models.AnthropicTiers
+import splice.core.model.ModelCatalog
 import splice.models.catalog.CatalogBuild
 import splice.models.catalog.CatalogMetadata
 import splice.models.catalog.CatalogSource
@@ -27,13 +28,19 @@ internal class PublishedCatalog(
     private val build = CatalogBuild(DoorCatalogMetadata)
     private val lock = Mutex()
     private var saved = file.get()
-    private var pending = saved.publishedIds().toMutableMap()
+    private var publishedIds = saved.publishedIds()
+    private val bound = mutableMapOf<String, ModelCatalog>()
 
     /** Bind each provider's names before its first routable row, even if sign-in precedes republication. */
     @Synchronized
     fun resume(provider: ServedProvider) {
-        val ids = pending.remove(provider.key) ?: return
-        provider.catalog.resumeSelectors(ids, saved.selectors[provider.key].orEmpty())
+        val catalog = provider.catalog
+        val previous = bound[provider.key]
+        if (previous === catalog) return
+        publishedIds[provider.key]?.let { ids ->
+            catalog.resumeSelectors(ids, saved.selectors[provider.key].orEmpty())
+        }
+        bound[provider.key] = catalog
     }
 
     /** The catalog published last; empty before the first [publish]. */
@@ -68,10 +75,11 @@ internal class PublishedCatalog(
         selectors: Map<String, Map<String, String>>,
         missing: Set<String>,
     ): SavedCatalog {
-        val held = if (missing.isEmpty()) emptyMap() else saved.publishedIds().filterKeys { it in missing }
+        val held = publishedIds.filterKeys { it in missing }
         val exceptions = saved.selectors.filterKeys { it in missing }
         saved = SavedCatalog(catalog.models, selectors + exceptions, held)
-        pending = held.toMutableMap()
+        publishedIds = saved.publishedIds()
+        bound.keys.retainAll(publishedIds.keys - missing)
         return saved
     }
 }

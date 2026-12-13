@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test
 
 /** How deep a member is quoted: 0 is the body itself, 1 a string in it, and so on. */
 private const val NESTINGS = 5
-private const val SECRET = "x-codex-turn-state"
+private const val TURN_STATE_HEADER = "x-codex-turn-state"
 private const val TOKEN = "a-routing-token-no-one-may-read"
 private const val KEPT = "x-request-id"
 private const val KEPT_VALUE = "req-01HQ"
@@ -28,6 +28,7 @@ class HeaderRedactionTest {
             "Authorization", "authorization", "x-api-key", "X-Goog-Api-Key", "Cookie", "Set-Cookie",
             "X-Session-Token", "x-auth-token", "Proxy-Authorization", "x-client-secret", "X-Amz-Signature",
             "x-password", "x-credential",
+            "X-Splice-Mod-Proof",
         ).forEach { name -> assertTrue(HeaderRedaction.isSecret(name), name) }
     }
 
@@ -43,14 +44,17 @@ class HeaderRedactionTest {
     fun `at every nesting a secret member loses its value and a diagnostic member keeps it`() {
         repeat(NESTINGS) { nesting ->
             val quote = "\\".repeat((1 shl nesting) - 1) + "\""
-            val members = """{${quote}$SECRET$quote:${quote}$TOKEN$quote,""" +
+            val members = """{${quote}$TURN_STATE_HEADER$quote:${quote}$TOKEN$quote,""" +
                 """${quote}$KEPT$quote:${quote}$KEPT_VALUE$quote}"""
             val text = """{"error":{"type":"invalid_request_error","message":"the headers $members name no turn"}}"""
 
             val redacted = HeaderRedaction.redactText(text)
 
             assertFalse(TOKEN in redacted, "nesting $nesting keeps a turn state: $redacted")
-            assertTrue("$SECRET$quote:${quote}${HeaderRedaction.REDACTED}" in redacted, "nesting $nesting: $redacted")
+            assertTrue(
+                "$TURN_STATE_HEADER$quote:${quote}${HeaderRedaction.REDACTED}" in redacted,
+                "nesting $nesting: $redacted",
+            )
             assertTrue("$KEPT$quote:${quote}$KEPT_VALUE" in redacted, "nesting $nesting drops a kept value")
         }
     }

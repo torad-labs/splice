@@ -18,7 +18,8 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 internal const val MOD_USAGE =
-    "install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] | disable <name>"
+    "install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] | disable <name> | " +
+        "tags <name> <pid> (on <session> <episode> <task> <phase> <role> | off)"
 
 internal class ModCommand(
     private val env: EnvReader = EnvReader(System::getenv),
@@ -44,12 +45,31 @@ internal class ModCommand(
             "install" -> install(tail)
             "list" -> list(tail)
             "remove" -> remove(tail)
-            "enable" -> switch(tail, enabled = true)
-            "disable" -> switch(tail, enabled = false)
+            "enable", "disable" -> switch(tail, enabled = args.first() == "enable")
+            "tags" -> tags(tail)
             else -> null
         }
         if (result == null) err.line("usage: splice mod $MOD_USAGE")
         return result ?: PeerExit.BAD_USAGE
+    }
+
+    private fun tags(args: List<String>): Int? {
+        val name = args.firstOrNull()?.takeIf(ModNames::isModName) ?: return null
+        val pid = args.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val path = "$MOD_CATALOG_PATH/$name/request-tags/$pid"
+        val values = args.drop(2)
+        val keys = listOf("session_id", "episode_id", "task", "phase", "role")
+        return when {
+            values == listOf("off") ->
+                ask.managed(ControlRequest("DELETE", path)) { "Request tags off for $name on process $pid." }
+            values.size == keys.size + 1 && values.first() == "on" -> {
+                val body = buildJsonObject { keys.zip(values.drop(1)).forEach { (key, value) -> put(key, value) } }
+                ask.managed(ControlRequest("POST", path, body)) {
+                    "Armed $name for one launch. To stop: splice mod tags $name $pid off"
+                }
+            }
+            else -> null
+        }
     }
 
     private fun install(args: List<String>): Int? {

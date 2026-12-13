@@ -228,7 +228,7 @@ public class ShareRelay(
         "host", "connection", "content-length", "transfer-encoding", "upgrade", "expect", "keep-alive", "te",
         "trailer", "proxy-authorization", "proxy-connection", "authorization", "x-api-key", "date", "via",
         "warning", "from", "origin", "referer", LAUNCH_PROOF_HEADER, PREFERRED_UPSTREAM_HEADER, SERVED_TURN_HEADER,
-        TURN_DOOR_HEADER, SERVED_NOTICE_HEADER, ASKED_MODEL_HEADER,
+        TURN_DOOR_HEADER, SERVED_NOTICE_HEADER, ASKED_MODEL_HEADER, splice.core.client.MOD_PROOF_HEADER,
     )
 }
 

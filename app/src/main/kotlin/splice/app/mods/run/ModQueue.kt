@@ -1,6 +1,7 @@
 package splice.app.mods.run
 
 import kotlinx.coroutines.channels.Channel
+import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,7 +45,7 @@ internal class ModQueue(private val drops: ModDrops, private val transferLoss: M
 
     private val used = AtomicInteger()
     private val inFlight = AtomicReference<Flight?>()
-    private val highVolume = setOf("stream.event", "request.send", "response.receive")
+    private val highVolume = setOf("stream.event", "request.send", "response.receive", TAGGED_REQUEST)
 
     val pending: Boolean get() = used.get() != 0
     val writingSince: Long get() = inFlight.get()?.at ?: 0
@@ -79,11 +80,12 @@ internal class ModQueue(private val drops: ModDrops, private val transferLoss: M
 
     private fun poll(): ModDelivery? = events.tryReceive().getOrNull()?.also { used.decrementAndGet() }
 
-    fun handled() { inFlight.set(null) }
+    fun handled() { inFlight.getAndSet(null)?.delivery?.event?.done() }
 
     fun subscribes(name: String): Boolean = subscriptions?.contains(name) != false
 
     fun drop(delivery: ModDelivery) {
+        delivery.event.done()
         if (!subscribes(delivery.event.name)) return
         drops.event(delivery.event.name)
         if (delivery.received) transferLoss?.add()

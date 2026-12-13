@@ -51,6 +51,7 @@ class ShimHeadersTest {
             "x-splice-client-window: 200000",
             "X-SPLICE-CLIENT: 0.6.0",
             "  X-Splice-Launch-Owner: outer",
+            "  X-Splice-Mod-Proof: from-an-outer-session",
             "",
             "x-splice-wrapper: acme-ai/1.4.0",
             "x-team: blue",

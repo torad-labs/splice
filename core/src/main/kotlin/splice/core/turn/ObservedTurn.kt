@@ -3,6 +3,11 @@ package splice.core.turn
 import splice.core.util.WallClock
 import java.util.concurrent.atomic.AtomicInteger
 
+/** Additional observation for consumers that distinguish an attempted send from a response. */
+public fun interface TransportObservation {
+    public fun attempted(attempt: Long, transport: String, atEpochMs: Long)
+}
+
 /** Per-turn sequence numbers and delivery isolation. The port itself receives only value types. */
 public class ObservedTurn(
     private val observer: TurnObservation,
@@ -20,6 +25,11 @@ public class ObservedTurn(
         offers.deliver {
             observer.requestSent(ObservedRequest(round.incrementAndGet(), model, clock()))
         }
+    }
+
+    public fun attempted(attempt: Long, transport: String) {
+        val receiver = observer as? TransportObservation ?: return
+        offers.deliver { receiver.attempted(attempt, transport, clock()) }
     }
 
     public fun responseReceived(status: Int, attempt: Long, atEpochMs: Long) {

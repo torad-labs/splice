@@ -146,6 +146,26 @@ test("load notices name the mod, describe observation, and name the refused feat
   expect(await restarted.exited()).toBe(0);
 });
 
+test("the request tag mod serves only the private event and writes only to a local FIFO", async () => {
+  const root = join(import.meta.dir, "../../requesttags");
+  const data = await mkdtemp(join(tmpdir(), "splice-tag-test-"));
+  projects.add(data);
+  const pipe = join(data, "events.fifo");
+  const child = new RunningMod(root, data);
+  const ready = await child.frame("ready");
+  expect(ready.events).toEqual(["request.tagged"]);
+  const sample = await Bun.file(join(import.meta.dir, "../../contract/examples/request-tagged.json")).json();
+  await child.event("request.tagged", sample);
+  await child.frame("handled");
+  expect(await Bun.file(pipe).exists()).toBe(false);
+  await Bun.write(pipe, "not a pipe");
+  await child.event("request.tagged", sample);
+  await child.frame("handled");
+  expect(await Bun.file(pipe).text()).toBe("not a pipe");
+  await child.stop();
+  expect(await child.exited()).toBe(0);
+});
+
 test("a timed-out event is abandoned so the next event can be observed", async () => {
   const { root, data } = await fixture("hangs");
   const child = new RunningMod(root, data);

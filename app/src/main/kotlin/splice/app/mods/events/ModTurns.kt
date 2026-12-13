@@ -49,10 +49,12 @@ internal class ModTurns(
         }
         // A session association may only narrow delivery; it cannot supply labels for an unproved launch.
         val off = (launch ?: bound)?.settings?.modsOff
-        if (turnEvents.none { hub.listening(it, off) }) return null
+        val grant = hub.tags.forTurn(launch, session, credentials)
+        if (grant == null && turnEvents.none { hub.listening(it, off) }) return null
         val settings = turnSettings(facts, session, ModTurnSettings(off, launch?.settings?.labels.orEmpty()))
         val id = "$turnPrefix-${sequence.incrementAndGet()}"
-        return ModTurn(hub, off, TurnFields(id, session, settings, facts), scrubber).also { it.started() }
+        val ordinary = ModTurn(hub, off, TurnFields(id, session, settings, facts), scrubber).also { it.started() }
+        return if (grant == null) ordinary else TaggedTurn(ordinary, grant)
     }
 
     private fun turnSettings(

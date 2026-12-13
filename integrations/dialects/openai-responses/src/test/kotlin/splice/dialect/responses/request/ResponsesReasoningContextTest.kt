@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
@@ -25,6 +26,26 @@ class ResponsesReasoningContextTest {
                 context,
             )
         }
+    }
+
+    @Test
+    fun `an absent summary defaults to detailed while operator off omits both summary and delivery`() {
+        val parsed = AnthropicParse.parseAnthropicBody(
+            """{"model":"m","messages":[{"role":"user","content":"hi"}]}""",
+        )
+        val profile = ordinary.copy(reasoning = ordinary.reasoning.copy(summaryDelivery = "sequential_cutoff"))
+        val builder = ResponsesRequestBuilder(profile)
+        val visible = options("gpt-4.1").copy(reasoning = RequestedReasoning(null, null, ReasoningDisplay.TEXT))
+        val absent = builder.build(parsed.typed, parsed.raw, visible)
+        val disabled = visible.copy(reasoning = visible.reasoning.copy(summary = "off"))
+        val off = builder.build(parsed.typed, parsed.raw, disabled)
+
+        assertEquals("detailed", absent.meta.reasoning.summary)
+        assertEquals("detailed", absent.req["reasoning"]?.jsonObject?.get("summary")?.jsonPrimitive?.content)
+        assertEquals("""{"reasoning_summary_delivery":"sequential_cutoff"}""", absent.req["stream_options"].toString())
+        assertEquals("none", off.meta.reasoning.summary)
+        assertNull(off.req["reasoning"]?.jsonObject?.get("summary"))
+        assertNull(off.req["stream_options"])
     }
 
     @Test

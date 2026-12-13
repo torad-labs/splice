@@ -25,7 +25,7 @@ The daemon resolves every serving knob from these layers, lowest first. A later 
 3. **Saved settings** (`file`): `<state>/config.json`, re-read whenever its modification time or size changes. Head-only knobs are dropped.
 4. **Environment** (`env`): for each knob, the first nonempty variable among its aliases, read once when the daemon process starts.
 5. **Runtime PATCH** (`runtime`): values set by `PATCH /api/config` without `?head=`, held in memory. Each PATCH is also saved to `<state>/config.json`, so after a restart the value sits at layer 3, below the environment.
-6. **Route layer** (`head`): for a provider the gateway serves, `[providers.<id>.overrides]` plus any knob every head on that provider sets to the same value where the provider sets none; for a legacy head, its provider's `[providers.<id>.overrides]` with the head's own `[heads.<key>.overrides]` over it. A daemon-wide knob is dropped from this layer, except that a provider (not a head) may set the four serving bounds `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs`. This layer exists only for the route being served: the global view has none.
+6. **Route layer** (`head`): for a provider the gateway serves, `[providers.<id>.overrides]` plus any knob every head on that provider sets to the same value where the provider sets none; for a legacy head, its provider's shared settings and serving bounds with the head's own `[heads.<key>.overrides]` over them. A daemon-wide knob is dropped from this layer, except that a provider (not a head) may set the four serving bounds `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs`. This layer exists only for the route being served: the global view has none.
 
 After the merge, splice applies the bounds in [Normalization and bounds](#normalization-and-bounds). Effort set by a turn or by Claude Code's effort selection still beats the `effort` knob, which is only a fallback; provider and dialect clamps then apply. Compaction keeps the session's model and effort.
 
@@ -284,7 +284,7 @@ If your gateway requires a minimum splice version, have it check `Via` and retur
 
 ### Provider serving knobs
 
-A provider's `overrides` table holds knobs for the gateway and every head on that provider. Values are quoted strings, as under `[defaults]`:
+A provider's `overrides` table controls the direct gateway route, even without a head. Legacy commands inherit shared settings, serving bounds, trace settings and display defaults. Command overrides take precedence where allowed. Set `wireTap` and the five Code Mode controls separately for each route. When a command and its provider have the same key, the gateway keeps that command's trace settings wherever the provider has not set its own. Values are quoted strings, as under `[defaults]`:
 
 ```toml
 [providers.openrouter]
@@ -295,6 +295,7 @@ auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
 [providers.openrouter.overrides]
 maxInflight = "24"
 streamIdleMs = "120000"
+trace = "false"  # stop capture for the gateway and commands without an explicit override
 ```
 
 ### Which models the gateway serves
@@ -382,7 +383,8 @@ permission rules are unchanged. Background workers, alternate config roots, filt
 |---|---|---|
 | `store` | bool | Responses `store` value (generic false). |
 | `account_id_header` | bool | Send the ChatGPT account ID header (on for ChatGPT sign-in). |
-| `cache_key` | string | Responses cache key strategy: `first-message-hash`, `session-id` or `off`; other values keep the profile. |
+| `responses_profile` | string | API-key Responses only. Choose `openai` or `xai` for request format, reasoning effort and session headers, independently of caching. If omitted, provider IDs `xai` and `grok` use xAI. For compatibility, so does any table with `cache_key = "session-id"`; all other API-key tables use OpenAI. |
+| `cache_key` | string | Responses prompt-cache strategy: `first-message-hash`, `session-id` or `off` (omit the key). Unset or unrecognized values keep the profile default. For a custom OpenAI-compatible API keyed by session, set `responses_profile = "openai"` alongside `cache_key = "session-id"`. |
 | `effort_ceiling` | string | Accepted and ignored; the provider and model ceiling decides. |
 | `summary_field` | bool | Send the Responses reasoning summary field. |
 | `compact_effort` | string | Retired; setting it fails validation. Compaction keeps the session's effort. |
@@ -686,8 +688,8 @@ Scope codes:
 - **B**: global, and settable per provider or head. For gateway service set it on the provider; a value only a legacy head sets is a warning offering the move.
 - **G**: daemon-wide only. A provider or head value is ignored with a finding; a per-head PATCH refuses it.
 - **S**: daemon-wide, but a provider (not a head) may set it as a serving bound; heads on that provider inherit it.
-- **H**: head-only: set only in `[heads.<key>.overrides]`; no global layer, no env, no PATCH.
-- **L**: global, and a head may hold its own value (display and trace settings); a per-head PATCH keeps it in the head's table.
+- **H**: set in `[providers.<id>.overrides]` for the gateway or `[heads.<key>.overrides]` for a command. Only `trace` is inherited. No global layer, environment variable or global PATCH.
+- **L**: global, provider or command. The two trace limits and both display settings (`projectsFolders` and `statuslineGitRoots`) inherit the provider's value unless overridden. A per-head PATCH stays in the head's table.
 - The six legacy knobs `port`, `chatgptApiBase`, `pinnedModel`, `grokPort`, `grokModel` and `xaiApiBase` govern a head only when it is the single head of its sign-in kind (ChatGPT or Grok). Otherwise set each head's own `port`, `pinned_model` and provider `base_url`.
 
 | Key | Type | Built-in default | Apply | Scope | Env | Meaning |
@@ -790,7 +792,7 @@ After the layers merge, splice adjusts these values. The adjusted value is what 
 | `mirrorReasoning` | Always false. |
 | `telemetryOtlp*` | An endpoint that is not a valid `http(s)` URL, a protocol other than the two, malformed headers or an unknown signal is refused. A PATCH that would pair `grpc` with an endpoint path is refused. |
 
-**Retired, not usable:** `upstreamRetries`, `retryBackoffBaseMs`, `retryBackoffCapMs`, `retryBackoffJitterPct`, `foldReasoningModels`, `foldMaxContinue`, `foldMarkerText`, `foldMaxTier`, `codexAuthPath` and `grokAuthPath`. In `splice.toml` they are config errors. Their environment variables (`CLAUDEX_UPSTREAM_RETRIES`, `SPLICE_RETRY_BACKOFF_BASE_MS`, `SPLICE_RETRY_BACKOFF_CAP_MS`, `SPLICE_RETRY_BACKOFF_JITTER_PCT`, `CLAUDEX_FOLD_REASONING_MODELS`, `CLAUDEX_FOLD_MAX_CONTINUE`, `CLAUDEX_FOLD_MARKER_TEXT`, `CLAUDEX_FOLD_MAX_TIER`, `CODEX_AUTH_PATH`, `GROK_AUTH_PATH`) and saved values are ignored with a warning. Use provider `auth.file` for credential paths. `SPLICE_WIRE_TAP` and `SPLICE_TRACE` are not aliases: `wireTap` and `trace` are head-only. Source: [RetiredKnob.kt](../../core/src/main/kotlin/splice/core/config/RetiredKnob.kt), [RetiredSettings.kt](../../integrations/topology/src/main/kotlin/splice/topology/RetiredSettings.kt).
+**Retired, not usable:** `upstreamRetries`, `retryBackoffBaseMs`, `retryBackoffCapMs`, `retryBackoffJitterPct`, `foldReasoningModels`, `foldMaxContinue`, `foldMarkerText`, `foldMaxTier`, `codexAuthPath` and `grokAuthPath`. In `splice.toml` they are config errors. Their environment variables (`CLAUDEX_UPSTREAM_RETRIES`, `SPLICE_RETRY_BACKOFF_BASE_MS`, `SPLICE_RETRY_BACKOFF_CAP_MS`, `SPLICE_RETRY_BACKOFF_JITTER_PCT`, `CLAUDEX_FOLD_REASONING_MODELS`, `CLAUDEX_FOLD_MAX_CONTINUE`, `CLAUDEX_FOLD_MARKER_TEXT`, `CLAUDEX_FOLD_MAX_TIER`, `CODEX_AUTH_PATH`, `GROK_AUTH_PATH`) and saved values are ignored with a warning. Use provider `auth.file` for credential paths. `SPLICE_WIRE_TAP` and `SPLICE_TRACE` are not aliases: `wireTap` and `trace` are set per route. Source: [RetiredKnob.kt](../../core/src/main/kotlin/splice/core/config/RetiredKnob.kt), [RetiredSettings.kt](../../integrations/topology/src/main/kotlin/splice/topology/RetiredSettings.kt).
 
 ## Environment variables
 

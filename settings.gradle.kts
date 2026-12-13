@@ -37,6 +37,7 @@ include(
     ":integrations-dialects-anthropic",
     ":integrations-dialects-openai-responses",
     ":integrations-dialects-openai-chat",
+    ":integrations-providers-openai-structured-output",
     ":integrations-providers-anthropic",
     ":integrations-providers-codex",
     ":integrations-providers-grok",
@@ -82,6 +83,7 @@ project(":integrations-upstream").projectDir = file("integrations/upstream")
 project(":integrations-dialects-anthropic").projectDir = file("integrations/dialects/anthropic")
 project(":integrations-dialects-openai-responses").projectDir = file("integrations/dialects/openai-responses")
 project(":integrations-dialects-openai-chat").projectDir = file("integrations/dialects/openai-chat")
+project(":integrations-providers-openai-structured-output").projectDir = file("integrations/providers/openai-structured-output")
 // Anthropic's own answers to a Claude subscription login, beside the Messages dialect every Anthropic head speaks.
 project(":integrations-providers-anthropic").projectDir = file("integrations/providers/anthropic")
 project(":integrations-providers-codex").projectDir = file("integrations/providers/codex")

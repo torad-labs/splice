@@ -41,14 +41,15 @@
 :integrations-dialects-anthropic -> :core :integrations-upstream
 :integrations-dialects-openai-responses -> :core :integrations-upstream
 :integrations-dialects-openai-chat -> :core :integrations-upstream
+:integrations-providers-openai-structured-output -> :integrations-dialects-openai-responses
 # Anthropic's own answers to a Claude login (an account its owner must act on): a reading only, so core and upstream.
 :integrations-providers-anthropic -> :core :integrations-upstream
-:integrations-providers-codex -> :core :integrations-upstream :integrations-dialects-openai-responses
+:integrations-providers-codex -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-providers-openai-structured-output
 :integrations-providers-grok -> :core :integrations-upstream :integrations-dialects-openai-responses
 :integrations-providers-antigravity -> :core
 :integrations-providers-kimi -> :core :integrations-upstream :integrations-dialects-anthropic
 :integrations-providers-muse -> :core :integrations-upstream
-:integrations-providers-openai -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-dialects-openai-chat
+:integrations-providers-openai -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-dialects-openai-chat :integrations-providers-openai-structured-output
 :features-turns -> :core :integrations-upstream :integrations-http :features-sessions
 # the capabilities splice.toml declares, their rule and their workers, the Context Getter and the agent's call
 # (docs/specs/harness.md, decision 11). It implements the port :features-turns owns, so it depends on the turn and the

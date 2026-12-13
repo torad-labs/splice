@@ -22,8 +22,7 @@ internal class GatewayModels {
 
     /** The gateway's models in [lineup], in its picker's order, each under its one canonical id and carrying its
      *  deduplicated aliases. */
-    fun of(lineup: DesktopLineup): List<GatewayModel> {
-        val catalog = DoorCatalog(lineup)
+    fun of(lineup: DesktopLineup, catalog: DoorCatalog = DoorCatalog(lineup)): List<GatewayModel> {
         val aliases = DoorModelAliases(lineup, catalog.desktop)
         val byId = catalog.desktop.associate { it.desktopId to aliases.of(it) }
         return catalog.picker().map { row ->

@@ -31,7 +31,6 @@ import splice.accounts.signin.LoginPrompt
 import splice.accounts.signin.LoginRestart
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
-import splice.app.cli.auth.LoginCommand
 import splice.configuration.add.AddSignIn
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
@@ -42,7 +41,6 @@ import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
 import splice.oauth.LoginAnnouncement
 import splice.oauth.LoginObserver
-import splice.oauth.OAuthLoginRefusal
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.UUID
@@ -62,8 +60,8 @@ private const val RESTART_READ_WAIT_MS = 5_000L
 internal class LoginSessions(
     private val scope: LifecycleScope = LifecycleScope(ProcessDispatchers().io()),
     private val log: LogSink = LogSink { },
-    private val flow: LoginFlow = LoginFlow { head, provider, topology, label, observer ->
-        LoginCommand().runLoginAttempt(head, provider, topology, label, observer)
+    private val flow: LoginFlow = LoginFlow { attempt, observer ->
+        SignInService(ConsoleSignIn(observer, ProcessDispatchers().io())).signIn(attempt)
     },
 ) {
     private val lock = Any()
@@ -104,24 +102,17 @@ internal class LoginSessions(
         fun line(what: String): String = "[accounts] sign-in ${cell.get().shortId} on $place: ${LogSafe.str(what)}\n"
     }
 
-    /** Starts [provider]'s login flow off-request and returns immediately with its STARTING view.
+    /** Starts [attempt] off-request and returns immediately with its STARTING view.
      *  [restart] null is a head the daemon does not run yet (V4-220, a console add): the credential
      *  lands and the state stays signed in, since no restart of this login's would bring it up.
      *
      *  A sign-in to the same head and label that is still open ends here, replaced: pressing Sign in again is the
      *  person asking for a sign-in page now. The new flow starts once the earlier one has let go of what it held. */
-    internal fun start(
-        headKey: String,
-        provider: ProviderConfig,
-        topology: Topology,
-        label: String?,
-        restart: HeadRestart?,
-    ): LoginStatus {
+    internal fun start(attempt: LoginAttempt, restart: HeadRestart?): LoginStatus {
         val id = UUID.randomUUID().toString()
-        val place = place(headKey, label)
-        val session = Session(place, AtomicReference(LoginStatus(id, headKey, LoginState.STARTING)))
+        val place = place(attempt.headKey, attempt.label)
+        val session = Session(place, AtomicReference(LoginStatus(id, attempt.headKey, LoginState.STARTING)))
         val observer = LoginObserver { detail -> announce(session.cell, detail) }
-        val attempt = LoginAttempt(headKey, provider, topology, label)
         val job = synchronized(lock) {
             val replaced = "a newer sign-in on $place took its place"
             // Every earlier sign-in of this place is waited for, not only the ones ended here. Of three started
@@ -194,16 +185,14 @@ internal class LoginSessions(
     ) {
         val cell = session.cell
         val result = Cancellables.runCatchingBestEffort {
-            flow.run(attempt.headKey, attempt.provider, attempt.topology, attempt.label, observer)
-        }.getOrElse { e ->
-            update(cell) { it.closed(thrown(e), SafeFailureText.render(e)) }
-            null
-        } ?: return
-        if (!result.ok) {
-            update(cell) { it.closed(refused(result), result.refusal ?: "login did not complete") }
-            return
+            flow.run(attempt, observer)
+        }.getOrElse { e -> SignInResult.Failed(thrown(e), SafeFailureText.render(e)) }
+        when (result) {
+            is SignInResult.Failed -> update(cell) {
+                it.closed(result.kind, result.reason ?: "login did not complete").copy(prompt = LoginPrompt())
+            }
+            is SignInResult.SignedIn -> LoginLanding(restart, cell, session.restartRead).landed(result.label)
         }
-        LoginLanding(restart, cell, session.restartRead).landed(result.account?.persistedLabel())
     }
 
     /** The kinds SafeFailureText keeps whole: a path for a file, a host or a timeout for the network. */
@@ -215,15 +204,6 @@ internal class LoginSessions(
         is java.io.EOFException,
         -> LoginFailure.NETWORK
         else -> LoginFailure.NOT_COMPLETED
-    }
-
-    /** A refusal splice wrote: the credential not reaching disk, the account being one the command already holds, or
-     *  the account or label refused by the config. One refused before the sign-in began is the config's too. */
-    private fun refused(result: LoginCommand.LoginResult): LoginFailure = when (result.account?.refusalKind()) {
-        OAuthLoginRefusal.DISK -> LoginFailure.FILE
-        OAuthLoginRefusal.ALREADY_THERE -> LoginFailure.ALREADY_ADDED
-        OAuthLoginRefusal.ACCOUNT -> LoginFailure.CONFIG
-        null -> if (result.refusal != null && !result.unfinished) LoginFailure.CONFIG else LoginFailure.NOT_COMPLETED
     }
 
     private fun announce(cell: AtomicReference<LoginStatus>, detail: LoginAnnouncement) {
@@ -300,35 +280,19 @@ private fun interface LoginStatusUpdate {
     operator fun invoke(status: LoginStatus): LoginStatus
 }
 
-/** [LoginSessions.start]'s four flow-identifying args, bundled so [LoginSessions.runAndLand]
- *  stays under detekt's 6-param LongParameterList wall (functionThreshold: 6) alongside its own
- *  observer/restart/cell. */
-private data class LoginAttempt(
-    val headKey: String,
-    val provider: ProviderConfig,
-    val topology: Topology,
-    val label: String?,
-)
-
 /** V4-220 item 3: the add's sign-in over this file's flows, for a head that is not in splice.toml yet.
  *  Its own [LoginSessions]: an add polls through GET /api/add/{id}, never /api/auth/{head}/login/{id},
  *  whose head resolution a candidate head would fail. */
 internal class AddSignInSessions(private val sessions: LoginSessions = LoginSessions()) : AddSignIn {
     override fun start(key: String, provider: ProviderConfig, topology: Topology): LoginStatus =
-        sessions.start(key, provider, topology, label = null, restart = null)
+        sessions.start(LoginAttempt(key, provider), restart = null)
 
     override fun poll(id: String): LoginStatus? = sessions.poll(id)
 
     override suspend fun cancel(id: String): LoginStatus? = sessions.cancel(id)
 }
 
-/** The sign-in a provider's kind runs (LoginCommand's device or browser flow), up to its credential reaching disk. */
+/** Runs one provider sign-in up to the point its credential reaches disk. */
 internal fun interface LoginFlow {
-    suspend fun run(
-        headKey: String,
-        provider: ProviderConfig,
-        topology: Topology,
-        label: String?,
-        observer: LoginObserver?,
-    ): LoginCommand.LoginResult
+    suspend fun run(attempt: LoginAttempt, observer: LoginObserver): SignInResult
 }

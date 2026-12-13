@@ -2,8 +2,9 @@
 package splice.modes.api
 
 /** The session: [id] is the id `/api/sessions` gives it, [folder] its working folder when splice knows it, [head]
- *  the head it runs on, [model] the model its request names, and [caller] who is asking: null when that is not known,
- *  as for a call to an mcp mode's server whose request names no caller. */
+ *  the head it runs on, [model] the model its request names, and [caller] the claimed source, never an identity.
+ *  A missing or unrecognized caller is null. For MCP, [id] is the client's session id, [folder] is null, and
+ *  [model] and any missing [id] or [head] are empty. */
 public data class ModeSession(
     val id: String,
     val folder: String?,

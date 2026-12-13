@@ -4,14 +4,14 @@ import splice.core.model.DiscoveredModel
 import splice.core.model.FirstModelDefaults
 import splice.core.model.ModelEntry
 import splice.core.model.ModelTierSuffix
-import splice.core.topology.HeadConfig
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 
 internal const val FIRST_PUBLISHED_MODEL = "@first"
 
 /** Resolves selectors only after the catalog has applied the head allowlist. */
-internal class FirstModelSelection(private val head: HeadConfig) {
+internal class FirstModelSelection(private val head: ServingSelection) {
     fun refusal(provider: ProviderConfig, publishedOnly: Boolean = false): String? {
         val canList = if (publishedOnly) {
             !provider.discovery.disabledByExclude

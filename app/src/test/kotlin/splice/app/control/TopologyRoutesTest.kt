@@ -167,6 +167,23 @@ class TopologyRoutesTest {
     }
 
     @Test
+    fun `the setup vocabulary excludes managed OAuth from API key Responses profiles`() {
+        serve(wired = true) { call ->
+            val body = json(call(HttpMethod.Get, null, true).bodyAsText())
+            val quirks = body.getValue("vocab").jsonObject.getValue("quirks").jsonArray
+            val profile = quirks.single {
+                it.jsonObject["name"]?.jsonPrimitive?.content == "responses_profile"
+            }.jsonObject
+            fun words(key: String) = profile.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("openai-responses"), words("dialects"))
+            assertEquals(listOf("openai", "xai"), words("words"))
+            val excluded = words("excluded_auth_kinds")
+            assertTrue(excluded.containsAll(listOf("chatgpt-oauth", "grok-oauth", "muse-oauth")))
+            assertFalse("api-key" in excluded || "command" in excluded)
+        }
+    }
+
+    @Test
     fun `a write with the mask kept lands the stored secret`() {
         serve(wired = true) { call ->
             val reply = put(call, edited(call) { it.replace("\"port\":8801", "\"port\":8802") })

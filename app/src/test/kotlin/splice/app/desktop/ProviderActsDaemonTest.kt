@@ -43,7 +43,7 @@ import splice.app.auth.ConsoleAccountsImpl
 import splice.app.auth.ConsoleAccountsTopology
 import splice.app.auth.LoginFlow
 import splice.app.auth.LoginSessions
-import splice.app.cli.auth.LoginCommand
+import splice.app.auth.SignInResult
 import splice.core.auth.RefreshAttempt
 import splice.core.config.FileHeldKey
 import splice.core.config.MgmtKey
@@ -221,6 +221,51 @@ class ProviderActsDaemonTest {
         running {
             assertEquals(200, door(GAMMA, session = "after").first)
             assertEquals(WORK_TOKEN, lastToken(), "the next daemon puts the provider's pin back")
+        }
+    }
+
+    @Test
+    fun `a command login renews its provider and not an identically configured namesake`() = runBlocking {
+        val marker = tmp.resolve("signed-in")
+        val provider = """
+            dialect = "openai-chat"
+            base_url = "${solo.baseUrl}"
+            auth.kind = "command"
+            auth.login_command = "touch '$marker'"
+            auth.credential_command = "test -f '$marker' && echo synthetic"
+            models = [{ id = "solo-1", context_window = 200000 }]
+        """.trimIndent()
+        val config = """
+            [daemon]
+            control_port = $controlPort
+            [providers.a]
+            $provider
+            [providers.b]
+            $provider
+            [heads.a]
+            provider = "b"
+            port = $headPort
+            discovery_prefix = "a--"
+            pinned_model = "solo-1"
+            [heads.other]
+            provider = "a"
+            port = ${TestPorts.reserve()}
+            discovery_prefix = "other--"
+            pinned_model = "solo-1"
+        """.trimIndent()
+        val topology = TopologyLoader.parse(config)
+        val accounts = ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { topology })
+        running(config, accounts) {
+            suspend fun signedIn(): Set<String> {
+                val auth = json.parseToJsonElement(get("/api/auth").second).jsonObject
+                return auth.filterValues { it.jsonObject.getValue("present").jsonPrimitive.boolean }.keys
+            }
+
+            assertEquals(emptySet<String>(), signedIn())
+            val start = post("/api/auth/a/login", "{}")
+            assertEquals(200, start.first)
+            assertEquals("signed_in", awaitLogin("a", json.parseToJsonElement(start.second).jsonObject.str("id")))
+            assertEquals(setOf("a"), signedIn(), "only the head on provider b should be signed in")
         }
     }
 
@@ -423,9 +468,9 @@ class ProviderActsDaemonTest {
      *  again, and the credential that lands on disk is a new one. */
     private fun scriptedSignIn(): ConsoleAccounts {
         val topology = TopologyLoader.parse(toml())
-        val flow = LoginFlow { _, _, _, _, _ ->
+        val flow = LoginFlow { _, _ ->
             Files.writeString(primaryFile, chatgpt(PRIMARY_TOKEN_AGAIN, "acct-primary"))
-            LoginCommand.LoginResult(ok = true)
+            SignInResult.SignedIn()
         }
         return ConsoleAccountsImpl(LoginSessions(flow = flow), topologies = ConsoleAccountsTopology { topology })
     }

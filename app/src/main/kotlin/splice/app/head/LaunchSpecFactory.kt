@@ -56,7 +56,7 @@ internal class LaunchSpecFactory(
         forwardClientAuth: Boolean,
     ): LaunchSpec {
         val key = ctx.key
-        val head = ctx.head
+        val head = ctx.listener
         val providerCfg = ctx.providerCfg
         val configDir = configDirOf(key, head.claude.configDir)
         val signIn = signInPlanner.signInPlan(providerCfg, head, key)

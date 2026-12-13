@@ -3,6 +3,7 @@
 // ignored-block swallowing, L3 truncation honesty, JsonNull safety. Mirrors ChatStreamTranslatorTest.
 package splice.dialect.anthropic
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
@@ -22,12 +24,14 @@ import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
+import splice.core.failure.Tear
 import splice.core.index.WireBlockIndex
 import splice.core.turn.ErrorType
 import splice.core.turn.TurnOutcome
 import splice.upstream.ReanchorRound
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BufferCapacity
+import java.io.IOException
 
 private class Rec : WireSink {
     val calls = mutableListOf<String>()
@@ -83,6 +87,46 @@ private fun fullTurnEvents(): List<JsonObject> = listOf(
     ev("""{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}"""),
     ev("""{"type":"message_stop"}"""),
 )
+
+class PassthroughReadFailureTest {
+    @Test
+    fun `a read tear keeps the open tool and bill unless the client is gone`() = runTest {
+        val events = flow {
+            emit(ev("""{"type":"message_start","message":{"usage":{"input_tokens":9}}}"""))
+            emit(
+                ev(
+                    """{"type":"content_block_start","index":0,"content_block":""" +
+                        """{"type":"tool_use","id":"call_1","name":"Read"}}""",
+                ),
+            )
+            throw IOException("connection closed")
+        }
+
+        val failure = PassthroughStreamTranslator(ctx(), KIMI).driveTurn(events, Rec()) as TurnOutcome.Failure
+        assertEquals(FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = true), failure.cause)
+        assertTrue(failure.partial?.toolTearOpen == true)
+        assertEquals(9L, failure.partial?.usage?.inputTokens)
+
+        val gone = ctx().copy(clientGone = { true })
+        assertEquals(TurnOutcome.ClientAbandoned(), PassthroughStreamTranslator(gone, KIMI).driveTurn(events, Rec()))
+    }
+
+    @Test
+    fun `reader cancellation after message_stop still propagates without a watchdog`() = runTest {
+        val cancelled = CancellationException("reader cancelled")
+        val events = flow {
+            fullTurnEvents().forEach { emit(it) }
+            throw cancelled
+        }
+        val thrown = try {
+            PassthroughStreamTranslator(ctx(), KIMI).driveTurn(events, Rec())
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+        assertSame(cancelled, thrown)
+    }
+}
 
 class PassthroughStreamTranslatorTest {
 

@@ -1,65 +1,43 @@
-# Request-byte contracts (#924 Phase 1)
+# Request-byte contracts
 
-The direct defense against the failure mode that shipped **two** production incidents this codebase
-hit — `stream_options` 400 and request-body-gzip 400 — where the mock tests were green but the live
-upstream rejected the bytes. The defense binds the **exact request bytes** a builder emits to a
-golden file, and (live half) to a receipt proving a real upstream returned `200` on those bytes.
+## What the offline tests compare
 
-## What is enforced today (the offline half — GREEN in `./gradlew check`)
+Each dialect parses a fixed client turn, builds a request and compares
+`RoundBody.Tree(req).bytes()` with the **raw bytes** of a committed file. This is the compact
+UTF-8 JSON body produced by [RoundBody](../../integrations/upstream/src/main/kotlin/splice/upstream/RoundBody.kt)
+through [JsonWire](../../core/src/main/kotlin/splice/core/util/JsonWire.kt), before any transport
+compression. Neither side is trimmed, parsed back into JSON or pretty-printed for comparison.
+A reordered field, a different escape spelling or a trailing newline fails even if the JSON values
+are equal.
 
-Every `*RequestBuilder` has a committed golden of the **exact upstream request** it emits for a
-canonical turn, and a `*ContractTest` that asserts byte-identity against it:
+| Test | Expected request bodies |
+|---|---|
+| `ChatContractTest` | [Chat](../../integrations/dialects/openai-chat/src/test/resources/contract/chat-canonical.json) |
+| `ResponsesContractTest` | [Responses](../../integrations/dialects/openai-responses/src/test/resources/contract/responses-canonical.json), [Codex profile](../../integrations/dialects/openai-responses/src/test/resources/contract/responses-codex-profile.json), [tool search](../../integrations/dialects/openai-responses/src/test/resources/contract/responses-tool-search.json) |
+| `PassthroughContractTest` | [Passthrough](../../integrations/dialects/anthropic/src/test/resources/contract/passthrough-canonical.json), [Unicode and escapes](../../integrations/dialects/anthropic/src/test/resources/contract/passthrough-utf8.json) |
 
-| dialect | builder | golden | test |
-|---|---|---|---|
-| OpenAI Responses | `ResponsesRequestBuilder` | `dialects/openai-responses/src/test/resources/contract/responses-canonical.json` | `ResponsesContractTest` |
-| OpenAI Chat | `ChatRequestBuilder` | `dialects/openai-chat/src/test/resources/contract/chat-canonical.json` | `ChatContractTest` |
-| Anthropic passthrough | `PassthroughRequestBuilder` | `dialects/anthropic/src/test/resources/contract/passthrough-canonical.json` | `PassthroughContractTest` |
+The five original expectations come from the fixtures at `94a34ffa66`, with only JSON whitespace
+**outside strings** removed. Field order, scalar spellings, the cache key and the embedded tool
+descriptions are unchanged. The separate passthrough case expects literal UTF-8 for accented text,
+Japanese and an emoji, JSON escapes for quotes, backslashes and controls, and two spaces inside
+the message.
 
-A drift in **any** field of the request — not just the fields an individual scenario test happens to
-assert — fails the contract test. So re-adding `stream_options`, flipping `store`, or changing the
-`prompt_cache_key` algorithm is a failing unit test.
+The tests never create or update files. For an intentional change, edit the expected bytes from
+the request contract, review the difference against the old file, then run the affected test.
+Keep the file free of a final newline unless the request itself ends with one.
+`ArchitectureLawsTest` checks for a fixture and a contract test in each request-builder module;
+the tests themselves enforce byte equality.
 
-**Coverage-by-law:** `ArchitectureLawsTest."every RequestBuilder module ships a request-byte
-contract fixture"` fails the build if a module grows a `*RequestBuilder` without a
-`src/test/resources/contract/*.json`. A new dialect therefore arrives *with* its request-byte
-contract — the coverage is structural, not opt-in.
+## What a live receipt proves
 
-### Regenerating a golden (deliberately)
+These tests make no network call. They do not check headers, compression, interceptor changes or
+whether a provider accepted the body. A successful tier-1 probe in
+[`e2e heads`](../../tools/e2e/src/commands/heads.ts) records the head, model, HTTP status and time in
+`tools/e2e/receipts/<head>.json`. It sets `contract_bound: false`: a client-side 200 is **not**
+evidence that a provider accepted any particular golden.
 
-The contract tests **record on missing**: delete the golden, run the dialect's `*ContractTest`, and
-it re-records the current builder output to `src/test/resources/contract/` and fails with
-`RECORDED …`. Review the diff, then re-run to enforce. Never regenerate to make a red test green
-without reading the byte diff — that blind-regenerate path is exactly what the live half below
-closes.
-
-## What is NOT yet active (the live half — needs a head-side tap)
-
-The plan's marquee binding is: *for any changed golden, require `sha256(builderOutput) ==
-receipt.hash`, where the receipt was written by a run that observed `200` on those exact bytes.* That
-turns "golden changed" into un-green-able without a live success.
-
-`bun tools/e2e heads --tier 1` now **emits a receipt** at `tools/e2e/receipts/<head>.json` on a
-tier-1 `200` (head, model, http_status, observed_at). It is marked `contract_bound: false` because
-the load-bearing field, the `sha256` of the exact **upstream** request bytes the head sent, is not
-read into the receipt yet:
-
-- the golden is `builderOutput` = the request the head's `RequestBuilder` produced for the upstream;
-- the head **does** record the bytes it sent upstream: a head's trace, on by default (the `trace` knob), writes one
-  `attempt` record per upstream send with that send's request body (`TurnTrace.kt`), cut and flagged
-  `truncated` past `traceMaxBodyChars` (16,777,216 characters by default), and with the whole body's length
-  (`request.bodyChars`) and the SHA-256 of its UTF-8 bytes (`request.bodySha256`), taken before any cut;
-- `e2e heads` reads only the client side of the probe, so it never picks those bytes up.
-
-**The one missing piece:** `e2e heads` reading the `200` attempt's request body from the head's trace for the
-probe turn. Once it does, it fills `receipt.hash = sha256(upstream bytes)` and sets `contract_bound: true`, and the
-`*ContractTest`s gain a check: *a changed golden must match a `contract_bound: true` receipt hash.*
-That is a localized change: the receipt file, its emission point, the goldens, the byte-identity
-assertions and the trace's per-send body all already exist; only the trace read and the two-line receipt-hash check
-remain. A body the trace cut at `traceMaxBodyChars` cannot be hashed from the record's text, but its
-`request.bodySha256` is the hash of the whole body, so the receipt can take it from there; a record written before
-that field existed has no hash, and that probe stays unbound.
-
-Until then the offline byte-identity half stands on its own: it catches the incident **class**
-(any request-field drift) at unit-test time, which is where both production incidents would have been
-caught before shipping.
+[TurnTrace](../../features/turns/src/main/kotlin/splice/head/wire/TurnTrace.kt) records
+`request.bodySha256` for the full UTF-8 body before truncating trace text. Binding a receipt would
+require identifying the successful upstream attempt for that fixture and comparing its full-body
+digest with the golden's SHA-256. The probe does not make that association or enforce a digest
+match.

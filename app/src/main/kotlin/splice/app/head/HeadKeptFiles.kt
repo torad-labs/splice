@@ -26,6 +26,7 @@ import splice.core.storage.DayFileStores
 import splice.core.storage.DayFiles
 import splice.core.storage.DayPurge
 import splice.core.storage.DirectoryEntries
+import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -40,8 +41,17 @@ internal class HeadKeptFiles(private val statePaths: StatePaths, private val log
      *  go unless [trace], or unless [traceWritten], the head's trace value in splice.toml, is not a
      *  bool. */
     fun atStart(key: String, codeMode: Boolean, trace: Boolean, traceWritten: String?) {
+        booksAtStart(key, codeMode)
+        traceAtStart(key, trace, traceWritten)
+    }
+
+    /** Sweep only the shared accounting/code-mode files of [key], leaving trace stores to each route's own key. */
+    fun booksAtStart(key: String, codeMode: Boolean) {
         FileCompactionRecordings(statePaths.compactionRecordingsDir(key), log).sweep()
         if (!codeMode) dropCodeMode(key, "code mode is off")
+    }
+
+    fun traceAtStart(key: String, trace: Boolean, traceWritten: String?) {
         val unread = traceWritten != null && BoolKnobWords.of(traceWritten) == null
         when {
             trace -> Unit
@@ -50,8 +60,14 @@ internal class HeadKeptFiles(private val statePaths: StatePaths, private val log
         }
     }
 
+    /** A detached trace is not a second owner of quota or compaction state. */
+    fun ofRemovedHeads(topology: Topology, retired: Collection<String>): Set<String> {
+        val keys = splice.core.topology.gateway.BooksKeys(topology)
+        return ofRemovedHeads(topology.heads.keys + retired + keys.all(), keys.traceKeys() + retired)
+    }
+
     /** At the daemon's start: every kept file of a head that is not in [heads]. */
-    fun ofRemovedHeads(heads: Set<String>) {
+    fun ofRemovedHeads(heads: Set<String>, traceKeys: Set<String> = heads): Set<String> {
         listed(statePaths.compactionsDir) { DirectoryEntries.of(it) }
             .filter { it.fileName.toString() !in heads }
             .forEach { dir -> FileCompactionRecordings(dir, log).purge() }
@@ -61,13 +77,15 @@ internal class HeadKeptFiles(private val statePaths: StatePaths, private val log
             .map { it.removeSuffix(CODE_MODE_STATE_SUFFIX) }
             .filter { it !in heads }
             .forEach { key -> dropCodeMode(key, "the head is no longer in splice.toml") }
-        listed(statePaths.traceDir) { DayFileStores(it).prefixes() }.filter { it !in heads }.forEach { key ->
+        val traces = listed(statePaths.traceDir) { DayFileStores(it).owners(traceKeys) }
+        traces.filter { it !in traceKeys }.forEach { key ->
             dropTrace(key, "the head is no longer in splice.toml")
         }
         // V4-334: a head's own state dir (its Responses reasoning, per conversation) goes with the head.
         listed(statePaths.headsDir) { DirectoryEntries.of(it) }
             .filter { it.fileName.toString() !in heads }
             .forEach { dir -> dropHeadState(dir, "the head is no longer in splice.toml") }
+        return traces.intersect(traceKeys)
     }
 
     /** [dir] and everything under it, deepest first; each path that stays is named with why. [what] is

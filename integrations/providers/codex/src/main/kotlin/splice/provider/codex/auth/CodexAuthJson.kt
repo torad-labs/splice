@@ -19,6 +19,7 @@ import splice.core.util.WallClock
 import splice.core.util.WallClockIso
 import splice.provider.codex.RefreshedTokens
 import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RenewalPair
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -32,6 +33,15 @@ private const val FIELD_EXP = "exp"
 
 internal fun interface SynthesizeExpiry {
     operator fun invoke(mtimeMs: Long): Long
+}
+
+internal fun interface PersistRotation {
+    operator fun invoke(
+        raw: JsonObject,
+        tokens: JsonObject,
+        fresh: RefreshedTokens,
+        access: String,
+    ): RefreshOutcome
 }
 
 internal class CodexAuthJson(
@@ -130,13 +140,18 @@ internal class CodexAuthJson(
 
     internal fun parseObject(): JsonObject = json.parseToJsonElement(text.read()).jsonObject
 
-    // A peer (another process, or the official codex CLI) may have rotated the token while we waited
-    // on the lock: if the freshly-read access token differs from what THIS process last served, adopt
-    // it and skip the POST. Token identity — not the `exp` claim — is the unambiguous signal.
-    internal fun peerRotation(priorAccess: String?, tokens: JsonObject?): RefreshOutcome? {
-        val freshAccess = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN)
-        if (priorAccess == null || freshAccess == null) return null
-        if (freshAccess == priorAccess) return null
+    internal fun renewalPair(persist: PersistRotation): RenewalPair<RefreshedTokens>? {
+        val raw = parseObject()
+        val tokens = raw[FIELD_TOKENS] as? JsonObject ?: return null
+        return RenewalPair(
+            access = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN),
+            refresh = JsonScalars.str(tokens, FIELD_REFRESH_TOKEN),
+            adopt = { access -> adopt(access, tokens) },
+            persist = { _, fresh, access -> persist(raw, tokens, fresh, access) },
+        )
+    }
+
+    private fun adopt(freshAccess: String, tokens: JsonObject): RefreshOutcome.Refreshed? {
         val accountId = JsonScalars.str(tokens, FIELD_ACCOUNT_ID)
         // Two unguarded stats in the contended window: a peer (another splice, the official codex
         // CLI) can replace the file between the read that produced [tokens] and these calls. Both

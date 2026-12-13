@@ -89,7 +89,7 @@ public class DeviceLoginFlow(
                 Outcome.ABORT -> return false
                 Outcome.EXPIRED -> {
                     if (restarts++ >= MAX_EXPIRED_RESTARTS) {
-                        output.line("splice: login for '${spec.head}' expired too many times; try again.")
+                        loginIo.failed(spec.account, "login for '${spec.head}' expired too many times; try again.")
                         return false
                     }
                     output.line("splice: the code expired; requesting a fresh one…")
@@ -111,7 +111,7 @@ public class DeviceLoginFlow(
                 announce(spec, auth, loginIo, observer)
                 poll(client, spec, auth, waiter, loginIo)
             }.getOrElse { e ->
-                output.line("splice: login error: ${SafeFailureText.render(e)}")
+                loginIo.exchangeError(spec.account, "login error", e)
                 Outcome.ABORT
             }
         } finally {
@@ -130,7 +130,11 @@ public class DeviceLoginFlow(
         }
         val body = resp.bodyAsText()
         if (!resp.status.isSuccess()) {
-            output.line(loginIo.refusal("could not start device login", resp.status.value, body))
+            loginIo.failed(
+                spec.account,
+                "could not start device login (HTTP ${resp.status.value})",
+                loginIo.refusal("could not start device login", resp.status.value, body),
+            )
             return null
         }
         return spec.deviceAuth.parse(body)
@@ -208,7 +212,7 @@ public class DeviceLoginFlow(
             output.line(loginIo.refusal("login poll unavailable, still waiting", status, body))
             return PollStep.Wait(intervalS)
         }
-        return classifyPollError(status, body, intervalS, loginIo)
+        return classifyPollError(status, body, intervalS, spec.account)
     }
 
     private suspend fun persistPollSuccess(spec: DeviceLoginSpec, body: String, loginIo: LoginIo): PollStep {
@@ -219,20 +223,24 @@ public class DeviceLoginFlow(
         return PollStep.Stop(if (signedIn) Outcome.SUCCESS else Outcome.ABORT)
     }
 
-    private fun classifyPollError(status: Int, body: String, intervalS: Long, loginIo: LoginIo): PollStep =
+    private fun classifyPollError(status: Int, body: String, intervalS: Long, account: OAuthLoginAccount?): PollStep =
         when (loginIo.errorCode(body)) {
             "authorization_pending" -> PollStep.Wait(intervalS)
             "slow_down" -> PollStep.Wait(intervalS + SLOW_DOWN_INCREMENT_S)
             "expired_token" -> PollStep.Stop(Outcome.EXPIRED)
             "access_denied" -> {
-                output.line("splice: login was declined.")
+                loginIo.failed(account, "login was declined.")
                 PollStep.Stop(Outcome.ABORT)
             }
             // A 429 that names no RFC 8628 code is a plain rate limit: slow down as slow_down would.
             else -> if (status == HttpStatus.TOO_MANY_REQUESTS) {
                 PollStep.Wait(intervalS + SLOW_DOWN_INCREMENT_S)
             } else {
-                output.line(loginIo.refusal("login failed", status, body))
+                loginIo.failed(
+                    account,
+                    "device login failed (HTTP $status)",
+                    loginIo.refusal("login failed", status, body),
+                )
                 PollStep.Stop(Outcome.ABORT)
             }
         }

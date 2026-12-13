@@ -5,9 +5,10 @@
 package splice.app.cli.setup
 
 import splice.app.InstallWiring
+import splice.app.auth.LoginAttempt
 import splice.app.capability.DesktopFacts
 import splice.app.cli.AdminSupport
-import splice.app.cli.auth.LoginCommand
+import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.desktop.setup.DesktopMode
 import splice.configuration.add.AddProfiles
@@ -27,7 +28,7 @@ import java.nio.file.Path
 
 /** The `setup` verb, and `setup --update` (SetupUpdate). Production constructs with defaults. */
 internal class SetupCommand(
-    loginHead: HeadSignIn = HeadSignIn { key -> LoginCommand().login(key) },
+    private val loginHead: HeadSignIn? = null,
     /** V4-176: the terminal seams as one collaborator — see SetupPrompts for why they were
      *  always one. A test replaces the bundle; production takes its defaults. */
     private val prompts: SetupPrompts = SetupPrompts(),
@@ -62,9 +63,6 @@ internal class SetupCommand(
         effects.desktop.managed,
         effects.restart,
     )
-
-    /** The post-install OAuth tail, in splice.app.cli.setup since V4-156 (concentration). */
-    private val signIn = SetupSignIn(loginHead, env)
 
     /** The wizard, or with [update] the checkup of an existing install that offers only what is new (SetupUpdate). */
     internal suspend fun setup(update: Boolean = false): Boolean =
@@ -170,7 +168,15 @@ internal class SetupCommand(
         autoUpdate.save(plan.path, plan.extras.autoUpdate)
         if (plan.extras.modes.isNotEmpty()) effects.restart()
         applyDesktopAndAgy(plan)
-        val ok = signIn.signInPending(topology)
+        val signIn = SetupSignIn(
+            loginHead ?: HeadSignIn { key ->
+                val provider = topology.providers.getValue(key)
+                TerminalSignIn().login(LoginAttempt(key, provider))
+            },
+            env,
+        )
+        // Without a terminal there is no consent to launch OAuth. The next steps still name each missing login.
+        val ok = !prompts.hasConsole() || signIn.signInPending(topology)
         headChoices.checkLive(landed, topology, env)
         effects.checkup(env)
         val quiet = TerminalOutput { }

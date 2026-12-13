@@ -145,9 +145,7 @@ class ConfigServiceTest {
         assertEquals(false, patch.effective.mirrorReasoning)
         assertEquals(false, runtime.layers().runtime["mirrorReasoning"])
         assertTrue(runtimeRoot.resolve("config.json").readText().contains("\"mirrorReasoning\":false"))
-
-        val normalized = ConfigCoercion { null }.normalize(mapOf("mirrorReasoning" to true))
-        assertEquals(false, normalized["mirrorReasoning"])
+        assertEquals(false, runtime.snapshot().effective.asMap()["mirrorReasoning"])
     }
 
     @Test
@@ -180,9 +178,8 @@ class ConfigServiceTest {
 
     @Test
     fun `coercion never manufactures the string null from an absent value`() {
-        val coercion = ConfigCoercion { null }
-        assertNull(coercion.jsonScalar(JsonNull))
-        assertNull(coercion.coerce(Knob.CHATGPT_API_BASE, null))
+        assertNull(ConfigCoercion.jsonScalar(JsonNull))
+        assertNull(ConfigCoercion.coerce(Knob.CHATGPT_API_BASE, null))
     }
 
     @Test

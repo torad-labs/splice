@@ -8,11 +8,11 @@
 package splice.head.perf
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire
+import splice.core.perf.PerfRowWire.Text
 import java.util.concurrent.CopyOnWriteArraySet
 
 /** One request's ending: its outcome tag, the account it ran on, when a spent window comes back (epoch seconds,
@@ -87,20 +87,20 @@ public class SessionEndings {
      *  learns each session's newest ending. A row without a session, an outcome or a time is not an ending. */
     public fun restore(rows: List<JsonObject>) {
         rows.forEach { row ->
-            val session = text(row, "session_id") ?: text(row, "session") ?: return@forEach
-            val outcome = text(row, "outcome") ?: return@forEach
-            val ts = (row["ts"] as? JsonPrimitive)?.longOrNull ?: return@forEach
-            val reset = (row[PerfKeys.EARLIEST_RESET_EPOCH_SECONDS] as? JsonPrimitive)?.longOrNull
-            val resume = (row[PerfKeys.RESUME_AT_EPOCH_SECONDS] as? JsonPrimitive)?.longOrNull
-            val retries = (row[PerfKeys.RETRIES] as? JsonPrimitive)?.longOrNull ?: 0
+            val session = Text.SESSION_ID.string(row) ?: Text.SESSION.string(row) ?: return@forEach
+            val outcome = Text.OUTCOME.string(row) ?: return@forEach
+            val ts = PerfRowWire.legacyNumber(row[PerfRowWire.TS]) ?: return@forEach
+            val reset = PerfRowWire.legacyNumber(row[PerfKeys.EARLIEST_RESET_EPOCH_SECONDS])
+            val resume = PerfRowWire.legacyNumber(row[PerfKeys.RESUME_AT_EPOCH_SECONDS])
+            val retries = PerfRowWire.legacyNumber(row[PerfKeys.RETRIES]) ?: 0
             note(
                 session,
                 SessionEnding(
                     outcome,
-                    text(row, "account"),
+                    Text.ACCOUNT.string(row),
                     reset,
                     ts,
-                    text(row, "model"),
+                    Text.MODEL.string(row),
                     retries,
                     SessionEndingRecovery(resumeEpochSeconds = resume),
                 ),
@@ -117,9 +117,6 @@ public class SessionEndings {
         ending.outcome in GAVE_UP -> ending.ts
         else -> null
     }
-
-    private fun text(row: JsonObject, key: String): String? =
-        (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /** Full ids keep sessions with the same display tag apart. Older rows without one retain their unique tag lookup. */
     public fun endingFor(sessionId: String): SessionEnding? {

@@ -84,16 +84,21 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ":integrations-dialects-anthropic" to ADAPTER_BASE,
     ":integrations-dialects-openai-responses" to ADAPTER_BASE,
     ":integrations-dialects-openai-chat" to ADAPTER_BASE,
+    ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
     // a provider speaks its own dialect(s) — never another provider, never the transport.
     // Anthropic's own answers to a Claude login are a reading only, so the adapter base alone.
     ":integrations-providers-anthropic" to ADAPTER_BASE,
-    ":integrations-providers-codex" to ADAPTER_BASE + ":integrations-dialects-openai-responses",
+    ":integrations-providers-codex" to ADAPTER_BASE + setOf(
+        ":integrations-dialects-openai-responses",
+        ":integrations-providers-openai-structured-output",
+    ),
     ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses",
     // Antigravity is read from its own agent, `agy acp`, over stdio: the domain alone.
     ":integrations-providers-antigravity" to setOf(":core"),
     ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic",
     ":integrations-providers-muse" to ADAPTER_BASE,
     ":integrations-providers-openai" to ADAPTER_BASE + setOf(
+        ":integrations-providers-openai-structured-output",
         ":integrations-dialects-openai-responses",
         ":integrations-dialects-openai-chat",
     ),

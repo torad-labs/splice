@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.PublishedCatalog
@@ -261,7 +260,7 @@ class DesktopDoorWindowTest {
                 serving = ServingProviders { listOf(Served(runtime, ask)) },
                 desktopOnly = ServingProviders { emptyList() },
                 aliases = SelectorAliases(emptyList()),
-                published = PublishedCatalog(CatalogBuild(), CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
+                published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
             )
             val door = DesktopDoor(listOf(DesktopCaller(key, records, log)), providers, desktop = desktop)
             var text = ""

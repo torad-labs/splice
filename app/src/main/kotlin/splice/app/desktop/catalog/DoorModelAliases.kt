@@ -22,7 +22,7 @@ internal class DoorModelAliases(
         val base = ModelTierSuffix.strip(model.fact.id)
         val rawSelector = model.provider.catalog.wrap(base)
         val prefix = model.provider.catalog.discoveryPrefix
-        val wholeReadable = ClientModelNames.readable(rawSelector, prefix, short = false)
+        val wholeReadable = ClientModelNames.readable(prefix + base, prefix, short = false)
         val candidates = buildList {
             add(rawSelector)
             lineup.aliases.prefixesFor(model.provider.key).forEach { add(it + base) }
@@ -37,6 +37,7 @@ internal class DoorModelAliases(
         }
         return candidates
             .filter { it.isNotBlank() && it != id && it !in canonicalIds }
+            .filter { alias -> model.provider.catalog.names.upstreamOf(alias)?.let { it == base } != false }
             .distinct()
     }
 }

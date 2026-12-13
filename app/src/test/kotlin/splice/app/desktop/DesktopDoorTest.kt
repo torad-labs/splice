@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.PublishedCatalog
@@ -147,7 +146,7 @@ internal class DesktopDoorTest {
     private suspend fun doorRig(stateDir: Path, serving: List<ServedProvider>): Rig {
         val log = LogSink {}
         val paths = StatePaths(baseOverride = stateDir)
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO)
+        val published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = ServingProviders { serving },
             desktopOnly = ServingProviders { emptyList() },

@@ -57,6 +57,11 @@ internal class AntigravityJoin(
 
     override fun invoke(): List<ServedProvider> = listOfNotNull(joined)
 
+    private fun awaitingJoin(): Boolean = enabled && !closed
+
+    override fun pendingKeys(): Set<String> =
+        if (awaitingJoin() && joined == null) setOf(ANTIGRAVITY_KEY) else emptySet()
+
     /** Closes any pooled `agy acp` door chat sessions on daemon shutdown. */
     fun close() {
         val engine = synchronized(stateLock) {

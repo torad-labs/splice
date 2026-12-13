@@ -17,8 +17,13 @@
 // topology placement keeps the direction one-way.
 package splice.core.topology
 
+import splice.core.config.HeadOverrideLayer
+import splice.core.config.Knob
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.gateway.HeadFallbacks
+
+/** A route override that cancels the other route's retention without pinning today's history window. */
+public const val TRACE_FOLLOW_HISTORY: String = "history"
 
 public class TopologyKnobLayer(private val topology: Topology) {
     /** The per-layer knobs ConfigService holds beside the global ones: each head's own, and each provider's under
@@ -27,14 +32,31 @@ public class TopologyKnobLayer(private val topology: Topology) {
      *  holds what the heads on it agree on and it does not say (HeadFallbacks), which only the gateway reads: a head
      *  inherits the provider's own values, never a sibling head's. */
     public fun layers(): OverrideLayers = OverrideLayers(
-        own = topology.heads.mapValues { (_, head) -> head.overrides } +
+        own = topology.heads.mapValues { (_, head) -> projected(head.overrides) } +
             HeadFallbacks(topology).providers().filterValues { it.overrides.isNotEmpty() }
                 .mapKeys { (key, _) -> "$PROVIDER_LAYER_PREFIX$key" }
-                .mapValues { (_, provider) -> provider.overrides },
+                .mapValues { (_, provider) -> projected(provider.overrides) },
         inherited = topology.heads.mapNotNull { (key, head) ->
-            topology.providers[head.provider]?.overrides?.takeIf { it.isNotEmpty() }?.let { key to it }
+            val shared = topology.providers[head.provider]?.overrides.orEmpty()
+            val values = projected(shared, head.overrides)
+            if (values.isEmpty()) null else key to values
         }.toMap(),
     )
+
+    private fun projected(
+        values: Map<String, String>,
+        local: Map<String, String> = emptyMap(),
+    ): Map<String, String> {
+        val key = Knob.TRACE_RETENTION_DAYS.key
+        return if (values[key] == TRACE_FOLLOW_HISTORY || local[key] == TRACE_FOLLOW_HISTORY) values - key else values
+    }
+
+    /** Republish this provider's boot projection only. A fallback belongs to the gateway, not its siblings. */
+    public fun publishProvider(provider: String, target: HeadOverrideLayer) {
+        val commands = topology.heads.filterValues { it.provider == provider }.keys
+        val projected = layers()
+        target.publish(commands + "$PROVIDER_LAYER_PREFIX$provider", projected.own, projected.inherited)
+    }
 
     /**
      * Flat knob map from topology TOML for ConfigService's headOverrides layer.

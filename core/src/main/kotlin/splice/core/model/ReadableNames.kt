@@ -1,18 +1,84 @@
-// NEW: 2026-11-20 — a head's readable model names, both ways. Each model whose selector Claude's clients would drop
-// (ClientModelNames) has one: the head's [ReadableIds] when splice.toml gives it one, else the name ClientModelNames
-// makes, so every head has them with nothing set. The head takes a readable name wherever it takes a selector
-// (ModelCatalog.unwrap), and the door lists its models under them (DoorModels).
 package splice.core.model
 
-/** The readable names of [catalog]'s models: the name of each model, and the model each name stands for. */
-public class ReadableNames internal constructor(private val catalog: ModelCatalog) {
-    /** Readable name to model, without window hints, for each model whose selector Claude's clients drop. */
-    private val models: Map<String, String> by lazy { named() }
-    private val names: Map<String, String> by lazy { models.entries.associate { (name, model) -> model to name } }
+/**
+ * The selector assignments of one provider. A roster refresh extends these tables, never reassigns a
+ * published name. Only IDs survive a refresh, not old catalogs. Membership is still the live roster:
+ * a removed model is unavailable, not a reason to point its selector at another model.
+ */
+public class ReadableNames internal constructor(
+    catalog: ModelCatalog,
+    previous: ReadableNames? = null,
+    published: Collection<String> = emptyList(),
+    overrides: Map<String, String> = emptyMap(),
+) {
+    private val prefix = catalog.discoveryPrefix
+    private val given = catalog.client.readable
+    private val owners: MutableMap<String, String> = LinkedHashMap(previous?.owners.orEmpty())
+    private val names: MutableMap<String, String> = LinkedHashMap(previous?.names.orEmpty())
 
-    /** The id Claude's clients keep for upstream [model]: its readable name, or its selector when they keep that. A
-     *  window hint stays on it. Models discovered after this table was materialized still get neutralized rather than
-     *  falling back to an un-neutralized selector that Claude Desktop would drop. */
+    init {
+        // On restart the published model IDs already tell us every ordinary name. A collision or
+        // withdrawal is the only time the saved catalog needs to remember more than those IDs.
+        if (overrides.isEmpty()) {
+            if (published.isNotEmpty()) extend(published.toSet())
+        } else {
+            val restored = LinkedHashMap<String, String>()
+            published.forEach { id -> restored[id] = overrides[id] ?: fallbackNameOf(id) }
+            overrides.forEach { (id, name) -> restored.putIfAbsent(id, name) }
+            // Claim every explicit/primary selector first so a disambiguated model cannot steal another's whole alias.
+            restored.forEach { (id, name) ->
+                names[id] = name
+                owners[name] = id
+            }
+            restored.forEach { (id, name) -> claimWhole(id, name) }
+        }
+        // Only newcomers are sorted. Legacy catalogs assigned short names in publication order.
+        extend(catalog.models.map { ModelTierSuffix.strip(it.id) }.filterNot { it in names }.toSortedSet())
+    }
+
+    private fun claimWhole(model: String, name: String) {
+        val selector = prefix + model
+        val whole = ClientModelNames.readable(selector, prefix, short = false)
+        val ownsWhole = name == whole || (name == fallbackNameOf(model) && !ClientModelNames.kept(selector))
+        if (ownsWhole) owners.putIfAbsent(whole, model)
+    }
+
+    /** Only assignments the published roster alone cannot reconstruct, never a list of available models. */
+    public fun overridesFor(published: Set<String>): Map<String, String> =
+        names.filter { (id, name) -> id !in published || name != fallbackNameOf(id) }
+
+    private fun extend(fresh: Set<String>) {
+        // Reserve a client's already usable selectors before shortening the other IDs in this batch.
+        fresh.forEach { id ->
+            val raw = prefix + id
+            if (ClientModelNames.kept(raw)) owners.putIfAbsent(raw, id)
+        }
+        fresh.forEach { id -> assign(id) }
+    }
+
+    private fun assign(model: String) {
+        val selector = prefix + model
+        val whole = ClientModelNames.readable(selector, prefix, short = false)
+        val preferred = fallbackNameOf(model)
+        // A newcomer can have *both* forms taken, including when its whole ID is another's short one.
+        var name = if (owners[preferred] == null || owners[preferred] == model) preferred else whole
+        var suffix = 2
+        while (owners[name] != null && owners[name] != model) name = "$whole-${suffix++}"
+        claim(model, name, whole)
+    }
+
+    private fun claim(
+        model: String,
+        name: String,
+        whole: String = ClientModelNames.readable(prefix + model, prefix, short = false),
+    ) {
+        names[model] = name
+        owners[name] = model
+        // Clients given a whole name before shortening still send it.
+        owners.putIfAbsent(whole, model)
+    }
+
+    /** The ID Desktop keeps for [model], with its window hint. */
     public fun nameOf(model: String): String {
         val base = ModelTierSuffix.strip(model)
         val suffix = model.removePrefix(base)
@@ -20,42 +86,26 @@ public class ReadableNames internal constructor(private val catalog: ModelCatalo
     }
 
     private fun fallbackNameOf(base: String): String {
-        val selector = catalog.wrap(base)
+        val selector = prefix + base
         if (ClientModelNames.kept(selector)) return selector
-        val given = catalog.client.readable
         return given?.let { it.prefix + it.nameOf(base) }
-            ?: ClientModelNames.readable(selector, catalog.discoveryPrefix)
+            ?: ClientModelNames.readable(selector, prefix)
     }
 
-    /** Every name a model answers to: its readable name, and its whole one (no lab's name left out) where that is
-     *  another, which a client that was given it before the short one still sends. A readable name is never taken
-     *  from its own model by another's whole one. */
-    private val answering: Map<String, String> by lazy {
-        val prefix = catalog.discoveryPrefix
-        models.values.associateBy { ClientModelNames.readable(catalog.wrap(it), prefix, short = false) } + models
+    /** The usual gateway selector unless it is already another model's published readable ID. */
+    public fun selectorFor(model: String): String {
+        val base = ModelTierSuffix.strip(model)
+        val owner = owners[prefix + base]
+        return if (owner != null && owner != base) nameOf(model) else prefix + model
     }
 
-    /** The upstream model readable name [id] stands for, its window hint kept; null when [id] is none of this head's
-     *  readable names. */
+    /** The upstream model a readable name stands for, keeping its window hint. */
     public fun upstreamOf(id: String): String? {
         val base = ModelTierSuffix.strip(id)
-        return answering[base]?.let { it + id.removePrefix(base) }
+        val model = owners[base] ?: return null
+        return if (base == prefix + model) null else model + id.removePrefix(base)
     }
 
-    /** The selector readable name [id] stands for on this head, or null when [id] is none of its readable names. */
-    public fun selectorOf(id: String): String? = upstreamOf(id)?.let(catalog::wrap)
-
-    private fun named(): Map<String, String> {
-        val prefix = catalog.discoveryPrefix
-        val given = catalog.client.readable
-        val out = LinkedHashMap<String, String>()
-        catalog.models.map { ModelTierSuffix.strip(it.id) }.distinct().forEach { model ->
-            val selector = catalog.wrap(model)
-            if (ClientModelNames.kept(selector)) return@forEach
-            val name = given?.let { it.prefix + it.nameOf(model) } ?: ClientModelNames.readable(selector, prefix)
-            // Two models one short name would fit (`kimi-k3` and `k3`) keep the later one's whole name.
-            out[if (name in out) ClientModelNames.readable(selector, prefix, short = false) else name] = model
-        }
-        return out
-    }
+    /** The gateway selector a readable name stands for. */
+    public fun selectorOf(id: String): String? = upstreamOf(id)?.let(::selectorFor)
 }

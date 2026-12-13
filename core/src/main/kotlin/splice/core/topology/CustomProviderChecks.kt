@@ -86,6 +86,7 @@ internal class CustomProviderChecks(private val topology: Topology, private val 
     public fun findings(): List<TopologyFinding> = topology.providers.flatMap { (key, provider) ->
         listOfNotNull(
             auth(key, provider.auth),
+            QuirkReaders.profileFinding(key, provider),
             caFile(key, provider),
             errorMessages(key, provider),
             servedWindow(key, provider),

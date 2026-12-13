@@ -40,7 +40,11 @@ internal class TurnsMount(
     private val codeModeInterrupt = CodeModeInterruptRoute(resolver, ports, guard)
     private val compactPayloads = CompactPayloads(TurnsHeadAdapter.heads(heads))
     private val compactionRoute = CompactionInstructionsRoute(turnsLookup)
-    private val captureRoutes = CaptureRoutes(turnsLookup, config, TopologyWriterSource { ports.topology })
+    private val captureRoutes = CaptureRoutes(
+        TurnsHeadAdapter.traces(resolver, ports),
+        config,
+        TopologyWriterSource { ports.topology },
+    )
     private val liveTurnsRoutes = LiveTurnsRoutes(
         TurnsHeadAdapter.providerLookup(books),
         LiveTurnsSource { ports.turns.live },

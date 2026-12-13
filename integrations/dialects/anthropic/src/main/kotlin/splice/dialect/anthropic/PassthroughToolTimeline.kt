@@ -9,12 +9,14 @@ package splice.dialect.anthropic
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.turn.ToolChanges
+import splice.core.turn.ToolChanges.Addition
+import splice.core.turn.ToolChanges.Definition
+import splice.core.turn.ToolChanges.Reference
+import splice.core.turn.ToolChanges.Removal
 import splice.core.util.JsonScalars
 import splice.core.wire.ClaudeCodeToolChanges
-import splice.core.wire.ClaudeCodeToolChanges.FIELD_DEFINITION
-import splice.core.wire.ClaudeCodeToolChanges.FIELD_TOOL
 import splice.core.wire.ClaudeCodeToolChanges.TOOL_ADDITION
-import splice.core.wire.ClaudeCodeToolChanges.TOOL_DEFINITION
 import splice.core.wire.ClaudeCodeToolChanges.TOOL_REFERENCE
 import splice.core.wire.ClaudeCodeToolChanges.TOOL_REMOVAL
 import splice.core.wire.UnknownBlock
@@ -67,37 +69,39 @@ internal class PassthroughToolTimeline(allowlist: Set<String>?) {
         }
 
         private fun block(system: Boolean, block: JsonObject) {
-            when (JsonScalars.strOrEmpty(block[TYPE])) {
-                TOOL_ADDITION -> if (system && carriesAdditions) add(block)
-                TOOL_REMOVAL -> if (system && carriesRemovals) remove(block)
+            when (JsonScalars.str(block, TYPE)) {
                 TYPE_TOOL_RESULT -> referenced(block[CONTENT]).forEach(::load)
-                else -> UnknownBlock(block).loadedTool?.let(::load)
+                TOOL_REFERENCE -> UnknownBlock(block).loadedTool?.let(::load)
+                else -> if (system) applyChange(block)
+            }
+        }
+
+        private fun applyChange(block: JsonObject) {
+            when (val change = ToolChanges.decode(block) ?: return) {
+                is Addition -> if (carriesAdditions) add(change)
+                is Removal -> if (carriesRemovals) {
+                    val name = change.wrapperName?.takeIf(::known) ?: return
+                    loaded -= name
+                    withdrawn += name
+                }
             }
         }
 
         /** A definition becomes the tool's own, freshly deferred or not as it says; a reference offers a known tool. */
-        private fun add(block: JsonObject) {
-            val tool = block[FIELD_TOOL] as? JsonObject ?: return
-            when (JsonScalars.str(tool, TYPE)) {
-                TOOL_DEFINITION -> {
-                    val definition = tool[FIELD_DEFINITION] as? JsonObject ?: return
-                    val name = JsonScalars.str(definition, NAME) ?: return
-                    definitions[name] = definition
+        private fun add(change: Addition) {
+            val name = change.target.name
+            when (val tool = change.target) {
+                is Definition -> {
+                    definitions[name] = tool.rawDefinition
                     if (name !in client) added += name
                     loaded -= name
                     withdrawn -= name
                 }
-                TOOL_REFERENCE -> JsonScalars.str(tool, NAME)?.takeIf(::known)?.let { name ->
+                is Reference -> if (known(name)) {
                     loaded += name
                     withdrawn -= name
                 }
             }
-        }
-
-        private fun remove(block: JsonObject) {
-            val name = JsonScalars.str(block[FIELD_TOOL] as? JsonObject, NAME)?.takeIf(::known) ?: return
-            loaded -= name
-            withdrawn += name
         }
 
         /** A reference loads its tool, and offers again one the conversation removed. */

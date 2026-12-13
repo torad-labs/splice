@@ -6,9 +6,7 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.QuirksOverlay
 import splice.app.provider.ReasoningWiring
 import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountCredential
-import splice.app.provider.WiredAccountQuota
+import splice.app.provider.WiredAccounts
 import splice.core.GATEWAY_VERSION
 import splice.core.config.StatePaths
 import splice.core.util.LogSink
@@ -57,11 +55,11 @@ internal class MuseResponsesArm(
     private val quirksOverlay = QuirksOverlay()
 
     internal fun museOauthProvider(ctx: ProviderBuild, label: String): Wired {
-        val accounts = museOAuth.museOauthAccounts(ctx)
-        val default = museOAuth.providerAccount(accounts)
         val quirks = museQuirks(ctx)
         val toolNames = ToolNameShortener(ctx.providerCfg.quirks.toolNameCap ?: MUSE_TOOL_NAME_CAP, log)
         val headers = SSE_HEADERS + MUSE_BASE_HEADERS + ctx.providerCfg.staticHeaders
+        val accounts = museOAuth.museOauthAccounts(ctx, CredentialHeaders { headers })
+        val default = WiredAccounts.providerAccount(accounts)
         val stateDir = statePaths.headsDir.resolve(ctx.key)
         val provider = MuseResponsesProvider(
             tuning = ProviderTuning(
@@ -84,7 +82,7 @@ internal class MuseResponsesArm(
                 routes = MuseGatewayRoutes(stateDir, log, headerWait),
             ),
         )
-        return Wired(provider, default.auth, wiredAccounts(accounts, headers))
+        return Wired(provider, default.auth, accounts)
     }
 
     private fun museQuirks(ctx: ProviderBuild): ResponsesQuirks = quirksOverlay.responsesQuirks(
@@ -120,16 +118,4 @@ internal class MuseResponsesArm(
         MUSE_CALLS_ARRIVED_TOOLS_THROUGH_A_CALLER -> ResponsesToolChanges.THROUGH_CALLER
         else -> ResponsesToolChanges.LISTED
     }
-
-    private fun wiredAccounts(accounts: List<MuseOAuthAccount>, headers: Map<String, String>): List<WiredAccount> =
-        accounts.map { account ->
-            WiredAccount(
-                label = account.label,
-                primary = account.primary,
-                auth = account.auth,
-                quota = WiredAccountQuota(file = account.quotaFile),
-                credential = WiredAccountCredential(present = account.credentialPresent, refusal = account.refusal),
-                extraHeaders = CredentialHeaders { headers },
-            )
-        }
 }

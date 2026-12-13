@@ -29,6 +29,7 @@ import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
 import splice.terminal.WizardFrame
+import splice.topology.TopologyLoader
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
@@ -271,16 +272,10 @@ class SetupCommandTest {
     fun `sign-in walk names its own credential file and prints no disclaimer`(@TempDir home: Path) {
         val log = captureStdout {
             withHome(home) {
-                seedShim(home)
                 seedOauthTopology(home)
+                val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
                 runBlocking {
-                    SetupCommand(
-                        prompts = SetupPrompts(
-                            spinner = Spinner(tty = false),
-                        ),
-                        loginHead = { true },
-                        effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
-                    ).setup()
+                    SetupSignIn(HeadSignIn { true }, EnvReader(System::getenv)).signInPending(topology)
                 }
             }
         }
@@ -298,7 +293,7 @@ class SetupCommandTest {
                 seedOauthTopology(home, extra = GROK_PROVIDER)
                 runBlocking {
                     SetupCommand(
-                        prompts = SetupPrompts(spinner = Spinner(tty = false)),
+                        prompts = SetupPrompts(hasConsole = { true }, spinner = Spinner(tty = false)),
                         loginHead = { key ->
                             signedIn += key
                             true
@@ -309,6 +304,25 @@ class SetupCommandTest {
             }
         }
         assertEquals(listOf("codex", "grok"), signedIn, log)
+    }
+
+    @Test
+    fun `unattended setup leaves pending OAuth for explicit login`(@TempDir home: Path) {
+        val log = captureStdout {
+            withHome(home) {
+                seedShim(home)
+                seedOauthTopology(home)
+                val installed = runBlocking {
+                    SetupCommand(
+                        prompts = SetupPrompts(hasConsole = { false }, spinner = Spinner(tty = false)),
+                        loginHead = { error("an unattended installation cannot authorize an OAuth login") },
+                        effects = SetupEffects(EnvReader(System::getenv), add = NOTHING_TICKED),
+                    ).setup()
+                }
+                assertTrue(installed)
+            }
+        }
+        assertTrue("splice login codex" in log, log)
     }
 
     @Test

@@ -219,7 +219,8 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
         val server = HeadServer(
             provider(upstream, head),
             0,
-            deps.copy(traffic = deps.traffic.copy(others = request.others)),
+            deps,
+            others = request.others,
         )
         server.start()
         try {

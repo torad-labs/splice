@@ -34,9 +34,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopLineup
+import splice.app.desktop.catalog.DesktopOnly
 import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.catalog.DoorModel
 import splice.app.desktop.catalog.ModelDiscovery
@@ -314,10 +314,12 @@ internal class UnifiedModelIdsTest {
             ),
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("claude", "codex", "work", "deepseek", "antigravity")),
-            desktopOnly = listOf(fakeProvider("antigravity", "claude-antigravity--", listOf(neon))),
-            desktopModels = listOf(doorModel("antigravity", "claude-antigravity--", "gemini-4-neon")),
+            exclusive = DesktopOnly(
+                providers = listOf(fakeProvider("antigravity", "claude-antigravity--", listOf(neon))),
+                models = listOf(doorModel("antigravity", "claude-antigravity--", "gemini-4-neon")),
+            ),
         )
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(tmp.resolve("catalog.json"), {}), Unconfined)
+        val published = PublishedCatalog(CatalogFile(tmp.resolve("catalog.json"), {}), Unconfined)
         runBlocking { published.publish(lineup) }
         return lineup.copy(catalog = published.current)
     }

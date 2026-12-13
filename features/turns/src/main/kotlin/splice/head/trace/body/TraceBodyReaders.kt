@@ -38,6 +38,9 @@ internal class TraceBodyReaders(private val heap: HeapReservations = JvmHeap.bud
         return of(format.pack(day), format).open(parts)
     }
 
+    /** True while this reader holds at least one open pack descriptor or cached open failure. */
+    fun isOpen(): Boolean = readers.isNotEmpty()
+
     /** Keep pack indexes and cached open failures, but stop owning the last record's hydrated bodies. */
     fun clearLiterals() {
         readers.values.forEach { it.getOrNull()?.clearLiterals() }

@@ -3,17 +3,34 @@
 // sign-out or a provider's list changes it.
 package splice.app.desktop.catalog
 
+import kotlinx.serialization.Serializable
 import splice.app.desktop.record.StateRecords
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.models.catalog.CatalogModel
+import splice.models.catalog.ProviderCatalog
 import java.io.IOException
 import java.nio.file.Path
 
+/** The file's models are also the public catalog. Selector exceptions are private resume state. */
+@Serializable
+internal data class SavedCatalog(
+    val models: List<CatalogModel> = emptyList(),
+    val selectors: Map<String, Map<String, String>> = emptyMap(),
+    /** IDs only while a configured provider is signed out. Unlike models, these are never served. */
+    val signedOut: Map<String, List<String>> = emptyMap(),
+) {
+    fun publishedIds(): Map<String, List<String>> =
+        selectors.keys.associateWith { emptyList<String>() } + signedOut + models.groupBy({ it.provider }, { it.id })
+}
+
 internal class CatalogFile(file: Path, private val log: LogSink) :
-    StateRecords<ProviderCatalog>(file, ProviderCatalog.serializer(), ProviderCatalog(), "models", log) {
+    StateRecords<SavedCatalog>(file, SavedCatalog.serializer(), SavedCatalog(), "models", log) {
     /** [catalog] kept as the file's content. A disk that refuses it is said in the log, and the catalog is served from
      *  memory all the same. */
-    fun keep(catalog: ProviderCatalog) {
+    fun keep(catalog: ProviderCatalog) = keep(SavedCatalog(catalog.models))
+
+    fun keep(catalog: SavedCatalog) {
         try {
             update { catalog }
         } catch (e: IOException) {

@@ -24,6 +24,7 @@ import splice.dialect.responses.ResponsesBackendQuirks
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesReasoningQuirks
+import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
@@ -385,6 +386,21 @@ class ResponsesRequestBuilderTest {
     }
 
     @Test
+    fun `explicit none beats the budget and a rejected summary has no delivery or reported summary`() {
+        val parsed = AnthropicParse.parseAnthropicBody(
+            """{"model":"m","effort":"none","thinking":{"type":"enabled","budget_tokens":32000},
+                "messages":[{"role":"user","content":"hello"}]}""",
+        )
+        val profile = CODEX.copy(reasoning = CODEX.reasoning.copy(summaryDelivery = "sequential_cutoff"))
+        val built = ResponsesRequestBuilder(profile).build(parsed.typed, parsed.raw, opts(model = "spark"))
+
+        assertEquals("""{"effort":"none"}""", built.req["reasoning"].toString())
+        assertNull(built.req["stream_options"])
+        assertEquals("none", built.meta.reasoning.effort)
+        assertEquals("none", built.meta.reasoning.summary)
+    }
+
+    @Test
     fun `spark rejects the summary field`() {
         val req = build(
             """{"model":"m","messages":[{"role":"user","content":"x"}]}""",
@@ -598,6 +614,37 @@ private const val TOOL_TURN_BODY = """{"model":"m","messages":[
 class ReasoningInjectionTest {
 
     private fun items(req: JsonObject) = req["input"]!!.jsonArray.map { it.jsonObject }
+
+    @Test
+    fun `rebuilding a tool turn keeps its replay and compaction prefix`() {
+        val parsed = AnthropicParse.parseAnthropicBody(TOOL_TURN_BODY)
+        val builder = ResponsesRequestBuilder(CODEX)
+        val options = cacheOpts(replay = true, lookup = { listOf("env1") })
+        val first = builder.build(parsed.typed, parsed.raw, options)
+        val repeat = builder.build(parsed.typed, parsed.raw, options)
+        val compact = builder.build(parsed.typed, parsed.raw, options.copy(compact = true))
+
+        assertEquals(1, items(first.req).count { it["id"] == JsonPrimitive("rs_env1") })
+        assertEquals(first.req.toString(), repeat.req.toString())
+        assertEquals(first.req.toString(), compact.req.toString())
+        assertEquals(first.meta.scope.reasoningHistory?.key, repeat.meta.scope.reasoningHistory?.key)
+    }
+
+    @Test
+    fun `a forced schema hides direct tools without rewriting historical calls through the caller`() {
+        val profile = OPENAI.copy(tools = OPENAI.tools.copy(toolChanges = ResponsesToolChanges.THROUGH_CALLER))
+        val request = TOOL_TURN_BODY.replace(
+            """"model":"m"""",
+            """"model":"m","tools":[{"name":"run","input_schema":{"type":"object"}},
+                {"name":"StructuredOutput","input_schema":{"type":"object"}}],
+                "tool_choice":{"type":"tool","name":"StructuredOutput"}""",
+        )
+        val built = build(request, profile)
+        val call = items(built).single { it["type"] == JsonPrimitive("function_call") }
+
+        assertNull(built["tools"])
+        assertEquals(JsonPrimitive("run"), call["name"])
+    }
 
     @Test
     fun `a cache hit injects the turn's reasoning immediately before its function_call`() {

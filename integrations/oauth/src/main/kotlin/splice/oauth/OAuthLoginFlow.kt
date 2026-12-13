@@ -63,8 +63,13 @@ private class PasteReading(private val stopSignal: CountDownLatch, private val r
         reader.awaitTermination(PASTE_STOP_MS, TimeUnit.MILLISECONDS)
     }
 }
-// V4-122: ERR_BODY_CAP is LoginIo's declaration now, read from this package — one width for the
-// login flow rather than one per file that renders it.
+
+/** The loopback handler and the paste reader race to finish the same authorization. */
+private class Callback {
+    val code = AtomicReference<String?>(null)
+    val error = AtomicReference<String?>(null)
+    val arrived = CountDownLatch(1)
+}
 
 /** A class, not an `object` (LAYOUT-01): every line the flow speaks goes to [output], so each caller
  *  hands in its own — the CLI a terminal, a test a recorder — and [browser] rides with it. */
@@ -85,7 +90,7 @@ public class OAuthLoginFlow(
      *  null for the CLI. Present means this call is being WATCHED off-request: [awaitCode] reports
      *  the authorize URL through it instead of opening a browser on the daemon's own desktop. */
     public suspend fun run(spec: LoginSpec, observer: LoginObserver? = null): Boolean {
-        val code = code(spec.callback.port, observer) { spec.browser } ?: return false
+        val code = code(spec.callback.port, observer, spec.account) { spec.browser } ?: return false
         return exchangeAndPersist(spec, code)
     }
 
@@ -93,22 +98,28 @@ public class OAuthLoginFlow(
      *  or null, said. [signInAt] builds the sign-in for the port the listener holds, so a redirect that names a free
      *  port is built once it is bound and never raced for. Only the code is fetched: what it is traded for, and where,
      *  is the caller's (server mode's `splice login <server>` trades it at the server, F2). */
-    public suspend fun code(port: Int, observer: LoginObserver? = null, signInAt: BrowserSignInAt): String? {
-        val codeRef = AtomicReference<String?>(null)
-        val errRef = AtomicReference<String?>(null)
-        val latch = CountDownLatch(1)
-        val server = createServer(port) ?: return null
+    public suspend fun code(port: Int, observer: LoginObserver? = null, signInAt: BrowserSignInAt): String? =
+        code(port, observer, null, signInAt)
+
+    private suspend fun code(
+        port: Int,
+        observer: LoginObserver?,
+        account: OAuthLoginAccount?,
+        signInAt: BrowserSignInAt,
+    ): String? {
+        val callback = Callback()
+        val server = createServer(port, account) ?: return null
         val spec = signInAt(server.address.port)
         val pool = Executors.newSingleThreadExecutor()
         server.executor = pool
         server.createContext(spec.callback.path) { ex ->
-            handleCallback(ex, spec, codeRef, errRef, latch)
+            handleCallback(ex, spec, callback)
         }
         server.start()
         try {
             // The wait parks its thread for up to five minutes. Interruptible, so a cancelled sign-in leaves it at
             // once and the listener's port is free for the next one; until Nov 11, 2026 nothing could end it early.
-            return runInterruptible { awaitCode(spec, latch, codeRef, errRef, observer) }
+            return runInterruptible { awaitCode(spec, callback, observer, account) }
         } finally {
             server.stop(0)
             pool.shutdownNow()
@@ -116,23 +127,20 @@ public class OAuthLoginFlow(
     }
 
     /** Bind the loopback callback listener; null (with a message) when the port is already taken. */
-    private fun createServer(redirectPort: Int): HttpServer? = try {
+    private fun createServer(redirectPort: Int, account: OAuthLoginAccount?): HttpServer? = try {
         HttpServer.create(InetSocketAddress("127.0.0.1", redirectPort), 0)
     } catch (e: IOException) {
-        output.line(
-            "splice: can't start the login listener on 127.0.0.1:$redirectPort " +
-                "(is another login already running?): ${SafeFailureText.render(e)}",
-        )
+        val reason = "can't start the login listener on 127.0.0.1:$redirectPort (is another login already running?)"
+        loginIo.failed(account, reason, "splice: $reason: ${SafeFailureText.render(e)}")
         null
     }
 
     /** Open the browser, then block for the provider's callback; the authorization code or null. */
     private fun awaitCode(
         spec: BrowserSignIn,
-        latch: CountDownLatch,
-        codeRef: AtomicReference<String?>,
-        errRef: AtomicReference<String?>,
+        callback: Callback,
         observer: LoginObserver?,
+        account: OAuthLoginAccount?,
     ): String? {
         if (observer != null) {
             // Off-request: report the URL through the poll seam for the CONSOLE to open, never the
@@ -151,23 +159,23 @@ public class OAuthLoginFlow(
         // ("OIDC: waiting for auth code (loopback + stdin)"), and without a second channel the only
         // outcome is a silent timeout. Racing them means whichever lands first wins; the pasted
         // value goes through the SAME exchange, so nothing about the token path changes.
-        val pasting = pasteFallback(spec, latch, codeRef)
+        val pasting = pasteFallback(spec, callback.arrived, callback.code)
         val arrived = try {
-            latch.await(CALLBACK_TIMEOUT_S, TimeUnit.SECONDS)
+            callback.arrived.await(CALLBACK_TIMEOUT_S, TimeUnit.SECONDS)
         } finally {
             // V4-251: every way out of the wait ends the paste reader before the next prompt reads.
             pasting?.stop()
         }
         if (!arrived) {
-            output.line("splice: login timed out waiting for the callback (${CALLBACK_TIMEOUT_S}s).")
+            loginIo.failed(account, "login timed out waiting for the callback (${CALLBACK_TIMEOUT_S}s).")
             return null
         }
-        errRef.get()?.let {
-            output.line("splice: login failed: $it")
+        callback.error.get()?.let {
+            loginIo.failed(account, "the callback did not authorize this login", "splice: login failed: $it")
             return null
         }
-        return codeRef.get() ?: run {
-            output.line("splice: login failed: no authorization code received.")
+        return callback.code.get() ?: run {
+            loginIo.failed(account, "login failed: no authorization code received.")
             null
         }
     }
@@ -275,13 +283,7 @@ public class OAuthLoginFlow(
         return line.takeIf { !it.contains("://") && !it.contains(' ') && it.length >= MIN_BARE_CODE }
     }
 
-    private fun handleCallback(
-        ex: HttpExchange,
-        spec: BrowserSignIn,
-        codeRef: AtomicReference<String?>,
-        errRef: AtomicReference<String?>,
-        latch: CountDownLatch,
-    ) {
+    private fun handleCallback(ex: HttpExchange, spec: BrowserSignIn, callback: Callback) {
         val params = Cancellables.runCatchingCancellable { queryParams(ex.requestURI.rawQuery.orEmpty()) }
             .onFailure {
                 output.line("splice: ignoring a callback whose query does not parse: ${SafeFailureText.render(it)}")
@@ -308,28 +310,25 @@ public class OAuthLoginFlow(
         try {
             val error = params["error"]
             when {
-                error != null -> errRef.set(sanitize(params["error_description"] ?: error))
-                params["code"].isNullOrEmpty() -> errRef.set("no authorization code in callback")
-                else -> codeRef.set(params["code"])
+                error != null -> callback.error.set(loginIo.sanitize(params["error_description"] ?: error))
+                params["code"].isNullOrEmpty() -> callback.error.set("no authorization code in callback")
+                else -> callback.code.set(params["code"])
             }
             HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     callbackPage.respond(
                         ex,
-                        ok = codeRef.get() != null,
+                        ok = callback.code.get() != null,
                         head = spec.head,
-                        error = errRef.get(),
+                        error = callback.error.get(),
                     )
                 },
                 "oauth.login_flow.callback_reply",
             )
         } finally {
-            latch.countDown()
+            callback.arrived.countDown()
         }
     }
-
-    /** Strip control/ANSI chars from provider-supplied text before it reaches the operator's terminal. */
-    private fun sanitize(s: String): String = s.filter { !it.isISOControl() }.take(ERR_BODY_CAP)
 
     // internal (DR-73): the sentinel arm exercises this exchange boundary against a loopback
     // token endpoint without the browser/callback dance run() owns.
@@ -346,7 +345,7 @@ public class OAuthLoginFlow(
                 if (!resp.status.isSuccess()) {
                     // Never print the provider's response body here — a provider that echoes a
                     // secret into error_description must not surface it on the operator's terminal.
-                    output.line("splice: token exchange failed (HTTP ${resp.status.value})")
+                    loginIo.failed(spec.account, "token exchange failed (HTTP ${resp.status.value})")
                     false
                 } else {
                     // DR-172: a 200 alone used to mean "signed in" here. The token check and the
@@ -354,7 +353,7 @@ public class OAuthLoginFlow(
                     loginIo.persistIfSignedIn(spec.authPath, spec.exchange.toAuthJson(bodyText), spec.account)
                 }
             }.getOrElse { e ->
-                output.line("splice: token exchange error: ${SafeFailureText.render(e)}")
+                loginIo.exchangeError(spec.account, "token exchange error", e)
                 false
             }
         } finally {

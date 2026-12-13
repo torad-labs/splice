@@ -249,14 +249,24 @@ its hook moments (`hooks: session_start`) in place of tools.
 
 ## The contract
 
+An external JAR implements the handler interfaces below, using the types in their signatures. The daemon
+supplies those classes. Its catalog, manifest readers, class loader and other implementation classes are
+not an extension API. Existing unversioned JARs need no new manifest field.
+
+**Upgrading across 0.7.0.** Making `ModeSession.caller` nullable did not change the JVM signature of
+`getCaller()`. An older tool or server handler still links across this change. That does not make a
+non-null assumption safe: an old tool that dereferences a missing caller returns the error
+`mode <name> failed: NullPointerException`, not a guessed caller or a successful result. Handle null
+explicitly before rebuilding and updating the pin. The team server's `ModRequest.caller` is a separate,
+non-null authenticated caller. See the [external JAR guide](../plugin/skills/splice-mods/references/external-jar-mode.md).
+
 - The handler implements `splice.modes.api.Mode`. `answer(call)` gets a `ModeCall`: the tool's name as the manifest
   writes it, its input as a JSON object, the session, and the mode's store. It answers `ModeAnswer.Text` or
   `ModeAnswer.Error`, which the model reads as an error result. A handler that throws is answered for it.
-- The session is `ModeSession(id, folder, head, model, caller)`: the id `/api/sessions` gives it, its folder when
-  known, its head, its model, and its caller (`door`, `head` or `desktop`). `caller` is null when it is not known: an
-  mcp mode's call whose request names no caller (a host reading a page, an operator's tool; see "An mcp mode"). It
-  is nullable since 0.7.0: a mode jar built against an older `:modes-api`, where it was never null, fails on such a
-  call where it uses `caller` as if it were set.
+- A door call gets `ModeSession(id, folder, head, model, caller)` with the id from `/api/sessions`. MCP uses
+  the client's session id instead, a null folder, an empty model and empty strings for an absent id or head.
+  A caller is `door`, `head`, `desktop` or null for a missing or unrecognized value, including synthetic calls.
+  It is not proof of identity. See [An mcp mode](#an-mcp-mode).
 - `ModeStore` keeps text per session for the mode, under splice's state folder, and survives a restart.
 - `resource(uri)` gives the content of a resource the manifest declares with no `file`; only an mcp mode is asked.
 - `routes` lists the management routes the mode answers (`ModeRoute`: method, path, and a handler from a

@@ -15,13 +15,14 @@ internal class HeadModels(private val provider: ProviderConfig) {
         class Refused(val detail: String) : Roster()
     }
 
-    fun select(head: HeadConfig, roster: List<ModelEntry>): Roster =
+    fun select(head: ServingSelection, roster: List<ModelEntry>): Roster =
         FirstModelSelection(head).refusal(provider)?.let { Roster.Refused(it) } ?: selectedRows(head, roster)
 
-    fun publishedRefusal(head: HeadConfig): String? = FirstModelSelection(head).refusal(provider, publishedOnly = true)
-        ?: authoredRefusal(head, emptyList(), publishedOnly = true)
+    fun publishedRefusal(head: ServingSelection): String? =
+        FirstModelSelection(head).refusal(provider, publishedOnly = true)
+            ?: authoredRefusal(head, emptyList(), publishedOnly = true)
 
-    private fun selectedRows(head: HeadConfig, roster: List<ModelEntry>): Roster {
+    private fun selectedRows(head: ServingSelection, roster: List<ModelEntry>): Roster {
         // Legacy pins/allowlists never constrain a forwarded login. Provider rows are labels and rates,
         // not the client's model surface; launches and materialization leave that surface untouched.
         if (provider.clientPicksModels) return Roster.Rows(roster)
@@ -35,7 +36,7 @@ internal class HeadModels(private val provider: ProviderConfig) {
         }
     }
 
-    private fun authoredRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+    private fun authoredRefusal(head: ServingSelection, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
         if (provider.clientPicksModels) return null
         return pinRefusal(head) ?: slotRefusal(head, roster, publishedOnly) ?: head.models?.let(::listRefusal)
     }
@@ -44,16 +45,16 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // catalog without it refuses every turn the head was launched to serve. With no declared rows the roster is
     // whatever the endpoint listed, which can omit the pinned id — a retired model, a discovery filter, an alias
     // the roster does not spell, a start it missed.
-    private fun pinRefusal(head: HeadConfig): String? =
+    private fun pinRefusal(head: ServingSelection): String? =
         "pinned_model is required on a head whose provider is not your own Claude login"
-            .takeIf { head.pinnedModel.isBlank() && !head.servedByGateway }
+            .takeIf { head is HeadConfig && head.pinnedModel.isBlank() }
 
     /** The first model slot of [head] that names a model its allowlist or its provider does not carry. */
-    private fun slotRefusal(head: HeadConfig, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
+    private fun slotRefusal(head: ServingSelection, roster: List<ModelEntry>, publishedOnly: Boolean): String? {
         val canList = publishedOnly || provider.discovery.selectsModels(provider, head)
         for ((slot, id) in head.modelSlots) {
             if (id == FIRST_PUBLISHED_MODEL) continue
-            if (head.models != null && head.models.none { it.id == id }) {
+            if (head.models?.none { it.id == id } == true) {
                 return "model_slots.$slot names a model outside the head models allowlist; " +
                     "add it to models or remove the tier"
             }
@@ -85,7 +86,11 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // endpoint's doing (retired, filtered, or not answered in time) and the row is dropped, never the head;
     // HeadBoot names it in daemon.log. Where nothing could have listed it, it is a misspelling, refused as it was
     // before discovery existed.
-    private fun undeclaredRefusal(head: HeadConfig, requested: List<HeadModel>, roster: List<ModelEntry>): String? {
+    private fun undeclaredRefusal(
+        head: ServingSelection,
+        requested: List<HeadModel>,
+        roster: List<ModelEntry>,
+    ): String? {
         val byId = roster.associateBy(ModelEntry::id)
         if (provider.discovery.selectsModels(provider, head)) return null
         val unknown = requested.firstOrNull { it.id !in byId } ?: return null
@@ -97,7 +102,7 @@ internal class HeadModels(private val provider: ProviderConfig) {
     // OUTSIDE the TOML: resolveHeadConfig swaps pinned_model with the pinnedModel/grokModel knob for oauth heads,
     // and env/config.json/PATCH override that knob — so a self-consistent splice.toml still fails here. Name the
     // id, the roster, and the provenance, or the operator greps the TOML for a value that is not in it (DR-44a).
-    private fun chosen(head: HeadConfig, requested: List<HeadModel>, roster: List<ModelEntry>): Roster {
+    private fun chosen(head: ServingSelection, requested: List<HeadModel>, roster: List<ModelEntry>): Roster {
         val byId = roster.associateBy(ModelEntry::id)
         val fixedPin = head.pinnedModel.takeUnless { it == FIRST_PUBLISHED_MODEL }
         val selected = requested.mapNotNull { model ->

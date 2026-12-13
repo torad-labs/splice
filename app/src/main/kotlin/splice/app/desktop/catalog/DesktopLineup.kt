@@ -14,6 +14,8 @@ import splice.client.desktop.GatewayDiscovery
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.usage.QuotaFull
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ProviderCatalog
 
 /** One model in the door: its selector, its own label, its provider and the ID the provider runs it as. */
 internal data class DoorModel(
@@ -36,6 +38,12 @@ internal data class LeftOut(
     val forwardsClientAuth: Boolean = false,
 )
 
+/** Providers launched only by Desktop and their models, kept out of terminal and network routes. */
+internal data class DesktopOnly(
+    val providers: List<ServedProvider> = emptyList(),
+    val models: List<DoorModel> = emptyList(),
+)
+
 /** The door now: the providers in it and their models, the providers left out, the table that reads an old selector as
  *  a provider's ([aliases]), and the model catalog published last ([catalog]), whose facts every list the door gives
  *  reads (DoorCatalog). */
@@ -45,11 +53,11 @@ internal data class DesktopLineup(
     val leftOut: List<LeftOut>,
     val aliases: SelectorAliases,
     val catalog: ProviderCatalog = ProviderCatalog(),
-    /** desktop-antigravity: the providers only Claude Desktop runs, through its own launcher, and their models. They
-     *  are in Desktop's lists alone (DoorCatalog's Desktop lists), never in a picker the door serves or on a route. */
-    val desktopOnly: List<ServedProvider> = emptyList(),
-    val desktopModels: List<DoorModel> = emptyList(),
+    private val exclusive: DesktopOnly = DesktopOnly(),
+    val modelPolicy: GatewayModelPolicy = GatewayModelPolicy(),
 ) {
+    val desktopOnly: List<ServedProvider> get() = exclusive.providers
+    val desktopModels: List<DoorModel> get() = exclusive.models
     private val discovery = GatewayDiscovery()
     private val resolver = LineupResolver(this)
 
@@ -65,21 +73,24 @@ internal data class DesktopLineup(
      *  show. */
     val picker: List<DoorModel>
         get() {
-            val pools = providers.filter { it.catalog.live().client.publishedOnly }.mapTo(HashSet()) { it.key }
-            return models.filter { it.provider in pools || inPicker(it) }
+            val declared = models.filterNot { it.discovered }.mapTo(hashSetOf()) { it.provider }
+            val includeDiscovered = providers.associate { provider ->
+                val allow = provider.usesLogin || provider.key !in declared ||
+                    provider.catalog.live().client.publishedOnly
+                provider.key to allow
+            }
+            return models.filter { row ->
+                val include = includeDiscovered[row.provider] ?: return@filter false
+                include || !row.discovered
+            }
         }
-
-    private fun inPicker(model: DoorModel): Boolean {
-        val provider = providers.firstOrNull { it.key == model.provider } ?: return false
-        return provider.usesLogin || !model.discovered || models.none { it.provider == provider.key && !it.discovered }
-    }
 
     /** The selector a session on [provider] starts on: its pinned model, or its first model when its pin is not in the
      *  door. */
     fun pinnedOf(provider: ServedProvider): String {
         val current = provider.catalog.live()
         val pin = pinnedId(provider, current)
-        val exact = pin.takeIf(String::isNotEmpty)?.let(current::wrap)?.takeIf { find(it) != null }
+        val exact = pin.takeIf(String::isNotEmpty)?.let(provider.catalog::wrap)?.takeIf { find(it) != null }
         return exact ?: if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
             ""
         } else {
@@ -119,9 +130,8 @@ internal data class DesktopLineup(
             providers = serving,
             models = models.filter { it.provider in kept },
             leftOut = leftOut.filter { it.provider in kept },
-            catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }, catalog.modelPolicy),
-            desktopOnly = desktop,
-            desktopModels = desktopModels.filter { it.provider in kept },
+            catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }),
+            exclusive = DesktopOnly(desktop, desktopModels.filter { it.provider in kept }),
         )
     }
 
@@ -180,14 +190,14 @@ internal class DesktopProviders(
     ): Pair<ServedProvider, String>? = poolModels?.waiting(lineup, selector, allowed)
 
     /** The door now, with the catalog published last and the live gateway model serving policy. */
-    suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog().copy(modelPolicy = modelPolicy()))
+    suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog(), modelPolicy = modelPolicy())
 
     /** The catalog published last; empty before the first [publish]. */
     fun catalog(): ProviderCatalog = published.current
 
     /** The catalog of the providers signed in now, built, written and served from here on. */
     suspend fun publish() {
-        published.publish(read())
+        published.publish(read(), serving.unbuilt().keys + desktopOnly.pendingKeys())
     }
 
     private suspend fun read(): DesktopLineup {
@@ -209,17 +219,17 @@ internal class DesktopProviders(
             models,
             leftOut,
             aliases,
-            desktopOnly = desktop,
-            desktopModels = desktop.flatMap(::modelsOf),
+            exclusive = DesktopOnly(desktop, desktop.flatMap(::modelsOf)),
         )
     }
 
     private fun modelsOf(provider: ServedProvider): List<DoorModel> {
+        published.resume(provider)
         val full = provider.quotaFull()
-        val declared = provider.catalog.tierModelIds().toSet()
-        return provider.catalog.discoveryRows().map { row ->
-            val upstream = provider.catalog.unwrap(row.id)
-            DoorModel(row.id, row.displayName, provider.key, upstream, full, discovered = upstream !in declared)
+        val current = provider.catalog.live()
+        val names = current.names
+        return current.models.map { entry ->
+            DoorModel(names.selectorFor(entry.id), entry.shownName(), provider.key, entry.id, full, entry.discovered)
         }
     }
 }

@@ -12,19 +12,17 @@ import splice.harness.hook.HookSpec
 import splice.harness.hook.HookWorker
 import splice.harness.hook.ModeHookPort
 import splice.modes.api.FoundMode
-import splice.modes.api.ModeCaller
 import splice.modes.api.ModeHook
 import splice.modes.api.ModeHookAnswer
 import splice.modes.api.ModeHookCall
 import splice.modes.api.ModeHookMoment
 import splice.modes.api.ModeHookWorker
-import splice.modes.api.ModeSession
 import splice.modes.api.ModeHooks as ModeHooksAnswer
 
 /** Head [head]'s mode hooks, read from [modes] on every request, so a switch reaches the next one. */
 internal class ModeHooks(private val modes: DaemonModes, private val head: String) : ModeHookPort {
     override fun hooks(session: AgentSession): List<HookSpec> {
-        val caller = caller(session.caller) ?: return emptyList()
+        val caller = ModeSessions.caller(session.caller) ?: return emptyList()
         return modes.hooksOn(head, caller).flatMap { mode -> mode.hooks.map { spec(mode, it) } }
     }
 
@@ -48,18 +46,13 @@ internal class ModeHooks(private val modes: DaemonModes, private val head: Strin
         val answer = handler.hook(
             ModeHookCall(
                 modeMoment(call.moment),
-                session(call.session),
+                ModeSessions.from(call.session),
                 call.body,
                 modes.store(mode.name),
             ),
         )
         return answer(answer)
     }
-
-    private fun session(session: AgentSession): ModeSession =
-        ModeSession(session.id, session.folder, session.head, session.model, caller(session.caller) ?: ModeCaller.HEAD)
-
-    private fun caller(wire: String): ModeCaller? = ModeCaller.entries.firstOrNull { it.wire == wire }
 
     private fun hookMoment(moment: ModeHookMoment): HookMoment = HookMoment.entries.first { it.wire == moment.wire }
 

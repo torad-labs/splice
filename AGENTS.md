@@ -100,15 +100,18 @@ A head is a loopback listener per `[heads.<key>]` and serves five routes (`featu
 | POST /v1/messages | a caller, plus a credential to forward on a head that only forwards | a turn |
 | POST /v1/messages/count_tokens | a caller | a local token estimate |
 
-Config layering, lowest to highest (`core/.../config/ConfigService.kt`, `buildSnapshot`): defaults ←
+Config layering, lowest to highest (`core/.../config/ConfigService.kt`, `snapshot`): defaults ←
 `[defaults]` and `[daemon]` TOML ← state/config.json ← env (each knob's own names) ← runtime PATCH ←
-`[heads.<key>.overrides]` TOML, which `getConfig(headKey)` folds in for that head. The per-head layer is the
+`[providers.<key>.overrides]` TOML (inherited by commands on that provider for shared/trace/display knobs,
+and direct for the gateway's `providers.<key>` layer) ← `[heads.<key>.overrides]` TOML, which
+`getConfig(headKey)` folds in for that head. The per-route layer is the
 MOST specific and beats every shared layer, a runtime PATCH included: a console PATCH answers `applied` and moves
-the global `effective` view while a head whose overrides set the same key keeps its own value. A knob only the
-daemon-wide value reaches ignores a per-head value, and a global PATCH rejects a head-only knob. A PATCH beats
+the global `effective` view while a route whose overrides set the same key keeps its own value. A knob only the
+daemon-wide value reaches ignores a per-route value, and a global PATCH rejects a route-only knob. A PATCH beats
 every shared layer until restart, persists best-effort to state/config.json (the answer says `persisted`, or
 `not_persisted` with why), and that copy sits below env at the next boot. `PATCH /api/config?head=<key>` writes
-that head's overrides into splice.toml instead.
+shared serving overrides into `[providers.<provider>.overrides]` and command-local overrides into
+`[heads.<key>.overrides]` in `splice.toml` (`HeadOverrideLanding`).
 
 Which keys need a restart is NOT a hand list here — a hand list is wrong the day a knob is added,
 and this one had been wrong for a long time (V4-109: it named four, while nearly every knob is
@@ -118,13 +121,16 @@ own flag. On the wire each knob in `GET /api/config`'s `knobs` carries `disposit
 `live`), and a PATCH answers `restart_required` with the applied keys that wait for a restart.
 Everything else hot-applies on the next request.
 
-All heads share ONE `ConfigService` (one JVM — unlike the Node lineage's
-process-per-head), so a knob read via `getConfig()` governs EVERY head. Anything
-that belongs to a single upstream account — `maxInflight`, `maxQueued`, the
-timeouts — must be read via `getConfig(headKey)` and set under
-`[heads.<key>.overrides]`. NB `ConfigService(headOverrides = …)` is NOT that: it
-is the flat GLOBAL layer sourced from the topology file. The per-head map is
-`perHeadOverrides`.
+All routes share ONE `ConfigService` (one JVM — unlike the Node lineage's
+process-per-head), so a knob read via `getConfig()` governs EVERY route. Serving bounds
+that belong to a single upstream account — `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs`,
+`stallReanchorMs` — are `KnobScope.PROVIDER_BOUND` (`[providers.<key>.overrides]` only; refused on
+`[heads.<key>.overrides]`). Shared knobs such as `maxInflight` and `maxQueued` live under
+`[providers.<key>.overrides]` (and may be overridden per head), while route-only settings such as
+`trace` and `wireTap` live on `[providers.<key>.overrides]` or `[heads.<key>.overrides]` (see `Knob.kt`
+and `KnobKind.kt`). NB `ConfigService(headOverrides = …)` is NOT per-head: it
+is the flat GLOBAL layer sourced from the topology file. The per-route maps are
+`perHeadOverrides` and `inheritedOverrides`.
 
 Standing system prompts are NOT knobs; they are three topology LAYERS, applied in this order:
 head (`[heads.<key>]` system_prompt / system_prompt_file / system_prompt_mode), project
@@ -141,7 +147,7 @@ splice, talks to `/door` on the control port with a terminal key of its own (`Te
 Code tab talks to the same door with Desktop's key (`DesktopCaller`); `/desktop`, the path before 0.6.4, still answers.
 Each caller starts on a model of its own: the terminal's `claude` on the lane's (`ClaudeLane.starting`), Claude Desktop
 on the one `splice desktop on --model` names, which its picker lists first (`DesktopSwitch`). The model a turn names
-picks the head
+picks the provider
 (`DoorRouting`); `/model` lists the gateway's models (`GET /door/v1/models`). A launch on the door starts Claude
 Code in its gateway mode (`ANTHROPIC_BASE_URL` at the Splice gateway, the terminal key as `ANTHROPIC_AUTH_TOKEN`,
 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, no `CLAUDE_CODE_USE_*` switch), sets `ANTHROPIC_MODEL` and
@@ -165,7 +171,7 @@ through `splice console`: laid where it is missing, never over a `/login` the pe
   them back byte for byte, and `splice claude check [--json]` says whether one way and one list hold. Retiring is the
   person's act: an upgrade retires nothing.
 - **One list.** Every session's `/model` is the Splice gateway's `/v1/models` answer (`GatewayModels`, from
-  `DesktopLineup.picker`), which Claude Code discovers in gateway mode. No launch carries a model list of splice's:
+  `DoorCatalog.picker`), which Claude Code discovers in gateway mode. No launch carries a model list of splice's:
   no `modelPicker`, `availableModels`, `enforceAvailableModels`, `modelOverrides`, `additionalModelOptionsCache` or
   tier variables, in the `--settings` overlay, the environment, or any Claude folder splice writes. A door launch's
   overlay names the tier variables empty, which clears a list a settings file lays and lays none.

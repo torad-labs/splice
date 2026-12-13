@@ -1,4 +1,4 @@
-package splice.app.desktop.catalog
+package splice.models.catalog
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test

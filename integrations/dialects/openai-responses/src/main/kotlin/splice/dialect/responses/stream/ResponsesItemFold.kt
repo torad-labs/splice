@@ -9,7 +9,6 @@ import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.reasoning.ResponsesMessageDelivery
 import splice.dialect.responses.reasoning.ResponsesReasoningFold
 import splice.dialect.responses.reasoning.ResponsesReasoningReplay
-import splice.dialect.responses.request.BlockState
 import splice.dialect.responses.tools.ResponsesToolSearchParse
 import splice.upstream.SyntheticToolIds
 import splice.upstream.ToolNameShortener

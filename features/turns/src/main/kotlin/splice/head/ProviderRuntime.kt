@@ -42,17 +42,7 @@ public class ProviderRuntime(
     voiceFacts: VoiceFacts = VoiceFacts(),
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
 ) : TurnRouteLifetime {
-    /** [assembled], with no other head to hand a turn to: a gateway turn is this provider's and nothing relays it to a
-     *  head server (door-default's hand-off to another head is a head's, so it is closed here whatever the caller
-     *  assembled). */
-    private val deps: HeadDeps = assembled.copy(traffic = assembled.traffic.copy(others = OtherHeads { null }))
-
-    private val turns = TurnService(
-        provider,
-        deps,
-        voiceFacts,
-        GatewayUpstreamHeaders(CallerHeaders(deps, forwarded), deps.policy.forwardClientAuth),
-    )
+    private val turns = TurnRuntimeInputs(provider, assembled, voiceFacts, forwarded).forGateway()
 
     /** Only this provider's replies, not unrelated traffic on the gateway's shared listener. */
     private val calls = IngressCalls()
@@ -78,10 +68,10 @@ public class ProviderRuntime(
     public val head: Head = AsHead()
 
     /** Independent sends (the Playground's) report through this provider's retained answer and credential hold. */
-    public val providerReplies: ProviderReplyObserver = HeadProviderReplies(deps, provider.auth)
+    public val providerReplies: ProviderReplyObserver = HeadProviderReplies(turns.deps, provider.auth)
 
     /** A Compare models send borrows this provider's budget and stores, so it is weighed and recorded like a turn. */
-    public val compareSends: CompareSends = HeadCompareSends(deps)
+    public val compareSends: CompareSends = HeadCompareSends(turns.deps)
 
     /** The gateway's own [turn], with no door of this provider's own: [call] is served straight into admission, the
      *  body, door and window being [turn]'s and every header the call's. */
@@ -101,7 +91,7 @@ public class ProviderRuntime(
     }
 
     /** The plan window the provider reads fully used now, if one is: a reading, never a refusal (V4-452). */
-    public fun quotaFull(): QuotaFull? = deps.turnQuota.full(deps.traffic.held)
+    public fun quotaFull(): QuotaFull? = turns.deps.turnQuota.full(turns.deps.traffic.held)
 
     /** Its errors since it started, at the provider and inside splice, the turns that met the provider's rate limit,
      *  and its inflight gate: what a head's /api/heads entry carries, kept by this runtime for the gateway's turns. */
@@ -116,7 +106,7 @@ public class ProviderRuntime(
     }
 
     /** The refusal this route holds: milliseconds until its provider stops refusing turns, 0 when none ([HeadDeps]). */
-    public fun providerResetForMs(): Long = deps.providerResetForMs(turns.provider)
+    public fun providerResetForMs(): Long = turns.deps.providerResetForMs(turns.provider)
 
     /** No listener to bind: opening is the driver's fresh health baseline and the admission window opening. The
      *  assembly opens a runtime once, as it builds it, and the daemon closes it; nothing opens it again. */
@@ -175,7 +165,7 @@ public class ProviderRuntime(
 
         override val handsOver: Boolean get() = turns.provider.finishesTurnsWhenRetired
 
-        override val heldSayings: HeldSayings = HeldSayings { deps.traffic.liveTurns.sayings() }
+        override val heldSayings: HeldSayings = HeldSayings { turns.deps.traffic.liveTurns.sayings() }
 
         /** The assembly opens the runtime and the daemon closes it, and the control plane neither starts nor restarts it
          *  (HeadRoutes keeps those acts a head's, and a login's change asks the login, ProviderLoginRestart): a restart
@@ -189,7 +179,7 @@ public class ProviderRuntime(
 
         override fun rateLimitSnapshot(): RateLimitHealth = turns.diagnostics.rateLimitSnapshot()
 
-        override fun providerAnswer(): ProviderAnswer? = deps.stores.usageStore.providerAnswer()
+        override fun providerAnswer(): ProviderAnswer? = turns.deps.stores.usageStore.providerAnswer()
 
         override fun providerAnswer(account: String?): ProviderAnswer? = turns.providerAnswer(account)
 

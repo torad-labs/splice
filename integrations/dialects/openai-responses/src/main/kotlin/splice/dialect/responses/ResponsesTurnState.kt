@@ -9,9 +9,9 @@ import splice.core.turn.ToolSearchCall
 import splice.core.turn.UsageField
 import splice.core.util.JsonScalars
 import splice.dialect.responses.reasoning.ResponsesNativePrefix
-import splice.dialect.responses.request.BlockState
-import splice.dialect.responses.request.ToolSalvage
+import splice.dialect.responses.stream.BlockState
 import splice.dialect.responses.stream.ResponsesCompletedOutput
+import splice.dialect.responses.stream.ToolSalvage
 import splice.upstream.sse.StopSequenceCut
 import splice.upstream.transport.BufferCapacity
 

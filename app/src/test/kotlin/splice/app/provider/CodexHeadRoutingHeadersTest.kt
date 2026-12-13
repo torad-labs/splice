@@ -285,7 +285,7 @@ private class CodexRig(
         private fun provider(root: Path, topology: Topology, scope: CoroutineScope): Provider {
             val paths = StatePaths(baseOverride = root.resolve("state"))
             val providerCfg = topology.providers.getValue("codex")
-            val headCfg = GatewayProviderRoute("codex", providerCfg).assembly
+            val headCfg = GatewayProviderRoute("codex", providerCfg).selection
             return ProviderAssembly(
                 paths,
                 scope,

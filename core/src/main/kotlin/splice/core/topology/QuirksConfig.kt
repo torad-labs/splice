@@ -149,10 +149,14 @@ public data class QuirksConfig(
      *  leave it off. The passthrough dialect retains its nullable overlay for vendor profiles.
      *  Absent keeps the provider's base value; an explicit value overrides Muse's built-in cap. */
     @SerialName("tool_name_cap") val toolNameCap: Int? = null,
-    /** Retired. The first LAN-share build (2026-10-22 to 24) wrote it on a node's relay to another machine's head. It
-     *  is read only so boot can name that relay with what replaces it (RetiredRelays), never acted on. */
-    @SerialName("forward_client_identity") val forwardClientIdentity: Boolean = false,
+    /** API-key Responses only. Absent preserves the profile selection of pre-existing tables. */
+    @SerialName("responses_profile") val responsesProfile: ApiKeyResponsesProfile? = null,
 ) {
+    /** Retired. Read only so [RetiredRelays] can name a first-generation LAN relay at boot. */
+    @SerialName("forward_client_identity")
+    public var forwardClientIdentity: Boolean = false
+        private set
+
     /** Wire compatibility only. The published 0.3.2 example used this key; rejecting it blocked upgrades.
      *  Responses providers apply their own ceilings, so the decoded value never enters the runtime policy. */
     @SerialName("effort_ceiling")

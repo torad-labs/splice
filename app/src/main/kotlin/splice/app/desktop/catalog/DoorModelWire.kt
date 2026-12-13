@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.models.AnthropicTiers
+import splice.models.catalog.CatalogModel
 
 /** One model-list format for every door path, carrying the provider's published properties. */
 internal class DoorModelWire(private val tiers: AnthropicTiers, private val newest: Map<String, String>) {
@@ -73,7 +74,8 @@ internal class DoorModelWire(private val tiers: AnthropicTiers, private val newe
         if (fact.reasoningLevels.isNotEmpty() && fact.source?.containsKey(THINKING_KEY) != true) {
             into.put(THINKING_KEY, thinking(fact))
         }
-        if (fact.source?.get(RUNTIME) == null || fact.source[RUNTIME] is JsonObject) into.put(RUNTIME, runtime(fact))
+        val supplied = fact.source?.get(RUNTIME)
+        if (supplied == null || supplied is JsonObject) into.put(RUNTIME, runtime(fact))
     }
 
     private fun thinking(fact: CatalogModel): JsonObject = buildJsonObject {

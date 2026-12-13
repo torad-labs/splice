@@ -153,7 +153,7 @@ export async function startTelemetry(m: Manifest, desk: OwnedDesk, repetition: n
   return { points, sample, setPhase: (p: TelemetryPoint['phase']) => { phase = p; }, start, pause,
     schema: async () => { const result = await control(desk, '/api/perf/schema'); return { sha256: hash(JSON.stringify(result.value)), bytes: result.bytes }; },
     summary: async (from: number, until: number) => {
-      const result = await control(desk, `/api/perf/summary?contract=1&head=bench&source=evidence&from=${from}&until=${until}`, { limit: 4 * 1024 ** 2, timeout_ms: 30000 });
+      const result = await control(desk, `/api/perf/summary?contract=1&head=bench&source=evidence&from=${from}&until=${until}`, { limit: 4 * 1024 ** 2, timeout_ms: 30000, diagnoseSummary: true });
       const v = result.value;
       if (v.query?.from_ms !== from || v.query?.until_ms !== until) throw new Error('summary_interval_changed');
       const comparison = v.comparison;

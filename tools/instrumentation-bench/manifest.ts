@@ -22,7 +22,7 @@ export interface Manifest {
   output_tokens_target: number; cache_state: 'cold' | 'warm'; objective_revision: string;
   objectives: { first_content_ms: number; completion_ms: number; queue_ms: number | null };
   load: { kind: 'concurrency' | 'arrival_rate'; value: number };
-  collection: { mode: 'minimal' | 'local'; exports: boolean; profiles: boolean; polling: { interval_ms: number; path: string } | null };
+  collection: { mode: 'minimal' | 'local'; evidence_settle_ms?: number; exports: boolean; profiles: boolean; polling: { interval_ms: number; path: string } | null };
   budgets: typeof budget;
   generator_limits: { max_inflight: number; max_iterations: number; timeout_ms: number; max_wire_bytes: number; max_schedule_delay_ms: number };
   target: { kind: 'direct' | 'proxy'; artifact_path?: string; launcher_sha256?: string };
@@ -47,7 +47,7 @@ export function validate(m: Manifest): Manifest {
   const fields = Object.keys(defaults()).concat('provenance', 'upstream', 'collector_fault', 'retained_history', 'java');
   requireValue(Object.keys(m).every(key => fields.includes(key)), 'unknown manifest field');
   if (m.java !== undefined) requireValue(m.java && typeof m.java === 'object' && Object.keys(m.java).every(k => ['executable', 'sha256'].includes(k)) && typeof m.java.executable === 'string' && isAbsolute(m.java.executable) && /^[a-f0-9]{64}$/.test(m.java.sha256), 'invalid java selection');
-  const nested: Record<string, string[]> = { objectives: ['first_content_ms', 'completion_ms', 'queue_ms'], load: ['kind', 'value'], collection: ['mode', 'exports', 'profiles', 'polling'], target: ['kind', 'artifact_path', 'launcher_sha256'], generator_limits: Object.keys(defaults().generator_limits), fixture: Object.keys(defaults().fixture) };
+  const nested: Record<string, string[]> = { objectives: ['first_content_ms', 'completion_ms', 'queue_ms'], load: ['kind', 'value'], collection: ['mode', 'exports', 'profiles', 'polling', 'evidence_settle_ms'], target: ['kind', 'artifact_path', 'launcher_sha256'], generator_limits: Object.keys(defaults().generator_limits), fixture: Object.keys(defaults().fixture) };
   for (const [key, allowed] of Object.entries(nested)) { const value = (m as unknown as Record<string, unknown>)[key]; requireValue(value && typeof value === 'object' && Object.keys(value).every(field => allowed.includes(field)), `unknown ${key} field`); }
   requireValue(['calibration', 'steady'].includes(m.experiment_stage ?? 'calibration'), 'invalid experiment_stage');
   if (m.experiment_stage === 'steady') requireValue(m.warmup_ms >= 10000 && m.duration_ms >= 30000 && m.repetitions >= 5, 'steady acceptance requires >=10s warmup, >=30s measured and >=5 repetitions; JIT stability still needs evidence');
@@ -85,6 +85,10 @@ export function validate(m: Manifest): Manifest {
   requireValue(['minimal', 'local'].includes(m.collection?.mode) && typeof m.collection.exports === 'boolean' && typeof m.collection.profiles === 'boolean', 'invalid collection');
   requireValue((!m.collection.exports && !m.collection.profiles) || m.role === 'candidate', 'exports/profiles require a candidate artifact with the declared adapters');
   requireValue(m.role !== 'baseline' || m.collection.mode === 'local', 'legacy baseline has no minimal collection toggle');
+  if (m.collection.evidence_settle_ms !== undefined) {
+    requireValue(m.role === 'candidate' && m.collection.mode === 'local' && !m.collection.profiles &&
+      bounded(m.collection.evidence_settle_ms, 1, 60000), 'invalid evidence settlement');
+  }
   if (m.collection.polling) requireValue(bounded(m.collection.polling.interval_ms, 10, 60000) && ['/health', '/mgmt/status', '/mgmt/usage', ...(m.role === 'candidate' ? ['/api/perf/runtime', '/api/perf/schema', '/api/perf/summary?contract=1'] : [])].includes(m.collection.polling.path), 'invalid polling route/interval');
   requireValue(['direct', 'proxy'].includes(m.target?.kind), 'invalid target kind');
   requireValue(m.target.kind === 'direct' ? m.role === 'direct' : m.role !== 'direct', 'role and target disagree');

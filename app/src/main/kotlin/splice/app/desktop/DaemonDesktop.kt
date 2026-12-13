@@ -12,7 +12,6 @@ package splice.app.desktop
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splice.app.desktop.catalog.CatalogBuild
 import splice.app.desktop.catalog.CatalogFile
 import splice.app.desktop.catalog.DesktopCodeWindows
 import splice.app.desktop.catalog.DesktopLineup
@@ -77,7 +76,7 @@ internal class DaemonDesktop(
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)
 
-    /** Opt-in per-provider model serving policy for `/door/v1/models` (defaults to serving all models). */
+    /** Opt-in per-provider model serving policy for `/door/v1/models` (defaults to latest per family). */
     val modelPolicies = GatewayModelPolicyStore(statePaths.stateDir, log)
 
     /** Which program each Desktop session runs on, by model prefix, for every provider in splice.toml and Antigravity
@@ -158,7 +157,7 @@ internal class DaemonDesktop(
         poolRosters: PoolCatalogRosters,
     ) {
         val machine = ShareMachine(log).name()
-        val catalog = PublishedCatalog(CatalogBuild(), CatalogFile(statePaths.modelCatalogFile, log), io)
+        val catalog = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), io)
         val pools = DoorPoolModels(topology.providers, poolRosters)
         val lineups = DesktopProviders(
             providers,
@@ -259,8 +258,7 @@ internal class DaemonDesktop(
 
     override suspend fun gatewayModels(): List<GatewayModel> {
         val lineup = lineups?.lineup() ?: return emptyList()
-        return DoorCatalog(lineup, topology.desktop).served
-            .distinctBy { it.desktopId }
+        return DoorCatalog(lineup, topology.desktop).door
             .map { GatewayModel(it.desktopId, it.fact.label, it.provider.key) }
     }
 

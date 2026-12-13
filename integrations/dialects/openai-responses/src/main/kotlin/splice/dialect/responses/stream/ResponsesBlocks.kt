@@ -1,7 +1,7 @@
 // PORT-OF: ResponsesStreamTranslator.kt @ f875801 — invariants unchanged: BlockState is per-block
 // wire-cursor state, stored/looked up by wire index only, never compared by value; ToolSalvage
 // tracks tool blocks still OPEN at a mid-stream tear for re-anchor eligibility.
-package splice.dialect.responses.request
+package splice.dialect.responses.stream
 
 import splice.core.index.WireBlockIndex
 

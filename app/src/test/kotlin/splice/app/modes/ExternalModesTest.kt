@@ -134,6 +134,15 @@ class ExternalModesTest {
     }
 
     @Test
+    fun `a pinned archive cannot register a provider inherited from the daemon`(@TempDir root: Path) {
+        val fixture = ModFixture(root)
+        val bytes = modJar(extraProvider = PinnedDemoMode::class.java.name)
+        fixture.store("parent.jar", bytes)
+        fixture.config(modRow("parent", "path", "parent.jar", pin(bytes)))
+        fixture.assertRefuses("mods.jar[1]", "service provider is not defined in its mod archive")
+    }
+
+    @Test
     fun `restart refuses a missing mod before stopping anything`(@TempDir root: Path) {
         val fixture = ModFixture(root)
         fixture.store("other.jar", modJar())
@@ -355,7 +364,7 @@ class ExternalModesTest {
     }
 }
 
-private class ModFixture(private val root: Path) {
+internal class ModFixture(private val root: Path) {
     val state: Path = root.resolve("state")
     private val config = root.resolve("splice.toml")
     val env = EnvReader {
@@ -389,20 +398,21 @@ private class ModFixture(private val root: Path) {
     }
 }
 
-private fun modRow(name: String, source: String, location: String, pin: String) = """
+internal fun modRow(name: String, source: String, location: String, pin: String) = """
     [[mods.jar]]
     name = "$name"
     $source = "$location"
     sha256 = "$pin"
 """.trimIndent() + "\n"
 
-private fun pin(bytes: ByteArray): String =
+internal fun pin(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 private fun modJar(
     name: String = "demo",
     message: String = "from the pinned archive",
     extras: Map<String, ByteArray> = emptyMap(),
+    extraProvider: String = "",
 ): ByteArray {
     val original = "splice/app/modes/PinnedDemoMode"
     val packed = "splice/app/modes/PackedDemoMode"
@@ -410,7 +420,8 @@ private fun modJar(
     val bytes = ByteArrayOutputStream()
     JarOutputStream(bytes).use { jar ->
         jar.put("splice-modes/index", "$name\n".toByteArray())
-        jar.put("META-INF/services/splice.modes.api.Mode", "${packed.replace('/', '.')}\n".toByteArray())
+        val providers = "${packed.replace('/', '.')}\n$extraProvider\n"
+        jar.put("META-INF/services/splice.modes.api.Mode", providers.toByteArray())
         jar.put(
             "splice-modes/$name/mode.toml",
             """
@@ -444,7 +455,7 @@ private fun relocateDemo(bytes: ByteArray, original: String, packed: String): By
     return bytes
 }
 
-private fun JarOutputStream.put(name: String, bytes: ByteArray) {
+internal fun JarOutputStream.put(name: String, bytes: ByteArray) {
     putNextEntry(JarEntry(name).apply { time = 0 })
     write(bytes)
     closeEntry()

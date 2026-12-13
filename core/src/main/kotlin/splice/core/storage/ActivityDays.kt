@@ -244,8 +244,17 @@ private val DAY_FILE = Regex(
 public class DayFileStores(private val dir: Path) {
     /** None when [dir] does not exist; a directory that cannot be listed throws why (V4-286). */
     @Throws(IOException::class)
-    public fun prefixes(): Set<String> =
-        DirectoryEntries.of(dir)
-            .mapNotNull { file -> DAY_FILE.matchEntire(file.fileName.toString())?.groupValues?.get(1) }
-            .toSet()
+    public fun prefixes(): Set<String> = owners(emptySet())
+
+    /** Day files identify older stores. A configured store's stable mutation lock keeps its identity
+     *  even after a purge or expiry removes the last day. Never treat unrelated locks as data to purge. */
+    @Throws(IOException::class)
+    public fun owners(configured: Set<String>): Set<String> = DirectoryEntries.of(dir).mapNotNull { file ->
+        val name = file.fileName.toString()
+        if (name.endsWith(DAY_LOCK_SUFFIX)) {
+            name.removeSuffix(DAY_LOCK_SUFFIX).takeIf { it in configured }
+        } else {
+            DAY_FILE.matchEntire(name)?.groupValues?.get(1)
+        }
+    }.toSet()
 }

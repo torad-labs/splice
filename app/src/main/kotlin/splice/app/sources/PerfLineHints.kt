@@ -3,27 +3,27 @@
 package splice.app.sources
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire
+import splice.core.perf.PerfRowWire.TS
 
 internal object PerfLineHints {
     /** The writer's own row shape: ts first, unquoted. Only a rejection hint, never row authority. */
-    val ownRow = Regex("""^\{"ts":(\d+)[,}]""")
+    val ownRow = Regex("""^\{"$TS":(\d+)[,}]""")
 
-    fun dropsIn(obj: JsonObject): Long? = (obj[PerfKeys.ASYNC_IO_DROPS] as? JsonPrimitive)?.longOrNull
+    fun dropsIn(obj: JsonObject): Long? = PerfRowWire.legacyNumber(obj[PerfKeys.ASYNC_IO_DROPS])
 
-    fun tsIn(obj: JsonObject): Long? = (obj["ts"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+    fun tsIn(obj: JsonObject): Long? = PerfRowWire.number(obj[TS])
 
     /** The writer's row start with a model that is not empty: ts, model and outcome come first in every released
      *  shape, and a legacy probe row has the empty model its body gives (v0.3.0 to v0.3.2). */
-    private val namedModel = Regex("""^\{"ts":\d+,"model":"[^"]""")
+    private val namedModel = Regex("""^\{"$TS":\d+,"${PerfRowWire.Text.MODEL.key}":"[^"]""")
 
     /** A skipped line that carries the cumulative drops counter (any JSON spacing): a candidate. */
     private val dropsField = Regex(""""${PerfKeys.ASYNC_IO_DROPS}"\s*:\s*-?\d""")
 
     // Only empty-model candidates pay for parsing before the cutoff; JSON remains the authority.
-    private val emptyModel = Regex(""""model"\s*:\s*""""")
+    private val emptyModel = Regex(""""${PerfRowWire.Text.MODEL.key}"\s*:\s*""""")
 
     fun carriesDrops(line: String): Boolean = dropsField.containsMatchIn(line)
 

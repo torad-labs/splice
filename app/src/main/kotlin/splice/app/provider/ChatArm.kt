@@ -19,6 +19,7 @@ import splice.app.server.UpstreamPools
 import splice.core.auth.Credentials
 import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.SlotAffinity
@@ -99,7 +100,7 @@ internal class ChatArm(
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
-        if (ctx.head.servedByGateway) registerNativeChat(ctx, ready)
+        if (ctx.head is ServingSelection.Gateway) registerNativeChat(ctx, ready)
         return Wired(configured, auth, accounts)
     }
 

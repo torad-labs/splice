@@ -32,7 +32,7 @@ import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvi
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.credentials.HeldToken
-import splice.upstream.credentials.RenewalStage
+import splice.upstream.credentials.RefreshExchange
 import splice.upstream.credentials.RenewalWindows
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Path
@@ -72,7 +72,9 @@ public class KimiAuthProvider(
         clock,
         log,
         prefetchScope,
-        RenewalStage { prior -> store.refreshLocked(prior) },
+        RefreshExchange(refreshCall, { it.accessToken }) {
+            store.renewalPair { _, fresh, _ -> persistGranted(fresh) }
+        },
     )
 
     // The plan-tier probe and the auth-file shaper moved to KimiOAuth with the rest of the kimi
@@ -83,8 +85,6 @@ public class KimiAuthProvider(
         clock,
         KimiAuthStore.SynthesizeExpiry { synthesizeExpiry(it) },
         log,
-        KimiAuthStore.PersistGranted { persistGranted(it) },
-        refreshCall,
         renewal.text,
     )
 

@@ -21,8 +21,8 @@ import splice.core.model.DiscoveryRow
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.util.JsonWire
 import splice.head.turn.TurnDriver
-import splice.head.wire.WIRE_TAP_OFF
 import splice.head.wire.WireTap
+import splice.head.wire.WireTapOff
 import splice.upstream.Provider
 import splice.upstream.retry.InflightGate
 
@@ -89,7 +89,7 @@ internal class HeadDiagnostics(
      *  reader would take for "nothing was sent". */
     fun wireJson(last: Int): String? = wireTap?.json(provider.key, last)
 
-    fun wireOffJson(): String = WIRE_TAP_OFF.replace("KEY", provider.key)
+    fun wireOffJson(): String = WireTapOff.json(provider.key)
 
     fun modelsJson(): String {
         // EVERY catalog model gets a discovery row, including the pinned one — Claude Code needs

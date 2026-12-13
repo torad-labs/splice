@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit
 // why: day telemetry cannot park the shared file lane behind a wedged process indefinitely.
 private const val DAY_MUTATION_WAIT_MS = 1_000L
 
+internal const val DAY_LOCK_SUFFIX: String = ".days.lock"
+
 // why: a ten-millisecond poll bounds same-JVM and cross-process contention overhead.
 private const val DAY_MUTATION_POLL_MS = 10L
 
@@ -39,7 +41,7 @@ internal class DayMutationLock(
     prefix: String,
     private val directory: DayDirectoryLock? = DayDirectoryLock(dir),
 ) {
-    private val file = dir.toAbsolutePath().normalize().resolve("$prefix.days.lock")
+    private val file = dir.toAbsolutePath().normalize().resolve("$prefix$DAY_LOCK_SUFFIX")
 
     inline fun <T> withLock(crossinline action: () -> T): T {
         val shared = directory

@@ -5,10 +5,8 @@ import splice.accounts.signin.ConsoleAccounts
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginStatus
-import splice.app.cli.auth.LoginCommand
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
-import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
@@ -37,14 +35,13 @@ internal class ConsoleAccountsImpl(
     },
 ) : ConsoleAccounts {
     override suspend fun startLogin(headKey: String, label: String?, restart: HeadRestart): LoginStart {
-        val topology = topologies.read()
-        val provider = provider(headKey, topology) ?: return LoginStart.UnknownHead
-        val command = provider.auth.isCommand
-        if (!AuthKindRegistry.isOAuth(provider.auth.kind) && !command) {
-            return LoginStart.UnsupportedAuthKind(provider.auth.kind)
+        val attempt = loginTarget(headKey, label) ?: return LoginStart.UnknownHead
+        val auth = attempt.provider.auth
+        if (!AuthKindRegistry.isOAuth(auth.kind) && !auth.isCommand) {
+            return LoginStart.UnsupportedAuthKind(auth.kind)
         }
-        // custom-provider (cp-login): a command sign-in leaves its key in the daemon's memory, so no head restarts for it
-        return LoginStart.Started(sessions.start(headKey, provider, topology, label, restart.takeUnless { command }))
+        // A command sign-in leaves its key in the daemon's memory, so no head restarts for it.
+        return LoginStart.Started(sessions.start(attempt, restart.takeUnless { auth.isCommand }))
     }
 
     override fun pollLogin(id: String): LoginStatus? = sessions.poll(id)
@@ -108,7 +105,7 @@ internal class ConsoleAccountsImpl(
      *  touched, until a running provider can follow its logins. */
     private fun loginsFixed(headKey: String, label: String, restart: HeadRestart): AccountMutation? {
         val fixed = !restart.followsLogins &&
-            provider(headKey, topologies.read())?.auth?.kind?.let(AuthKindRegistry::isOAuth) == true
+            loginTarget(headKey)?.provider?.auth?.kind?.let(AuthKindRegistry::isOAuth) == true
         return if (!fixed) {
             null
         } else {
@@ -122,10 +119,10 @@ internal class ConsoleAccountsImpl(
 
     /** A configured head with another auth kind keeps its own refusal; it is not an unknown head. */
     private inline fun onOAuthHead(headKey: String, block: (OAuthTarget) -> Unit): AccountMutation {
-        val provider = provider(headKey, topologies.read()) ?: return AccountMutation.UnknownHead
+        val provider = loginTarget(headKey)?.provider ?: return AccountMutation.UnknownHead
         val kind = AuthKindRegistry.from(provider.auth.kind) as? AuthKind.OAuth
             ?: return AccountMutation.UnsupportedAuthKind(provider.auth.kind)
-        return mutate { block(OAuthTarget(kind, LoginCommand().oauthAuthPath(provider))) }
+        return mutate { block(OAuthTarget(kind, LoginFiles.oauthAuthPath(provider))) }
     }
 
     // inline: the two mutation sites share a refusal boundary without allocating a callback port.
@@ -138,11 +135,13 @@ internal class ConsoleAccountsImpl(
 
     /** The provider [headKey] signs in to: a head's, or the one the gateway serves under that key with no head
      *  (control-acts-by-provider), whose logins are filed by its provider exactly as a head's are. */
-    private fun provider(headKey: String, topology: Topology): ProviderConfig? {
+    private fun loginTarget(headKey: String, label: String? = null): LoginAttempt? {
+        val topology = topologies.read()
         val providerKey = topology.heads[headKey]?.provider ?: BooksKeys(topology).providerOf(headKey) ?: return null
-        return topology.providers[providerKey]
+        val provider = topology.providers[providerKey] ?: return null
+        return LoginAttempt(providerKey, provider, label, headKey)
     }
 }
 
-/** Reuses the CLI's credential path resolution, including the configured/default-file precedence. */
+/** Account mutations target the same file as sign-in. */
 private data class OAuthTarget(val kind: AuthKind.OAuth, val primaryFile: Path)

@@ -7,6 +7,7 @@
 package splice.app.cli.auth
 
 import splice.accounts.status.CredentialPresence
+import splice.app.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.client.wrap.WrappedHead
 import splice.core.config.InstallPaths
@@ -20,7 +21,6 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.launch.wrap.WrappedClaudeLaunch
-import splice.oauth.OAuthLoginAccount
 import java.nio.file.Files
 
 /** The CLI's sign-in facts and prompts, held as a collaborator like LoginIo was (Kotlin style law,
@@ -31,18 +31,20 @@ internal class CliSignIn {
 
     /** THE RECEIPT (2026-08-01). /login runs detached, so stdout is lost; one line on disk is
      *  the only channel the head's /login hook can read back. Written for both outcomes. */
-    internal fun writeLoginOutcome(headKey: String, ok: Boolean, account: OAuthLoginAccount? = null) {
-        val persistedLabel = if (ok) account?.persistedLabel() else null
-        LoginOutcomeFile.write(StatePaths().stateDir, headKey, outcomeText(headKey, ok, persistedLabel))
+    internal fun writeLoginOutcome(headKey: String, result: SignInResult) {
+        LoginOutcomeFile.write(StatePaths().stateDir, headKey, outcomeText(headKey, result))
     }
 
     /** A labeled account is discovered when the head is assembled (ManagedHeadFactory), so it is on
      *  disk now and in the pool after the next restart: the receipt says that, never "using". */
-    internal fun outcomeText(headKey: String, ok: Boolean, label: String?): String = when {
-        ok && label != null ->
-            "signed in as '$label' and saved beside the primary. It joins this head's pool after `splice restart`."
-        ok -> "signed in; this session is using the new credentials."
-        else -> "sign-in did not complete. Run `$headKey login` in a terminal to see why."
+    internal fun outcomeText(headKey: String, result: SignInResult): String = when (result) {
+        is SignInResult.SignedIn -> if (result.label == null) {
+            "signed in; this session is using the new credentials."
+        } else {
+            "signed in as '${result.label}' and saved beside the primary. " +
+                "It joins this head's pool after `splice restart`."
+        }
+        is SignInResult.Failed -> "sign-in did not complete. Run `$headKey login` in a terminal to see why."
     }
 
     // Masked read into ~/.config/splice/keys.toml — the key never hits shell history, ps, or a

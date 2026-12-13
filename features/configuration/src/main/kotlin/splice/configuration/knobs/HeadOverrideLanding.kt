@@ -1,7 +1,7 @@
 // NEW: Nov 21, 2026 — split from HeadOverrideWrite.kt along its seam: where a per-command write lands is decided here,
 // and the write and its reply stay there.
 //
-// gateway-no-heads: a knob a turn is served by (providerCarriedKnobs) is the provider's, since the gateway serves a
+// A knob shared by commands is the provider's, since the gateway serves a
 // provider with no head. It lands in `[providers.<key>.overrides]`, where the gateway and every command on that
 // provider read it, and leaves the command's own table, where a stale value would disagree with it. A display or trace
 // knob is the command's own and lands in `[heads.<key>.overrides]`.
@@ -19,7 +19,7 @@ internal class HeadOverrideLanding(current: Topology, val head: String, wanted: 
     /** The command's provider. */
     val provider: String = held.provider
 
-    /** The knobs of this write the provider takes; none where splice.toml holds no such provider. */
+    /** Use the same scope index as migration: a null clears even a pinned value left in the provider's table. */
     val carried: Set<String> =
         wanted.keys.filterTo(LinkedHashSet()) { source != null && knobsByKey[it] in providerCarriedKnobs }
 

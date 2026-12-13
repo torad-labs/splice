@@ -61,7 +61,7 @@ internal class GatewaySnapshot {
                     }
                 }
             }
-            put("door_models_preview", previewJson(lineup))
+            put("door_models_preview", previewJson(lineup, catalog))
         }
     }
 
@@ -175,8 +175,8 @@ internal class GatewaySnapshot {
         }
     }
 
-    private fun previewJson(lineup: DesktopLineup): JsonArray = buildJsonArray {
-        gatewayModels.of(lineup).forEach { model ->
+    private fun previewJson(lineup: DesktopLineup, catalog: DoorCatalog): JsonArray = buildJsonArray {
+        gatewayModels.of(lineup, catalog).forEach { model ->
             addJsonObject {
                 put("id", model.id)
                 put("display_name", model.displayName)
@@ -186,7 +186,7 @@ internal class GatewaySnapshot {
     }
 
     private fun labelFor(catalog: DoorCatalog, selector: String): String? =
-        (catalog.discovered + catalog.discoveredDesktopOnly)
+        (catalog.gateway.discovered + catalog.desktopOnly.discovered)
             .firstOrNull { model ->
                 model.gatewayId == selector || model.desktopId == selector || model.rows.any { it.model == selector }
             }

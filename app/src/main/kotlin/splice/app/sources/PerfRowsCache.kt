@@ -2,12 +2,12 @@
 package splice.app.sources
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.longOrNull
 import splice.app.sources.dense.PerfCachedEntry
 import splice.app.sources.dense.PerfDenseCodec
 import splice.app.sources.dense.PerfDenseEntries
 import splice.app.sources.dense.PerfEntryFactory
 import splice.app.sources.dense.PerfLinkedEntries
+import splice.core.perf.PerfRowWire
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -81,10 +81,7 @@ internal class PerfRowsCache(
 
     fun fields(obj: JsonObject): PerfNumericFields {
         val builder = PerfNumericBuilder(names)
-        obj.forEach { (key, value) ->
-            val number = (value as? kotlinx.serialization.json.JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-            if (number != null) builder.put(key, number)
-        }
+        PerfRowWire.forEachNumber(obj, builder::put)
         return builder.fields()
     }
 

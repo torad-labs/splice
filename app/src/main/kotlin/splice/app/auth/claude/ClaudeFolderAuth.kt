@@ -23,7 +23,6 @@ import splice.core.auth.AccountRef
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
-import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
@@ -152,8 +151,7 @@ internal class ClaudeFolderAuth(
                 }
                 RefreshOutcome.Refreshed(Credentials.Bearer(rotated.accessToken))
             }
-            is RefreshAttempt.InvalidGrant -> RefreshOutcome.Rejected(INVALID_GRANT_REASON)
-            is RefreshAttempt.Denied -> RefreshOutcome.Rejected(attempt.detail)
+            is RefreshAttempt.Refusal -> attempt.rejection
             is RefreshAttempt.Unavailable -> RefreshOutcome.Unavailable(attempt.detail)
         }
     }

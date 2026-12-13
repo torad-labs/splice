@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.signin.LoginFailure
+import splice.app.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
@@ -24,11 +26,12 @@ class LoginReceiptTest {
 
     @Test
     fun `the labeled login receipt says saved-for-restart, never using`() {
-        val labeled = CliSignIn().outcomeText("claudex", ok = true, label = "work")
+        val labeled = CliSignIn().outcomeText("claudex", SignInResult.SignedIn("work"))
         assertTrue(labeled.contains("signed in as 'work'") && labeled.contains("splice restart"), labeled)
         assertFalse(labeled.contains("using"), "the labeled account is not what this session uses: $labeled")
-        assertTrue(CliSignIn().outcomeText("claudex", ok = true, label = null).contains("using the new credentials"))
-        assertTrue(CliSignIn().outcomeText("claudex", ok = false, label = "work").contains("claudex login"))
+        assertTrue(CliSignIn().outcomeText("claudex", SignInResult.SignedIn()).contains("using the new credentials"))
+        val failed = SignInResult.Failed(LoginFailure.NOT_COMPLETED)
+        assertTrue(CliSignIn().outcomeText("claudex", failed).contains("claudex login"))
     }
 
     // Which label a login records (the token-shaped one, collision suffix and all) is oauth's
@@ -51,7 +54,7 @@ class LoginReceiptTest {
         assertNotEquals("auto", persisted)
 
         UserHome.within(dir) {
-            CliSignIn().writeLoginOutcome("codex", ok = true, account = account)
+            CliSignIn().writeLoginOutcome("codex", SignInResult.SignedIn(persisted))
             val receipt = requireNotNull(LoginOutcomeFile.consume(StatePaths().stateDir, "codex"))
             assertTrue(receipt.contains("signed in as '$persisted'"), receipt)
             assertFalse(receipt.contains("'auto'"), receipt)

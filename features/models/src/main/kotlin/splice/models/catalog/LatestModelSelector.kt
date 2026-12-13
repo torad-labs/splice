@@ -2,7 +2,7 @@
 // Groups a provider's discovered model IDs by model family (preserving namespace, tier, and functional variants like
 // -mini, -codex, -reasoning, -highspeed, -contributor, -256k while separating version numbers, date stamps, and
 // prerelease tags) and picks the single newest model ID in each family.
-package splice.app.desktop.catalog
+package splice.models.catalog
 
 import splice.core.model.ModelTierSuffix
 

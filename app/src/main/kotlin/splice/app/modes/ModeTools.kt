@@ -11,14 +11,12 @@ import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
-import splice.modes.api.ModeCaller
 import splice.modes.api.ModeKind
-import splice.modes.api.ModeSession
 
 /** Head [head]'s door modes, read from [modes] on every request, so a switch reaches the next one. */
 internal class ModeTools(private val modes: DaemonModes, private val head: String) : AgentToolPort {
     override fun offer(session: AgentSession): AgentOffer {
-        val caller = ModeCaller.entries.firstOrNull { it.wire == session.caller } ?: return AgentOffer()
+        val caller = ModeSessions.caller(session.caller) ?: return AgentOffer()
         val on = modes.offered(head, caller)
         val tools = on.flatMap { mode ->
             mode.tools.map { AgentOfferedTool(it.offeredAs, it.description, it.schema, "${mode.name}: ${it.name}") }
@@ -31,13 +29,7 @@ internal class ModeTools(private val modes: DaemonModes, private val head: Strin
             found.manifest.kind == ModeKind.DOOR && found.tools.any { it.offeredAs == tool }
         } ?: return AgentToolAnswer("splice has no mode tool $tool", error = true)
         val name = mode.tools.first { it.offeredAs == tool }.name
-        val caller = ModeCaller.entries.firstOrNull { it.wire == session.caller } ?: ModeCaller.HEAD
-        val call = ModeCall(
-            name,
-            input,
-            ModeSession(session.id, session.folder, session.head, session.model, caller),
-            modes.store(mode.name),
-        )
+        val call = ModeCall(name, input, ModeSessions.from(session), modes.store(mode.name))
         return when (val run = ModeFailure.run(mode.name) { mode.handler.answer(call) }) {
             is ModeRun.Threw -> AgentToolAnswer(run.said, error = true)
             is ModeRun.Done -> when (val answer = run.value) {

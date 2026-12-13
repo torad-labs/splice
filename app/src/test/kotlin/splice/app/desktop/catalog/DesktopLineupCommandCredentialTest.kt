@@ -75,7 +75,6 @@ class DesktopLineupCommandCredentialTest {
 
     private fun buildProviders(tmp: Path, provider: ServedProvider): DesktopProviders {
         val published = PublishedCatalog(
-            CatalogBuild(),
             CatalogFile(tmp.resolve("model-catalog.json"), LogSink {}),
             Dispatchers.IO,
         )

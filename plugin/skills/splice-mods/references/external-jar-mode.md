@@ -51,7 +51,7 @@ dependencies {
 
 ### Classloader & archive constraints
 
-- `ModJarClassLoader` is **parent-first**: the daemon's classpath always wins (`splice.modes.api.*`, `splice.core.*`, `kotlinx.serialization.json.*`, Kotlin stdlib).
+- Class loading is **parent-first**: the daemon's classpath always wins (`splice.modes.api.*`, `splice.core.*`, `kotlinx.serialization.json.*`, Kotlin stdlib).
 - **Forbidden entries:** Do NOT include any class or resource under `splice/core/` or `splice/modes/api/` (boot refuses the JAR).
 - **No `Class-Path`:** Manifest `Class-Path` is rejected. Bundle any third-party libraries that the daemon does not provide inside the pinned JAR (relocate if a private version differs from the daemon's).
 - **Size limits:** Max **32 MiB** on disk (raw JAR bytes) and **64 MiB** expanded across all entries.
@@ -59,6 +59,10 @@ dependencies {
 - Multi-release JARs (`META-INF/versions/<N>/...`) are supported.
 
 ## 3. Kotlin API Contracts (`splice.modes.api.*`)
+
+Depend on the handler interfaces and their input and result types, including the team server's
+`splice.core.server.ModRequest`, `ModCaller` and `ModResponse`. The daemon's catalog, manifest readers
+and loading classes are not handler API. An existing unversioned JAR needs no version marker.
 
 ### `Mode`
 
@@ -91,8 +95,8 @@ data class ModeSession(
 enum class ModeCaller(val wire: String) { DOOR("door"), HEAD("head"), DESKTOP("desktop") }
 ```
 
-- **`ModeSession.caller` is nullable since 0.7.0.** For an `mcp` mode, a request that sends no `X-Splice-Caller` header (e.g., an operator tool or host reading a page) arrives with `caller == null`. Always handle `null`.
-- For `kind = "mcp"`, `session.id` is the client's MCP session id (not `/api/sessions`), and `folder` / `model` are not carried by MCP transport.
+- **Since 0.7.0**, a missing or unrecognized caller (including an absent `X-Splice-Caller`) is `null`, not `HEAD`. The JVM signature of `getCaller()` is unchanged. Older binaries still link across this change, but a direct dereference on a callerless tool call yields an error result naming `NullPointerException`. Use `call.session.caller?.wire` and handle the unknown case explicitly. If the handler needs changing, rebuild it and update the SHA-256 pin.
+- For `kind = "mcp"`, `session.id` is the client's MCP session id (not `/api/sessions`); absent id and head are empty strings, `folder` is null and `model` is empty. This is independent of the authenticated, non-null team server `ModRequest.caller`.
 - **Security rule:** `X-Splice-Caller` is client-supplied and any holder of the MCP access key can set any value. Never make security decisions based on `session.caller`.
 
 ### `ModeHooks`

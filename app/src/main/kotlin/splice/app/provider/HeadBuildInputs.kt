@@ -21,6 +21,8 @@ import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
+import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
@@ -54,7 +56,11 @@ internal class HeadBuildInputs(
         override suspend fun awaitCurrent(key: String) = discovered.awaitCurrent(key)
     }
 
-    private fun modelSource(key: String, head: HeadConfig, provider: ProviderConfig): HeadDiscoveredModels = when {
+    private fun modelSource(
+        key: String,
+        head: ServingSelection,
+        provider: ProviderConfig,
+    ): HeadDiscoveredModels = when {
         !provider.isLocal || discovered.rosterFor(key).authoritative -> discovered
         provider.discovery.enabled(provider, head) -> localModels
         else -> localWindowModels
@@ -94,7 +100,7 @@ internal class HeadBuildInputs(
     /** The runtime's served rows for [key]'s head, asked the way boot asks (one sequence, [LocalProbeInputs.check]). */
     private fun askRuntime(
         key: String,
-        head: HeadConfig,
+        head: ServingSelection,
         provider: ProviderConfig,
         headCfg: SpliceConfig,
     ): LocalRowsCheck {
@@ -137,12 +143,49 @@ internal class HeadBuildInputs(
         head: HeadConfig,
         providerCfg: ProviderConfig,
         legacyKnobsGovern: Boolean = true,
-        configKey: String? = key,
-    ): ProviderBuild {
-        val headCfg = config.getConfig(configKey)
-        val resolvedHead = (if (legacyKnobsGovern) resolveHeadConfig(head, providerCfg, headCfg) else head)
-            .servedOn(providerCfg)
-        val resolvedProvider = if (legacyKnobsGovern) resolveProviderConfig(providerCfg, headCfg) else providerCfg
+    ): ProviderBuild = build(headInputs(key, head, providerCfg, legacyKnobsGovern))
+
+    /** A gateway route has a provider layer but no head on which legacy port or pin knobs can act. */
+    internal fun gatewayContext(key: String, route: GatewayProviderRoute, layer: String): ProviderBuild =
+        build(Inputs(key, route.selection, route.provider, config.getConfig(layer), layer))
+
+    private fun headInputs(
+        key: String,
+        head: HeadConfig,
+        providerCfg: ProviderConfig,
+        legacyKnobsGovern: Boolean,
+    ): Inputs {
+        val cfg = config.getConfig(key)
+        val declared = if (legacyKnobsGovern) resolveHeadConfig(head, providerCfg, cfg) else head
+        val provider = if (legacyKnobsGovern) resolveProviderConfig(providerCfg, cfg) else providerCfg
+        return Inputs(key, declared.servedOn(providerCfg), provider, cfg, key)
+    }
+
+    private data class Inputs(
+        val key: String,
+        val head: ServingSelection,
+        val provider: ProviderConfig,
+        val cfg: SpliceConfig,
+        val configKey: String,
+    ) {
+        fun catalog(served: ProviderConfig, source: HeadDiscoveredModels): ModelCatalog {
+            val roster = source.rosterFor(key)
+            return served.catalogFor(
+                head,
+                cfg.contextWindowOverride,
+                roster.models,
+                roster.live,
+                publishedOnly = roster.authoritative,
+            )
+        }
+    }
+
+    private fun build(inputs: Inputs): ProviderBuild {
+        val key = inputs.key
+        val resolvedHead = inputs.head
+        val resolvedProvider = inputs.provider
+        val headCfg = inputs.cfg
+        val configKey = inputs.configKey
         val source = modelSource(key, resolvedHead, resolvedProvider)
         val staticLocal = resolvedProvider.isLocal && !source.rosterFor(key).authoritative
         val localRows = if (staticLocal && resolvedProvider.baseUrl.isNotBlank()) {
@@ -161,14 +204,15 @@ internal class HeadBuildInputs(
             totalCap = headCfg.upstreamTimeoutMs.milliseconds,
             stallReanchor = stallReanchorFor(resolvedProvider, headCfg),
         )
-        val catalog = catalogFor(key, head, providerCfg, legacyKnobsGovern, configKey)
+        val served = servedWindows.applied(resolvedHead.provider, key, resolvedProvider)
+        val catalog = inputs.catalog(served, source)
         val selection = resolvedHead.takeIf { it.selectsFirstModel || catalog.client.publishedOnly }
         return ProviderBuild(
             key = key,
-            head = selection?.copy(pinnedModel = catalog.pinnedModel) ?: resolvedHead,
+            head = selection?.resolved(pinnedModel = catalog.pinnedModel) ?: resolvedHead,
             // cp-window: the provider with its served window, so every catalog built from it later
             // (LiveRosterCatalog) keeps the window it really serves
-            providerCfg = servedWindows.applied(head.provider, key, resolvedProvider),
+            providerCfg = served,
             catalog = catalog,
             faultPlan = UpstreamFaultPlan(
                 watchdog = built,
@@ -201,21 +245,10 @@ internal class HeadBuildInputs(
         head: HeadConfig,
         providerCfg: ProviderConfig,
         legacyKnobsGovern: Boolean = true,
-        configKey: String? = key,
     ): ModelCatalog {
-        val headCfg = config.getConfig(configKey)
-        val resolvedHead = (if (legacyKnobsGovern) resolveHeadConfig(head, providerCfg, headCfg) else head)
-            .servedOn(providerCfg)
-        val effective = effectiveProvider(key, providerCfg, legacyKnobsGovern)
-        val resolvedProvider = servedWindows.applied(head.provider, key, effective)
-        val roster = modelSource(key, resolvedHead, resolvedProvider).rosterFor(key)
-        return resolvedProvider.catalogFor(
-            resolvedHead,
-            headCfg.contextWindowOverride,
-            roster.models,
-            roster.live,
-            publishedOnly = roster.authoritative,
-        )
+        val inputs = headInputs(key, head, providerCfg, legacyKnobsGovern)
+        val served = servedWindows.applied(head.provider, key, inputs.provider)
+        return inputs.catalog(served, modelSource(key, inputs.head, served))
     }
 
     /** The provider head [key]'s turns dial — the legacy knob remap applied exactly as

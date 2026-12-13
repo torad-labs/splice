@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.AuthKind
 import splice.provider.kimi.KimiOAuth
 import splice.upstream.Waiter
 import java.net.InetSocketAddress
@@ -38,7 +39,7 @@ class DeviceLoginObserverTest {
     }
 
     /** [complete] is the link carrying the code, as Kimi and Meta send it, or "" for a provider that sends none. */
-    private fun serving(tokenBody: String, complete: String = ""): HttpServer {
+    private fun serving(tokenBody: String, complete: String = "", status: Int = 200): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/device") { ex ->
             val body = """
@@ -51,7 +52,7 @@ class DeviceLoginObserverTest {
         }
         server.createContext("/token") { ex ->
             val body = tokenBody.toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.sendResponseHeaders(status, body.size.toLong())
             ex.responseBody.use { it.write(body) }
         }
         server.start()
@@ -91,6 +92,21 @@ class DeviceLoginObserverTest {
             ),
             authPath = authPath,
         )
+    }
+
+    @Test
+    fun `a failed device poll reports the HTTP status without echoing provider text or codes`(@TempDir tmp: Path) {
+        val account = OAuthLoginAccount(AuthKind.KimiOAuth, primary = true, label = null)
+        val server = serving("""{"error":"private-code","error_description":"private-body"}""", status = 400)
+        val spec = specFor(server, tmp.resolve("auth.json")).copy(account = account)
+        try {
+            val flow = DeviceLoginFlow(TerminalOutput {}, RecordingBrowserOpener())
+            assertFalse(runBlocking { flow.run(spec, Waiter {}, RecordingObserver()) })
+            assertEquals("device login failed (HTTP 400)", account.refusal())
+            assertFalse(Files.exists(spec.authPath))
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

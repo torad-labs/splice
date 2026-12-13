@@ -24,7 +24,6 @@ import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.process.LaunchOwners
 import splice.core.util.LogSink
-import splice.head.trace.TraceDirPort
 import splice.head.trace.TraceSessionSent
 import splice.sessions.http.ActivitySource
 import splice.sessions.http.ConfigSessionSettings
@@ -129,7 +128,7 @@ internal class SessionsWiring(
         val dir = config.statePaths.stateDir.resolve(SEEN_SESSIONS_DIR)
         RecordedSessions(it, SeenSessions(dir, KeptHistory { config.getConfig().historyWindow }, heap = JvmHeap.budget))
     }
-    private val traceSent = TraceSessionSent(TraceDirPort { ports.traceDir })
+    private val traceSent = TraceSessionSent(TraceFiles(ports))
     val routes: SessionsRoutes? = listed?.let {
         SessionsRoutes(
             perfFacts.listingSource(it),

@@ -40,17 +40,20 @@ controlling that account or the management key is an owner, not an untrusted inf
    splice mod tags requesttags "$pid" off
    ```
 
-   This discards pending payloads, waits for an already released handler, and stops subsequent facts,
-   including retries in an open turn. It cannot recall bytes delivered to a reader. Process exit, another
-   launch using the PID, disabling/removing that mod or losing that host also ends the grant. A subsequent
-   launch needs a new explicit opt-in. `SPLICE_MODS_OFF=1` or naming this mod vetoes delivery.
+   Every successful stop waits for an already released handler and discards pending payloads, including
+   retries in an open turn. It cannot recall bytes delivered to a reader. A wrong mod name or PID, or a
+   grant already gone, returns an error (HTTP 404), not a successful stop. Process exit, another owner
+   launch through the local door using the PID, disabling/removing that mod or losing that host also
+   ends the grant. A subsequent launch needs a new explicit opt-in. `SPLICE_MODS_OFF=1` or naming this
+   mod vetoes delivery.
 
 ## Control and data contracts
 
 The CLI uses the loopback management-key-only `POST /api/mods/{name}/request-tags/{pid}` with exactly
 `session_id`, `episode_id`, `task`, `phase` and `role` strings. `DELETE` on that path revokes the grant.
-The server binds the next local launch to the selected subscriber and live process; only the management
-launcher on this daemon's own door receives a fresh proof in its process environment. That proof is not
+The launcher must be a live process owned by the daemon's OS user. Only a management-key launch on
+this daemon's own door can claim a grant and receive a fresh proof in its process environment.
+Browser and remote launches cannot claim or cancel a grant. That proof is not
 a tag. The gateway checks it with the launch ID, session and absence of agent/parent headers on each
 admission. It is stripped on nested launches, redacted in traces and not forwardable. No grant applies
 to a remote recipe, a desktop session without this launch, or an older session restored from disk.

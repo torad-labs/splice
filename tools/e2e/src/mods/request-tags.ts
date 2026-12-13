@@ -1,6 +1,6 @@
 // Real scratch daemon, launch recipes, client and control routes, Bun mods. Only the upstream is a stand-in.
 import assert from "node:assert/strict";
-import { closeSync, constants, cpSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, constants, cpSync, existsSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freePort } from "../../../console-own/splice.ts";
 import type { RequestTagged } from "../../../../mods/contract/index.ts";
@@ -11,7 +11,8 @@ const session = crypto.randomUUID();
 const episode = crypto.randomUUID();
 const tags = { session_id: session, episode_id: episode, task: "code", phase: "implement", role: "worker" };
 const proof = "x-splice-mod-proof";
-const path = "/api/mods/requesttags/request-tags/" + process.pid;
+const tagPath = (name: string, pid = process.pid) => `/api/mods/${name}/request-tags/${pid}`;
+const path = tagPath("requesttags");
 const run = new ModRun(await freePort());
 const api = run.daemon.api.bind(run.daemon);
 type Row = RequestTagged & { source: "splice" };
@@ -34,11 +35,29 @@ function reader(name: string) {
   return { read, close: () => closeSync(fd) };
 }
 
-async function launch(modsOff?: string) {
-  const response = await api("/launch/claude-acme", {
+async function consoleKey() {
+  const code = await api("/api/console/code", { method: "POST", body: "{}" });
+  assert.equal(code.status, 200);
+  const exchange = await fetch(run.daemon.url + "/api/console/key", {
+    method: "POST", headers: { "content-type": "application/json" }, body: await code.text(),
+  });
+  assert.equal(exchange.status, 200);
+  const { key } = await exchange.json() as { key: string };
+  assert.ok(key);
+  return key;
+}
+
+async function launch(modsOff?: string, browserKey?: string) {
+  const route = "/launch/claude-acme";
+  const init = {
     method: "POST", body: JSON.stringify({ launch: String(process.pid), cwd: run.home.work,
       args: ["--session-id", session], labels: { CONSENT: "true", EPISODE_ID: "spoof", TASK: "private-label" }, modsOff }),
-  });
+  };
+  const response = browserKey
+    ? await fetch(run.daemon.url + route, {
+      ...init, headers: { authorization: "Bearer " + browserKey, "content-type": "application/json" },
+    })
+    : await api(route, init);
   assert.equal(response.status, 200);
   const { env } = await response.json() as { env: Record<string, string> };
   const url = new URL(env.ANTHROPIC_BASE_URL! + "/v1/messages");
@@ -125,6 +144,22 @@ async function ownerLaunch(output: ReturnType<typeof reader>) {
   assert.equal(output.read().filter(row => row.episode_id === joinId && row.kind === "turn_complete").length, 1);
 }
 
+// A second real subscription holds its first event in the host before the supplied FIFO writer runs.
+async function concurrentDisable(output: ReturnType<typeof reader>) {
+  const route = tagPath("another");
+  assert.equal((await api(route, { method: "POST", body: JSON.stringify(tags) })).status, 200);
+  const active = await launch();
+  await active.turn(session);
+  await until("handler has the first event", () => existsSync(join(run.data("another"), "entered")) || undefined);
+  const disable = async () => {
+    const response = await api(route, { method: "DELETE" });
+    assert.equal(response.status, 200);
+    assert.equal(output.read().length, 1, "disable replied before the released event reached the FIFO");
+  };
+  await Promise.all([disable(), disable()]);
+  await active.turn(session);
+}
+
 async function exercise() {
   await run.prepare(join(import.meta.dir, "../../../../app/build/libs/app-all.jar"));
   const config = readFileSync(run.home.config, "utf8").replaceAll(/base_url = "[^"]+"/g,
@@ -136,11 +171,23 @@ async function exercise() {
   cpSync(source, other, { recursive: true });
   const manifest = join(other, ".splice-mod/mod.json");
   writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), name: "another" }));
+  writeFileSync(join(other, "hooks/hooks.json"), JSON.stringify({ modules: ["./hold.ts", "./register.ts"] }));
+  writeFileSync(join(other, "hooks/hold.ts"), `
+    import { writeFileSync } from "node:fs";
+    export function register(on) {
+      on("request.tagged", async (_, event, next) => {
+        writeFileSync(process.env.SPLICE_MOD_DATA + "/entered", "");
+        await Bun.sleep(1000);
+        await next(event);
+      });
+    }
+  `);
   await run.command("mod", "install", other);
   await run.install("recorder");
   const readerA = reader("requesttags");
   const readerB = reader("another");
   try {
+    await concurrentDisable(readerB);
     const arm = (body: unknown = tags) => api(path, { method: "POST", body: JSON.stringify(body) });
     const old = await launch();
     assert.ok(!old.headers.has(proof));
@@ -153,9 +200,14 @@ async function exercise() {
     }
     await run.command("mod", "tags", "requesttags", String(process.pid), "on",
       session, episode, tags.task, tags.phase, tags.role);
+    const browser = await consoleKey();
+    assert.ok(!(await launch(undefined, browser)).headers.has(proof));
     const active = await launch();
     const token = active.headers.get(proof);
-    assert.ok(token && token !== episode);
+    assert.ok(token && token !== episode, "browser launch consumed the owner's pending grant");
+    assert.ok(!(await launch(undefined, browser)).headers.has(proof));
+    assert.equal((await api(tagPath("another"), { method: "DELETE" })).status, 404);
+    assert.notEqual((await run.cli("mod", "tags", "requesttag", String(process.pid), "off")).code, 0);
     await old.turn(session);
     await old.turn(session, { [proof]: token });
     await active.turn(crypto.randomUUID());
@@ -208,13 +260,15 @@ async function exercise() {
     const suppressed = await launch("requesttags");
     assert.ok(!suppressed.headers.has(proof));
     await suppressed.turn(session);
+    assert.equal((await arm()).status, 200);
     await run.command("mod", "tags", "requesttags", String(process.pid), "off");
+    assert.equal((await api(tagPath("requesttags", 1), { method: "POST", body: JSON.stringify(tags) })).status, 400);
     assert.equal(providerBodies.size, 1, "provider body changed");
     await ownerLaunch(readerA);
     const after = readerA.read().slice(rows.length + second.length).filter(row => row.episode_id === episode);
     assert.ok(after.every(row => row.kind === "request" || (row.kind === "attempt" && row.attempt === 1)));
     assert.ok(after.length <= 2);
-    assert.deepEqual(readerB.read(), []);
+    assert.deepEqual(readerB.read().map(row => row.kind), ["request"]);
     const ordinary = run.events();
     assert.ok(ordinary.some(event => event.name === "request.send"));
     assert.ok(!ordinary.some(event => event.name === "request.tagged"));

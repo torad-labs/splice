@@ -24,8 +24,12 @@ internal class ModRequestTags {
     private val publicModels by lazy { PublishedRates.shippedModelIds() }
 
     fun arm(pid: Long, listener: ModListener, annotations: RequestAnnotations) {
-        val process = ProcessHandle.of(pid).filter { it.isAlive && it != ProcessHandle.current() }.orElse(null)
-            ?: throw ModRefusal("name a live launcher process, not the daemon")
+        val daemon = ProcessHandle.current()
+        val user = daemon.info().user()
+        val process = ProcessHandle.of(pid)
+            .filter { pid > 1 && it != daemon && it.isAlive }
+            .filter { user.isPresent && it.info().user() == user }
+            .orElseThrow { ModRefusal("name a live launcher owned by the daemon's OS user") }
         val grant = TagGrant(process, listener, annotations, publicModels)
         if (runs.putIfAbsent(pid, grant) != null) {
             throw ModRefusal("this process already has a pending or active grant", ModRefusal.Kind.CONFLICT)
@@ -47,7 +51,8 @@ internal class ModRequestTags {
     }
 
     suspend fun disable(pid: Long, name: String) {
-        val grant = runs[pid]?.takeIf { it.listener.mod == name } ?: return
+        val grant = runs[pid]?.takeIf { it.listener.mod == name }
+            ?: throw ModRefusal("no request tag grant for this mod and process", ModRefusal.Kind.MISSING)
         retire(pid, grant)?.await()
     }
 
@@ -56,8 +61,9 @@ internal class ModRequestTags {
     }
 
     private fun retire(pid: Long, grant: TagGrant): Deferred<Unit>? {
+        // Keep the revoked grant visible to every disable caller until the host acknowledges its last write.
         val writing = grant.revoke()
-        runs.remove(pid, grant)
+        if (writing == null) runs.remove(pid, grant) else writing.invokeOnCompletion { runs.remove(pid, grant) }
         return writing
     }
 }
@@ -91,6 +97,7 @@ internal class TagGrant(
     @Synchronized
     fun proved(launch: String, session: String?, credentials: ObservedCredentials?): Boolean {
         val expected = token ?: return false
+        if (!process.isAlive) return false
         return owner == launch && session != null && session == authorized?.session &&
             credentials?.provesLaunch(expected, session) == true
     }

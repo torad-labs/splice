@@ -67,7 +67,7 @@ class CodeModeClearedCallbackHistoryTest : CodeModeBridgeTestSupport() {
         ],
     )
     fun `changed or unverifiable callbacks never recover another canonical script`(shape: String) = runTest {
-        val accepted = accept(if (shape == "image") imageParts("AA==") else textPart("accepted contents"))
+        val accepted = accept(if (shape == "image") imageParts(DARK_PNG) else textPart("accepted contents"))
         val echo = changedEcho(accepted.id, shape)
         val sent = followUp(bridge(QueuedRuntime(ArrayDeque())), echo)
         assertFalse(
@@ -81,14 +81,14 @@ class CodeModeClearedCallbackHistoryTest : CodeModeBridgeTestSupport() {
             },
         )
         if (shape == "image") {
-            assertTrue(sent.any { "BB==" in it.toString() })
-            assertFalse(sent.any { "AA==" in it.toString() })
+            assertTrue(sent.any { LIGHT_PNG in it.toString() })
+            assertFalse(sent.any { DARK_PNG in it.toString() })
         }
     }
 
     private fun changedEcho(id: String, shape: String): Echo = when (shape) {
         "text" -> Echo(id, textPart("different contents"))
-        "image" -> Echo(id, imageParts("BB=="))
+        "image" -> Echo(id, imageParts(LIGHT_PNG))
         "branch" -> Echo(id, textPart(CLEARED_CALLBACK_MARKER), branch = "branch B")
         "session" -> Echo(id, textPart(CLEARED_CALLBACK_MARKER), session = "session-b")
         "duplicate" -> Echo(id, textPart(CLEARED_CALLBACK_MARKER), duplicate = true)
@@ -99,7 +99,7 @@ class CodeModeClearedCallbackHistoryTest : CodeModeBridgeTestSupport() {
     private fun augmentedMarker(shape: String): String = when (shape) {
         "marker-split" -> textPart("[Old tool result ") + "," + textPart("content cleared]")
         "marker-text" -> textPart(CLEARED_CALLBACK_MARKER) + "," + textPart("suffix")
-        "marker-image" -> textPart(CLEARED_CALLBACK_MARKER) + "," + imagePart("BB==")
+        "marker-image" -> textPart(CLEARED_CALLBACK_MARKER) + "," + imagePart(LIGHT_PNG)
         else -> error("unknown fixture shape")
     }
 

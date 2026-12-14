@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 
+export const originalPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+export const generatedPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==";
+
 type ModelRequest = { nativeInput: any[] };
 
 function toolOutputs(requests: ModelRequest[]): any[] {
@@ -13,11 +16,11 @@ function toolOutputs(requests: ModelRequest[]): any[] {
 /** Only protocol tool-result content arrays carry typed media. Text and metadata never do. */
 export function assertNativeTypedMedia(requests: ModelRequest[]): void {
   const typed = toolOutputs(requests).flatMap(item => Array.isArray(item.output) ? item.output : []);
-  assert.ok(typed.some(item => item?.type === "input_image" && item.image_url === "data:image/png;base64,aGVsbG8=" && item.detail === "original"),
+  assert.ok(typed.some(item => item?.type === "input_image" && item.image_url === originalPhoto && item.detail === "original"),
     "original image absent from protocol output content arrays");
   assert.ok(typed.some(item => item?.type === "input_audio" && item.audio_url === "data:audio/wav;base64,aGVsbG8="),
     "audio absent from protocol output content arrays");
-  assert.ok(typed.some(item => item?.type === "input_image" && item.image_url === "data:image/png;base64,d29ybGQ=" && item.detail === "high"),
+  assert.ok(typed.some(item => item?.type === "input_image" && item.image_url === generatedPhoto && item.detail === "high"),
     "generated image absent from protocol output content arrays");
   assert.ok(typed.some(item => item?.type === "input_text" && item.text === "native-generated"),
     "generated image hint absent from protocol output content arrays");

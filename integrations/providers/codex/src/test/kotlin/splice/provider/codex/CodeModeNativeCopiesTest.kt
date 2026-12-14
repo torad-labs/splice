@@ -20,6 +20,7 @@ import splice.provider.codex.state.CodeModeStateDirectory
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.CodeModeStatePatch
 import splice.provider.codex.stream.CodeModeSourceState
+import splice.upstream.codemode.CodeModeResult
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -67,6 +68,43 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         assertTrue(CodeModeJournalEncoding.same(expected.snapshot(), loaded), "every other field is the stored one")
         assertEquals(1, lines(file), "the journal is rewritten as one checkpoint")
         assertTrue(Files.size(file) < MAX_REWRITTEN_BYTES, "the journal stayed ${Files.size(file)} bytes")
+    }
+
+    @ParameterizedTest(name = "flattened image in a patch: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `a saved cell without posted history restores the image and caption in both output forms`(patched: Boolean) {
+        val heap = HeapBudget(Long.MAX_VALUE, 96L * 1024 * 1024)
+        val directory = CodeModeStateDirectory(Files.createDirectories(stateFiles.dir), Json, {}, heap)
+        val file = directory.path("alpha")
+        val url = CodeModeImageSamples.jpeg
+        fun image(value: String) = buildJsonObject {
+            put("type", "input_image")
+            put("image_url", value)
+            put("detail", "high")
+        }
+        val whole = CodeModeImageSamples.intact
+        val cut = whole.dropLast(48) + " [truncated 48 chars]"
+        val saved = JsonArray(listOf(image("$url\ncaption"), image(CodeModeImageSamples.excerpt), image(cut)))
+        val initial = record(emptyList())
+        initial.accepted.accept(mapOf("shot" to CodeModeResult("shot", cut)), mapOf("shot" to listOf(image(whole))))
+        if (!patched) {
+            initial.progress.nativeOutput = saved
+            initial.progress.output = saved.toString()
+        }
+        val state = CodeModePersistedState(records = listOf(initial.snapshot()))
+        CodeModeStateJournal.write(file, Json.encodeToString(state))
+        if (patched) {
+            val fields = buildJsonObject { put("nativeOutput", saved); put("output", saved.toString()) }
+            val patch = CodeModeStatePatch("alpha", listOf(CodeModeCellPatch(initial.id, fields)), emptyList())
+            CodeModeStateJournal.write(file, Json.encodeToString(patch))
+        }
+
+        val resumed = directory.restore("alpha").records.single().restore()
+        val caption = buildJsonObject { put("type", "input_text"); put("text", "caption") }
+        val notice = buildJsonObject { put("type", "input_text"); put("text", CodeModeImageSamples.NOTICE) }
+        val expected = JsonArray(listOf(image(url), caption, notice, image(whole)))
+        assertEquals(expected, resumed.progress.nativeOutput)
+        assertEquals(expected.toString(), resumed.progress.output)
     }
 
     @ParameterizedTest(name = "oversized output in a patch: {0}")

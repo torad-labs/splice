@@ -27,6 +27,18 @@ import splice.upstream.codemode.CodeModeStep
 class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
 
     @Test
+    fun `a posted script with its caption stuck to the image replays both in place across restarts`() = runTest {
+        val data = DARK_PNG
+        val caption = "caption:\n  detail\n".padEnd(641, 'y')
+        val image = JsonObject(imagePart(data) + ("detail" to JsonPrimitive("low")))
+        val poisoned = JsonObject(image + ("image_url" to JsonPrimitive("data:image/png;base64,$data\n$caption")))
+        fun text(value: String) = buildJsonObject { put("type", "input_text"); put("text", value) }
+        val saved = JsonArray(listOf(text("before"), poisoned, text("after")))
+        val expected = JsonArray(listOf(text("before"), image, text(caption), text("after")))
+        checkReplay(data, saved, expected)
+    }
+
+    @Test
     fun `a readable screenshot resumes the script and rides once after the custom output`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
         val manager = bridge(runtime)
@@ -94,30 +106,31 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a saved screenshot turn with oversized empty output replays the header and image once`() = runTest {
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
-        val manager = bridge(runtime)
-        val id = start(manager, runtime)
-        val turn = turnWithResults(manager, id to IMAGE_A)
-        manager.interceptor(turn, null, disableParallel = false)
-            .intercept(history(turn, id to "shot"), RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-
         val empty = buildJsonObject { put("type", "input_text"); put("text", "") }
         val saved = buildJsonArray {
             add(buildJsonObject { put("type", "input_text"); put("text", "header") })
             repeat(16_384) { add(empty) }
         }
+        checkReplay(IMAGE_A, saved, JsonPrimitive("header"))
+    }
+
+    private suspend fun checkReplay(data: String, saved: JsonArray, expected: JsonElement) {
+        val (manager, id) = completedWith(data)
+        val turn = turnWithResults(manager, id to data)
         stateFiles.replaceExecOutput(saved)
-        val reloaded = bridge(ScriptedRuntime(ArrayDeque()))
-        var replay = ""
-        reloaded.interceptor(turn, null, disableParallel = false)
-            .intercept(history(turn, id to "shot", tail = ANSWER_AND_NEXT), RecordingSink()) {
-                replay = it
-                RoundResult.Outcome(completedOutcome())
-            }
-        val items = input(replay)
-        val output = items.single { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") }
-        assertEquals(JsonPrimitive("header"), output.jsonObject["output"] as? JsonPrimitive)
-        assertEquals(turn.rendering.media.getValue(id), imageMessages(items))
+        repeat(2) {
+            val reloaded = bridge(ScriptedRuntime(ArrayDeque()))
+            var replay = ""
+            reloaded.interceptor(turn, null, disableParallel = false)
+                .intercept(history(turn, id to "t", tail = ANSWER_AND_NEXT), RecordingSink()) {
+                    replay = it
+                    RoundResult.Outcome(completedOutcome())
+                }
+            val items = input(replay)
+            val output = items.single { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") }
+            assertEquals(expected, output.jsonObject["output"])
+            assertEquals(turn.rendering.media.getValue(id), imageMessages(items))
+        }
     }
 
     @Test
@@ -468,21 +481,21 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
     private fun input(body: String): List<JsonElement> =
         Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray.toList()
 
-    private fun imageMessages(items: List<JsonElement>): List<JsonElement> = items.filter { item ->
-        val content = item.jsonObject["content"] as? JsonArray ?: return@filter false
-        content.any { it.jsonObject["type"] == JsonPrimitive("input_image") }
-    }
-
-    private fun imagePart(data: String): JsonObject = buildJsonObject {
-        put("type", "input_image")
-        put("image_url", "data:image/png;base64,$data")
-    }
-
     private fun savedRecord(): JsonObject = stateFiles.records().single()
 }
 
-private const val IMAGE_A = "AAAA"
-private const val IMAGE_B = "AQID"
+private fun imageMessages(items: List<JsonElement>): List<JsonElement> = items.filter { item ->
+    val content = item.jsonObject["content"] as? JsonArray ?: return@filter false
+    content.any { it.jsonObject["type"] == JsonPrimitive("input_image") }
+}
+
+private fun imagePart(data: String): JsonObject = buildJsonObject {
+    put("type", "input_image")
+    put("image_url", "data:image/png;base64,$data")
+}
+
+private const val IMAGE_A = DARK_PNG
+private const val IMAGE_B = LIGHT_PNG
 private const val TEXT_ONLY = """{"type":"text","text":"t"}"""
 private const val DOCUMENT = """{"type":"document","source":{"type":"base64",""" +
     """"media_type":"application/pdf","data":"AAAA"}}"""

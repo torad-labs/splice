@@ -8,7 +8,7 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
+import { assertAcceptedCallbackText, assertInterruptedCallbackText, originalPhoto, generatedPhoto } from "./interactive-output";
 import { interactiveClient } from "./interactive-client";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
@@ -236,7 +236,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     const quoted = "'" + effects.replaceAll("'", "'\\''") + "'";
     const callback = `text(await tools.Bash(${JSON.stringify({ command: `date +%s%3N >> ${quoted} && printf accepted`, description: "Record deterministic probe callback timestamp", timeout: 10000 })}));`;
     const script = name === "native-lifecycle"
-      ? `text('native-prefix'); notify('native-progress'); yield_control(); await new Promise(r => setTimeout(r, 80)); ${callback} text('native-suffix'); image({ image_url: 'data:image/png;base64,aGVsbG8=', detail: 'original' }); audio({ audio_url: 'data:audio/wav;base64,aGVsbG8=' }); generatedImage({ image_url: 'data:image/png;base64,d29ybGQ=', output_hint: 'native-generated' });`
+      ? `text('native-prefix'); notify('native-progress'); yield_control(); await new Promise(r => setTimeout(r, 80)); ${callback} text('native-suffix'); image({ image_url: '${originalPhoto}', detail: 'original' }); audio({ audio_url: 'data:audio/wav;base64,aGVsbG8=' }); generatedImage({ image_url: '${generatedPhoto}', output_hint: 'native-generated' });`
       : batch ? `${callback} text('native-batch-first');` : sequential ? `${callback} text('native-sequential-first');` : callback;
     const item: Obj = { type: "custom_tool_call", id: "exec_probe", call_id: "call_probe", name: "exec", input: script, status: "completed" };
     if (exec.namespace) item.namespace = exec.namespace;
@@ -444,7 +444,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     nativeOutputPreserved: name !== "native-lifecycle" || requests.some(r => JSON.stringify(r.nativeInput).includes("native-suffix")),
     nativeTypedMediaPreserved: name !== "native-lifecycle" || requests.some(r => r.nativeInput?.some((i: Obj) =>
       i.type === "function_call_output" && Array.isArray(i.output) &&
-      i.output.some((part: Obj) => part.type === "input_image" && part.image_url === "data:image/png;base64,aGVsbG8=") &&
+      i.output.some((part: Obj) => part.type === "input_image" && part.image_url === originalPhoto) &&
       i.output.some((part: Obj) => part.type === "input_audio" && part.audio_url === "data:audio/wav;base64,aGVsbG8=") &&
       !i.output.some((part: Obj) => part.type === "input_text" && part.text === "native-prefix"))),
     nativeNotificationPreserved: name !== "native-lifecycle" || requests.some(r => r.nativeInput?.some((i: Obj) =>

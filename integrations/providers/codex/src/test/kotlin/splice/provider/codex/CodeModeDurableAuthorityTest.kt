@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import splice.core.failure.ClientWire
 import splice.core.failure.CodeModeStorageFault
 import splice.core.failure.FailureCause
@@ -35,6 +37,70 @@ import java.nio.file.Files
 class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
     private val json = Json { encodeDefaults = true }
     private val codec = CodexCodeModeHistoryCodec(json)
+
+    @ParameterizedTest
+    @ValueSource(strings = ["custom_tool_call_output", "function_call_output"])
+    fun `a truncated image in a rejected post cannot poison the next turn without a saved cell`(type: String) {
+        val start = user("start")
+        val caption = item("""{"type":"input_text","text":"caption"}""")
+        val cut = item("""{"type":"input_image","image_url":"${CodeModeImageSamples.excerpt}"}""")
+        val notice = item("""{"type":"input_text","text":"${CodeModeImageSamples.NOTICE}"}""")
+        val photo = item("""{"type":"input_image","image_url":"${CodeModeImageSamples.intact}","detail":"high"}""")
+        fun post(part: JsonElement) = buildJsonObject {
+            put("type", type)
+            put("call_id", "run")
+            put("output", JsonArray(listOf(caption, part, photo)))
+        }
+        fun followup(part: JsonElement) = buildJsonObject {
+            put("role", "user")
+            put("content", JsonArray(listOf(caption, part, photo)))
+        }
+        val covered = listOf(start, followup(cut))
+        val rejected = CodeModeLedgerEntry(covered, listOf(start, post(cut), followup(cut)), emptyList(), id = 1)
+        if (type == "custom_tool_call_output") {
+            ledger().record(type, rejected)
+        } else {
+            val folder = Files.createDirectories(stateLocation().dir.resolve("history"))
+            val legacy = CodeModeHistoryState(type, listOf(rejected), nextId = 2)
+            Files.writeString(folder.resolve(InputDigest.hex(type) + ".json"), json.encodeToString(legacy))
+        }
+        val reopened = ledger()
+        val restored = reopened.entries(type).single()
+        val expected = listOf(start, post(notice), followup(notice))
+        assertEquals(covered, restored.covered)
+        assertFalse(restored.outputRecorded)
+        assertEquals(expected, restored.sent)
+        val next = user("more")
+        reopened.record(type, CodeModeLedgerEntry(covered + next, restored.sent + next, emptyList()), restored.id)
+        assertEquals(expected + next, ledger().entries(type).first().sent)
+    }
+
+    @Test
+    fun `a rejected post replays its image and caption without a saved cell or an invented reply`() {
+        val url = CodeModeImageSamples.jpeg
+        val image = item("""{"type":"input_image","image_url":"$url","detail":"high"}""")
+        val flat = item("""{"type":"input_image","image_url":"$url\ncaption","detail":"high"}""")
+        val text = item("""{"type":"input_text","text":"caption"}""")
+        val followup = item("""{"role":"user","content":[$image]}""")
+        fun script(parts: List<JsonElement>) = buildJsonObject {
+            put("type", "custom_tool_call_output")
+            put("call_id", "exec")
+            put("output", JsonArray(parts))
+        }
+        val covered = listOf(user("start"), followup)
+        val sent = listOf(covered.first(), script(listOf(flat)), followup)
+        ledger().record("rejected", CodeModeLedgerEntry(covered, sent, emptyList()))
+
+        val restarted = ledger()
+        val post = restarted.entries("rejected").single()
+        assertEquals(covered, post.covered)
+        assertFalse(post.outputRecorded)
+        val expected = listOf(covered.first(), script(listOf(image, text)), followup)
+        assertEquals(expected, post.sent)
+        val next = user("next")
+        restarted.record("rejected", CodeModeLedgerEntry(covered + next, post.sent + next, emptyList()), post.id)
+        assertEquals(expected + next, ledger().entries("rejected").first().sent)
+    }
 
     @Test
     fun `cache eviction and restart preserve the exact model items of every conversation and side branch`() {
@@ -94,9 +160,7 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
             put("call_id", "wait")
             put("output", JsonArray(listOf(header) + List(16_384) { empty }))
         }
-        val image = item(
-            """{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}""",
-        )
+        val image = photoMessage()
         val entry = CodeModeLedgerEntry(covered, covered + output + image, emptyList(), id = 1)
         val folder = Files.createDirectories(stateLocation().dir.resolve("history"))
         val legacy = CodeModeHistoryState(key, listOf(entry), nextId = 2)
@@ -152,8 +216,7 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
     fun `cleared image results retain durable model authority after execution records are absent`() {
         val call = item("""{"type":"function_call","call_id":"callback","name":"Read","arguments":"{}"}""")
         val original = item("""{"type":"function_call_output","call_id":"callback","output":"accepted"}""")
-        val image =
-            item("""{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}""")
+        val image = photoMessage()
         val covered = listOf(user("begin"), call, original, image)
         val model =
             listOf(
@@ -197,6 +260,10 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf(user("continue")), CodeModeClientDelta(codec).after(entry, covered + user("continue")))
         assertNull(CodeModeClientDelta(codec).after(entry, covered + assistant("edited reply")))
     }
+
+    private fun photoMessage() = item(
+        """{"role":"user","content":[{"type":"input_image","image_url":"${CodeModeImageSamples.intact}"}]}""",
+    )
 
     private fun ledger() = CodeModeUpstreamLedger(
         storage = CodeModeHistoryStorage(stateLocation(), json, 4L * 1024 * 1024),

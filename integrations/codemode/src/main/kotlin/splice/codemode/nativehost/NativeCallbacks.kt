@@ -63,6 +63,8 @@ internal class NativeCallbacks(
         return if (trace == null) action.run() else trace.invocationContext.within(action)
     }
 
+    fun isPending(call: CodeModeCall): Boolean = pending.containsKey(call.id)
+
     fun consume(frame: JsonObject): CodeModeStep? {
         val id = frame.getValue("id")
         if (JsonScalars.str(frame, "type") == "delegate/cancel") {

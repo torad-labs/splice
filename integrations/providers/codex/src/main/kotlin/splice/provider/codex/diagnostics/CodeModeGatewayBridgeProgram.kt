@@ -14,6 +14,9 @@ import splice.provider.codex.CODE_MODE_TOOL_NAME
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeStep
 
+private const val BRIDGE_PHOTO = "data:image/png;base64," +
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+
 /** Fixed native observations are allowed for the history-component fixture, alongside its exact source handoff. */
 internal class CodeModeGatewayBridgeProgram(
     private val fixture: CodeModeGatewayProbeSupport,
@@ -36,7 +39,7 @@ internal class CodeModeGatewayBridgeProgram(
         }
         val source = "notify('native-progress-${fixture.nonce}'); $callback " +
             "text('accepted-native-output-${fixture.nonce}'); " +
-            "image({image_url:'data:image/png;base64,aGVsbG8=',detail:'original'}); " +
+            "image({image_url:'${BRIDGE_PHOTO}',detail:'original'}); " +
             "audio({audio_url:'data:audio/wav;base64,aGVsbG8='});"
         val outer = buildJsonObject {
             put("type", "custom_tool_call"); put("call_id", "outer-${fixture.nonce}")
@@ -69,7 +72,7 @@ internal class CodeModeGatewayBridgeProgram(
     private fun typedContent(): List<JsonObject> = listOf(
         buildJsonObject { put("type", "input_text"); put("text", "accepted-native-output-${fixture.nonce}") },
         buildJsonObject {
-            put("type", "input_image"); put("image_url", "data:image/png;base64,aGVsbG8="); put("detail", "original")
+            put("type", "input_image"); put("image_url", BRIDGE_PHOTO); put("detail", "original")
         },
         buildJsonObject { put("type", "input_audio"); put("audio_url", "data:audio/wav;base64,aGVsbG8=") },
     )

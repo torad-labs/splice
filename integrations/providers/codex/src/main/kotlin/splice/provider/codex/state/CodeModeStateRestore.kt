@@ -11,6 +11,7 @@ import splice.core.util.JsonWire
 import splice.provider.codex.CodeModeNativeSegment
 import splice.provider.codex.CodeModePersistedState
 import splice.provider.codex.CodeModeRecordSnapshot
+import splice.provider.codex.CodeModeSavedImages
 import splice.provider.codex.stream.CodeModeFunctionOutput
 import java.nio.file.Path
 
@@ -87,7 +88,8 @@ internal object CodeModeNativeCopies {
         val kept = segments.sumOf { it.items.size }
         // A completed cell stores the same output as JSON and as serialized text. Normalize both before the
         // snapshot is charged and measured, so the live record can share its payload instead of allocating again.
-        val native = record.nativeOutput?.let(CodeModeFunctionOutput::compact)
+        // Restore any admission cut from captured media before classifying an image as irrecoverable.
+        val native = record.nativeOutput?.let { CodeModeFunctionOutput.compact(CodeModeSavedImages.whole(it, record)) }
         if (native === record.nativeOutput && kept == record.nativeSegments.sumOf { it.items.size }) return record
         return withNatives(record, segments, native)
     }

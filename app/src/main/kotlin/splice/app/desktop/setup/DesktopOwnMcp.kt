@@ -1,11 +1,5 @@
-// NEW: modes-mcp for Claude Desktop (Nov 25, 2026). The servers the daemon answers itself that Claude Desktop's own
-// sessions are given: the mcp modes on for every head for `desktop` (splice.toml's `on`, else the manifest's `on` or
-// its `on_for`) and not left out for it by their manifest's `[callers] off`. Only the daemon holds the modes, but
-// Desktop's configuration is also written by commands that run without it (`splice mcp sync`, `splice setup`, `splice
-// launch claude-desktop`) and its servers are reached through the stdio bridge Desktop starts, a process of its own. So
-// each time the daemon reads them for Desktop it records their names in its state folder, and every other process reads
-// that record: all of them list the same servers, and a command that cannot see the modes never takes a mode's entry
-// out of Desktop's configuration. The record holds names alone, and there is none while no mode is given to Desktop.
+// Desktop's stdio bridge and standalone sync commands cannot ask a running Mode or Mod for its name.
+// The daemon records only the names it offers Desktop, never addresses, tool payloads or credentials.
 package splice.app.desktop.setup
 
 import kotlinx.serialization.json.Json
@@ -20,17 +14,16 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
-/** The daemon's own servers for Claude Desktop, read from the daemon's modes ([live]) and recorded in [stateDir], or,
- *  where there is no [live], read from that record. */
+/** The daemon publishes [live] names into [stateDir]. The other processes read that same record. */
 internal class DesktopOwnMcp(stateDir: Path, private val live: OwnMcpServers? = null) {
     private val record = stateDir.resolve(DESKTOP_OWN_MCP_FILE)
 
     /** The servers' names, in name order. The daemon's reading is recorded first, so the bridge and every command
      *  that writes Desktop's configuration read the same names; writing the record throws IOException. */
     fun names(): List<String> {
-        val modes = live ?: return recorded()
-        // Desktop runs no head here: the door picks one per turn, so a mode's every-head value for Desktop decides.
-        val names = modes.names("", ModeCaller.DESKTOP.wire)
+        val servers = live ?: return recorded()
+        // Desktop runs no head here: the door picks one per turn.
+        val names = servers.names("", ModeCaller.DESKTOP.wire)
         if (names != recorded()) write(names)
         return names
     }

@@ -12,6 +12,7 @@ import splice.app.mods.ModDiagnostics
 import splice.app.mods.ModLoadFacts
 import splice.app.mods.ModRuntime
 import splice.app.mods.ModRuntimeState
+import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import splice.app.mods.handover.ModHandover
 import splice.app.mods.handover.ModHandoverEvents
@@ -22,8 +23,6 @@ import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.upstream.Waiter
 import java.nio.file.Path
-
-private const val STUCK_MS = 30_000L // why: expose a backed-up live pipe without killing a slow mod
 
 internal class ModSupervisor(
     scope: CoroutineScope,
@@ -55,16 +54,16 @@ internal class ModSupervisor(
 
     @Volatile private var bunPath: Path? = null
 
+    // A slow observer may itself be waiting for an action. Only retiring the request pipe withdraws tools.
+    val surface: ModSurface? get() = process?.pipe?.requests?.surface
+
     fun status(): ModRuntime {
         val now = current
         val live = process
         val byEvent = output.drops.byEvent()
         val transport = output.drops.transportCount()
         val dropped = byEvent.values.sum()
-        val stuck = live?.pipe?.let { pipe ->
-            val began = pipe.writingSince
-            pipe.pending && began > 0 && output.clock() - began >= STUCK_MS
-        } == true
+        val stuck = live?.pipe?.stuck == true
         return now.copy(
             state = if (now.state == ModRuntimeState.RUNNING && stuck) ModRuntimeState.STUCK else now.state,
             why = if (stuck) "not reading its events (stuck 30 s, $dropped dropped)" else now.why,
@@ -111,13 +110,16 @@ internal class ModSupervisor(
             pid = process.pid,
             loaded = ModLoadFacts(loaded.notice, loaded.events, loaded.refused, loaded.declared, loaded.version),
         )
-        process.pipe.loaded(loaded.events)
-        hub.bind(ModListener(mod.name, process.pipe), loaded.events)
+        val observers = (loaded.observing ?: loaded.events).intersect(ModHandoverEvents.names + TAGGED_REQUEST)
+        process.pipe.loaded(observers)
+        hub.bind(ModListener(mod.name, process.pipe), observers)
+        process.pipe.requests.ready(loaded)
         settled.complete(Unit)
     }
 
     @Synchronized
     override fun disconnected(process: ModProcess) {
+        process.pipe.requests.close()
         hub.unbind(ModListener(mod.name, process.pipe))
     }
 
@@ -158,7 +160,7 @@ internal class ModSupervisor(
         arm()
     }
 
-    private fun newPipe() = ModPipe(output.drops, output.log, output.clock, hub.deliveryLoss)
+    private fun newPipe() = ModPipe(output.drops, output.log, output.clock, hub.deliveryLoss, mod, setup.catalog)
 
     private fun runtime(): ModBunRuntime? {
         val verdict = mod.verify()
@@ -196,6 +198,7 @@ internal class ModSupervisor(
             hub.unbind(ModListener(mod.name, intake))
             intake.close()
             current = current.copy(state = ModRuntimeState.FAILED, why = message, pid = group)
+            setup.catalog.invalidate()
         }
         output.log.write(message)
         return false

@@ -19,6 +19,8 @@ import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.lifecycle.units.DAEMON_UNIT_NAME
+import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import java.io.IOException
@@ -77,10 +79,17 @@ internal fun interface ServingBuildRead {
     operator fun invoke(pid: Long): String?
 }
 
-/** Reads /health and, when verifying a same-version rollback, the loaded build stamp for its PID. */
+/** The daemon's health, loaded build and socket ownership are independent evidence of recovery. */
 internal data class DaemonStatusRead(
     val health: DaemonHealthRead,
     val servingBuild: ServingBuildRead = ServingBuildRead { null },
+    val sockets: ListenerSockets? = null,
+)
+
+/** Whether systemd supervised this install before activation, and any listener sockets it held then. */
+internal data class SupervisorBefore(
+    val supervised: Boolean,
+    val held: ListenerSockets.Held? = null,
 )
 
 /** The outcome of a restart, decided by what answers /health afterwards. */
@@ -99,6 +108,9 @@ internal sealed class DaemonRestarted {
 
     /** A version match without proof that the restored build is answering. */
     object UnverifiedBuild : DaemonRestarted()
+
+    /** The previously supervised installation could not be restored as it was. */
+    data class RecoveryFailed(val reason: String) : DaemonRestarted()
 }
 
 internal class UpgradeDaemon(
@@ -160,16 +172,54 @@ internal class UpgradeDaemon(
             }
             CompactionWait(output, inflight, pacing.pollMs).await(mode)
         }
+        return replace(liveJar, target, supervises)
+    }
+
+    private fun replace(liveJar: Path, target: RestartTarget, supervised: Boolean): DaemonRestarted {
         val current = status.health()
-        val before = target.build?.let { current?.pid }
-        if (supervises) {
+        if (!supervised) {
+            restartVerb(target.version)
+        } else {
             val rolled = rolledUnit(liveJar, target, current)
             if (rolled != null) return rolled
             unit.restart()
-        } else {
-            restartVerb(target.version)
         }
-        return confirm(target, before)
+        return confirm(target, target.build?.let { current?.pid })
+    }
+
+    fun supervisorBefore(liveJar: Path): SupervisorBefore {
+        val supervised = unit.supervises(liveJar)
+        val held = if (supervised && unit.userUnit == DAEMON_UNIT_NAME) status.sockets?.held() else null
+        return SupervisorBefore(supervised, held)
+    }
+
+    /** A refused candidate can take down its supervisor and every socket that started it. An ordinary
+     *  cold start would then leave systemd down or skip listener handover while a self-bound JVM passes /health. */
+    fun restore(liveJar: Path, target: RestartTarget, before: SupervisorBefore): DaemonRestarted {
+        if (!before.supervised) return restart(liveJar, target, now = true)
+        if (!unit.namesInstall(liveJar)) {
+            return DaemonRestarted.RecoveryFailed(
+                "could not confirm ${unit.userUnit} still runs this install; " +
+                    "left the service untouched. Check systemctl --user cat ${unit.userUnit} before restarting",
+            )
+        }
+        val restored = if (before.held?.prepare() == true) {
+            val current = status.health()
+            unit.start()
+            confirm(target, target.build?.let { current?.pid })
+        } else {
+            if (!unit.active()) unit.resetFailed()
+            replace(liveJar, target, supervised = true)
+        }
+        val missing = before.held?.missing().orEmpty()
+        return if (restored is DaemonRestarted.Serving && missing.isNotEmpty()) {
+            DaemonRestarted.RecoveryFailed(
+                "serves ${target.version}, but socket activation was not restored for ${missing.joinToString()}; " +
+                    "check systemctl --user status ${missing.first()}, then run splice restart from a terminal",
+            )
+        } else {
+            restored
+        }
     }
 
     private fun rolledUnit(liveJar: Path, target: RestartTarget, current: DaemonHealth?): DaemonRestarted? {

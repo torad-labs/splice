@@ -35,6 +35,33 @@ The main change is that splice is now **one gateway with one model list**. Every
 | Lifecycle | Restarts and upgrades hand over at once (`--wait` brings the full wait back), `splice setup --update`, upgrade aftercare, an activated release that fails its checks is put back, rollback that checks your config first, the installer and `splice upgrade` verify every file | This page, [Getting started](getting-started.md) |
 | Turns | LAN share is the door alone, compaction is refused only against a known ceiling, empty error tool results are repaired | [Door and launchers](door-and-launchers.md), [Architecture and troubleshooting](architecture-and-troubleshooting.md) |
 
+## Linux with systemd: coming from 0.5.1
+
+**Do not use 0.5.1's `splice upgrade` for a direct jump to the published 0.7.3.** The running updater is still 0.5.1. It can read the replacement jar's socket template and leave a literal `@ADDRESS@` in the unit files. A newer jar cannot change the rollback code already running.
+
+Before migrating, save your working configuration, release directory and links, launcher and unit files, including any overrides. Record which TCP sockets systemd holds. To avoid running the old updater, use the [release installer](getting-started.md#install-a-release) pinned to a release containing the [socket template and symlink fixes](https://github.com/torad-labs/splice/pull/1040). If none is available, stay on the working build. Run `splice check-config`, then `splice restart` from a terminal if the installer left the old daemon running. Check `splice doctor` and the listeners below.
+
+### If 0.5.1 already put itself back
+
+Check the release links **before** considering another rollback, then compare the running version and listeners with the working installation:
+
+```bash
+releases="${SPLICE_SHARE_DIR:-$HOME/.local/share/splice}/releases"
+ls -l "$releases/current" "$releases/previous"
+splice version
+splice listeners
+systemctl --user show -p Id -p ActiveState -p Result -p Listen -p FragmentPath \
+  splice.service splice-control.socket 'splice-head-*.socket'
+ss -ltnp
+curl -fsS http://127.0.0.1:3096/health    # repeat for each configured head port
+```
+
+- **Wrong rollback target:** 0.5.1 can leave `current` on 0.5.1 but `previous` on the rejected candidate. The rejection record stops automatic updates, not `--rollback`. Do not run `splice upgrade --rollback` in that state. Stay on the working release until a successful install makes it `previous`, or restore the known-good release **and** its link from your backup. The older updater may have pruned that release. A missing `previous` means there is no rollback target.
+- **Healthy HTTP but failed sockets:** Java can hold every port alone. If the old daemon is running under `splice.service`, the socket files still match your working copies and the units failed with `service-start-limit-hit`, run `splice restart` once from a terminal and repeat the checks. Each formerly active socket should be active again, with systemd and Java sharing its port. Check the **new** startup entry in `~/.splice/logs/daemon.log`: for a control port and three inherited heads, expect `inherited=4 self-bound=0`.
+- **Changed or invalid units:** the restart above was verified with intact unit files, not files containing `@ADDRESS@`. Compare `systemctl --user cat <unit>` with your backup before making changes. Do not remove custom services or socket overrides. The Linux ARM64 rehearsal needed external native epoll libraries; it did not establish that stock 0.5.1 can adopt sockets there.
+
+When the updater itself includes the rollback repair, it keeps the earlier `previous` target and restores previously active Splice-owned TCP sockets before reporting recovery. It does not repair pre-existing damage.
+
 ## Upgrade step by step
 
 ### 1. Upgrade the release

@@ -4,7 +4,7 @@
 // agy serves are left out: one found in an `.agents/skills` folder of the workspace walk (even when its entry links
 // elsewhere), one that is an alias of such a skill's folder, and one sharing such a skill's name. A skill in the
 // person's own folders is listed whatever it links to, by the path where they put it; one in a project's folder only
-// when it really lies inside the project, by its real path (`SkillRoot.indexPath`). The index never carries Desktop's
+// when it really lies inside the project, by its real path (`SkillRoot.place`). The index never carries Desktop's
 // system prompt.
 package splice.provider.antigravity.skills
 

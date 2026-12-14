@@ -43,6 +43,24 @@ export function hookTypes(on: On<"full">, name: "ui.render" | "tool.call"): void
   on("session.start", {}, async (_, e, next) => next(e));
 }
 
+export function servingTypes(on: On<"serve">): void {
+  on("tool.call", { server: "reviews", tool: "board" }, async ($, e, next) => {
+    if (e.caller === "model") e.session.toUpperCase();
+    if (e.arguments.preview) return $.ui.respond({ text: "Ready", ui: "ui://reviews/board" });
+    return next(e);
+  });
+  on("command.run", { command: "queue" }, async (_, e) => ({ text: e.args }));
+  on("sessions.list", async ($, e, next) => {
+    const rows = await next(e);
+    const sessions = await $.sessions.list();
+    return rows.length > 0 ? rows : sessions;
+  });
+  on("request.send", async (_, e, next) => {
+    e.round.toFixed();
+    return next(e);
+  });
+}
+
 export function observerTypes(on: On): void {
   on("request.send", async (_, e, next) => {
     e.round.toFixed();
@@ -87,6 +105,8 @@ pin<Same<Payload<"stream.event">, StreamEvent>>();
 pin<Same<Payload<"tool.call">, ToolCall>>();
 pin<Same<Payload<"response.receive">, ResponseReceive>>();
 pin<Same<Payload<"turn.complete">, TurnComplete>>();
+pin<Same<Payload<"tool.call", "serve">, FullToolCall>>();
+pin<Same<Payload<"request.send", "serve">, RequestSend>>();
 pin<Same<Payload<"turn.start", "full">, FullTurnStart>>();
 pin<Same<Payload<"request.send", "full">, FullRequestSend>>();
 pin<Same<Payload<"stream.event", "full">, FullStreamEvent>>();

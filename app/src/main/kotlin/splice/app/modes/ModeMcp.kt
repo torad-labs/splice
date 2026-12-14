@@ -45,6 +45,9 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
     /** The servers of the mcp modes on for [head] and offered to [caller], by name. */
     override fun names(head: String, caller: String): List<String> = on(head, caller).map { it.manifest.server }
 
+    /** Even an off mode retains its server name: a Mod cannot take over a session's existing tool names. */
+    fun reserves(name: String): Boolean = modes.held()?.catalog?.modes?.any { it.manifest.server == name } == true
+
     /** The mode serving [name] for a client on [head]. A request that names a caller (OwnMcpLaunch's entries, the
      *  bridge for Claude Desktop) is served where the mode is on for that caller, `[callers] off` and `on_for`
      *  included; one that names none, or a word no manifest uses, is from a caller that is not known (a host reading a

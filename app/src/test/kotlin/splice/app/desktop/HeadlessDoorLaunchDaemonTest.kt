@@ -70,7 +70,10 @@ class HeadlessDoorLaunchDaemonTest {
         assertEquals(pid.toString(), row.field("pid"))
         assertEquals(home.toString(), row.field("cwd"))
         assertEquals("""{"role":"worker"}""", row.getValue("labels").toString())
-        assertEquals(row, sessionRows(mgmt, "?kind=all").single())
+        val normalized = sessionRows(mgmt, "?kind=all").single()
+        assertEquals(SESSION, normalized.field("id"))
+        assertEquals("session", normalized.field("kind"))
+        assertEquals(row.getValue("labels"), normalized.getValue("labels"))
         assertTrue(Files.notExists(home.resolve(".splice/state/mods/sessions")), "a session row needs no mod ledger")
     }
 
@@ -226,7 +229,8 @@ class HeadlessDoorLaunchDaemonTest {
         }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
-        return json.parseToJsonElement(body).jsonObject.getValue("sessions").jsonArray.map { it.jsonObject }
+        val key = if (query == "?kind=all") "rows" else "sessions"
+        return json.parseToJsonElement(body).jsonObject.getValue(key).jsonArray.map { it.jsonObject }
     }
 
     private fun JsonObject.field(key: String) = getValue(key).jsonPrimitive.content

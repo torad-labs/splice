@@ -75,7 +75,7 @@ internal class ModProcess(
         val stderr = wiring.launch { io("read stderr") { ModLineReader(process.errorStream).drain(receiver::stderr) } }
         var incomplete: ModExit.Incomplete? = null
         val outcome = try {
-            supervise(stop, exited, stdout, observer)
+            supervise(stop, exited, stdout, writer, observer)
         } finally {
             withContext(NonCancellable) {
                 observer.disconnected(this@ModProcess)
@@ -97,6 +97,7 @@ internal class ModProcess(
         stop: Deferred<String>,
         exited: Deferred<Process>,
         stdout: Job,
+        writer: Job,
         observer: ModProcessObserver,
     ): ModExit {
         val loaded = withTimeoutOrNull(LOAD_MS) {
@@ -117,6 +118,9 @@ internal class ModProcess(
                 select {
                     stop.onAwait { ModExit.Stopped }
                     exited.onAwait { ModExit.Crashed }
+                    // A missing half of the pipe cannot serve another request, even if the guardian lives.
+                    stdout.onJoin { ModExit.Crashed }
+                    writer.onJoin { ModExit.Crashed }
                 }
             }
             exited.isCompleted -> ModExit.Crashed

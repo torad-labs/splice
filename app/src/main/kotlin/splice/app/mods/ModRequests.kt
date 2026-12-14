@@ -61,14 +61,14 @@ internal object ModRequests {
         return RequestAnnotations(session, tags)
     }
 
-    private suspend fun body(call: ApplicationCall, fields: Set<String>): JsonObject {
+    suspend fun body(call: ApplicationCall, fields: Set<String>): JsonObject {
         val body = JsonScalars.strictObjectOrNull(Json, call.receiveText())
             ?: throw ModRefusal("give a JSON object")
         if (!fields.containsAll(body.keys)) throw ModRefusal("this request takes only ${fields.joinToString()}")
         return body
     }
 
-    private fun string(body: JsonObject, key: String): String? {
+    fun string(body: JsonObject, key: String): String? {
         val value = body[key] ?: return null
         return (value as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: throw ModRefusal("$key must be a string")

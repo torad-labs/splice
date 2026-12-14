@@ -4,7 +4,7 @@
   "description": "Keeps a short list of what each session is waiting on, and a page that shows it.",
   "author": "A mod author",
   "surfaces": ["console", "desktop"],
-  "capabilities": ["watch-sessions", "add-rows", "draw-ui", "answer-tools"],
+  "capabilities": ["watch-sessions", "add-rows", "draw-ui", "answer-tools", "run-commands"],
   "tools": ["note", "resolve"],
   "pages": [{ "name": "board", "title": "Stand-up board" }],
   "commands": [{ "name": "standups", "description": "Show what every session is waiting on." }],

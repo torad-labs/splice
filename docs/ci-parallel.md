@@ -23,6 +23,14 @@ For contributors, CI should finish the required verification sooner by starting 
 
 Local pre-push and release entry points remain unchanged apart from the corrected CI selector used by `run --since`. Main workers refuse to clean the shared local checkout. The tiny Gradle adapter integration fixture runs through the normal slot, not a direct Gradle binary.
 
+## Re-running CI
+
+Use **Re-run failed jobs** while the plan and receipts are available. [GitHub keeps the outputs of jobs it does not rerun](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). Within the same workflow run, workers and `gate` use the attempt published by `plan`, not their own. If only `gate` failed, it can collect again without rebuilding any workers. Re-running `plan` (including **Re-run all jobs**) starts fresh even for the same commit and plan digest.
+
+A retried worker replaces only its own `ci-receipt-<plan attempt>-<worker>`, including on failure. The [download action](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts) selects the latest artifact per name, not the last passing one. It keeps different workers’ files separate. A failed worker or upload blocks the gate even if an older receipt still exists. Single-job static artifacts (`macos-proof`, `splice-jar`, and `release.yml`'s `accepted-release`) set `overwrite: true` so retrying `macos`, `gate`, or a full run replaces an earlier attempt's upload instead of colliding with HTTP 409.
+
+**Re-run all jobs** if the plan or a required receipt is missing or expired. Both are retained for one day; retrying a worker does not renew the plan or other workers’ receipts. A missing plan fails the named download. A pattern download can succeed with no matches, so the collector still requires every planned receipt, including the explicit empty ones.
+
 ## Startup overhead
 
 For contributors, the PR gate should avoid downloading history and Gradle state that its job never reads. PR planning must still select the exact changes against the base parent of the tested GitHub merge candidate, including deletions and changes from long-lived or fork branches. The planner validates the event's head SHA against the merge's second parent and selects against its actual first parent; the event's base SHA can be stale after main advances. It refuses incomplete or mismatched history. History-dependent workers retain full history. PR receipt collection uses only Bun; main still sets up Gradle and runs full test discovery. Acceptance is unchanged verification with a shorter measured hosted critical path, not an assumed timing reduction.

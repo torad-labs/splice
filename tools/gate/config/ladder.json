@@ -113,7 +113,7 @@
       "task": "modContractTests",
       "inputs": ["mods/**","package.json","bun.lock"],
       "why": "Checks the contract's JSON examples and example mod against their types, and drives the installed Bun host over its stdio pipe.",
-      "command": ["bun", "test", "mods"]
+      "command": ["bun", "test", "./mods"]
     },
     { "task": "prTitle", "fresh": true, "on": "push", "why": "The commit subject against the conventional-type vocabulary; in CI the org gate judges the PR title instead.", "command": ["bun", "tools/gate", "title"] },
     {

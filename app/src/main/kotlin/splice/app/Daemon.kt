@@ -27,6 +27,7 @@ import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.LaunchTopology
 import splice.app.daemon.TopologyWindows
 import splice.app.desktop.DaemonDesktop
+import splice.app.desktop.DesktopRosterRefresh
 import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.desktop.setup.DesktopOwnMcp
 import splice.app.desktop.setup.DesktopPolicyOverrides
@@ -52,10 +53,8 @@ import splice.app.head.books.QuotaPollSeams
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
-import splice.app.modes.ModeMcp
 import splice.app.modes.ModeServerRoutes
 import splice.app.modes.ModeTools
-import splice.app.modes.PersonMcpNames
 import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
 import splice.app.server.DaemonServer
@@ -71,7 +70,6 @@ import splice.core.config.MgmtKey
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
-import splice.core.config.UserHome
 import splice.core.retired.RetiredHeads
 import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
@@ -85,10 +83,12 @@ import splice.head.compaction.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
+import splice.modes.api.ModeCaller
 import splice.modes.api.ModeKind
 import splice.oauth.codex.CodexRefresh
 import splice.share.RemoteTrees
 import splice.topology.TopologyLoader
+import splice.upstream.codemode.ProcessDispatchers
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentSkipListMap
@@ -133,16 +133,13 @@ public class Daemon(
     internal var modeBoot: ModeBoot? = null
         set(boot) {
             field = boot
-            // the person's own MCP servers, from the same home Desktop's sync and the launches read, whatever the state
-            // folder is
-            val theirs = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
             controlPlane.modes = boot?.let {
                 DaemonModes(
                     it.catalog,
                     topology.modes,
                     topology.providers.keys.toList(),
                     statePaths.stateDir,
-                    theirs,
+                    controlPlane.personMcpNames,
                     it.externalNames,
                 )
             }
@@ -353,13 +350,13 @@ public class Daemon(
         log,
         DesktopAppLibrary(
             DesktopAppConfig(statePaths.envReader),
-            // Desktop's MCP servers include the mcp modes this daemon gives it, read from its modes at each sync.
+            // Read the same live servers that answer the bridge's requests.
             profileSync = DesktopProfileSync(
                 statePaths.envReader,
                 mcp = SpliceDesktopMcp(
                     statePaths.envReader,
                     pathsAt = statePaths,
-                    own = DesktopOwnMcp(statePaths.stateDir, ModeMcp { modes }),
+                    own = DesktopOwnMcp(statePaths.stateDir, controlPlane.ownMcp),
                 ),
             ),
             overrides = DesktopPolicyOverrides(statePaths.desktopPolicyOverridesFile),
@@ -463,8 +460,12 @@ public class Daemon(
     private suspend fun openDesktop(controlPort: Int) {
         val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
         val openingRevision = changes.value
+        val openingMods = controlPlane.ownMcp.modNames(ModeCaller.DESKTOP.wire)
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
         controlPlane.desktop = desktop
+        controlPlane.probeScope.launch(ProcessDispatchers().io()) {
+            controlPlane.ownMcp.publishChanges(DesktopRosterRefresh { desktop.publishAgain() }, initial = openingMods)
+        }
         if (topology.server.upstreams.isNotEmpty()) {
             controlPlane.probeScope.launch {
                 // Do not miss a change during open; the publisher always reads the current snapshot.
@@ -476,7 +477,7 @@ public class Daemon(
     /** desktop-antigravity: Antigravity's models are asked of agy in the background, since agy asks Google for them;
      *  once they arrive Desktop's list is published again with them, and refreshed periodically afterwards. */
     private fun joinAntigravity() {
-        desktop.onDemandDesktopRefresh = splice.app.desktop.DesktopRosterRefresh {
+        desktop.onDemandDesktopRefresh = DesktopRosterRefresh {
             antigravity.refresh(controlPlane.probeScope, providers)
         }
         controlPlane.probeScope.launch {

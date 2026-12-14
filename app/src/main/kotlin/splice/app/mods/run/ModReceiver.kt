@@ -14,6 +14,9 @@ internal sealed class ModLoad {
         val refused: List<String>,
         val declared: List<String>,
         val version: String?,
+        val tools: JsonArray,
+        /** Names the host runs as observers. Null is a host that predates the field: every event name then counts. */
+        val observing: Set<String>? = null,
     ) : ModLoad()
 
     data class Failed(val why: String) : ModLoad()
@@ -53,11 +56,13 @@ internal class ModReceiver(
             "call" -> call(line)
             "log" -> log.write(JsonScalars.str(line, "message").orEmpty())
             "error", "timeout" -> error(line)
-            else -> receiveDrop(line)
+            else -> receiveControl(line)
         }
     }
 
-    private fun receiveDrop(line: JsonObject) = when (JsonScalars.str(line, "type")) {
+    private fun receiveControl(line: JsonObject) = when (JsonScalars.str(line, "type")) {
+        "result" -> pipe.requests.result(line)
+        "invalidate" -> pipe.requests.invalidate()
         "guardian" -> JsonScalars.str(line, "pid")?.toLongOrNull()?.let(child::complete)
         "host-exit" -> { hostExit = JsonScalars.str(line, "code")?.toIntOrNull() }
         "dropped" -> drops.transport(count(line))
@@ -81,6 +86,8 @@ internal class ModReceiver(
             refused = strings(line, "refused"),
             declared = strings(line, "declared_not_served"),
             version = JsonScalars.str(line, "version"),
+            tools = line["tools"] as? JsonArray ?: JsonArray(emptyList()),
+            observing = (line["observing"] as? JsonArray)?.let { strings(line, "observing").toSet() },
         )
         if (loaded.complete(ready)) {
             log.write(ready.notice)
@@ -120,4 +127,4 @@ internal class ModReceiver(
 }
 
 private const val MOD_STDERR_TAIL = 512 // why: actionable exit evidence without a whole stderr line
-private const val MOD_DIAGNOSTIC_CHARS = 2048 // why: keep one mod's diagnostics short on the catalog and log
+internal const val MOD_DIAGNOSTIC_CHARS = 2048 // why: keep one mod's diagnostics short on the catalog and log

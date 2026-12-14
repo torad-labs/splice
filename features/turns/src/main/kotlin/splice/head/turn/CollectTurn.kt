@@ -67,7 +67,7 @@ internal class CollectTurn(
         // Inert writer: collect never writes SSE frames. clientGone is flipped by Netty
         // closeFuture (HD-29), not by a failed write.
         val channel = ClientChannel(
-            coalesced = ImmediateSseWriter(writeRaw = {}, flushRaw = {}),
+            writer = ImmediateSseWriter(writeRaw = {}, flushRaw = {}),
             writeMutex = Mutex(),
             clientGone = AtomicBoolean(false),
             trace = inputs.trace,

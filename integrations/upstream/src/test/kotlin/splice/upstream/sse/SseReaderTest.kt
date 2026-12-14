@@ -70,6 +70,15 @@ class SseReaderTest {
         assertEquals(listOf("ab", "c"), events)
     }
 
+    @Test
+    fun `long line split across many small chunks with BOM and CRLF parses cleanly`() {
+        val payload = "x".repeat(4096)
+        val raw = "\uFEFFdata: {\"v\":\"$payload\"}\r\n\r\n".toByteArray()
+        val chunks = raw.toList().chunked(17).map { it.toByteArray() }.toTypedArray()
+        val (events, _) = runReader(*chunks)
+        assertEquals(listOf(payload), events)
+    }
+
     // Restructured for G12 (WHATWG blank-line dispatch): the old fixture crammed [DONE]/empty/
     // malformed/comment/ok into ONE event with no blank-line separators — that only ever parsed
     // under the pre-WHATWG per-line-dispatch model. Each case is now its own blank-line-terminated

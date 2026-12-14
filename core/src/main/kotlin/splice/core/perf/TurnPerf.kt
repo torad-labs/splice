@@ -63,13 +63,7 @@ public class TurnPerf(
     public val upstream: UpstreamAttempts = UpstreamAttempts(lock, counters)
 
     /** Paired duration and epoch observations publish into the same atomic snapshot. */
-    public val intervals: PerfIntervals = PerfIntervals(
-        lock,
-        counters,
-        startedAtEpochMs,
-        upstream::isCurrent,
-        ::maxCount,
-    )
+    public val intervals: PerfIntervals = PerfIntervals(this, startedAtEpochMs)
 
     /** Anchor arrival-relative durations; legacy stage marks keep their original origin. */
     public fun recordArrival(at: Long) {
@@ -133,11 +127,26 @@ public class TurnPerf(
 
     /** Keep a maximum and, for the upstream gap, its event kind atomically. Ties keep the first kind. */
     public fun maxCount(counter: String, value: Long, end: UpstreamGapEnd = UpstreamGapEnd.UNKNOWN) {
+        recordMax(counter = counter, value = value, end = end, startEpochMs = null, attempt = null)
+    }
+
+    /** Single owner for winning maximum updates: compares once and updates value, optional start epoch,
+     *  and upstream gap kind together under [lock]. */
+    internal fun recordMax(
+        counter: String,
+        value: Long,
+        end: UpstreamGapEnd,
+        startEpochMs: Long?,
+        attempt: Long?,
+    ) {
         synchronized(lock) {
+            if (attempt != null && !upstream.isCurrent(attempt)) return
             val previous = counters[counter]
             if (previous == null || value > previous) {
                 counters[counter] = value
-                intervals.unmeasured(counter)
+                intervalStartKeys[counter]?.let { startKey ->
+                    if (startEpochMs != null) counters[startKey] = startEpochMs else counters.remove(startKey)
+                }
                 if (counter == PerfKeys.UP_GAP_MAX_MS) upstreamGapEnd = end
             }
         }

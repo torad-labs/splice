@@ -39,8 +39,6 @@ internal class ResponsesCallerTranslator(private val round: StreamTranslator) : 
  */
 internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller()) {
 
-    private val frames = ResponsesFrameParse()
-
     /** The calls of the caller the backend has not finished sending, by output index. */
     private val held = hashMapOf<Int, HeldCall>()
 
@@ -48,7 +46,7 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
      *  the tool it names once it is whole, and any other event as it came. */
     fun asMeant(event: JsonObject): List<JsonObject> {
         val type = JsonScalars.strOrEmpty(event[FIELD_TYPE])
-        val at = frames.intOr(event[OUTPUT_INDEX])
+        val at = JsonScalars.int(event, OUTPUT_INDEX)
         val call = at?.let(held::get)
         return when {
             type in ROUND_ENDS -> unfinished() + event

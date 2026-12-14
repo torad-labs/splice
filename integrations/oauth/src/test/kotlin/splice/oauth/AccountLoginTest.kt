@@ -260,7 +260,7 @@ class AccountLoginTest {
 
         assertEquals("grok-3", automatic.resolvedLabel())
         assertEquals("grok-2", explicit.resolvedLabel())
-        assertTrue(persist(primary, """{"access_token":"synthetic-grok"}""", explicit))
+        assertTrue(persist(primary, """{"tokens":{"access_token":"synthetic-grok"}}""", explicit))
         assertTrue(Files.exists(pool.resolve("grok-2.json")))
         val archive = requireNotNull(explicit.setAsideQuota())
         assertTrue(archive.fileName.toString().startsWith("grok-2-quota.json.orphaned-"))
@@ -284,7 +284,12 @@ class AccountLoginTest {
             assertEquals("$base-5", account.resolvedLabel())
             assertFalse(account.tokenDerivedLabel)
             assertEquals("$base-2", explicit.resolvedLabel())
-            assertTrue(persist(primary, """{"access_token":"synthetic"}""", explicit))
+            val payload = if (kind == AuthKind.GrokOAuth) {
+                """{"tokens":{"access_token":"synthetic"}}"""
+            } else {
+                """{"access_token":"synthetic"}"""
+            }
+            assertTrue(persist(primary, payload, explicit))
             val archived = requireNotNull(explicit.setAsideQuota())
             assertTrue(Files.isSymbolicLink(archived))
             assertEquals(dir.resolve("$base-gone"), Files.readSymbolicLink(archived))
@@ -298,7 +303,7 @@ class AccountLoginTest {
         assertTrue(persist(primary, """{"access_token":"kimi-secret"}""", account))
 
         val pool = store.poolDir(AuthKind.KimiOAuth, primary)
-        val persistedIdentity = KimiDeviceIdentity(deviceIdPath = pool.resolve("kimi-5-device_id"))
+        val persistedIdentity = KimiDeviceIdentity()
         assertEquals(persistedIdentity.headers(), spec.client.headers)
         assertTrue(Files.exists(pool.resolve("kimi-5.json")))
         assertFalse(Files.exists(pool.resolve("kimi-2-quota.json"), LinkOption.NOFOLLOW_LINKS))

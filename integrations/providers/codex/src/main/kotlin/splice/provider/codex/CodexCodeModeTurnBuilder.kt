@@ -39,25 +39,26 @@ internal class CodexCodeModeTurnBuilder(
         body: AnthropicTurnBody,
         sessionId: String?,
         built: BuiltTurn,
+        availability: ResponsesDynamicToolChanges.Availability? = null,
     ): BuiltTurn {
         val manager = bridge ?: return built
-        val availability = ResponsesDynamicToolChanges.availability(body.typed)
-        if (!eligible(body, built, availability)) return built
-        require(availability.knownDefinitions.none { it.name == CODE_MODE_TOOL_NAME }) {
+        val resolved = availability ?: ResponsesDynamicToolChanges.availability(body.typed)
+        if (!eligible(body, built, resolved)) return built
+        require(resolved.knownDefinitions.none { it.name == CODE_MODE_TOOL_NAME }) {
             "client tool name '$CODE_MODE_TOOL_NAME' collides with splice's code-mode bridge"
         }
         require(!sessionId.isNullOrBlank()) { "code mode requires a client session id" }
         val cleared = CodeModeClearedCandidates.read(body)
-        val loaded = CodeModeLoadedTools(body, availability)
-        val toolPolicy = catalogs.policy(body, built, availability, requestedMode(built.meta.route.upstreamModel))
+        val loaded = CodeModeLoadedTools(body, resolved)
+        val toolPolicy = catalogs.policy(body, built, resolved, requestedMode(built.meta.route.upstreamModel))
             .copy(loadedNames = loaded.names(results.blocks(body)))
         val messages = CodeModeCatalogMessages(toolPolicy.modelMessages)
-        val definitions = catalogs.definitions(body, built.requestBody, availability)
+        val definitions = catalogs.definitions(body, built.requestBody, resolved)
         val turn = CodexCodeModeBridge.Turn(
             sessionId = sessionId,
             conversationKey = built.meta.scope.conversationKey ?: AgentConversationKey.of("", body.agentId),
             model = built.meta.route.upstreamModel,
-            tools = availability.currentCatalog.map { it.name }.toSet(),
+            tools = resolved.currentCatalog.map { it.name }.toSet(),
             toolResults = toolResults(body, loaded),
             rendering = CodeModeResultRendering(
                 toolMedia(body).filterKeys { it !in cleared },

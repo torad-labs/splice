@@ -272,14 +272,24 @@ public class InflightGate(
         GateResumptions.resume(toResume, this)
     }
 
-    // ported drain loop: skip-resumed + capacity guard
+    // Head-only FIFO drain when no source loans exist; session-aware scan only when a held source can be borrowed.
     private fun drainAdmissibleLocked(): List<Waiter> {
+        val limit = capacity.inflightLimit()
         val admitted = mutableListOf<Waiter>()
+        if (sources.isEmpty()) {
+            while (queue.isNotEmpty() && capacity.admits(inflight, limit)) {
+                val next = queue.removeFirst()
+                next.resumed = true
+                inflight += 1
+                admitted.add(next)
+            }
+            return admitted
+        }
         val iterator = queue.iterator()
         while (iterator.hasNext()) {
             val next = iterator.next()
             val borrowed = resumeSource(next.session)
-            if (borrowed == null && !capacity.admits(inflight)) continue
+            if (borrowed == null && !capacity.admits(inflight, limit)) continue
             iterator.remove()
             next.borrowed = borrowed
             // DR-149: the `if (!next.resumed)` guard here was tautological — `resumed` is only ever

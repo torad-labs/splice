@@ -34,9 +34,9 @@ private const val DONE_SENTINEL = "[DONE]"
 /**
  * Reused per-stream decode state: the read buffer, the UTF-8 streaming decoder, its input/output
  * buffers, and the undecoded carry tail (CharsetDecoder does NOT buffer partial codepoints across
- * decode() calls the way Node's streaming TextDecoder does). One allocation per stream, zero per
- * chunk — input capacity is bytes(SSE_READ_BUFFER_BYTES) + carry(UTF8_MAX_BYTES), so carry + a full
- * read always fits and no overflow branch is needed.
+ * decode() calls the way Node's streaming TextDecoder does). Its buffers are allocated once per
+ * stream and reused across chunks — input capacity is bytes(SSE_READ_BUFFER_BYTES) +
+ * carry(UTF8_MAX_BYTES), so carry + a full read always fits and no overflow branch is needed.
  */
 internal class DecodeScratch {
     private val decoder: CharsetDecoder = Charsets.UTF_8.newDecoder()
@@ -87,10 +87,10 @@ internal class DecodeScratch {
 
 /**
  * Reused per-stream event-assembly state that must persist ACROSS [SseReader.emitCompleteLines] calls
- * (i.e. across chunk boundaries), mirroring how [DecodeScratch] carries decode state across chunks. One
- * allocation per stream. Implements the WHATWG blank-line-dispatch model: `data:` field values
- * accumulate into [dataBuffer] and are only turned into an event on a blank line ([dispatch]); a
- * pending buffer at EOF is discarded (the outer loop never flushes).
+ * (i.e. across chunk boundaries), mirroring how [DecodeScratch] carries decode state across chunks.
+ * Allocated once per stream with a reused [dataBuffer]. Implements the WHATWG blank-line-dispatch
+ * model: `data:` field values accumulate into [dataBuffer] and are only turned into an event on a
+ * blank line ([dispatch]); a pending buffer at EOF is discarded (the outer loop never flushes).
  */
 internal class SseEventAssembler(
     private val onMalformed: MalformedLine,

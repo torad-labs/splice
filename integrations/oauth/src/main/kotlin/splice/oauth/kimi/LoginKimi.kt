@@ -5,10 +5,8 @@
 package splice.oauth.kimi
 
 import splice.core.topology.AuthKind
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
-import splice.oauth.AUTO
+import splice.oauth.AuthJsonResult
 import splice.oauth.DeviceAuthEndpoint
 import splice.oauth.DeviceAuthForm
 import splice.oauth.DeviceAuthParse
@@ -16,8 +14,6 @@ import splice.oauth.DeviceAuthorization
 import splice.oauth.DeviceClient
 import splice.oauth.DeviceLoginSpec
 import splice.oauth.DeviceTokenEndpoint
-import splice.oauth.OAuthAccountFiles
-import splice.oauth.OAuthLoginAccount
 import splice.oauth.OAuthLoginReservation
 import splice.oauth.TokenPollForm
 import splice.provider.kimi.KimiDeviceIdentity
@@ -29,31 +25,20 @@ public class LoginKimi {
 
     private val oauth = KimiOAuth()
     private val env: EnvReader = EnvReader(System::getenv)
-    private val accountFiles = OAuthAccountFiles()
     private val loginReservations = OAuthLoginReservation()
 
-    public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec {
-        val planned = accountFiles.loginAccount(AuthKind.KimiOAuth, authPath, label)
-        val poolDir = accountFiles.poolDir(AuthKind.KimiOAuth, authPath)
-        val reservation = when {
-            planned.primary -> null
-            label == AUTO -> loginReservations.reserveOrdinal(AuthKind.KimiOAuth, poolDir)
-            else -> loginReservations.reserveLabel(poolDir, requireNotNull(planned.label))
-        }
-        val account = if (label == AUTO) {
-            planned.withReservedLabel(requireNotNull(reservation).label)
-        } else {
-            planned
-        }
-        var handedOff = false
-        try {
-            reservation?.let(account::holdReservation)
-            val identity = KimiDeviceIdentity(deviceIdPath = deviceIdPath(authPath, account))
-            val spec = DeviceLoginSpec(
+    public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec =
+        loginReservations.withReservedAccount(
+            kind = AuthKind.KimiOAuth,
+            authPath = authPath,
+            label = label,
+            releaseOp = "oauth.kimi.release_reservation",
+        ) { account ->
+            DeviceLoginSpec(
                 head = head,
                 client = DeviceClient(
                     id = KimiOAuthEndpoints.CLIENT_ID,
-                    headers = identity.headers(),
+                    headers = KimiDeviceIdentity().headers(),
                 ),
                 deviceAuth = DeviceAuthEndpoint(
                     url = KimiOAuthEndpoints.deviceAuthorizationUrl(env),
@@ -63,23 +48,17 @@ public class LoginKimi {
                 tokenEndpoint = DeviceTokenEndpoint(
                     url = KimiOAuthEndpoints.tokenUrl(env),
                     pollForm = TokenPollForm { code, id -> oauth.kimiTokenPollForm(code, id) },
-                    toAuthJson = { body ->
-                        oauth.kimiAuthJsonFromTokenResponse(body, System.currentTimeMillis()).toString()
-                    },
+                    toAuthJson = ::authJson,
                 ),
                 authPath = authPath,
                 account = account,
             )
-            handedOff = true
-            return spec
-        } finally {
-            if (!handedOff) {
-                HandledFailures.recordResult(
-                    Cancellables.runCatchingCleanup { reservation?.close() },
-                    "oauth.kimi.release_reservation",
-                )
-            }
         }
+
+    private fun authJson(body: String): AuthJsonResult {
+        val tokens = oauth.parseKimiTokens(body)
+            ?: return AuthJsonResult.Refused("token endpoint returned incomplete kimi credentials; NOT signed in")
+        return AuthJsonResult.Credential(oauth.kimiAuthJson(tokens, System.currentTimeMillis()))
     }
 
     private fun deviceAuth(body: String): DeviceAuthorization {
@@ -92,12 +71,5 @@ public class LoginKimi {
             expiresInS = parsed.expiresInS,
             intervalS = parsed.intervalS,
         )
-    }
-
-    private fun deviceIdPath(authPath: Path, account: OAuthLoginAccount): Path = if (account.primary) {
-        authPath.resolveSibling("device_id")
-    } else {
-        val label = requireNotNull(account.resolvedLabel())
-        accountFiles.poolDir(account.kind, authPath).resolve("$label-device_id")
     }
 }

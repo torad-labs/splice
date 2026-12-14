@@ -4,6 +4,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
 import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.reasoning.ResponsesReasoningFold
 import splice.dialect.responses.reasoning.ResponsesReasoningReplay
@@ -39,7 +40,7 @@ internal class ResponsesRoundCleanup(
         val output = state.finalResponse?.get("output") as? JsonArray ?: return
         output.forEachIndexed { index, element ->
             val item = element as? JsonObject ?: return@forEachIndexed
-            val oi = ResponsesFrameParse().intOr(item["index"]) ?: index
+            val oi = JsonScalars.int(item, "index") ?: index
             if (oi in reasoning.liveSummaryItems) reasoning.maybeEmitLateReasoning(item, oi, sink)
         }
     }

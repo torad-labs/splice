@@ -807,9 +807,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The checksum-verified executable is extracted into a private temporary directory and removed at runtime close.
     "integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostArtifact.kt" to
         mapOf("Files.newOutputStream(" to 1),
-    "integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiDeviceIdentity.kt" to mapOf(
-        "writeAtomic0600(" to 1,
-    ),
     "integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseMintPersistence.kt" to mapOf(
         "writeAtomic0600(" to 1,
     ),

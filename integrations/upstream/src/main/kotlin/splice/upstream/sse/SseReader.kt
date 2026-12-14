@@ -44,11 +44,11 @@ public class SseReader(
     public var exceeded: SseFrameTooLarge? = null
         private set
 
-    // the chunk/line/skip walk is the literal port; malformed frames must never crash the stream.
-    // onRawText (opt-in, null for every hot-path caller) exposes the FULL decoded body text as it
-    // arrives — not just `data:`-prefixed lines — so a zero-event terminal can classify a non-SSE
-    // dead-head body (HTML/JSON login page). Null-callback matches the `perf: TurnPerf? = null` idiom:
-    // when null the added cost is one null check per chunk, preserving the no-per-chunk-alloc invariant.
+    // The chunk/line/skip walk is the literal port; malformed frames must never crash the stream.
+    // onRawText exposes decoded body text as it arrives (not just `data:`-prefixed lines) so a
+    // zero-event terminal can classify a non-SSE body (HTML/JSON login page). TearAwareEvents
+    // installs a bounded prefix observer that detaches once its prefix is full unless wire tracing
+    // continues, after which the remaining chunks take only a null check.
     public fun sseJsonEvents(channel: ByteReadChannel): Flow<JsonObject> = flow {
         val scratch = DecodeScratch()
         val lineBuffer = StringBuilder(SSE_READ_BUFFER_BYTES)
@@ -69,7 +69,7 @@ public class SseReader(
                 return@flow
             }
             rawObserver = notifyRawObserver(rawObserver, lineBuffer, before)
-            emitCompleteLines(this, lineBuffer, assembler)
+            emitCompleteLines(this, lineBuffer, assembler, before.coerceAtMost(lineBuffer.length))
             exceeded = assembler.tooLarge
             if (exceeded != null) return@flow
             n = scratch.readChunk(channel)
@@ -103,9 +103,10 @@ public class SseReader(
         collector: FlowCollector<JsonObject>,
         lineBuffer: StringBuilder,
         assembler: SseEventAssembler,
+        scanFrom: Int,
     ) {
         var start = 0
-        var i = 0
+        var i = scanFrom
         val end = lineBuffer.length
         while (i < end) {
             val c = lineBuffer[i]

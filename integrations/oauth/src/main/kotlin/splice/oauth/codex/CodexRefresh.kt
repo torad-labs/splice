@@ -1,7 +1,7 @@
-// NEW: the actual token-refresh HTTP call (POST grant_type=refresh_token) the CodexAuthProvider
-// injects. Lives in :app (the wiring layer) so :providers-codex stays HTTP-client-agnostic and
+// NEW: the actual token-refresh HTTP call (POST grant_type=refresh_token) that CodexAuthProvider
+// injects. Lives in :integrations-oauth so :providers-codex stays HTTP-client-agnostic and
 // unit-testable with a fake refreshCall.
-// G15: classifyCodex's terminal branches carry a RefreshAttempt so a confirmed invalid_grant
+// G15: TokenEndpointReply's terminal branches carry a RefreshAttempt so a confirmed invalid_grant
 // (401/403/explicit invalid_grant body) is distinguishable from any other rejection at the
 // CodexAuthProvider boundary.
 // Failure-handling slice 4: one call is one exchange. The loop of three POSTs it ran through RefreshRetry is the turn's
@@ -9,18 +9,11 @@
 package splice.oauth.codex
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.Parameters
-import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.RefreshAttempt
-import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import splice.oauth.AuthHttpClientFactory
 import splice.oauth.TokenEndpointReply
 import splice.provider.codex.RefreshedTokens
@@ -48,39 +41,18 @@ public class CodexRefresh(private val log: LogSink) {
         tokenUrl: String,
         refreshToken: String,
         client: HttpClient = refreshClient,
-    ): RefreshAttempt<RefreshedTokens> = classifyCodex(postCodexRefresh(client, tokenUrl, refreshToken))
-
-    private suspend fun postCodexRefresh(client: HttpClient, tokenUrl: String, refreshToken: String): HttpResponse =
-        client.submitForm(
-            url = tokenUrl,
-            formParameters = Parameters.build {
-                append("grant_type", "refresh_token")
-                append("refresh_token", refreshToken)
-                append("client_id", CodexOAuthEndpoints.clientId(System::getenv))
-            },
-        )
-
-    // Keep failed refreshes diagnosable without copying an untrusted vendor response into logs.
-    private suspend fun classifyCodex(resp: HttpResponse): RefreshAttempt<RefreshedTokens> {
-        if (resp.status.isSuccess()) {
-            return parseCodexRefresh(resp.bodyAsText())?.let { RefreshAttempt.Granted(it) }
-                ?: RefreshAttempt.Denied("refresh response missing access_token")
-        }
-        val status = resp.status.value
-        val body = resp.bodyAsText()
-        log("[codex] token refresh failed: HTTP $status\n")
-        return reply.failed(status, body)
+    ): RefreshAttempt<RefreshedTokens> {
+        val resp = reply.postFormRefresh(client, tokenUrl, refreshToken, CodexOAuthEndpoints.clientId(System::getenv))
+        return reply.classify(resp, "codex", log, "refresh response missing access_token", ::parseCodexRefresh)
     }
 
-    /** Defensive against malformed JSON on a 200 — a bad success body terminates cleanly, not via retry. */
-    private fun parseCodexRefresh(body: String): RefreshedTokens? = Cancellables.runCatchingCancellable {
+    private fun parseCodexRefresh(body: String): RefreshedTokens? {
         val obj = json.parseToJsonElement(body).jsonObject
-        val access = JsonScalars.str(obj, "access_token") ?: return@runCatchingCancellable null
-        RefreshedTokens(
+        val access = JsonScalars.str(obj, "access_token") ?: return null
+        return RefreshedTokens(
             accessToken = access,
             refreshToken = JsonScalars.str(obj, "refresh_token"),
             idToken = JsonScalars.str(obj, "id_token"),
         )
-    }.onFailure { log("[codex] refresh body did not parse: ${SafeFailureText.render(it)}\n") }
-        .getOrNull()
+    }
 }

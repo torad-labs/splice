@@ -14,6 +14,7 @@ import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.websocket.CODEX_TURN_STATE_HEADER
@@ -68,7 +69,9 @@ public class CodexProvider(
     /** This path sees numeric max_tokens, not whether the caller chose it or Claude CLI supplied its default.
      *  It does not enforce a generation ceiling. Reported usage and deadlines are not token-cap enforcement. */
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
-        val built = routing.oneThread(codeModeTurns.prepare(body, sessionId, super.buildTurn(body, compact, sessionId)))
+        val availability = ResponsesDynamicToolChanges.availability(body.typed)
+        val base = buildResponsesTurn(body, compact, sessionId, availability)
+        val built = routing.oneThread(codeModeTurns.prepare(body, sessionId, base, availability))
         return speed.applied(built, sessionId, body.agentId)
     }
 

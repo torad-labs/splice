@@ -12,6 +12,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -94,7 +96,7 @@ class DeviceLoginTokenlessTest {
                 // The permissive mapping the affected providers use: an absent token becomes "".
                 toAuthJson = { body ->
                     val token = Regex(""""access_token"\s*:\s*"([^"]*)"""").find(body)?.groupValues?.get(1).orEmpty()
-                    """{"access_token":"$token"}"""
+                    AuthJsonResult.Credential(buildJsonObject { put("access_token", JsonPrimitive(token)) })
                 },
             ),
             authPath = authPath,

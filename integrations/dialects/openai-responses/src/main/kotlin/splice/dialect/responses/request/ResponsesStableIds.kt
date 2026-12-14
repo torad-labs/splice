@@ -11,6 +11,7 @@ import splice.dialect.responses.reasoning.ResponsesHistoryCursor
 import java.io.OutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * The two sha256-hex-prefix id derivations. A type rather than the file-level functions they used to
@@ -41,15 +42,8 @@ internal class ResponsesStableIds {
         }
         utf8.drain()
         val digest = md.digest()
-        // Only the first HASH_PREFIX_LEN/2 bytes → HASH_PREFIX_LEN hex chars ("splice-" + 32).
-        val hexChars = CharArray(HASH_PREFIX_LEN)
-        var hi = 0
-        for (i in 0 until HASH_PREFIX_BYTES) {
-            val b = digest[i].toInt() and BYTE_MASK
-            hexChars[hi++] = HEX_DIGITS[b ushr NIBBLE_BITS]
-            hexChars[hi++] = HEX_DIGITS[b and NIBBLE_MASK]
-        }
-        return "splice-" + String(hexChars)
+        // Only the first HASH_PREFIX_BYTES bytes → 32 hex chars ("splice-" + 32).
+        return "splice-" + HexFormat.of().formatHex(digest, 0, HASH_PREFIX_BYTES)
     }
 
     /** CHANGE 2's call_id (cache-prefix stability, 2026-07-25): a pure function of the tool NAME
@@ -61,29 +55,18 @@ internal class ResponsesStableIds {
         val md = SHA256.get()
         md.reset()
         val digest = md.digest(toolName.toByteArray(Charsets.UTF_8))
-        val hexChars = CharArray(CALL_ID_HEX_LEN)
-        var hi = 0
-        for (i in 0 until CALL_ID_HEX_LEN / 2) {
-            val b = digest[i].toInt() and BYTE_MASK
-            hexChars[hi++] = HEX_DIGITS[b ushr NIBBLE_BITS]
-            hexChars[hi++] = HEX_DIGITS[b and NIBBLE_MASK]
-        }
-        return CALL_ID_PREFIX + String(hexChars)
+        return CALL_ID_PREFIX + HexFormat.of().formatHex(digest, 0, CALL_ID_PREFIX_BYTES)
     }
 }
 
-private const val HASH_PREFIX_LEN = 32
-private const val HASH_PREFIX_BYTES = HASH_PREFIX_LEN / 2
-private const val BYTE_MASK = 0xff
-private const val NIBBLE_BITS = 4
-private const val NIBBLE_MASK = 0x0f
-
-// FILE SCOPE ON PURPOSE: one shared hex table.
-private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+// why: 16 SHA-256 bytes format to 32 hex chars ("splice-" + 32), matching codex's prompt_cache_key prefix.
+private const val HASH_PREFIX_BYTES = 16
 
 // FILE SCOPE ON PURPOSE: MessageDigest is not thread-safe; a ThreadLocal avoids the provider lookup
 // per turn without sharing. As a member it would be re-created per builder instance.
 private val SHA256 = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
 private const val CALL_ID_PREFIX = "ts_decl_"
-private const val CALL_ID_HEX_LEN = 24
+
+// why: 12 SHA-256 bytes format to 24 hex chars ("ts_decl_" + 24) for stable tool_search call ids.
+private const val CALL_ID_PREFIX_BYTES = 12

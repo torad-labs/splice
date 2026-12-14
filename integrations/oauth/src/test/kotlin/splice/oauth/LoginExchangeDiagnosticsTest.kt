@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -37,7 +38,11 @@ class LoginExchangeDiagnosticsTest {
             head = "probe",
             authorizeUrl = "https://example.invalid/private-page",
             callback = LoopbackCallback(0, "/cb", "private-state"),
-            exchange = TokenExchange("http://127.0.0.1:${server.address.port}/token", { "code=$it" }, { it }),
+            exchange = TokenExchange(
+                "http://127.0.0.1:${server.address.port}/token",
+                { "code=$it" },
+                { AuthJsonResult.Credential(Json.parseToJsonElement(it).jsonObject) },
+            ),
             authPath = tmp.resolve("auth.json"),
             account = account,
         )
@@ -70,7 +75,7 @@ class LoginExchangeDiagnosticsTest {
             exchange = TokenExchange(
                 url = "http://127.0.0.1:${server.address.port}/token",
                 form = { code -> "code=$code" },
-                toAuthJson = { body -> Json.parseToJsonElement(body).toString() },
+                toAuthJson = { body -> AuthJsonResult.Credential(Json.parseToJsonElement(body).jsonObject) },
             ),
             authPath = tmp.resolve("auth.json"),
         )
@@ -120,7 +125,7 @@ class LoginTokenlessSuccessTest {
             toAuthJson = { body ->
                 val token = (Json.parseToJsonElement(body).jsonObject["access_token"] as? JsonPrimitive)
                     ?.content.orEmpty()
-                """{"access_token":"$token"}"""
+                AuthJsonResult.Credential(buildJsonObject { put("access_token", JsonPrimitive(token)) })
             },
         ),
         authPath = authPath,

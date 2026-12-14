@@ -13,15 +13,12 @@ import splice.core.turn.ToolSearchCall
 import splice.core.turn.ToolSearchCallId
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.dialect.responses.stream.ResponsesFrameParse
 
 private const val TOOL_SEARCH_EXECUTION_CLIENT = "client"
 
 /** The ONE tool_search_call parser — shared by the live event path (ResponsesItemFold) and the
  *  terminal-object harvest (Harvested.kt), never two hand-rolled readers of the same shape. */
 internal class ResponsesToolSearchParse {
-
-    private val frames = ResponsesFrameParse()
 
     /** Parses one tool_search_call item into a [ToolSearchCall], or null when it should be skipped
      *  (server-executed — execution:"server" means the backend already answered, protocol/src/
@@ -49,7 +46,7 @@ internal class ResponsesToolSearchParse {
             is JsonPrimitive -> parseArgumentsString(JsonScalars.strOrEmpty(arguments))
             null, is JsonArray -> null
         } ?: return "" to null
-        return JsonScalars.strOrEmpty(obj["query"]) to frames.intOr(obj["limit"])
+        return JsonScalars.strOrEmpty(obj["query"]) to JsonScalars.int(obj, "limit")
     }
 
     private fun parseArgumentsString(text: String): JsonObject? {

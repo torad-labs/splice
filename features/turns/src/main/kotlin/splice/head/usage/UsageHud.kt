@@ -1,7 +1,6 @@
 // PORT-OF: server/src/usage/hud.mjs @ pre-public-port-baseline — invariants: buildUsagePayload stuffs the
 // NON-STANDARD fields Claude Code reads from custom gateways (context_window,
-// context_window_size, used_percentage) sized from the head's REAL window; cacheLogLine's exact
-// line format is watchable via log tail. SEAM (recorded): log lines are injected writers.
+// context_window_size, used_percentage) sized from the head's REAL window.
 // HD-24 (2026-08-17): decomposed — makeOutputClamp moved to OutputClamp.kt/OutputClampPolicy,
 // alias parsing to UsageJson.kt, ratelimit/ring persistence to UsageStore.kt and its siblings.
 // This residual is stateless again (zero splice.* imports beyond its own package).
@@ -16,15 +15,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-private const val FULL_PCT = 100.0
+internal const val FULL_PCT: Double = 100.0
 
 /** JS switches to exponent notation only below 1e-7 (ECMA-262 Number::toString step 5 bound). */
 private const val JS_DECIMAL_MIN_EXP = -6
 
-/** The HUD surface: the gateway usage payload and the per-turn cache line. Stateless; collaborators
- *  construct one (`private val hud = UsageHud()`). */
+/** The HUD payload surface: client-scaled usage with Claude Code's non-standard context fields. */
 internal class UsageHud {
-    private val json = UsageJson()
 
     /** The gateway usage payload with Claude Code's non-standard context fields. */
     public fun buildUsagePayload(usage: TurnUsage, contextWindow: Long?): JsonObject {
@@ -72,17 +69,5 @@ internal class UsageHud {
         val neg = s.startsWith("-")
         val digits = s.substring(if (neg) 1 else 0, e).replace(".", "").trimEnd('0').ifEmpty { "0" }
         return JsonUnquotedLiteral((if (neg) "-" else "") + "0." + "0".repeat(-exp - 1) + digits)
-    }
-
-    /** One concise line per completed turn so the cache hit rate is watchable live. Parses via the
-     *  SAME [UsageJson.from] the payload uses — a second inline parser here had drifted to the OPPOSITE
-     *  cached-token precedence, so the logged hit-rate could disagree with the wire (craft review). */
-    public fun cacheLogLine(headTag: String, model: String, usage: JsonObject?, compact: Boolean): String {
-        val u = json.from(usage)
-        val cached = u.cacheReadInputTokens
-        val pct = if (u.inputTokens > 0) (cached.toDouble() / u.inputTokens * FULL_PCT).toInt() else 0
-        val compactSuffix = if (compact) " compact" else ""
-        return "[$headTag] cache: input=${u.inputTokens} cached=$cached hit=$pct% " +
-            "output=${u.outputTokens}$compactSuffix model=$model\n"
     }
 }

@@ -16,8 +16,8 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.oauth.AUTO
 import splice.oauth.AuthJsonFromResponse
+import splice.oauth.AuthJsonResult
 import splice.oauth.DeviceAuthEndpoint
 import splice.oauth.DeviceAuthForm
 import splice.oauth.DeviceAuthParse
@@ -50,27 +50,18 @@ public class LoginMuse(
     private val env: EnvReader = EnvReader(System::getenv)
     private val json = Json { ignoreUnknownKeys = true }
     private val accountFiles = OAuthAccountFiles()
-    private val loginReservations = OAuthLoginReservation()
+    private val loginReservations = OAuthLoginReservation(accountFiles)
     private val authJson = AuthJsonFromResponse { body -> museAuthJson(body) }
     private val mintPersistence = MuseMintPersistence()
 
-    public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec {
-        val planned = accountFiles.loginAccount(AuthKind.MuseOAuth, authPath, label)
-        val poolDir = accountFiles.poolDir(AuthKind.MuseOAuth, authPath)
-        val reservation = when {
-            planned.primary -> null
-            label == AUTO -> loginReservations.reserveOrdinal(AuthKind.MuseOAuth, poolDir)
-            else -> loginReservations.reserveLabel(poolDir, requireNotNull(planned.label))
-        }
-        val account = if (label == AUTO) {
-            planned.withReservedLabel(requireNotNull(reservation).label)
-        } else {
-            planned
-        }
-        var handedOff = false
-        try {
-            reservation?.let(account::holdReservation)
-            val spec = DeviceLoginSpec(
+    public fun spec(head: String, authPath: Path, label: String? = null): DeviceLoginSpec =
+        loginReservations.withReservedAccount(
+            kind = AuthKind.MuseOAuth,
+            authPath = authPath,
+            label = label,
+            releaseOp = "oauth.muse.release_reservation",
+        ) { account ->
+            DeviceLoginSpec(
                 head = head,
                 client = DeviceClient(
                     id = MuseOAuthEndpoints.CLIENT_ID,
@@ -90,17 +81,7 @@ public class LoginMuse(
                 account = account,
                 afterPersist = DeviceLoginFinalizer { path, acct -> mintAfterLogin(path, acct) },
             )
-            handedOff = true
-            return spec
-        } finally {
-            if (!handedOff) {
-                HandledFailures.recordResult(
-                    Cancellables.runCatchingCleanup { reservation?.close() },
-                    "oauth.muse.release_reservation",
-                )
-            }
         }
-    }
 
     private fun deviceAuth(body: String): DeviceAuthorization {
         val parsed = oauth.parseMuseDeviceAuthorization(body)
@@ -114,8 +95,9 @@ public class LoginMuse(
         )
     }
 
-    private fun museAuthJson(responseBody: String): String {
-        val token = oauth.parseMuseAccessToken(responseBody) ?: return "{}"
+    private fun museAuthJson(responseBody: String): AuthJsonResult {
+        val token = oauth.parseMuseAccessToken(responseBody)
+            ?: return AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
         // Optional extra fields only: the access token itself was already read above.
         val obj = try {
             json.parseToJsonElement(responseBody) as? JsonObject
@@ -123,12 +105,14 @@ public class LoginMuse(
             HandledFailures.record("oauth.muse.parse_token_response", failure)
             null
         }
-        return buildJsonObject {
-            put("access_token", JsonPrimitive(token))
-            keptString(obj, "token_type")?.let { put("token_type", JsonPrimitive(it)) }
-            keptString(obj, "schema")?.let { put("schema", JsonPrimitive(it)) }
-            keptString(obj, "schema_version")?.let { put("schema_version", JsonPrimitive(it)) }
-        }.toString()
+        return AuthJsonResult.Credential(
+            buildJsonObject {
+                put("access_token", JsonPrimitive(token))
+                keptString(obj, "token_type")?.let { put("token_type", JsonPrimitive(it)) }
+                keptString(obj, "schema")?.let { put("schema", JsonPrimitive(it)) }
+                keptString(obj, "schema_version")?.let { put("schema_version", JsonPrimitive(it)) }
+            },
+        )
     }
 
     private fun keptString(obj: JsonObject?, field: String): String? =

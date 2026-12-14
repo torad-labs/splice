@@ -3,12 +3,8 @@
 // wire-field vocabulary the reducer and fold files dispatch on.
 package splice.dialect.responses.stream
 
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import splice.core.turn.ModelTextPicker
-import splice.core.util.HandledFailures
-import splice.core.util.JsonScalars
+import splice.upstream.sse.ToolInputJson
 
 // Shared wire-field vocabulary — internal so the reducer and the two fold files read one source
 // instead of copying the literals.
@@ -27,21 +23,9 @@ internal class ResponsesFrameParse {
     /** Leave the positive int space for message/tool output_index; reasoning lives above. */
     fun reasoningKey(outputIndex: Int): Int = REASONING_KEY_BASE + outputIndex
 
-    fun intOr(el: JsonElement?): Int? = JsonScalars.str(el)?.toIntOrNull()
-
     /** CX-01: null when [text] is valid non-empty tool-argument JSON, else the reason. */
-    fun invalidToolArgsReason(text: String): String? {
-        if (text.isBlank()) return "empty arguments for an opened tool call"
-        return try {
-            Json.parseToJsonElement(text).run { null }
-        } catch (failure: SerializationException) {
-            HandledFailures.record("responses.tool_args_json", failure)
-            "malformed JSON"
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("responses.tool_args_json", failure)
-            "malformed JSON"
-        }
-    }
+    fun invalidToolArgsReason(text: String): String? =
+        ToolInputJson.invalidReason(text, "responses.tool_args_json")
 
     /**
      * The terminal object's text replaces the streamed buffer when the stream produced nothing, or

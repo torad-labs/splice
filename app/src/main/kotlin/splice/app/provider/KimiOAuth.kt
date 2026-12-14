@@ -24,11 +24,10 @@ internal class KimiOAuth(
 
     fun kimiOauthAccounts(ctx: ProviderBuild, headers: Map<String, String>): List<KimiOAuthAccount> {
         val tokenUrl = KimiOAuthEndpoints.tokenUrl(System::getenv)
+        val identity = KimiDeviceIdentity()
+        val identityHeaders = identity.headers()
         return logins.discover(ctx).map { login ->
-            val deviceFile = if (login.primary) "device_id" else "${login.label}-device_id"
-            val identity = KimiDeviceIdentity(login.path.resolveSibling(deviceFile))
-            val account = login.wire(CredentialHeaders { headers + identity.headers() }) {
-                val identityHeaders = identity.headers()
+            val account = login.wire(CredentialHeaders { headers + identityHeaders }) {
                 KimiAuthProvider(
                     authPath = login.path,
                     authCacheMs = ctx.cfg.authCacheMs,

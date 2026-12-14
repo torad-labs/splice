@@ -2,6 +2,7 @@
 package splice.oauth
 
 import splice.core.topology.AuthKind
+import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -12,8 +13,50 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Builds a device-login spec from the leased [OAuthLoginAccount] while the reservation guard is active. */
+internal fun interface ReservedSpecBuilder<T> {
+    operator fun invoke(account: OAuthLoginAccount): T
+}
+
 /** Leases automatic and explicit labels without reading or writing credential contents. */
-internal class OAuthLoginReservation {
+internal class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles = OAuthAccountFiles()) {
+    /** Plan a device-login account, lease its label when non-primary, hand the lease to the account,
+     *  and release the lease if constructing the spec fails before handing off to [DeviceLoginFlow]. */
+    fun <T> withReservedAccount(
+        kind: AuthKind.OAuth,
+        authPath: Path,
+        label: String?,
+        releaseOp: String,
+        buildSpec: ReservedSpecBuilder<T>,
+    ): T {
+        val planned = accountFiles.loginAccount(kind, authPath, label)
+        val poolDir = accountFiles.poolDir(kind, authPath)
+        val reservation = when {
+            planned.primary -> null
+            label == AUTO -> reserveOrdinal(kind, poolDir)
+            else -> reserveLabel(poolDir, requireNotNull(planned.label))
+        }
+        val account = if (label == AUTO) {
+            planned.withReservedLabel(requireNotNull(reservation).label)
+        } else {
+            planned
+        }
+        var handedOff = false
+        try {
+            reservation?.let(account::holdReservation)
+            val spec = buildSpec(account)
+            handedOff = true
+            return spec
+        } finally {
+            if (!handedOff) {
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingCleanup { reservation?.close() },
+                    releaseOp,
+                )
+            }
+        }
+    }
+
     fun reserveOrdinal(kind: AuthKind.OAuth, poolDir: Path): Lease {
         val locks = Files.createDirectories(poolDir.resolve(".login-locks"))
         val base = kind.wire.removeSuffix("-oauth")

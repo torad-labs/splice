@@ -22,7 +22,6 @@ private data class ExecProgressItem(val id: String?, val callId: String)
 
 /** Only an added exec item feeds the runtime; its input is never written to the client. */
 internal class ResponsesExecProgress {
-    private val frames = ResponsesFrameParse()
     private val items = HashMap<Int, ExecProgressItem>()
 
     suspend fun added(item: JsonObject, outputIndex: Int, sink: WireSink) {
@@ -42,7 +41,7 @@ internal class ResponsesExecProgress {
 
     /** The runtime observes the script as it streams; the client is given none of it. */
     suspend fun delta(event: JsonObject, sink: WireSink) {
-        val outputIndex = frames.intOr(event[OUTPUT_INDEX]) ?: return
+        val outputIndex = JsonScalars.int(event, OUTPUT_INDEX) ?: return
         val item = items[outputIndex] ?: return
         val eventId = JsonScalars.str(event, "item_id")
         val stale = eventId != null && item.id != null && eventId != item.id

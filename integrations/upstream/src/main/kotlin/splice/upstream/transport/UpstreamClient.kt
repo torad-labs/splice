@@ -1,5 +1,5 @@
 // PORT-OF: server/src/upstream/{fetch,gate}.mjs retry loop @ pre-public-port-baseline — invariants: one shared
-// HTTP/1.1 client (undici allowH2:false → Ktor CIO); the request's WRITE is bounded by the long
+// HTTP/1.1 client (engine choice lives in UpstreamTransport); the request's WRITE is bounded by the long
 // firstByteTimeout (V4-272, RequestWriteBound: a request the upstream acknowledges no more of for that
 // long is cut, named RequestWriteStalled and retried here on a new connection, V4-289), while the wait
 // for headers after a whole request is bounded only by the turn cap (a near-window prompt / compaction prefills

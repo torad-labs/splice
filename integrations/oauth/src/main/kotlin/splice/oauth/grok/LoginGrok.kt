@@ -3,18 +3,19 @@
 // (concentration HIGH, 2026-08-19).
 package splice.oauth.grok
 
+import splice.core.auth.PkceGenerator
 import splice.core.topology.AuthKind
 import splice.core.util.EnvReader
+import splice.oauth.AuthJsonResult
 import splice.oauth.LoginSpec
 import splice.oauth.LoopbackCallback
+import splice.oauth.OAUTH_STATE_BYTES
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.TokenExchange
 import splice.provider.grok.GrokOAuth
 import splice.provider.grok.GrokOAuthEndpoints
 import java.nio.file.Path
-import java.security.SecureRandom
 import java.time.Instant
-import java.util.Base64
 
 public class LoginGrok {
 
@@ -23,8 +24,8 @@ public class LoginGrok {
 
     public fun spec(head: String, authPath: Path, label: String? = null): LoginSpec {
         val pkce = oauth.makeGrokPkce()
-        val state = randomToken()
-        val nonce = randomToken()
+        val state = PkceGenerator.randomToken(OAUTH_STATE_BYTES)
+        val nonce = PkceGenerator.randomToken(OAUTH_STATE_BYTES)
         val clientId = GrokOAuthEndpoints.clientId(env)
         val account = OAuthAccountFiles().loginAccount(AuthKind.GrokOAuth, authPath, label)
         return LoginSpec(
@@ -47,23 +48,18 @@ public class LoginGrok {
                     )
                 },
                 toAuthJson = { body ->
-                    oauth.grokAuthJsonFromTokenResponse(
-                        body,
-                        fallbackRefresh = null,
-                        nowMs = System.currentTimeMillis(),
-                        nowIso = Instant.now().toString(),
-                    ).toString()
+                    AuthJsonResult.Credential(
+                        oauth.grokAuthJsonFromTokenResponse(
+                            body,
+                            fallbackRefresh = null,
+                            nowMs = System.currentTimeMillis(),
+                            nowIso = Instant.now().toString(),
+                        ),
+                    )
                 },
             ),
             authPath = authPath,
             account = account,
         )
     }
-
-    private fun randomToken(): String {
-        val bytes = ByteArray(TOKEN_BYTES).also { SecureRandom().nextBytes(it) }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
 }
-
-private const val TOKEN_BYTES = 24

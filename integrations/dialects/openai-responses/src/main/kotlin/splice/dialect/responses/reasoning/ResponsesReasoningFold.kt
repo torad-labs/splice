@@ -74,8 +74,8 @@ internal class ResponsesReasoningFold(
             "response.reasoning_summary_part.added" -> {
                 // A part's first rendered text owns its paragraph break; empty parts leave none.
                 if (!ctx.summary.dedupeRepeatedParts) {
-                    val oi = frames.intOr(evt[OUTPUT_INDEX]) ?: 0
-                    render(oi, statusHeaders.partAdded(oi, frames.intOr(evt["summary_index"])), sink)
+                    val oi = JsonScalars.int(evt, OUTPUT_INDEX) ?: 0
+                    render(oi, statusHeaders.partAdded(oi, JsonScalars.int(evt, "summary_index")), sink)
                 }
             }
             "response.reasoning_summary_text.done" -> onSummaryTextDone(evt, sink)
@@ -89,7 +89,7 @@ internal class ResponsesReasoningFold(
     suspend fun onThinkingDelta(evt: JsonObject, sink: WireSink) {
         val delta = JsonScalars.strOrEmpty(evt[DELTA])
         val summary = JsonScalars.strOrEmpty(evt["type"]) == "response.reasoning_summary_text.delta"
-        val oi = frames.intOr(evt[OUTPUT_INDEX]) ?: 0
+        val oi = JsonScalars.int(evt, OUTPUT_INDEX) ?: 0
         val release = when {
             delta.isEmpty() -> null
             // A completed item the late path rendered is that item's whole text. Its deltas arriving after
@@ -99,7 +99,7 @@ internal class ResponsesReasoningFold(
             // `continue`s on ReasoningSummaryDelta). Raw reasoning_text deltas still stream live.
             ctx.summary.dedupeRepeatedParts && summary -> null
             summaryDedup.suppress(oi, delta) -> null
-            summary -> statusHeaders.delta(oi, delta, frames.intOr(evt["summary_index"]))
+            summary -> statusHeaders.delta(oi, delta, JsonScalars.int(evt, "summary_index"))
             else -> SummaryRelease(delta, startsPart = false)
         }
         render(oi, release, sink)
@@ -109,12 +109,12 @@ internal class ResponsesReasoningFold(
      *  part text, atomically, iff [renderableSummaryDone] admits it. */
     suspend fun onSummaryTextDone(evt: JsonObject, sink: WireSink) {
         val text = JsonScalars.str(evt, "text") ?: JsonScalars.str(evt["part"] as? JsonObject, "text") ?: return
-        val oi = frames.intOr(evt[OUTPUT_INDEX]) ?: 0
+        val oi = JsonScalars.int(evt, OUTPUT_INDEX) ?: 0
         if (!ctx.summary.dedupeRepeatedParts) {
             // A completed copy may extend the streamed prefix; deliver only its proven missing tail. An item the late
             // path already rendered whole has nothing left to deliver (see onThinkingDelta).
             if (frames.reasoningKey(oi) !in emittedReasoningKeys) {
-                render(oi, statusHeaders.done(oi, text, frames.intOr(evt["summary_index"])), sink)
+                render(oi, statusHeaders.done(oi, text, JsonScalars.int(evt, "summary_index")), sink)
             }
             return
         }
@@ -181,7 +181,7 @@ internal class ResponsesReasoningFold(
     private fun renderableSummaryDone(evt: JsonObject, text: String): Boolean {
         if (!ctx.summary.dedupeRepeatedParts || text.isEmpty()) return false
         val itemId = JsonScalars.strOrEmpty(evt["item_id"])
-        val oi = frames.intOr(evt[OUTPUT_INDEX])
+        val oi = JsonScalars.int(evt, OUTPUT_INDEX)
         val active = if (itemId.isNotEmpty() && state.activeItemId != null) {
             itemId == state.activeItemId
         } else {

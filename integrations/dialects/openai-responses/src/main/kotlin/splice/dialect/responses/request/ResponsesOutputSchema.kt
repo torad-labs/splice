@@ -60,9 +60,13 @@ internal object ResponsesOutputSchema {
         ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks()),
     )
 
-    fun refusal(body: AnthropicRequest, raw: JsonObject, quirks: ResponsesQuirks): RequestRefusal? {
+    fun refusal(
+        body: AnthropicRequest,
+        raw: JsonObject,
+        quirks: ResponsesQuirks,
+        dynamicTools: ResponsesDynamicToolChanges.Availability = ResponsesDynamicToolChanges.availability(body),
+    ): RequestRefusal? {
         val native = nativeFormat(raw)
-        val dynamicTools = ResponsesDynamicToolChanges.availability(body)
         val refused = when {
             !carriesFormat(native) -> RequestFeature.OUTPUT_FORMAT
             !carriesTool(body, native) -> RequestFeature.STRUCTURED_OUTPUT

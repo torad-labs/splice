@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import splice.app.mods.ModRuntime
 import splice.app.mods.ModRuntimeStatus
 import splice.app.mods.handover.ModAcceptedBatches
@@ -37,7 +38,8 @@ internal class ModRunner(
 ) : ModRuntimeStatus {
     val events = ModEventHub()
     private val calls = ModCalls()
-    private val setup = ModProcessSetup(paths, log, calls, installed.bun, io)
+    private val catalog = ModSurfaceCatalog(installed)
+    private val setup = ModProcessSetup(paths, log, calls, installed.bun, catalog, io)
     private val scope = LifecycleScope(io)
     private val roster = ConcurrentHashMap<String, ModSupervisor>()
     private val acceptedBatches = ModAcceptedBatches()
@@ -46,6 +48,12 @@ internal class ModRunner(
     var handoverStarts: splice.app.mods.handover.ModHandoverStarts? = null
 
     override val handoverDropped: Long get() = events.handoverDropped
+    val revision: Long get() = catalog.revision
+    val rosterChanges get() = catalog.rosterChanges
+
+    fun surfaces(): List<ModSurface> = roster.values.mapNotNull { it.surface }.sortedBy(ModSurface::name)
+
+    fun hostRows(): JsonArray = calls.hostRows()
 
     private enum class Phase { NEW, RUNNING, STOPPED }
     private var phase = Phase.NEW
@@ -119,9 +127,10 @@ internal class ModRunner(
                 else -> "restarted"
             },
         )
+        catalog.invalidate()
         if (mod?.enabled != true) return
         val output = prior?.output ?: ModOutput(paths, name, log, clock)
-        roster[name] = ModSupervisor(
+        val next = ModSupervisor(
             scope,
             prior?.job ?: startup,
             mod,
@@ -129,10 +138,10 @@ internal class ModRunner(
             events,
             output,
             waiter,
-        ).also {
-            it.arm()
-            it.job.start()
-        }
+        )
+        roster[name] = next
+        next.arm()
+        next.job.start()
     }
 
     override suspend fun settled(name: String) {

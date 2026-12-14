@@ -8,23 +8,19 @@ import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** A folder of skills: its [path] as declared, the names [disabled] in it, and the [project] it belongs to, or null for
- *  a folder that is the person's own. */
+/** A folder of skills or commands. A null [project] means the person declared this root themselves. */
 internal data class SkillRoot(val path: Path, val disabled: Set<String> = emptySet(), val project: Path? = null) {
-    /** The path agy's skill index names the skill at [entry] by, whose real folder is [folder] and real file [file];
-     *  null when the index may not name it. Trust follows who wrote the folder, not where a link lands.
-     *
-     *  In a folder that is the person's own, every skill is theirs, links included (a toolkit, stow or a dotfile
-     *  manager installs skills as links), and it is named where they put it, `<path>/<entry>/SKILL.md`: the index
-     *  never names a link's target (a `/name` the person types still sends the real folder), and agy's read follows
-     *  the link to what is installed now, as Claude Code's would.
-     *
-     *  In a project's folder, a skill is named only when its real folder and file lie inside [project], and by that
-     *  real file: a link the project wrote can point neither the index nor a later read the model starts at a file
-     *  outside the project. */
-    fun indexPath(entry: Path, folder: Path, file: Path): Path? {
-        val boundary = project ?: return path.resolve(entry.fileName).resolve(SKILL_DOC)
-        return file.takeIf { folder.startsWith(boundary) && it.startsWith(boundary) }
+    /** Personal links are indexed where installed. Project links are indexed only when both real paths stay
+     *  inside the project. A typed skill may also use the person's own skill paths, but neither its document
+     *  nor its base directory may lead anywhere else. Commands have no base directory or index entry. */
+    fun place(entry: Path, folder: Path?, file: Path, own: OwnSkillPaths? = null): SkillPlace {
+        if (project == null) {
+            val installed = folder?.let { path.resolve(entry.fileName).resolve(SKILL_DOC) }
+            return SkillPlace(file, folder, path, installed)
+        }
+        val outside = listOfNotNull(file, folder).filterNot { it.startsWith(project) }
+        val index = file.takeIf { folder != null && outside.isEmpty() }
+        return SkillPlace(file, folder, path, index, outside.firstOrNull { own?.allows(it) != true })
     }
 }
 
@@ -50,9 +46,13 @@ internal class SkillScanner(private val log: LogSink) {
         }
     }
 
-    private fun resolve(roots: List<SkillRoot>): List<Pair<SkillRoot, Path>> =
-        roots.mapNotNull { root -> SkillPaths.directory(root.path)?.let { root to it } }
+    private fun resolve(roots: List<SkillRoot>): List<Pair<SkillRoot, Path>> {
+        val resolved = roots.mapNotNull { root -> SkillPaths.directory(root.path)?.let { root to it } }
+        // A project linking to the person's commands folder must not claim it before we reach their own root.
+        val personal = resolved.filter { it.first.project == null }.mapTo(HashSet()) { it.second }
+        return resolved.filterNot { (root, dir) -> root.project != null && dir in personal }
             .distinctBy { (_, dir) -> dir }
+    }
 
     private fun ownPaths(ownRoots: List<SkillRoot>): OwnSkillPaths {
         val own = OwnSkillPaths()
@@ -67,37 +67,31 @@ internal class SkillScanner(private val log: LogSink) {
         return own
     }
 
-    fun commands(roots: List<Path>): Sequence<LocalSkillItem> =
-        roots.asSequence()
-            .mapNotNull { root -> SkillPaths.directory(root)?.let { root to it } }
-            .distinctBy { (_, dir) -> dir }
-            .flatMap { (root, dir) -> children(dir).asSequence().mapNotNull { command(it, root) } }
+    fun commands(roots: List<SkillRoot>): Sequence<LocalSkillItem> =
+        resolve(roots).asSequence().flatMap { (root, dir) ->
+            children(dir).asSequence().mapNotNull { command(it, root) }
+        }
 
     private fun skill(child: Path, root: SkillRoot, own: OwnSkillPaths): LocalSkillItem? {
-        val disabled = root.disabled
-        val name = SkillName.valid(child.fileName.toString())?.takeUnless(disabled::contains) ?: return null
+        val name = SkillName.valid(child.fileName.toString())?.takeUnless(root.disabled::contains) ?: return null
         val folder = SkillPaths.directory(child) ?: return null
         return SkillPaths.file(folder.resolve(SKILL_DOC))?.let { file ->
-            if (isExternalProjectFile(root, file, own)) {
-                val place = SkillPlace(file, folder, root.path, indexPath = null, external = true)
-                LocalSkillItem(name, "", "", "", place, SkillUse(byUser = true, byModel = false))
-            } else {
-                val place = SkillPlace(file, folder, root.path, root.indexPath(child, folder, file))
-                frontmatter.readItem(place, name)?.takeUnless { it.name in disabled }
-            }
+            item(name, root.place(child, folder, file, own))?.takeUnless { it.name in root.disabled }
         }
     }
 
-    private fun isExternalProjectFile(root: SkillRoot, file: Path, own: OwnSkillPaths): Boolean {
-        val boundary = root.project ?: return false
-        return !file.startsWith(boundary) && !own.allows(file)
-    }
-
-    private fun command(child: Path, root: Path): LocalSkillItem? {
+    private fun command(child: Path, root: SkillRoot): LocalSkillItem? {
         val leaf = child.fileName.toString().takeIf { it.endsWith(COMMAND_EXT) } ?: return null
         val name = SkillName.valid(leaf.removeSuffix(COMMAND_EXT)) ?: return null
-        return SkillPaths.file(child)?.let { frontmatter.readItem(SkillPlace(it, null, root, indexPath = null), name) }
+        return SkillPaths.file(child)?.let { item(name, root.place(child, null, it)) }
     }
+
+    private fun item(name: String, place: SkillPlace): LocalSkillItem? =
+        if (place.outside == null) {
+            frontmatter.readItem(place, name)
+        } else {
+            LocalSkillItem(name, "", "", "", place, SkillUse(byUser = true, byModel = false))
+        }
 
     private fun children(dir: Path): List<Path> = try {
         val entries = Files.list(dir).use { stream -> stream.limit(MAX_ENTRIES_PER_ROOT.toLong() + 1).toList() }
@@ -122,7 +116,7 @@ internal class SkillScanner(private val log: LogSink) {
 
 /** The person's own declared skill roots and the real folder (and real file) of each skill found in one, never
  *  widened to the parent of a link's target. */
-private class OwnSkillPaths {
+internal class OwnSkillPaths {
     private val dirs = LinkedHashSet<Path>()
     private val files = LinkedHashSet<Path>()
 
@@ -130,16 +124,12 @@ private class OwnSkillPaths {
         dirs.add(dir)
     }
 
-    fun addFile(file: Path) {
-        files.add(file)
-    }
-
     fun record(item: LocalSkillItem) {
         item.folder?.let(::addDir)
-        addFile(item.file)
+        files.add(item.file)
     }
 
-    fun allows(file: Path): Boolean = file in files || dirs.any(file::startsWith)
+    fun allows(path: Path): Boolean = path in files || dirs.any(path::startsWith)
 }
 
 internal object SkillName {

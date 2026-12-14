@@ -36,7 +36,7 @@ internal class SkillRoots(private val cwd: Path, private val env: EnvReader) {
      *  places: the project's copy, judged by the project's boundary, can no longer push the person's out. Which
      *  folder is the person's comes from this declaration alone, never from what a project's entry links to. */
     fun skillDirs(workspace: List<Path>, config: Path, plugin: SkillRoot?): List<SkillRoot> {
-        val repository = workspace.lastOrNull()?.takeIf(::gitRoot)
+        val repository = repositoryOf(workspace)
         val project = workspace.flatMap { dir ->
             listOf(claudeUnder(dir).resolve(LOCAL_SKILLS_DIR), nativeUnder(dir))
                 .map { SkillRoot(it, project = repository ?: dir) }
@@ -46,14 +46,21 @@ internal class SkillRoots(private val cwd: Path, private val env: EnvReader) {
 
     /** The workspace's native `.agents/skills` folders, each carrying its project boundary. */
     fun nativeSkillDirs(workspace: List<Path>): List<SkillRoot> {
-        val repository = workspace.lastOrNull()?.takeIf(::gitRoot)
+        val repository = repositoryOf(workspace)
         return workspace.map { dir -> SkillRoot(nativeUnder(dir), project = repository ?: dir) }
     }
 
-    fun commandDirs(workspace: List<Path>, config: Path): List<Path> =
-        workspace.map { claudeUnder(it).resolve(LOCAL_COMMANDS_DIR) } + listOf(config.resolve(LOCAL_COMMANDS_DIR))
+    fun commandDirs(workspace: List<Path>, config: Path): List<SkillRoot> {
+        val repository = repositoryOf(workspace)
+        return workspace.map { dir ->
+            SkillRoot(claudeUnder(dir).resolve(LOCAL_COMMANDS_DIR), project = repository ?: dir)
+        } + SkillRoot(config.resolve(LOCAL_COMMANDS_DIR))
+    }
 
-    private fun namedDir(name: String): Path? = env(name)?.takeIf(String::isNotBlank)?.let(Path::of)
+    private fun repositoryOf(workspace: List<Path>): Path? = workspace.lastOrNull()?.takeIf(::gitRoot)
+
+    // Relative values resolve against the project's working directory, not a personal installation.
+    private fun namedDir(name: String): Path? = env(name)?.let(Path::of)?.takeIf { it.isAbsolute }
 
     private fun gitRoot(dir: Path): Boolean {
         val marker = dir.resolve(GIT_MARKER)

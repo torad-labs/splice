@@ -4,17 +4,15 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import java.nio.file.Path
 
-/** The real [file] and [folder] (null for a command), the declared discovery [root], the path agy's skill index
- *  names it by ([SkillRoot.indexPath]; null when the index may not name it, and for every command), and whether
- *  this is a project skill whose real document lies outside both the project and the person's own roots
- *  ([external]). Keeping them separate lets the local menu honor every alias while the index names only what its
- *  folder's owner may send, and an external project skill's document is never read or sent to the model. */
+/** The real [file] and [folder] (null for a command), the declared discovery [root] and the path the model
+ *  may see in its index. [outside] names a document or base directory for Desktop's menu alone: the translator
+ *  reads no metadata or body from such an entry. */
 internal data class SkillPlace(
     val file: Path,
     val folder: Path?,
     val root: Path,
     val indexPath: Path?,
-    val external: Boolean = false,
+    val outside: Path? = null,
 )
 
 /** Who may start a skill, from its frontmatter as Claude Code reads it: the person, by typing it (`user-invocable`,
@@ -33,9 +31,9 @@ internal data class LocalSkillItem(
     val file: Path get() = place.file
     val folder: Path? get() = place.folder
     val root: Path get() = place.root
-    val external: Boolean get() = place.external
+    val external: Boolean get() = place.outside != null
     val menuDescription: String
-        get() = if (external) file.toString() else description.ifBlank { fallbackDescription }
+        get() = place.outside?.toString() ?: description.ifBlank { fallbackDescription }
     val menuHint: String
         get() = if (external) "" else hint
 
@@ -80,14 +78,14 @@ internal class ClaudeSkillCatalog(cwd: Path, env: EnvReader, log: LogSink) {
     private fun pluginRoot(): SkillRoot? =
         roots.pluginDir()?.let { SkillRoot(it.resolve(LOCAL_SKILLS_DIR), manifest.disabledIn(it)) }
 
-    /** The first of [items] with each name and each real file or folder, in [SkillRoots.skillDirs]'s order: a copy
-     *  only ever drops a later one, so a project's copy can take nothing from a person's skill, and a project's
-     *  entry that aliases a person's skill is dropped for it. */
+    /** First by name, file and folder in discovery order, with refused links last so a project link cannot
+     *  hide a working skill or command, including the person's own command that points to the same file. */
     private fun winners(items: Sequence<LocalSkillItem>): List<LocalSkillItem> {
         val names = mutableSetOf<String>()
         val files = mutableSetOf<Path>()
         val folders = mutableSetOf<Path>()
-        return items.filter { item ->
+        val (available, refused) = items.partition { !it.external }
+        return (available + refused).filter { item ->
             val folder = item.folder
             val freshPath = item.file !in files && (folder == null || folder !in folders)
             val fresh = item.name !in names && freshPath
@@ -97,6 +95,6 @@ internal class ClaudeSkillCatalog(cwd: Path, env: EnvReader, log: LogSink) {
                 if (folder != null) folders.add(folder)
             }
             fresh
-        }.toList()
+        }
     }
 }

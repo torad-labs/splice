@@ -19,6 +19,9 @@ import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
 import splice.app.mods.install.InstalledMods
 import splice.app.mods.install.ModRefusal
+import splice.app.mods.ui.ModApp
+import splice.app.mods.ui.ModRowNotices
+import splice.app.mods.ui.ModUiRequests
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.upstream.codemode.ProcessDispatchers
@@ -35,8 +38,12 @@ internal class ModsMount(
     fun register(route: Route) {
         ModHandoverMount(ports, guard).register(route)
         route.route(MOD_CATALOG_PATH) {
-            get { guard.guarded(call) { serve(call) { answer(call, ModRows(it).all()) } } }
-            get("/{name}") { guard.guarded(call) { serve(call) { one(call, it) } } }
+            get { guard.guarded(call) { serve(call) { catalog(call, it, null) } } }
+            get("/ui/revision") { guard.guarded(call) { revision(call) } }
+            get("/{name}") { guard.guarded(call) { serve(call) { catalog(call, it, call.parameters["name"]) } } }
+            post("/{name}/render") { guard.guarded(call) { serve(call) { answer(call, ui(call).render(call)) } } }
+            post("/{name}/action") { guard.guarded(call) { serve(call) { answer(call, ui(call).action(call)) } } }
+            post("/{name}/command") { guard.guarded(call) { serve(call) { answer(call, ui(call).command(call)) } } }
             post { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { install(call, it) } } }
             put("/{name}") { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { switch(call, it) } } }
             delete("/{name}") { guard.guarded(call, Door.MANAGEMENT_KEY) { serve(call) { remove(call, it) } } }
@@ -62,10 +69,27 @@ internal class ModsMount(
         answer(call, buildJsonObject { put("armed", false) })
     }
 
-    private suspend fun one(call: ApplicationCall, mods: InstalledMods) {
+    private suspend fun catalog(call: ApplicationCall, mods: InstalledMods, name: String?) {
+        val rows = ModRows(mods)
+        val body = if (name == null) {
+            rows.all()
+        } else {
+            val mod = mods.find(name) ?: throw ModRefusal("no installed mod named $name", ModRefusal.Kind.MISSING)
+            rows.row(mod)
+        }
+        answer(call, ModRowNotices.catalog(call, ports.modRunner?.revision, body))
+    }
+
+    private suspend fun revision(call: ApplicationCall) {
+        val runner = ports.modRunner ?: return error(call, HttpStatusCode.ServiceUnavailable, "no mod runner")
+        answer(call, buildJsonObject { put("revision", runner.revision) })
+    }
+
+    private fun ui(call: ApplicationCall): ModUiRequests {
         val name = call.parameters["name"].orEmpty()
-        val mod = mods.find(name) ?: throw ModRefusal("no installed mod named $name", ModRefusal.Kind.MISSING)
-        answer(call, ModRows(mods).row(mod))
+        val mod = ports.modRunner?.surfaces()?.find { it.name == name }
+            ?: throw ModRefusal("no serving mod named $name", ModRefusal.Kind.MISSING)
+        return ModUiRequests(ModApp(mod), guard.managementOwner(call))
     }
 
     private suspend fun install(call: ApplicationCall, mods: InstalledMods) {

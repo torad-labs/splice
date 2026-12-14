@@ -12,8 +12,6 @@ import splice.app.auth.claude.ClaudePoolChanges
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.DaemonMaterializer
 import splice.app.launch.HookProcessExec
-import splice.app.modes.ModeMcp
-import splice.app.modes.ModesNow
 import splice.client.ClaudeConfigMaterializer
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpHubFront
@@ -22,6 +20,7 @@ import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpSharing
 import splice.client.mcp.OwnMcpLaunch
+import splice.client.mcp.OwnMcpServers
 import splice.client.mcp.PLUGIN_FLAG_PROVEN_VERSION
 import splice.client.mcp.PluginFlagGate
 import splice.client.mcp.PluginFlagHolds
@@ -70,10 +69,8 @@ internal class ControlLaunchWiring(
     /** Whether a Claude Code version holds --plugin-dir-no-mcp, asking for its check when it has no verdict yet. */
     private val pluginFlags: PluginFlagHolds,
     private val login: ClaudeLoginInputs,
+    private val own: OwnMcpServers,
 ) {
-    /** The modes the daemon holds, assigned by the control plane: the mcp ones are servers a launch is told of. */
-    internal var modes: ModesNow = ModesNow { null }
-
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
     private val config get() = daemon.config
@@ -136,13 +133,7 @@ internal class ControlLaunchWiring(
             it.loginGuard = owner
             it.launchNotices = notices
             it.hubLaunch = buildHubLaunch(home, sharing, temple, hub)
-            // the mcp modes on for the launch's head and caller, read at each launch: a switch reaches the next one
-            it.ownMcp = OwnMcpLaunch(
-                ModeMcp { modes.held() },
-                sharing,
-                statePaths.stateDir,
-                log,
-            )
+            it.ownMcp = OwnMcpLaunch(own, sharing, statePaths.stateDir, log)
         }
     }
 

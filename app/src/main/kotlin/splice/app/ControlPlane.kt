@@ -35,14 +35,18 @@ import splice.app.models.PoolAwareHeadModels
 import splice.app.models.PoolCatalogRosters
 import splice.app.models.PoolModelSnapshots
 import splice.app.modes.DaemonModes
-import splice.app.modes.ModesNow
+import splice.app.modes.PersonMcpNames
+import splice.app.mods.mcp.ModMcp
+import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.mods.run.ModCallRows
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ServedTargets
+import splice.client.mcp.McpSharing
 import splice.core.compaction.CompactionInstructions
+import splice.core.config.UserHome
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
@@ -111,11 +115,6 @@ internal class ControlPlane(
         claudeLogin.owner?.sent(head, session, key)
     }
 
-    /** The MCP host wiring: its planner and host, and the census, sharing, attached sessions and hub verdict it
-     *  keeps. */
-    private val mcp = ControlMcpWiring(daemon, mcpHosting).also { it.modes = ModesNow { modes } }
-    private val health = ControlHealth(topology, clientVersions, mcp)
-
     /** 2026-09-22: every head's DISCOVERED models — Daemon.start() resolves them before any head is
      *  assembled, and each head's catalog reads its own through [buildInputs]. */
     internal val poolCatalogRosters = PoolCatalogRosters(
@@ -181,6 +180,13 @@ internal class ControlPlane(
     internal val foregroundTools = stores.foregroundTools
     internal val modLaunches = stores.modLaunches
     internal val modRunner = stores.modRunner
+
+    /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
+    internal val personMcpNames = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
+    internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
+    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp)
+    private val health = ControlHealth(topology, clientVersions, mcp)
+
     internal val modSessions = stores.modSessions
     internal val modTurns = splice.app.mods.events.ModObservationGate(modSessions, stores.modTurns)
     internal val modTracking = splice.app.mods.ModSessionTracking(
@@ -226,7 +232,8 @@ internal class ControlPlane(
             providerAssembly.claudePoolChanges,
             claudeLogin,
         ),
-    ).also { it.modes = ModesNow { modes } }
+        ownMcp.jars,
+    )
 
     internal fun cancelProbes() {
         probeScope.cancel()
@@ -283,6 +290,7 @@ internal class ControlPlane(
         val signals = health.signals(heads, sessions, probes, home)
         val guard = parts.guard()
         val listen = adopted.control(controlPort)
+        val launcher = launcher(home, sharing, controlPort, heads)
         val srv = ControlServer(
             listen,
             heads,
@@ -296,13 +304,7 @@ internal class ControlPlane(
                 ServedTargets { desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
             ),
             runtime = ControlRuntime(
-                launchService = launch.service(home, sharing, controlPort, mcp.hubLive, modLaunches)
-                    .also {
-                        it.remotes = remoteCommands
-                        it.speeds = speeds.of(heads, desktop?.servedProviders)
-                        it.door = desktop?.claude
-                        gatherers.attach(it, heads)
-                    },
+                launchService = launcher,
                 shutdownDaemon = shutdownDaemon,
                 sessions = sessions,
                 mcpHost = mcpHost,
@@ -310,6 +312,7 @@ internal class ControlPlane(
                 clientVersions = clientVersions,
             ),
         )
+        ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log).bind(launcher)
         wireConsolePorts(srv)
         // Oct 19, 2026: the peer helpers and their journals, over the same store the guard admits peer keys from.
         parts.wirePeers(srv, guard, probeScope)
@@ -321,6 +324,14 @@ internal class ControlPlane(
             null
         }
     }
+
+    private fun launcher(home: Path, sharing: McpSharing, port: Int, heads: Map<String, ManagedHead>) =
+        launch.service(home, sharing, port, mcp.hubLive, modLaunches).also {
+            it.remotes = remoteCommands
+            it.speeds = speeds.of(heads, desktop?.servedProviders)
+            it.door = desktop?.claude
+            gatherers.attach(it, heads)
+        }
 
     /** Every port [srv] takes after construction, extracted out of [start] (LongMethod — the same
      *  reason ControlServer's own route table split into [ControlServer.consoleRoutes]).

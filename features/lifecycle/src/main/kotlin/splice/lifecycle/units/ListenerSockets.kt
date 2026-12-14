@@ -66,27 +66,7 @@ public class ListenerSockets(
         val stale = units.laid().filter(::isListenerSocket) - wanted.keys.toSet()
         val laidAsWanted = stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) }
         if (laidAsWanted && wanted.keys.all(::running)) return
-        if (UNIT_CGROUP in cgroup.read()) {
-            output.line(
-                "splice: this restart runs inside $DAEMON_UNIT_NAME, so it leaves the ports to the daemon; " +
-                    "run `splice restart` from a terminal to hand them to systemd",
-            )
-            return
-        }
-        handOver(wanted, stale)
-    }
-
-    /** Stops the daemon so systemd can take its ports, retires [stale], and lays and starts each socket in [wanted]. */
-    private fun handOver(wanted: Map<String, ByteArray>, stale: List<String>) {
-        output.line(
-            "splice: handing splice's ports to systemd, so a restart's requests wait for the next daemon; " +
-                "this restart stops the daemon first",
-        )
-        // The sockets systemd holds now go before the daemon does: a request on one of them while the daemon is down
-        // would start it again on its own ports, and the sockets laid below could not take them.
-        val held = (wanted.keys + stale).filter(::running)
-        if (held.isNotEmpty()) units.systemctl(listOf("stop") + held)
-        units.systemctl(listOf("stop", DAEMON_UNIT_NAME))
+        if (!releasePorts(wanted.keys + stale)) return
         if (stale.isNotEmpty()) {
             units.systemctl(listOf("disable") + stale)
             stale.forEach(units::remove)
@@ -102,6 +82,54 @@ public class ListenerSockets(
                     "See: systemctl --user status ${unheld.first()}",
             )
         }
+    }
+
+    /** Only listeners systemd was actually holding for this installation are part of an upgrade's rollback. */
+    internal fun held(): Held? {
+        val active = units.laid().filter(::isListenerSocket).mapNotNull { name ->
+            val bytes = units.markedBytes(name) ?: return@mapNotNull null
+            if (running(name) && units.ours(name, bytes)) name to bytes else null
+        }.toMap()
+        return if (active.isEmpty()) null else Held(active)
+    }
+
+    internal inner class Held(private val sockets: Map<String, ByteArray>) {
+        /** A refused start can leave the sockets in service-start-limit-hit. Hand those ports back before
+         *  starting the old daemon, without laying, enabling or retiring any unit. A new override wins. */
+        fun prepare(): Boolean {
+            val down = sockets.keys.filterNot(::running)
+            if (down.isEmpty()) return false
+            val ours = sockets.filter { (name, bytes) -> units.ours(name, bytes) }.keys
+            val lost = down.intersect(ours)
+            if (lost.isEmpty() || !releasePorts(ours)) return false
+            units.systemctl(listOf("reset-failed", DAEMON_UNIT_NAME) + lost)
+            units.systemctl(listOf("start") + ours)
+            return true
+        }
+
+        /** A healthy Java process can have bound these ports itself. Check the manager after it answers. */
+        fun missing(): List<String> = sockets.filterNot { (name, bytes) ->
+            running(name) && units.ours(name, bytes)
+        }.keys.toList()
+    }
+
+    private fun releasePorts(names: Collection<String>): Boolean {
+        if (UNIT_CGROUP in cgroup.read()) {
+            output.line(
+                "splice: this restart runs inside $DAEMON_UNIT_NAME, so it leaves the ports to the daemon; " +
+                    "run `splice restart` from a terminal to hand them to systemd",
+            )
+            return false
+        }
+        output.line(
+            "splice: handing splice's ports to systemd, so a restart's requests wait for the next daemon; " +
+                "this restart stops the daemon first",
+        )
+        // Stop sockets first: a queued request could otherwise start the daemon again on its own ports.
+        val held = names.filter(::running)
+        if (held.isNotEmpty()) units.systemctl(listOf("stop") + held)
+        units.systemctl(listOf("stop", DAEMON_UNIT_NAME))
+        return true
     }
 
     private fun running(name: String): Boolean = units.systemctl(listOf("is-active", "--quiet", name)) != null

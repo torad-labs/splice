@@ -214,7 +214,7 @@ These files hold settings and statistics. Custom compaction instructions and tea
 | `~/.splice/state/mcp-hub/launch-<pid>.json` | The MCP servers one Claude Code session splice launched reaches through the hub: each server's name and its hub address, with the MCP access key and the session's process id in the headers. No command, argument or environment value | Only you (0600) | Until that session ends: the next launch removes the files of sessions that have ended | `McpHubLaunch.kt` |
 | `~/.splice/state/mcp-hub/plugin-flag.json` | For each Claude Code version the check has run on: whether `--plugin-dir-no-mcp` loaded a plugin with its MCP off and kept its skills, when that was checked, and why a version failed. No key or secret | Only you (0600) | Kept; a version's entry is replaced when its check runs again | `PluginFlagVerdicts.kt` |
 | `~/.splice/state/wrapped-mcp-<command>.json` | The MCP servers splice shares that a plain `claude` reaches when the hub carries nothing for its launch, such as when the hub is not set up or its front does not answer: each server's name and the address of splice's own MCP host, with the MCP access key. No command, argument or environment value | Only you (0600) | Rewritten at each launch of that command | `HostedMcpOverlay.kt` |
-| `~/.splice/state/own-mcp-<command>-<caller>.json`, and `own-mcp-door.json` for `claude` on the door | The MCP servers splice answers itself (the mcp modes that are on for that command) that a session it launched reaches: each server's name and the address of splice's own MCP host, with the MCP access key and the launch's caller (`door` or `head`). No command, argument or environment value | Only you (0600) | Rewritten at each launch of that command, and written only while an mcp mode is on for it | `OwnMcpLaunch.kt` |
+| `~/.splice/state/own-mcp-<command>-<caller>.json`, `own-mcp-door.json` for `claude` on the door, and `~/.splice/state/mod-mcp/<sha256>/own-mcp-model.json` for per-launch Mod servers | The MCP servers splice answers itself (the mcp modes that are on for that command, and each launch's enabled TypeScript Mod MCP servers) that a session it launched reaches: each server's name and the address of splice's own MCP host, with the MCP access key and the launch's caller (`door` or `head`). No command, argument or environment value | Only you (0600) | Rewritten at each launch of that command (or per unique Mod roster under `mod-mcp/<sha256>`), and written only while a mode or Mod MCP server is on for it | `OwnMcpLaunch.kt` |
 | `~/.splice/state/door-settings/merged-<id>.json`, `caller-<id>.json`, `relaunch-<id>.json` | A door launch's merged `--settings` JSON and companion caller-only `--settings` copy (plus a temporary relaunch handoff copy while a live session restarts) when the caller supplied `--settings`, written to disk instead of inline argv so caller settings and secrets are never exposed in process arguments and survive relaunch | Only you (0600, in a 0700 folder) | Swept best-effort on the next merged door launch once the launcher process exits (or after 24 hours for launches without a pid and relaunch handoffs) | `DoorSettingsFiles.kt` |
 | `~/.splice/state/mcp-services/<service>.json` and `<service>.json.bak-<12 hex>` | The durable registration of a local MCP service that starts with splice: command, arguments, fixed working directory, private environment, registered-service provenance and selected Codex home. Before replacing changed registration bytes, Splice saves the previous bytes beside it under a short SHA-256 prefix; identical backups are reused | Only you (0600, in the owner-only state directory) | The registration survives daemon restarts and reboots. Backups remain until you delete them | `McpServiceRegistration.kt` |
 | `~/.splice/state/mcp-services/codex-socket-proxy.js` | The bundled bridge that uses the registered service's installed Bun/WebSocket transport to reach the existing native Codex app-server control socket; Codex owns the socket itself | Only you (0600, in the owner-only state directory) | Installed atomically when the bridge is needed; kept until reinstalled or deleted | `NativeCodexSocketProxy.kt` |
@@ -366,9 +366,10 @@ file reaches 8 MiB it becomes `<name>.log.1`, replacing the older copy, so a mod
 
 ### What a mod receives
 
-A mod is told metadata only. Its events carry ids, the working directory, model names, counts, sizes, timings,
-token totals, outcomes, tool names and the session's labels. They never carry a request or response body, stream
-text, a tool's arguments or result, or a credential. Labels you set at launch with `SPLICE_LABEL_<KEY>` are
+A mod is told metadata only about your turns. Its events carry ids, the working directory, model names, counts,
+sizes, timings, token totals, outcomes, tool names and the session's labels. They never carry a request or response
+body, stream text, a model's tool arguments or result, or a credential. The one exception is a call to the mod's own
+tools, whose arguments the mod receives so it can answer. Labels you set at launch with `SPLICE_LABEL_<KEY>` are
 included on every event of that session, and in the rows `$.sessions.list()` returns.
 
 Splice keeps its own keys out of everything it hands a mod:
@@ -378,8 +379,8 @@ Splice keeps its own keys out of everything it hands a mod:
   `[redacted]`. A label with such a key is omitted; a label with such a value keeps its key and shows `[redacted]`.
 - **Environment.** The Bun process starts with an empty environment plus `PATH`, `HOME`, `LANG`, `TMPDIR` and three
   variables naming the mod and its folders. None of the daemon's keys or provider variables are passed on.
-- **The `$` handle.** It holds the mod's store, a clock, its log and a session list. It has no key, no address of
-  a provider and no route into a turn.
+- **The `$` handle.** It holds the mod's store, a clock, its log, a session list and the means to tell readers its
+  rows changed and to build a tool's answer. It has no key, no address of a provider and no route into a turn.
 
 ### A mod is not sandboxed
 

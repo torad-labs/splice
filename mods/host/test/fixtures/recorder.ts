@@ -9,8 +9,7 @@ export const register: Register = on => {
     $.log(`run ${previous + 1}; keys: ${(await $.store.list("run/")).join(",")}`);
     try { await $.store.set("large", "é".repeat(40_000)); }
     catch (error) { $.log((error as Error).message); }
-    try { $.sessions.invalidate(); }
-    catch (error) { $.log((error as Error).message); }
+    $.sessions.invalidate();
   });
   on("mod.stop", async ($, event) => {
     await $.store.set("last-stop", event.mod);
@@ -18,7 +17,7 @@ export const register: Register = on => {
   });
   on("launch.prepare", async (_, event) => event);
   on("sessions.list", async () => []);
-  on("command.run", async () => ({ text: "unserved" }));
+  on("command.run", async () => ({ text: "ready" }));
   on("ui.render", async () => ({ html: "", title: "" }));
   on("http.request", async () => ({ status: 204 }));
 };

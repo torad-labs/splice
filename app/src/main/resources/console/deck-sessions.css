@@ -321,6 +321,9 @@ body.is-conv .comp-wrap .comp {
   body.is-conv .comp-wrap { left: 50%; width: var(--read-w); transform: translateX(calc(-1 * 50%)); }
   .cv-jump { left: 50%; }
 }
+@media (max-width: 100rem) {
+  :root { --q-w: 21.5rem; }
+}
 @media (max-width: 70rem) {
   body.is-conv .comp-wrap { left: var(--edge); width: var(--conv-comp-w-tab); transform: none; }
   .cv-jump { left: var(--conv-jump-left-tab); }

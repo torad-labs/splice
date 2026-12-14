@@ -21,6 +21,7 @@ import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.DaemonSettings
+import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.units.UpgradeDaemonUnit
 import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
@@ -76,6 +77,7 @@ public class UpgradeVerb(
                     }
                 },
                 servingBuild = { pid -> RollbackBuild.serving(env, port, pid) },
+                sockets = units.daemon?.let { ListenerSockets(it, output) },
             ),
             userUnit = settings.supervisorUnit(env),
         )
@@ -197,7 +199,6 @@ internal class UpgradeCommand(
         return when (ready) {
             is Upgraded.Refused -> ready.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
             is Upgraded.Ok -> {
-                daemonUnit.refresh(layout.liveJar)
                 when (val verdict = finish(ready.value, installed, a.now, a.wait)) {
                     is Finished.Passed -> Upgraded.Ok(true).also {
                         layout.markManaged()
@@ -241,12 +242,7 @@ internal class UpgradeCommand(
             layout.settleAside(displaced.dir, displaced.aside, activated = false)
             if (verdict.releaseAtFault) layout.rejected.recordRefusal(version, output)
             daemonUnit.refresh(layout.liveJar)
-            when (val restored = target(layout.liveJar, version)) {
-                is Upgraded.Ok -> restarted(restored.value, now = true, waitAll = false)
-                is Upgraded.Refused -> output.line(
-                    "  restored $installed on disk but could not verify it: ${restored.reason}",
-                )
-            }
+            restartRestored(installed, version, verdict)
             Upgraded.Ok(false)
         }
     }
@@ -280,7 +276,6 @@ internal class UpgradeCommand(
             return Upgraded.Ok(false)
         }
         return activation.activate(previous, installed).then {
-            daemonUnit.refresh(layout.liveJar)
             when (val verdict = finish(target, installed, a.now, a.wait)) {
                 is Finished.Passed -> Upgraded.Ok(true).also {
                     layout.rejected.recordRefusal(installed, output)
@@ -293,14 +288,7 @@ internal class UpgradeCommand(
                     )
                     activation.activate(installed, previous, previous = previous).then {
                         daemonUnit.refresh(layout.liveJar)
-                        if (verdict.releaseAtFault) {
-                            when (val restored = target(layout.liveJar, target.version)) {
-                                is Upgraded.Ok -> restarted(restored.value, now = true, waitAll = false)
-                                is Upgraded.Refused -> output.line(
-                                    "  restored $installed on disk but could not verify it: ${restored.reason}",
-                                )
-                            }
-                        }
+                        if (verdict.releaseAtFault) restartRestored(installed, target.version, verdict)
                         Upgraded.Ok(false)
                     }
                 }
@@ -331,18 +319,30 @@ internal class UpgradeCommand(
      *  heads ready AND the doctor is green. Both verdicts count; neither is only printed. */
     private fun finish(target: RestartTarget, from: String, now: Boolean, waitAll: Boolean): Finished {
         val version = target.version
-        val restart = restarted(target, now, waitAll)
+        val supervisor = daemon.supervisorBefore(layout.liveJar)
+        daemonUnit.refresh(layout.liveJar)
+        val restart = daemon.restart(layout.liveJar, target, now, waitAll)
+        reportRestart(version, restart)
         output.line("")
         val green = daemon.doctor(java, layout.liveJar)
         if (!green) output.line("  $RED✗$RESET ${"doctor".padEnd(UPGRADE_PAD)} red on $version (from $from)")
         val passed = restart is DaemonRestarted.Serving && green
-        return if (passed) Finished.Passed else Finished.Failed(releaseAtFault = restart !is DaemonRestarted.StillOld)
+        return if (passed) Finished.Passed else Finished.Failed(restart !is DaemonRestarted.StillOld, supervisor)
     }
 
-    /** Restarts the daemon on [version] and says what /health answered. */
-    private fun restarted(target: RestartTarget, now: Boolean, waitAll: Boolean): DaemonRestarted {
-        val version = target.version
-        val restart = daemon.restart(layout.liveJar, target, now, waitAll)
+    private fun restartRestored(installed: String, from: String, verdict: Finished.Failed) {
+        when (val restored = target(layout.liveJar, from)) {
+            is Upgraded.Ok -> reportRestart(
+                restored.value.version,
+                daemon.restore(layout.liveJar, restored.value, verdict.supervisor),
+            )
+            is Upgraded.Refused -> output.line(
+                "  restored $installed on disk but could not verify it: ${restored.reason}",
+            )
+        }
+    }
+
+    private fun reportRestart(version: String, restart: DaemonRestarted) {
         val glyph = if (restart is DaemonRestarted.Serving) "$GREEN✓$RESET" else "$RED✗$RESET"
         val outcome = when (restart) {
             DaemonRestarted.Serving -> "restarted, serving $version"
@@ -352,16 +352,16 @@ internal class UpgradeCommand(
             is DaemonRestarted.StillOld ->
                 "still serves ${restart.version} (a daemon started by hand?); run: splice restart"
             DaemonRestarted.NotAnswering -> "did not answer after the restart; run: splice restart"
+            is DaemonRestarted.RecoveryFailed -> restart.reason
         }
         output.line("  $glyph ${"daemon".padEnd(UPGRADE_PAD)} $outcome")
-        return restart
     }
 
     /** What an activated release's checks said: passed, or failed, and whether the release itself is to blame. */
     private sealed class Finished {
         object Passed : Finished()
 
-        data class Failed(val releaseAtFault: Boolean) : Finished()
+        data class Failed(val releaseAtFault: Boolean, val supervisor: SupervisorBefore) : Finished()
     }
 
     /** The pre-activation slot state kept until restart and doctor pass, so putBack restores it whole. */

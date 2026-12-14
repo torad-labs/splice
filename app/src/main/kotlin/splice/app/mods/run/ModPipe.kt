@@ -7,27 +7,35 @@ import kotlinx.serialization.json.put
 import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import splice.app.mods.handover.ModHandover
+import splice.app.mods.install.InstalledMod
 import splice.core.util.WallClock
 import java.io.OutputStream
 
+private const val STUCK_MS = 30_000L // why: report a backed-up observer without withdrawing its actions
 private const val REPLY_CAPACITY = 16 // why: session calls share one writer and cannot grow unbounded
 
 internal class ModPipe(
     private val drops: ModDrops,
     private val log: ModLog,
     private val clock: WallClock,
-    transferLoss: ModHandoverLoss? = null,
+    transferLoss: ModHandoverLoss,
+    mod: InstalledMod,
+    catalog: ModSurfaceCatalog,
 ) {
     private val queue = ModQueue(drops, transferLoss)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val replies = Channel<Pair<Long, JsonObject>>(REPLY_CAPACITY)
+    val requests = ModExchange(mod, catalog, wake)
 
     @Volatile private var reason: String? = null
 
     @Volatile private var handover: ModHandover? = null
 
-    val pending: Boolean get() = queue.pending
-    val writingSince: Long get() = queue.writingSince
+    val stuck: Boolean
+        get() {
+            val began = queue.writingSince
+            return queue.pending && began > 0 && clock() - began >= STUCK_MS
+        }
 
     fun offer(delivery: ModDelivery) {
         if (!queue.subscribes(delivery.event.name)) return delivery.event.done()
@@ -44,6 +52,7 @@ internal class ModPipe(
     }
 
     fun handOver(forwarder: ModHandover) {
+        requests.close()
         handover = forwarder
         queue.handOver().forEach {
             if (it.event.name == TAGGED_REQUEST) it.event.done() else forwarder.prefix(it)
@@ -67,12 +76,14 @@ internal class ModPipe(
 
     fun finish(why: String) {
         reason = why
+        requests.close()
         wake.trySend(Unit)
     }
 
     fun handoverLoss(): Long = queue.handoverLoss()
 
     fun close() {
+        requests.close()
         queue.close()
         replies.close()
         wake.close()
@@ -96,8 +107,13 @@ internal class ModPipe(
         }
     }
 
-    private fun writeAvailable(stream: OutputStream, calls: ModCalls): Boolean =
-        writeReply(stream, calls) || (reason == null && writeEvent(stream))
+    private fun writeAvailable(stream: OutputStream, calls: ModCalls): Boolean {
+        // Give each lane a turn. A handler awaiting its own sessions.list must not wait for an event ack.
+        val replied = writeReply(stream, calls)
+        val requested = reason == null && requests.write(stream)
+        val observed = reason == null && writeEvent(stream)
+        return replied || requested || observed
+    }
 
     private fun writeReply(stream: OutputStream, calls: ModCalls): Boolean {
         val (id, reply) = replies.tryReceive().getOrNull() ?: return false

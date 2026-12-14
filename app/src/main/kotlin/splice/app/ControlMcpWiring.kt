@@ -10,8 +10,6 @@ import splice.app.control.api.McpHubVerdict
 import splice.app.mcp.McpHarnessAutoSync
 import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.TempleMcpStartup
-import splice.app.modes.ModeMcp
-import splice.app.modes.ModesNow
 import splice.app.sources.mcp.McpAttached
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpInventory
@@ -25,6 +23,7 @@ import splice.control.mcp.McpHostConfig
 import splice.control.mcp.McpIdleBudget
 import splice.control.mcp.McpRequestBudget
 import splice.control.mcp.McpServerCeiling
+import splice.control.mcp.inprocess.InProcessMcp
 import splice.core.config.Knob
 import splice.core.config.StateDirOrigin
 import splice.core.config.UserHome
@@ -39,10 +38,8 @@ internal class ControlMcpWiring(
     private val daemon: DaemonEnvironment,
     /** v0.4.0 shared MCP hosting knobs ([daemon] mcp_hosting / mcp_hosting_exclude). */
     private val mcpHosting: McpHostingSettings,
+    private val own: InProcessMcp,
 ) {
-    /** The modes the daemon holds, assigned by the control plane: the mcp ones are servers this host answers. */
-    internal var modes: ModesNow = ModesNow { null }
-
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
     private val config get() = daemon.config
@@ -110,10 +107,7 @@ internal class ControlMcpWiring(
             log = log,
             inventory = inventory,
             hub = hub,
-        ).also {
-            // the mcp modes, read at each request: boot assigns the modes after this host is built
-            it.inProcess = ModeMcp { modes.held() }
-        }
+        ).also { it.inProcess = own }
     }
 
     fun services(host: McpHost, home: Path): McpServiceRefresh = McpServiceRefresh {

@@ -29,20 +29,21 @@ Choose the right extension mechanism **before** writing code:
 
 | What you need to build | Use | Runs today? | Needs Splice source? |
 | --- | --- | --- | --- |
-| Observe sessions and turns, store per-mod SQLite KV state, log telemetry, or trigger external side effects | **Path A: TypeScript Mod v2** (`splice mod install`) | Yes (observe-only) | No |
-| Give models tools (`kind = "door"` or `"mcp"`), draw MCP App `ui://` views in Claude Desktop, or serve `/api/` or `/server/mod/<name>/` routes | **Path B1: External JAR Mode** (`[[mods.jar]]`) | Yes | No (compile against installed `splice.jar`) |
+| Observe sessions and turns, store per-mod SQLite KV state, log telemetry, or trigger external side effects | **Path A: TypeScript Mod v2** (`splice mod install`) | Yes (turns are observe-only) | No |
+| Give models and apps tools on a standard MCP server at `/mcp/<name>`, serve `ui://` MCP App views, add rows with action buttons to Console Sessions, add pages and commands, in TypeScript with no JVM build | **Path A: TypeScript Mod v2** (`splice mod install`) | Yes | No |
+| Give models tools (`kind = "door"` or `"mcp"`) answered inside the daemon, draw MCP App `ui://` views in Claude Desktop, or serve `/api/` or `/server/mod/<name>/` routes | **Path B1: External JAR Mode** (`[[mods.jar]]`) | Yes | No (compile against installed `splice.jar`) |
 | Intercept or mutate turns/tools/requests/responses with **zero UI and zero tools** (pure API/lifecycle hook mode, e.g., `modes/gather`) | **Path B2: Request-Lifecycle-Only JAR Mode** (`tools = []` + `[hooks.*]`) | Yes | No (compile against installed `splice.jar`) |
 | Expose MCP tools and/or `ui://` MCP Apps from an existing Bun/Node/Python/Rust server without a JVM build | **Path C: Standard MCP Server** (`splice mcp import` / `sync`) | Yes | No |
 
-> **CRITICAL — What TypeScript Mods v2 REFUSES at load today (Phase 1 observe-only)**
+> **CRITICAL — What TypeScript Mods v2 still REFUSES or ignores**
 >
-> Splice refuses at load: `mod.json` declarations `pages`, `commands`, `tools`, `views` (`declared but not served yet`); event handlers `sessions.list`, `ui.render`, `command.run`, `http.request`, `launch.prepare`; handle calls `$.sessions.invalidate()` (throws if called), `$.ui`, `$.ui.respond()`; and turn mutations (handler return values and modified events passed to `next(e)` have **no effect** on any turn).
+> Splice refuses at load, in words, the event handlers `launch.prepare` and `http.request`; the mod's other handlers still run. A turn handler's return value and a modified event passed to `next(e)` have **no effect** on any turn: a mod cannot modify, answer, drop or delay an actual turn, request, stream or response. Turn events carry metadata only, never bodies or a model's tool arguments; the only arguments a mod sees are those of calls to **its own** tools.
 >
-> Do **not** build tools, UI views, commands, or request rewriters as a TS Mod v2 expecting them to serve, and never mock a fake Mods v2 host in tests to hide real daemon refusals. Use **Path B1/B2** or **Path C** instead.
+> Do **not** build request rewriters, launch changes or HTTP routes as a TS Mod v2 expecting them to serve, and never mock a fake Mods v2 host in tests to hide real daemon refusals. Use **Path B1/B2** for those. Tools, `ui://` views, rows, pages and commands are served; see below.
 
 ---
 
-## Path A: TypeScript Mod v2 (Observe-Only)
+## Path A: TypeScript Mod v2
 
 Detailed API, limits, and exact load notices: [references/ts-mod-v2.md](references/ts-mod-v2.md).
 TypeScript contract declarations: [references/contract.ts](references/contract.ts).
@@ -56,6 +57,7 @@ my-mod/
   hooks/
     hooks.json        # { "modules": ["./register.ts"] }
     register.ts       # export const register: Register = (on) => { ... }
+  tools/              # optional: <name>.json (input schema), <name>.md (description), <name>.meta.json (_meta)
   types/
     contract.ts       # optional local copy of references/contract.ts
 ```
@@ -102,12 +104,22 @@ export const register: Register = (on) => {
 ```
 
 - **Import confinement:** Runtime imports may only target files inside the mod's own folder (including its own `node_modules`) and Bun built-ins (`bun:`, `node:`). `import type` is erased at runtime.
-- **Served events:** `mod.start`, `mod.stop`, `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (filter `{ server?, tool? }`), `response.receive`, `turn.complete` (metadata only — never bodies or tool arguments).
+- **Observed events:** `mod.start`, `mod.stop`, `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (filter `{ server?, tool? }`), `response.receive`, `turn.complete` (metadata only — never bodies or a model's tool arguments).
+- **Answered events:** `tool.call` for the mod's own tools, `sessions.list` (rows), `ui.render` (pages and dynamic views) and `command.run`.
+- **Declarations in `mod.json`:** `tools`, `views`, `pages`, `commands`. Tools are assembled from `tools/` files; a tool's answer can carry a `ui://` view through `$.ui.respond({ text, ui })`.
 - **Private request tags:** `request.tagged` is a separate, owner-authorized observation, not a label. It is off by default, even when the mod runs. See [the reference](references/ts-mod-v2.md#private-request-observations) for scope and revocation.
-- **Served `$` handle:** `$.store` (`get`, `set`, `delete`, `list`), `$.clock` (`now`, `after`), `$.log`, `$.sessions.list()`.
+- **Served `$` handle:** `$.store` (`get`, `set`, `delete`, `list`), `$.clock` (`now`, `after`), `$.log`, `$.sessions.list()`, `$.sessions.invalidate()`, `$.ui.respond()`.
 - **Labels & opt-out:** `SPLICE_LABEL_<KEY>=<value>` (lowercased in `e.labels`), `SPLICE_MODS_OFF=1` or comma-separated mod names.
 
-### 3. Install and verify live (Bun required)
+### 3. Tools, views and rows: who sees them
+
+- **Tools** use `Register<"serve">` and a `tool.call` filter naming the mod's own server, a declared local tool, or both. An unfiltered handler only observes. They are served by a standard MCP server at `/mcp/<name>` (`tools/list`, `tools/call`), offered to a new session as `mcp__<mod>__<tool>`. A running session keeps the list it started with; start a new session after changing tools.
+- **Views** are `ui://` resources the same server lists and reads (`resources/list`, `resources/read`) as `text/html;profile=mcp-app`: a static `file` in `views[]`, or a dynamic view the mod answers in `ui.render`. Declare a view in `mod.json` before a tool names it in `_meta.ui.resourceUri`.
+- **App-only tools** (`_meta.ui.visibility: ["app"]`) are neither listed nor callable on the model's MCP endpoint. Use a Console row action for them. A sandboxed view has no Console credentials.
+- **Rows** come from `sessions.list`. Call `$.sessions.invalidate()` after state that moves a row. Rows appear in `GET /api/sessions?kind=all` and Console Sessions, each with up to four action buttons that call the mod's app-visible tools. Plain `GET /api/sessions` and plain sessions are unchanged.
+- **Readers differ:** a plain MCP client (a Claude Code session) gets the tools and the model's words, and draws no UI; a third-party MCP Apps host the user connects draws a view sandboxed and decides, under its own consent flow, what the view may call; the console draws rows and buttons. Splice does not render mod views in Claude Desktop for you. Never describe a row, `surfaces`, `capabilities` or a mime type as a promise the mod is trustworthy.
+
+### 4. Install and verify live (Bun required)
 
 ```bash
 splice mod install ./my-mod --link   # dev: reads folder directly (not hash-checked)
@@ -115,7 +127,7 @@ splice mod install ./my-mod          # prod: copies into state + records SHA-256
 splice mod list                      # verify state == running, dropped events == 0, no last handler error
 ```
 
-Check `<logs>/mods/<name>.log` (default `~/.splice/logs/mods/<name>.log`) after a real turn to confirm handlers fired.
+Check `<logs>/mods/<name>.log` (default `~/.splice/logs/mods/<name>.log`) after a real turn to confirm handlers fired. For a mod with tools or rows, also start a new session and confirm `mcp__<mod>__<tool>` is offered, call the tool, and read `GET /api/sessions?kind=all` for the mod's rows.
 
 ---
 
@@ -230,7 +242,7 @@ Built-in modes, pinned External JAR Modes, and installed TS Mods v2 are managed 
 ## Hard Rules
 
 1. **Zero Splice source edits for personal or third-party extensions.** Use TS Mods v2 or `[[mods.jar]]`.
-2. **Never mock away Phase 1 TS Mod host refusals** to pretend unserved capabilities work.
+2. **Never mock away TS Mod host refusals** (`launch.prepare`, `http.request`, turn changes) to pretend unserved capabilities work.
 3. **Neither TS mods nor JAR modes are sandboxed.** Both run with the user/daemon account's permissions; `capabilities` in `mod.json` is disclosure only.
-4. **Never trust `ModeSession.caller` or `_meta.ui.visibility` for authorization.** Both are client-facing hints; enforce real access control where the action executes.
+4. **Never trust `ModeSession.caller` or `_meta.ui.visibility` for authorization.** Both are client-facing hints; enforce real access control where the action executes. The same goes for a mod row's validation, `surfaces` and `capabilities`.
 5. **Always verify against the live daemon** (`splice mod list` + `GET /api/mods`, or `splice check-config` + `splice restart` + `splice status` + `GET /api/modes`) before declaring an extension wired up.

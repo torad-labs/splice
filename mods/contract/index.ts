@@ -7,20 +7,17 @@
  * Splice's sessions, and gives the model tools that draw UI in a conversation. Splice's core holds
  * no code for any one mod.
  *
- * WHAT RUNS NOW. A mod runs in its own Bun process, as an observer. Splice serves `mod.start`, `mod.stop`,
- * `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call`,
- * `response.receive`, `turn.complete`, the separately authorized `request.tagged`, and the handle's
- * `store`, `clock`, `log` and `sessions.list`.
- * A handler's answer, and a changed event passed to `next`, change nothing. Everything else here (rows,
- * `ui.render`, `command.run`, `http.request`, `launch.prepare`, `sessions.list`, a mod's own tools, and the
- * handle's `sessions.invalidate` and `ui.respond`) is the contract's wider shape: a mod that registers an event
- * Splice does not serve is told so at load, in words naming the mod and the event, and its other handlers run.
+ * Each mod runs in its own Bun process. Lifecycle, session, turn and authorized request.tagged
+ * events are observations: next() only visits other observers, never changes a turn. sessions.list,
+ * ui.render, command.run and calls to the mod's own declared tools are requests with answers.
+ * Only http.request and launch.prepare remain unserved.
  *
- * Two surfaces of one contract. `Register` (the default, "observe") is what runs: the six turn events arrive as
- * the metadata shapes `TurnStart`, `RequestSend`, `StreamEvent`, `ToolCall`, `ResponseReceive` and
- * `TurnComplete`. `Register<"full">` is the wider contract, whose shapes (bodies, frames, tool arguments, and
- * answers that change a turn) are `FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
- * `FullResponseReceive` and `FullTurnComplete`. This host does not serve them.
+ * Use Register (the default, "observe") for tool-block observations, Register<"serve"> for a mod's
+ * own tools. A tool.call registration answers only when its filter names this mod's own server or
+ * one of its declared tools; an unfiltered one, or one for another server's tool, observes the
+ * model opening a tool block and never answers. A mixed mod can hold both.
+ * Both surfaces see metadata only on turns; Register<"full"> describes a wider contract with
+ * mutable requests and streams, not what this host runs.
  *
  * The author's page is mods/README.md. A mod imports these declarations as types only:
  *
@@ -183,8 +180,8 @@ export type ToolVisibility = "model" | "app";
 /**
  * `tools/<name>.meta.json`, the tool's `_meta`. `{ "ui": { "visibility": ["app"] } }` marks a tool
  * for views and actions only: Splice leaves it out of the `tools/list` it writes for the session,
- * and still answers a call to it from a row's action or a view. The wall is Splice's list, not the
- * host's handling of the mark.
+ * and still answers a call to it from a row's action or a view. Splice checks the calling
+ * surface at invocation too; clients need not enforce the visibility annotation.
  */
 export interface ToolMeta {
   readonly ui?: {
@@ -229,6 +226,8 @@ export const ALL_ROWS_QUERY = "kind=all";
 
 export interface SessionsListResponse {
   readonly rows: readonly SessionRow[];
+  /** Changes when a mod invalidates the list or the serving roster changes. */
+  readonly revision: number;
 }
 
 /** The one status set every row shares, so an app draws every mod's rows alike. */
@@ -428,9 +427,8 @@ export interface FullStreamEvent {
 }
 
 /**
- * For a model call, the host binds `session` from trusted launch/session provenance. It must not
- * infer an identity from tool arguments or untrusted request metadata. App calls from views or
- * actions can be sessionless; when an app call has a session, it too comes from host context.
+ * A model call has an opaque, host-issued MCP session identity, not a session row id. Neither
+ * tool arguments nor client metadata can supply it. App actions may have no session at all.
  */
 export type FullToolCall = ToolCallFields & (
   | { readonly caller: "model"; readonly session: string }
@@ -619,8 +617,9 @@ interface Observations {
 export type EventName = keyof Events;
 type ObserverEvents = { [E in EventName]: E extends keyof Observations
   ? { payload: Observations[E]; result: void } : Events[E] };
-type HookSurface = "observe" | "full";
-type HookEvents<S extends HookSurface> = S extends "observe" ? ObserverEvents : Events;
+type ServingEvents = Omit<ObserverEvents, "tool.call"> & Pick<Events, "tool.call">;
+type HookSurface = "observe" | "serve" | "full";
+type HookEvents<S extends HookSurface> = S extends "full" ? Events : S extends "serve" ? ServingEvents : ObserverEvents;
 
 export type Payload<E extends EventName, S extends HookSurface = "observe"> = HookEvents<S>[E]["payload"];
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
@@ -631,7 +630,8 @@ type EventFilter<F> = F extends object ? F & { readonly [K in Exclude<FilterKey,
 export type Filter<E extends EventName> = EventFilter<Events[E]["filter"]>;
 export type Result<E extends EventName, S extends HookSurface = "observe"> = HookEvents<S>[E]["result"];
 
-/** The rest of the chain. In the observation host it only calls the mod's other handlers. */
+/** Visits the next matching handler. sessions.list ends at $.sessions.list(); other requests
+ * require an answer. Calling next again during recovery reuses the same downstream result. */
 export type Next<E extends EventName, S extends HookSurface = "observe"> = (e: Payload<E, S>) => Promise<Result<E, S>>;
 
 export type Handler<E extends EventName, S extends HookSurface = "observe"> = (
@@ -673,7 +673,7 @@ export interface On<S extends HookSurface = "observe"> {
   ): Registration<E, S>;
 }
 
-/** The installed runner calls `register: Register` once. `Register<"full">` describes the wider contract, not this host. */
+/** The runner calls register once. "serve" types local tool requests without implying access to turn bodies. */
 export type Register<S extends HookSurface = "observe"> = (on: On<S>) => void;
 
 // ---------------------------------------------------------------------------------------------
@@ -697,8 +697,8 @@ export interface Handle {
   /** A line in Splice's log, under the mod's name. */
   log(msg: string): void;
   readonly sessions: {
-    /** The `rows` from the current normalized listing, as in `GET /api/sessions?kind=all`. */
-    list(): Promise<readonly SessionRow[]>;
+    /** Host sessions visible to this mod, never mod rows. This cannot recurse into sessions.list. */
+    list(): Promise<readonly HostSessionRow[]>;
     /** Tells every reader the rows changed, so they ask again and `sessions.list` runs again. */
     invalidate(): void;
   };

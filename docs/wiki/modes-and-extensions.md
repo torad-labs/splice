@@ -2,20 +2,20 @@
 
 # Splice Modes & Extensions
 
-Extend what every session can do without touching the client: **modes** give the model tools splice answers, serve MCP App pages and act at the door's moments; **TypeScript mods** watch sessions and turns from a process of their own; **capabilities** run your own work before a turn goes upstream; and **code mode** lets a ChatGPT model run a script of tool calls inside splice. Most of it is off until you switch it on; `ccd_session`, `visual` in Claude Desktop, and code mode are the exceptions.
+Extend what every session can do without touching the client: **modes** give the model tools splice answers, serve MCP App pages and act at the door's moments; **TypeScript mods** watch sessions and turns, and add tools, views and rows to sessions, from a process of their own; **capabilities** run your own work before a turn goes upstream; and **code mode** lets a ChatGPT model run a script of tool calls inside splice. Most of it is off until you switch it on; `ccd_session`, `visual` in Claude Desktop, and code mode are the exceptions.
 
 [What is what](#what-is-what) · [Modes](#modes) · [Install an external mode](#install-an-external-mode) · [Turning a mode on and off](#turning-a-mode-on-and-off) · [Door hooks](#door-hooks) · [Modes that ship](#modes-that-ship) · [TypeScript mods](#typescript-mods) · [Capabilities](#capabilities) · [Code mode for ChatGPT](#code-mode-for-chatgpt) · [Logs and failures](#logs-storage-and-how-failures-are-reported)
 
 ## What is what
 
-Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console does not show TypeScript mods.
+Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console's Splice Mods window does not list TypeScript mods, but Console Sessions draws the rows a mod adds.
 
 | What you are looking at | Where it lives | How you turn it on | What it can do |
 | --- | --- | --- | --- |
 | **Built-in modes with tools**: `ccdsession`, `tableapp`, `visual` | `modes/<name>/`, built into `splice.jar` | Each manifest's default; [`[modes.<name>]`](#turning-a-mode-on-and-off) in `splice.toml`, the console or `splice setup` | Tools the model calls, `ui://` pages, `/api/` routes, door hooks |
 | **Request-lifecycle extensions with no tools and no UI**: [request-lifecycle-only modes](#a-request-lifecycle-only-mode) such as the built-in [`gather`](#gather) (off), any mode's [door hooks](#door-hooks), and [capabilities](#capabilities), among them the built-in [Context Getter](#the-context-getter) (off) | A mode manifest's `[hooks]`, or a `[capabilities.<name>]` table in `splice.toml` | A mode's switches (`[modes.gather] on = true` for `gather`); a capability's `heads` list | Add context to a session's first message, choose its model, rewrite or refuse requests, responses and tool calls, gather context before the first turn |
 | **Starter templates**: `template`, `templateapp` | `modes/template/`, `modes/templateapp/`, built in and off | Built to be copied into a new mode; `splice setup` never offers them, and the console lists them apart under **Starter Templates** | One tool each, to show the shape of a door mode and of an mcp mode with an MCP App |
-| **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log. In this version a mod cannot change, answer or slow a turn |
+| **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log; serve its own tools at `/mcp/<name>`, `ui://` views, rows with buttons in Console Sessions, pages and commands. A mod cannot change, answer or slow a turn |
 | **External JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
 
 ## Which extension do I want?
@@ -29,6 +29,7 @@ Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: 
 | Give every session a quick orientation to its folder (layout, git branch and state, build manifests, doc headings, file paths that match the first message), with no model call and in at most 5 s | The [`gather`](#gather) mode, which ships off |
 | Hand the model a summary of the project that a model explored for it: the files that matter with line ranges, entry points, how it builds and tests | The [Context Getter](#the-context-getter), a capability that ships off |
 | Watch sessions and turns, count tokens, record what happened, without a JVM build | A [TypeScript mod](#typescript-mods) |
+| Give sessions tools and MCP App views, or put rows with buttons in Console Sessions, from TypeScript with no JVM build | A [TypeScript mod](#typescript-mods) (tools, views and rows) |
 | Let a ChatGPT model batch tool calls in a script | [Code mode](#code-mode-for-chatgpt) (on by default) |
 
 ## Modes
@@ -467,13 +468,14 @@ Each route takes the operator's bearer, as every `/api/` route does: the managem
 
 ## TypeScript mods
 
-A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Splice runs each enabled mod in its own [Bun](https://bun.sh) process, starts it, watches it, restarts it when it exits, and tells it about sessions and turns. In this version a mod **observes only**: splice hands it each event and goes on, a turn never waits for a mod, and a handler's return value or a changed event passed to `next()` changes nothing. The whole contract, with every event's fields and worked JSON, is in [`mods/README.md`](../../mods/README.md); its types are [`mods/contract/index.ts`](../../mods/contract/index.ts), and [`mods/example/`](../../mods/example/) is a complete mod, `reviews`.
+A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Splice runs each enabled mod in its own [Bun](https://bun.sh) process, starts it, watches it, restarts it when it exits, and tells it about sessions and turns. A mod **observes turns only**: splice hands it each turn event and goes on, a turn never waits for a mod, and a turn handler's return value or a changed event passed to `next()` changes nothing. A mod can also answer for what it adds: its own tools, views, rows, pages and commands. The whole contract, with every event's fields and worked JSON, is in [`mods/README.md`](../../mods/README.md); its types are [`mods/contract/index.ts`](../../mods/contract/index.ts), and [`mods/example/`](../../mods/example/) is a complete mod, `reviews`.
 
 ```text
 <mod>/
-  .splice-mod/mod.json      the manifest: name, version, description, and optional author, surfaces, capabilities
+  .splice-mod/mod.json      the manifest: name, version, description, and optional author, surfaces, capabilities, tools, views, pages, commands
   hooks/hooks.json          { "modules": ["./register.ts"] }
   hooks/register.ts         export const register: Register = on => { ... }
+  tools/<name>.json, .md    optional: a tool's input schema and description (and <name>.meta.json for its _meta)
 ```
 
 `name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`) is shown to you at install as a description of what the mod says it does; it is not a wall, and splice serves a mod every event it registers for.
@@ -494,12 +496,13 @@ Bun is required and does not ship with splice; mods run on Linux and macOS. `spl
 
 At install splice looks for Bun in `SPLICE_BUN`, then on `PATH`, and records the path it found. At each start it uses the recorded path if it is still an executable, then `SPLICE_BUN`, then `PATH`, then `~/.bun/bin/bun`. To point splice at one Bun: `SPLICE_BUN=/path/to/bun splice mod install <folder-or-tarball>`.
 
-`install` prints what it did, the capabilities the mod declares, `Mods run as you, not in a sandbox. Only TypeScript mods run for now.`, every part of the mod this version does not serve, and then one of: `It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.`, `Still loading. See splice mod list for its state.`, or `It is not running: <why>`. A `splice mod list` line reads:
+`install` prints what it did, the capabilities the mod declares, `Mods run as you, not in a sandbox. Only TypeScript mods run for now.`, every part of the mod this version does not serve (a `launch.prepare` or `http.request` handler), and then one of: `It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.`, `Still loading. See splice mod list for its state.`, or `It is not running: <why>`. A `splice mod list` line reads:
 
 ```text
 reviews 0.1.0: enabled; running; dropped events: 0; Bun 1.3.1
-  Mod reviews: handlers observe only in this version of Splice.
 ```
+
+Load notices, when a mod has any, follow on indented lines.
 
 The state is `starting`, `running`, `restarting`, `stuck` (events are waiting and the mod has taken none in 30 s; it is left running), `failed` or `disabled`.
 
@@ -511,11 +514,24 @@ The state is `starting`, `running`, `restarting`, `stuck` (events are waiting an
 | 3 | No daemon answered: `splice mod: the daemon is not answering on :<port>. Is it running? (splice status)` |
 | 5 | The daemon answered 502 or 503, such as `this daemon has not loaded its mods` |
 
-The same catalog is `GET /api/mods` (and `GET /api/mods/<name>`) on the management API, readable with the management key or the console key; it lists every installed mod, disabled and failed ones included, without running mod code. `POST /api/mods`, `PUT /api/mods/<name>` and `DELETE /api/mods/<name>`, which `splice mod` uses, take the management key alone and refuse with 400 for a bad folder or manifest, 404 for a mod that is not installed and 409 for files that changed since install. On a team server, only the machine's operator can install or switch a mod; a personal team key reaches none of these routes. The console does not show mods.
+The same catalog is `GET /api/mods` (and `GET /api/mods/<name>`) on the management API, readable with the management key or the console key; it lists every installed mod, disabled and failed ones included, without running mod code. `POST /api/mods`, `PUT /api/mods/<name>` and `DELETE /api/mods/<name>`, which `splice mod` uses, take the management key alone and refuse with 400 for a bad folder or manifest, 404 for a mod that is not installed and 409 for files that changed since install. On a team server, only the machine's operator can install or switch a mod; a personal team key reaches none of these routes. The Splice Mods window does not show mods; Console Sessions shows the rows they add.
 
 ### What a mod is told
 
-Served events: `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and `turn.complete`. The handle `$` serves `$.store`, `$.clock`, `$.log` and `$.sessions.list()`. A handler is told metadata only: ids, the folder, model names, counts, sizes, timings, token totals, outcomes, tool names and the session's labels, never a request or response body, stream text, a tool's arguments or a credential. A mod installed while sessions run hears their turns from then on; no `session.start` is replayed for a session that began before it.
+Served events: `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and `turn.complete`. The handle `$` serves `$.store`, `$.clock`, `$.log`, `$.sessions.list()`, `$.sessions.invalidate()` and `$.ui.respond()`. A turn handler is told metadata only: ids, the folder, model names, counts, sizes, timings, token totals, outcomes, tool names and the session's labels, never a request or response body, stream text, a model's tool arguments or a credential. The one exception is a call to the mod's own tools: its handler receives that call's arguments. A mod installed while sessions run hears their turns from then on; no `session.start` is replayed for a session that began before it.
+
+### What a mod adds, and who sees it
+
+A mod's `tools/` files become one standard MCP server per mod at `/mcp/<name>`: `tools/list` and `tools/call` for tools, `resources/list` and `resources/read` for its declared `ui://` views, served as `text/html;profile=mcp-app`. A view is static HTML from the manifest or answered by the mod's `ui.render` handler. A tool marked `_meta.ui.visibility: ["app"]` is available to Console row buttons but not to the model's `tools/list` or `tools/call`. A sandboxed view gets no Console credentials. A mod's rows come from its `sessions.list` handler; `$.sessions.invalidate()` tells readers to ask again.
+
+| Reader | What it gets |
+| --- | --- |
+| A plain MCP client, such as a Claude Code session | The mod's tools as `mcp__<mod>__<tool>`, for sessions started after the mod's tools exist (a running session keeps the list it started with). A tool that names a view returns the model's words; the client draws no UI |
+| A third-party MCP Apps host you connect yourself | The same server. The host reads a view with `resources/read`, draws it sandboxed, and its own consent flow decides what the view may call. Splice does not render mod views in Claude Desktop for you |
+| The console | Console Sessions draws each mod row from `GET /api/sessions?kind=all` under its parent session, with status, progress, what it needs from you, labels and up to four buttons. A button calls the named tool on that mod's server, after asking you when the row says `confirm` and with the entered text when it has an `input` |
+| Anything using plain `GET /api/sessions` | Nothing changes. Plain sessions look as they did, and only `?kind=all` carries mod rows |
+
+Nothing a mod declares (rows, `surfaces`, `capabilities`, visibility or a mime type) makes the mod trustworthy; the mod's code runs as you.
 
 Two environment variables, read where you start a session:
 
@@ -525,7 +541,7 @@ Two environment variables, read where you start a session:
 ### When a mod is refused or fails
 
 - **At install.** A folder that is not a mod, a manifest that breaks a rule, a module listed in `hooks/hooks.json` that is missing or outside `hooks/`, a link, or more than 20,000 files or 200 MiB is refused; `splice mod` prints every fault and exits 1.
-- **What this version does not serve.** Registering `sessions.list`, `ui.render`, `command.run`, `http.request` or `launch.prepare`, using `$.ui`, `$.ui.respond()` or `$.sessions.invalidate()`, and declaring `pages`, `commands`, `tools` or `views` in `mod.json` are each refused in words when the mod loads (`Mod <name>: ui.render is not served yet.`, `Mod <name>: tools: <name> is declared but not served yet.`), while the mod's other handlers run. The refusals appear in the install output, in `splice mod list`, in the mod's log and in `mod.start`'s `refused`.
+- **What this version does not serve.** Registering `http.request` or `launch.prepare` is refused in words when the mod loads (`Mod <name>: http.request is not served yet.`), while the mod's other handlers run; so is changing a turn, which a turn handler cannot do. The refusals appear in the install output, in `splice mod list`, in the mod's log and in `mod.start`'s `refused`.
 - **Imports.** A module that imports a file outside the mod's own folder (an absolute or `../` path, a link, a `tsconfig.json` alias, a `node_modules` above the mod, a `file:` URL) fails the load: `Mod <name>: <file> imports <specifier>, which is outside the mod's folder.`
 - **At start.** No Bun: the mod is `failed` with `Bun not found`, and the install output says to install Bun and run `splice mod enable <name>`. A Bun launcher that adds environment variables back fails it with `This Bun launcher adds environment variables. Set SPLICE_BUN to the Bun binary.` Modules that have not finished `register` in 30 s fail it with `did not finish loading in 30 s`.
 - **While running.** A handler still running after 5 s is abandoned for that event (`mod.stop` gets 2 s). Events wait in a queue of 2,048, where stream, request and response events may take 1,536 places; past that the newest is dropped and counted under `dropped events`. A mod that exits is restarted after 1 s, 5 s, then 25 s, and a fourth exit within 10 minutes marks it `failed` (`exited 4 times in 10 minutes`) until you enable it again.

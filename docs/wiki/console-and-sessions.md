@@ -212,7 +212,13 @@ open and no `@`, the message goes to the splice manager (**To the manager · N l
 **/end**, **/continue**, **/switch**, **/rename**, **/team** and **/help**; each acts on the open session. `Enter` sends
 and `Shift+Enter` makes a new line. A message goes in as text through `POST /api/sessions/<id>/say`.
 
-The routes behind Sessions: `GET /api/sessions`, `/api/heads`, `/api/heads/<command>/turns/live`, `/api/teams`,
+**Rows from mods.** A [TypeScript mod](modes-and-extensions.md#typescript-mods) can add rows to the board, read from
+`GET /api/sessions?kind=all`. A mod row sits under the session it names, shows its title, status, progress, what it
+needs from you and its labels, and carries up to four buttons that call the mod's tools; a button may ask you first or
+accept a single-line or multiline reply. Sessions without a mod are drawn as before, and plain `GET /api/sessions` carries no mod rows.
+A row is the mod's own claim, shown for display; it does not vouch for the mod.
+
+The routes behind Sessions: `GET /api/sessions` (and `?kind=all` for mod rows), `/api/heads`, `/api/heads/<command>/turns/live`, `/api/teams`,
 `/api/perf/turns`, `/api/accounts`, `/api/sessions/history`, `/api/sessions/<id>/screen`, `/transcript` and `/live`; and
 for the acts `POST /api/sessions/<id>/say`, `/answer`, `/stop`, `/end`, `/continue`, `/relaunch`, `POST
 /api/heads/<command>/turns/<turn>/stop`, `POST /api/auth/<command>/switch`, and the team routes under

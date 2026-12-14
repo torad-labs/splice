@@ -5,13 +5,15 @@
       "version": "0.1.0",
       "description": "Show open reviews in the session list.",
       "surfaces": [
-        "console"
+        "console",
+        "desktop"
       ],
       "capabilities": [
         "watch-sessions",
         "add-rows",
         "draw-ui",
-        "answer-tools"
+        "answer-tools",
+        "run-commands"
       ],
       "tools": [
         "resolve",
@@ -21,6 +23,12 @@
         {
           "name": "queue",
           "title": "Review queue"
+        }
+      ],
+      "commands": [
+        {
+          "name": "reviews",
+          "description": "List open reviews, optionally filtering by title."
         }
       ],
       "views": [

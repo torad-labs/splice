@@ -2,6 +2,7 @@
 // transcripts (features/sessions). V4-444: the team and project routes moved to TeamsMount and ProjectsMount.
 package splice.app.control.mount
 
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -14,6 +15,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.ProcessReads
 import splice.app.control.RelaunchCommands
 import splice.app.control.mount.fallback.SessionFallbackRoute
+import splice.app.mods.ui.ModSessionRows
 import splice.core.config.ConfigService
 import splice.core.config.UserHome
 import splice.head.live.LiveRepliesSource
@@ -101,11 +103,7 @@ internal class SessionsMount(
 
     /** v0.4.0 /api/sessions and V4-130's three session reads beside it. */
     private fun sessionRoutes(route: Route, routes: SessionsRoutes) {
-        route.get("/api/sessions") {
-            // ?gone= is the mark of the gone sessions' rows the reader holds; with it they are sent only when changed.
-            val held = call.request.queryParameters["gone"]
-            guard.guarded(call) { ControlReplies.respond(call, withContext(fileIo) { routes.sessionsJson(held) }) }
-        }
+        route.get("/api/sessions") { guard.guarded(call) { list(call, routes) } }
         historyRoutes?.let { history ->
             route.get("/api/sessions/history") {
                 guard.guarded(call) {
@@ -143,6 +141,15 @@ internal class SessionsMount(
                     routes.transcript(id, query["cursor"], query["limit"]?.toIntOrNull(), query["before"])
                 }.send(call)
             }
+        }
+    }
+
+    private suspend fun list(call: ApplicationCall, routes: SessionsRoutes) {
+        val query = call.request.queryParameters
+        if (query["kind"] == "all") {
+            withContext(fileIo) { ModSessionRows(ports).answer(call, guard.managementOwner(call)) }
+        } else {
+            ControlReplies.respond(call, withContext(fileIo) { routes.sessionsJson(query["gone"]) })
         }
     }
 

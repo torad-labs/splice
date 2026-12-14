@@ -40,21 +40,25 @@ jobs:
       - name: Install collector dependencies
         if: github.event_name == 'pull_request'
         run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Download the CI plan (re-run all jobs if expired)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ci-plan-${{ github.run_attempt }}
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: ci-receipt-${{ github.run_attempt }}-*
+          # v8 selects the newest ID per name. Keep each worker's receipt.json and files together.
+          pattern: ci-receipt-${{ needs.plan.outputs.attempt }}-*
+          merge-multiple: false
           path: .ci/receipts
-      - name: Reconcile every obligation and test result
+      - name: Reconcile every obligation and test result (re-run all jobs if receipts expired)
         run: bun tools/gate ci collect .ci/receipts
       - name: Retain verified main products
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: splice-jar
+          overwrite: true
           path: |
             app/build/libs/app-all.jar
             app/src/main/dist/bin/splice-launch
@@ -67,6 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      # A partial rerun keeps these outputs; rerunning plan starts a fresh artifact namespace.
+      attempt: ${{ github.run_attempt }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,9 +125,10 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Download the CI plan (re-run all jobs if expired)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ci-plan-${{ github.run_attempt }}
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
       - name: Check the adapter against a real isolated Gradle fixture
         if: matrix.worker == 'tooling'
@@ -136,7 +143,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-receipt-${{ github.run_attempt }}-${{ matrix.worker }}
+          name: ci-receipt-${{ needs.plan.outputs.attempt }}-${{ matrix.worker }}
+          overwrite: ${{ github.run_attempt != needs.plan.outputs.attempt }}
           path: .ci/out/${{ matrix.worker }}/
           include-hidden-files: true
           retention-days: 1
@@ -221,6 +229,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-proof
+          overwrite: true
           path: |
             **/build/test-results/**/*.xml
             test-results/macos-conformance.json

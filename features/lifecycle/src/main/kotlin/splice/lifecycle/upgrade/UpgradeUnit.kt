@@ -14,16 +14,26 @@ private val SHIM_MARKER = Regex("""SPLICE_SHIM_VERSION="([^"]+)"""")
 
 /** The unit named [userUnit] (V4-176: from the knob layer; splice does not own it and cannot assume one
  *  is there), asked through systemctl. */
-internal class UpgradeUnit(private val userUnit: String, private val process: UpgradeProcess) {
+internal class UpgradeUnit(val userUnit: String, private val process: UpgradeProcess) {
 
     /** The unit supervises this install when its ExecStart names [liveJar], the splice-launch installed beside it,
      *  or a symlink (such as `~/.local/bin/splice`) resolving to either, AND it is active, so the daemon on the
      *  port is its process: a loaded but inactive unit means a daemon started by hand, and an install under another
      *  share dir (a second copy, a test home) never restarts someone else's unit. */
-    fun supervises(liveJar: Path): Boolean {
+    fun supervises(liveJar: Path): Boolean = namesInstall(liveJar) && active()
+
+    /** Whether the user manager currently reports [userUnit] as active. */
+    fun active(): Boolean = systemctl("is-active", userUnit).stdout.trim() == "active"
+
+    /** A supervisor known to have run this install may now be failed. Its command must still be ours. */
+    fun namesInstall(liveJar: Path): Boolean {
         val unit = systemctl("show", "-p", "ExecStart", "--value", userUnit)
-        val active = systemctl("is-active", userUnit)
-        return unit.code == 0 && active.stdout.trim() == "active" && namesInstall(unit.stdout, liveJar)
+        return unit.code == 0 && namesInstall(unit.stdout, liveJar)
+    }
+
+    /** Clears failed/start-limit state before restarting a previously active unit that a candidate broke. */
+    fun resetFailed() {
+        systemctl("reset-failed", userUnit)
     }
 
     /** Signals the unit's supervising launcher with SIGHUP so the next daemon starts beside the running one. */
@@ -33,6 +43,11 @@ internal class UpgradeUnit(private val userUnit: String, private val process: Up
     /** Restarts the unit; its stop is the daemon's own drain. */
     fun restart() {
         systemctl("restart", userUnit, inherit = true)
+    }
+
+    /** A listener handover has already stopped the service. A queued connection may have started it again. */
+    fun start() {
+        systemctl("start", userUnit, inherit = true)
     }
 
     /** The launcher generation embedded in the `splice-launch` beside [liveJar], or null when absent. */
@@ -52,10 +67,10 @@ internal class UpgradeUnit(private val userUnit: String, private val process: Up
 
     private fun namesInstall(execStart: String, liveJar: Path): Boolean {
         val owned = listOf(liveJar, liveJar.resolveSibling(SHIM_ASSET))
-        if (owned.any { execStart.contains(it.toString()) }) return true
+        val candidates = candidatePaths(execStart)
+        if (owned.any { it in candidates }) return true
         val realOwned = owned.mapNotNull(::realPathOf).toSet()
-        if (realOwned.isEmpty()) return false
-        return candidatePaths(execStart).any { candidate -> realPathOf(candidate) in realOwned }
+        return realOwned.isNotEmpty() && candidates.any { candidate -> realPathOf(candidate) in realOwned }
     }
 
     private fun candidatePaths(execStart: String): Set<Path> = buildSet {

@@ -17,6 +17,7 @@ internal class ModProcessSetup(
     log: LogSink,
     private val calls: ModCalls,
     val bun: ModBun,
+    val catalog: ModSurfaceCatalog,
     private val io: CoroutineDispatcher,
 ) {
     private val script = ModHostScript(paths.modsDir)

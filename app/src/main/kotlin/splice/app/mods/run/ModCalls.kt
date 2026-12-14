@@ -14,7 +14,8 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
 
 internal interface ModSessions {
-    fun list(mod: String): JsonArray
+    /** Only the host itself has no Mod audience; every Bun call supplies the connected Mod's name. */
+    fun list(mod: String?): JsonArray
 }
 
 internal class ModCallRows(
@@ -23,7 +24,7 @@ internal class ModCallRows(
     private val text: ModEventText = ModEventText(),
     private val tracked: ModSessionTracker? = null,
 ) : ModSessions {
-    override fun list(mod: String): JsonArray {
+    override fun list(mod: String?): JsonArray {
         val listing = sessions.list()
         if (listing.error != null) throw java.io.IOException("could not read the session registry")
         val scrubber = text.snapshot()
@@ -31,26 +32,28 @@ internal class ModCallRows(
         val registered = listing.bySession()
         val registeredIds = registered.mapNotNull(SessionRecord::sessionId).toHashSet()
         val headless = active.mapNotNull { (id, row) ->
-            if (id in registeredIds || row.off?.suppresses(mod) == true) null else headless(id, row, scrubber)
+            val hidden = mod != null && row.off?.suppresses(mod) == true
+            if (id in registeredIds || hidden) null else headless(id, row, scrubber)
         }
         return JsonArray(registered.mapNotNull { row(it, mod, active, scrubber) } + headless)
     }
 
     private fun headless(id: String, session: ModLiveSession, scrubber: ModEventText): JsonObject? =
-        id.takeIf { scrubber.safe(it) }?.let { row(id, id, "working", scrubber.labels(session.labels)) }
+        id.takeIf { ':' !in it && scrubber.safe(it) }?.let { row(id, id, "working", scrubber.labels(session.labels)) }
 
     private fun row(
         record: SessionRecord,
-        mod: String,
+        mod: String?,
         active: Map<String, ModLiveSession>,
         scrubber: ModEventText,
     ): JsonObject? {
         val id = record.sessionId?.takeIf { ':' !in it && scrubber.safe(it) } ?: return null
         val live = active[id]
         val settings = if (live == null) settings(record, id) else null
-        if (optedOut(mod, id, live, settings)) return null
+        if (mod != null && optedOut(mod, id, live, settings)) return null
         val labels = live?.labels?.let(scrubber::labels) ?: settings?.labels?.let { scrubber.labels(it) }
-        return row(id, title(record, id, scrubber), status(record), labels)
+        val needs = if (mod == null) record.status.waitingFor?.let(scrubber::text) else null
+        return row(id, title(record, id, scrubber), status(record), labels, needs)
     }
 
     private fun optedOut(mod: String, id: String, live: ModLiveSession?, settings: LaunchModSettings?): Boolean {
@@ -70,12 +73,19 @@ internal class ModCallRows(
         return launches.forRecord(id, pid)?.settings
     }
 
-    private fun row(id: String, title: String, status: String, labels: JsonObject?): JsonObject = buildJsonObject {
+    private fun row(
+        id: String,
+        title: String,
+        status: String,
+        labels: JsonObject?,
+        needs: String? = null,
+    ): JsonObject = buildJsonObject {
         put("id", id)
         put("kind", "session")
         put("title", title)
         put("status", status)
         if (labels != null) put("labels", labels)
+        if (needs != null) put("needs", buildJsonObject { put("text", needs) })
     }
 
     private fun status(record: SessionRecord): String = when {
@@ -91,6 +101,8 @@ internal class ModCallRows(
 internal class ModCalls {
     @Volatile
     var sessions: ModSessions? = null
+
+    fun hostRows(): JsonArray = sessions?.list(null) ?: JsonArray(emptyList())
 
     fun reply(mod: String, id: Long, method: String?): JsonObject {
         if (method != "sessions.list") return error(id, "This mod host request is not served.")

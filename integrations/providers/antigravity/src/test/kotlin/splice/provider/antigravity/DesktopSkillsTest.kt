@@ -51,6 +51,57 @@ internal class DesktopSkillsTest {
     }
 
     @Test
+    fun `only Desktop sees outside targets while contained and personal links still reach agy`() {
+        val rig = rig()
+        val links = Files.createDirectories(rig.project.resolve(".claude/skills"))
+        val home = Files.createDirectories(rig.home.resolve(".claude/skills"))
+        val commands = Files.createDirectories(rig.project.resolve(".claude/commands"))
+        val outside = skill(tmp.resolve("private/escape"), "Private description", "Private skill body", "<private>")
+        val command = Files.writeString(tmp.resolve("private/note.md"), "Private command body").toRealPath()
+        val shared = skill(rig.project.resolve("tools/audit"), "Audit", "Check \$ARGUMENTS.")
+        val own = skill(tmp.resolve("toolkit/ship"), "Ship", "Ship \$ARGUMENTS.")
+        Files.createSymbolicLink(links.resolve("escape"), outside)
+        Files.createSymbolicLink(commands.resolve("note.md"), command)
+        Files.createSymbolicLink(links.resolve("audit"), Path.of("../../tools/audit"))
+        Files.createSymbolicLink(home.resolve("ship"), own)
+
+        rig.run(ScriptedAgy(onInitialize = hello(APPEND_OFFERED))) {
+            control("open", """{"subtype":"initialize"}""")
+            val initial = answer("open").obj("response").array("commands")
+            control("refresh", """{"subtype":"reload_skills"}""")
+            val refreshed = answer("refresh").obj("response").array("skills")
+            for (entries in listOf(initial, refreshed)) {
+                val menu = entries.map { it.jsonObject }.associateBy { it.str("name") }
+                assertEquals(outside.resolve("SKILL.md").toString(), menu.getValue("escape").str("description"))
+                assertEquals("", menu.getValue("escape").str("argumentHint"))
+                assertEquals(command.toString(), menu.getValue("note").str("description"))
+                assertEquals("Audit", menu.getValue("audit").str("description"))
+                assertEquals("Ship", menu.getValue("ship").str("description"))
+            }
+            for (name in listOf("escape", "note", "audit", "ship")) {
+                send(user("\"/$name a b\"", "u-$name"))
+                result()
+            }
+        }
+
+        val index = indexSent(rig)
+        assertTrue("- audit: Audit (${shared.resolve("SKILL.md")})" in index, index)
+        assertTrue("- ship: Ship (${home.toRealPath().resolve("ship/SKILL.md")})" in index, index)
+        assertFalse("escape" in index || command.toString() in index || "Private" in index, index)
+        val notice = "links outside the project and was not sent. Desktop's menu shows the path."
+        val args = "<command-args>a b</command-args>"
+        assertEquals(
+            listOf(
+                "<command-name>/escape</command-name>\n$args\n\nThis skill $notice",
+                "<command-name>/note</command-name>\n$args\n\nThis command $notice",
+                "<command-name>/audit</command-name>\n$args\nBase directory for this skill: $shared\n\nCheck a b.",
+                "<command-name>/ship</command-name>\n$args\nBase directory for this skill: $own\n\nShip a b.",
+            ),
+            sentText(rig),
+        )
+    }
+
+    @Test
     fun `a command in a message with an image expands its text, appends the arguments and keeps the image`() {
         val rig = rig()
         Files.createDirectories(rig.home.resolve(".claude/commands"))

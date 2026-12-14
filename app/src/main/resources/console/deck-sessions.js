@@ -163,6 +163,8 @@
   }
 
   async function read() {
+    // Only the Mod revision shares this beat. Neither a hook nor its listing holds up the teams.
+    readMods();
     const [sessions, hd, tm, st, ch] = await Promise.all([
       API.get('/api/sessions'), API.get('/api/heads'), API.get('/api/teams'),
       API.get('/api/suggested-tasks'), API.get('/api/chapters'),
@@ -895,7 +897,14 @@
       setTxt(sub, Deck.count(endedIn(openEnded).length, 'ended session'));
     } else {
       setTxt(kick, 'Sessions · Teams');
-      setTxt(title, c.needs ? (c.needs === 1 ? '1 session needs you' : c.needs + ' sessions need you') : 'Nothing needs you');
+      const waiting = SessionMods.waiting;
+      const totalNeed = c.needs + waiting;
+      const attention = c.needs && waiting
+        ? Deck.count(c.needs, 'session') + ' · ' + Deck.count(waiting, 'Mod item')
+        : c.needs ? Deck.count(c.needs, 'session')
+        : waiting ? Deck.count(waiting, 'Mod item')
+        : 'Nothing';
+      setTxt(title, attention + (totalNeed > 1 ? ' need you' : ' needs you'));
       const named = teams.filter(x => !inferred(x)).length, grouped = teams.length - named;
       setTxt(sub, c.working + ' working · ' + c.stalled + ' stalled · ' + c.idle + ' idle · ' + named + (named === 1 ? ' team' : ' teams') + (grouped ? ' · ' + grouped + (grouped === 1 ? ' group' : ' groups') : ''));
     }
@@ -1679,6 +1688,7 @@
   }
   function showView(mode) {
     board.hidden = mode !== 'board';
+    SessionMods.show(!board.hidden);
     convEl.hidden = mode !== 'conv';
     endEl.hidden = mode !== 'ended';
     document.body.classList.toggle('is-conv', mode === 'conv');
@@ -1987,7 +1997,8 @@
   /* ---------- the clock, and the reads on their own clocks ---------- */
   function setClock() { setTxt($('#clock'), readOk === false && readAt ? 'last read ' + agoText(Date.now() - readAt) : Deck.clock()); }
   const once = (fn) => { let busy = false; return async () => { if (busy || document.hidden || document.body.classList.contains('locked')) return; busy = true; try { await fn(); } finally { busy = false; } }; };
-  const readNow = once(read), perfNow = once(async () => { await readPerf(); await readAccounts(); });
+  const readNow = once(read), readMods = once(SessionMods.read);
+  const perfNow = once(async () => { await readPerf(); await readAccounts(); });
   function tick() {
     tickN++;
     if (tickN % 60 === 0) events = events.filter(e => e.t > Date.now() - 130 * MIN);
@@ -2017,6 +2028,7 @@
   addEventListener('hashchange', () => { doorDone = ''; openDoor(); });
 
   /* ---------- start ---------- */
+  SessionMods.onChange(() => paintHead(counts()));
   buildFleet();
   renderBoard();
   paint();

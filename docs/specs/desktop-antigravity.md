@@ -7,7 +7,7 @@ translator and the Desktop Chat HTTP door path).
 
 Antigravity's Gemini models show in Claude Desktop's picker, each with its reasoning levels, like any other
 login provider's models. Pick one in the Code tab and the session runs on the user's Google AI subscription through
-Google's own `agy acp` (via `splice desktop acp` / `seatd`). It has streaming replies, tool cards, permission prompts,
+Google's own `agy acp` (via `seatd-pipe --acp` in the managed launcher). It has streaming replies, tool cards, permission prompts,
 Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
 Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
 (`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
@@ -18,8 +18,8 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 Two distinct paths run unmodified `agy acp`, and both uphold the same core boundary:
 
 - **agy is never in a Claude Code loop.**
-  - **Code-tab ACP translator (`splice desktop acp`, launched by `splice desktop launch` / `seatd`):** for a Gemini
-    row, the launcher runs the ACP translator *instead of* `claude`.
+  - **Code-tab ACP translator:** for a Gemini row, the managed launcher runs `seatd-pipe --acp` *instead of*
+    `claude`. The separate `splice desktop launch` command uses `splice desktop acp` for this role.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
     accepts only Claude Desktop Chat HTTP turns authenticated with Desktop's key (`DesktopCaller`), and refuses every
     non-Desktop caller (`TerminalCaller`, `NetworkCaller` without Desktop's key) and every Claude Code CLI loop via
@@ -55,12 +55,16 @@ Gemini session may also orchestrate other models.
 ## Wiring
 
 ```
-Desktop --stream-json--> <state>/desktop-launch (splice desktop launch) --> splice desktop acp --ACP--> agy acp --> Google
+Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop --> seatd-pipe --acp --> agy acp
 ```
 
-Nothing outside splice is needed beyond Claude Code's managed `processWrapper` naming `<state>/desktop-launch` and
-`parentSettingsBehavior` set to `"merge"`, so the limits in Desktop's own policy still apply to the Code sessions it starts
-(`splice desktop wrapper` shows both), and Google's `agy`.
+The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
+(`splice desktop wrapper` shows both). [The wrapper](../../app/src/main/resources/desktop-launch.sh)
+passes the harness map to the installed companion. For an enabled Antigravity family, the
+[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/feature-daemon/src/features/harnesses/default-profiles.json#L173-L184)
+and [local plan](https://github.com/torad-labs/seatd/blob/v0.1.2/packages/pipe-plan/src/pipe-local-defaults.json)
+route `claude-antigravity--` to its own ACP translator. Without the companion the wrapper runs the original
+command; it does **not** call `splice desktop launch` or switch to Splice's translator.
 
 ### 1. The catalog: Antigravity is one more login provider
 
@@ -90,9 +94,9 @@ The code is in `integrations/providers/antigravity`: `AcpConnection` (the ACP cl
 side: `app/.../provider/AntigravityProvider.kt` (`AntigravityJoin`, `AntigravityProvider`) and
 `app/.../desktop/AntigravityDoorAdapter.kt`.
 
-### 2. The launcher picks the program
+### 2. The separate Splice launcher
 
-`splice desktop launch` (`DesktopLaunch`, `app/.../desktop/pipe/`): when Desktop's command line has
+For launchers that explicitly call `splice desktop launch` (`DesktopLaunch`, `app/.../desktop/pipe/`), when the command line has
 `--model=claude-antigravity--*` (or `--model claude-antigravity--*`), the session runs on `splice desktop acp
 --stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so Code-tab turns never reach the HTTP door
 (where `DoorAgyGuard` refuses Claude Code CLI turns on Antigravity models). On Linux, a launch that carries the
@@ -103,9 +107,9 @@ relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (
 ### 3. The translator is a `claude`
 
 The translator plays the role of `claude` for Desktop. It reads and writes the same stream-json and writes the same
-transcript and session files, so a tool that knows Claude sessions finds a Gemini one the same way. `install.sh` also
-lays a shim called `claude` in `~/.local/lib/splice/gemini/` that `exec`s `splice desktop acp`, for a launcher of the
-person's own that swaps the `claude` program by name; `splice desktop launch` needs none.
+transcript and session files, so a tool that knows Claude sessions finds a Gemini one the same way. The separate
+[Gemini shim](../../features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt) for launchers that swap
+`claude` by name also runs `seatd-pipe --acp` when installed, otherwise Claude Code.
 
 When a session opens, `splice desktop acp` binds an owner-only peer Unix domain socket (`DesktopPeerSocketFactory`,
 matching Splice's `PeerWire` / `PeerNoteSocket` contract: 0700 socket folder, 0600 socket, 0600
@@ -178,8 +182,8 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
 ### 5. A live session switches to Gemini and back (Nov 21, 2026)
 
 Desktop changes a running Code-tab session's model with `set_model` on the stdin of the process it already runs. It
-starts no new process, so the program itself has to change underneath the session. `splice desktop launch` is the one
-place that can do that: for every stream-json session it relays Desktop's stdin (`DesktopPipe`, `PipeSession`), and it
+starts no new process, so the program itself has to change underneath the session. The managed launcher uses
+`seatd-pipe` for the switch. The separate `splice desktop launch` relays Desktop's stdin (`DesktopPipe`, `PipeSession`) and
 gives the session's stdout straight to the program, so it can give that same stdout to a new program without ever
 reading it. splice can't do a Code-tab live switch from the HTTP door: a Code-tab turn that reaches the door comes from
 Claude Code CLI, which `DoorAgyGuard` refuses on Antigravity models because Claude Code driving `agy` is what Google
@@ -254,13 +258,25 @@ Each of these came up and was dropped. They stay out unless explicitly requested
 
 ## Local skills (Nov 24, 2026)
 
-A Gemini session offers the person's Claude skills and commands as a Claude Code session does, without ever reading
-or writing `~/.gemini`.
+For a refused project link, Desktop's menu shows the target. Typing the local `/name args` sends the name,
+arguments and a refusal, not the outside path, base directory or document. Links contained in the checkout and
+skills installed in personal folders still work normally.
+
+The managed launcher uses [seatd's implementation](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-session-skill-outside.service.integration.test.ts).
+The [pin](../../tools/release/seatd.json) supports stream-json over stdio, but is not a drop-in replacement for
+the explicit Splice commands. It [reads metadata even on outside links](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-scan.adapter.ts#L198-L218),
+so [frontmatter can still rename or hide an entry or add a description and hint](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skills.policy.ts#L211-L266).
+It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-invocation.policy.ts#L6-L17),
+not the latest edit at invocation. And after removing duplicate installations it [checks project links against
+the project alone](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
+so a project alias into a personal toolkit's subfolder can be refused. The rules below describe
+`splice desktop acp`, including local `--harness` sessions, which can run without the companion.
 
 - **Where they come from** (`ClaudeSkillCatalog`, in this order, and the first one with a given name, or with a
   real folder already taken, wins): the person's own folders first, `<CLAUDE_CONFIG_DIR or ~/.claude>/skills`,
   `~/.agents/skills` and the skills in `$CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR/skills` that its `manifest.json`
-  doesn't turn off; then, nearest first, `.claude/skills` and `.agents/skills` in the session folder and each parent
+  doesn't turn off (only absolute config and plugin paths identify personal roots); then, nearest first,
+  `.claude/skills` and `.agents/skills` in the session folder and each parent
   up to the repository root (the folder holding `.git`), or up to the filesystem root outside a repository. The walk
   never includes the home folder itself, in any case: it stops at the folder just below home, even for a repository
   rooted at `$HOME`, and is empty for a session run in `$HOME`, because the person's folders cover `~/.claude` and
@@ -270,6 +286,11 @@ or writing `~/.gemini`.
   `<config>/commands`, which a skill of the same name shadows. They are scanned when the session starts, before agy opens, and
   again on each `reload_skills`. Discovery keeps only bounded metadata and file paths; the selected skill or
   command's body is read from disk when invoked.
+- **Outside links:** a project skill's real document and real base directory must each be inside the project or
+  accounted for by the person's declared skill roots, including the real folder and file of each installed skill,
+  never a link target's parent. A project command's real file must be inside the project. Otherwise the menu and
+  `reload_skills` use the entry's local name and the real outside path alone, without reading the file. A refused
+  link cannot shadow a working skill or command. Only entries that pass this boundary expand as described below.
 - **Who may start one**, from the frontmatter as Claude Code reads it: `user-invocable: false` keeps a skill out of
   what the person can type (the slash menu, `reload_skills`, `system/init`'s `skills` and `/name` expansion), but the
   model may still choose it, so it is in the skill index. `disable-model-invocation: true` keeps a skill out of the
@@ -309,7 +330,7 @@ or writing `~/.gemini`.
     the one the session already has;
   - skills only, and only those the model may choose (not `disable-model-invocation: true`; a `user-invocable:
     false` skill is included);
-  - trust follows who wrote the folder, not where a link lands (`SkillRoot.indexPath`). A skill in one of the
+  - trust follows who wrote the folder, not where a link lands (`SkillRoot.place`). A skill in one of the
     person's own folders (`<config>/skills`, `~/.agents/skills`, the Desktop plugin's `skills`) is listed whatever its
     entry or the folder itself links to, because a link there is how toolkits, stow and dotfile managers install
     skills. It is listed by the path where the person put it (`~/.claude/skills/<name>/SKILL.md`), never by the
@@ -320,10 +341,7 @@ or writing `~/.gemini`.
     later read the model starts at a file outside the project. Because the person's folders come first, a skill a
     toolkit links into both `~/.claude/skills` and a project's `.claude/skills` is listed once, by the person's path;
     the project's copy only ever drops out, so it can neither keep the person's out nor bring a path outside the
-    project in. A skill left out this way still appears in local autocomplete, where only the person can start it.
-    What goes with a skill the person starts is another matter: typing `/name` sends agy the skill's body and a
-    `Base directory for this skill:` line holding its real folder, the link's target included, so its relative
-    paths resolve;
+    project in. A refused link can appear in autocomplete but never in this index;
   - leaving out every skill agy serves itself: one found in an `.agents/skills` folder of the
     session's walk (even when its entry or its `SKILL.md` links elsewhere), one whose real folder is that of such a
     skill (a `.claude/skills` alias that links into `.agents/skills`), and one sharing such a skill's name;
@@ -357,5 +375,9 @@ or writing `~/.gemini`.
 - Stop works.
 - A reopened session shows its history.
 - A live switch to Gemini and back keeps the conversation.
+- In a packaged Code-tab session with the pinned companion, compare a project link to a test document outside
+  the checkout with a relative link inside it and a personal toolkit link. Check the menu and `reload_skills`,
+  then invoke each with arguments. Inspect the ACP index and prompts: only the menu names the outside path, the
+  outside body is absent, the arguments survive, and both permitted links expand with their real base directories.
 
 Builds and tests run `on-box`. The live test runs here.

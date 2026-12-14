@@ -83,11 +83,9 @@ public class SpliceUnits(
         if (gone.isSuccess) output.line("splice: removed $name from $unitDir")
     }
 
-    /** The names of the files in splice's own folder that splice laid: each starts with splice's marker line, so a file
-     *  another program put in the same folder is never among them. */
-    internal fun marked(): List<String> = laid().filter { name ->
-        held(unitDir.resolve(name))?.let { bytes -> bytes.decodeToString().startsWith(SPLICE_UNIT_MARKER) } == true
-    }
+    /** Only a file bearing Splice's marker belongs to this installation. */
+    internal fun markedBytes(name: String): ByteArray? =
+        held(unitDir.resolve(name))?.takeIf { it.decodeToString().startsWith(SPLICE_UNIT_MARKER) }
 
     /** The user's own file for [name] in [overrideDir], which systemd runs instead of splice's; null where none is. */
     internal fun overriding(name: String): Path? =

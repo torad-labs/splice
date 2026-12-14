@@ -10,6 +10,7 @@ dependencies {
     api(libs.ktor.server.netty)
     // Socket adoption only (AdoptedListeners): the inherited-descriptor channel is public epoll API, so no reflection.
     implementation(variantOf(libs.netty.transport.native.epoll) { classifier("linux-x86_64") })
+    implementation(variantOf(libs.netty.transport.native.epoll) { classifier("linux-aarch_64") })
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.kotlinx.coroutines.test)

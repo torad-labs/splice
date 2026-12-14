@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.HandledFailures
+import splice.core.util.JsonWire
 import splice.launch.ModsOff
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -62,13 +63,19 @@ internal object ModLine {
         null
     }
 
+    fun encode(value: JsonObject): ByteArray? =
+        JsonWire.bytes(value).takeIf { it.size <= MOD_LINE_BYTES }
+
     fun write(stream: OutputStream, value: JsonObject): Boolean {
-        val bytes = value.toString().encodeToByteArray()
-        if (bytes.size > MOD_LINE_BYTES) return false
+        val bytes = encode(value) ?: return false
+        write(stream, bytes)
+        return true
+    }
+
+    fun write(stream: OutputStream, bytes: ByteArray) {
         stream.write(bytes)
         stream.write('\n'.code)
         stream.flush()
-        return true
     }
 }
 

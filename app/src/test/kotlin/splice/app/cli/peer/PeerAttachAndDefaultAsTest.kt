@@ -78,27 +78,31 @@ class PeerAttachAndDefaultAsTest {
         )
         assertEquals(expected, Files.readAllLines(exports))
 
-        val badOwnerHook = runPeer(listOf("attach", "--owner", "4194303999", "--hook"), envOf(dir, 1), terminal = false)
-        assertEquals(PeerExit.REFUSED, badOwnerHook.code)
+        val badOwnerHook = runAttach(
+            noHarnessProcesses(dir),
+            envOf(dir, 1),
+            listOf("--owner", "4194303999", "--hook"),
+            payload = "{}",
+        )
+        assertEquals(PeerExit.REFUSED, badOwnerHook.code, badOwnerHook.err)
         assertEquals("", badOwnerHook.out)
     }
 
     @Test
     fun `attach refuses unowned anonymous runs and plain shells, and accepts explicit --name`(@TempDir dir: Path) {
-        val noOwner = runPeer(listOf("attach"), envOf(dir, 1), terminal = true)
-        assertEquals(PeerExit.BAD_USAGE, noOwner.code)
+        val processes = noHarnessProcesses(dir)
+        val noOwner = runAttach(processes, envOf(dir, 1), emptyList())
+        assertEquals(PeerExit.BAD_USAGE, noOwner.code, noOwner.err)
         assertTrue("--owner" in noOwner.err && "--name" in noOwner.err, noOwner.err)
 
-        val noOwnerHook = runPeer(listOf("attach", "--hook"), envOf(dir, 1), terminal = false)
-        assertEquals(PeerExit.REFUSED, noOwnerHook.code)
+        val hookPayload = """{"hook_event_name":"SessionStart","session_id":"ab12cd34-1111-2222-3333-444444444444",""" +
+            """"cwd":"${dir.toAbsolutePath()}"}"""
+        val noOwnerHook = runAttach(processes, envOf(dir, 1), listOf("--hook"), hookPayload)
+        assertEquals(PeerExit.REFUSED, noOwnerHook.code, noOwnerHook.err)
         assertEquals("", noOwnerHook.out)
 
         for (shell in listOf("bash", "zsh", "sh", "fish", "dash")) {
-            val badShell = runPeer(
-                listOf("attach", "--harness", shell, "--name", "bot"),
-                envOf(dir, 1),
-                terminal = true,
-            )
+            val badShell = runAttach(processes, envOf(dir, 1), listOf("--harness", shell, "--name", "bot"))
             assertEquals(PeerExit.BAD_USAGE, badShell.code, "shell $shell should be refused")
             assertTrue("plain shell" in badShell.err, badShell.err)
         }
@@ -112,10 +116,28 @@ class PeerAttachAndDefaultAsTest {
         val capture = RequestCapture()
         val reply = """{"name":"mybot","sessionId":"s-2","keyFile":"$keyPath","socket":null,"pid":null}"""
         val named = withServer(dir, StubReply(201, reply), capture) { env ->
-            runPeer(listOf("attach", "--name", "mybot"), env, terminal = true)
+            runAttach(processes, env, listOf("--name", "mybot"))
         }
         assertEquals(PeerExit.DONE, named.code, named.err)
         assertEquals("mybot", JsonScalars.str(Json.parseToJsonElement(capture.body).jsonObject, "name"))
+    }
+
+    @Test
+    fun `attach without a name registers beneath a recognized harness ancestor`(@TempDir dir: Path) {
+        val parentPid = ProcessHandle.current().parent().orElseThrow().pid()
+        val proc = Files.createDirectories(dir.resolve("proc-claude"))
+        val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
+        Files.createSymbolicLink(parentDir.resolve("exe"), Path.of("/home/someone/.local/bin/claude"))
+        val capture = RequestCapture()
+        val reply = """{"name":"claude-$parentPid","sessionId":"s-3",""" +
+            """"keyFile":"${dir.resolve("k")}","socket":null,"pid":null}"""
+        val ran = withServer(dir, StubReply(201, reply), capture) { env ->
+            runAttach(PeerOwnerProcesses(proc = proc), env, emptyList())
+        }
+        assertEquals(PeerExit.DONE, ran.code, ran.err)
+        val body = Json.parseToJsonElement(capture.body).jsonObject
+        assertEquals("claude-$parentPid", JsonScalars.str(body, "name"))
+        assertEquals(parentPid.toString(), JsonScalars.str(body["owner"]?.jsonObject, "pid"))
     }
 
     @Test
@@ -329,6 +351,11 @@ class PeerAttachAndDefaultAsTest {
         }
     }
 
+    // why: an empty proc root exposes no executable for any ancestor, so no harness is recognized and the answer
+    // does not depend on whether a harness, Gradle or a plain shell started this JVM.
+    private fun noHarnessProcesses(dir: Path): PeerOwnerProcesses =
+        PeerOwnerProcesses(proc = Files.createDirectories(dir.resolve("proc-none")))
+
     private fun multiCallSeatdPipeProcesses(dir: Path, parentPid: Long): PeerOwnerProcesses {
         val proc = Files.createDirectories(dir.resolve("proc"))
         val parentDir = Files.createDirectories(proc.resolve(parentPid.toString()))
@@ -390,67 +417,67 @@ class PeerAttachAndDefaultAsTest {
         assertEquals(okReply, runBlocking { stdio.answer(toolCall) })
         assertEquals(expectedKey, seenBearer)
     }
-
-    private fun runPeer(
-        args: List<String>,
-        env: Map<String, String>,
-        stdin: String = "",
-        terminal: Boolean = true,
-    ): PeerRun {
-        val out = StringBuilder()
-        val err = StringBuilder()
-        val code = runBlocking {
-            PeerCommand(
-                out = TerminalOutput { out.appendLine(it) },
-                err = TerminalOutput { err.appendLine(it) },
-                env = EnvReader { env[it] },
-                stdin = PeerStdin { stdin },
-                terminal = StreamTerminal { terminal },
-            ).run(args)
-        }
-        return PeerRun(code, out.toString(), err.toString())
-    }
-
-    private fun withServer(
-        dir: Path,
-        reply: StubReply,
-        capture: RequestCapture,
-        block: (Map<String, String>) -> PeerRun,
-    ): PeerRun {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange ->
-            capture.auth = exchange.requestHeaders.getFirst("Authorization").orEmpty()
-            capture.body = exchange.requestBody.readBytes().decodeToString()
-            val bytes = reply.body.encodeToByteArray()
-            exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-        return try {
-            block(envOf(dir, server.address.port))
-        } finally {
-            server.stop(0)
-        }
-    }
-
-    private fun envOf(dir: Path, port: Int): Map<String, String> {
-        val state = Files.createDirectories(dir.resolve("state"))
-        Files.writeString(state.resolve("mgmt-key"), "test-mgmt-key")
-        val config = dir.resolve("splice.toml")
-        Files.writeString(config, "[daemon]\nstate_dir = \"${state.toAbsolutePath()}\"\n")
-        return mapOf(
-            "SPLICE_CONFIG" to config.toAbsolutePath().toString(),
-            "SPLICE_STATE_DIR" to state.toAbsolutePath().toString(),
-            "SPLICE_CONTROL_PORT" to port.toString(),
-        )
-    }
-
-    private data class StubReply(val status: Int, val body: String)
-
-    private class RequestCapture {
-        var auth: String = ""
-        var body: String = ""
-    }
-
-    private data class PeerRun(val code: Int, val out: String, val err: String)
 }
+
+private fun runPeer(
+    args: List<String>,
+    env: Map<String, String>,
+    stdin: String = "",
+    terminal: Boolean = true,
+): PeerRun {
+    val out = StringBuilder()
+    val err = StringBuilder()
+    val code = runBlocking {
+        PeerCommand(
+            out = TerminalOutput { out.appendLine(it) },
+            err = TerminalOutput { err.appendLine(it) },
+            env = EnvReader { env[it] },
+            stdin = PeerStdin { stdin },
+            terminal = StreamTerminal { terminal },
+        ).run(args)
+    }
+    return PeerRun(code, out.toString(), err.toString())
+}
+
+private fun withServer(
+    dir: Path,
+    reply: StubReply,
+    capture: RequestCapture,
+    block: (Map<String, String>) -> PeerRun,
+): PeerRun {
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/") { exchange ->
+        capture.auth = exchange.requestHeaders.getFirst("Authorization").orEmpty()
+        capture.body = exchange.requestBody.readBytes().decodeToString()
+        val bytes = reply.body.encodeToByteArray()
+        exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+    server.start()
+    return try {
+        block(envOf(dir, server.address.port))
+    } finally {
+        server.stop(0)
+    }
+}
+
+private fun envOf(dir: Path, port: Int): Map<String, String> {
+    val state = Files.createDirectories(dir.resolve("state"))
+    Files.writeString(state.resolve("mgmt-key"), "test-mgmt-key")
+    val config = dir.resolve("splice.toml")
+    Files.writeString(config, "[daemon]\nstate_dir = \"${state.toAbsolutePath()}\"\n")
+    return mapOf(
+        "SPLICE_CONFIG" to config.toAbsolutePath().toString(),
+        "SPLICE_STATE_DIR" to state.toAbsolutePath().toString(),
+        "SPLICE_CONTROL_PORT" to port.toString(),
+    )
+}
+
+private data class StubReply(val status: Int, val body: String)
+
+private class RequestCapture {
+    var auth: String = ""
+    var body: String = ""
+}
+
+private data class PeerRun(val code: Int, val out: String, val err: String)

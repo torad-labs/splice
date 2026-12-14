@@ -22,8 +22,11 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
 
     fun findAny(selector: String): Pair<ServedProvider, DoorModel>? = find(selector) ?: findClaude(selector)
 
+    // A selector a declared provider owns stays that provider's while it is signed out or unbuilt, as a readable name
+    // does: another provider listing the same text as its own raw id (one door passed through another) never takes it.
     fun find(selector: String): Pair<ServedProvider, DoorModel>? =
-        findDirect(selector, lineup.providers, lineup.models) ?: findByRawUpstream(ModelTierSuffix.strip(selector))
+        findDirect(selector, lineup.providers, lineup.models)
+            ?: selector.takeIf { lineup.named(it) == null }?.let { findByRawUpstream(ModelTierSuffix.strip(it)) }
 
     fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? =
         findDirect(selector, lineup.desktopOnly, lineup.desktopModels)

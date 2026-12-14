@@ -212,6 +212,22 @@ internal class LiveDiscoveryNamingTest {
         added.checkRoute(original, "xai", bare.id, 64_000)
     }
 
+    @Test
+    fun `a selector a declared provider owns is never served by another provider's raw id while its owner is away`() =
+        runBlocking {
+            // A provider passing another door's models through lists them by that door's selectors.
+            val passThrough = provider("torad", ModelEntry("claude-xai--4.7", contextWindow = 500_000))
+            val signedOut = provider("xai", grok).apply { signedIn = false }
+            val away = door(listOf(signedOut, passThrough)).published()
+            assertNull(away.find("claude-xai--4.7"))
+            val unbuilt = door(listOf(passThrough), unbuilt = mapOf("xai" to "unavailable")).published()
+            assertNull(unbuilt.find("claude-xai--4.7"))
+            val (served, row) = requireNotNull(away.find("claude-torad--claude-xai--4.7"))
+            assertEquals("torad" to "claude-xai--4.7", served.key to row.upstream)
+            door(listOf(provider("xai", grok), passThrough)).published()
+                .checkRoute("claude-xai--4.7", "xai", grok.id, 128_000)
+        }
+
     private suspend fun checkReentry(original: String, previousSecond: String? = null) {
         val hidden = provider("xai", grok).apply { signedIn = false }
         val beforeRestart = door(listOf(hidden))

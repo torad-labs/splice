@@ -152,9 +152,14 @@ internal data class DesktopLineup(
      *  precedence. */
     fun find(selector: String): Pair<ServedProvider, DoorModel>? = resolver.find(selector)
 
+    /** The declared provider and model [selector] names (its prefix, or Desktop's spelling of it), whether or not that
+     *  provider is signed in or lists the model now; null when it names none of splice.toml's providers. */
+    fun named(selector: String): AliasedSelector? =
+        aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)
+
     /** Resolves a qualified selector without claiming that its provider currently lists the model. */
     fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
-        val named = aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of) ?: return null
+        val named = named(selector) ?: return null
         val model = ModelTierSuffix.strip(named.model).takeIf(String::isNotBlank) ?: return null
         return providers.firstOrNull { it.key == named.provider }?.let { it to model }
     }

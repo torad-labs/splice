@@ -1,6 +1,5 @@
 package splice.core.topology.gateway
 
-import splice.core.model.PresentedRows
 import splice.core.topology.HeadModels
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
@@ -21,10 +20,7 @@ public class GatewayProviderRoute(
         pinnedModel = provider.pinnedModel ?: provider.models.firstOrNull()?.id.takeUnless { published }.orEmpty(),
     )
 
-    /** Why this provider can never have a catalog, whatever discovery finds: its first model, or a row the catalog would
-     *  not present ([PresentedRows.refusal]), which would stop the daemon building the provider at start. */
-    internal fun staticRefusal(): String? =
-        FirstModelSelection(selection).refusal(provider, published) ?: PresentedRows.refusal(provider.models)
+    internal fun staticRefusal(): String? = FirstModelSelection(selection).refusal(provider, published)
 
     /** Only authored rows are available before discovery. An empty gateway roster is legal. */
     internal fun rosterRefusal(): String? = if (published) {

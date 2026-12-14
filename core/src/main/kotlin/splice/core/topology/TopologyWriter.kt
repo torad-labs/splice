@@ -55,6 +55,7 @@ import splice.core.compaction.CompactionInstructions
 import splice.core.config.ConfigService
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
+import splice.core.model.ClientModelRows
 import splice.core.model.HeadDiscoveredModels
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptLayers
@@ -426,6 +427,9 @@ private class TopologyChecks(
             HourlyPrices(topology.providers).findings() +
             topology.telemetry.operator.findings() +
             topology.providers.mapNotNull { (key, provider) -> provider.forwarded.finding(key) } +
+            topology.providers.mapNotNull { (key, provider) ->
+                ClientModelRows(provider.models).refusal()?.let { TopologyFinding("providers.$key", it) }
+            } +
             CustomProviderChecks(topology, configDir).findings() + DoorChecks(topology).findings() +
             LaunchProfileChecks(topology).findings() + GatewayMoveChecks(topology).findings() +
             topology.harnessCatalog.findings

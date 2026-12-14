@@ -106,6 +106,17 @@ class TopologyWriterTest {
         assertTrue(findings.single().message.contains("discovery prefix"), findings.toString())
     }
 
+    // A console edit is checked as boot checks the file: two rows presenting one Claude model leave the daemon no
+    // catalog to build for the provider, so the write is refused at the provider's rows instead of landing a file
+    // boot then refuses.
+    @Test
+    fun `two rows presenting one Claude model are refused at the provider's rows`() {
+        val rows = listOf("m1", "m2").map { ModelEntry(it, contextWindow = WINDOW, clientModel = "claude-sonnet-4-6") }
+        val twice = topology().let { it.copy(providers = it.providers.mapValues { (_, p) -> p.copy(models = rows) }) }
+        val findings = untouched(writer(mapOf(FILE to topology())).edit(twice))
+        assertEquals(listOf("providers.ex"), findings.map { it.path })
+    }
+
     // 2026-09-23: only a provider that lists nothing can call an unknown id a misspelling. One whose
     // endpoint could list it drops the row at boot instead (Topology.modelsFor), so the edit passes here.
     @Test

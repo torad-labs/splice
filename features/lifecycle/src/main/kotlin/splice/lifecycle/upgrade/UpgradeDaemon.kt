@@ -58,7 +58,12 @@ public fun interface VersionedRestart {
 }
 
 /** What /health reports right now: the daemon's version and whether its heads are ready (/health's `ok`). */
-internal data class DaemonHealth(val version: String?, val ready: Boolean, val pid: Long? = null)
+internal data class DaemonHealth(
+    val version: String?,
+    val ready: Boolean,
+    val pid: Long? = null,
+    val launcher: String? = null,
+)
 
 internal data class RestartTarget(val version: String, val build: String? = null)
 
@@ -155,8 +160,11 @@ internal class UpgradeDaemon(
             }
             CompactionWait(output, inflight, pacing.pollMs).await(mode)
         }
-        val before = target.build?.let { status.health()?.pid }
+        val current = status.health()
+        val before = target.build?.let { current?.pid }
         if (supervises) {
+            val rolled = rolledUnit(liveJar, target, current)
+            if (rolled != null) return rolled
             unit.restart()
         } else {
             restartVerb(target.version)
@@ -164,11 +172,26 @@ internal class UpgradeDaemon(
         return confirm(target, before)
     }
 
-    private fun confirm(target: RestartTarget, before: Long?): DaemonRestarted {
+    private fun rolledUnit(liveJar: Path, target: RestartTarget, current: DaemonHealth?): DaemonRestarted? {
+        val pid = current?.pid
+        val wantedShim = unit.shimVersion(liveJar)
+        val rolled = pid != null && wantedShim != null && current.launcher == wantedShim && unit.roll()
+        return if (rolled) {
+            confirm(target, before = pid, requireNewPid = true).takeIf { it is DaemonRestarted.Serving }
+        } else {
+            null
+        }
+    }
+
+    private fun confirm(
+        target: RestartTarget,
+        before: Long?,
+        requireNewPid: Boolean = false,
+    ): DaemonRestarted {
         var seen: DaemonHealth? = null
         repeat(CONFIRM_POLLS) {
             seen = status.health()
-            val verdict = seen?.let { confirmedReady(it, target, before) }
+            val verdict = seen?.let { confirmedReady(it, target, before, requireNewPid) }
             if (verdict != null) return verdict
             pacing.confirmPause()
         }
@@ -181,12 +204,18 @@ internal class UpgradeDaemon(
         }
     }
 
-    private fun confirmedReady(seen: DaemonHealth, target: RestartTarget, before: Long?): DaemonRestarted? {
+    private fun confirmedReady(
+        seen: DaemonHealth,
+        target: RestartTarget,
+        before: Long?,
+        requireNewPid: Boolean,
+    ): DaemonRestarted? {
         val ready = seen.version == target.version && seen.ready
         val expectedBuild = target.build
         val pid = seen.pid?.takeIf { it != before }
         return when {
             !ready -> null
+            requireNewPid && pid == null -> null
             expectedBuild == null -> DaemonRestarted.Serving
             pid == null -> null
             status.servingBuild(pid) == expectedBuild -> DaemonRestarted.Serving

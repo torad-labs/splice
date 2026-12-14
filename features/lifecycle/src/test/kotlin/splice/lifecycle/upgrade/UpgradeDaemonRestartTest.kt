@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
+import java.nio.file.Files
 import java.nio.file.Path
 
 private const val VERSION = "9.9.9"
@@ -81,5 +82,112 @@ class UpgradeDaemonRestartTest {
         reads = ArrayDeque(listOf(compaction, compaction))
         daemon(jar).restart(jar, RestartTarget(VERSION), now = true)
         assertEquals(2, unreadAtRestart, "--now waited: $lines")
+    }
+
+    @Test
+    fun `a unit whose ExecStart runs a symlinked bin splice supervises its own install and no other`(
+        @TempDir root: Path,
+    ) {
+        val share = Files.createDirectories(root.resolve("home/.local/share/splice"))
+        val releaseDir = Files.createDirectories(share.resolve("releases/$VERSION"))
+        val realJar = Files.writeString(releaseDir.resolve("splice.jar"), "jar")
+        val liveJar = Files.createSymbolicLink(share.resolve("splice.jar"), share.relativize(realJar))
+        val liveLauncher = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+        val bin = Files.createDirectories(root.resolve("home/.local/bin"))
+        val link = Files.createSymbolicLink(bin.resolve("splice"), liveLauncher)
+
+        val otherShare = Files.createDirectories(root.resolve("other/.local/share/splice"))
+        val otherJar = Files.writeString(otherShare.resolve("splice.jar"), "other-jar")
+        Files.writeString(otherShare.resolve("splice-launch"), "#!/bin/sh\n")
+
+        val execStarts = listOf(
+            "{ path=$link ; argv[]=$link daemon ; ignore_errors=no ; pid=0 ; code=(null) ; status=0/0 }",
+            "{ path=/bin/sh ; argv[]=/bin/sh -c PATH=\"\$\$JAVA_HOME/bin:\$\$PATH\" " +
+                "exec \"$link\" daemon ; status=0/0 }",
+        )
+        for (execStart in execStarts) {
+            var unitRestarts = 0
+            verbRestarts = 0
+            val proc = UpgradeProcess { cmd, _ ->
+                when (cmd.getOrNull(2)) {
+                    "show" -> UpgradeExit(0, execStart)
+                    "is-active" -> UpgradeExit(0, "active\n")
+                    "restart" -> UpgradeExit(0, "").also { unitRestarts++ }
+                    else -> UpgradeExit(0, "")
+                }
+            }
+            val own = UpgradeDaemon(
+                TerminalOutput { lines += it },
+                proc,
+                { InflightRead.Count(0) },
+                restartVerb = {
+                    verbRestarts++
+                    true
+                },
+                status = DaemonStatusRead(health = { DaemonHealth(VERSION, ready = true) }),
+                pacing = UpgradePacing(pollMs = 1, confirmPollMs = 1),
+                userUnit = "splice.service",
+            )
+            assertEquals(DaemonRestarted.Serving, own.restart(liveJar, RestartTarget(VERSION), now = true))
+            assertEquals(1 to 0, unitRestarts to verbRestarts, "symlinked unit was not recognized: $execStart")
+
+            unitRestarts = 0
+            verbRestarts = 0
+            assertEquals(DaemonRestarted.Serving, own.restart(otherJar, RestartTarget(VERSION), now = true))
+            assertEquals(0 to 1, unitRestarts to verbRestarts, "foreign install restarted host unit: $execStart")
+        }
+    }
+
+    @Test
+    fun `a supervised unit hands over via SIGHUP when launcher matches and falls back to restart when it differs`(
+        @TempDir root: Path,
+    ) {
+        val share = Files.createDirectories(root.resolve("share"))
+        val jar = Files.writeString(share.resolve("splice.jar"), "jar")
+        val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\nSPLICE_SHIM_VERSION=\"shim-35\"\n")
+        var serving = DaemonHealth("0.7.3", ready = true, pid = 101L, launcher = "shim-35")
+        var hups = 0
+        var restarts = 0
+        var rollWorks = true
+        val proc = UpgradeProcess { cmd, _ ->
+            when (cmd.getOrNull(2)) {
+                "show" -> UpgradeExit(0, "$shim daemon")
+                "is-active" -> UpgradeExit(0, "active\n")
+                "kill" -> UpgradeExit(0, "").also {
+                    hups++
+                    if (rollWorks) serving = DaemonHealth(VERSION, ready = true, pid = 202L, launcher = "shim-35")
+                }
+                "restart" -> UpgradeExit(0, "").also {
+                    restarts++
+                    serving = DaemonHealth(VERSION, ready = true, pid = 303L, launcher = "shim-35")
+                }
+                else -> UpgradeExit(0, "")
+            }
+        }
+        val supervised = UpgradeDaemon(
+            TerminalOutput { lines += it },
+            proc,
+            { InflightRead.Count(0) },
+            restartVerb = { false },
+            status = DaemonStatusRead(health = { serving }),
+            pacing = UpgradePacing(pollMs = 1, confirmPollMs = 1),
+            userUnit = "splice.service",
+        )
+
+        assertEquals(DaemonRestarted.Serving, supervised.restart(jar, RestartTarget(VERSION), now = true))
+        assertEquals(1 to 0, hups to restarts, "same-shim unit should hand over without full restart")
+
+        serving = DaemonHealth("0.7.3", ready = true, pid = 404L, launcher = "shim-34")
+        hups = 0
+        restarts = 0
+        assertEquals(DaemonRestarted.Serving, supervised.restart(jar, RestartTarget(VERSION), now = true))
+        assertEquals(0 to 1, hups to restarts, "different-shim unit must restart whole onto the new launcher")
+
+        serving = DaemonHealth("0.7.3", ready = true, pid = 505L, launcher = "shim-35")
+        rollWorks = false
+        hups = 0
+        restarts = 0
+        assertEquals(DaemonRestarted.Serving, supervised.restart(jar, RestartTarget(VERSION), now = true))
+        assertEquals(1 to 1, hups to restarts, "unanswered SIGHUP must fall back to full unit restart")
     }
 }

@@ -266,4 +266,55 @@ describe("the launch shim", () => {
       server.stop(true);
     }
   });
+
+  test("the shipped shim resolves a symlinked splice.jar for CLI verbs while keeping the live symlink for daemon supervision", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-shim-jarlink-"));
+    workspaces.push(dir);
+    const share = join(dir, "share");
+    const releaseDir = join(share, "releases", "0.7.3");
+    const bin = join(dir, "bin");
+    const state = join(dir, "state");
+    mkdirSync(releaseDir, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(state, { recursive: true });
+    const releaseJar = join(releaseDir, "splice.jar");
+    const liveJar = join(share, "splice.jar");
+    writeFileSync(releaseJar, "jar");
+    symlinkSync("releases/0.7.3/splice.jar", liveJar);
+    const spliceLink = join(bin, "splice");
+    symlinkSync(shipped, spliceLink);
+    const javaStub = join(bin, "java");
+    writeFileSync(javaStub, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+    chmodSync(javaStub, 0o755);
+
+    const env = {
+      HOME: dir,
+      PATH: `${bin}:/usr/bin:/bin`,
+      SPLICE_SHARE_DIR: share,
+      SPLICE_STATE_DIR: state,
+      SPLICE_JAVA: javaStub,
+      SPLICE_HANDOVER: "off",
+    };
+
+    const run = async (verb: string) => {
+      const proc = Bun.spawn([spliceLink, verb], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      const lines = stdout.trim().split("\n");
+      const jarIdx = lines.indexOf("-jar");
+      expect(jarIdx).toBeGreaterThanOrEqual(0);
+      return lines[jarIdx + 1] ?? "";
+    };
+
+    const cliJar = await run("upgrade");
+    expect(cliJar).not.toBe(liveJar);
+    expect(cliJar.endsWith("/releases/0.7.3/splice.jar")).toBe(true);
+
+    const daemonJar = await run("daemon");
+    expect(daemonJar).toBe(liveJar);
+  });
 });

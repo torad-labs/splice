@@ -11,6 +11,7 @@ package splice.lifecycle.units
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -164,6 +165,19 @@ class ListenerSocketsTest {
         val complaints = systemdSays(listOf(DAEMON_UNIT_NAME, CONTROL_SOCKET, CLAUDEX_SOCKET, KIMI_SOCKET))
         assumeTrue(complaints != null, "systemd-analyze is not installed here")
         assertEquals(emptyList<String>(), complaints, "systemd could not read splice's sockets as laid")
+    }
+
+    @Test
+    fun `the jar carries no legacy splice-listener socket resource for an older upgrader to misrender`() {
+        val resource = ListenerSockets::class.java.getResourceAsStream("/splice/lifecycle/units/splice-listener.socket")
+        resource?.close()
+        assertNull(
+            resource,
+            "an older release's in-process upgrade reads this path after swapping splice.jar and leaves @ADDRESS@",
+        )
+        val rendered = sockets().templates(LISTENERS).getValue(CONTROL_SOCKET).decodeToString()
+        assertFalse("@ADDRESS@" in rendered || "@PORT@" in rendered || "@NAME@" in rendered, rendered)
+        assertTrue("ListenStream=127.0.0.1:3096" in rendered.lines(), rendered)
     }
 
     private fun systemdSays(names: Collection<String>): List<String>? {

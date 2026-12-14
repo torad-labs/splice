@@ -149,4 +149,33 @@ class UpgradeRunsTest {
         val scope = SystemdScope("java", Path.of("/j"), none)
         assertTrue(scope.launch(dir, listOf("upgrade"))!!.startsWith("systemd-run could not start"))
     }
+
+    @Test
+    fun `the scope resolves a symlinked live jar to the immutable release jar before running upgrade`(
+        @TempDir root: Path,
+    ) {
+        val share = Files.createDirectories(root.resolve("share"))
+        val releaseJar = Files.writeString(
+            Files.createDirectories(share.resolve("releases/0.7.3")).resolve("splice.jar"),
+            "jar",
+        )
+        val liveJar = Files.createSymbolicLink(share.resolve("splice.jar"), share.relativize(releaseJar))
+        val runDir = Files.createDirectories(root.resolve("run"))
+        val calls = mutableListOf<List<String>>()
+        val spawned = mutableListOf<Process>()
+        val shellOnly = DetachedSpawn { command, log ->
+            calls += command
+            val shell = command.drop(command.indexOf("--") + 1)
+            ProcessBuilder(shell).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
+                .start().also { spawned += it }
+        }
+
+        assertEquals(null, SystemdScope("/bin/echo", liveJar, shellOnly).launch(runDir, listOf("upgrade")))
+        assertTrue(spawned.single().waitFor(10, TimeUnit.SECONDS))
+        assertEquals(
+            "-jar ${releaseJar.toRealPath()} upgrade",
+            Files.readAllLines(runDir.resolve(RUN_OUTPUT)).single(),
+        )
+    }
 }

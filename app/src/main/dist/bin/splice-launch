@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-34"
+SPLICE_SHIM_VERSION="shim-35"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -628,9 +628,14 @@ exec_cli() {
     fi
   else
     ec_cli=${SPLICE_CLI_JVM_OPTS-$(cli_heap_flag)}
+    ec_jar=$JAR
+    if [ -L "$ec_jar" ]; then
+      ec_jar=$(real_path "$ec_jar")
+      ec_jar="$(canonical_dir "$(dirname "$ec_jar")")/$(basename "$ec_jar")"
+    fi
     set -f
     # shellcheck disable=SC2086
-    set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $ec_cli -jar "$JAR" "$@"
+    set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $ec_cli -jar "$ec_jar" "$@"
     set +f
   fi
   exec_argv "$JAVA" "$@"

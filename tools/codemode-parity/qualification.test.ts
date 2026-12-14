@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { requiredCaseIds, contractFindings, structuralFindings, sealReceipt, artifact, rawArtifactFindings, type Receipt } from "./qualification";
 import { verifiers } from "./verifiers";
-import { assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
+import { originalPhoto, generatedPhoto, assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertCandidateWorkerLoss } from "./candidate-loss";
 import { resolveEvidenceDirectory } from "./evidence-location";
@@ -103,9 +103,9 @@ describe("qualification guard negative probes (not product parity)", () => {
 
 
 const nativeMedia = [
-  { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=", detail: "original" },
+  { type: "input_image", image_url: originalPhoto, detail: "original" },
   { type: "input_audio", audio_url: "data:audio/wav;base64,aGVsbG8=" },
-  { type: "input_image", image_url: "data:image/png;base64,d29ybGQ=", detail: "high" },
+  { type: "input_image", image_url: generatedPhoto, detail: "high" },
   { type: "input_text", text: "native-generated" },
 ];
 const mediaRequests = (output: unknown) => [{ nativeInput: [{ type: "function_call_output", call_id: "wait_call_1", output }] }];

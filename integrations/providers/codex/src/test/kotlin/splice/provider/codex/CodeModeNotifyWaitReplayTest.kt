@@ -91,7 +91,7 @@ class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
     private fun nativeContent(): List<JsonObject> = listOf(
         buildJsonObject { put("type", "input_text"); put("text", "native-suffix") },
         buildJsonObject {
-            put("type", "input_image"); put("image_url", "data:image/png;base64,AA=="); put("detail", "original")
+            put("type", "input_image"); put("image_url", CodeModeImageSamples.intact); put("detail", "original")
         },
         buildJsonObject { put("type", "input_audio"); put("data", "AA=="); put("format", "wav") },
     )

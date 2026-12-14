@@ -422,7 +422,7 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
         val builder = CodexCodeModeTurnBuilder(bridge(runtime), media(), codeModeOnly = backendCodeModeOnly)
         val delivered = builder.toolResults(nonTextResultBody()).single().output
         assertEquals(
-            "[image from tool_result toolu_splice_test: image/png, 4 base64 chars",
+            "[image from tool_result toolu_splice_test: image/png, ${DARK_PNG.length} base64 chars",
             delivered.substringBefore(", delivered"),
         )
         assertTrue(delivered.contains("delivered to the model beside this script's output"), delivered)
@@ -436,7 +436,7 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
             "[image omitted by splice code-mode from tool_result toolu_splice_test: image/png, 0 base64 chars",
             omitted.substringBefore(" ("),
         )
-        assertTrue(omitted.contains("unsupported source"), omitted)
+        assertTrue(omitted.contains("original file"), omitted)
 
         // Text FOLLOWED by an image keeps the text AND announces the image, in order — the silent
         // `filterIsInstance` V4-114 refused to ship is still refused; the announcement is the point.

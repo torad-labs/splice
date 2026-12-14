@@ -15,6 +15,7 @@ import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeInvocationAction
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -66,30 +67,36 @@ internal class NativeCell(
     }
 
     private suspend fun observeLocked(yieldTimeMs: BigInteger): CodeModeStep {
-        if (readySteps.isEmpty()) {
-            val response = observations.response(yieldTimeMs)
-            while (readySteps.isEmpty()) {
-                val queued = delegates.poll()
-                if (queued != null) {
-                    callbacks.consume(queued)?.let(readySteps::addLast)
-                } else {
-                    select<Unit> {
-                        delegates.ready.onReceiveCatching { received -> consumeDelegate(received, response) }
-                        response.onAwait { frame -> acceptObservation(frame) }
-                    }
+        while (true) {
+            if (readySteps.isEmpty()) awaitStep(yieldTimeMs)
+            if (readySteps.first() !is CodeModeStep.Calls) return readySteps.removeFirst()
+            if (readySteps.all { it is CodeModeStep.Calls }) collectCallbackBurst()
+
+            // A delegate/cancel in this burst can withdraw even the first buffered call.
+            // If none survive, keep observing the same operation instead of issuing an empty batch.
+            val calls = mutableListOf<CodeModeCall>()
+            while (true) {
+                val next = readySteps.firstOrNull() as? CodeModeStep.Calls ?: break
+                readySteps.removeFirst()
+                next.calls.filterTo(calls, callbacks::isPending)
+            }
+            if (calls.isNotEmpty()) return CodeModeStep.Calls(calls)
+        }
+    }
+
+    private suspend fun awaitStep(yieldTimeMs: BigInteger) {
+        val response = observations.response(yieldTimeMs)
+        while (readySteps.isEmpty()) {
+            val queued = delegates.poll()
+            if (queued != null) {
+                callbacks.consume(queued)?.let(readySteps::addLast)
+            } else {
+                select<Unit> {
+                    delegates.ready.onReceiveCatching { received -> consumeDelegate(received, response) }
+                    response.onAwait { frame -> acceptObservation(frame) }
                 }
             }
         }
-        val first = readySteps.first() as? CodeModeStep.Calls ?: return readySteps.removeFirst()
-        if (readySteps.all { it is CodeModeStep.Calls }) collectCallbackBurst()
-        readySteps.removeFirst()
-        val calls = first.calls.toMutableList()
-        while (true) {
-            val next = readySteps.firstOrNull() as? CodeModeStep.Calls ?: break
-            readySteps.removeFirst()
-            calls.addAll(next.calls)
-        }
-        return CodeModeStep.Calls(calls)
     }
 
     private suspend fun consumeDelegate(
@@ -112,9 +119,9 @@ internal class NativeCell(
 
     private fun acceptObservation(frame: JsonObject) {
         observations.consumed()
-        val result = decode(frame)
-        readySteps.addLast(result)
-        if (result is CodeModeStep.Completed) release()
+        val step = NativeOutput.decode(NativeFrames.value(frame))
+        readySteps.addLast(if (step is CodeModeStep.Yielded) step.copy(cellId = cellId) else step)
+        if (step is CodeModeStep.Completed) release()
     }
 
     override suspend fun yieldObservation(): Unit = observations.yieldObservation()
@@ -146,15 +153,6 @@ internal class NativeCell(
                 }
             }
         }
-    }
-
-    private fun decode(frame: JsonObject): CodeModeStep = when (
-        val step = NativeOutput.decode(NativeFrames.value(frame))
-    ) {
-        is CodeModeStep.Yielded -> step.copy(cellId = cellId)
-        is CodeModeStep.Completed, is CodeModeStep.Calls, is CodeModeStep.Notified,
-        is CodeModeStep.WaitingForResults,
-        -> step
     }
 
     override suspend fun terminate(): CodeModeStep {

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.memory.HeapLease
 import splice.provider.codex.state.CodeModeRecordRestorer
 import splice.provider.codex.state.CodeModeReplayAnchors
+import splice.provider.codex.stream.CodeModeFunctionOutput
 import splice.provider.codex.stream.CodeModeSourceState
 import splice.provider.codex.stream.batch.CodeModeNativeBatch
 import splice.upstream.codemode.CodeModeResult
@@ -111,7 +112,7 @@ internal data class CodeModeResultSnapshot(
                 disposition?.let(CodeModeResultDisposition::valueOf) ?: CodeModeResultDisposition.REJECT,
                 origin?.let(CodeModeResultOrigin::valueOf) ?: CodeModeResultOrigin.GENERIC,
             ),
-            media,
+            media?.map(CodeModeFunctionOutput::replay),
             clientOutputDigest,
         )
 }

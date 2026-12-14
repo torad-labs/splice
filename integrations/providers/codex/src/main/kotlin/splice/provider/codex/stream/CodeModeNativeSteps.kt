@@ -15,6 +15,7 @@ import splice.dialect.responses.request.AssistantPhase
 import splice.dialect.responses.request.ResponsesAssistantText
 import splice.provider.codex.CodeModeAdvanceRequest
 import splice.provider.codex.CodeModeRecord
+import splice.provider.codex.CodeModeSavedImages
 import splice.provider.codex.CodexCodeModeRegistry
 import splice.provider.codex.callbacks.CodexCodeModeIncrementalOutcomes
 import splice.provider.codex.state.CodeModeWeight
@@ -85,13 +86,18 @@ internal object CodeModeFunctionOutput {
     fun body(content: List<JsonObject>): JsonElement =
         text(content.singleOrNull())?.let(::JsonPrimitive) ?: compact(JsonArray(content))
 
-    /** Responses counts entries even when the text token budget charges nothing. Keep legal arrays byte-for-byte;
-     *  for oversized text, use the scalar form without changing media or the order of nonempty text. */
+    /** Normalize both live and restored output before counting Responses entries. Only oversized text-only
+     *  arrays use the scalar form; media and the order of nonempty text stay intact. */
     fun compact(output: JsonElement): JsonElement {
-        if (output !is JsonArray || output.size <= MAX_OUTPUT_ITEMS) return output
+        if (output !is JsonArray) return output
+        val items = CodeModeSavedImages.separate(output)
+        return if (items.size <= MAX_OUTPUT_ITEMS) items else joinText(items)
+    }
+
+    private fun joinText(items: JsonArray): JsonElement {
         val joined = buildString {
-            for (item in output) {
-                val part = text(item) ?: return output
+            for (item in items) {
+                val part = text(item) ?: return items
                 if (part.isEmpty()) continue
                 if (isNotEmpty()) append('\n')
                 append(part)
@@ -101,11 +107,17 @@ internal object CodeModeFunctionOutput {
     }
 
     fun replay(item: JsonElement): JsonElement {
-        val output = (item as? JsonObject)?.get("output") as? JsonArray ?: return item
+        if (item !is JsonObject) return item
         val type = JsonScalars.str(item, "type")
-        if (type != "custom_tool_call_output" && type != "function_call_output") return item
-        val value = compact(output)
-        return if (value === output) item else JsonObject(item + ("output" to value))
+        val tool = type == "custom_tool_call_output" || type == "function_call_output"
+        val field = if (tool) "output" else "content"
+        val parts = item[field] as? JsonArray ?: return item
+        val value = when {
+            tool -> compact(parts)
+            JsonScalars.str(item, "role") == "user" -> CodeModeSavedImages.separate(parts)
+            else -> parts
+        }
+        return if (value === parts) item else JsonObject(item + (field to value))
     }
 
     private fun text(item: JsonElement?): String? =

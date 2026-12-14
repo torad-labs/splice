@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.wire.ImageBlock
 import splice.core.wire.ToolResultBlock
 import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.media.ResponsesImages
 
 public class ResponsesToolResultMedia(private val quirks: ResponsesQuirks) {
 
@@ -23,20 +24,11 @@ public class ResponsesToolResultMedia(private val quirks: ResponsesQuirks) {
      *  omissions. [ToolResultFollowUps.dispositions] preserves one verdict per image in content order. */
     public fun followUps(block: ToolResultBlock): ToolResultFollowUps {
         val images = block.content.filterIsInstance<ImageBlock>()
-        val dispositions = images.map { image ->
-            val floor = parts.belowFloor(image.source)
-            when {
-                floor != null -> ImageDisposition(delivered = false, reason = parts.floorReason(floor))
-                parts.imagePart(image.source) == null ->
-                    ImageDisposition(delivered = false, reason = UNSUPPORTED_SOURCE)
-                else -> ImageDisposition(delivered = true, reason = null)
-            }
-        }
-        val imageParts = images.zip(dispositions)
-            .filter { (_, disposition) -> disposition.delivered }
-            .mapNotNull { (image, _) -> parts.imagePart(image.source) }
-        val unreadable = dispositions.count { !it.delivered && it.reason == UNSUPPORTED_SOURCE }
-        val undersized = images.zip(dispositions).filter { (_, d) -> !d.delivered && d.reason != UNSUPPORTED_SOURCE }
+        val imageParts = mutableListOf<JsonObject>()
+        val dispositions = images.map { image -> render(image, imageParts) }
+        val unreadable = dispositions.count { it.reason == UNSUPPORTED_SOURCE }
+        val undersized = dispositions.mapNotNull { it.reason }
+            .filterNot { it == UNSUPPORTED_SOURCE || it == ResponsesImages.NOTICE }
         val items = buildList {
             if (imageParts.isNotEmpty()) add(parts.toolResultImageMessage(block.toolUseId, imageParts))
             // Unreadable first, then the floor — the same order the chat sibling's markerFold emits
@@ -44,9 +36,21 @@ public class ResponsesToolResultMedia(private val quirks: ResponsesQuirks) {
             if (unreadable > 0) add(omission(block.toolUseId, unreadable, UNSUPPORTED_SOURCE))
             // DR-155: an undersized image read perfectly and the backend simply refuses images that
             // small, so it is never relabelled "unsupported source" — its own count, its own reason.
-            undersized.firstOrNull()?.second?.reason?.let { add(omission(block.toolUseId, undersized.size, it)) }
+            undersized.firstOrNull()?.let { add(omission(block.toolUseId, undersized.size, it)) }
         }
         return ToolResultFollowUps(items, dispositions)
+    }
+
+    private fun render(image: ImageBlock, output: MutableList<JsonObject>): ImageDisposition {
+        val floor = parts.belowFloor(image.source)
+        if (floor != null) return ImageDisposition(delivered = false, reason = parts.floorReason(floor))
+        val part = parts.imagePart(image.source) ?: return ImageDisposition(false, UNSUPPORTED_SOURCE)
+        output.add(part)
+        return if (part === ResponsesImages.omitted) {
+            ImageDisposition(delivered = false, reason = ResponsesImages.NOTICE)
+        } else {
+            ImageDisposition(delivered = true, reason = null)
+        }
     }
 
     private fun omission(toolUseId: String, count: Int, why: String): JsonObject = parts.roleText(

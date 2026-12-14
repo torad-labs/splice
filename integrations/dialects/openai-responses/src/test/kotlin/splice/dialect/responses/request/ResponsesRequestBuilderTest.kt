@@ -371,8 +371,8 @@ class ResponsesRequestBuilderTest {
               {"role":"user","content":[
                 {"type":"tool_result","tool_use_id":"t1","content":[
                   {"type":"text","text":"result body"},
-                  {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}]},
-                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}},
+                  {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}}]},
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}},
                 {"type":"text","text":"Your task is to create a detailed summary of the conversation so far."}
               ]}]}"""
         for (model in listOf("gpt-5.6-sol", "gpt-5.4-mini")) {
@@ -417,7 +417,7 @@ class ResponsesRequestBuilderTest {
                 {"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"run","input":{"c":1}}]},
                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"t9","content":[
                     {"type":"text","text":"out"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}
+                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}}
                 ]}]}
             ]}""",
         )
@@ -429,7 +429,7 @@ class ResponsesRequestBuilderTest {
         val parts = output["output"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("input_text", "input_image"), parts.map { it["type"]?.jsonPrimitive?.content })
         assertEquals("out", parts[0]["text"]?.jsonPrimitive?.content)
-        assertEquals("data:image/png;base64,aGk=", parts[1]["image_url"]?.jsonPrimitive?.content)
+        assertEquals("data:image/png;base64,$testPng", parts[1]["image_url"]?.jsonPrimitive?.content)
         assertEquals(
             listOf("developer", "function_call", "function_call_output"),
             inputs.map { it["type"]?.jsonPrimitive?.content ?: it["role"]?.jsonPrimitive?.content },
@@ -544,9 +544,9 @@ class ResponsesRequestBuilderTest {
     @Test
     fun `image with empty media_type falls back to image-png like Node`() {
         val body = """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":[
-            {"type":"image","source":{"type":"base64","media_type":"","data":"aGk="}}]}]}"""
+            {"type":"image","source":{"type":"base64","media_type":"","data":"$testPng"}}]}]}"""
         val req = build(body)
-        assertTrue(req.toString().contains("data:image/png;base64,aGk="))
+        assertTrue(req.toString().contains("data:image/png;base64,$testPng"))
     }
 }
 

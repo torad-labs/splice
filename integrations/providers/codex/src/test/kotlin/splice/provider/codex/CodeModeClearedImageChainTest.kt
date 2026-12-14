@@ -49,7 +49,7 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
             }
             assertTrue(IMAGE_CHAIN_CLEAR in result.toString(), "$id goes out cleared: $result")
         }
-        assertFalse(sent.any { "AA==" in it.toString() })
+        assertFalse(sent.any { DARK_PNG in it.toString() })
         val calls = chain.canonical.filter { JsonScalars.str(it, "type") == "custom_tool_call" }
         val gpts = calls.mapNotNull { JsonScalars.str(it, "call_id") }.toSet()
         assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
@@ -60,8 +60,8 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
     fun `an edited image or branch cannot authorize a later cleared callback`(change: String) = runTest {
         val chain = acceptedChain()
         val first = when (change) {
-            "image-edit" -> image("BB==")
-            "nonsole" -> text(IMAGE_CHAIN_CLEAR) + image("BB==")
+            "image-edit" -> image(LIGHT_PNG)
+            "nonsole" -> text(IMAGE_CHAIN_CLEAR) + image(LIGHT_PNG)
             else -> text(IMAGE_CHAIN_CLEAR)
         }
         val branch = if (change == "branch") "different branch" else "branch A"
@@ -74,8 +74,8 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
         assertFalse(sent.any { JsonScalars.str(it, "id") == "rs_image_chain_2" })
         assertTrue(sent.any { JsonScalars.str(it, "call_id") == chain.ids.last() })
         if (change == "image-edit") {
-            assertTrue(sent.any { "BB==" in it.toString() })
-            assertFalse(sent.any { "AA==" in it.toString() })
+            assertTrue(sent.any { LIGHT_PNG in it.toString() })
+            assertFalse(sent.any { DARK_PNG in it.toString() })
         }
     }
 
@@ -93,7 +93,7 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
             }
             val id = post(prepare(manager, messages), source).first.tools.single().id
             ids += id
-            messages = messages + callback(id, if (n == 1) image("AA==") else text("second contents"))
+            messages = messages + callback(id, if (n == 1) image(DARK_PNG) else text("second contents"))
             canonical = post(prepare(manager, messages), completedOutcome()).second
             if (n == 1) messages = messages + message("Second task.")
         }

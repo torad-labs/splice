@@ -88,8 +88,11 @@ class ResponsesDocumentSourcesTest {
                 when (kind) {
                     0 -> blockText(literal) to text(literal)
                     1 -> blockImage(source("url", "url", JsonPrimitive(url))) to image(url)
-                    2 -> blockImage(source("base64", "data", JsonPrimitive("payload-$seed-$position"), "image/png")) to
-                        image("data:image/png;base64,payload-$seed-$position")
+                    2 -> {
+                        val photo = png(position + 1)
+                        blockImage(source("base64", "data", JsonPrimitive(photo), "image/png")) to
+                            image("data:image/png;base64,$photo")
+                    }
                     else -> blockText("tail-$position") to text("tail-$position")
                 }
             }

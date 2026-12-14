@@ -46,14 +46,12 @@ public class ListenerSockets(
     /** Unit name to splice's bytes for each listener's socket. A listener whose name a unit name cannot carry, or
      *  whose host is not an IP literal systemd's `ListenStream=` accepts, gets none and binds its own port. */
     public fun templatesFor(listeners: Map<String, ListenerSocketTarget>): Map<String, ByteArray> {
-        val template = javaClass.getResourceAsStream(LISTENER_TEMPLATE)?.use { it.readBytes().decodeToString() }
-            ?: return emptyMap()
         val carried = listeners.filter { (name, target) ->
             CARRIED.matches(name) && target.port in PORTS && IpLiterals.parse(target.host) != null
         }
         return carried.entries.associate { (name, target) ->
             val address = if (':' in target.host) "[${target.host}]:${target.port}" else "${target.host}:${target.port}"
-            val unit = SLOT.replace(template) { if (it.value == NAME_SLOT) name else address }
+            val unit = SLOT.replace(LISTENER_TEMPLATE) { if (it.value == NAME_SLOT) name else address }
             unitName(name) to unit.encodeToByteArray()
         }
     }
@@ -117,7 +115,23 @@ public class ListenerSockets(
 }
 
 private const val LOOPBACK_BIND = "127.0.0.1"
-private const val LISTENER_TEMPLATE = "/splice/lifecycle/units/splice-listener.socket"
+private const val LISTENER_TEMPLATE =
+    "# splice-owned unit: `splice restart` lays this file from splice.toml and replaces it whenever the port " +
+        "changes, so an\n" +
+        "# edit here does not last. A unit of the same name in ~/.config/systemd/user overrides it.\n" +
+        "[Unit]\n" +
+        "Description=Splice's @NAME@ port, held across daemon restarts so a request waits for the next daemon\n" +
+        "\n" +
+        "[Socket]\n" +
+        "# systemd holds the port, so a client that connects while the daemon restarts waits in the kernel's " +
+        "accept queue and\n" +
+        "# the next daemon answers it. The daemon finds this socket by its name, never by its position.\n" +
+        "ListenStream=@ADDRESS@\n" +
+        "FileDescriptorName=@NAME@\n" +
+        "Service=splice.service\n" +
+        "\n" +
+        "[Install]\n" +
+        "WantedBy=sockets.target\n"
 private const val PREFIX = "splice-"
 private const val NAME_SLOT = "@NAME@"
 private val HEAD_SOCKET = Regex("splice-head-.+[.]socket")

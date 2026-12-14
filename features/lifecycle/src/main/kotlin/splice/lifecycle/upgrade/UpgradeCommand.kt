@@ -71,7 +71,9 @@ public class UpgradeVerb(
             restart,
             status = DaemonStatusRead(
                 health = {
-                    DaemonProbe.healthView(port)?.let { DaemonHealth(it.version, it.ok == true, it.process.pid) }
+                    DaemonProbe.healthView(port)?.let {
+                        DaemonHealth(it.version, it.ok == true, it.process.pid, it.process.launcher)
+                    }
                 },
                 servingBuild = { pid -> RollbackBuild.serving(env, port, pid) },
             ),

@@ -14,7 +14,9 @@
 // gone before that never started, and the log it wrote says why.
 package splice.lifecycle.upgrade
 
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.File
 import java.io.IOException
@@ -67,13 +69,23 @@ internal class SystemdScope(
      *  daemon the way a restart starts its successor on a host with no unit. A host with no user bus (macOS,
      *  a container, a session without one) upgrades from the console all the same. */
     override fun launch(dir: Path, args: List<String>): String? {
-        val run = listOf("/bin/sh", "-c", RUN_SCRIPT, "sh", dir.toString(), java, "-jar", liveJar.toString()) + args
+        val jar = pinnedJar()
+        val run = listOf("/bin/sh", "-c", RUN_SCRIPT, "sh", dir.toString(), java, "-jar", jar.toString()) + args
         val scope = listOf("systemd-run", "--user", "--scope", "--collect", "--quiet")
         val scoped = scope + "--unit=splice-upgrade-${dir.fileName}" + "--" + run
         // systemd-run speaks to its own log, so a bus that is not there never reaches the run's output the page shows
         val fallback = { why: String -> attempt(dir, run, dir.resolve(RUN_OUTPUT))?.let { why } }
         return attempt(dir, scoped, dir.resolve(SCOPE_LOG))?.let(fallback)
     }
+
+    private fun pinnedJar(): Path =
+        if (Files.isSymbolicLink(liveJar)) {
+            Cancellables.runCatchingBestEffort { liveJar.toRealPath() }
+                .onFailure { HandledFailures.record("systemd_upgrade_launcher.pin_jar", it) }
+                .getOrNull() ?: liveJar
+        } else {
+            liveJar
+        }
 
     /** Null when [command] started the run; otherwise why it did not. */
     private fun attempt(dir: Path, command: List<String>, log: Path): String? {

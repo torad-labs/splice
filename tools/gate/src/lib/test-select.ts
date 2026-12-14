@@ -46,7 +46,7 @@ function importsOf(root: string, file: string): string[] {
  *  A leg that is not a single `bun test <dir>` run is returned as it is. */
 export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]): Leg | undefined {
   const [bun, test, dir, ...rest] = leg.command;
-  if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0) return leg;
+  if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0 || !dir.startsWith("tools/")) return leg;
   const underDir = (path: string): boolean => path === dir || path.startsWith(`${dir}/`);
   const tracked = changed.filter((path) => (leg.inputs ?? []).length === 0 || underDir(path) || path.endsWith(".ts") || path.endsWith(".tsx"));
   // A path the import graph cannot speak for keeps the whole directory: one under it that is no TypeScript, and one

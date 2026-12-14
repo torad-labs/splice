@@ -57,6 +57,11 @@ describe("narrowBunTest", () => {
     const other: Leg = { task: "x", command: ["bun", "tools/gate", "audit"], inputs: ["**"] };
     expect(narrowBunTest(tree(), other, ["tools/gate/src/lib/a.ts"])).toBe(other);
   });
+
+  test("a bun test leg outside tools/ is returned whole rather than dropped by the tools/ import graph", () => {
+    const modsLeg: Leg = { task: "modContractTests", command: ["bun", "test", "./mods"], inputs: ["mods/**"] };
+    expect(narrowBunTest(tree(), modsLeg, ["mods/host/host.ts"])).toBe(modsLeg);
+  });
 });
 
 // The hook's tests judge the hook against a stub gradle. The probes that

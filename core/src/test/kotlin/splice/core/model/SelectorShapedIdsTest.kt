@@ -46,6 +46,7 @@ class SelectorShapedIdsTest {
         assertEquals(400_000, catalog.contextWindowFor("claude-torad--claude-xai--4.7"))
         assertEquals(1_000_000, catalog.contextWindowFor("claude-muse--muse-spark-1.3[1m]"))
     }
+
     @Test
     fun `the name a client is given for a selector-shaped id leads back to that id`() {
         val catalog = remoteDoor()

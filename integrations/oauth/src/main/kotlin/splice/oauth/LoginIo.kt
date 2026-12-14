@@ -8,13 +8,12 @@ package splice.oauth
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.auth.CredentialJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import splice.upstream.credentials.CredentialLock
@@ -209,20 +208,28 @@ internal class LoginIo(
      *  any, is left intact rather than replaced by a worthless one. */
     internal suspend fun persistIfSignedIn(
         path: Path,
-        authJson: String,
+        result: AuthJsonResult,
         account: OAuthLoginAccount? = null,
     ): Boolean {
-        val parsed = Cancellables.runCatchingCancellable {
-            loginJson.parseToJsonElement(authJson) as? JsonObject
-        }.onFailure {
-            output.line("splice: token endpoint body did not parse (${SafeFailureText.render(it)})")
-        }.getOrNull()
-        val token = parsed?.let(::accessTokenOf)
-        if (token.isNullOrBlank()) {
-            failed(account, "token endpoint returned no access token; NOT signed in, nothing written")
-            return false
-        }
-        val target = Cancellables.runCatchingCancellable {
+        val parsed = when (result) {
+            is AuthJsonResult.Refused -> {
+                failed(account, result.reason)
+                null
+            }
+            is AuthJsonResult.Credential -> result.json.takeUnless {
+                accessTokenOf(it, account).isNullOrBlank()
+            } ?: run {
+                failed(account, "token endpoint returned no access token; NOT signed in, nothing written")
+                null
+            }
+        } ?: return false
+        val target = writeSignedIn(path, parsed, account) ?: return false
+        output.line("splice: signed in; credentials written to $target")
+        return true
+    }
+
+    private suspend fun writeSignedIn(path: Path, parsed: JsonObject, account: OAuthLoginAccount?): Path? =
+        Cancellables.runCatchingCancellable {
             if (account == null || account.primary) {
                 // Under the lock a refresh of this file holds, so a refresh granted during the sign-in persists first
                 // and the sign-in lands over it. The lock file sits beside the credential, so its folder comes first.
@@ -237,9 +244,21 @@ internal class LoginIo(
             val reason = refused?.reason ?: "credential persistence error: ${SafeFailureText.render(failure)}"
             failed(account, reason, kind = refused?.kind ?: OAuthLoginRefusal.DISK)
             null
-        } ?: return false
-        output.line("splice: signed in; credentials written to $target")
-        return true
+        }
+
+    internal suspend fun persistIfSignedIn(
+        path: Path,
+        authJson: String,
+        account: OAuthLoginAccount? = null,
+    ): Boolean {
+        val parsed = Cancellables.runCatchingCancellable {
+            loginJson.parseToJsonElement(authJson) as? JsonObject
+        }.onFailure {
+            output.line("splice: token endpoint body did not parse (${SafeFailureText.render(it)})")
+        }.getOrNull()
+        val result = parsed?.let(AuthJsonResult::Credential)
+            ?: AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
+        return persistIfSignedIn(path, result, account)
     }
 
     /** V4-298: the primary file is often the vendor CLI's own (auth.file), so a sign-in merges onto it as a
@@ -295,15 +314,13 @@ internal class LoginIo(
         return target
     }
 
-    /** DR-172 gap (2026-09-01): the codex and grok login specs hand this the ON-DISK shape their
-     *  providers read back — the token nested under "tokens" (CodexAuthJson / GrokAuthJson) — while
-     *  kimi's is flat. The first cut read the top level only, so every real codex and grok exchange was
-     *  refused as tokenless. A JSON null is not a token either: JsonNull is a JsonPrimitive whose
-     *  content is the string "null", the same trap [errorCode] already steps around. */
-    private fun accessTokenOf(obj: JsonObject): String? {
-        val nested = (obj["tokens"] as? JsonObject)?.get("access_token")
-        val primitive = (obj["access_token"] ?: nested) as? JsonPrimitive
-        return primitive?.takeUnless { it is JsonNull }?.content
+    /** Reads the access token through the account's [splice.upstream.credentials.CredentialShape.material]
+     *  (never `presented()`, since Muse stores its account token in `access_token` before minting a key). */
+    private fun accessTokenOf(obj: JsonObject, account: OAuthLoginAccount?): String? {
+        val shape = account?.kind?.let { StoredCredential().shapeFor(it.wire) }
+        if (shape != null) return shape.material(obj)?.access
+        return JsonScalars.str(obj, "access_token")
+            ?: (obj["tokens"] as? JsonObject)?.let { JsonScalars.str(it, "access_token") }
     }
 
     internal fun formHeaders(request: HttpRequestBuilder, identityHeaders: Map<String, String>) {
@@ -317,7 +334,7 @@ internal class LoginIo(
         if (!body.trimStart().startsWith("{")) return ""
         return try {
             (loginJson.parseToJsonElement(body) as? JsonObject)?.let { obj ->
-                (obj["error"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+                JsonScalars.str(obj, "error")
             }
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record("oauth.login_io.parse_error_code", failure)

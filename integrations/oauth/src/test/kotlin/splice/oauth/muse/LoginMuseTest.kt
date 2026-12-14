@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
+import splice.oauth.AuthJsonResult
 import splice.oauth.LoginIo
 import splice.oauth.kimi.LoginKimi
 import splice.provider.muse.MuseMintAttempt
@@ -44,12 +45,12 @@ class LoginMuseTest {
         val spec = muse.spec("claude-muse", primary)
         assertEquals("1031625952748946", spec.client.id)
         assertTrue(spec.client.headers.isEmpty())
-        assertEquals("{}", spec.tokenEndpoint.toAuthJson("{}"))
+        assertTrue(spec.tokenEndpoint.toAuthJson("{}") is AuthJsonResult.Refused)
         val written = spec.tokenEndpoint.toAuthJson(
             """{"access_token":"acct-token-fake","token_type":"Bearer","schema":"v1"}""",
-        )
-        assertTrue(written.contains("acct-token-fake"))
-        assertTrue(written.contains("\"schema\""))
+        ) as AuthJsonResult.Credential
+        assertEquals("acct-token-fake", written.json.getValue("access_token").jsonPrimitive.content)
+        assertEquals("v1", written.json.getValue("schema").jsonPrimitive.content)
         assertTrue(runBlocking { loginIo.persistIfSignedIn(primary, written, spec.account) })
         kotlinx.coroutines.runBlocking { spec.afterPersist(primary, spec.account) }
         val onDisk = Json.parseToJsonElement(Files.readString(primary)).jsonObject

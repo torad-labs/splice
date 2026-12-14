@@ -579,9 +579,9 @@ base_url = "https://api.kimi.com/coding"
 # The device login uses the Kimi CLI's public OAuth client identity.
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # API-key access instead uses kind = "api-key", env = "MOONSHOT_API_KEY".
-# The credential is splice's OWN: ~/.config/splice/auth/kimi.json plus a device_id beside it, written
-# by `splice login kimi`. Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi
-# CLI's session and device identity (see the codex note above).
+# The credential is splice's OWN: ~/.config/splice/auth/kimi.json, written by `splice login kimi`.
+# Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi CLI's session (see the
+# codex note above).
 auth = { kind = "kimi-oauth" }
 pinned_model = "k3[1m]"
 model_slots = { opus = "k3[1m]", sonnet = "k3-256k", haiku = "kimi-for-coding" }

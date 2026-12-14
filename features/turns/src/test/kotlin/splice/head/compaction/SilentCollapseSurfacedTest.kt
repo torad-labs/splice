@@ -14,6 +14,7 @@ import splice.core.model.TurnPrice
 import splice.core.util.AsyncFileIo
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.head.compact.CompactOutcome
 import splice.head.compact.CompactStats
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker
@@ -51,8 +52,8 @@ class SilentCollapseSurfacedTest {
     fun `a compact stats append that fails says so once per streak`() {
         val blocked = dir.resolve("not-a-dir").also { Files.writeString(it, "") }
         val stats = CompactStats(blocked.resolve("compact-stats.jsonl"), WallClock { 0L }, sink)
-        stats.record(mapOf("outcome" to "ok"))
-        stats.record(mapOf("outcome" to "ok"))
+        stats.record(CompactOutcome(outcome = "ok"))
+        stats.record(CompactOutcome(outcome = "ok"))
         assertTrue(AsyncFileIo.drain())
         assertEquals(1, lines.size, "one trace for the failing streak: $lines")
         assertTrue(lines.single().contains("append FAILED"), lines.single())

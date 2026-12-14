@@ -438,19 +438,19 @@ dated = "2026-10-27"
 names = ["CodeModeSessionAlive", "ResponsesListedLite"]
 reason = """CodeModeSessionAlive is given a Claude Code session id and answers whether that session's process is alive, so a parked code-mode cell outlives timer sweeps; null is unknown, as for a headless client. ResponsesListedLite is given a model id and answers whether the backend's model list marks it use_responses_lite, so the request takes the lite shape, the lite header and the lite verbosity; null is no list known, and the name pattern decides. Substituting one for the other would read a model id as a session or a session id as a model: a cell's lease would follow a model list, and a request's shape would follow whether some session is alive."""
 
-# ── 5 names, (String) -> String ───────────────────────────────────────────────────────────────────
+# ── 6 names, (String) -> String ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->String"
 dated = "2026-09-17"
 names = [
-    "AuthJsonFromResponse",
     "ClaudeLoginKeys",
+    "DeltaSliceRenderer",
     "DeviceAuthForm",
     "ExchangeForm",
     "GitBranchReader",
     "TomlTextPatch",
 ]
-reason = """TomlTextPatch (core/topology, Nov 19, 2026, modes) is handed splice.toml's text as it is under the writer's lock and gives the text to write, the same text when nothing changes; it runs inside TopologyWriter's backup and rename, and wired where a codec belongs it would post or store a whole config file, while a codec in its place would replace splice.toml with a form body or a credential. Three codecs on different sides of the OAuth wire, plus one unrelated reader. ExchangeForm builds the x-www-form-urlencoded token-EXCHANGE body for a real authorization code, per-provider because codex and grok disagree on which of client_id, code_verifier and redirect_uri they require, and the ENCODING happens inside it — an unencoded `code` on the wire is an opaque 400 to the operator. DeviceAuthForm builds the RFC 8628 device-authorization REQUEST body. AuthJsonFromResponse runs the other way entirely: a token RESPONSE in, the credential JSON out, and the result is written through SecureFile.writeAtomic0600 — what comes out of one of these is a credential at rest. Two request builders and one response parser sharing a type would let a credential-shaped string be posted upstream, or a form body be written to auth.json. GitBranchReader reads the current git branch for a working directory and shares this shape by coincidence, which is the hazard the naming answers. ClaudeLoginKeys (Nov 30, 2026, control-acts-by-provider, ClaudeLoginRoutes.kt) is given the name a route carries (`claude`, a provider's key, a head's command) and answers the key that name reaches, so a Claude sign-in's poll and pasted code match the sign-in by the key it is kept under; it reads the control plane's resolver and never a file, a form or a credential. A codec wired in its place would compare a sign-in against an encoded body and never match, so a pasted code would answer 404 and the sign-in would wait forever, and it wired where a codec belongs would post a key where a form or a credential was due."""
+reason = """TomlTextPatch (core/topology, Nov 19, 2026, modes) is handed splice.toml's text as it is under the writer's lock and gives the text to write, the same text when nothing changes; it runs inside TopologyWriter's backup and rename, and wired where a codec belongs it would post or store a whole config file, while a codec in its place would replace splice.toml with a form body or an SSE frame. ExchangeForm builds the x-www-form-urlencoded token-EXCHANGE body for a real authorization code, per-provider because codex and grok disagree on which of client_id, code_verifier and redirect_uri they require, and the ENCODING happens inside it — an unencoded `code` on the wire is an opaque 400 to the operator. DeviceAuthForm builds the RFC 8628 device-authorization REQUEST body. DeltaSliceRenderer renders one sliced text or thinking chunk back into a complete Anthropic SSE delta frame inside VisibleDeltaSlices (either by updating a preserved JSON payload or formatting a hand-built delta directly); swapping it with a form body, branch reader, or config patch would emit garbage onto the live client SSE stream. GitBranchReader reads the current git branch for a working directory and shares this shape by coincidence, which is the hazard the naming answers. ClaudeLoginKeys (Nov 30, 2026, control-acts-by-provider, ClaudeLoginRoutes.kt) is given the name a route carries (`claude`, a provider's key, a head's command) and answers the key that name reaches, so a Claude sign-in's poll and pasted code match the sign-in by the key it is kept under; it reads the control plane's resolver and never a file, a form or an SSE frame."""
 
 # ── 20 names, (String) -> Unit ─────────────────────────────────────────────────────────────────────
 [[groups]]
@@ -915,12 +915,12 @@ names = [
 ]
 reason = """CodeModeStateWrite durably appends an immutable changed-cell snapshot, or atomically replaces a retention checkpoint, in one conversation's owner-only 0600 journal. It runs after the registry releases its head-wide monitor, and completion is required before its callback is exposed to the client. ProbeWrite writes a disposable byte to a diagnostics probe path to test whether a volume can accept data; failure is a diagnostic result, never a code-mode durability verdict. Substituting either compiles but could turn an unsaved callback into a falsely durable one or turn a diagnostic probe into persisted state."""
 
-# ── 4 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
+# ── 3 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Boolean"
 dated = "2026-11-07"
-names = ["CurrentUpstreamAttempt", "FinalExportSample", "PerfExportStop", "PidAlive"]
-reason = """CurrentUpstreamAttempt takes a turn's upstream ATTEMPT number and answers whether that attempt is still the live one, so a read or hold interval reported by a retired attempt's late callback is dropped instead of overwriting the current attempt's perf maxima. PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from attempt freshness, process liveness, and each other: a swap could ask the kernel about attempt 2, confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
+names = ["FinalExportSample", "PerfExportStop", "PidAlive"]
+reason = """PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from process liveness and from each other: a swap could confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
 
 [[groups]]
 signature = "(Boolean)->Unit"
@@ -1070,3 +1070,9 @@ signature = "(JsonElement)->Unit"
 dated = "2026-12-06"
 names = ["HybridRecovery", "SchemaChildVisitor"]
 reason = """HybridRecovery saves Desktop's selection before removing its live pointer. SchemaChildVisitor traverses child JSON schemas for tool definitions; visiting a selection would not persist it for Desktop to restore."""
+
+[[groups]]
+signature = "(String)->#1?"
+dated = "2026-12-13"
+names = ["BodyReader", "TokenBodyParser"]
+reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response body from a Splice server-mode control endpoint into a typed share response, living in the share feature layer. TokenBodyParser (integrations/oauth TokenEndpointReply.kt) decodes a 2xx OAuth token-refresh response body into provider-specific credential tokens (Codex, Grok, Kimi) inside the OAuth layer. They live in separate modules with unrelated trust boundaries and failure semantics: substituting one for the other would decode an OAuth refresh response as a share API reply or parse a share control payload as a refreshed OAuth credential."""

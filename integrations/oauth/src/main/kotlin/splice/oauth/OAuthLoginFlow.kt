@@ -64,11 +64,27 @@ private class PasteReading(private val stopSignal: CountDownLatch, private val r
     }
 }
 
-/** The loopback handler and the paste reader race to finish the same authorization. */
-private class Callback {
-    val code = AtomicReference<String?>(null)
-    val error = AtomicReference<String?>(null)
-    val arrived = CountDownLatch(1)
+/** One-shot authorization outcome raced by the loopback listener and optional terminal paste reader. */
+private sealed class AuthorizationResult {
+    data class Code(val value: String) : AuthorizationResult()
+    data class Refused(val detail: String) : AuthorizationResult()
+}
+
+/** Shared one-shot completion gate between the loopback callback and paste reader. */
+private class AuthorizationRace {
+    private val outcome = AtomicReference<AuthorizationResult?>(null)
+    private val arrived = CountDownLatch(1)
+
+    val settled: Boolean get() = outcome.get() != null
+
+    fun complete(result: AuthorizationResult): Boolean {
+        if (!outcome.compareAndSet(null, result)) return false
+        arrived.countDown()
+        return true
+    }
+
+    fun await(timeoutSeconds: Long): AuthorizationResult? =
+        if (arrived.await(timeoutSeconds, TimeUnit.SECONDS)) outcome.get() else null
 }
 
 /** A class, not an `object` (LAYOUT-01): every line the flow speaks goes to [output], so each caller
@@ -107,19 +123,19 @@ public class OAuthLoginFlow(
         account: OAuthLoginAccount?,
         signInAt: BrowserSignInAt,
     ): String? {
-        val callback = Callback()
+        val race = AuthorizationRace()
         val server = createServer(port, account) ?: return null
         val spec = signInAt(server.address.port)
         val pool = Executors.newSingleThreadExecutor()
         server.executor = pool
         server.createContext(spec.callback.path) { ex ->
-            handleCallback(ex, spec, callback)
+            handleCallback(ex, spec, race)
         }
         server.start()
         try {
             // The wait parks its thread for up to five minutes. Interruptible, so a cancelled sign-in leaves it at
             // once and the listener's port is free for the next one; until Nov 11, 2026 nothing could end it early.
-            return runInterruptible { awaitCode(spec, callback, observer, account) }
+            return runInterruptible { awaitCode(spec, race, observer, account) }
         } finally {
             server.stop(0)
             pool.shutdownNow()
@@ -138,7 +154,7 @@ public class OAuthLoginFlow(
     /** Open the browser, then block for the provider's callback; the authorization code or null. */
     private fun awaitCode(
         spec: BrowserSignIn,
-        callback: Callback,
+        race: AuthorizationRace,
         observer: LoginObserver?,
         account: OAuthLoginAccount?,
     ): String? {
@@ -159,24 +175,27 @@ public class OAuthLoginFlow(
         // ("OIDC: waiting for auth code (loopback + stdin)"), and without a second channel the only
         // outcome is a silent timeout. Racing them means whichever lands first wins; the pasted
         // value goes through the SAME exchange, so nothing about the token path changes.
-        val pasting = pasteFallback(spec, callback.arrived, callback.code)
-        val arrived = try {
-            callback.arrived.await(CALLBACK_TIMEOUT_S, TimeUnit.SECONDS)
+        val pasting = pasteFallback(spec, race)
+        val outcome = try {
+            race.await(CALLBACK_TIMEOUT_S)
         } finally {
             // V4-251: every way out of the wait ends the paste reader before the next prompt reads.
             pasting?.stop()
         }
-        if (!arrived) {
-            loginIo.failed(account, "login timed out waiting for the callback (${CALLBACK_TIMEOUT_S}s).")
-            return null
-        }
-        callback.error.get()?.let {
-            loginIo.failed(account, "the callback did not authorize this login", "splice: login failed: $it")
-            return null
-        }
-        return callback.code.get() ?: run {
-            loginIo.failed(account, "login failed: no authorization code received.")
-            null
+        return when (outcome) {
+            null -> {
+                loginIo.failed(account, "login timed out waiting for the callback (${CALLBACK_TIMEOUT_S}s).")
+                null
+            }
+            is AuthorizationResult.Refused -> {
+                loginIo.failed(
+                    account,
+                    "the callback did not authorize this login",
+                    "splice: login failed: ${outcome.detail}",
+                )
+                null
+            }
+            is AuthorizationResult.Code -> outcome.value
         }
     }
 
@@ -192,8 +211,7 @@ public class OAuthLoginFlow(
      *  sign-in), which prints no prompt and reads nothing. */
     private fun pasteFallback(
         spec: BrowserSignIn,
-        latch: CountDownLatch,
-        codeRef: AtomicReference<String?>,
+        race: AuthorizationRace,
     ): PasteReading? {
         if (!paste.interactive()) return null
         output.line("splice: if the browser cannot reach this machine, paste the redirect URL (or just the code) here:")
@@ -209,7 +227,7 @@ public class OAuthLoginFlow(
             }
         }
         reader.execute {
-            val read = Cancellables.runCatchingCancellable { readPastes(input, latch, stop, codeRef) }
+            val read = Cancellables.runCatchingCancellable { readPastes(input, race, stop) }
             HandledFailures.recordResult(read, "oauth.login_flow.read_pastes")
         }
         reader.shutdown()
@@ -219,18 +237,17 @@ public class OAuthLoginFlow(
     /** The paste reader's loop: whole lines, only bytes already typed, and only while the flow waits. */
     private fun readPastes(
         input: InputStream,
-        latch: CountDownLatch,
+        race: AuthorizationRace,
         stop: CountDownLatch,
-        codeRef: AtomicReference<String?>,
     ) {
         val line = ByteArrayOutputStream()
         var reading = true
         while (reading) {
-            val waiting = latch.count > 0L && stop.count > 0L
+            val waiting = !race.settled && stop.count > 0L
             reading = when {
                 // A line boundary after the wait is over: everything from here on is the next prompt's.
                 !waiting && line.size() == 0 -> false
-                input.available() > 0 -> takeByte(input, line, latch, stop, codeRef)
+                input.available() > 0 -> takeByte(input, line, race, stop)
                 // Nothing typed yet: poll again, unless the wait is over mid-line, when what was typed
                 // during the wait goes with the flow.
                 else -> waiting.also { if (it) stop.await(PASTE_POLL_MS, TimeUnit.MILLISECONDS) }
@@ -242,14 +259,13 @@ public class OAuthLoginFlow(
     private fun takeByte(
         input: InputStream,
         line: ByteArrayOutputStream,
-        latch: CountDownLatch,
+        race: AuthorizationRace,
         stop: CountDownLatch,
-        codeRef: AtomicReference<String?>,
     ): Boolean {
         val b = input.read()
         if (b < 0 || b == '\n'.code) {
             val text = line.toString(Charsets.UTF_8).also { line.reset() }
-            return b >= 0 && lineTyped(text, latch, stop, codeRef)
+            return b >= 0 && lineTyped(text, race, stop)
         }
         line.write(b)
         return true
@@ -259,18 +275,16 @@ public class OAuthLoginFlow(
      *  rest of what was typed belongs to the next prompt; anything else asks again. */
     private fun lineTyped(
         text: String,
-        latch: CountDownLatch,
+        race: AuthorizationRace,
         stop: CountDownLatch,
-        codeRef: AtomicReference<String?>,
     ): Boolean {
-        if (latch.count == 0L || stop.count == 0L) return false
+        if (race.settled || stop.count == 0L) return false
         val code = extractCode(text)
         if (code == null) {
             if (text.isNotBlank()) output.line("splice: that is not an authorization code; try again:")
             return true
         }
-        codeRef.compareAndSet(null, code)
-        latch.countDown()
+        race.complete(AuthorizationResult.Code(code))
         return false
     }
 
@@ -283,7 +297,7 @@ public class OAuthLoginFlow(
         return line.takeIf { !it.contains("://") && !it.contains(' ') && it.length >= MIN_BARE_CODE }
     }
 
-    private fun handleCallback(ex: HttpExchange, spec: BrowserSignIn, callback: Callback) {
+    private fun handleCallback(ex: HttpExchange, spec: BrowserSignIn, race: AuthorizationRace) {
         val params = Cancellables.runCatchingCancellable { queryParams(ex.requestURI.rawQuery.orEmpty()) }
             .onFailure {
                 output.line("splice: ignoring a callback whose query does not parse: ${SafeFailureText.render(it)}")
@@ -307,26 +321,27 @@ public class OAuthLoginFlow(
             )
             return
         }
+        val error = params["error"]
+        val code = params["code"]
+        val outcome = when {
+            error != null -> AuthorizationResult.Refused(loginIo.sanitize(params["error_description"] ?: error))
+            code.isNullOrEmpty() -> AuthorizationResult.Refused("no authorization code in callback")
+            else -> AuthorizationResult.Code(code)
+        }
         try {
-            val error = params["error"]
-            when {
-                error != null -> callback.error.set(loginIo.sanitize(params["error_description"] ?: error))
-                params["code"].isNullOrEmpty() -> callback.error.set("no authorization code in callback")
-                else -> callback.code.set(params["code"])
-            }
             HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
                     callbackPage.respond(
                         ex,
-                        ok = callback.code.get() != null,
+                        ok = outcome is AuthorizationResult.Code,
                         head = spec.head,
-                        error = callback.error.get(),
+                        error = (outcome as? AuthorizationResult.Refused)?.detail,
                     )
                 },
                 "oauth.login_flow.callback_reply",
             )
         } finally {
-            callback.arrived.countDown()
+            race.complete(outcome)
         }
     }
 

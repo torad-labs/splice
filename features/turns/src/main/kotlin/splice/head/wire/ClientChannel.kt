@@ -43,6 +43,7 @@ import splice.core.util.LogSink
 import splice.head.live.LiveReply
 import splice.head.observe.TurnObserverFrames
 import splice.head.wire.observation.ClientDeliveryObservation
+import splice.head.wire.observation.DeliveredFrame
 import splice.upstream.Ticker
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -117,12 +118,12 @@ private object ModelAccounting {
         !frame.startsWith(START_FRAME_PREFIX) && !frame.startsWith(PING_FRAME_PREFIX)
 }
 
-/** Per-turn client write surface: the coalesced writer, a mutex serializing the emitter vs the
- *  keepalive pinger, and the clientGone flag a failed write flips. A class, not a `data class`:
+/** Per-turn client write surface: the immediate flush-per-frame writer, a mutex serializing the emitter
+ *  vs the keepalive pinger, and the clientGone flag a failed write flips. A class, not a `data class`:
  *  it owns mutable atomic handoff state (clientGone/detached/socketFrames), which a value bundle's
  *  equals/hashCode/copy would compare by reference or silently share. */
 internal class ClientChannel(
-    val coalesced: ImmediateSseWriter,
+    val writer: ImmediateSseWriter,
     val writeMutex: Mutex,
     val clientGone: AtomicBoolean,
     /** Set for a turn that must outlive its client (a compaction): every frame is appended here as
@@ -162,8 +163,8 @@ internal class ClientChannel(
      *  A failed write flips [clientGone] BEFORE rethrowing — the translator's terminal decision
      *  reads it to classify the ending as ClientAbandoned instead of upstream truncation. The
      *  caller holds [writeMutex] around this call; it does not lock itself. */
-    fun timedClientWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, shape: DeltaShape? = null) {
-        write(frame, perf, clock, modelOutput = true, shape)
+    fun timedClientWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, facts: DeltaFacts? = null) {
+        write(frame, perf, clock, modelOutput = true, facts)
     }
 
     /** The KEEPALIVE PINGER's write: the heartbeat ping and splice's status line on a quiet wire.
@@ -188,17 +189,17 @@ internal class ClientChannel(
         perf: TurnPerf,
         clock: ElapsedClock,
         modelOutput: Boolean,
-        shape: DeltaShape? = null,
+        facts: DeltaFacts? = null,
     ) {
         recording?.append(frame)
         trace?.clientFrame(frame)
         live?.frame(frame)
         perf.observed?.let { TurnObserverFrames.frame(it, frame) }
         if (detached.get()) return
-        // Read once, from the writer's own [shape] when it handed one over: burst accounting and the pacer's hold
-        // used to decode the same frame twice, under the write mutex, for every delta.
-        val read = pacer.shapeOf(frame, modelOutput, shape)
-        if (read == DeltaShape.ARRIVING) bursts.arrived(perf, clock())
+        // Read once, from the writer's own [facts] when it handed them over: burst accounting, pacing,
+        // splitting and delivery observation share the same facts without decoding the frame again.
+        val read = pacer.factsOf(frame, modelOutput, facts)
+        if (read.shape == DeltaShape.ARRIVING) bursts.arrived(perf, clock())
         if (pacer.hold(frame, perf, modelOutput, clock(), read)) {
             if (modelOutput) ModelAccounting.count(frame, perf)
             return
@@ -206,8 +207,8 @@ internal class ClientChannel(
         // Frames still held go first, so the wire order stays the order they were written in: everything a
         // burst held when this frame starts a tool call or ends the message, or what a release loop that
         // stopped (a cancelled turn, a ticker that ended) left behind.
-        pacer.takeAll(clock()).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput) }
-        if (socketWrite(frame, perf, clock, modelOutput)) {
+        pacer.takeAll(clock()).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput, it.facts) }
+        if (socketWrite(frame, perf, clock, modelOutput, read)) {
             perf.maxCount(PerfKeys.OUT_HOLD_MAX_MS, 0)
             if (modelOutput) ModelAccounting.count(frame, perf)
         }
@@ -215,7 +216,13 @@ internal class ClientChannel(
 
     /** One frame onto the socket, counted as transport: true when it got there, false when the channel
      *  is (or just became) detached. An ordinary turn's lost client throws, after clientGone is set. */
-    private fun socketWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, modelOutput: Boolean): Boolean {
+    private fun socketWrite(
+        frame: String,
+        perf: TurnPerf,
+        clock: ElapsedClock,
+        modelOutput: Boolean,
+        facts: DeltaFacts? = null,
+    ): Boolean {
         if (detached.get()) return false
         val t = clock()
         // A dead client fails the write in three shapes, and none escapes as an unclassified fault:
@@ -227,7 +234,7 @@ internal class ClientChannel(
         // the write never suspends, and a compaction whose drive wrote a frame in that moment used to
         // end there with nothing held for its retry (PR 468's loaded CI). Anything else escapes.
         val failure = try {
-            Cancellables.runCatchingCleanup { coalesced.write(frame) }.exceptionOrNull()
+            Cancellables.runCatchingCleanup { writer.write(frame) }.exceptionOrNull()
         } catch (responseCancelled: CancellationException) {
             responseCancelled
         }
@@ -238,14 +245,25 @@ internal class ClientChannel(
             return false
         }
         val wroteAtMs = clock()
+        val bytes = Utf8Length.of(frame) // bytes on the wire, not UTF-16 chars
         lastWriteMs?.let { perf.maxCount(PerfKeys.OUT_GAP_MAX_MS, wroteAtMs - it) }
         lastWriteMs = wroteAtMs
         socketFrames.incrementAndGet()
         perf.add(PerfKeys.WRITE_MS, wroteAtMs - t)
         perf.add(PerfKeys.FRAMES_OUT, 1)
-        perf.add(PerfKeys.BYTES_OUT, Utf8Length.of(frame)) // bytes on the wire, not UTF-16 chars
+        perf.add(PerfKeys.BYTES_OUT, bytes)
         perf.markOnce(PerfKeys.FIRST_FRAME)
-        delivery.frame(perf.observations, frame, wroteAtMs - t, modelOutput)
+        delivery.frame(
+            perf.observations,
+            DeliveredFrame(
+                frame = frame,
+                bytes = bytes,
+                writeMs = wroteAtMs - t,
+                model = modelOutput,
+                knownDelta = facts?.knownDelta == true,
+                contentKind = facts?.contentKind,
+            ),
+        )
         return true
     }
 
@@ -299,7 +317,7 @@ internal class ClientChannel(
      *  every tick, a provider burst does not. */
     private suspend fun releaseDue(clock: ElapsedClock, lateMs: Long): Boolean = writeMutex.withLock {
         pacer.due(clock()).forEach {
-            socketWrite(it.frame, it.perf, clock, it.modelOutput)
+            socketWrite(it.frame, it.perf, clock, it.modelOutput, it.facts)
             it.perf.maxCount(PerfKeys.OUT_TICK_LATE_MAX_MS, lateMs)
         }
         pacer.stillHeld()
@@ -318,7 +336,7 @@ internal class ClientChannel(
                 writeMutex.withLock {
                     pacer.takeAll(
                         clock(),
-                    ).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput) }
+                    ).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput, it.facts) }
                 }
             },
             "client_channel.finish_pacing",
@@ -353,7 +371,7 @@ internal class ClientChannel(
      *  contract). The kt-turn-finally-flush-quietly wall keeps head/ off the raw flush. */
     fun flushQuietly() {
         HandledFailures.recordResult(
-            Cancellables.runCatchingCleanup { coalesced.flush() },
+            Cancellables.runCatchingCleanup { writer.flush() },
             "client_channel.flush_quietly",
         )
     }
@@ -422,7 +440,7 @@ internal class ClientChannel(
                     } else {
                         writeMutex.withLock {
                             val started = delivery.elapsedMs()
-                            coalesced.write(SSE_KEEPALIVE_COMMENT)
+                            writer.write(SSE_KEEPALIVE_COMMENT)
                             delivery.keepalive(SSE_KEEPALIVE_COMMENT, started)
                         }
                     }

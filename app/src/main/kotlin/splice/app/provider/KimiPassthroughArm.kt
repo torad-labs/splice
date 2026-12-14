@@ -2,7 +2,6 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.dialect.anthropic.IdentityHeaders
 import splice.oauth.kimi.KimiRefresh
@@ -20,7 +19,6 @@ private val KIMI_BASE_HEADERS = mapOf(
 private val SSE_HEADERS = mapOf("Accept" to "text/event-stream")
 
 internal class KimiPassthroughArm(
-    private val statePaths: StatePaths,
     probeScope: CoroutineScope,
     log: LogSink,
     kimiRefresh: KimiRefresh = KimiRefresh(log),
@@ -52,7 +50,7 @@ internal class KimiPassthroughArm(
             envVar = providerCfg.auth.effectiveApiKeyEnv(key),
             keyFile = providerCfg.auth.file?.let { Paths.get(TopologyLoader.expandHome(it)) },
         )
-        val identity = KimiDeviceIdentity(deviceIdPath = statePaths.stateDir.resolve("$key-device_id"))
+        val identity = KimiDeviceIdentity()
         return Wired(
             passthroughAssembly.passthroughProviderFor(
                 ctx = ctx,

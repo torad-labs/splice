@@ -6,11 +6,14 @@ package splice.oauth.codex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.auth.PkceGenerator
 import splice.core.topology.AuthKind
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.oauth.AuthJsonResult
 import splice.oauth.LoginSpec
 import splice.oauth.LoopbackCallback
+import splice.oauth.OAUTH_STATE_BYTES
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.OAuthAccountIdentity
 import splice.oauth.OAuthAccountLabel
@@ -19,9 +22,7 @@ import splice.oauth.TokenExchange
 import splice.provider.codex.auth.CodexOAuth
 import splice.provider.codex.auth.CodexOAuthEndpoints
 import java.nio.file.Path
-import java.security.SecureRandom
 import java.time.Instant
-import java.util.Base64
 
 public class LoginCodex {
 
@@ -31,7 +32,7 @@ public class LoginCodex {
 
     public fun spec(head: String, authPath: Path, label: String? = null): LoginSpec {
         val pkce = oauth.makePkce()
-        val state = randomToken()
+        val state = PkceGenerator.randomToken(OAUTH_STATE_BYTES)
         val clientId = CodexOAuthEndpoints.clientId(env)
         val account = OAuthAccountFiles().loginAccount(
             AuthKind.ChatgptOAuth,
@@ -55,23 +56,26 @@ public class LoginCodex {
                 form = { code ->
                     oauth.codexCodeExchangeForm(code, pkce.verifier, clientId, CodexOAuthEndpoints.REDIRECT_URI)
                 },
-                toAuthJson = { body -> authJson(body) },
+                toAuthJson = ::authJson,
             ),
             authPath = authPath,
             account = account,
         )
     }
 
-    private fun authJson(body: String): String {
+    private fun authJson(body: String): AuthJsonResult {
         val obj = json.parseToJsonElement(body).jsonObject
-        fun s(k: String) = JsonScalars.str(obj, k)
-        return oauth.authJsonFromTokens(
-            idToken = s("id_token"),
-            accessToken = s("access_token").orEmpty(),
-            refreshToken = s("refresh_token"),
-            apiKey = null,
-            nowIso = Instant.now().toString(),
-        ).toString()
+        val access = JsonScalars.str(obj, "access_token")
+            ?: return AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
+        return AuthJsonResult.Credential(
+            oauth.authJsonFromTokens(
+                idToken = JsonScalars.str(obj, "id_token"),
+                accessToken = access,
+                refreshToken = JsonScalars.str(obj, "refresh_token"),
+                apiKey = null,
+                nowIso = Instant.now().toString(),
+            ),
+        )
     }
 
     private fun defaultLabel(authJson: JsonObject?): String? {
@@ -88,11 +92,4 @@ public class LoginCodex {
             ?: oauth.accountIdFromToken(JsonScalars.str(tokens, "access_token"))
             ?: oauth.accountIdFromToken(JsonScalars.str(tokens, "id_token"))
     }
-
-    private fun randomToken(): String {
-        val bytes = ByteArray(TOKEN_BYTES).also { SecureRandom().nextBytes(it) }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
 }
-
-private const val TOKEN_BYTES = 24

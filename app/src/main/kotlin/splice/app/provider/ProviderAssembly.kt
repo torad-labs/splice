@@ -34,7 +34,7 @@ internal class ProviderAssembly(
      *  the speed hook (the daemon's one record). */
     internal val sessionSpeeds = splice.core.speed.SessionSpeeds(statePaths.sessionSpeedsFile, log)
 
-    private val kimiArm = KimiPassthroughArm(statePaths, probeScope, log)
+    private val kimiArm = KimiPassthroughArm(probeScope, log)
     private val grokRefresh = GrokRefresh(log)
     private val grokAccounts = GrokAccountWiring(probeScope, log, grokRefresh)
     private val passthroughAssembly = PassthroughAssembly()

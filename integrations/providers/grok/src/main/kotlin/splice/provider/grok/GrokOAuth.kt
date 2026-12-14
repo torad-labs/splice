@@ -13,12 +13,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.auth.CredentialExpiry
 import splice.core.auth.Pkce
+import splice.core.auth.PkceGenerator
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.JsonScalars
-import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 
 // 48 = PKCE verifier byte length used by the grok CLI (base64url ~64 chars).
 private const val PKCE_VERIFIER_BYTES = 48
@@ -33,14 +32,8 @@ private val grokJson = Json { ignoreUnknownKeys = true }
 /** The grok OAuth wire builders and response parsers. Stateless — collaborators construct one. */
 public class GrokOAuth {
 
-    public fun makeGrokPkce(random: SecureRandom = SecureRandom()): Pkce {
-        val verifier = grokBase64Url(ByteArray(PKCE_VERIFIER_BYTES).also { random.nextBytes(it) })
-        val challenge = grokBase64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
-        return Pkce(verifier, challenge)
-    }
-
-    private fun grokBase64Url(bytes: ByteArray): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    public fun makeGrokPkce(random: SecureRandom = SecureRandom()): Pkce =
+        PkceGenerator.s256(PKCE_VERIFIER_BYTES, random)
 
     /** Authorize URL with the grok-CLI param set + %20 (not +) encoding. */
     public fun buildGrokAuthorizeUrl(
@@ -50,7 +43,7 @@ public class GrokOAuth {
         clientId: String,
         env: EnvReader,
     ): String {
-        val params = listOf(
+        val query = FormEncoding.formEncode(
             "response_type" to "code",
             "client_id" to clientId,
             "redirect_uri" to GrokOAuthEndpoints.REDIRECT_URI,
@@ -62,7 +55,6 @@ public class GrokOAuth {
             "plan" to "generic",
             "referrer" to "splice",
         )
-        val query = params.joinToString("&") { (k, v) -> "$k=${FormEncoding.percentEncode(v)}" }
         return "${GrokOAuthEndpoints.authorizeUrl(env)}?$query"
     }
 

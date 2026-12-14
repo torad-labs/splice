@@ -33,15 +33,13 @@ class KimiPassthroughArmTest {
 
     @Test
     fun `oauth and api-key kimi paths share headers identity quirks and messages url`(@TempDir tmp: Path) = runTest {
-        val state = StatePaths(baseOverride = tmp.resolve("state"))
-        Files.createDirectories(state.stateDir)
         val authFile = tmp.resolve("kimi.json")
         Files.writeString(
             authFile,
             """{"access_token":"kimi-access","refresh_token":"kimi-refresh",""" +
                 """"expires_at":9999999999,"expires_in":3600}""",
         )
-        val arm = KimiPassthroughArm(state, backgroundScope, log = {})
+        val arm = KimiPassthroughArm(backgroundScope, log = {})
         val oauth = arm.kimiOauthProvider(context(tmp, authFile, "kimi-oauth"), "claude-kimi")
         val apiKey = arm.kimiApiKeyProvider(context(tmp, authFile, "api-key"), "claude-kimi")
         assertTrue(apiKey.auth is ApiKeyAuthProvider)
@@ -89,7 +87,7 @@ class KimiPassthroughArmTest {
                 ).jsonObject,
             )
         }
-        val arm = KimiPassthroughArm(StatePaths(baseOverride = tmp.resolve("state")), backgroundScope, log = {})
+        val arm = KimiPassthroughArm(backgroundScope, log = {})
         val ctx = context(tmp, primary, AuthKind.KimiOAuth.wire)
         val routes = listOf("first", "second").associateWith { key ->
             val config = ctx.providerCfg.copy(extraHeaders = mapOf("User-Agent" to key))

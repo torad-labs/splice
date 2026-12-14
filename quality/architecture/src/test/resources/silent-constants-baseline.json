@@ -107,7 +107,6 @@
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/reasoning/ReasoningCache.kt": 1,
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt": 3,
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/stream/ResponsesFold.kt": 1,
-    "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesStableIds.kt": 5,
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/stream/ResponsesTerminalDecision.kt": 1,
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSchemaCompact.kt": 2,
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSchemaDefPrune.kt": 1,

@@ -128,6 +128,26 @@ public class KimiOAuth {
         )
     }
 
+    /** Parse a Kimi token-endpoint success body (login or refresh); null when a required rotation field is absent. */
+    public fun parseKimiTokens(responseBody: String): KimiRefreshedTokens? {
+        val obj = kimiJson.parseToJsonElement(responseBody) as? JsonObject ?: return null
+        val access = JsonScalars.str(obj, F_ACCESS_TOKEN)
+        val refresh = JsonScalars.str(obj, F_REFRESH_TOKEN)
+        val expiresIn = JsonScalars.long(obj, F_EXPIRES_IN)
+        val hasTokens = access != null && refresh != null
+        return if (hasTokens && expiresIn != null) {
+            KimiRefreshedTokens(
+                accessToken = access,
+                refreshToken = refresh,
+                expiresIn = expiresIn,
+                scope = JsonScalars.str(obj, "scope").orEmpty(),
+                tokenType = JsonScalars.str(obj, "token_type") ?: "Bearer",
+            )
+        } else {
+            null
+        }
+    }
+
     /**
      * Build the flat kimi-cli-compatible auth-file JSON from a token-endpoint response. access_token,
      * refresh_token and expires_in are REQUIRED — a missing field is a hard error (rotation is
@@ -147,7 +167,7 @@ public class KimiOAuth {
     }
 
     /** The flat auth-file shape (expires_at = now/1000 + expires_in, unix SECONDS). */
-    internal fun kimiAuthJson(tokens: KimiRefreshedTokens, nowMs: Long): JsonObject = buildJsonObject {
+    public fun kimiAuthJson(tokens: KimiRefreshedTokens, nowMs: Long): JsonObject = buildJsonObject {
         put(F_ACCESS_TOKEN, JsonPrimitive(tokens.accessToken))
         put(F_REFRESH_TOKEN, JsonPrimitive(tokens.refreshToken))
         // DR-177: the file's unit is unix SECONDS, so the shared millisecond conversion is

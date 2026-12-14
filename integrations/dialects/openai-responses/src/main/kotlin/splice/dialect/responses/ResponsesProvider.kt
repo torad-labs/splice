@@ -8,6 +8,7 @@ import splice.core.turn.TurnMeta
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesParts
 import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.usertext.ResponsesPlacements
@@ -84,9 +85,24 @@ public abstract class ResponsesProvider(
         return splice.dialect.responses.request.ResponsesOutputSchema.refusal(body.typed, body.raw, quirks)
     }
 
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
+    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
+        buildResponsesTurn(body, compact, sessionId, availability = null)
+
+    /** Builds the base Responses turn, reusing a request-local [availability] snapshot when the caller already
+     *  computed it for the same source tools and messages. */
+    protected fun buildResponsesTurn(
+        body: AnthropicTurnBody,
+        compact: Boolean,
+        sessionId: String?,
+        availability: ResponsesDynamicToolChanges.Availability?,
+    ): BuiltTurn {
         val capped = body.withOutputCap(OutputCap(catalog).of(catalog.stripSuffixes(body.typed.model)))
-        val built = parts.builder.build(capped.typed, capped.raw, parts.turnOptions.build(capped, compact, sessionId))
+        val built = parts.builder.build(
+            capped.typed,
+            capped.raw,
+            parts.turnOptions.build(capped, compact, sessionId),
+            availability,
+        )
         return BuiltTurn(
             built.req,
             built.meta,

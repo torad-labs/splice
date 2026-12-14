@@ -65,12 +65,17 @@ internal class ResponsesRequestBuilder(
     private val controls = ResponsesRequestControls(quirks)
     private val caller = ToolCaller()
 
-    public fun build(body: AnthropicRequest, raw: JsonObject, opts: BuildOptions): BuiltRequest {
+    public fun build(
+        body: AnthropicRequest,
+        raw: JsonObject,
+        opts: BuildOptions,
+        availability: ResponsesDynamicToolChanges.Availability? = null,
+    ): BuiltRequest {
         val output = ResponsesOutputSchema.plan(body, raw, quirks.tools.outputSchema)
         val rawControls = controls.wire(raw)
         val wireBody = ResponsesOutputSchema.wireBody(body, output.format)
         val forcedSchema = output.format != null && ResponsesOutputSchema.forcesTool(body)
-        val tools = directTools(body, wireBody, forcedSchema)
+        val tools = directTools(body, wireBody, forcedSchema, availability)
         val surfaceBody = surface(wireBody, tools.offered, tools.listed)
         val partition = toolPlan.partition(surfaceBody, opts)
         val historyTools = HistoryTools(
@@ -120,18 +125,30 @@ internal class ResponsesRequestBuilder(
         body: AnthropicRequest,
         wireBody: AnthropicRequest,
         forcedSchema: Boolean,
+        availability: ResponsesDynamicToolChanges.Availability?,
     ): DirectTools = when (quirks.tools.toolChanges) {
         ResponsesToolChanges.THROUGH_CALLER -> {
             val listed = ResponsesDynamicToolChanges.initiallyAvailable(body.tools) + caller.definition
             DirectTools(if (forcedSchema) emptyList() else listed, listed = listed)
         }
         ResponsesToolChanges.INLINE -> {
-            val tools = ResponsesDynamicToolChanges.availability(wireBody)
+            val tools = availabilityFor(body, wireBody, availability)
             DirectTools(tools.initiallyAvailable, allowed = tools.currentNames.takeIf { tools.requiresRestriction })
         }
         ResponsesToolChanges.LISTED -> DirectTools(
-            if (forcedSchema) emptyList() else ResponsesDynamicToolChanges.availability(wireBody).currentDefinitions,
+            if (forcedSchema) emptyList() else availabilityFor(body, wireBody, availability).currentDefinitions,
         )
+    }
+
+    /** Reuse the request-local availability when the wire body kept the caller's tools; recompute otherwise. */
+    private fun availabilityFor(
+        body: AnthropicRequest,
+        wireBody: AnthropicRequest,
+        availability: ResponsesDynamicToolChanges.Availability?,
+    ): ResponsesDynamicToolChanges.Availability = if (wireBody === body && availability != null) {
+        availability
+    } else {
+        ResponsesDynamicToolChanges.availability(wireBody)
     }
 
     /** The request as this head sends it: [wireBody] with the [tools] it lists. On a head with a caller ([listed]),

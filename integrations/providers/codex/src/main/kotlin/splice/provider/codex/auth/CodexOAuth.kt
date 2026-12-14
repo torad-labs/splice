@@ -14,11 +14,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.Pkce
+import splice.core.auth.PkceGenerator
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -36,14 +36,8 @@ private val jwtJson = Json { ignoreUnknownKeys = true }
  *  construct one. */
 public class CodexOAuth {
 
-    private fun base64url(bytes: ByteArray): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-
-    public fun makePkce(random: SecureRandom = SecureRandom()): Pkce {
-        val verifier = base64url(ByteArray(PKCE_VERIFIER_BYTES).also { random.nextBytes(it) })
-        val challenge = base64url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
-        return Pkce(verifier, challenge)
-    }
+    public fun makePkce(random: SecureRandom = SecureRandom()): Pkce =
+        PkceGenerator.s256(PKCE_VERIFIER_BYTES, random)
 
     /** Authorize URL with the codex-CLI param set, ORDER, and %20 (not +) encoding. */
     public fun buildAuthorizeUrl(
@@ -53,7 +47,7 @@ public class CodexOAuth {
         env: EnvReader,
         redirectUri: String = CodexOAuthEndpoints.REDIRECT_URI,
     ): String {
-        val params = listOf(
+        val query = FormEncoding.formEncode(
             "response_type" to "code",
             "client_id" to clientId,
             "redirect_uri" to redirectUri,
@@ -65,7 +59,6 @@ public class CodexOAuth {
             "state" to state,
             "originator" to CodexOAuthEndpoints.originator(env),
         )
-        val query = params.joinToString("&") { (k, v) -> "$k=${FormEncoding.percentEncode(v)}" }
         return "${CodexOAuthEndpoints.authorizeUrl(env)}?$query"
     }
 

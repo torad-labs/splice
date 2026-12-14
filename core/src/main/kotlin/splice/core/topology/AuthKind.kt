@@ -77,8 +77,7 @@ public sealed class AuthKind(
     // working path (device-flow login, the provider's credential read) hard-falls-back to this
     // same literal, while presence checks read the REGISTRY and so saw no file: a kimi-oauth head
     // with default config showed login-needed in status and FAILed doctor forever while serving.
-    // The device identity (KimiDeviceIdentity) lives beside the file as device_id — splice's own
-    // device under the splice-owned default, the native app's only when auth.file opts into its dir.
+    // The X-Msh-* device headers (KimiDeviceIdentity) derive from host/platform metadata only.
     public data object KimiOAuth : OAuth(
         "kimi-oauth",
         "~/.config/splice/auth/kimi.json",

@@ -2,39 +2,32 @@ package splice.app.gym
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.turn.GymOutcome
 import splice.core.turn.GymRequestObservation
 import splice.core.turn.GymTransport
 import splice.core.turn.ObservedUsage
 
-internal fun interface GymWrite {
-    suspend operator fun invoke(line: ByteArray)
-}
-
-private const val DRAIN_MS = 5_000L
+// Give settled rows time to arrive without making a management close wait for inference indefinitely.
+private const val GYM_DRAIN_MS = 5_000L
 
 /** One ordering lock for admission, producer totals, sequence allocation, release and revocation.
  * Only the subscriber suspends on delivery. Neither projection nor a stream write holds this monitor. */
 internal class GymEpisode(
     val stream: GymStream,
     private val launcher: GymLauncher,
-    private val capacity: Int,
+    capacity: Int,
     val reason: String?,
 ) {
-    private val ready = Channel<Unit>(Channel.CONFLATED)
+    private val delivery = GymDelivery(this, capacity)
     private val settled = CompletableDeferred<Unit>()
-    private val queue = ArrayDeque<GymTicket>()
     private val seen = mutableSetOf<String>()
-    private var writing: CompletableDeferred<Unit>? = null
     private var subscribed = false
     private var revoked = false
     private var closing = false
     private var sealed = false
     private var interrupted = false
     private var lost = false
-    private var disconnected = false
     private var seq = 0
     private var requests = 0
     private var upstreams = 0
@@ -90,12 +83,7 @@ internal class GymEpisode(
             return
         }
         val ticket = GymTicket(++seq, request, fact)
-        if (queue.size >= capacity || disconnected) {
-            lost = true
-        } else {
-            queue.addLast(ticket)
-            ready.trySend(Unit)
-        }
+        if (!delivery.offer(ticket)) lost = true
     }
 
     suspend fun close(): Boolean {
@@ -106,7 +94,7 @@ internal class GymEpisode(
         }
         val closed: Boolean
         try {
-            withTimeoutOrNull(DRAIN_MS) { settled.await() }
+            withTimeoutOrNull(GYM_DRAIN_MS) { settled.await() }
         } finally {
             synchronized(this) {
                 closed = live()
@@ -114,7 +102,7 @@ internal class GymEpisode(
                     interrupted = requests != turns
                     sealed = true
                     seq++ // the terminal has its own slot, even if the data queue is full
-                    ready.trySend(Unit)
+                    delivery.signal()
                 }
             }
         }
@@ -124,11 +112,9 @@ internal class GymEpisode(
     @Synchronized
     fun revoke(): Deferred<Unit>? {
         revoked = true
-        queue.clear()
         seen.clear()
         settled.complete(Unit)
-        ready.close()
-        return writing
+        return delivery.revoke()
     }
 
     private fun live(): Boolean {
@@ -154,50 +140,15 @@ internal class GymEpisode(
     }
 
     @Synchronized
-    private fun release(): GymTicket? {
+    fun release(): GymTicket? {
         if (!live()) return null
-        val ticket = queue.removeFirstOrNull() ?: if (sealed) terminal() else return null
-        writing = CompletableDeferred()
-        return ticket
+        return delivery.take() ?: if (sealed) terminal() else null
     }
 
-    suspend fun pump(write: GymWrite) {
-        try {
-            while (ready.receiveCatching().isSuccess) {
-                if (drain(write)) return
-            }
-        } finally {
-            synchronized(this) {
-                disconnected = true
-                queue.clear()
-            }
-        }
+    @Synchronized
+    fun projectionFailed() {
+        lost = true
     }
 
-    private suspend fun drain(write: GymWrite): Boolean {
-        var ticket = release()
-        while (ticket != null) {
-            deliver(ticket, write)
-            if (ticket.fact is GymFact.Seal) return true
-            ticket = release()
-        }
-        return false
-    }
-
-    private suspend fun deliver(ticket: GymTicket, write: GymWrite) {
-        var written = false
-        try {
-            val bytes = ticket.line(stream)
-            if (bytes != null) {
-                write(bytes)
-                written = true
-            }
-        } finally {
-            synchronized(this) {
-                if (!written) lost = true
-                writing?.complete(Unit)
-                writing = null
-            }
-        }
-    }
+    suspend fun pump(write: GymWrite) = delivery.pump(write)
 }

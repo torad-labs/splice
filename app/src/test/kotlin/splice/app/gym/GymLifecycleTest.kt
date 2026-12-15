@@ -15,8 +15,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.server.ChatBoxServer
+import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val READINESS_POLL_MS = 50L
 
@@ -63,6 +66,32 @@ class GymLifecycleTest {
             }
         }
     }
+
+    @Test
+    fun `a client leaving before provider headers stops one native request without a bill`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            episode.enroll()
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            beforeAnswer = {
+                started.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            val post = episode.native().POST(HttpRequest.BodyPublishers.ofString(CHAT_BODY)).build()
+            val answer = client.sendAsync(post, HttpResponse.BodyHandlers.ofString())
+            try {
+                assertTrue(started.await(10, TimeUnit.SECONDS))
+                assertTrue(answer.cancel(true))
+                val rows = episode.close()
+                assertEquals("complete", rows.last().text("coverage"))
+                assertEquals(JsonNull, rows[1]["status"])
+                assertEquals("stopped", rows[2].text("outcome"))
+                assertEquals(JsonNull, rows[2]["usage"])
+            } finally {
+                release.countDown()
+            }
+        }
 
     @Test
     fun `a subscribed stream ends at revoke with no later bytes or terminal`(@TempDir home: Path) =

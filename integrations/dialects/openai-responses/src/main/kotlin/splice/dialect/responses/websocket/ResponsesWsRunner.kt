@@ -178,6 +178,7 @@ internal class ResponsesWsRunner(
         // one logical event and, on the busy path, threw away a concurrent round's valid state
         // before its terminal could even be observed (review of #72).
         if (flow == null) {
+            if (oversized) timing?.declinedLocally()
             declined(seed.perf, pulse, oversized)
             return null
         }

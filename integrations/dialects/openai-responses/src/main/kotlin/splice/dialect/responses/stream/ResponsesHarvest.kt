@@ -192,7 +192,8 @@ internal class ResponsesHarvest {
         val details = usage["input_tokens_details"] as? JsonObject
         val nestedCached = JsonScalars.firstLong(details, "cached_tokens")
         val flatCached = JsonScalars.firstLong(usage, "cache_read_input_tokens")
-        val cached = nestedCached?.takeIf { it > 0 } ?: flatCached ?: 0L
+        val cached = nestedCached?.takeIf { it > 0 } ?: flatCached
+        val observedCache = (cached ?: nestedCached)?.takeIf { it >= 0L }
         // output_tokens_details.reasoning_tokens carries the 518n-2 truncation fingerprint; absent on
         // non-reasoning backends (→ 0 → never fold).
         val reasoning =
@@ -202,10 +203,10 @@ internal class ResponsesHarvest {
         return Usage(
             inputTokens = input ?: 0L,
             outputTokens = output ?: 0L,
-            cachedTokens = cached,
+            cachedTokens = cached ?: 0L,
             reasoningTokens = reasoning,
             reported = reportedFields(input, output, nestedCached ?: flatCached),
-            origin = UsageOrigin(measured = measuredFields(input, output, nestedCached ?: flatCached)),
+            origin = UsageOrigin(measured = measuredFields(input, output, observedCache)),
         )
     }
 

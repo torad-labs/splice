@@ -39,7 +39,7 @@ public class NativeGym internal constructor(
     private suspend fun chatCommand(name: String): ServedCommand? = when (val target = targets.resolve(name)) {
         is ServerTarget.Direct -> target.command
         is ServerTarget.Legacy -> parts.upstreams.legacyChat(target.head)?.let { HeadCommand(target.head) }
-        else -> null
+        ServerTarget.Door, is ServerTarget.Missing -> null
     }
 
     internal fun begin(call: ApplicationCall, asked: OpenAiRoute.Asked): GymRequestObservation? {

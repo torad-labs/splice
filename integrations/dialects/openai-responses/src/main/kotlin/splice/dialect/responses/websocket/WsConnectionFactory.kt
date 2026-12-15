@@ -5,6 +5,7 @@ package splice.dialect.responses.websocket
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
+import splice.core.turn.GymHeaders
 import splice.core.util.Cancellables
 import splice.core.util.ERR_SNIPPET
 import splice.core.util.ElapsedClock
@@ -56,7 +57,7 @@ internal class WsConnectionFactory(
             holder.get()?.kill()
         }
         val socket = Cancellables.runCatchingCancellable {
-            connector(URI.create(wssUrl), headers, listener)
+            connector(URI.create(wssUrl), headers.filterKeys { !GymHeaders.reserved(it) }, listener)
         }.getOrElse { e ->
             log(
                 "[ws] $label connect failed (${e::class.simpleName}: " +

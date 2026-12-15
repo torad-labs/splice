@@ -29,13 +29,13 @@ import splice.http.ClientConnectionClose
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 
-private const val ROOT = "/api/gym/requests/v1/episodes"
+private const val GYM_EPISODES = "/api/gym/requests/v1/episodes"
 private const val EPISODE = "episode_id"
 private val ndjson = ContentType.parse("application/x-ndjson")
 
 internal class GymMount(private val grants: GymGrants, private val guard: ControlGuard) {
     fun register(route: Route) {
-        route.route(ROOT) {
+        route.route(GYM_EPISODES) {
             post { guard.guarded(call, Door.MANAGEMENT_KEY) { enroll(call) } }
             get("/{episode_id}/stream") { guard.guarded(call, Door.MANAGEMENT_KEY) { stream(call) } }
             post("/{episode_id}/close") { guard.guarded(call, Door.MANAGEMENT_KEY) { close(call) } }
@@ -54,14 +54,14 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
 
     private suspend fun read(call: ApplicationCall): GymEnrollment? {
         val input = call.receiveChannel()
-        val buffer = ByteArray(MAX_LINE + 1)
+        val buffer = ByteArray(GYM_LINE_BYTES + 1)
         var size = 0
-        while (size <= MAX_LINE && input.awaitContent(1)) {
+        while (size <= GYM_LINE_BYTES && input.awaitContent(1)) {
             val count = input.readAvailable(buffer, size, buffer.size - size)
             if (count < 0) break
             size += count
         }
-        if (size > MAX_LINE) return null
+        if (size > GYM_LINE_BYTES) return null
         return try {
             GymEnrollment.Reader.parse(buffer.decodeToString(0, size, throwOnInvalidSequence = true))
         } catch (invalid: CharacterCodingException) {
@@ -124,10 +124,7 @@ private class GymContent(
                     grants.retire(episode.stream.episode)
                 }
                 try {
-                    episode.pump { line ->
-                        channel.writeFully(line)
-                        channel.flush()
-                    }
+                    episode.pump(GymChannel(channel))
                 } finally {
                     disconnect.cancel()
                 }
@@ -136,7 +133,17 @@ private class GymContent(
             HandledFailures.record("gym.stream_closed", closed)
         } finally {
             grants.retire(episode.stream.episode)
-            channel.flushAndClose()
         }
+    }
+}
+
+private class GymChannel(private val channel: ByteWriteChannel) : GymWrite {
+    override suspend fun invoke(line: ByteArray) {
+        channel.writeFully(line)
+        channel.flush()
+    }
+
+    override suspend fun finish() {
+        channel.flushAndClose()
     }
 }

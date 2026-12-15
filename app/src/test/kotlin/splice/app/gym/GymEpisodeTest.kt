@@ -3,7 +3,7 @@ package splice.app.gym
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -70,6 +70,31 @@ class GymEpisodeTest {
     }
 
     @Test
+    fun `revoke waits through the final stream flush even with no queued rows`() = episode { stream ->
+        val flushing = CompletableDeferred<Unit>()
+        val flushed = CompletableDeferred<Unit>()
+        val output = StringBuilder()
+        val sink = object : GymWrite {
+            override suspend fun invoke(line: ByteArray) {
+                output.append(line.decodeToString())
+            }
+
+            override suspend fun finish() {
+                flushing.complete(Unit)
+                flushed.await()
+            }
+        }
+        val pump = async(start = CoroutineStart.UNDISPATCHED) { stream.pump(sink) }
+        val ack = async(start = CoroutineStart.UNDISPATCHED) { stream.revoke()?.await() }
+        flushing.await()
+        assertFalse(ack.isCompleted)
+        flushed.complete(Unit)
+        ack.await()
+        pump.await()
+        assertTrue(output.isEmpty())
+    }
+
+    @Test
     fun `trusted close fences admission but receives the pending bill exactly once`() = episode { stream ->
         val output = StringBuilder()
         val turn = checkNotNull(stream.begin(request()))
@@ -88,9 +113,23 @@ class GymEpisodeTest {
         assertEquals("complete", rows.last().text("coverage"))
     }
 
+    @Test
+    fun `close interrupts pending work and late evidence cannot change its terminal`() = episode { stream ->
+        val turn = checkNotNull(stream.begin(request()))
+        assertTrue(stream.close())
+        turn.upstream(GymTransport.HTTP, 200, 2)
+        turn.completed(GymOutcome.OK, ObservedUsage(3, 4, 1, 0))
+        val output = StringBuilder()
+        stream.pump { output.append(it.decodeToString()) }
+        val rows = GymDecoder.read(output.toString())
+        assertEquals(listOf("request", "terminal"), rows.map { it.text("kind") })
+        assertEquals("interrupted", rows.last().text("coverage"))
+        assertEquals("0", rows.last().text("turn_count"))
+    }
+
     private fun request() = GymRequest(UUID.randomUUID().toString(), 1, 1)
 
-    private fun episode(block: suspend kotlinx.coroutines.CoroutineScope.(GymEpisode) -> Unit) = runBlocking {
+    private fun episode(block: suspend kotlinx.coroutines.CoroutineScope.(GymEpisode) -> Unit) = runTest {
         val process = ProcessBuilder("sleep", "60").start()
         try {
             val launcher = checkNotNull(GymLauncher.Capture.of(process.pid()))

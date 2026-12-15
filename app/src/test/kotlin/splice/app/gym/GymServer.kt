@@ -54,6 +54,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
     var usage = BILL
     var cutoff = false
     var empty = false
+    var beforeAnswer: () -> Unit = {}
 
     private val box = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange -> exchange.use(::answer) }
@@ -132,6 +133,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
         if (exchange.requestURI.path.endsWith("/models")) return respond(exchange, 200, MODELS)
         if (exchange.requestURI.path.endsWith("/health")) return respond(exchange, 200, """{"status":"ok"}""")
         wires += exchange.requestHeaders.entries.joinToString() + body
+        beforeAnswer()
         if (throttle.getAndSet(false)) {
             exchange.responseHeaders.add("Retry-After", "1")
             return respond(exchange, 429, """{"error":{"message":"error-sentinel","type":"rate_limit_error"}}""")

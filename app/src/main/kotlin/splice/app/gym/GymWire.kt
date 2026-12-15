@@ -12,10 +12,20 @@ import splice.core.turn.ObservedUsage
 import java.util.UUID
 
 internal const val GYM_SCHEMA = "splice.gym-requests.v1"
+
+// Reserve one of the v1 reader's 262144 records for the terminal.
 internal const val MAX_DATA = 262_143
-internal const val MAX_UPSTREAM = 262_141
-internal const val MAX_LINE = 16 * 1024
+
+// A single request still needs a start and completion beside its sends.
+internal const val MAX_UPSTREAM = MAX_DATA - 2
+
+// The reader limits each UTF-8 record including its newline to 16 KiB.
+internal const val GYM_LINE_BYTES = 16 * 1024
+
+// Largest integer that remains exact for JavaScript consumers.
 private const val MAX_SAFE = 9_007_199_254_740_991L
+
+// HTTP status codes end at the last server error.
 private const val LAST_STATUS = 599
 
 internal data class GymStream(val run: String, val episode: String, val epoch: String) {
@@ -101,6 +111,6 @@ internal class GymTicket(val seq: Int, val request: GymRequest?, val fact: GymFa
             fact.fields(this)
             if (fact is GymFact.Seal) put("last_seq", seq)
         }
-        return (json.toString() + "\n").encodeToByteArray().takeIf { it.size <= MAX_LINE }
+        return (json.toString() + "\n").encodeToByteArray().takeIf { it.size <= GYM_LINE_BYTES }
     }
 }

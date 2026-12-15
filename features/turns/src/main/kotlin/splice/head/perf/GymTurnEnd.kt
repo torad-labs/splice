@@ -28,8 +28,11 @@ internal object GymTurnEnd {
             PerfKeys.USAGE_OBSERVED_OUTPUT,
             PerfKeys.USAGE_OBSERVED_CACHE_READ,
         )
-        if (required.any { row[it] != 1L }) return null
+        if (!TurnBill.fullyReported(row) || required.any { row[it] != 1L }) return null
         val bill = TurnBill.total(row)
+        // A clamped bucket is a billing fallback, not a measurement.
+        val inclusive = (row[PerfKeys.IN_TOKENS] ?: 0L) + (row[PerfKeys.ABSORBED_IN_TOKENS] ?: 0L)
+        if (bill.requestInput != inclusive || bill.output != row[PerfKeys.OUT_TOKENS]) return null
         return ObservedUsage(bill.requestInput, bill.output, bill.cacheRead, bill.cacheWrite)
     }
 }

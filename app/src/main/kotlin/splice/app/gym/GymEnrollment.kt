@@ -7,9 +7,14 @@ import kotlinx.serialization.json.longOrNull
 import splice.core.util.JsonScalars
 import splice.server.GymPrincipal
 
-private const val DEFAULT_CAPACITY = 1024L
+// Absorb ordinary bursts without allocating the maximum queue for every episode.
+private const val DEFAULT_EPISODE_CAPACITY = 1024L
+
+// Bound retained tickets even for a management client that never reads.
 private const val MAX_CAPACITY = 4096L
-private const val MAX_NAME = 256
+
+// Allow opaque owner and account identifiers, not arbitrary documents.
+private const val MAX_BINDING_LENGTH = 256
 
 /** Strict, flat control document. An unrecognized ingress cannot become a new observation authority. */
 internal class GymEnrollment private constructor(private val body: JsonObject) {
@@ -19,7 +24,7 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
     val session: String = string("session_id")
     val owner: String = string("launch_owner")
     val pid: Long = number("launcher_pid") ?: 0L
-    private val size = if ("queue_capacity" in body) number("queue_capacity") else DEFAULT_CAPACITY
+    private val size = if ("queue_capacity" in body) number("queue_capacity") else DEFAULT_EPISODE_CAPACITY
     val capacity: Int get() = checkNotNull(size).toInt()
     val principal: GymPrincipal? = if (ingress == NATIVE) {
         GymPrincipal(string("key_id"), string("person"), string("command"))
@@ -37,12 +42,12 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
     private fun valid(): Boolean {
         val specific = when (ingress) {
             NATIVE -> nativeFields
-            MESSAGES -> setOf("session_id")
+            GYM_MESSAGES -> setOf("session_id")
             else -> emptySet()
         }
         val validNames = specific.all { name ->
             val value = string(name)
-            value.isNotBlank() && value.length <= MAX_NAME && value.none(Char::isISOControl)
+            value.isNotBlank() && value.length <= MAX_BINDING_LENGTH && value.none(Char::isISOControl)
         }
         return listOf(
             body.keys.all { it in common || it in specific },
@@ -63,7 +68,7 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
 }
 
 internal const val NATIVE = "native_chat"
-internal const val MESSAGES = "messages"
+internal const val GYM_MESSAGES = "messages"
 internal val gymUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 private val ingressName = Regex("[a-z][a-z0-9_]{0,31}")
 private val common = setOf("run_id", "episode_id", "launcher_pid", "ingress", "queue_capacity")

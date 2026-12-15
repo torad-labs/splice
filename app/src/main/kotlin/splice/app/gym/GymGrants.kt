@@ -27,7 +27,7 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
         val server = ports.serverMode?.mode()?.nativeGym
         val reason = when (binding.ingress) {
             NATIVE -> nativeReason(binding, server)
-            MESSAGES -> if (ports.modLaunches == null) "launch_unavailable" else null
+            GYM_MESSAGES -> if (ports.modLaunches == null) "launch_unavailable" else null
             else -> "unsupported_ingress"
         }
         val stream = GymStream(binding.run, binding.episode, epoch)
@@ -66,12 +66,12 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
 
     private fun reserve(request: GymEnrollment): Boolean {
         if (request.episode in episodes) return false
-        if (request.ingress == MESSAGES && pending(request.pid) != null) return false
+        if (request.ingress == GYM_MESSAGES && pending(request.pid) != null) return false
         return request.session.isEmpty() || sessions.add(request.session)
     }
 
     private fun pending(pid: Long): GymGrant? = active.values.firstOrNull {
-        it.binding.pid == pid && it.binding.ingress == MESSAGES && it.episode.reason == null
+        it.binding.pid == pid && it.binding.ingress == GYM_MESSAGES && it.episode.reason == null
     }
 
     fun claim(launch: LaunchNotice, existing: String?): String? =
@@ -95,7 +95,7 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
     }
 
     private fun lookup(headers: Headers): GymGrant? =
-        headers.getAll(GymHeaders.EPISODE)?.singleOrNull()?.let(active::get)
+        headers.getAll(GymHeaders.GYM_EPISODE_ID)?.singleOrNull()?.let(active::get)
 
     fun find(id: String): GymEpisode? = active[id]?.episode
 

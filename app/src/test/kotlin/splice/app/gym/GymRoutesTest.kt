@@ -147,6 +147,17 @@ class GymRoutesTest {
         }
 
     @Test
+    fun `a negative cache count cannot turn into a measured zero`(@TempDir home: Path) = GymServer(home).run {
+        val episode = GymClient(this)
+        episode.enroll()
+        usage = """"usage":{"prompt_tokens":8,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":-1}}"""
+        assertTrue("answer-sentinel" in send(episode.native(), CHAT_BODY))
+        val ended = episode.close().single { it.text("kind") == "turn_complete" }
+        assertEquals("ok", ended.text("outcome"))
+        assertEquals(JsonNull, ended["usage"])
+    }
+
+    @Test
     fun `one small queue cannot block inference or lose the terminal`(@TempDir home: Path) = GymServer(home).run {
         val episode = GymClient(this, capacity = 2)
         episode.enroll()
@@ -202,6 +213,26 @@ class GymRoutesTest {
     }
 
     @Test
+    fun `an opted out launcher cannot be claimed even by a second recipe on that PID`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this, "messages")
+            episode.enroll()
+            listOf(launch("1"), launch()).forEach { env ->
+                val headers = env.text("ANTHROPIC_CUSTOM_HEADERS")
+                assertFalse(headers.contains("x-splice-mod-proof", true))
+                val builder = request("/door/v1/messages", env.text("ANTHROPIC_AUTH_TOKEN"))
+                headers.lines().forEach { builder.header(it.substringBefore(':'), it.substringAfter(':').trim()) }
+                val metadata = """{"user_id":"{\"session_id\":\"${episode.session}\"}"}"""
+                val model = env.text("ANTHROPIC_MODEL")
+                val body = """{"model":"$model","max_tokens":32,"metadata":$metadata,""" +
+                    """"messages":[{"role":"user","content":"hello"}]}"""
+                val message = episode.correlate(builder.header(SESSION_HEADER, episode.session))
+                assertTrue("answer-sentinel" in send(message, body))
+            }
+            assertEquals("0", episode.close().single().text("request_count"))
+        }
+
+    @Test
     fun `only the claimed local messages route observes an internal throttle retry with no mod installed`(
         @TempDir home: Path,
     ) = GymServer(home).run {
@@ -213,11 +244,12 @@ class GymRoutesTest {
         val body = """{"model":"$model","max_tokens":32,"metadata":$metadata,""" +
             """"messages":[{"role":"user","content":"prompt-sentinel"}]}"""
         val headers = env.text("ANTHROPIC_CUSTOM_HEADERS").lines()
-        fun call(): HttpRequest.Builder {
-            val builder = request("/door/v1/messages", env.text("ANTHROPIC_AUTH_TOKEN"))
+        fun call(path: String = "/door/v1/messages"): HttpRequest.Builder {
+            val builder = request(path, env.text("ANTHROPIC_AUTH_TOKEN"))
             headers.forEach { builder.header(it.substringBefore(':'), it.substringAfter(':').trim()) }
             return episode.correlate(builder.header(SESSION_HEADER, episode.session))
         }
+        send(call("/desktop/v1/messages"), body)
         send(call().setHeader(OWNER, UUID.randomUUID().toString()), body)
         send(call().setHeader(SESSION_HEADER, UUID.randomUUID().toString()), body)
         send(call(), body.replace(episode.session, UUID.randomUUID().toString()))

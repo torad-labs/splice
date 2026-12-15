@@ -20,8 +20,13 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 
+// Use a full 256 bits of fresh entropy per enrollment.
 private const val PROOF_BYTES = 32
+
+// The v1 reader joins at most this many decisions per episode.
 private const val MAX_DECISION = 4096
+
+// Physical sends per decision in v1; provider retries are separate.
 private const val MAX_ATTEMPT = 4
 private val ordinal = Regex("[1-9][0-9]{0,3}")
 
@@ -68,10 +73,10 @@ internal class GymGrant(
     }
 
     private fun admit(headers: Headers, owner: String?): GymRequestObservation? {
-        val id = headers.getAll(GymHeaders.REQUEST)?.singleOrNull().orEmpty()
+        val id = headers.getAll(GymHeaders.GYM_REQUEST_ID)?.singleOrNull().orEmpty()
         if (!gymUuid.matches(id) || !matches(headers, owner)) return null
         val decision = number(headers, GymHeaders.DECISION, MAX_DECISION)
-        val attempt = number(headers, GymHeaders.ATTEMPT, MAX_ATTEMPT)
+        val attempt = number(headers, GymHeaders.CLIENT_ATTEMPT, MAX_ATTEMPT)
         if (decision == null || attempt == null) return null
         return episode.begin(GymRequest(id, decision, attempt))
     }
@@ -83,7 +88,7 @@ internal class GymGrant(
             !headers.contains(AGENT_HEADER),
             !headers.contains(PARENT_AGENT_HEADER),
             headers.getAll(GymHeaders.RUN)?.singleOrNull() == binding.run,
-            headers.getAll(GymHeaders.EPISODE)?.singleOrNull() == binding.episode,
+            headers.getAll(GymHeaders.GYM_EPISODE_ID)?.singleOrNull() == binding.episode,
             MessageDigest.isEqual(proof.encodeToByteArray(), token.encodeToByteArray()),
         ).all { it }
     }

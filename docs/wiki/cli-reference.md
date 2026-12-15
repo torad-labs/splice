@@ -2233,12 +2233,13 @@ Door turns run on the terminal's lane as the network caller. A request that pres
 | Method and path | Purpose and reply |
 | --- | --- |
 | any method `/` | `{"machine":"devbox","commands":[]}`: the machine's name and an empty command list. |
-| any non-POST `/door/launch` | What another machine's `claude` launches with: `{"machine","window","model","rows":[{"model","label","command"}],"wallMs"}`. `model` is `null` when no account is signed in. 503 `<machine>'s door opens once its heads are up` while the heads start. |
+| `GET /door/launch` | What another machine's `claude` launches with: `{"machine","window","model","rows":[{"model","label","command"}],"wallMs"}`. `model` is `null` when no account is signed in. 503 `<machine>'s door opens once its heads are up` while the heads start. |
 | `POST /door/v1/messages`, `POST /door/v1/messages/count_tokens` | A door turn or count, picked by the model the request names. `Content-Type` must be `application/json` (otherwise 400). 503 while the door is still starting. |
-| anything else under `/door` | 404 `no such path on <machine>'s door`. |
+| `GET /door/v1/models` | The models the door serves, as a team's door lists them ([DoorCatalog.kt](../../app/src/main/kotlin/splice/app/desktop/catalog/DoorCatalog.kt)): `{"data":[{"type","id","display_name","max_input_tokens","capabilities"}],"has_more","first_id","last_id"}`, with each model's window and reasoning levels. What another machine's splice discovers for a provider there with `dialect = "anthropic-passthrough"` and `base_url = "http://<machine>:3097/door"`. 503 while the door is still starting. |
+| anything else under `/door`, another method on these paths included | 404 `no such path on <machine>'s door`. |
 | any other first path segment | 404 telling the caller the machine shares its door alone, with the line `splice remote add http://<Host>`. |
 
-The listener has no `GET /door/v1/models` and no per-command routes; the launch reply carries the picker rows.
+The listener has no per-command routes; the launch reply carries the picker rows.
 
 ### Remote server-mode listener
 

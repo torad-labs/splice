@@ -227,7 +227,9 @@ internal class LiveDiscoveryNamingTest {
             // A readable name outside the provider's own prefix (codex publishes claude-oai--) is reserved the same way.
             val codexAway = provider("codex", grok.copy(id = "gpt-6.2-sol")).apply { signedIn = false }
             val oaiThrough = provider("torad", ModelEntry("claude-oai--6.2-sol", contextWindow = 400_000))
-            assertNull(door(listOf(codexAway, oaiThrough)).published().find("claude-oai--6.2-sol"))
+            val codexOut = door(listOf(codexAway, oaiThrough)).published()
+            assertNull(codexOut.find("claude-oai--6.2-sol"))
+            assertTrue(codexOut.owns("claude-oai--6.2-sol") && !codexOut.owns("claude-opus-5-5"))
             val (served, row) = requireNotNull(away.find("claude-torad--claude-xai--4.7"))
             assertEquals("torad" to "claude-xai--4.7", served.key to row.upstream)
             door(listOf(provider("xai", grok), passThrough)).published()

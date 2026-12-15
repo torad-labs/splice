@@ -175,10 +175,12 @@ internal class DaemonDesktop(
         rosters.credentialChanged = CredentialChanged { republish() }
         lineups.publish()
         val door = "http://127.0.0.1:$controlPort$DOOR_PATH"
-        // A selector, by the prefixes the gateway reads as one provider's; an Anthropic ID never is one, whatever a
-        // prefix looks like, since it is the person's own pick.
+        // A selector, as the door owns one (a provider's prefix, or a readable name it published such as claude-oai--, read
+        // from the lineup just published); an Anthropic ID never is one, whatever it looks like, since it is the person's
+        // own pick.
         val tiers = AnthropicTiers()
-        val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
+        val owned = lineups.lineup()
+        val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && owned.owns(model) }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
         val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log).also {
             it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).ready() }

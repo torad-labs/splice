@@ -161,6 +161,10 @@ internal data class DesktopLineup(
     fun named(selector: String): AliasedSelector? =
         aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)
 
+    /** Whether a provider of splice.toml owns [selector]: it is under the provider's prefix, or a readable name the
+     *  provider published, signed in or away. Routing never hands such a selector to another provider's raw id. */
+    fun owns(selector: String): Boolean = resolver.owns(selector)
+
     /** Resolves a qualified selector without claiming that its provider currently lists the model. */
     fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
         val named = named(selector) ?: return null

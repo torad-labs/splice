@@ -25,7 +25,7 @@ internal class PoolCatalogRows(
     // row (PresentedRows), so only one of them carries it: the id equal to the declared one, else the first published.
     private val presenters: Set<String> = authored.entries
         .groupBy({ ModelTierSuffix.strip(it.value.id) }, { it.key })
-        .mapTo(HashSet()) { (key, ids) -> ids.firstOrNull { it == key } ?: ids.first() }
+        .mapNotNullTo(HashSet()) { (key, ids) -> preferred(key, ids) }
 
     fun entries(): List<ModelEntry> = published.map { listed ->
         authored[listed.id]?.let { row ->
@@ -52,6 +52,11 @@ internal class PoolCatalogRows(
     private fun allowed(listed: DiscoveredModel): Boolean =
         allowed?.let { ids -> listed.spellings.any { it in ids } } ?: true
 
-    private fun canonical(id: String): String? =
-        published.firstOrNull { ModelTierSuffix.strip(id) in it.spellings }?.id
+    private fun canonical(id: String): String? = ModelTierSuffix.strip(id).let { key ->
+        preferred(key, published.filter { key in it.spellings }.map { it.id })
+    }
+
+    // Which of the published [ids] that spell [key] stands for it: the one equal to it, else the first published. Pins,
+    // tiers and the row presenting a client_model all choose by this one rule, so they land on the same id.
+    private fun preferred(key: String, ids: List<String>): String? = ids.firstOrNull { it == key } ?: ids.firstOrNull()
 }

@@ -63,4 +63,17 @@ class PooledClientModelTest {
             pooled.presented.overrides,
         )
     }
+
+    @Test
+    fun `a pin naming a declared row resolves to the same published id that presents it`() {
+        val pinned = provider.copy(pinnedModel = "bonsai-2-27b", modelSlots = mapOf("sonnet" to "bonsai-2-27b"))
+        val selection = GatewayProviderRoute("box", pinned, publishedOnly = true).selection
+        val live = listOf(
+            DiscoveredModel("bonsai-2-27b-q4", aliases = listOf("bonsai-2-27b")),
+            DiscoveredModel("bonsai-2-27b"),
+        )
+        val pooled = pinned.catalogFor(selection, discovered = live, liveDiscovered = live, publishedOnly = true)
+        assertEquals("bonsai-2-27b", pooled.pinnedModel)
+        assertEquals(mapOf("claude-sonnet-4-6" to "bonsai-2-27b"), pooled.presented.overrides)
+    }
 }

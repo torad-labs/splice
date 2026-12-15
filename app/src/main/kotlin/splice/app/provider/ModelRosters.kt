@@ -1,6 +1,8 @@
-// NEW: 2026-09-22 — every head's discovered models, asked at daemon start and refreshed hourly
+// NEW: 2026-09-22 — every head's discovered models, asked at daemon start and refreshed every 15 minutes
 // (V4-440), so its catalog offers what the provider serves rather than only splice.toml's rows.
-// The daemon owns the refresh scope; a failed refresh retains the last live answer.
+// The daemon owns the refresh scope; a failed refresh retains the last live answer, and a head whose endpoint did not
+// answer is asked again on the short beat, waiting twice as long after each miss, until it answers or its waits reach
+// the refresh interval (RosterRefreshSchedule).
 //
 // A NEW SIGN-IN IS ASKED AT ONCE (fix 3, 2026-10-27). Setup restarts the daemon before it signs in, so the list
 // asked at the start had no credential, and code mode, which that list marks, waited up to an hour. Sign-in never
@@ -72,23 +74,56 @@ private const val CREDENTIAL_RECHECK_MS = 2_000L
 private const val NO_CREDENTIAL = "none"
 private const val CREDENTIAL_UNREADABLE = "unreadable"
 
-/** Uses the existing roster timer; only local opt-ins and explicit live defaults need the shorter cadence. */
+/** When the roster timer beats and which heads each beat asks: every head once per refresh interval, local opt-ins
+ *  and explicit live defaults on the short beat, and a head whose endpoint did not answer ([missing]) again one short
+ *  beat after its miss, then twice as long after each miss that follows, never less often than the refresh would. An
+ *  endpoint that comes back joins within a beat or two; one that stays down is asked a handful of times and then once
+ *  per refresh. With nothing live and nothing missing, the timer sleeps until the refresh. */
 private class RosterRefreshSchedule(
     private val providers: Map<String, ProviderConfig>,
     firstModels: Set<String>,
+    private val missing: () -> Set<String> = { emptySet() },
 ) {
     private val live = providers.filter { (key, provider) ->
         val followsLive = key in firstModels || provider.isLocal
         followsLive && provider.discovery.enabled(provider) && provider.baseUrl.isNotBlank()
     }
-    val interval: Long = if (live.isEmpty()) REFRESH_INTERVAL_MS else LIVE_REFRESH_INTERVAL_MS
     private var elapsed = 0L
+    private val retries = HashMap<String, Retry>()
 
-    fun next(): Map<String, ProviderConfig> {
-        elapsed += interval
-        if (elapsed < REFRESH_INTERVAL_MS) return live
+    /** The next wait: until the refresh, the short beat while a head is followed live, or the soonest retry, whichever
+     *  comes first. A head that answered since its miss leaves with its wait; one newly missing starts a beat out. */
+    fun interval(): Long {
+        val missed = missing().filterTo(HashSet()) { it in providers }
+        retries.keys.retainAll(missed)
+        missed.filterNot(retries::containsKey).forEach { retries[it] = Retry() }
+        val untilRefresh = REFRESH_INTERVAL_MS - elapsed
+        val beat = if (live.isEmpty()) untilRefresh else LIVE_REFRESH_INTERVAL_MS
+        return minOf(untilRefresh, beat, retries.values.minOfOrNull(Retry::left) ?: untilRefresh)
+    }
+
+    /** The heads to ask once [waited] has passed. */
+    fun next(waited: Long): Map<String, ProviderConfig> {
+        elapsed += waited
+        val due = retries.filter { (_, retry) -> retry.due(waited) }.keys
+        if (elapsed < REFRESH_INTERVAL_MS) return live + providers.filterKeys { it in due }
         elapsed = 0L
         return providers
+    }
+
+    /** One missing head's wait before it is asked again: one beat after its first miss, doubled after each. */
+    private class Retry {
+        private var wait = LIVE_REFRESH_INTERVAL_MS
+        var left = LIVE_REFRESH_INTERVAL_MS
+            private set
+
+        fun due(passed: Long): Boolean {
+            left -= passed
+            if (left > 0) return false
+            wait = (wait * 2).coerceAtMost(REFRESH_INTERVAL_MS)
+            left = wait
+            return true
+        }
     }
 }
 
@@ -176,8 +211,12 @@ internal class ModelRosters(
         launch {
             while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) recheck(heads)
         }
-        val schedule = RosterRefreshSchedule(heads, firstModels)
-        while (isActive && ticker.awaitTick(schedule.interval)) resolve(schedule.next())
+        val schedule = RosterRefreshSchedule(heads, firstModels) { said.keys.toSet() }
+        while (isActive) {
+            val wait = schedule.interval()
+            if (!ticker.awaitTick(wait)) break
+            resolve(schedule.next(wait))
+        }
     }
 
     /** The credential is read before the ask, which reads it again: one that changes in between is asked twice, never

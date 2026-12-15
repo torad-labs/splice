@@ -3,12 +3,14 @@
 // temporary state directory, because surviving a restart is the cache's whole job.
 package splice.app.provider
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.HeadModelsSource
+import splice.app.roster.HeldBeat
 import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
@@ -20,6 +22,7 @@ import splice.core.util.LogSink
 import splice.models.discovery.Discovery
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 private const val LIST_URL = "https://api.example.test/v1/models"
@@ -134,6 +137,44 @@ class ModelRostersTest {
             val stuck = lines.single { it.startsWith("[stuck] models:") }
             assertTrue(stuck.startsWith("[stuck] models: no answer within") && "(asked at $LIST_URL)" in stuck, stuck)
         }
+
+    @Test
+    fun `an endpoint that did not answer is asked again a beat later, then less often, until it answers`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val answers = ArrayDeque<Discovery>(
+            listOf(
+                Discovery.Unavailable(LIST_URL, "HTTP 503"),
+                Discovery.Unavailable(LIST_URL, "HTTP 503"),
+                Discovery.Found(LIST_URL, chat),
+            ),
+        )
+        val asked = AtomicInteger()
+        val source = HeadModelsSource { _, _ ->
+            asked.incrementAndGet()
+            synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
+        }
+        val beat = HeldBeat()
+        val rosters = ModelRosters(
+            StatePaths(baseOverride = tmp),
+            log,
+            source,
+            deadline = 5.seconds,
+            ticker = beat,
+            credentialTicker = HeldBeat(),
+        )
+        val heads = mapOf("xai" to provider)
+        rosters.resolve(heads)
+        assertEquals(1, asked.get())
+        val loop = launch { rosters.start(this, heads).join() }
+        assertEquals(10_000L, beat.waiting(), "a missed endpoint is asked again one short beat later")
+        assertEquals(20_000L, beat.beat(), "missed again, it waits twice as long")
+        assertEquals(2, asked.get())
+        assertEquals(870_000L, beat.beat(), "once it answers, the next ask is the refresh")
+        assertEquals(3, asked.get())
+        assertEquals(chat.map { it.id }, rosters.forHead("xai").map { it.id })
+        loop.cancel()
+    }
 
     @Test
     fun `a source that throws is that head's no-answer, never a failed start`(@TempDir tmp: Path) = runBlocking {

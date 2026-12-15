@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -105,5 +106,19 @@ class NetworkDoorModelsDaemonTest {
         assertEquals(row.getValue("display_name").jsonPrimitive.content, model.label)
         assertEquals(200_000L, row.getValue("max_input_tokens").jsonPrimitive.long)
         assertEquals(200_000L, model.contextWindow)
+    }
+
+    @Test
+    fun `an OpenAI client pointed at this machine's door reads the same list in OpenAI's shape`() {
+        val asked = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$share/door/v1/models")).GET().build()
+        val answer = http.send(asked, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, answer.statusCode(), answer.body())
+        val body = json.parseToJsonElement(answer.body()).jsonObject
+        assertEquals("list", body.getValue("object").jsonPrimitive.content)
+        val row = body.getValue("data").jsonArray.single().jsonObject
+        assertEquals("claude-alpha--alpha-1", row.getValue("id").jsonPrimitive.content)
+        assertEquals("model", row.getValue("object").jsonPrimitive.content)
+        assertEquals("alpha", row.getValue("owned_by").jsonPrimitive.content)
+        assertTrue(row.getValue("created").jsonPrimitive.long > 0)
     }
 }

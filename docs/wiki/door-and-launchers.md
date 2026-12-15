@@ -43,19 +43,23 @@ A launch with `--model` uses that selection for the session. Otherwise plain `cl
 
 On the local gateway, Claude Code discovers its list from `GET /door/v1/models`. Local gateway launches, including legacy head commands that use the gateway, don't install a picker list or tier variables. Signed-in providers (including ChatGPT, Grok, Kimi and Muse) offer their models under their provider's model names, with `splice · <provider>` at the end of each description. Sign-ins and sign-outs reach the next listing without a daemon restart. API-backed providers such as OpenRouter and local servers also appear: the picker shows their declared models, or their discovered models when none are declared. Of those, each provider's [serving mode](#which-models-a-provider-lists-latest-all-custom) decides which the list shows; by default it is the newest model of each family. A served model need not be in the picker to be selected with `--model`.
 
-What the terminal's `GET /door/v1/models` returns, in Anthropic's model-list shape:
+What the terminal's `GET /door/v1/models` returns, in Anthropic's model-list shape and OpenAI's at once, so an Anthropic SDK and an OpenAI SDK pointed at the door both read it:
 
 ```json
 {
+  "object": "list",
   "data": [
-    { "type": "model", "id": "claude-codex--gpt-6.2-sol", "display_name": "GPT-6.2 Sol",
-      "description": "… · splice · codex", "created_at": "2026-11-19T00:00:00Z" }
+    { "id": "claude-codex--gpt-6.2-sol", "display_name": "GPT-6.2 Sol",
+      "description": "… · splice · codex", "type": "model", "object": "model",
+      "created": 1795046400, "created_at": "2026-11-19T00:00:00Z", "owned_by": "codex" }
   ],
   "has_more": false,
   "first_id": "claude-codex--gpt-6.2-sol",
   "last_id": "claude-codex--gpt-6.2-sol"
 }
 ```
+
+Anthropic's clients read `data`, `has_more`, `first_id`, `last_id` and each row's `type`, `id`, `display_name` and `created_at`; OpenAI's read `object` and each row's `object`, `id`, `created` and `owned_by`. A row keeps the `created`, `created_at` and `owned_by` its provider published; where it published none, `owned_by` is the provider that runs the model. Every list the door gives (Desktop's discovery, another machine's, a team's) has the same shape.
 
 `limit` (1 to 1000, default 1000) and `after_id` page the list. A Claude model is listed by its own id (`claude-opus-5-5`) when the gateway would route that id to the same row; every other model is listed by its selector. Claude Code drops a listed id that names neither `claude` nor `anthropic`, so splice puts `claude-` in front of a selector that lacks both. Claude Desktop's key gets the same models from the same path with Desktop's extra fields (reasoning options, 1M support, family tier); see [Claude Desktop](claude-desktop.md).
 

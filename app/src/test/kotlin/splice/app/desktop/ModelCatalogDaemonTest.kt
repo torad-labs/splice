@@ -13,9 +13,11 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -34,6 +36,7 @@ import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.Executors
 
 /** An Anthropic Messages provider whose model list is [listing], as its `/v1/models` publishes it. */
@@ -126,6 +129,11 @@ class ModelCatalogDaemonTest {
         assertEquals(rows.map { it.str("display_name") }, listed.map { it.str("display_name") })
         assertEquals(listed, get(terminal, "/desktop/v1/models").getValue("data").jsonArray.map { it.jsonObject })
 
+        // Each list is one body an Anthropic client and an OpenAI client both read, whoever's key asks for it.
+        readByBoth(discovery)
+        readByBoth(get(terminal, "/door/v1/models"))
+        assertEquals(listOf("anthropic", "xai", "xai"), rows.map { it.str("owned_by") })
+
         providerFacts(rows)
 
         // The file and /api/models are the same snapshot, and the file holds no credential.
@@ -141,6 +149,25 @@ class ModelCatalogDaemonTest {
         assertTrue(desktop.all { splice.core.model.ClientModelNames.kept(it.str("model")) })
         val picker = get(mgmt, "/api/claude").getValue("models").jsonArray.map { it.jsonObject }
         assertEquals(rows.map { it.str("display_name") }, picker.map { it.str("label") })
+    }
+
+    /** [list] carries what Anthropic's SDKs read of a model list (`data`, `has_more`, `first_id`, `last_id`, and each
+     *  row's `type`, `id`, `display_name` and RFC 3339 `created_at`) and what OpenAI's read (`object: "list"`, and each
+     *  row's `object`, `id`, Unix `created` and `owned_by`). */
+    private fun readByBoth(list: JsonObject) {
+        val rows = list.getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals("list", list.str("object"))
+        assertEquals(JsonPrimitive(false), list["has_more"])
+        assertEquals(rows.first().str("id"), list.str("first_id"))
+        assertEquals(rows.last().str("id"), list.str("last_id"))
+        rows.forEach { row ->
+            assertEquals("model", row.str("type"), "$row")
+            assertEquals("model", row.str("object"), "$row")
+            assertTrue(row.str("display_name").isNotBlank(), "$row")
+            assertTrue(Instant.parse(row.str("created_at")).epochSecond > 0, "$row")
+            assertTrue(row.getValue("created").jsonPrimitive.let { !it.isString && it.long > 0 }, "$row")
+            assertTrue(row.getValue("owned_by").jsonPrimitive.isString, "$row")
+        }
     }
 
     /** Every provider's own facts, as its discovery row carries them. */

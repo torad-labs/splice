@@ -27,7 +27,7 @@ internal class GatewayModels {
         val byId = catalog.desktop.associate { it.desktopId to aliases.of(it) }
         return catalog.picker().map { row ->
             val id = discovery.idOf(row.model)
-            GatewayModel(id, row.label, row.described, byId[row.model].orEmpty())
+            GatewayModel(id, row.label, row.described, byId[row.model].orEmpty(), row.command)
         }
     }
 

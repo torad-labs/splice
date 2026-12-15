@@ -7,22 +7,26 @@
 package splice.client.desktop
 
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.model.ModelListWire
 
-/** One model a gateway lists: the id a turn names it by, its name in `/model`, the line under it, and every other
- *  spelling that resolves to [id] (old prefixes, un-shortened readable names, raw backend ids). */
+/** One model a gateway lists: the id a turn names it by, its name in `/model`, the line under it, every other
+ *  spelling that resolves to [id] (old prefixes, un-shortened readable names, raw backend ids), and the provider that
+ *  runs it, which an OpenAI client reads as its `owned_by`. */
 public data class GatewayModel(
     val id: String,
     val displayName: String,
     val description: String,
     val aliases: List<String> = emptyList(),
+    val provider: String = "",
 )
 
 public class GatewayDiscovery {
+    private val listed = ModelListWire()
+
     /** Whether Claude Code keeps a discovered [id]: it contains `claude` or `anthropic`, in any case. */
     public fun keeps(id: String): Boolean = KEPT.containsMatchIn(id)
 
@@ -39,27 +43,23 @@ public class GatewayDiscovery {
     /** The line `/model` shows under a row of [command]'s head. */
     public fun description(command: String): String = "splice · $command"
 
-    /** One page of [models], in Anthropic's own /v1/models shape: at most [limit] rows (1 to [GATEWAY_MAX_LIMIT]),
-     *  after the row whose id is [afterId] when it names one. */
+    /** One page of [models], in Anthropic's /v1/models shape and OpenAI's at once (ModelListWire): at most [limit]
+     *  rows (1 to [GATEWAY_MAX_LIMIT]), after the row whose id is [afterId] when it names one. */
     public fun page(models: List<GatewayModel>, limit: Int?, afterId: String?): JsonObject {
         val from = afterId?.let { id -> models.indexOfFirst { it.id == id } + 1 } ?: 0
         val size = (limit ?: GATEWAY_MAX_LIMIT).coerceIn(1, GATEWAY_MAX_LIMIT)
         val rows = models.drop(from).take(size)
-        return buildJsonObject {
-            put("data", JsonArray(rows.map(::row)))
-            put("has_more", from + rows.size < models.size)
-            put("first_id", rows.firstOrNull()?.let { JsonPrimitive(it.id) } ?: JsonNull)
-            put("last_id", rows.lastOrNull()?.let { JsonPrimitive(it.id) } ?: JsonNull)
-        }
+        return listed.page(rows.map(::row), hasMore = from + rows.size < models.size)
     }
 
-    private fun row(model: GatewayModel): JsonObject = buildJsonObject {
-        put("type", "model")
-        put("id", model.id)
-        put("display_name", model.displayName)
-        put("description", model.description)
-        put("created_at", CREATED_AT)
-        if (model.aliases.isNotEmpty()) put("aliases", JsonArray(model.aliases.map(::JsonPrimitive)))
+    private fun row(model: GatewayModel): JsonObject {
+        val fields = buildJsonObject {
+            put("id", model.id)
+            put("display_name", model.displayName)
+            put("description", model.description)
+            if (model.aliases.isNotEmpty()) put("aliases", JsonArray(model.aliases.map(::JsonPrimitive)))
+        }
+        return listed.row(fields, model.provider)
     }
 }
 
@@ -71,6 +71,3 @@ private val KEPT = Regex("claude|anthropic", RegexOption.IGNORE_CASE)
 
 // What a selector Claude Code would drop is listed with, so it keeps it.
 private const val LISTED_PREFIX = "claude-"
-
-// Every row's `created_at`: Anthropic's shape asks for an RFC 3339 time, and Claude Code reads none of it.
-private const val CREATED_AT = "2026-11-19T00:00:00Z"

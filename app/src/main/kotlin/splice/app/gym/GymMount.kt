@@ -27,6 +27,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
+import splice.core.turn.GYM_EPISODE_FIELD
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.http.ClientConnectionClose
@@ -35,7 +36,6 @@ import java.io.IOException
 import java.nio.charset.CharacterCodingException
 
 private const val GYM_REQUESTS = "/api/gym/requests/v1"
-private const val EPISODE = "episode_id"
 private val ndjson = ContentType.parse("application/x-ndjson")
 
 internal class GymMount(private val grants: GymGrants, private val guard: ControlGuard) {
@@ -109,7 +109,7 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
     }
 
     private suspend fun stream(call: RoutingCall) {
-        val episode = grants.find(call.parameters[EPISODE].orEmpty()) ?: return missing(call)
+        val episode = grants.find(call.parameters[GYM_EPISODE_FIELD].orEmpty()) ?: return missing(call)
         val drained = episode.subscribe() ?: return error(call, HttpStatusCode.Conflict, "stream_unavailable")
         try {
             call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -122,20 +122,20 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
     }
 
     private suspend fun close(call: ApplicationCall) {
-        val episode = grants.find(call.parameters[EPISODE].orEmpty()) ?: return missing(call)
+        val episode = grants.find(call.parameters[GYM_EPISODE_FIELD].orEmpty()) ?: return missing(call)
         if (!episode.close()) return error(call, HttpStatusCode.Conflict, "not_open")
         receipt(call, episode.stream.episode, "closed")
     }
 
     private suspend fun revoke(call: ApplicationCall) {
-        val id = call.parameters[EPISODE].orEmpty()
+        val id = call.parameters[GYM_EPISODE_FIELD].orEmpty()
         if (!grants.revoke(id)) return missing(call)
         receipt(call, id, "revoked")
     }
 
     private suspend fun receipt(call: ApplicationCall, id: String, status: String) {
         val body = buildJsonObject {
-            put(EPISODE, id)
+            put(GYM_EPISODE_FIELD, id)
             put("status", status)
         }
         reply(call, HttpStatusCode.OK, body)

@@ -6,12 +6,11 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.turn.GYM_SCHEMA
 import splice.core.turn.GymOutcome
 import splice.core.turn.GymTransport
 import splice.core.turn.ObservedUsage
 import java.util.UUID
-
-internal const val GYM_SCHEMA = "splice.gym-requests.v1"
 
 // Reserve one of the v1 reader's 262144 records for the terminal.
 internal const val MAX_DATA = 262_143
@@ -23,10 +22,10 @@ internal const val MAX_UPSTREAM = MAX_DATA - 2
 internal const val GYM_LINE_BYTES = 16 * 1024
 
 // Largest integer that remains exact for JavaScript consumers.
-private const val MAX_SAFE = 9_007_199_254_740_991L
+internal const val MAX_SAFE = 9_007_199_254_740_991L
 
 // HTTP status codes end at the last server error.
-private const val LAST_STATUS = 599
+internal const val LAST_STATUS = 599
 
 internal data class GymStream(val run: String, val episode: String, val epoch: String) {
     fun fields(target: JsonObjectBuilder): Unit = with(target) {

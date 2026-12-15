@@ -7,22 +7,31 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.turn.GYM_EPISODE_FIELD
+import splice.core.turn.GYM_SCHEMA
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.HttpURLConnection
 import java.nio.charset.CharacterCodingException
 
-internal const val GYM_SCHEMA = "splice.gym-requests.v1"
-private const val EPISODE = "episode_id"
-private const val COMMAND = "command"
+private const val GYM_COMMAND = "command"
 private const val INGRESS = "ingress"
-private const val REASON = "reason"
+private const val GYM_REASON = "reason"
 
 internal object GymControlWire {
     // The daemon accepts only lowercase RFC 4122 version 4 IDs, including in path segments.
     val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-    val receiptFields = setOf("schema", "run_id", EPISODE, "producer_epoch", "proof", INGRESS, "supported", REASON)
-    val mutationFields = setOf(EPISODE, "status")
+    val receiptFields = setOf(
+        "schema",
+        "run_id",
+        GYM_EPISODE_FIELD,
+        "producer_epoch",
+        "proof",
+        INGRESS,
+        "supported",
+        GYM_REASON,
+    )
+    val mutationFields = setOf(GYM_EPISODE_FIELD, "status")
     val code = Regex("[a-z][a-z0-9_]{0,63}")
     val proof = Regex("[A-Za-z0-9_-]+")
 
@@ -33,14 +42,14 @@ internal object GymControlWire {
 
     fun enrollment(request: GymEnrollRequest): JsonObject = buildJsonObject {
         put("run_id", request.identity.runId)
-        put(EPISODE, request.identity.episodeId)
+        put(GYM_EPISODE_FIELD, request.identity.episodeId)
         put("launcher_pid", request.launcherPid)
         put(INGRESS, request.ingress)
         put("session_id", request.identity.sessionId)
         put("launch_owner", request.identity.launchOwner)
         put("key_id", request.principal.keyId)
         put("person", request.principal.person)
-        put(COMMAND, request.principal.command)
+        put(GYM_COMMAND, request.principal.command)
         put("queue_capacity", request.queueCapacity)
     }
 
@@ -74,7 +83,7 @@ internal class GymControlResponse(
     private fun eligible(command: String): GymKeyVerifyReply.Eligible? {
         val id = text("key_id")
         val person = text("person")
-        if (text(COMMAND) != command) return null
+        if (text(GYM_COMMAND) != command) return null
         if (id == null || person == null) return null
         return GymKeyVerifyReply.Eligible(id, person, command)
     }
@@ -105,21 +114,21 @@ internal class GymControlResponse(
         body?.keys == GymControlWire.receiptFields,
         text("schema") == GYM_SCHEMA,
         text("run_id") == request.identity.runId,
-        text(EPISODE) == request.identity.episodeId,
+        text(GYM_EPISODE_FIELD) == request.identity.episodeId,
         text(INGRESS) == request.ingress,
         GymControlWire.uuid.matches(request.identity.runId),
         GymControlWire.uuid.matches(request.identity.episodeId),
     ).all { it }
 
     private fun validSupport(): Boolean = when (flag("supported")) {
-        true -> body?.get(REASON) == JsonNull
+        true -> body?.get(GYM_REASON) == JsonNull
         false -> reason() != null
         null -> false
     }
 
     fun mutation(episodeId: String, expected: String): GymMutationReply = when (status) {
         HttpURLConnection.HTTP_OK -> {
-            val matching = text(EPISODE) == episodeId && text("status") == expected
+            val matching = text(GYM_EPISODE_FIELD) == episodeId && text("status") == expected
             if (matching && body?.keys == GymControlWire.mutationFields) {
                 GymMutationReply.Ok(episodeId, expected)
             } else {
@@ -134,7 +143,7 @@ internal class GymControlResponse(
     private fun flag(field: String): Boolean? =
         (body?.get(field) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
-    private fun reason(): String? = text(REASON)?.takeIf(GymControlWire.code::matches)
+    private fun reason(): String? = text(GYM_REASON)?.takeIf(GymControlWire.code::matches)
 
     private fun text(field: String): String? = JsonScalars.strIfString(body?.get(field))
         .takeUnless { it.isBlank() || it.any(Char::isISOControl) }

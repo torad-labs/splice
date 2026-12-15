@@ -24,10 +24,10 @@ import java.util.UUID
 private const val PROOF_BYTES = 32
 
 // The v1 reader joins at most this many decisions per episode.
-private const val MAX_DECISION = 4096
+internal const val MAX_DECISION = 4096
 
 // Physical sends per decision in v1; provider retries are separate.
-private const val MAX_ATTEMPT = 4
+internal const val MAX_ATTEMPT = 4
 private val ordinal = Regex("[1-9][0-9]{0,3}")
 
 internal class GymGrant(

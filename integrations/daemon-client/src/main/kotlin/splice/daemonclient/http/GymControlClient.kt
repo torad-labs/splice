@@ -32,7 +32,7 @@ private const val CONTROL_MS = 5_000L
 private const val MUTATION_MS = 15_000L
 
 // why: a control reply fits in a single Gym v1 record, even when the daemon refuses a stream.
-private const val MAX_REPLY_BYTES = 16_384
+private const val GYM_CONTROL_REPLY_BYTES = 16_384
 
 private const val JSON = "application/json"
 private const val NDJSON = "application/x-ndjson"
@@ -83,7 +83,11 @@ public class GymControlClient(port: Int, private val mgmtKey: String) : AutoClos
     public fun openStream(episodeId: String): GymStreamOpenReply = exchange(
         failed = { GymStreamOpenReply.TransportFailure(detail(it)) },
     ) {
-        val request = request("${GymControlWire.episode(episodeId)}/stream", NDJSON).GET().build()
+        // Bound only the handshake. ofInputStream completes at headers, before the first (possibly silent) turn.
+        val request = request("${GymControlWire.episode(episodeId)}/stream", NDJSON)
+            .timeout(Duration.ofMillis(CONTROL_MS))
+            .GET()
+            .build()
         val response = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
         if (response.statusCode() == HttpURLConnection.HTTP_OK) {
             val stream = GymEventStream(response.body(), streams)
@@ -165,8 +169,8 @@ public class GymControlClient(port: Int, private val mgmtKey: String) : AutoClos
     private fun boundedBody(body: InputStream, timeout: Long): JsonObject? {
         val deadline = timer.schedule({ body.close() }, timeout, TimeUnit.MILLISECONDS)
         return try {
-            val bytes = body.readNBytes(MAX_REPLY_BYTES + 1)
-            bytes.takeIf { it.size <= MAX_REPLY_BYTES }?.let(GymControlWire::parse)
+            val bytes = body.readNBytes(GYM_CONTROL_REPLY_BYTES + 1)
+            bytes.takeIf { it.size <= GYM_CONTROL_REPLY_BYTES }?.let(GymControlWire::parse)
         } finally {
             deadline.cancel(false)
         }

@@ -14,6 +14,18 @@ import java.nio.file.Path
 class CliExitCodeTest {
 
     @Test
+    fun `gym help does not load a native library and malformed supervision exits two`() {
+        assertHelp(arrayOf("gym", "--help"))
+        assertHelp(arrayOf("gym", "supervise", "--help"))
+        val err = stderrOf {
+            assertEquals(2, runCli(arrayOf("gym")))
+            assertEquals(2, runCli(arrayOf("gym", "supervise", "--unknown", "untrusted-value")))
+        }
+        assertTrue("usage: splice gym supervise" in err)
+        assertFalse("untrusted-value" in err)
+    }
+
+    @Test
     fun `unknown commands return usage exit code`() {
         assertEquals(2, runCli(arrayOf("definitely-not-a-command")))
     }

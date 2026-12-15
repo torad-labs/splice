@@ -1,5 +1,7 @@
 package splice.daemonclient.http
 
+import splice.core.turn.GYM_SCHEMA
+
 /** Only the verified identity travels on to enrollment, never the native key. */
 public sealed class GymKeyVerifyReply {
     public data class Eligible(

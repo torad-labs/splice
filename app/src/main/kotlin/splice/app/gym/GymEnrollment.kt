@@ -8,10 +8,10 @@ import splice.core.util.JsonScalars
 import splice.server.caller.GymPrincipal
 
 // Absorb ordinary bursts without allocating the maximum queue for every episode.
-private const val DEFAULT_EPISODE_CAPACITY = 1024L
+internal const val DEFAULT_EPISODE_CAPACITY = 1024L
 
 // Bound retained tickets even for a management client that never reads.
-private const val MAX_CAPACITY = 4096L
+internal const val MAX_CAPACITY = 4096L
 
 // Allow opaque owner and account identifiers, not arbitrary documents.
 private const val MAX_BINDING_LENGTH = 256

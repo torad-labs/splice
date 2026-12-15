@@ -11,6 +11,13 @@ class CommandParserTest {
     private val parser = CommandParser()
 
     @Test
+    fun `gym forwards only child help past the argument boundary`() {
+        val words = listOf("supervise", "--", "run-model", "--help")
+        assertEquals(Command.Gym(words), parser.parse((listOf("gym") + words).toTypedArray()))
+        assertNull(parser.parse(arrayOf("gym", "supervise", "--help")))
+    }
+
+    @Test
     fun `internal ownership protocols reject incomplete or malformed declarations`() {
         val valid = arrayOf("record-launch", "42", "fixture", "http://127.0.0.1:3101", "session", "other")
         org.junit.jupiter.api.Assertions.assertTrue(parser.parse(valid) is LaunchOwnerCommand)

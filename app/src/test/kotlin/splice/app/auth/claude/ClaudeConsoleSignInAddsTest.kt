@@ -96,12 +96,19 @@ private val FAKE_CLAUDE = """
     set -- ¤(cat "¤(dirname "¤0")/plan")
     step="¤1"; account="¤2"
     dir="¤{CLAUDE_CONFIG_DIR:-¤HOME/.claude}"
+    if [ "¤step" != paste ]; then
+      mkdir -p "¤dir"
+      printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
+      printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    fi
     echo "Opening your browser to sign in."
     echo "https://claude.com/cai/oauth/authorize?code=true&fixture=1"
-    if [ "¤step" = paste ]; then IFS= read -r account || exit 1; fi
-    mkdir -p "¤dir"
-    printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
-    printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    if [ "¤step" = paste ]; then
+      IFS= read -r account || exit 1
+      mkdir -p "¤dir"
+      printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
+      printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    fi
     if [ "¤step" = fail ]; then exit 1; fi
     if [ "¤step" = wait ]; then exec sleep 120; fi
     exit 0

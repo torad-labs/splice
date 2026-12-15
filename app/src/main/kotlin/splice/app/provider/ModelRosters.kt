@@ -59,6 +59,7 @@ import splice.upstream.codemode.ProcessTicker
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -129,9 +130,9 @@ internal class ModelRosters(
     @Volatile
     var credentialChanged: CredentialChanged? = null
 
-    /** Told at each beat of the credential recheck, after it; null until the daemon wires it. */
-    @Volatile
-    var credentialBeat: CredentialBeat? = null
+    /** Told at each beat of the credential recheck, after it, in the order the daemon added them: what else changes in
+     *  a file the daemon is never told about is read again there (the door's logins, splice.toml's windows). */
+    val credentialBeats: MutableList<CredentialBeat> = CopyOnWriteArrayList()
 
     /** Each head's last fallback line: a later ask says it again only when it changed. A head that answers the
      *  same way every time (a local runtime with discovery off, a signed-out head) printed its line at every refresh
@@ -187,7 +188,7 @@ internal class ModelRosters(
     }
 
     /** Start after the initial [resolve]: the roster timer (RosterRefreshSchedule), and the recheck of every head's
-     *  credential, with [credentialBeat] on its beat. Cancelling the daemon scope stops both. */
+     *  credential, with [credentialBeats] on its beat. Cancelling the daemon scope stops both. */
     fun start(
         scope: CoroutineScope,
         heads: Map<String, ProviderConfig>,
@@ -196,7 +197,11 @@ internal class ModelRosters(
         launch {
             while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {
                 recheck(heads)
-                credentialBeat?.beat()
+                // One beat that fails is recorded and the others still run; the recheck goes on at the next beat.
+                credentialBeats.forEach { beat ->
+                    Cancellables.runCatchingBestEffort { beat.beat() }
+                        .onFailure { HandledFailures.record("provider.model_rosters.credential_beat", it, log) }
+                }
             }
         }
         val schedule = RosterRefreshSchedule(heads, firstModels, misses.heads)

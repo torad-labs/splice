@@ -40,6 +40,7 @@ import splice.app.mods.mcp.ModMcp
 import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.mods.run.ModCallRows
 import splice.app.provider.ClaudeAccountWiring
+import splice.app.provider.CredentialBeat
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
@@ -128,7 +129,12 @@ internal class ControlPlane(
             EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
             poolCatalogRosters,
         ),
-    )
+    ).also { rosters ->
+        // splice.toml's context windows are read again when something reads a catalog (TopologyWindows). A door nothing
+        // reads would keep the windows of before in the published catalog and Desktop's list, so the credential beat
+        // reads the file too: an edit is published within a beat, and a beat with no edit costs a stat of one file.
+        topology.running?.let { running -> rosters.credentialBeats += CredentialBeat { running.stale() } }
+    }
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).
     // probeScope is the daemon's OWN scope — ProviderAssembly must receive the SAME instance

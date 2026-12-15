@@ -212,7 +212,7 @@ internal class DaemonDesktop(
         }
         // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
         // provider, said every provider signed in had drifted, and published a second time.
-        rosters.credentialBeat = CredentialBeat {
+        rosters.credentialBeats += CredentialBeat {
             said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)

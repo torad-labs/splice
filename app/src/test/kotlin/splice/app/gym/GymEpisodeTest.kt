@@ -141,6 +141,5 @@ class GymEpisodeTest {
         } finally {
             process.destroyForcibly().waitFor()
         }
-        Unit
     }
 }

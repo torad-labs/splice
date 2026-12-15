@@ -15,6 +15,7 @@ import splice.core.topology.ServerConfig
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.HttpListenerThreads
+import splice.server.caller.NativeGym
 import splice.server.load.ServerLoad
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit

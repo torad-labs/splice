@@ -80,6 +80,7 @@ import splice.core.wire.HttpStatus
 import splice.server.caller.AdminAccess
 import splice.server.caller.ClientAddresses
 import splice.server.caller.KeyAdmission
+import splice.server.caller.NativeGym
 import splice.server.client.ClientCheckins
 import splice.server.client.ClientMinimum
 import splice.server.load.DrainGate

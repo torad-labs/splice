@@ -16,6 +16,7 @@ import splice.http.listen.AdoptedBootstrap
 import splice.server.audit.ServerAudit
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
+import splice.server.caller.NativeGym
 import splice.server.load.ServerLoad
 import splice.server.metrics.MetricPeople
 import splice.server.metrics.ServerMetrics

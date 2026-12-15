@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import splice.core.util.JsonScalars
-import splice.server.GymPrincipal
+import splice.server.caller.GymPrincipal
 
 // Absorb ordinary bursts without allocating the maximum queue for every episode.
 private const val DEFAULT_EPISODE_CAPACITY = 1024L

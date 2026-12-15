@@ -14,7 +14,7 @@ import splice.core.turn.GymHeaders
 import splice.core.turn.GymRequestObservation
 import splice.head.observe.ObservedCredentials
 import splice.launch.LaunchNotice
-import splice.server.GymPrincipal
+import splice.server.caller.GymPrincipal
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64

@@ -8,11 +8,10 @@ import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.pool.UpstreamPool
-import splice.core.turn.GymHeaders
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
-import splice.server.caller.ON_BEHALF_OF_HEADER
+import splice.server.caller.NativeGym
 import splice.server.caller.TurnIdentity
 import splice.server.client.ClientMinimum
 import splice.server.client.OpenAiNotice
@@ -193,20 +192,15 @@ internal class OpenAiRoute(
         override suspend fun relay(turn: LedgerTurn) {
             val chat = parsed ?: readChat() ?: return
             val observed = gym?.begin(call, asked)?.let { chat.copy(gym = it) } ?: chat
-            turn.chat = observed
+            if (observed.gym != null) turn.chat = observed
             relayed(call, asked, api, NativeRelay(observed, turn, placement))
         }
     }
 
     private suspend fun headers(call: ApplicationCall, asked: Asked): OutwardHeaders {
         val own = withContext(io) { asked.endpoint.server.headers() }
-        // This header is the listener's authority, not a provider header, even if configured to ride.
-        val forwarded = asked.endpoint.forwarded.filterNot(::reservedActor)
-        return bound.headers(call, forwarded, own.filterKeys { !reservedActor(it) })
+        return bound.headers(call, asked.endpoint.forwarded, own)
     }
-
-    private fun reservedActor(name: String): Boolean =
-        GymHeaders.reserved(name) || name.equals(ON_BEHALF_OF_HEADER, ignoreCase = true)
 }
 
 private const val CHAT_API = "/chat/completions"

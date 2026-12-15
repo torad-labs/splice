@@ -8,9 +8,9 @@ import splice.core.turn.GymHeaders
 import splice.core.turn.GymRequestObservation
 import splice.head.observe.GymDoor
 import splice.launch.LaunchNotice
-import splice.server.GymPrincipal
-import splice.server.NativeGym
-import splice.server.NativeGymAdmission
+import splice.server.caller.GymPrincipal
+import splice.server.caller.NativeGym
+import splice.server.caller.NativeGymAdmission
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 

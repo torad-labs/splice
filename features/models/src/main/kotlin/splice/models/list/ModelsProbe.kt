@@ -18,6 +18,10 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
+import splice.models.list.RosterMiss.CREDENTIAL
+import splice.models.list.RosterMiss.ENDPOINT
+import splice.models.list.RosterMiss.NOT_ASKED
+import splice.models.list.RosterMiss.NOT_A_LIST
 import java.time.Instant
 
 // Why a provider that forwards the caller's own Claude login is not asked, before the URL it would have asked.
@@ -75,7 +79,7 @@ internal class ModelsProbe(
      *  answer is the endpoint's own, and the next account would be given the same. */
     private fun held(key: String, provider: ProviderConfig, url: String, asked: String): UpstreamRoster {
         val logins = credentials.heldLogins(key)
-        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url)
+        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
         val refusals = mutableListOf<Int>()
         for (login in logins) {
             val answer = http(asked, headers(provider, null) + login.headers)
@@ -85,7 +89,7 @@ internal class ModelsProbe(
             login.refused()
             refusals += answer.status
         }
-        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals))
+        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL)
     }
 
     /** The line when every added account it was asked with is refused: how many it was asked with, since an expired
@@ -112,14 +116,17 @@ internal class ModelsProbe(
         // red on any box where one of three local packs is up.
         is ModelsAnswer.NotListening ->
             if (provider.isLocal) {
-                UpstreamRoster.Unpublished("nothing answers at $url; this local runtime is not running")
+                UpstreamRoster.Unpublished("nothing answers at $url; this local runtime is not running", ENDPOINT)
             } else {
-                UpstreamRoster.Unreadable("nothing answers at $url")
+                UpstreamRoster.Unreadable("nothing answers at $url", ENDPOINT)
             }
         // NOT routed through the local branch above: a URL that does not parse or a TLS failure is a
         // fault whether the endpoint is on this machine or not, and "not running" would send the
         // operator to restart a process that is already up.
-        is ModelsAnswer.Failed -> UpstreamRoster.Unreadable("$url could not be asked: ${answer.detail}")
+        is ModelsAnswer.Failed -> UpstreamRoster.Unreadable(
+            "$url could not be asked: ${answer.detail}",
+            if (answer.sent) ENDPOINT else NOT_ASKED,
+        )
     }
 
     private fun served(
@@ -130,13 +137,23 @@ internal class ModelsProbe(
         held: Boolean,
     ): UpstreamRoster = when {
         answer.status == HttpStatus.OK -> parser.parse(answer.body, url)
-        !refuses(answer.status) -> UpstreamRoster.Unreadable("HTTP ${answer.status} from $url")
+        !refuses(answer.status) ->
+            UpstreamRoster.Unreadable("HTTP ${answer.status} from $url", statusMiss(answer.status))
         held -> UpstreamRoster.Unreadable(
             "$url refused the stored credential (HTTP ${answer.status}); ${fix(provider, key)}",
+            CREDENTIAL,
         )
         else -> UpstreamRoster.Unreadable(
             "$url wants a credential and splice holds none for '$key' (${provider.auth.kind}); ${fix(provider, key)}",
+            CREDENTIAL,
         )
+    }
+
+    /** A status that says the endpoint cannot answer now (failing, overloaded, rate-limited) is one asking again can
+     *  get past; any other is the answer it gives every time it is asked. */
+    private fun statusMiss(status: Int): RosterMiss = when {
+        status == HttpStatus.TOO_MANY_REQUESTS || status >= HttpStatus.INTERNAL_SERVER_ERROR -> ENDPOINT
+        else -> NOT_A_LIST
     }
 
     /** The remedy for a refused stored credential. An OAuth token past its expiry is refreshed by the

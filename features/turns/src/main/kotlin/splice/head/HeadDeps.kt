@@ -177,13 +177,13 @@ public data class HeadDeps(
         val held: HeldLogins = HeldLogins { true },
     )
 
-    /** A head's model list, as a turn waits on it: the list its provider gives the credential the turn will be sent
-     *  with. A sign-in lands as a file the daemon is never told of, so without the wait a turn sent the moment after
-     *  one would be prepared from the previous credential's list, and code mode, which that list marks, would miss
-     *  the first turn after sign-in (fix 3, Oct 27). */
+    /** A head's model list, as a turn waits on it after a sign-in: the list its provider gives the credential that
+     *  sign-in left. A sign-in lands as a file the daemon is never told of, so without the wait a turn sent the moment
+     *  after one would be prepared from the list asked with no credential, and code mode, which that list marks, would
+     *  miss the first turn after sign-in (fix 3, Oct 27). */
     public fun interface CurrentModels {
-        /** Returns at once while the list already follows the head's credential; otherwise once the list was asked
-         *  again, with its answer or, when none comes, the list the head keeps. */
+        /** Returns at once unless the list was asked with no credential and a sign-in has landed since; then once the
+         *  list was asked again, with its answer or, when none comes, the list the head keeps. */
         public suspend fun await()
     }
 

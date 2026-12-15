@@ -22,6 +22,7 @@ import splice.core.util.EnvReader
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelsProbe
 import splice.models.list.ProbedProvider
+import splice.models.list.RosterMiss
 import splice.models.list.UpstreamModel
 import splice.models.list.UpstreamRoster
 
@@ -37,8 +38,9 @@ public sealed class Discovery {
     ) : Discovery()
 
     /** No list this time: [reason], in the operator's terms. [url] is where it was asked, or null
-     *  when it was not asked at all. */
-    public data class Unavailable(val url: String?, val reason: String) : Discovery()
+     *  when it was not asked at all. [miss] says what can bring the list: only an endpoint that did
+     *  not answer ([RosterMiss.ENDPOINT]) is worth asking again before the next refresh. */
+    public data class Unavailable(val url: String?, val reason: String, val miss: RosterMiss) : Discovery()
 }
 
 public class ModelDiscovery(credentials: ModelCredentialSource) {
@@ -49,10 +51,10 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
     public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
         // Hosted pickers can exclude every row without disabling runtime facts such as Codex service tiers.
         if (provider.isLocal && !provider.discovery.enabled(provider)) {
-            return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+            return Discovery.Unavailable(null, LOCAL_NOT_ASKED, RosterMiss.NOT_ASKED)
         }
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
-            return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
+            return Discovery.Unavailable(null, NO_STATIC_BASE_URL, RosterMiss.NOT_ASKED)
         }
         return answer(probe.probe(key, provider, env))
     }
@@ -67,8 +69,8 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
                 metadata = roster.models.filter { it.id.isNotBlank() }.map(DiscoveryFacts::metadata),
             )
         }
-        is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason)
-        is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail)
+        is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason, roster.miss)
+        is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail, roster.miss)
     }
 }
 

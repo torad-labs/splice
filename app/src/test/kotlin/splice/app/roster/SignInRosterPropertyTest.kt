@@ -1,9 +1,10 @@
 // Fix 3's property, over generated histories: a head's model list is the one the backend gave the credential it was
-// last asked with. Its sign-in is read again on every recheck and when a turn arrives, so a new credential (a sign-in,
-// another account's, a sign-out) is asked at the next recheck or before the next turn, whichever comes first, never
-// only at the hourly refresh; an unchanged credential is not asked again; and a list that cannot be fetched leaves the
-// last one standing, as the hourly refresh always has. Concurrent rounds and a sign-in landing between them converge
-// on the new account's list at the next recheck or turn.
+// last asked with. Its sign-in is read again on every recheck, so a new credential (a sign-in, another account's, a
+// sign-out) is asked at the next recheck, never only at the hourly refresh. A turn asks first only after a sign-in,
+// when the list was asked with no credential; any other change waits for the recheck, so a token's renewal never holds
+// a turn. An unchanged credential is not asked again, and a list that cannot be fetched leaves the last one standing,
+// as the hourly refresh always has. Concurrent rounds and a sign-in landing between them converge on the new
+// account's list at the next recheck, or at the next turn when no account was signed in before.
 package splice.app.roster
 
 import kotlinx.coroutines.coroutineScope
@@ -129,11 +130,12 @@ private class History(dir: Path, private val backend: ChatGptListBackend, privat
         if (onDisk != askedWith) asked()
     }
 
-    /** A turn arrives on the head with no recheck beat since the last step: what it waits for before it is admitted. */
+    /** A turn arrives on the head with no recheck beat since the last step: it waits for the list only when the list
+     *  was asked with no credential and a sign-in has landed since. */
     private suspend fun turn() {
         steps += "a turn arrives"
         rosters.awaitCurrent(CODEX_HEAD)
-        if (onDisk != askedWith) asked()
+        if (askedWith == null && onDisk != null) asked()
     }
 
     private suspend fun hourly() {
@@ -142,9 +144,11 @@ private class History(dir: Path, private val backend: ChatGptListBackend, privat
         asked()
     }
 
-    /** An hourly refresh, a recheck and a turn racing a sign-in, then one recheck or one turn: whatever order they ran
-     *  in, the list is the new account's. */
+    /** An hourly refresh, a recheck and a turn racing a sign-in, then one recheck, or one turn when nothing was signed
+     *  in before the race: whatever order they ran in, the list is the new account's. A turn settles it only then,
+     *  because the race leaves the list asked either with no credential or with the new one. */
     private suspend fun concurrent(step: Int) {
+        val signedOut = onDisk == null
         outage = false
         backend.listOutage = false
         val who = pick()
@@ -159,7 +163,7 @@ private class History(dir: Path, private val backend: ChatGptListBackend, privat
                 login.signIn(who, "$run-$step")
             }
         }
-        val settle = if (random.nextBoolean()) "recheck" else "turn"
+        val settle = if (signedOut && random.nextBoolean()) "turn" else "recheck"
         if (settle == "turn") rosters.awaitCurrent(CODEX_HEAD) else rosters.recheck(heads)
         steps += "list outage ends; hourly refresh, recheck and turn race $who's sign-in; $settle"
         onDisk = token

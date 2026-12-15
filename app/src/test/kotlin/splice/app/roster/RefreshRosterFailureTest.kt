@@ -17,6 +17,7 @@ import splice.core.topology.ProviderConfig
 import splice.models.discovery.Discovery
 import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
+import splice.models.list.RosterMiss
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -40,7 +41,7 @@ class RefreshRosterFailureTest {
             rosters.resolve(mapOf("synthetic" to provider))
             Files.delete(paths.modelRosterFile("synthetic"))
             logs.clear()
-            answer = Discovery.Unavailable(URL, "synthetic HTTP 503")
+            answer = Discovery.Unavailable(URL, "synthetic HTTP 503", RosterMiss.ENDPOINT)
 
             rosters.resolve(mapOf("synthetic" to provider))
 

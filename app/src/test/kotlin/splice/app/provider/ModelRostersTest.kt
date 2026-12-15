@@ -5,6 +5,7 @@ package splice.app.provider
 
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -18,10 +19,14 @@ import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
+import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.models.discovery.Discovery
+import splice.models.list.RosterMiss
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 private const val LIST_URL = "https://api.example.test/v1/models"
@@ -36,6 +41,9 @@ class ModelRostersTest {
     private val lines = mutableListOf<String>()
     private val log = LogSink { synchronized(lines) { lines += it } }
     private val chat = listOf(DiscoveredModel("m-chat", contextWindow = 256_000), DiscoveredModel("m-2"))
+
+    /** An endpoint that is down: asked again, it may answer. */
+    private val down = Discovery.Unavailable(LIST_URL, "HTTP 503", RosterMiss.ENDPOINT)
 
     // These sources answer in-process at once, so the deadline only has to outlast a loaded machine: at 200 ms,
     // three of four heads missed it during the Oct 25 pre-push, while the source that never answers still costs
@@ -52,7 +60,7 @@ class ModelRostersTest {
 
         // The vendor is down at the next start: the picker keeps what it served last, so a session on
         // a discovered model survives the restart.
-        val next = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Unavailable(LIST_URL, "HTTP 503") })
+        val next = rosters(tmp, HeadModelsSource { _, _ -> down })
         next.resolve(mapOf("xai" to provider))
         assertEquals(chat, next.forHead("xai"))
         assertTrue(lines.any { "HTTP 503" in it && "published last, kept on disk since" in it }, "$lines")
@@ -117,7 +125,8 @@ class ModelRostersTest {
     @Test
     fun `no answer and nothing kept is the declared rows, said once with where it asked`(@TempDir tmp: Path) =
         runBlocking {
-            val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Unavailable(LIST_URL, "HTTP 401") })
+            val refused = Discovery.Unavailable(LIST_URL, "HTTP 401", RosterMiss.CREDENTIAL)
+            val rosters = rosters(tmp, HeadModelsSource { _, _ -> refused })
             rosters.resolve(mapOf("xai" to provider))
             assertEquals(emptyList<DiscoveredModel>(), rosters.forHead("xai"))
             val said = "[xai] models: HTTP 401 (asked at $LIST_URL); " +
@@ -131,7 +140,7 @@ class ModelRostersTest {
     fun `a kept list from another endpoint is named, not used`(@TempDir tmp: Path) = runBlocking {
         rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, chat) }).resolve(mapOf("xai" to provider))
         val moved = provider.copy(modelsUrl = "https://moved.example.test/models")
-        val next = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Unavailable(null, "HTTP 503") })
+        val next = rosters(tmp, HeadModelsSource { _, _ -> down.copy(url = null) })
         next.resolve(mapOf("xai" to moved))
         assertEquals(emptyList<DiscoveredModel>(), next.forHead("xai"))
         assertTrue(lines.any { "the list kept was published at $LIST_URL" in it }, "$lines")
@@ -159,17 +168,15 @@ class ModelRostersTest {
     fun `an endpoint that did not answer is asked again a beat later, then less often, until it answers`(
         @TempDir tmp: Path,
     ) = runBlocking {
-        val answers = ArrayDeque<Discovery>(
-            listOf(
-                Discovery.Unavailable(LIST_URL, "HTTP 503"),
-                Discovery.Unavailable(LIST_URL, "HTTP 503"),
-                Discovery.Found(LIST_URL, chat),
-            ),
-        )
+        val answers = ArrayDeque<Discovery>(listOf(down, down, Discovery.Found(LIST_URL, chat)))
         val beat = HeldBeat()
-        val rosters = heldRosters(tmp, beat) {
-            synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
-        }
+        val rosters = heldRosters(
+            tmp,
+            beat,
+            HeadModelsSource { _, _ ->
+                synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
+            },
+        )
         val heads = mapOf("xai" to provider)
         rosters.resolve(heads)
         val loop = launch { rosters.start(this, heads).join() }
@@ -185,7 +192,7 @@ class ModelRostersTest {
     fun `an endpoint that stays down is asked a handful of times, then once per refresh`(@TempDir tmp: Path) =
         runBlocking {
             val beat = HeldBeat()
-            val rosters = heldRosters(tmp, beat) { Discovery.Unavailable(LIST_URL, "HTTP 503") }
+            val rosters = heldRosters(tmp, beat, HeadModelsSource { _, _ -> down })
             val heads = mapOf("xai" to provider)
             rosters.resolve(heads)
             val loop = launch { rosters.start(this, heads).join() }
@@ -198,13 +205,122 @@ class ModelRostersTest {
             loop.cancel()
         }
 
-    private fun heldRosters(tmp: Path, beat: HeldBeat, answer: () -> Discovery) = ModelRosters(
+    // Asked again a beat later, a signed-out head is refused again, a head with no list to ask for is still not asked,
+    // and an endpoint that answers with no list answers the same: none of them is asked before the refresh. A sign-in
+    // or a key reaches a signed-out head through the credential recheck, which rereads it every two seconds.
+    @Test
+    fun `a miss that asking again cannot fix is left to the refresh`(@TempDir tmp: Path) = runBlocking {
+        val missed = mapOf(
+            "signed-out" to Discovery.Unavailable(LIST_URL, "HTTP 401", RosterMiss.CREDENTIAL),
+            "local" to Discovery.Unavailable(null, "a local runtime lists the file it loaded", RosterMiss.NOT_ASKED),
+            "renamed" to Discovery.Unavailable(LIST_URL, "HTTP 404 from $LIST_URL", RosterMiss.NOT_A_LIST),
+        )
+        val beat = HeldBeat()
+        val rosters = heldRosters(tmp, beat, HeadModelsSource { key, _ -> missed.getValue(key) })
+        val heads = missed.keys.associateWith { provider }
+        rosters.resolve(heads)
+        val loop = launch { rosters.start(this, heads).join() }
+        assertEquals(900_000L, beat.waiting(), "nothing a retry can fix: the timer sleeps to the refresh")
+        assertEquals(900_000L, beat.beat(), "the refresh asks them all, and nothing is asked between refreshes")
+        loop.cancel()
+    }
+
+    // A sign-in's first ask runs on the credential recheck or a turn's wait, not the timer, which may be asleep until
+    // the refresh. A miss there ends that sleep, so the endpoint is asked again a beat after the miss, and the time
+    // already slept still counts toward the refresh.
+    @Test
+    fun `an endpoint miss found while the timer sleeps is asked a beat later, and the refresh keeps its time`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val now = AtomicLong(0L)
+        val credential = AtomicReference<String?>(null)
+        val answer = AtomicReference<Discovery>(Discovery.Found(LIST_URL, chat))
+        val beat = HeldBeat()
+        val credentialBeat = HeldBeat()
+        val rosters = heldRosters(
+            tmp,
+            beat,
+            CredentialSource(credential) { answer.get() },
+            credentialBeat,
+            ElapsedClock { now.get() },
+        )
+        val heads = mapOf("xai" to provider)
+        rosters.resolve(heads)
+        val loop = launch { rosters.start(this, heads).join() }
+        try {
+            // Bounded: a sleep the miss does not end waits for a beat this test never gives.
+            withTimeout(10.seconds) {
+                assertEquals(900_000L, beat.waiting(), "nothing live or missing: the timer sleeps to the refresh")
+                credentialBeat.waiting()
+
+                now.set(60_000L)
+                answer.set(down)
+                credential.set("signed-in")
+                credentialBeat.beat()
+                assertEquals(10_000L, beat.waiting(), "the recheck's miss ends the sleep: asked again a beat later")
+                answer.set(Discovery.Found(LIST_URL, chat))
+                assertEquals(830_000L, beat.beat(), "it answered, and the refresh still lands 15 minutes on")
+                assertEquals(chat.map { it.id }, rosters.forHead("xai").map { it.id })
+            }
+        } finally {
+            loop.cancel()
+        }
+    }
+
+    // An OAuth head's credential key is a hash of its token, so a turn that waited on every change waited for a list
+    // ask and a republish after each token renewal. Only a sign-in, where the head held no credential, is worth it.
+    @Test
+    fun `a turn waits for a sign-in's list, and leaves any other credential change to the recheck`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val lists = mapOf("account-a" to listOf(DiscoveredModel("m-a")), "account-b" to listOf(DiscoveredModel("m-b")))
+        val credential = AtomicReference<String?>(null)
+        val rosters = rosters(
+            tmp,
+            CredentialSource(credential) {
+                credential.get()?.let(lists::get)?.let { Discovery.Found(LIST_URL, it) }
+                    ?: Discovery.Unavailable(LIST_URL, "HTTP 401", RosterMiss.CREDENTIAL)
+            },
+        )
+        val heads = mapOf("codex" to provider)
+        rosters.resolve(heads)
+        assertEquals(emptyList<String>(), rosters.forHead("codex").map { it.id })
+
+        credential.set("account-a")
+        rosters.awaitCurrent("codex")
+        assertEquals(listOf("m-a"), rosters.forHead("codex").map { it.id }, "the turn after a sign-in has its list")
+
+        credential.set("account-b")
+        rosters.awaitCurrent("codex")
+        assertEquals(listOf("m-a"), rosters.forHead("codex").map { it.id }, "a switch does not hold the turn")
+        rosters.recheck(heads)
+        assertEquals(listOf("m-b"), rosters.forHead("codex").map { it.id }, "the recheck asks for the switch")
+    }
+
+    /** A source whose credential is [credential], asked for [answer]. */
+    private class CredentialSource(
+        private val credential: AtomicReference<String?>,
+        private val answer: () -> Discovery,
+    ) : HeadModelsSource {
+        override fun discover(key: String, provider: ProviderConfig): Discovery = answer()
+
+        override fun presenting(key: String, provider: ProviderConfig): String? = credential.get()
+    }
+
+    private fun heldRosters(
+        tmp: Path,
+        beat: HeldBeat,
+        source: HeadModelsSource,
+        credentialBeat: HeldBeat = HeldBeat(),
+        clock: ElapsedClock = ElapsedClock { 0L },
+    ) = ModelRosters(
         StatePaths(baseOverride = tmp),
         log,
-        HeadModelsSource { _, _ -> answer() },
+        source,
         deadline = 5.seconds,
         ticker = beat,
-        credentialTicker = HeldBeat(),
+        credentialTicker = credentialBeat,
+        clock = clock,
     )
 
     @Test

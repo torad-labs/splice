@@ -75,8 +75,9 @@ internal class HeadAdmission(
 
     private suspend fun handleObserved(call: ApplicationCall, arrivalAt: Long) {
         if (!admission.acceptingOrRespond(call)) return
-        // Fix 3 (Oct 27): before the turn takes a slot or is read, the head's model list follows the credential the
-        // turn is sent with, so a turn sent the moment after a sign-in is prepared from that sign-in's list.
+        // Fix 3 (Oct 27): before the turn takes a slot or is read, a head whose model list was asked with no credential
+        // and that holds one now is asked again, so a turn sent the moment after a sign-in is prepared from that
+        // sign-in's list.
         val modelsAt = deps.seams.clock()
         deps.traffic.models.await()
         val modelsWaitMs = deps.seams.clock() - modelsAt

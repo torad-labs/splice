@@ -6,6 +6,7 @@ import splice.app.auth.claude.AddedLoginHeaders
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.model.DiscoveredRoster
+import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
@@ -19,7 +20,9 @@ internal fun interface HeadModelsSource {
     fun discover(key: String, provider: ProviderConfig): Discovery
 
     /** The credential [discover] presents for [key], as a one-way key that is never logged; null when it presents
-     *  none. A source that presents nothing (a test's fake) is never asked again for a changed credential. */
+     *  none. A head that forwards the caller's own login presents which added account it is asked with instead
+     *  (EndpointModels). A source that presents nothing (a test's fake) is never asked again for a changed
+     *  credential. */
     fun presenting(key: String, provider: ProviderConfig): String? = null
 
     /** Null leaves the endpoint in charge. An authoritative empty roster still replaces any kept list. */
@@ -35,13 +38,19 @@ internal class EndpointModels(
     private val env: EnvReader = EnvReader(System::getenv),
     log: LogSink = LogSink(DaemonLog::write),
     /** The Claude accounts added to each head: a head that forwards the caller's own login is asked with one. */
-    added: AddedLoginHeaders? = null,
+    private val added: AddedLoginHeaders? = null,
 ) : HeadModelsSource {
     private val stored = StoredCredential(log = log)
     private val discovery = ModelDiscovery(StoredModelCredentials(stored, added))
 
     override fun discover(key: String, provider: ProviderConfig): Discovery = discovery.discover(key, provider, env)
 
-    override fun presenting(key: String, provider: ProviderConfig): String? =
-        stored.bearer(provider, key, env)?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
+    /** A head that forwards the caller's own login is asked with an added account, and its turns never run on that
+     *  account, so it presents which account that is and whether its token is alive (AddedLoginHeaders.watched), never
+     *  the token: adding an account, or the one asked with dying or coming back alive, is a change the roster recheck
+     *  asks again for, and the pool renewing a live token is none. */
+    override fun presenting(key: String, provider: ProviderConfig): String? = when (provider.auth.kind) {
+        AuthKind.Client.wire -> added?.watched(key)
+        else -> stored.bearer(provider, key, env)?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
+    }
 }

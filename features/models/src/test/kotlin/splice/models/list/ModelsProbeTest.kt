@@ -182,4 +182,17 @@ class ModelsProbeTest {
         val live = refusal(expiresAtMs = now + 60_000)
         assertTrue(live.contains("run `splice login test`"), live)
     }
+
+    @Test
+    fun `a refused added Claude account is renewed or signed in again, never a splice login`() {
+        val added = object : ModelCredentialSource {
+            override fun bearer(provider: ProviderConfig, key: String, env: EnvReader): String? = null
+            override fun heldLogin(key: String) = mapOf("Authorization" to "Bearer dead-token")
+        }
+        val probe = ModelsProbe(http = { _, _ -> ModelsAnswer.Answered(401, "") }, credentials = added)
+        val forwarding = provider(Dialect.ANTHROPIC_PASSTHROUGH, TEST_BASE, kind = "client")
+        val detail = (probe.probe("claude", forwarding, env).roster as UpstreamRoster.Unreadable).detail
+        assertFalse(detail.contains("splice login"), detail)
+        assertTrue(detail.contains("splice's accounts page"), detail)
+    }
 }

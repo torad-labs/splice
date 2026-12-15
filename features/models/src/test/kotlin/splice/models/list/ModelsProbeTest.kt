@@ -201,16 +201,65 @@ class ModelsProbeTest {
         assertTrue(live.contains("run `splice login test`"), live)
     }
 
-    @Test
-    fun `a refused added Claude account is renewed or signed in again, never a splice login`() {
-        val added = object : ModelCredentialSource {
-            override fun bearer(provider: ProviderConfig, key: String, env: EnvReader): String? = null
-            override fun heldLogin(key: String) = mapOf("Authorization" to "Bearer dead-token")
+    /** The Claude accounts added to a forwarding head, in the order they are asked, each presenting its token; what
+     *  the endpoint makes of each is the test's answer to it. */
+    private fun added(vararg tokens: String) = object : ModelCredentialSource {
+        override fun bearer(provider: ProviderConfig, key: String, env: EnvReader): String? = null
+
+        override fun heldLogins(key: String): List<HeldLogin> = tokens.map { token ->
+            object : HeldLogin {
+                override val headers = mapOf("Authorization" to "Bearer $token")
+
+                override fun refused() = Unit
+            }
         }
-        val probe = ModelsProbe(http = { _, _ -> ModelsAnswer.Answered(401, "") }, credentials = added)
-        val forwarding = provider(Dialect.ANTHROPIC_PASSTHROUGH, TEST_BASE, kind = "client")
+    }
+
+    private val forwarding = provider(Dialect.ANTHROPIC_PASSTHROUGH, TEST_BASE, kind = "client")
+
+    @Test
+    fun `an added Claude account the endpoint refuses passes the ask to the next, whose list the head gets`() {
+        val probe = ModelsProbe(
+            http = { _, headers ->
+                when (headers["Authorization"]) {
+                    "Bearer live-token" -> ok("""{"data":[{"id":"claude-listed-20251001"}]}""")
+                    else -> ModelsAnswer.Answered(401, "")
+                }
+            },
+            credentials = added("revoked-token", "live-token"),
+        )
+        val roster = probe.probe("claude", forwarding, env).roster as UpstreamRoster.Published
+        assertEquals(listOf("claude-listed-20251001"), roster.models.map { it.id })
+        assertTrue("claude-listed" in roster.models.single().aliases, "read as any Anthropic list: undated too")
+    }
+
+    @Test
+    fun `an answer that is no refusal is the endpoint's own, not passed to the next account`() {
+        val probe = ModelsProbe(
+            http = { _, headers ->
+                when (headers["Authorization"]) {
+                    "Bearer live-token" -> ok("""{"data":[{"id":"claude-listed"}]}""")
+                    else -> ModelsAnswer.Answered(500, "")
+                }
+            },
+            credentials = added("first-token", "live-token"),
+        )
         val detail = (probe.probe("claude", forwarding, env).roster as UpstreamRoster.Unreadable).detail
-        assertFalse(detail.contains("splice login"), detail)
-        assertTrue(detail.contains("splice's accounts page"), detail)
+        assertTrue(detail.startsWith("HTTP 500 from"), detail)
+    }
+
+    @Test
+    fun `every added Claude account refused says how many were asked, and how one is renewed or signed in again`() {
+        fun refusal(vararg tokens: String): String {
+            val probe = ModelsProbe(http = { _, _ -> ModelsAnswer.Answered(401, "") }, credentials = added(*tokens))
+            return (probe.probe("claude", forwarding, env).roster as UpstreamRoster.Unreadable).detail
+        }
+        val one = refusal("dead-token")
+        assertTrue(one.contains("refused the Claude account added to splice for 'claude' that it was asked"), one)
+        val two = refusal("revoked-token", "other-revoked-token")
+        assertTrue(two.contains("refused the 2 Claude accounts added to splice for 'claude'"), two)
+        assertTrue(two.contains("(HTTP 401)"), two)
+        assertFalse(two.contains("splice login"), two)
+        assertTrue(two.contains("splice's accounts page"), two)
     }
 }

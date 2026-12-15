@@ -6,6 +6,7 @@ package splice.app.auth
 import splice.app.auth.claude.AddedLoginHeaders
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import splice.models.list.HeldLogin
 import splice.models.list.ModelCredentialSource
 import splice.oauth.StoredCredential
 
@@ -20,5 +21,5 @@ internal class StoredModelCredentials(
 
     override fun expiresAtMs(provider: ProviderConfig): Long? = stored.expiresAtMs(provider)
 
-    override fun heldLogin(key: String): Map<String, String>? = added?.of(key)
+    override fun heldLogins(key: String): List<HeldLogin> = added?.of(key).orEmpty()
 }

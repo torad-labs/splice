@@ -45,10 +45,10 @@ internal class EndpointModels(
 
     override fun discover(key: String, provider: ProviderConfig): Discovery = discovery.discover(key, provider, env)
 
-    /** A head that forwards the caller's own login is asked with an added account, and its turns never run on that
-     *  account, so it presents which account that is and whether its token is alive (AddedLoginHeaders.watched), never
-     *  the token: adding an account, or the one asked with dying or coming back alive, is a change the roster recheck
-     *  asks again for, and the pool renewing a live token is none. */
+    /** A head that forwards the caller's own login is asked with its added accounts, and its turns never run on them,
+     *  so it presents which account is tried first and how its token stands (AddedLoginHeaders.watched), never the
+     *  token: adding an account, the one tried first dying or refused, and a dead or refused one renewed or signed in
+     *  again are changes the roster recheck asks again for, and the pool renewing a live token is none. */
     override fun presenting(key: String, provider: ProviderConfig): String? = when (provider.auth.kind) {
         AuthKind.Client.wire -> added?.watched(key)
         else -> stored.bearer(provider, key, env)?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }

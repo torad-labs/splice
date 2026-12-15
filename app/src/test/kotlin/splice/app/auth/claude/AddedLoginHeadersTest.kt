@@ -1,5 +1,6 @@
-// NEW: 2026-12-15 — which added Claude account a forwarding head's model list is asked with, and what of it the
-// roster recheck watches: the account and whether its token is alive, never a renewal of a live one.
+// NEW: 2026-12-15 — which added Claude accounts a forwarding head's model list is asked with, in what order, and
+// what of them the roster recheck watches: the account tried first and how its token stands, never a renewal of a
+// live one.
 package splice.app.auth.claude
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,45 +27,62 @@ class AddedLoginHeadersTest {
     private val forwarding =
         ProviderConfig(Dialect.ANTHROPIC_PASSTHROUGH, "https://api.anthropic.com", AuthConfig("client"))
 
-    private fun add(stateDir: Path, label: String, token: String, expiresAt: Long, addedAt: Long) {
+    /** Files an account as a sign-in does; a null [expiresAt] leaves the expiry out of its credential file. */
+    private fun add(stateDir: Path, label: String, token: String, expiresAt: Long?, addedAt: Long) {
         val directory = stateDir.resolve("claude-accounts").resolve(HEAD).resolve(label)
         Files.createDirectories(directory)
+        val expiry = expiresAt?.let { ""","expiresAt":$it""" }.orEmpty()
         Files.writeString(
             directory.resolve(".credentials.json"),
-            """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"r-$label","expiresAt":$expiresAt}}""",
+            """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"r-$label"$expiry}}""",
         )
         Files.writeString(directory.resolve(".splice-account.json"), """{"added_at":$addedAt}""")
     }
 
-    private fun asked(stateDir: Path): String? =
-        AddedLoginHeaders(stateDir, now = WallClock { NOW }).of(HEAD)?.get("Authorization")
+    private fun tried(headers: AddedLoginHeaders, head: String = HEAD): List<String?> =
+        headers.of(head).map { it.headers["Authorization"] }
+
+    private fun tried(stateDir: Path): List<String?> = tried(AddedLoginHeaders(stateDir, now = WallClock { NOW }))
 
     private fun watching(stateDir: Path) = EndpointModels(added = AddedLoginHeaders(stateDir, now = WallClock { NOW }))
 
     @Test
-    fun `an older account whose token expired is passed over for the first live one`(@TempDir tmp: Path) {
+    fun `an older account whose token expired is passed over, and every live one is tried in the pool's order`(
+        @TempDir tmp: Path,
+    ) {
         add(tmp, "oldest", "dead-token", expiresAt = NOW - 1, addedAt = 1)
         add(tmp, "newer", "live-token", expiresAt = NOW + 60_000, addedAt = 2)
         add(tmp, "newest", "other-live-token", expiresAt = NOW + 120_000, addedAt = 3)
-        assertEquals("Bearer live-token", asked(tmp))
+        assertEquals(listOf("Bearer live-token", "Bearer other-live-token"), tried(tmp))
     }
 
     @Test
     fun `with no live token, the account that expires last is asked with`(@TempDir tmp: Path) {
         add(tmp, "oldest", "older-dead-token", expiresAt = NOW - 60_000, addedAt = 1)
         add(tmp, "newer", "latest-dead-token", expiresAt = NOW - 1, addedAt = 2)
-        assertEquals("Bearer latest-dead-token", asked(tmp))
+        assertEquals(listOf("Bearer latest-dead-token"), tried(tmp))
     }
 
     @Test
-    fun `a provider the gateway serves under its own key is asked with a live account of its head`(
+    fun `an account whose file names no expiry is tried after every live one, as the pool holds nothing there`(
+        @TempDir tmp: Path,
+    ) {
+        add(tmp, "oldest", "undated-token", expiresAt = null, addedAt = 1)
+        add(tmp, "newer", "live-token", expiresAt = NOW + 60_000, addedAt = 2)
+        assertEquals(listOf("Bearer live-token", "Bearer undated-token"), tried(tmp))
+        add(tmp, "newer", "dead-token", expiresAt = NOW - 1, addedAt = 2)
+        assertEquals(listOf("Bearer undated-token"), tried(tmp), "with no live one, it is tried before a dead one")
+    }
+
+    @Test
+    fun `a provider the gateway serves under its own key is asked with the live accounts of its head`(
         @TempDir tmp: Path,
     ) {
         add(tmp, "oldest", "dead-token", expiresAt = NOW - 1, addedAt = 1)
         add(tmp, "newer", "live-token", expiresAt = NOW + 60_000, addedAt = 2)
         val declared = DeclaredHeads { mapOf(HEAD to DeclaredHead("anthropic", null)) }
         val headers = AddedLoginHeaders(tmp, declared, WallClock { NOW })
-        assertEquals("Bearer live-token", headers.of("anthropic")?.get("Authorization"))
+        assertEquals(listOf("Bearer live-token"), tried(headers, "anthropic"))
         assertEquals(headers.watched(HEAD), headers.watched("anthropic"), "the same account, watched under both keys")
     }
 
@@ -91,5 +109,41 @@ class AddedLoginHeadersTest {
         assertNotNull(dead, "a dead account is still the one asked with")
         add(tmp, "only", "renewed-token", expiresAt = NOW + 60_000, addedAt = 1)
         assertNotEquals(dead, models.presenting(HEAD, forwarding))
+    }
+
+    /** The probe reports Anthropic's refusal on the login it asked with ([splice.models.list.HeldLogin.refused]). */
+    @Test
+    fun `a refused account is tried last until it holds another token, and the recheck sees it move both ways`(
+        @TempDir tmp: Path,
+    ) {
+        add(tmp, "first", "revoked-token", expiresAt = NOW + 60_000, addedAt = 1)
+        add(tmp, "second", "live-token", expiresAt = NOW + 60_000, addedAt = 2)
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        val models = EndpointModels(added = headers)
+        val before = models.presenting(HEAD, forwarding)
+        headers.of(HEAD).first().refused()
+        assertEquals(listOf("Bearer live-token", "Bearer revoked-token"), tried(headers))
+        val passedOn = models.presenting(HEAD, forwarding)
+        assertNotEquals(before, passedOn, "learning the refusal moves the account tried first")
+        assertEquals(passedOn, models.presenting(HEAD, forwarding), "and the next recheck finds it where it was")
+        add(tmp, "first", "signed-in-again-token", expiresAt = NOW + 60_000, addedAt = 1)
+        assertEquals(listOf("Bearer signed-in-again-token", "Bearer live-token"), tried(headers))
+        assertNotEquals(passedOn, models.presenting(HEAD, forwarding), "signed in again, it is tried first again")
+    }
+
+    @Test
+    fun `with every live account refused, each is still tried, and one renewed is a change the recheck sees`(
+        @TempDir tmp: Path,
+    ) {
+        add(tmp, "first", "revoked-token", expiresAt = NOW + 60_000, addedAt = 1)
+        add(tmp, "second", "other-revoked-token", expiresAt = NOW + 60_000, addedAt = 2)
+        add(tmp, "third", "dead-token", expiresAt = NOW - 1, addedAt = 3)
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        val models = EndpointModels(added = headers)
+        headers.of(HEAD).forEach { it.refused() }
+        assertEquals(listOf("Bearer revoked-token", "Bearer other-revoked-token"), tried(headers))
+        val refused = models.presenting(HEAD, forwarding)
+        add(tmp, "first", "renewed-token", expiresAt = NOW + 120_000, addedAt = 1)
+        assertNotEquals(refused, models.presenting(HEAD, forwarding), "the first account renewed is asked again")
     }
 }

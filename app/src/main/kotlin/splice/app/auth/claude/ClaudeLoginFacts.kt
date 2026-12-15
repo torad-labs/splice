@@ -27,8 +27,12 @@ private data class NativeToken(val accessToken: String? = null, val expiresAt: L
 
 /** An added account's access token and the expiry Claude Code wrote beside it, null when the file names none. */
 internal data class ClaudeTokenLease(val token: String, val expiresAtMs: Long?) {
-    /** True while the token can still be sent; an expiry the file does not state is taken as live. */
-    fun alive(now: Long): Boolean = expiresAtMs == null || expiresAtMs > now
+    /** True while the token can still be sent, read as the pool reads the file (ClaudeFolderDocument): a file that
+     *  names no expiry holds no credential the pool serves a turn on or renews, so its token is not taken as live. */
+    fun alive(now: Long): Boolean = expiresAtMs != null && expiresAtMs > now
+
+    /** True once the expiry the file names has passed. A file that names none never expires, and is never alive. */
+    fun expired(now: Long): Boolean = expiresAtMs != null && expiresAtMs <= now
 
     /** The token is a secret; the expiry is not. */
     override fun toString(): String = "ClaudeTokenLease(<redacted>, expiresAtMs=$expiresAtMs)"

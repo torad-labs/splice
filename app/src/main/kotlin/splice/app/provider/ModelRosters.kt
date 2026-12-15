@@ -68,7 +68,8 @@ private const val REFRESH_INTERVAL_MS = 900_000L
 private const val LIVE_REFRESH_INTERVAL_MS = 10_000L
 
 // why: a sign-in or a key lands as a file the daemon is never told about, so each head's credential is reread on this
-// beat. A reread is one small file read per head, and two seconds is less than a person takes from a sign-in to a
+// beat. A reread is one small file read per head, or a few per added Claude account for a head that forwards the
+// caller's own login (AddedLoginHeaders.watched), and two seconds is less than a person takes from a sign-in to a
 // first prompt. A turn does not wait for the beat: it rereads its head's credential as it arrives (awaitCurrent).
 private const val CREDENTIAL_RECHECK_MS = 2_000L
 
@@ -224,7 +225,7 @@ internal class ModelRosters(
 
     /** A turn's wait: [key]'s credential is reread as the turn arrives, and a changed one is asked for its list
      *  before the turn goes on, so no turn runs on the list of a credential the head no longer presents. An unchanged
-     *  credential costs the turn one small file read and never waits on an ask another refresh has in flight. A head
+     *  credential costs the turn that reread and never waits on an ask another refresh has in flight. A head
      *  that was never asked has nothing to wait for. */
     override suspend fun awaitCurrent(key: String) {
         val provider = providers[key] ?: return

@@ -147,6 +147,12 @@ internal fun interface CredentialChanged {
     suspend fun changed(head: String)
 }
 
+/** What runs on the credential recheck's beat once every head's credential has been reread. It says its own failures:
+ *  one it throws ends the recheck. */
+internal fun interface CredentialBeat {
+    suspend fun beat()
+}
+
 /** Keeps the endpoint rosters under [statePaths]; live publications from [source] supersede those kept lists. */
 internal class ModelRosters(
     statePaths: StatePaths,
@@ -177,6 +183,10 @@ internal class ModelRosters(
     /** Told when a head's credential or the roster it published changes; null until the daemon wires it. */
     @Volatile
     var credentialChanged: CredentialChanged? = null
+
+    /** Told at each beat of the credential recheck, after it; null until the daemon wires it. */
+    @Volatile
+    var credentialBeat: CredentialBeat? = null
 
     /** Each head's last fallback line: the hourly refresh says it again only when it changed. A forwarded Claude login
      *  and a local runtime are never asked, so their line printed every hour (the field audit, Oct 13). Its keys are
@@ -222,14 +232,17 @@ internal class ModelRosters(
     }
 
     /** Start after the initial [resolve]: the roster timer (RosterRefreshSchedule), and the recheck of every head's
-     *  credential. Cancelling the daemon scope stops both. */
+     *  credential, with [credentialBeat] on its beat. Cancelling the daemon scope stops both. */
     fun start(
         scope: CoroutineScope,
         heads: Map<String, ProviderConfig>,
         firstModels: Set<String> = emptySet(),
     ): Job = scope.launch {
         launch {
-            while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) recheck(heads)
+            while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {
+                recheck(heads)
+                credentialBeat?.beat()
+            }
         }
         val schedule = RosterRefreshSchedule(heads, firstModels, said.keys)
         while (isActive) {

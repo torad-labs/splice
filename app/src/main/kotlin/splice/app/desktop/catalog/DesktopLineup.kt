@@ -178,13 +178,6 @@ internal data class DesktopLineup(
     fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? = resolver.findDesktopOnly(selector)
 }
 
-/** Told when the providers signed in now are not the ones the published catalog was built from: a login that went
- *  missing or came back with no credential file changing (a refresh token refused, a pool's account dropped), which no
- *  roster recheck sees, so nothing republished and every list kept serving the catalog of before. */
-internal fun interface LineupDrift {
-    operator fun invoke(signedIn: Set<String>, builtFrom: Set<String>)
-}
-
 /** Which of the door's providers a caller may use. */
 internal fun interface ProviderSelection {
     operator fun invoke(provider: ServedProvider): Boolean
@@ -213,13 +206,26 @@ internal class DesktopProviders(
     /** The door now, with the catalog published last and the live gateway model serving policy. */
     suspend fun lineup(): DesktopLineup {
         val now = read()
-        val signedIn = (now.providers + now.desktopOnly).mapTo(hashSetOf()) { it.key }
-        if (signedIn != published.builtFrom) drifted(signedIn, published.builtFrom)
-        return now.copy(catalog = catalog(), modelPolicy = modelPolicy())
+        drift((now.providers + now.desktopOnly).mapTo(hashSetOf()) { it.key })
+        return now.copy(catalog = published.current, modelPolicy = modelPolicy())
     }
 
-    /** The catalog published last; empty before the first [publish]. */
-    fun catalog(): ProviderCatalog = published.current
+    /** The catalog published last, as `model-catalog.json` holds it (`/api/models`), read past the same check as every
+     *  list the door gives: read on its own, it kept serving the catalog of before. Empty before the first
+     *  [publish]. */
+    suspend fun catalog(): ProviderCatalog {
+        check()
+        return published.current
+    }
+
+    /** The providers signed in now checked against those the published catalog was built for, by their logins alone,
+     *  with no list built. The daemon checks on the credential recheck's beat (ModelRosters) as well as at each read:
+     *  on a door nothing reads, a login that drifted left Desktop's model list, which it reads only at launch, on the
+     *  providers of before until a request came in. */
+    suspend fun check() {
+        val signedIn = serving().filter { it.login() == ProviderLogin.Ready }.mapTo(hashSetOf()) { it.key }
+        drift(desktopOnly().mapTo(signedIn) { it.key })
+    }
 
     /** The catalog of the providers signed in now, built, written and served from here on. */
     suspend fun publish() {
@@ -250,6 +256,11 @@ internal class DesktopProviders(
             aliases,
             exclusive = DesktopOnly(desktop, desktop.flatMap(::modelsOf)),
         )
+    }
+
+    private fun drift(signedIn: Set<String>) {
+        val builtFor = published.builtFor
+        if (signedIn != builtFor) drifted(signedIn, builtFor)
     }
 
     private fun modelsOf(provider: ServedProvider): List<DoorModel> {

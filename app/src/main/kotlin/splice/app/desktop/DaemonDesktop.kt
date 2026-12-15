@@ -10,6 +10,7 @@
 package splice.app.desktop
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,6 +43,7 @@ import splice.app.desktop.setup.DesktopSettingsTidy
 import splice.app.desktop.setup.DesktopSwitch
 import splice.app.desktop.setup.SeatdPresence
 import splice.app.models.PoolCatalogRosters
+import splice.app.provider.CredentialBeat
 import splice.app.provider.CredentialChanged
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -61,6 +63,7 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Re-queries Desktop-only providers (such as Antigravity) during an on-demand catalog refresh. */
@@ -155,12 +158,16 @@ internal class DaemonDesktop(
     @Volatile
     internal var background: CoroutineScope? = null
 
+    /** The last failure said of each thing that can fail at every beat or read, so it is said once (see [said]). */
+    private val failing = ConcurrentHashMap<String, String>()
+
     /** The gateway's books of every provider it serves (GatewayBooks), once [open] has run; none before. */
     fun books(): List<splice.app.control.GatewayBooks> = servedProviders?.invoke().orEmpty().mapNotNull { it.books }
 
     /** The door on [controlPort], serving [providers], with the model catalog of the providers signed in now published
-     *  before any route serves it, and again whenever [rosters] ask a provider's list with a new credential. Claude
-     *  Desktop's lists also carry [desktopOnly]'s models, which only its launcher runs (desktop-antigravity). */
+     *  before any route serves it, and again whenever [rosters] ask a provider's list with a new credential or a login
+     *  drifts from it, which [rosters]' credential beat checks too. Claude Desktop's lists also carry [desktopOnly]'s
+     *  models, which only its launcher runs (desktop-antigravity). */
     suspend fun open(
         providers: ServingProviders,
         desktopOnly: ServingProviders,
@@ -178,7 +185,7 @@ internal class DaemonDesktop(
             catalog,
             GatewayModelPolicySource(modelPolicies::get),
             pools,
-            LineupDrift { signedIn, builtFrom -> drifted(signedIn, builtFrom) },
+            LineupDrift { signedIn, builtFor -> drifted(signedIn, builtFor) },
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
@@ -186,7 +193,6 @@ internal class DaemonDesktop(
         withContext(io) { harnesses.publish() }
         this.lineups = lineups
         rosters.credentialChanged = CredentialChanged { republish() }
-        lineups.publish()
         val door = "http://127.0.0.1:$controlPort$DOOR_PATH"
         // A selector, by the prefixes the gateway reads as one provider's; an Anthropic ID never is one, whatever a
         // prefix looks like, since it is the person's own pick.
@@ -197,8 +203,18 @@ internal class DaemonDesktop(
             it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).ready() }
         }
         switch.tidy()
-        this.door = door
-        publish(door, lineups.lineup())
+        // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written
+        // before this one or after it, never between its catalog and Desktop's list.
+        publishing.withLock {
+            publishCatalog(lineups)
+            this.door = door
+            publish(door, lineups.lineup())
+        }
+        // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
+        // provider, said every provider signed in had drifted, and published a second time.
+        rosters.credentialBeat = CredentialBeat {
+            said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
+        }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
         val callers = listOf(DesktopCaller(key, records, log), terminal)
@@ -212,21 +228,47 @@ internal class DaemonDesktop(
      *  changed (a sign-in, a sign-out, a key set), or Antigravity joined. Nothing before [open]. One publication at a
      *  time, catalog and Desktop's settings together, so the last one written is always read from the newest state. */
     suspend fun republish() {
-        publishing.withLock {
-            val source = lineups ?: return
-            source.publish()
-            door?.let { publish(it, source.lineup()) }
+        // Run to its end whoever asked. A turn waiting on a new credential's list (ModelRosters.awaitCurrent) and a
+        // console refresh ask from a call their caller can hang up on; cut off there, the publication left the catalog
+        // and Desktop's list of before while PublishedCatalog.builtFor already named the providers of now, so no read
+        // or beat asked for it again.
+        withContext(NonCancellable) {
+            publishing.withLock {
+                val source = lineups ?: return@withLock
+                publishCatalog(source)
+                door?.let { publish(it, source.lineup()) }
+            }
         }
     }
 
-    /** The door read other providers signed in than its catalog was built from: a login went missing or came back
-     *  with no credential file changing, so no roster recheck republished. Published again off the request that
-     *  noticed, one at a time; a door opened without a [background] scope (a test's) only reads on. */
-    private fun drifted(signedIn: Set<String>, builtFrom: Set<String>) {
+    /** The catalog built again from the providers signed in now. One that cannot be built (a fault in the build: a disk
+     *  that refuses the file is CatalogFile's to say) is said once, and the door and Desktop's list go on with the
+     *  catalog before. The providers it was built for are kept all the same (PublishedCatalog.builtFor), so no read
+     *  asks for it again until a provider signs in or out; thrown, it was a republish and an UNCAUGHT trace at every
+     *  read. */
+    private suspend fun publishCatalog(source: DesktopProviders) =
+        said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish() })
+
+    /** [outcome]'s failure, said under [what] when it is not the one said there last: a publication or a beat's check
+     *  that fails the same way each time is one line, and a success clears it, so the next failure is said again. */
+    private fun said(what: String, outcome: Result<Unit>) {
+        val failure = outcome.exceptionOrNull()
+        if (failure == null) {
+            failing.remove(what)
+            return
+        }
+        val why = SafeFailureText.render(failure)
+        if (failing.put(what, why) != why) log("[models] $what: $why\n")
+    }
+
+    /** The door read other providers signed in than its catalog was built for: a login went missing or came back
+     *  with no credential file changing, so no roster recheck republished. Published again off the read or the beat
+     *  that noticed, one at a time; a door opened without a [background] scope (a test's) only reads on. */
+    private fun drifted(signedIn: Set<String>, builtFor: Set<String>) {
         val scope = background ?: return
         if (!drifting.compareAndSet(false, true)) return
-        val out = (builtFrom - signedIn).sorted()
-        val back = (signedIn - builtFrom).sorted()
+        val out = (builtFor - signedIn).sorted()
+        val back = (signedIn - builtFor).sorted()
         log("[models] signed in now differs from the published catalog (out: $out, in: $back); publishing again\n")
         // Cleared on completion, not in a finally: a launch the scope cancels before it starts runs no finally.
         scope.launch { republish() }.invokeOnCompletion { drifting.set(false) }
@@ -307,6 +349,15 @@ internal class DaemonDesktop(
 
 /** Where the door is answered on the control port. */
 internal const val DOOR_PATH = "/door"
+
+// What the log says when the catalog could not be built again, before why.
+private const val CATALOG_NOT_PUBLISHED =
+    "the model catalog was not published again; the door serves the one before, and no read asks for another " +
+        "until a provider signs in or out"
+
+// What the log says when the credential beat could not check the logins the door serves, before why.
+private const val LOGINS_NOT_CHECKED =
+    "the logins the door serves were not checked against its catalog; the next beat checks again"
 
 /** Where the door was answered before it had two callers; it still is, for a Desktop set up then. */
 internal const val DESKTOP_PATH = "/desktop"

@@ -16,9 +16,19 @@ internal class PoolCatalogRows(
     private val published = live.filter { provider.discovery.admits(it.id) && allowed(it) }
     private val declared = provider.models.associateBy { ModelTierSuffix.strip(it.id) }
 
+    // A declared row decorates every published id that spells it, but its client_model presents one Claude model as one
+    // row (PresentedRows), so only one of them carries it: the id equal to the declared one, else the first published.
+    private val presenters: Map<String, String> = declared.keys.mapNotNull { key ->
+        val spelled = published.filter { key in it.spellings }
+        (spelled.firstOrNull { it.id == key } ?: spelled.firstOrNull())?.let { key to it.id }
+    }.toMap()
+
     fun entries(): List<ModelEntry> = published.map { listed ->
         val authored = listed.spellings.firstNotNullOfOrNull(declared::get)
-        authored?.copy(id = listed.id) ?: provider.pinnedOnly(listed.id).let { seed ->
+        authored?.let { row ->
+            val presents = presenters[ModelTierSuffix.strip(row.id)] == listed.id
+            row.copy(id = listed.id, clientModel = row.clientModel.takeIf { presents })
+        } ?: provider.pinnedOnly(listed.id).let { seed ->
             seed.copy(
                 label = listed.label,
                 contextWindow = listed.contextWindow?.takeIf { it > 0 } ?: seed.contextWindow,

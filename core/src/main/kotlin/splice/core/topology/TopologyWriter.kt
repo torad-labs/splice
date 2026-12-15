@@ -404,7 +404,10 @@ public object TopologyFindings {
 
     /** What boots and is said, never a refusal: a value a 0.6.4 file left on a head that its provider should hold for
      *  the gateway (GatewayMoveChecks), which the gateway serves from the head meanwhile (HeadFallbacks). */
-    public fun warnings(topology: Topology): List<TopologyFinding> = GatewayMoveChecks(topology).warnings()
+    public fun warnings(topology: Topology): List<TopologyFinding> = GatewayMoveChecks(topology).warnings() +
+        HeadFallbacks(topology).routes().mapNotNull { (key, route) ->
+            route.foldedRows()?.let { TopologyFinding("providers.$key.models", it) }
+        }
 }
 
 /** The checks the loader does not make at decode time but the daemon would trip on at boot. */

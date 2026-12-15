@@ -84,6 +84,7 @@ public class HeadServer(
             deps.policy.maxRequestBytes,
             AdmissionErrorBody(voice),
             deps.seams.requestMaterializationGate.limitBytes,
+            bodies = deps.seams.requestMaterializationGate.heap.requests,
         ),
     )
 

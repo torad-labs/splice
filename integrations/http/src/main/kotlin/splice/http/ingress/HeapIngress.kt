@@ -50,6 +50,9 @@ public class HeapIngress(
     /** How long a request body may sit silent before the connection is closed and its charge returned; null leaves a
      *  listener unbounded here, for one whose own routes already bound the read (a head). */
     private val readIdleMs: IngressReadIdleMs? = null,
+    /** What request bodies are admitted against together, when that is less than [heap]: a daemon listener passes
+     *  the ledger's request share. Connections, and the limit no single body may exceed, stay with [heap]. */
+    private val bodies: HeapReservations = heap,
 ) {
     private val requests = NettyIngressRequest()
     private val stopping = AtomicBoolean()
@@ -69,7 +72,7 @@ public class HeapIngress(
         pipeline.addAfter(
             CODEC_HANDLER,
             "splice-heap-body",
-            IngressHandler(heap, maxBodyBytes, requestLimit, ownership, readIdleMs, errorBody),
+            IngressHandler(heap, maxBodyBytes, requestLimit, ownership, readIdleMs, errorBody, bodies),
         )
         // Added after the body handler, so it lands directly behind the codec: the response path sees writes there.
         pipeline.addAfter(CODEC_HANDLER, "splice-heap-response", IngressResponseWatch(ownership))

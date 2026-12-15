@@ -44,6 +44,7 @@ internal class ControlServerParts(
             // The control plane is no head: its refusals before a route speak as splice itself.
             AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
             readIdleMs = { config.getConfig().ingressReadIdleMs },
+            bodies = JvmHeap.budget.requests,
         ),
         daemon.mcpAccess,
         // Oct 19, 2026: the peers whose own keys open Door.PEER (docs/specs/peer-messaging.md 3.1).

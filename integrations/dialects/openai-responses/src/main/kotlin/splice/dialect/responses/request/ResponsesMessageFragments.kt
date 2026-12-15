@@ -86,7 +86,12 @@ internal class ResponsesMessageFragments(
             }
         }
         history?.promote()
-        return WalkedInput(items, history?.cursor?.history ?: ReasoningHistory())
+        // After the walk, never inside it: a message's items are memoized per message (fragments), so a repeat can only
+        // be recognized against what came before it in this request.
+        return WalkedInput(
+            ResponsesContextMessage.withoutRepeats(items),
+            history?.cursor?.history ?: ReasoningHistory(),
+        )
     }
 
     private fun history(

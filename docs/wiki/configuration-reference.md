@@ -185,6 +185,7 @@ The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; se
 | `model_slots` | map of string | empty | Claude tier (`opus`, `sonnet`, `haiku`, `fable`) to model ID or `"@first"`; multiple tiers may use one model. |
 | `context_window` | integer, tokens | unset | Window the gateway serves this provider at, and the window its heads inherit. Restart. |
 | `system_prompt`, `system_prompt_file`, `system_prompt_mode` | string, string, string | unset | The provider's standing prompt; see [Standing system prompts](#standing-system-prompts). |
+| `system_prompt_strip`, `system_prompt_strip_file` | string, string | unset | A strip pattern list applied before the provider's standing prompt, for the gateway and every head on it that sets none; see [Standing system prompts](#standing-system-prompts). |
 | `overrides` | map of string | empty | The provider's serving knobs, read by the gateway and inherited by its heads; see the [knob table](#serving-knobs-in-defaults-and-override-tables). |
 
 `[providers.<id>.auth]` (an inline table is fine; `TopologySchema.kt`, `AuthKind.kt`):
@@ -348,6 +349,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `overrides` | map of string | empty | The head's own knob values as strings. |
 | `claude` | table | member defaults | Wrapper settings, below. |
 | `system_prompt`, `system_prompt_file`, `system_prompt_mode` | string, string, string | unset | The head's standing prompt; see [Standing system prompts](#standing-system-prompts). |
+| `system_prompt_strip`, `system_prompt_strip_file` | string, string | unset (the provider's) | The head's strip pattern list, applied before its standing prompt; see [Standing system prompts](#standing-system-prompts). |
 | `rates` | map of rate cards | unset | Head-only price cards by model row ID. |
 | `picker` | bool | unset | The head's own override of the provider's `picker`. |
 
@@ -435,9 +437,11 @@ The layers apply in that order. `<root>` is quoted and absolute after `~/` expan
 - `replace` drops the client's system field and every earlier layer; later appends still follow.
 - `strip` treats the text as one regex per line (blank lines and comments ignored) and removes each matching blank-line-separated paragraph at that point in the stack, keeping other system content and cache markers. A strip layer with no valid pattern is refused. splice ships no strip list.
 
+A provider or head can also set `system_prompt_strip` (inline) or `system_prompt_strip_file` (a file, never both): a strip pattern list that rides in front of layer 1, whatever layer 1 is. That is how one table deletes paragraphs from the client's field and still appends text, its own or the shipped prompt, which one `system_prompt_mode` cannot say. A head that sets neither key takes its provider's pair; a later `replace` drops it with everything else. The same load errors apply as to a strip layer.
+
 Empty inline text turns a layer off, including a dialect's shipped prompt: with no setting, the `openai-responses` adapter adds its bundled prompt. A head's own text or file replaces its provider's prompt as a unit. For gateway service set the prompt on the provider; until you move it, the gateway uses a head's prompt when every head on that provider agrees on one.
 
-Standing prompts reach the main thread and its subagents. Replacing the system field replaces a subagent's own instructions in that field; stripping removes only the matched paragraphs. Claude Code's auxiliary requests (titles, tool-call labels, probes) and its auto-mode review skip both the standing prompt layers and team-slot instructions. `splice doctor` names replace and strip settings and warns when a strip layer has no patterns. Sources: `core/src/main/kotlin/splice/core/prompt/{HeadSystemPrompt,SystemPromptLayers}.kt`, `core/src/main/kotlin/splice/core/topology/{HeadConfig,TopologySchema}.kt`, `core/src/main/kotlin/splice/core/topology/gateway/{GatewayProviderRoute,HeadFallbacks}.kt`, [HeadServerFactory.kt](../../app/src/main/kotlin/splice/app/head/HeadServerFactory.kt), [TurnPrompts.kt](../../features/turns/src/main/kotlin/splice/head/turn/TurnPrompts.kt).
+Standing prompts reach the main thread and its subagents. Replacing the system field replaces a subagent's own instructions in that field; stripping removes only the matched paragraphs. Claude Code's auxiliary requests (titles, tool-call labels, probes) and its auto-mode review skip both the standing prompt layers and team-slot instructions. `splice doctor` names replace and strip settings (the strip keys included) and warns when a strip layer has no patterns. Sources: `core/src/main/kotlin/splice/core/prompt/{HeadSystemPrompt,SystemPromptLayers}.kt`, `core/src/main/kotlin/splice/core/topology/{HeadConfig,TopologySchema}.kt`, `core/src/main/kotlin/splice/core/topology/gateway/{GatewayProviderRoute,HeadFallbacks}.kt`, [HeadServerFactory.kt](../../app/src/main/kotlin/splice/app/head/HeadServerFactory.kt), [TurnPrompts.kt](../../features/turns/src/main/kotlin/splice/head/turn/TurnPrompts.kt).
 
 ## Compaction instructions
 

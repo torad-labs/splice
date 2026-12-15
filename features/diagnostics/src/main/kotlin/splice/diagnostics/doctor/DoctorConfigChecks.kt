@@ -213,7 +213,29 @@ internal class DoctorConfigChecks(
                 },
                 if (head.systemPromptMode == SystemPromptMode.REPLACE) REPLACE_FIX else STRIP_FIX,
             )
-        } + strippingNothingChecks(topology)
+        } + strippingNothingChecks(topology) + stripKeyChecks(topology)
+
+    /** The strip key (`system_prompt_strip` / `system_prompt_strip_file`) edits the client's field the way
+     *  `system_prompt_mode = "strip"` does, on a provider (the gateway and every head on it that sets none) or on a
+     *  head, so it gets the same disclosure row (V4-171) wherever it is written. */
+    private fun stripKeyChecks(topology: Topology): List<DoctorCheck> {
+        val providers = topology.providers
+            .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
+            .keys.map { "provider '$it'" to "providers.$it" }
+        val heads = topology.heads
+            .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
+            .keys.map { "head '$it'" to "heads.$it" }
+        return (providers + heads).map { (table, id) ->
+            DoctorCheck(
+                "system-prompt-strip:$id",
+                CheckStatus.INFO,
+                "$table sets system_prompt_strip: the client's own system field is edited on every turn " +
+                    "before its standing prompt lands; each paragraph a pattern matches is removed, and what is " +
+                    "removed is yours to own (V4-171)",
+                STRIP_FIX,
+            )
+        }
+    }
 
     /** V4-172: `strip` with no text at all. The layer resolves to null and never reaches a seam, so
      *  the head runs exactly as if the key were absent — and the row above, which fires only on a

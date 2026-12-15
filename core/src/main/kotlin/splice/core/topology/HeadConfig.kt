@@ -24,6 +24,8 @@ public sealed class ServingSelection {
     public abstract val systemPrompt: String?
     public abstract val systemPromptFile: String?
     public abstract val systemPromptMode: SystemPromptMode?
+    public abstract val systemPromptStrip: String?
+    public abstract val systemPromptStripFile: String?
     public abstract val models: List<HeadModel>?
     public abstract val rates: Map<String, ModelRates>?
     public abstract val picker: Boolean?
@@ -42,6 +44,8 @@ public sealed class ServingSelection {
         override val systemPrompt: String? get() = config.systemPrompt
         override val systemPromptFile: String? get() = config.systemPromptFile
         override val systemPromptMode: SystemPromptMode? get() = config.systemPromptMode
+        override val systemPromptStrip: String? get() = config.systemPromptStrip
+        override val systemPromptStripFile: String? get() = config.systemPromptStripFile
         override val models: List<HeadModel>? = null
         override val rates: Map<String, ModelRates>? = null
         override val picker: Boolean? = null
@@ -85,6 +89,24 @@ public sealed class ServingSelection {
                 source = "head:$key",
             )
         }
+
+    /** The strip layer `system_prompt_strip` or `system_prompt_strip_file` names, which rides IN FRONT of
+     *  [systemPromptFor]'s layer whatever that layer is: the shipped prompt, the operator's own append, a replace or
+     *  none. It is how one table both deletes paragraphs from the client's field and adds its own text, which a
+     *  single `system_prompt_mode` cannot say. Null when neither key is set; both set, an unreadable file or a
+     *  pattern list with no pattern is a load error (HeadSystemPrompt). */
+    public fun systemPromptStripFor(key: String, configDir: Path): HeadSystemPrompt? =
+        if (systemPromptStrip == null && systemPromptStripFile == null) {
+            null
+        } else {
+            HeadSystemPrompt(
+                text = systemPromptStrip,
+                file = systemPromptStripFile,
+                mode = SystemPromptMode.STRIP,
+                configDir = configDir,
+                source = "head:$key",
+            )
+        }
 }
 
 @Serializable
@@ -120,6 +142,11 @@ public data class HeadConfig(
     @SerialName("system_prompt") override val systemPrompt: String? = null,
     @SerialName("system_prompt_file") override val systemPromptFile: String? = null,
     @SerialName("system_prompt_mode") override val systemPromptMode: SystemPromptMode? = null,
+    /** A strip pattern list (inline, or a file, never both) applied before [systemPrompt]'s layer, so a head can
+     *  delete paragraphs from the client's field AND keep an append (its own or the shipped one). See
+     *  [systemPromptStripFor]. Absent takes the provider's. */
+    @SerialName("system_prompt_strip") override val systemPromptStrip: String? = null,
+    @SerialName("system_prompt_strip_file") override val systemPromptStripFile: String? = null,
     /** V4-37: this head's OWN rate card, keyed by model id, USD per million tokens — an account
      *  tier or a reseller markup that differs from the provider's published card. It WINS over the
      *  provider model entry for the ids it names; an id it does not name keeps the provider's rates,
@@ -148,7 +175,7 @@ public data class HeadConfig(
     /** This head as it is served, with what its [provider] says where the head says nothing: the window, the tiers'
      *  models and the standing prompt (the same values the gateway serves the provider with), so a value written once
      *  on the provider serves the head too and one the head states wins. A head that names its tiers on its models
-     *  carries its own. */
+     *  carries its own. The strip pair is inherited the same way, as one value. */
     public fun servedOn(provider: ProviderConfig): HeadConfig {
         val ownTiers = modelSlots.isNotEmpty() || models.orEmpty().any { it.slot != null }
         val ownPrompt = systemPrompt != null || systemPromptFile != null
@@ -158,6 +185,14 @@ public data class HeadConfig(
             systemPrompt = if (ownPrompt) systemPrompt else provider.systemPrompt,
             systemPromptFile = if (ownPrompt) systemPromptFile else provider.systemPromptFile,
             systemPromptMode = systemPromptMode ?: provider.systemPromptMode,
-        )
+        ).withStripOf(provider)
     }
+
+    /** The strip pair as one value: the head's own when it sets either key, else its provider's. */
+    private fun withStripOf(provider: ProviderConfig): HeadConfig =
+        if (systemPromptStrip != null || systemPromptStripFile != null) {
+            this
+        } else {
+            copy(systemPromptStrip = provider.systemPromptStrip, systemPromptStripFile = provider.systemPromptStripFile)
+        }
 }

@@ -79,6 +79,25 @@ class DoctorSystemPromptCheckTest {
         assertEquals(listOf("system-prompt:one"), promptRows(toml).map { it.name })
     }
 
+    /** The strip key edits the client's field like strip mode does, on the provider (gateway and its heads) or a head,
+     *  so it gets the same disclosure wherever it is written, beside the head's own append. */
+    @Test
+    fun `a strip key on a provider or a head says at INFO that the client field is edited`() {
+        val auth = "auth = { kind = \"api-key\", env = \"K\" }"
+        val strip = "system_prompt_strip_file = \"gpt.strip\""
+        val toml = head("one", "\"stay terse\"", null).replace(auth, "$auth\n$strip") +
+            section("two", null, null, port = 3902) + "system_prompt_strip = \"^Do build original games\"\n"
+        val rows = DoctorTestPorts.configChecks()
+            .configurationChecks(DoctorTopology.Parsed(TopologyLoader.parse(toml)), Paths.get("/tmp/splice.toml"))
+            .filter { it.name.startsWith("system-prompt") }
+
+        val names = rows.map { it.name }
+        assertEquals(listOf("system-prompt-strip:providers.cloud", "system-prompt-strip:heads.two"), names)
+        assertTrue(rows.all { it.status == CheckStatus.INFO }, rows.toString())
+        assertTrue(rows[0].detail.startsWith("provider 'cloud' sets system_prompt_strip"), rows[0].detail)
+        assertTrue(rows[1].detail.contains("yours to own"), rows[1].detail)
+    }
+
     /** Only the system-prompt rows: the section always also emits its topology summary. */
     private fun promptRows(toml: String) = DoctorTestPorts.configChecks()
         .configurationChecks(DoctorTopology.Parsed(TopologyLoader.parse(toml)), Paths.get("/tmp/splice.toml"))

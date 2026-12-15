@@ -175,6 +175,7 @@ internal class HeadServerFactory(
                     ),
                     projects = prompts.projects,
                     headKey = key,
+                    strip = ctx.head.systemPromptStripFor(key, prompts.configDir),
                 ),
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,

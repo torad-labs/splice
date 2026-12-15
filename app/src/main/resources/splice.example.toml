@@ -710,6 +710,11 @@ context_window = 1000000
 #               system_prompt_mode = "strip"
 #               system_prompt = "some or all of the current context is summarized"
 #   system_prompt_mode = "append"
+#
+# To strip AND append from one table, give the pattern list its own key. It rides in front of the
+# prompt above, whatever that is (your append, a replace, or the prompt splice ships for the
+# provider when you set none), and a head that sets neither key takes its provider's:
+#   system_prompt_strip_file = "~/.config/splice/prompts/claude-only.strip"   # or inline: system_prompt_strip = "..."
 
 # ── per-project system prompt ──
 # One more layer keyed by the repo a session works in (its cwd, from Claude Code's session

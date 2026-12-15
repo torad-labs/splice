@@ -66,7 +66,7 @@ class ModelsProbeTest {
     fun `an anthropic provider also gets x-api-key and a version, and its own header wins`() {
         roster(provider(dialect = Dialect.ANTHROPIC_PASSTHROUGH, baseUrl = TEST_BASE), ok(EMPTY_LIST))
         val headers = asked.single().second
-        assertEquals("$TEST_BASE/v1/models", asked.single().first)
+        assertEquals("$TEST_BASE/v1/models?limit=1000", asked.single().first)
         assertEquals("key-abc", headers["x-api-key"])
         assertEquals("2023-06-01", headers["anthropic-version"])
         asked.clear()
@@ -93,7 +93,25 @@ class ModelsProbeTest {
                 .copy(modelsUrl = "$TEST_BASE/models"),
             ok(EMPTY_LIST),
         )
-        assertEquals("$TEST_BASE/models", asked.single().first)
+        assertEquals("$TEST_BASE/models?limit=1000", asked.single().first)
+    }
+
+    @Test
+    fun `an anthropic list is asked for its largest page, and a dated id answers to its undated name`() {
+        val answer = roster(
+            provider(dialect = Dialect.ANTHROPIC_PASSTHROUGH, baseUrl = TEST_BASE),
+            ok("""{"data":[{"id":"claude-haiku-4-5-20251001"}],"has_more":false}"""),
+        )
+        assertEquals("$TEST_BASE/v1/models?limit=1000", asked.single().first)
+        val model = (answer as UpstreamRoster.Published).models.single()
+        assertTrue("claude-haiku-4-5" in model.aliases, model.aliases.toString())
+        asked.clear()
+        roster(
+            provider(dialect = Dialect.ANTHROPIC_PASSTHROUGH, baseUrl = TEST_BASE)
+                .copy(modelsUrl = "$TEST_BASE/v1/models?limit=50"),
+            ok(EMPTY_LIST),
+        )
+        assertEquals("$TEST_BASE/v1/models?limit=50", asked.single().first, "a limit the operator set stands")
     }
 
     @Test

@@ -24,6 +24,10 @@ import java.time.Instant
 private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
     "splice to ask with: "
 
+// why: Anthropic's /v1/models answers 20 rows unless asked for more, so past 20 models the oldest fell off the list;
+// 1000 is the largest page it serves (docs: "Defaults to 20. Ranges from 1 to 1000").
+private const val ANTHROPIC_PAGE_LIMIT = 1_000
+
 // A release date at the end of an Anthropic model ID (`-20251001`).
 private val RELEASE_DATE = Regex("-\\d{8}$")
 
@@ -44,28 +48,39 @@ internal class ModelsProbe(
 
     fun probe(key: String, provider: ProviderConfig, env: EnvReader): ProbedProvider {
         val url = provider.rosterUrl
+        val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
             // a Claude account added to the head is asked in the caller's place; the caller's own login never is
             val held = credentials.heldLogin(key) ?: return unpublished(key, provider, url, NONE_HELD + url)
-            val answer = http(url, headers(provider, null) + held)
-            return ProbedProvider(key, provider, url, undated(read(answer, url, provider, key, held = true)))
+            val answer = http(asked, headers(provider, null) + held)
+            return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, held = true)))
         }
         val bearer = credentials.bearer(provider, key, env)
-        val answer = http(url, headers(provider, bearer))
-        return ProbedProvider(key, provider, url, read(answer, url, provider, key, bearer != null))
+        val answer = http(asked, headers(provider, bearer))
+        return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, bearer != null)))
+    }
+
+    /** An Anthropic list is asked for its largest page. A models_url that already names a limit keeps its own, and the
+     *  roster's own URL stays the bare one, which is what the kept list is filed under. */
+    private fun paged(provider: ProviderConfig, url: String): String = when {
+        provider.dialect != Dialect.ANTHROPIC_PASSTHROUGH || "limit=" in url -> url
+        '?' in url -> "$url&limit=$ANTHROPIC_PAGE_LIMIT"
+        else -> "$url?limit=$ANTHROPIC_PAGE_LIMIT"
     }
 
     /** Anthropic lists a model under its dated snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID names
      *  too. The undated ID joins the row's spellings, so a row splice.toml declares under it covers the listing and the
-     *  picker shows that model once, not twice under one name. */
-    private fun undated(roster: UpstreamRoster): UpstreamRoster = when (roster) {
-        is UpstreamRoster.Published -> UpstreamRoster.Published(
+     *  picker shows that model once, not twice under one name. Every Anthropic-shaped list, whichever credential
+     *  asked it. */
+    private fun undated(provider: ProviderConfig, roster: UpstreamRoster): UpstreamRoster = when {
+        provider.dialect != Dialect.ANTHROPIC_PASSTHROUGH -> roster
+        roster is UpstreamRoster.Published -> UpstreamRoster.Published(
             roster.models.map { model ->
                 val bare = model.id.replace(RELEASE_DATE, "")
                 if (bare == model.id || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
             },
         )
-        is UpstreamRoster.Unpublished, is UpstreamRoster.Unreadable -> roster
+        else -> roster
     }
 
     private fun unpublished(key: String, provider: ProviderConfig, url: String, why: String) =

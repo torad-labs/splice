@@ -20,9 +20,11 @@ import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.model.CatalogWindows
 import splice.core.model.ClientModelNames
+import splice.core.model.ClientModelPolicy
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.ReadableIds
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
 import splice.models.catalog.GatewayModelPolicy
@@ -211,6 +213,45 @@ internal class LiveDiscoveryNamingTest {
         val added = door(listOf(provider("xai", grok, bare))).published()
         added.checkRoute(original, "xai", bare.id, 64_000)
     }
+
+    @Test
+    fun `a selector or readable name a provider owns is never served by another provider's raw id while it is away`() =
+        runBlocking {
+            // A provider passing another door's models through lists them by that door's selectors.
+            val passThrough = provider("torad", ModelEntry("claude-xai--4.7", contextWindow = 500_000))
+            val signedOut = provider("xai", grok).apply { signedIn = false }
+            val away = door(listOf(signedOut, passThrough)).published()
+            assertNull(away.find("claude-xai--4.7"))
+            val unbuilt = door(listOf(passThrough), unbuilt = mapOf("xai" to "unavailable")).published()
+            assertNull(unbuilt.find("claude-xai--4.7"))
+            // A readable name outside the provider's own prefix (codex publishes claude-oai--) is reserved the same way.
+            val codexAway = provider("codex", grok.copy(id = "gpt-6.2-sol")).apply { signedIn = false }
+            val oaiThrough = provider("torad", ModelEntry("claude-oai--6.2-sol", contextWindow = 400_000))
+            assertNull(door(listOf(codexAway, oaiThrough)).published().find("claude-oai--6.2-sol"))
+            val (served, row) = requireNotNull(away.find("claude-torad--claude-xai--4.7"))
+            assertEquals("torad" to "claude-xai--4.7", served.key to row.upstream)
+            door(listOf(provider("xai", grok), passThrough)).published()
+                .checkRoute("claude-xai--4.7", "xai", grok.id, 128_000)
+        }
+
+    @Test
+    fun `a readable name restored from the last publication stays reserved while its provider is away`() =
+        runBlocking {
+            val policy = ClientModelPolicy(readable = ReadableIds("claude-k--", strip = "kimi-"), dynamicRoster = true)
+            val k3 = ModelEntry("kimi-k3", contextWindow = 256_000)
+            val before = LiveNamingProvider("kimi", ModelCatalog("claude-kimi--", listOf(k3), 32_000, client = policy))
+            door(listOf(before)).published()
+            val name = before.catalog.names.nameOf("kimi-k3")
+            assertEquals("claude-k--k3", name)
+            // After a restart the signed-out provider lists nothing: only model-catalog.json still holds its names.
+            val away = LiveNamingProvider("kimi", ModelCatalog("claude-kimi--", emptyList(), 32_000, client = policy))
+                .apply { signedIn = false }
+            val through = provider("torad", ModelEntry(name, contextWindow = 256_000))
+            val lineup = door(listOf(away, through)).published()
+            assertNull(lineup.find(name))
+            // A team caller allowed both providers reads the same door through serving().
+            assertNull(lineup.serving { true }.find(name))
+        }
 
     private suspend fun checkReentry(original: String, previousSecond: String? = null) {
         val hidden = provider("xai", grok).apply { signedIn = false }

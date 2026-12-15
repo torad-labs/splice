@@ -23,7 +23,8 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     fun findAny(selector: String): Pair<ServedProvider, DoorModel>? = find(selector) ?: findClaude(selector)
 
     fun find(selector: String): Pair<ServedProvider, DoorModel>? =
-        findDirect(selector, lineup.providers, lineup.models) ?: findByRawUpstream(ModelTierSuffix.strip(selector))
+        findDirect(selector, lineup.providers, lineup.models)
+            ?: selector.takeUnless(::reserved)?.let { findByRawUpstream(ModelTierSuffix.strip(it)) }
 
     fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? =
         findDirect(selector, lineup.desktopOnly, lineup.desktopModels)
@@ -58,6 +59,13 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
         return alias?.let { byUpstream(rows, it) }
             ?: canonical.takeIf { it != selector }?.let { readable(scope, it) }?.let { byUpstream(rows, it) }
     }
+
+    // A selector a provider owns (under its prefix, or a readable name it published) stays that provider's while the
+    // provider is away or no longer lists the model: another provider listing the same text as its own raw id (one
+    // door passed through another) never takes it. A provider splice could not build is reserved by its prefix alone.
+    private fun reserved(selector: String): Boolean =
+        lineup.named(selector) != null ||
+            readable(lineup.providers + lineup.leftOut.map(LeftOut::served), selector) != null
 
     private fun readable(providers: List<ServedProvider>, selector: String): AliasedSelector? =
         providers.firstNotNullOfOrNull { provider ->

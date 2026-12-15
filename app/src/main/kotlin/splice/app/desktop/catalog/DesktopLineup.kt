@@ -36,6 +36,9 @@ internal data class LeftOut(
     val reason: String,
     /** Whether it forwards the caller's own Claude login: it is `claude`, whose models are Claude's. */
     val forwardsClientAuth: Boolean = false,
+    /** The provider itself, holding the names it last published, so they stay its own while it is away
+     *  (LineupResolver). Never routed to. */
+    val served: ServedProvider,
 )
 
 /** Providers launched only by Desktop and their models, kept out of terminal and network routes. */
@@ -121,7 +124,8 @@ internal data class DesktopLineup(
     }
 
     /** The door as it stands for a caller that may use only the providers [allowed] says: those providers, their models,
-     *  and the catalog rows of those models, so every list and every route read from it serves no other. */
+     *  the catalog rows of those models, and the allowed providers left out, whose names stay theirs, so every list and
+     *  every route read from it serves no other. */
     fun serving(allowed: ProviderSelection): DesktopLineup {
         val serving = providers.filter { allowed(it) }
         val desktop = desktopOnly.filter { allowed(it) }
@@ -129,7 +133,7 @@ internal data class DesktopLineup(
         return copy(
             providers = serving,
             models = models.filter { it.provider in kept },
-            leftOut = leftOut.filter { it.provider in kept },
+            leftOut = leftOut.filter { allowed(it.served) },
             catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }),
             exclusive = DesktopOnly(desktop, desktopModels.filter { it.provider in kept }),
         )
@@ -152,9 +156,14 @@ internal data class DesktopLineup(
      *  precedence. */
     fun find(selector: String): Pair<ServedProvider, DoorModel>? = resolver.find(selector)
 
+    /** The declared provider and model [selector] names (its prefix, or Desktop's spelling of it), whether or not that
+     *  provider is signed in or lists the model now; null when it names none of splice.toml's providers. */
+    fun named(selector: String): AliasedSelector? =
+        aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)
+
     /** Resolves a qualified selector without claiming that its provider currently lists the model. */
     fun namedCandidate(selector: String): Pair<ServedProvider, String>? {
-        val named = aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of) ?: return null
+        val named = named(selector) ?: return null
         val model = ModelTierSuffix.strip(named.model).takeIf(String::isNotBlank) ?: return null
         return providers.firstOrNull { it.key == named.provider }?.let { it to model }
     }
@@ -206,7 +215,10 @@ internal class DesktopProviders(
         val leftOut = mutableListOf<LeftOut>()
         serving().forEach { provider ->
             when (val login = provider.login()) {
-                is ProviderLogin.Missing -> leftOut += LeftOut(provider.key, login.reason, provider.forwardsClientAuth)
+                is ProviderLogin.Missing -> {
+                    published.resume(provider)
+                    leftOut += LeftOut(provider.key, login.reason, provider.forwardsClientAuth, served = provider)
+                }
                 ProviderLogin.Ready -> {
                     providers += provider
                     models += modelsOf(provider)

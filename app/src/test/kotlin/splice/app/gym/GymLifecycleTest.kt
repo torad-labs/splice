@@ -55,7 +55,7 @@ class GymLifecycleTest {
 
     private fun GymServer.awaitBothMembers() = runBlocking {
         withTimeout(10_000) {
-            val get = request("/server/readiness", key, listen).build()
+            val get = request("/server/readiness", adminKey, listen).build()
             val model = JsonPrimitive("team-model")
             while (true) {
                 val answer = client.send(get, HttpResponse.BodyHandlers.ofString())
@@ -91,6 +91,19 @@ class GymLifecycleTest {
                 assertEquals(JsonNull, rows[2]["usage"])
             } finally {
                 release.countDown()
+            }
+        }
+
+    @Test
+    fun `stream headers arrive before inference and the open subscription receives its records`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            assertEquals("true", episode.enroll().text("supported"))
+            episode.stream().use { input ->
+                send(episode.native(), CHAT_BODY)
+                send(request("${episode.path}/close"), "")
+                val kinds = GymDecoder.read(input.readText()).map { it.text("kind") }
+                assertEquals(listOf("request", "upstream", "turn_complete", "terminal"), kinds)
             }
         }
 

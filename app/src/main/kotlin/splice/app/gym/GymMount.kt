@@ -5,11 +5,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.netty.NettyApplicationCall
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -19,23 +21,30 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.http.ClientConnectionClose
+import splice.server.caller.NativeKeyVerdict
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 
-private const val GYM_EPISODES = "/api/gym/requests/v1/episodes"
+private const val GYM_REQUESTS = "/api/gym/requests/v1"
 private const val EPISODE = "episode_id"
 private val ndjson = ContentType.parse("application/x-ndjson")
 
 internal class GymMount(private val grants: GymGrants, private val guard: ControlGuard) {
     fun register(route: Route) {
-        route.route(GYM_EPISODES) {
+        route.post("$GYM_REQUESTS/native-key/verify") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            guard.guarded(call, Door.MANAGEMENT_KEY) { verify(call) }
+        }
+        route.route("$GYM_REQUESTS/episodes") {
             post { guard.guarded(call, Door.MANAGEMENT_KEY) { enroll(call) } }
             get("/{episode_id}/stream") { guard.guarded(call, Door.MANAGEMENT_KEY) { stream(call) } }
             post("/{episode_id}/close") { guard.guarded(call, Door.MANAGEMENT_KEY) { close(call) } }
@@ -43,8 +52,37 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
         }
     }
 
+    private suspend fun verify(call: ApplicationCall) {
+        val body = read(call)?.let { JsonScalars.strictObjectOrNull(Json, it) }
+        val key = JsonScalars.strIfString(body?.get("key"))
+        val command = JsonScalars.strIfString(body?.get("command"))
+        val reader = GymEnrollment.Reader
+        val valid = reader.validField(key) && reader.validField(command)
+        if (body?.keys != setOf("key", "command") || !valid) {
+            return error(call, HttpStatusCode.BadRequest, "invalid_request")
+        }
+        val verdict = grants.nativeGym?.verifyKey(key, command) ?: NativeKeyVerdict.Refused("server_unavailable")
+        reply(call, HttpStatusCode.OK, verification(verdict))
+    }
+
+    private fun verification(verdict: NativeKeyVerdict): JsonObject = buildJsonObject {
+        when (verdict) {
+            is NativeKeyVerdict.Eligible -> {
+                put("eligible", true)
+                put("key_id", verdict.keyId)
+                put("person", verdict.person)
+                put("command", verdict.command)
+            }
+            is NativeKeyVerdict.Refused -> {
+                put("eligible", false)
+                put("reason", verdict.reason)
+            }
+        }
+    }
+
     private suspend fun enroll(call: ApplicationCall) {
-        val binding = read(call) ?: return error(call, HttpStatusCode.BadRequest, "invalid_enrollment")
+        val binding = read(call)?.let(GymEnrollment.Reader::parse)
+            ?: return error(call, HttpStatusCode.BadRequest, "invalid_enrollment")
         val launcher = GymLauncher.Capture.of(binding.pid)
             ?: return error(call, HttpStatusCode.BadRequest, "invalid_launcher")
         val grant = grants.enroll(binding, launcher)
@@ -52,7 +90,7 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
         reply(call, HttpStatusCode.Created, grant.receipt())
     }
 
-    private suspend fun read(call: ApplicationCall): GymEnrollment? {
+    private suspend fun read(call: ApplicationCall): String? {
         val input = call.receiveChannel()
         val buffer = ByteArray(GYM_LINE_BYTES + 1)
         var size = 0
@@ -63,14 +101,14 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
         }
         if (size > GYM_LINE_BYTES) return null
         return try {
-            GymEnrollment.Reader.parse(buffer.decodeToString(0, size, throwOnInvalidSequence = true))
+            buffer.decodeToString(0, size, throwOnInvalidSequence = true)
         } catch (invalid: CharacterCodingException) {
             HandledFailures.record("gym.invalid_encoding", invalid)
             null
         }
     }
 
-    private suspend fun stream(call: ApplicationCall) {
+    private suspend fun stream(call: RoutingCall) {
         val episode = grants.find(call.parameters[EPISODE].orEmpty()) ?: return missing(call)
         val drained = episode.subscribe() ?: return error(call, HttpStatusCode.Conflict, "stream_unavailable")
         try {
@@ -110,13 +148,15 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
     }
 
     private suspend fun reply(call: ApplicationCall, status: HttpStatusCode, body: JsonObject) {
-        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!call.response.headers.contains(HttpHeaders.CacheControl)) {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+        }
         call.respondText(body.toString(), ContentType.Application.Json, status)
     }
 }
 
 private class GymContent(
-    private val call: ApplicationCall,
+    private val call: RoutingCall,
     private val episode: GymEpisode,
     private val grants: GymGrants,
 ) : OutgoingContent.WriteChannelContent() {
@@ -124,6 +164,9 @@ private class GymContent(
 
     override suspend fun writeTo(channel: ByteWriteChannel) {
         try {
+            // The supervisor waits for 200 before starting inference. Ktor buffers a fully read GET's headers;
+            // flushing an empty ByteChannel does nothing. Flush the committed headers without inventing a record.
+            (call.pipelineCall.engineCall as? NettyApplicationCall)?.context?.flush()
             coroutineScope {
                 val disconnect = launch {
                     ClientConnectionClose.await(call)

@@ -102,6 +102,11 @@ public sealed class KeyVerdict {
     public data class Expired(val key: ServerKey) : KeyVerdict()
 }
 
+/** Management may distinguish a non-inference credential from an unknown one, but never admit it. */
+internal fun interface NonOrdinaryKeyLookup {
+    operator fun invoke(presented: String): ServerKey?
+}
+
 public class ServerKeys(
     /** `<state>/server/keys.json`. Read here, once; a file that is there and cannot be read throws. */
     file: Path,
@@ -123,6 +128,12 @@ public class ServerKeys(
 
     /** Minimal view for a canonical owner; neither verifying nor listing status counts as key use. */
     internal val status = KeyStatusLookup { person -> snapshot.status(person, clock.millis()) }
+
+    /** Inference deliberately reports browser and service keys as Unknown. */
+    internal val nonOrdinary = NonOrdinaryKeyLookup { presented ->
+        val hash = mint.presentedHash(presented)
+        if (writer.sealed || hash == null) null else byHash[hash]?.takeUnless(ServerKey::ordinary)
+    }
 
     /** Live actor and target eligibility are read from the same committed snapshot. Refusals consume nothing. */
     internal val delegation = DelegatedKeys { presented, targets ->

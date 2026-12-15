@@ -220,7 +220,7 @@ internal class OpenAiRig(
         start()
     }
 
-    private val mode = rig.open(
+    val mode = rig.open(
         state,
         listOf(StandInHead(head.address.port, up = headUp)),
         configured(rig.config.copy(limits = limits)),

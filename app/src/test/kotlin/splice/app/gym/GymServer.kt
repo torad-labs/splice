@@ -27,12 +27,15 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val API = "/api/gym/requests/v1/episodes"
 internal const val PERSON = "observer@example.invalid"
+internal const val ADMIN = "admin@example.invalid"
+internal const val PLAIN_ADMIN = "gym-admin"
 internal const val CHAT_PATH = "/box/v1/chat/completions"
 internal const val CHAT_BODY = """{"model":"team-model","messages":[{"role":"user","content":"prompt-sentinel"}]}"""
 private const val BILL =
@@ -49,6 +52,8 @@ internal class GymServer(private val home: Path, private val firstMember: String
     val console = ConsoleKey(MgmtKey(paths)).get()
     val client: HttpClient = HttpClient.newHttpClient()
     lateinit var key: String
+    lateinit var adminKey: String
+    private val config = home.resolve("splice.toml")
     val launcher: Process = ProcessBuilder("sleep", "180").start()
     val wires = CopyOnWriteArrayList<String>()
     val logs = CopyOnWriteArrayList<String>()
@@ -76,7 +81,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
     }
 
     private fun started(test: GymServer.() -> Unit) {
-        val config = Files.writeString(home.resolve("splice.toml"), topology())
+        Files.writeString(config, topology())
         val daemon = Daemon(
             topology = TopologyLoader.parse(Files.readString(config)),
             statePaths = paths,
@@ -86,19 +91,26 @@ internal class GymServer(private val home: Path, private val firstMember: String
         runBlocking { daemon.start() }
         try {
             awaitListening(control, listen)
-            key = mint(config)
+            key = mint(PERSON)
+            adminKey = mint(ADMIN)
             test()
         } finally {
             runBlocking { daemon.stop() }
         }
     }
 
-    private fun mint(config: Path): String {
+    fun mint(person: String): String {
         val vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "${paths.stateDir}", "HOME" to "$home")
         val printed = StringBuilder()
         val cli = ServerCommand(TerminalOutput { printed.appendLine(it) }, TerminalOutput {}, EnvReader { vars[it] })
-        assertEquals(0, cli.run(listOf("key", "create", "--person", PERSON)))
+        assertEquals(0, cli.run(listOf("key", "create", "--person", person)))
         return printed.lines().first()
+    }
+
+    fun serviceKey(): String {
+        val form = """{"person":"service@example.invalid","kind":"service","allowed_targets":["$PERSON"]}"""
+        val issued = send(request("/server/api/keys", adminKey, listen), form, 201)
+        return Json.parseToJsonElement(issued).jsonObject.text("key")
     }
 
     private fun topology(): String {
@@ -115,7 +127,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
             [server]
             listen = "127.0.0.1:$listen"
             commands = ["box"]
-            admins = ["$PERSON"]
+            admins = ["$ADMIN", "$PLAIN_ADMIN"]
             [providers.box]
             dialect = "openai-chat"
             $servers
@@ -226,7 +238,7 @@ internal class GymClient(
         .header("X-Splice-Gym-Future", "future-sentinel")
 
     fun stream(): java.io.BufferedReader {
-        val get = server.request("$path/stream").build()
+        val get = server.request("$path/stream").timeout(Duration.ofSeconds(5)).build()
         val reply = server.client.send(get, HttpResponse.BodyHandlers.ofInputStream())
         assertEquals(200, reply.statusCode())
         return reply.body().bufferedReader()

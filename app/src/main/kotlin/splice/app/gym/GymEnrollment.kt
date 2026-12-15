@@ -45,10 +45,7 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
             GYM_MESSAGES -> setOf("session_id")
             else -> emptySet()
         }
-        val validNames = specific.all { name ->
-            val value = string(name)
-            value.isNotBlank() && value.length <= MAX_BINDING_LENGTH && value.none(Char::isISOControl)
-        }
+        val validNames = specific.all { name -> Reader.validField(string(name)) }
         return listOf(
             body.keys.all { it in common || it in specific },
             gymUuid.matches(run),
@@ -62,6 +59,9 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
     }
 
     object Reader {
+        fun validField(value: String): Boolean =
+            value.isNotBlank() && value.length <= MAX_BINDING_LENGTH && value.none(Char::isISOControl)
+
         fun parse(text: String): GymEnrollment? = JsonScalars.strictObjectOrNull(Json, text)
             ?.let { GymEnrollment(it) }?.takeIf { it.valid() }
     }

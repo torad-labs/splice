@@ -23,6 +23,7 @@ private val LITE = ResponsesQuirks(
 
 private const val STYLE = "Proactive output style is active. Execute autonomously, minimize interruptions."
 private const val PEER = "Another Claude session sent a message: the build is green."
+private const val NUDGE = "The user hasn't heard from you in a while. Say in a few words what you're doing."
 
 class ResponsesContextRepeatTest {
     @Test
@@ -33,10 +34,19 @@ class ResponsesContextRepeatTest {
     }
 
     @Test
-    fun `a distinct message between two reminders keeps both reminders where the client put them`() {
+    fun `a distinct message rides where the client put it, and the reminder after it is still a repeat`() {
         val sent = contextTexts(build(rounds(2) + peer() + rounds(2, from = 2)))
 
-        assertEquals(listOf(STYLE, PEER, STYLE), sent)
+        assertEquals(listOf(STYLE, PEER), sent)
+    }
+
+    /** Claude Code interleaves its reminders: the style one, then a nudge, every round (Dec 15, 2026: 41 of them in
+     *  one gpt-6.1-terra request under a rule that only dropped a repeat of the message right before). */
+    @Test
+    fun `two reminders that alternate every round reach the model once each`() {
+        val sent = contextTexts(build((0 until 4).flatMap { rounds(1, from = it) + nudge() }))
+
+        assertEquals(listOf(STYLE, NUDGE), sent)
     }
 
     @Test
@@ -70,6 +80,8 @@ class ResponsesContextRepeatTest {
     }
 
     private fun peer(): List<String> = listOf("""{"role":"system","content":"$PEER"}""")
+
+    private fun nudge(): List<String> = listOf("""{"role":"system","content":"$NUDGE"}""")
 
     private fun build(messages: List<String>, builder: ResponsesRequestBuilder = ResponsesRequestBuilder(LITE)):
         List<JsonObject> {

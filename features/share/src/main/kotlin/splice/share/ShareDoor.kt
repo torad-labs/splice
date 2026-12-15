@@ -32,7 +32,9 @@ public interface ShareDoor {
 
 /** What a launch of `claude` on another machine is built from: the [machine] that serves it, the [window] its
  *  sessions declare, the selector a session starts on ([model], null with no account signed in) and the picker's
- *  [rows], in splice.toml's order of heads. */
+ *  [rows], in splice.toml's order of heads. A machine whose door lists its models ([listsModels]) is discovered by
+ *  the session instead, as `claude` here discovers this machine's door; [rows] stay for a machine on a splice from
+ *  before, which reads them and not the flag. */
 @Serializable
 public data class SharedDoorLaunch(
     val machine: String,
@@ -42,6 +44,9 @@ public data class SharedDoorLaunch(
     /** #791: the client timeout a session there must outlive, the longest wall of that machine's providers; absent
      *  from a machine before it, and null while it has none. */
     val wallMs: Long? = null,
+    /** This door answers `GET /door/v1/models` with each model's window and reasoning levels; false from a machine
+     *  before it, whose session can only be handed [rows]. */
+    val listsModels: Boolean = false,
 )
 
 /** One row of the picker: the selector a pick sends, the model's label, and the command its head runs as there. */

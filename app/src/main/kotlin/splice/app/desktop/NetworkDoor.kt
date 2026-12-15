@@ -59,7 +59,14 @@ internal class NetworkDoor : ShareDoor {
         val lineup = open.lane.lineup()
         val rows = open.rows(lineup).map { SharedDoorRow(it.model, it.label, it.command) }
         val starting = open.lane.starting(lineup).first
-        return SharedDoorLaunch(open.machine, open.lane.window(lineup), starting, rows, lineup.clientWallMs())
+        return SharedDoorLaunch(
+            open.machine,
+            open.lane.window(lineup),
+            starting,
+            rows,
+            lineup.clientWallMs(),
+            listsModels = true,
+        )
     }
 
     override suspend fun answer(call: ApplicationCall, counting: Boolean) {

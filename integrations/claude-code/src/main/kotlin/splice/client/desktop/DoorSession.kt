@@ -6,8 +6,8 @@
 // the one file it lays). head-catalog (Nov 19, 2026): `/model` is the gateway's list, which Claude Code discovers at
 // startup; no list of splice's rides the launch, since a `modelPicker` with `replaceBuiltInOptions` hides discovered
 // models and any lineup in `--settings` is the whole lineup. The Mantle switch the door launched with until then went
-// with it: discovery does not run while any provider switch is set. A door another machine shares still carries the
-// rows it is told (RemoteDoor), which is no list of splice's own.
+// with it: discovery does not run while any provider switch is set. A door another machine shares is discovered the
+// same way once that machine's door lists its models; one from before carries the rows it is told (RemoteDoor).
 package splice.client.desktop
 
 import kotlinx.serialization.json.Json

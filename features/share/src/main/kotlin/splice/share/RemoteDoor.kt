@@ -38,10 +38,16 @@ internal class RemoteDoor(private val http: ShareHttp, private val mark: DoorMar
         }
     }
 
-    /** What `claude` here launches with on the door [shared] describes: that machine's models as the picker's rows,
-     *  its window unless this machine pinned one, and its door as the base URL. */
+    /** What `claude` here launches with on the door [shared] describes: its window unless this machine pinned one,
+     *  its door as the base URL, and its models as Claude Code discovers them there, each with its window and
+     *  reasoning levels, as on this machine's own door. A machine whose door does not list them yet hands its picker's
+     *  rows instead, which hide whatever Claude Code discovers (`replaceBuiltInOptions`). */
     private fun spec(address: RemoteAddress, shared: SharedDoorLaunch, window: Long?): DoorLaunchSpec {
-        val rows = shared.rows.map { DoorPickerRow(it.model, it.label, "${it.command} on ${shared.machine}") }
+        val rows = if (shared.listsModels) {
+            emptyList()
+        } else {
+            shared.rows.map { DoorPickerRow(it.model, it.label, "${it.command} on ${shared.machine}") }
+        }
         val door = "${address.server}/$DOOR_SEGMENT"
         val session = DoorSession(door, SHARE_NODE_TOKEN, window ?: shared.window, shared.model, rows)
         val overlay = session.overlay(mark.here, mark.key)

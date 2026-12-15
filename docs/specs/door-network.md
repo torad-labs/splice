@@ -61,8 +61,10 @@ and a turn's row reads as a `claude` session of this door.
 `splice remote add http://<box>` writes `[remote.claude] url = "http://<box>:3097/door"` (the share port is taken when
 the address names none; `--as <name>` links another command instead of `claude`). Each launch asks `GET /door/launch`
 for the box's models, window and starting model, so a sign-in on the box reaches the next session with no restart, and
-builds the launch `claude` on the door has here (`DoorSession`), with the box's door as the base URL. A `[remote.claude]`
-is asked before this machine's own door and head. A box that can't be reached, or refuses, is said before Claude Code
+builds the launch `claude` on the door has here (`DoorSession`), with the box's door as the base URL. A box whose door
+lists its models (`listsModels` in the launch) is discovered by Claude Code at `/door/v1/models`, as this machine's own
+door is, so each model carries its window and reasoning levels; a box on a splice from before hands its picker's rows,
+which the launch carries as `modelPicker`. A `[remote.claude]` is asked before this machine's own door and head. A box that can't be reached, or refuses, is said before Claude Code
 starts, naming it and the reason.
 
 ### 5. The per-command share is removed

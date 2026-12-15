@@ -7,6 +7,8 @@ package splice.app.probe
 
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -251,10 +253,14 @@ class TurnPathProbeLoopTest {
         job.join()
         assertFalse(stalled["t"] == true, "a cancelled probe is an orderly shutdown, not an outage")
 
-        // Now the abnormal death, through the same public seam.
-        val dying = scope.launch { throw boom }
+        // Now the abnormal death, through the same public seam, in start()'s order: supervised first, then it dies.
+        // It dies on this thread, inside start(), so the completion handler has flagged AND logged before the
+        // assertions read either. On a pooled dispatcher join() returned once the job's state was final, which
+        // kotlinx sets before it runs the handlers, and the log check read between the flag and the log line
+        // (CI, 2026-12-15).
+        val dying = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.LAZY) { throw boom }
         loop.supervise(dying)
-        dying.join()
+        dying.start()
         assertEquals(listOf(boom), uncaught, "the test handler must observe the abnormal failure exactly once")
         assertTrue(stalled["t"] == true, "a dead probe must fail toward alarm, not freeze healthy")
         assertTrue(logs.any { "PROBE DIED" in it }, "the death must be loud in the log")

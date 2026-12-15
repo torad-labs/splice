@@ -403,11 +403,10 @@ public object TopologyFindings {
     ): List<TopologyFinding> = TopologyChecks(topology, discovered, stateBase, rosters, configDir).findings()
 
     /** What boots and is said, never a refusal: a value a 0.6.4 file left on a head that its provider should hold for
-     *  the gateway (GatewayMoveChecks), which the gateway serves from the head meanwhile (HeadFallbacks). */
+     *  the gateway (GatewayMoveChecks), which the gateway serves from the head meanwhile (HeadFallbacks), and a pooled
+     *  provider's row that a later row of the same model replaces (GatewayProviderRoute.replacedRows). */
     public fun warnings(topology: Topology): List<TopologyFinding> = GatewayMoveChecks(topology).warnings() +
-        HeadFallbacks(topology).routes().mapNotNull { (key, route) ->
-            route.foldedRows()?.let { TopologyFinding("providers.$key.models", it) }
-        }
+        HeadFallbacks(topology).routes().values.flatMap { it.replacedRows() }
 }
 
 /** The checks the loader does not make at decode time but the daemon would trip on at boot. */

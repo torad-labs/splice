@@ -109,7 +109,7 @@ public object ConfigFindings {
         )
             .map { it.copy(message = withFix(it), line = lineOf(text, it.path), move = it.move ?: moves.of(it)) }
         val local = runtimes.of(topology).distinct()
-            .map { it.copy(line = rows.of(text, it.path) ?: lineOf(text, it.path)) }
+            .map { it.copy(line = rowOrKeyLine(text, it.path)) }
         val extensions = TopologyExtensions(
             capabilities = declared.capabilities,
             modes = modes.settings,
@@ -118,7 +118,7 @@ public object ConfigFindings {
         )
         val ready = topology.copy(extensions = extensions)
         val warnings = TopologyFindings.warnings(topology)
-            .map { it.copy(line = lineOf(text, it.path)) } + beside.retired?.warnings(topology).orEmpty()
+            .map { it.copy(line = rowOrKeyLine(text, it.path)) } + beside.retired?.warnings(topology).orEmpty()
         return refused(checks + OperatorTelemetryFindings.of(topology) + local + elsewhere, ready, warnings)
     }
 
@@ -205,6 +205,9 @@ public object ConfigFindings {
     /** The line a finding's key path sits on: its own `key =` line, else its table's header, else nothing. A path
      *  like heads.x.port is table heads.x, key port. A line inside a multi-line string is never either (TomlLines). */
     private fun lineOf(text: String, path: String): Int? = TomlLines(text).of(path.split('.'))
+
+    /** The line of a finding about one model row (`providers.<p>.models[<id>]`, ModelRowLine), else [lineOf]. */
+    private fun rowOrKeyLine(text: String, path: String): Int? = rows.of(text, path) ?: lineOf(text, path)
 
     private val rows = ModelRowLine()
     private const val FINDING_FILE = "splice.toml"

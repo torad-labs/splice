@@ -1,7 +1,7 @@
 // A pooled provider ([server.upstreams.<provider>]) serves the ids its servers publish, and a declared row decorates
 // the ids that spell it by its id with any tier suffix set aside. Rows that differ only by a suffix (`m` and `m[1m]`)
-// therefore decorate the same ids and only the last applies. Boot serves past it, so it is a warning at the provider's
-// rows, naming no value.
+// therefore decorate the same ids and only the last applies. Boot serves past it, so it is a warning at the row that
+// does not apply, naming no value in its words.
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -44,18 +44,19 @@ class PooledSuffixRowsConfigFindingsTest {
 
     private fun warnings(toml: String) = ConfigFindings.read(toml, directory, configDir = directory).let { read ->
         assertInstanceOf(ConfigRead.Ready::class.java, read, read.toString()).warnings
-    }
+    }.filter { it.path.startsWith("providers.box.models") }
 
     @Test
-    fun `a pooled provider declaring a model with and without a tier suffix is warned at its rows`() {
-        val rows = warnings(file("bonsai-2-27b[1m]")).filter { it.path == "providers.box.models" }
-        assertEquals(1, rows.size, rows.toString())
+    fun `a suffix pair on a pooled provider is warned at the row that does not apply`() {
+        val rows = warnings(file("bonsai-2-27b[1m]"))
+        assertEquals(listOf("providers.box.models[bonsai-2-27b]"), rows.map { it.path }, rows.toString())
+        assertEquals(6, rows.single().line, "the first [[providers.box.models]] header")
         assertFalse("bonsai" in rows.single().message, rows.single().message)
     }
 
     @Test
     fun `distinct models on a pool, or a suffix pair on a provider that is not pooled, warn nothing`() {
-        assertTrue(warnings(file("bonsai-2-9b")).none { it.path == "providers.box.models" })
-        assertTrue(warnings(file("bonsai-2-27b[1m]", pooled = false)).none { it.path == "providers.box.models" })
+        assertTrue(warnings(file("bonsai-2-9b")).isEmpty())
+        assertTrue(warnings(file("bonsai-2-27b[1m]", pooled = false)).isEmpty())
     }
 }

@@ -9,6 +9,6 @@ import splice.core.topology.ProviderConfig
 internal class DeclaredPoolRows(provider: ProviderConfig) {
     val byModel: Map<String, ModelEntry> = provider.models.associateBy { ModelTierSuffix.strip(it.id) }
 
-    /** Whether two declared rows differ only by a tier suffix (`m` and `m[1m]`), so a pool applies only one of them. */
-    val folds: Boolean = byModel.size < provider.models.size
+    /** The rows a later row naming the same model replaces (`m` before `m[1m]`): a pool applies none of them. */
+    val replaced: List<ModelEntry> = provider.models.filter { byModel[ModelTierSuffix.strip(it.id)] !== it }
 }

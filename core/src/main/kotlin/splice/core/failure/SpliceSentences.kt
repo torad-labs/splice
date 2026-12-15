@@ -106,7 +106,9 @@ internal class DeclineSentences(private val spoken: Spoken) {
             is Decline.BadBody, is Decline.TooLarge, is Decline.Unfit, Decline.ForeignHost, Decline.BadLocalKey,
             is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
             -> local(why, facts)
-            is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused -> refused(why, facts)
+            is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
+            is Decline.ToolPolicyDisallowed,
+            -> refused(why, facts)
         }
     }
 
@@ -125,6 +127,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
      *  it (modes/README.md, "Hooks"): its name, and why. */
     private fun refused(why: Decline, facts: LineFacts): Said = when (why) {
         // The sentence ends with its own full stop, so a reason the worker ended with one does not get two.
+        is Decline.ToolPolicyDisallowed -> Said(why.detail.removeSuffix("."))
         is Decline.CapabilityRefused ->
             Said("${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.CapabilityFailed ->
@@ -169,6 +172,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
         is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel, is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout,
         is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
+        is Decline.ToolPolicyDisallowed,
         -> said(why, facts)
     }
 

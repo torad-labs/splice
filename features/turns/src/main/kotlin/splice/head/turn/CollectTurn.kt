@@ -117,7 +117,12 @@ internal class CollectTurn(
         // takes none. A turn with no session cannot be tied to its re-send and runs attached as before.
         // reply-stream: no frames cross this channel either, so the live turn reads the same answer, once it is final.
         inputs.live?.answeredBy { terminal.responseBody() }
-        val heldKey = detachOwner.replay.key(built.meta, built.requestBody, inputs.slot.reply.usage)
+        val heldKey = detachOwner.replay.key(
+            built.meta,
+            built.requestBody,
+            inputs.slot.reply.usage,
+            inputs.policyDigest,
+        )
         val drive = driveFactory.assembleDrive(inputs, terminal, channel, stream = false)
         drive.collectPerf.defer()
         coroutineScope {

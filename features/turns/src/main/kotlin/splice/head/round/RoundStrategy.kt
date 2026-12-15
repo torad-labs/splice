@@ -36,6 +36,7 @@ internal data class RoundInterception(
     val rawRoundObserved: RawRoundObserver? = null,
     /** The turn's row, for a round the interceptor leaves streaming past the turn. */
     val postingRow: PostingTurnRow? = null,
+    val policy: ToolSurfaceRounds? = null,
 )
 
 internal class RoundStrategy(
@@ -98,7 +99,24 @@ internal class RoundStrategy(
         direct: PostRound,
         perf: TurnPerf?,
     ): RoundResult {
-        val interceptor = interception.interceptor ?: return refusingCustomCalls(direct(body))
+        val policy = interception.policy
+        val posted = if (policy == null) {
+            intercepted(body, sink, direct, perf)
+        } else {
+            policy.post(body, sink) { sent, guarded ->
+                intercepted(sent, guarded, PostRound { postRoundToSink(it, guarded) }, perf)
+            }
+        }
+        return if (interception.interceptor == null) refusingCustomCalls(posted) else posted
+    }
+
+    private suspend fun intercepted(
+        body: RoundBody,
+        sink: WireSink,
+        direct: PostRound,
+        perf: TurnPerf?,
+    ): RoundResult {
+        val interceptor = interception.interceptor ?: return direct(body)
         val observed = observedPost(direct, perf)
         return if (interceptor is RoundBodyInterceptor) {
             interceptor.intercept(body, sink, observed)

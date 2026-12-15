@@ -4,6 +4,7 @@
 // caches by prefix with the tool list before the input.
 package splice.dialect.responses.tools
 
+import splice.core.turn.ToolSurfaceRules
 import splice.core.wire.ToolDefinition
 
 /** The tools a request's history gives the model, beside the ones its tool list does. */
@@ -15,6 +16,7 @@ internal data class HistoryTools(
      *  into the history ([splice.dialect.responses.ResponsesToolChanges.THROUGH_CALLER]). Null on any
      *  other head. */
     val listed: List<ToolDefinition>? = null,
+    val policy: ToolSurfaceRules? = null,
 )
 
 /**

@@ -20,6 +20,7 @@ import splice.core.server.ServedTurnBoard
 import splice.core.server.ServedTurns
 import splice.core.session.ActivityAction
 import splice.core.turn.LiveWatchdogBudget
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
@@ -315,6 +316,7 @@ public data class HeadDeps(
          *  capabilities splice.toml declares, over this head's threads. Null (tests, tools, a daemon that declares
          *  none) calls nothing and places nothing. */
         val harness: TurnHarness? = null,
+        val policyResolver: ToolSurfacePolicyResolver? = null,
     )
 
     /** What an operator sets, never what a turn produces — which is what makes it policy rather than state. Most of

@@ -19,6 +19,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
+import splice.core.turn.ToolSurfacePolicy
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesLiteQuirks
@@ -26,6 +27,7 @@ import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
+import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -62,6 +64,40 @@ private class DynamicToolTestProvider(
         tools = ResponsesToolQuirks(toolChanges = ResponsesToolChanges.INLINE),
     ),
 )
+
+class ResponsesPolicyTest {
+    @Test
+    fun `a denied reference and inline introduction never advertise their schemas`() {
+        val source = requestJson(
+            tools = listOf(tool("Read", "read_key"), tool("Write", "write_key", deferred = true)),
+            messages = listOf(
+                user("Start."),
+                assistantToolUse("load", "Read"),
+                toolResultWithLoadedTool("load", "Write"),
+                system(inlineDefinition("Delete", "delete_key")),
+                user("Continue."),
+            ),
+        )
+        val parsed = AnthropicParse.parseAnthropicBody(source)
+        val policy = ToolSurfacePolicy(allowTools = listOf("Read"))
+        val quirks = ResponsesQuirks(
+            providerTag = "test",
+            lite = ResponsesLiteQuirks(),
+            tools = ResponsesToolQuirks(toolChanges = ResponsesToolChanges.INLINE),
+        )
+        val builder = ResponsesRequestBuilder(quirks)
+        val options = BuildOptions(
+            compact = false,
+            models = ModelIds("test-model", "test-model"),
+            reasoning = RequestedReasoning(null, null, ReasoningDisplay.OFF),
+            handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
+        )
+        val built = builder.build(parsed.typed, parsed.raw, options, policy = policy).req
+        assertEquals(listOf("Read"), topLevelToolNames(built))
+        assertTrue(declarationTools(built).isEmpty(), built.toString())
+        assertFalse("tool_choice" in built, built.toString())
+    }
+}
 
 /**
  * Goal: a Responses head that takes tool changes inline, as Codex's does, sees the same tool timeline the

@@ -113,7 +113,9 @@ internal class Harness(
         val on = CallFor(agent.head, turn, request)
         // The capabilities whose rules name the request, in the order splice.toml declares them.
         val named = if (turn.holdable && !stopping.get()) {
-            agent.capabilities.filter { rules.names(it, agent.head, request, first) }
+            agent.capabilities
+                .filter { turn.toolPolicy?.isToolAllowed(it.call.tool?.name ?: it.name) != false }
+                .filter { rules.names(it, agent.head, request, first) }
         } else {
             emptyList()
         }

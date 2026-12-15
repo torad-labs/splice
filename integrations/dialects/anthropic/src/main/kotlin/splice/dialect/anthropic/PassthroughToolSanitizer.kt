@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.turn.ToolSurfaceRules
 import splice.core.util.JsonScalars
 import splice.upstream.ToolNameShortener
 
@@ -56,18 +57,25 @@ internal class PassthroughToolSanitizer(
      *  tools ([PassthroughToolTimeline]), a tool it added rides with the definition it last gave, a tool it removed
      *  leaves, and a deferred tool a reference loaded rides without `defer_loading`, since the model is told it is
      *  loaded. A conversation that changes nothing sends the client's tools as this head shapes them. */
-    fun sanitizeTools(tools: JsonElement?, clientStreams: Boolean, conversation: JsonElement? = null): JsonArray? {
+    fun sanitizeTools(
+        tools: JsonElement?,
+        clientStreams: Boolean,
+        conversation: JsonElement? = null,
+        policy: ToolSurfaceRules? = null,
+    ): JsonArray? {
         val sent = (tools as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val changes = timeline.changes(sent.map { JsonScalars.strOrEmpty(it[NAME]) }, conversation)
-        if (tools == null && changes.added.isEmpty()) return null
+        val added = changes.added.filter { policy?.isToolAllowed(it) != false }
+        if (tools == null && added.isEmpty()) return null
         // A change holds the client's name, so each tool is matched before V4-32 shortens it.
         val offered = sent.map { tool ->
             val name = JsonScalars.strOrEmpty(tool[NAME])
             name to (changes.definitions[name] ?: tool)
-        } + changes.added.map { name -> name to changes.definitions.getValue(name) }
+        } + added.map { name -> name to changes.definitions.getValue(name) }
         return buildJsonArray {
             offered.filterNot { (name, _) -> name in changes.withdrawn }.forEach { (name, tool) ->
-                add(sanitizeTool(tool, clientStreams, loaded = name in changes.loaded))
+                val loaded = name in changes.loaded && policy?.isToolAllowed(name) != false
+                add(sanitizeTool(tool, clientStreams, loaded))
             }
         }
     }

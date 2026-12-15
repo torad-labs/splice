@@ -112,7 +112,8 @@ internal class AgentRounds(
 
     /** The calls of [message] of the capabilities' tools, in the order the model made them. */
     private fun asked(message: List<JsonObject>): List<ModelCall> = message.filter(wire::isCall).mapNotNull { block ->
-        val tool = tools[wire.callName(block)] ?: return@mapNotNull null
+        val name = wire.callName(block) ?: return@mapNotNull null
+        val tool = tools[name]?.takeIf { on.turn.toolPolicy?.isToolAllowed(name) != false } ?: return@mapNotNull null
         val id = wire.callId(block) ?: return@mapNotNull null
         ModelCall(id, tool, block[INPUT] ?: JsonObject(emptyMap()))
     }

@@ -1,0 +1,112 @@
+package splice.head.round
+
+import splice.core.failure.Decline
+import splice.core.failure.FailureCause
+import splice.core.failure.FailureEvidence
+import splice.core.failure.Moment
+import splice.core.failure.Position
+import splice.core.turn.ActiveToolSurface
+import splice.core.turn.DisallowedToolCallMode
+import splice.core.turn.TurnOutcome
+import splice.core.turn.Usage
+import splice.head.turn.ToolErrorContinuation
+import splice.head.wire.GuardedCalls
+import splice.head.wire.StatusGate
+import splice.head.wire.ToolSurfaceGuardSink
+import splice.upstream.RoundBody
+import splice.upstream.RoundResult
+import splice.upstream.ToolSearchWire
+import splice.upstream.sse.WireSink
+
+/** One budget across the entire drive, including retries, folds and re-anchors. */
+internal class ToolSurfaceRounds(
+    private val surface: ActiveToolSurface,
+    private val continuation: ToolErrorContinuation,
+    private val statusGate: StatusGate?,
+) {
+    private var absorbed = 0
+
+    suspend fun post(body: RoundBody, sink: WireSink, post: PostRoundToSink): RoundResult {
+        var sent = body
+        var spent: Usage? = null
+        while (true) {
+            val guard = ToolSurfaceGuardSink(sink, surface)
+            val posted = post(sent, guard)
+            val outcome = (posted as? RoundResult.Outcome)?.outcome ?: return posted
+            val billed = billed(outcome, spent)
+            val calls = guard.calls
+            if (billed is TurnOutcome.Success) handoffs(billed, calls)
+            val next = next(calls, sent, billed)
+            if (next == null) return finish(sink, calls, billed)
+            spent = next.usage
+            absorbed++
+            sent = next.body
+        }
+    }
+
+    private data class Again(val body: RoundBody, val usage: Usage)
+
+    private fun next(calls: GuardedCalls, sent: RoundBody, outcome: TurnOutcome): Again? {
+        if (calls.hidden.isEmpty() || calls.shown) return null
+        if (outcome !is TurnOutcome.Success || refuse(outcome)) return null
+        return continuation.next(sent, calls.hidden.values)?.let { Again(it, outcome.usage) }
+    }
+
+    private suspend fun finish(sink: WireSink, calls: GuardedCalls, outcome: TurnOutcome): RoundResult = when {
+        calls.hidden.isEmpty() || outcome is TurnOutcome.ClientAbandoned -> RoundResult.Outcome(outcome)
+        outcome !is TurnOutcome.Success || refuse(outcome) -> refused(calls, outcome)
+        else -> explained(sink, calls, outcome)
+    }
+
+    private fun handoffs(outcome: TurnOutcome.Success, calls: GuardedCalls) {
+        val handoffs = outcome.handoffs
+        handoffs.customCalls.filterNot { surface.policy.isToolAllowed(it.name) }.forEach {
+            calls.hide("", it.name)
+        }
+        val search = ToolSearchWire.TOOL_SEARCH_NAME
+        if (!surface.policy.isToolAllowed(search)) handoffs.toolSearches.forEach { calls.hide("", search) }
+    }
+
+    private fun refuse(outcome: TurnOutcome.Success): Boolean =
+        surface.policy.disallowedCallMode == DisallowedToolCallMode.REFUSE ||
+            absorbed >= MAX_ABSORBED || outcome.incomplete
+
+    private fun refused(calls: GuardedCalls, outcome: TurnOutcome): RoundResult {
+        // A model has already answered. Even if all of its content was hidden, this is an in-band
+        // failure, not an HTTP refusal of the client request. Collect has no streaming status gate.
+        statusGate?.open()
+        val detail = calls.hidden.values.first().detail
+        val usage = when (outcome) {
+            is TurnOutcome.Success -> outcome.usage
+            is TurnOutcome.Failure -> outcome.partial?.usage ?: outcome.salvagedUsage
+            is TurnOutcome.ClientAbandoned -> outcome.salvagedUsage
+        }
+        return RoundResult.Outcome(
+            TurnOutcome.Failure(
+                cause = FailureCause.Splice.Declined(Decline.ToolPolicyDisallowed(detail)),
+                at = Position(Moment.MID_CONTENT, streamBegan = true),
+                evidence = FailureEvidence(detail),
+                salvagedUsage = usage,
+            ),
+        )
+    }
+
+    private suspend fun explained(sink: WireSink, calls: GuardedCalls, outcome: TurnOutcome.Success): RoundResult {
+        val error = calls.hidden.values.joinToString("\n") { "[tool_policy_error] ${it.detail}" }
+        sink.addTextBlock(error)
+        val text = outcome.text.copy(bodyText = outcome.text.bodyText + error, emittedText = true)
+        val handoffs = outcome.handoffs.copy(customCalls = emptyList(), toolSearches = emptyList())
+        return RoundResult.Outcome(outcome.copy(hasToolUse = calls.visibleTool, text = text, handoffs = handoffs))
+    }
+
+    private fun billed(outcome: TurnOutcome, spent: Usage?): TurnOutcome {
+        if (spent == null) return outcome
+        return when (outcome) {
+            is TurnOutcome.Success -> outcome.copy(usage = spent.followedBy(outcome.usage))
+            is TurnOutcome.Failure -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
+            is TurnOutcome.ClientAbandoned -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
+        }
+    }
+}
+
+private const val MAX_ABSORBED = 2

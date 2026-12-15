@@ -14,6 +14,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.model.UsageSizing
+import splice.core.turn.ReasoningDisplay
+import splice.core.turn.TurnMeta
+import splice.core.turn.TurnReasoning
+import splice.core.turn.TurnRoute
+import splice.core.turn.TurnScope
 import splice.core.util.ElapsedClock
 import splice.head.wire.FrameRecording
 import java.lang.management.ManagementFactory
@@ -41,6 +47,23 @@ class CompactionReplayTest {
         val pre = replay.bodyHash("""{"client":1}""")
         assertEquals(replay.key("s", "tail A", pre), replay.key("s", "tail B", pre))
         assertNotEquals(replay.key("s", "tail A", pre), replay.key("s", "tail A"))
+    }
+
+    @Test
+    fun `a held answer never crosses policy changes even if upstream bytes match`() {
+        val meta = TurnMeta(
+            compact = true,
+            route = TurnRoute(true, "model", "model", null),
+            reasoning = TurnReasoning(ReasoningDisplay.OFF, "high", null, null),
+            scope = TurnScope(sessionId = "s"),
+        )
+        val body = buildJsonObject { put("model", "model") }
+        val key = requireNotNull(replay.key(meta, body, UsageSizing(), "original"))
+        val recording = whole()
+        replay.begin(key, recording)
+        assertSame(recording, replay.lookup(key))
+        assertNull(replay.lookup(requireNotNull(replay.key(meta, body, UsageSizing(), "new"))))
+        assertNull(replay.lookup(requireNotNull(replay.key(meta, body, UsageSizing()))))
     }
 
     @Test

@@ -35,6 +35,7 @@ import splice.core.capability.CapabilityWork
 import splice.core.capability.CapabilityWorker
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
@@ -95,6 +96,7 @@ public data class RigWorkers(
     public val mcpServers: WorkerMcpServers = WorkerMcpServers { _, _ -> emptyMap() },
     public val hooks: ModeHookPort = NoModeHooks,
     public val tools: AgentToolPort = NoAgentTools,
+    public val policyResolver: ToolSurfacePolicyResolver? = null,
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -177,15 +179,19 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,
-            deps = headDeps(tmp = dir, seams = HeadDeps.HeadSeams(session = sessions(folder, harness))),
+            deps = headDeps(tmp = dir, seams = HeadDeps.HeadSeams(session = sessions(folder, harness, workers))),
         )
         server.start()
         heads[server] = dir
         server
     }
 
-    private fun sessions(folder: Path?, harness: TurnHarness?) =
-        HeadDeps.SessionSeams(sessionProject = SessionProjectLookup { folder }, harness = harness)
+    private fun sessions(folder: Path?, harness: TurnHarness?, workers: RigWorkers) =
+        HeadDeps.SessionSeams(
+            sessionProject = SessionProjectLookup { folder },
+            harness = harness,
+            policyResolver = workers.policyResolver,
+        )
 
     /** The perf rows [head] wrote, oldest first. */
     public fun perfRows(head: HeadServer): List<JsonObject> {

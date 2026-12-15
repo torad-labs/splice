@@ -4,6 +4,7 @@ import splice.core.turn.ToolChanges
 import splice.core.turn.ToolChanges.Addition
 import splice.core.turn.ToolChanges.Change
 import splice.core.turn.ToolChanges.Removal
+import splice.core.turn.ToolSurfaceRules
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ClaudeCodeToolChanges
 import splice.core.wire.ContentBlock
@@ -21,8 +22,11 @@ import splice.core.wire.UnknownBlock
  */
 internal class ChatToolChanges {
     /** The tools [body]'s conversation holds at its end. */
-    fun current(body: AnthropicRequest): List<ToolDefinition> {
-        val walk = Walk(body.tools)
+    fun current(
+        body: AnthropicRequest,
+        policy: ToolSurfaceRules? = body.tools as? ToolSurfaceRules,
+    ): List<ToolDefinition> {
+        val walk = Walk(body.tools, policy)
         body.messages.forEach { message -> message.content.forEach { block -> walk.accept(message.role, block) } }
         return walk.tools() ?: body.tools
     }
@@ -35,7 +39,7 @@ internal class ChatToolChanges {
         if (role == ClaudeCodeToolChanges.CHANGE_ROLE) ToolChanges.decode(block.raw) else null
 
     /** One walk through the conversation in order, so a later change wins over an earlier one. */
-    private inner class Walk(declared: List<ToolDefinition>) {
+    private inner class Walk(declared: List<ToolDefinition>, private val policy: ToolSurfaceRules?) {
         private val definitions = declared.associateByTo(linkedMapOf()) { it.name }
         private val listed = declared.mapTo(linkedSetOf()) { it.name }
         private val added = linkedSetOf<String>()
@@ -55,6 +59,7 @@ internal class ChatToolChanges {
 
         private fun applyChange(change: Change) {
             val target = change.target ?: return
+            if (change is Addition && policy?.isToolAllowed(target.name) == false) return
             when (change) {
                 is Removal -> if (target.name in definitions && withdrawn.add(target.name)) changed = true
                 is Addition -> target.inlineDefinition()?.let(::define) ?: offer(target.name)
@@ -69,7 +74,7 @@ internal class ChatToolChanges {
         }
 
         private fun offer(name: String) {
-            if (withdrawn.remove(name)) changed = true
+            if (policy?.isToolAllowed(name) != false && withdrawn.remove(name)) changed = true
         }
     }
 }

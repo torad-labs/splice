@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.AgentConversationKey
 import splice.core.parse.AnthropicTurnBody
+import splice.core.turn.ToolSurfaceRules
 import splice.core.util.JsonScalars
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesToolResultMedia
@@ -40,10 +41,13 @@ internal class CodexCodeModeTurnBuilder(
         sessionId: String?,
         built: BuiltTurn,
         availability: ResponsesDynamicToolChanges.Availability? = null,
+        policy: ToolSurfaceRules? = body.typed.tools as? ToolSurfaceRules,
     ): BuiltTurn {
         val manager = bridge ?: return built
-        val resolved = availability ?: ResponsesDynamicToolChanges.availability(body.typed)
-        if (!eligible(body, built, resolved)) return built
+        val resolved = availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy)
+        if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {
+            return built
+        }
         require(resolved.knownDefinitions.none { it.name == CODE_MODE_TOOL_NAME }) {
             "client tool name '$CODE_MODE_TOOL_NAME' collides with splice's code-mode bridge"
         }

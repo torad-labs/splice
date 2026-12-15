@@ -161,6 +161,7 @@ internal class HeadAdmission(
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
         admitted.perf.gym = splice.head.observe.GymDoor.begin(call, meta.scope.sessionId)
+        prepared.reply.surface?.reportTo(admitted.perf.gym)
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a
         // request the head received and answered — a trace that skipped it would show a client
         // retrying for no visible reason. Null for every head whose trace is off.
@@ -256,6 +257,7 @@ internal class HeadAdmission(
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
         val voice = resends.voiceOf(driver.voice, meta.scope, request)
+        val surface = prepared.reply.surface?.observedBy(admitted.perf.gym)
         val inputs = TurnInputs(
             prepared.built,
             TurnSlot(
@@ -264,7 +266,7 @@ internal class HeadAdmission(
                 pace = GatewayTurns.clientPace(call),
                 heapLease = admitted.heapLease,
                 harness = prepared.harness,
-                reply = TurnReply(prepared.reply.usage, admitted.live),
+                reply = TurnReply(prepared.reply.usage, admitted.live, surface),
             ) { admitted.markHandedOff() },
             admitted.t0,
             admitted.perf,

@@ -7,6 +7,7 @@ import splice.core.failure.TurnVoice
 import splice.core.memory.HeapLease
 import splice.core.model.UsageSizing
 import splice.core.perf.TurnPerf
+import splice.core.turn.ActiveToolSurface
 import splice.head.admission.KeyNaming
 import splice.head.live.LiveReply
 import splice.head.port.HarnessRequest
@@ -59,10 +60,16 @@ internal data class TurnInputs(
     val harness: HarnessRequest? get() = slot.harness?.request
     val rebuild: TurnRebuild? get() = slot.harness?.rebuild
     val live: LiveReply? get() = slot.reply.live
+    val surface: ActiveToolSurface? get() = slot.reply.surface
+    val policyDigest: String? get() = surface?.policyDigest
 }
 
 /** Usage units and the live view of the reply a client receives. */
-internal data class TurnReply(val usage: UsageSizing = UsageSizing(), val live: LiveReply? = null)
+internal data class TurnReply(
+    val usage: UsageSizing = UsageSizing(),
+    val live: LiveReply? = null,
+    val surface: ActiveToolSurface? = null,
+)
 
 /** The admission slot a turn holds, the admission-time facts that travel with it, and the mark its drive calls when
  *  a detached compaction takes that slot with it. One value because the mark speaks only of this slot (grouped when slice 2's voice joined [TurnInputs]). */

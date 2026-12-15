@@ -119,7 +119,7 @@ internal class TurnStreamer(
         val built = inputs.built
         val perf = inputs.perf
         val replayKey = if (built.meta.compact) {
-            replay.key(built.meta, built.requestBody, inputs.slot.reply.usage)
+            replay.key(built.meta, built.requestBody, inputs.slot.reply.usage, inputs.policyDigest)
         } else {
             null
         }

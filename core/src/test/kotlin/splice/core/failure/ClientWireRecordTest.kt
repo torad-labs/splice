@@ -39,6 +39,7 @@ private val DECLINES: List<Decline> = listOf(
     Decline.BadBody(readBytes = 12L, declaredBytes = 40L),
     Decline.ReadTimeout,
     Decline.UnknownModel("not-served"),
+    Decline.ToolPolicyDisallowed("Tool not permitted"),
     Decline.ModelUnavailable("team-model"),
     Decline.ForeignHost,
     Decline.BadLocalKey,
@@ -155,7 +156,7 @@ private object Section11 {
         is Decline.TooLarge, is Decline.Unfit, is Decline.Budget, is Decline.BadBody, is Decline.UnknownModel,
         Decline.ForeignHost, Decline.LivenessProbe, Decline.NoSharedLogin,
         is Decline.Untranslatable, is Decline.CapabilityRefused, is Decline.CapabilityFailed,
-        is Decline.ModeRefused,
+        is Decline.ModeRefused, is Decline.ToolPolicyDisallowed,
         -> Fam.P
     }
 

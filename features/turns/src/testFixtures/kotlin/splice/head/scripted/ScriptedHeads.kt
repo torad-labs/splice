@@ -336,7 +336,11 @@ internal data class HeadAccounts(
 }
 
 /** Builds heads of each API type in front of one [provider], on [time], storing what they keep under [tmp]. */
-public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) {
+public class ScriptedHeads(
+    private val tmp: Path,
+    public val time: VirtualTime,
+    private val sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+) {
     /** The provider every head built here talks to. */
     public val provider: ScriptedProvider = ScriptedProvider(time)
 
@@ -483,7 +487,12 @@ public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) 
             pacing = RetryPacing(waiter = time.waiter, wall = time.wall),
             clock = time.elapsed,
         )
-        val seams = HeadDeps.HeadSeams(time.elapsed, waiter, HeadDeps.HeadTicks(time.ticker, time.ticker))
+        val seams = HeadDeps.HeadSeams(
+            time.elapsed,
+            waiter,
+            HeadDeps.HeadTicks(time.ticker, time.ticker),
+            session = sessions,
+        )
         val base = headDeps(tmp, upstream, log, gate, seams)
         val suffix = "-$key-${built.incrementAndGet()}"
         val pool = accounts.loginPool(time)
@@ -541,9 +550,10 @@ public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) 
 public suspend fun <T> withScriptedHeads(
     tmp: Path,
     time: VirtualTime = VirtualTime(autoAdvance = true),
+    sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
     block: suspend ScriptedHeads.() -> T,
 ): T {
-    val heads = ScriptedHeads(tmp, time)
+    val heads = ScriptedHeads(tmp, time, sessions)
     val outcome = runCatching { heads.block() }
     val stopped = withContext(NonCancellable) { runCatching { heads.stop() } }
     stopped.exceptionOrNull()?.let { failure -> outcome.exceptionOrNull()?.addSuppressed(failure) }

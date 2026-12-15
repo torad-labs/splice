@@ -195,8 +195,8 @@ public class Daemon(
 
     /** What the watch of each local runtime does when one answers: re-read the window it serves (#399), and publish the
      *  catalog again when that moved it. */
-    private val localWindows = LocalWindowRefresh { key, head, provider ->
-        if (controlPlane.buildInputs.refreshLocalModels(key, head, provider)) windowsMoved.moved()
+    private val localWindows = LocalWindowRefresh { key, selection, provider ->
+        if (controlPlane.buildInputs.refreshLocalModels(key, selection, provider)) windowsMoved.moved()
     }
 
     /** V4-162: the context windows splice.toml declares, re-read while the daemon runs, and the
@@ -455,12 +455,7 @@ public class Daemon(
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds
         // that head's port; controlPlane.start below binds the control port, so it must run after.
         val failed = assembleHeads(controlPort, legacySolo, traces)
-        headProbes.startRuntimeWatch(
-            topology.copy(heads = topology.heads.filterValues { it.provider !in topology.server.upstreams }),
-            controlPlane.probeScope,
-            log,
-            localWindows,
-        )
+        headProbes.startRuntimeWatch(topology, controlPlane.probeScope, log, localWindows)
         controlPlane.remoteCommands = share.remotes(
             RemoteTrees(launchSpecFactory::remoteTrees),
             launchSpecFactory.remotePolicy(),

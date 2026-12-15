@@ -108,7 +108,11 @@ class LocalRuntimeWatchTest {
         assertTrue(logged.any { it.contains("DIED") }, logged.toString())
     }
 
-    private fun remoteWatch(reachUrls: MutableList<String>, refreshUrls: MutableList<String>): LocalRuntimeWatch {
+    private fun remoteWatch(
+        reachUrls: MutableList<String>,
+        refreshUrls: MutableList<String>,
+        refreshed: MutableList<String>,
+    ): LocalRuntimeWatch {
         val remoteProvider = ProviderConfig(
             dialect = Dialect.OPENAI_CHAT,
             baseUrl = "https://gateway.example.invalid/v1",
@@ -132,8 +136,11 @@ class LocalRuntimeWatchTest {
         return LocalRuntimeWatch(
             topology = mixed,
             log = LogSink { logged += it },
-            windows = LocalWindowRefresh { _, head, provider ->
-                probeInputs.check(provider, "secret", provider.catalogFor(head))
+            // The gateway keeps remote-rt's rows under its own key (no head is named remote-rt), so the runtime is
+            // refreshed for it too. Only the head's asks go to the runtime here, so their order reads plainly.
+            windows = LocalWindowRefresh { key, selection, provider ->
+                refreshed += key
+                if (key in mixed.heads) probeInputs.check(provider, "secret", provider.catalogFor(selection))
             },
             reach = LocalRuntimeReach(
                 http = LocalHttp { _, url, _ ->
@@ -149,10 +156,13 @@ class LocalRuntimeWatchTest {
     fun `a remote local=true provider polls at 60 s cadence and refreshes llama-server through props alone`() {
         val reachUrls = Collections.synchronizedList(mutableListOf<String>())
         val refreshUrls = Collections.synchronizedList(mutableListOf<String>())
-        val watch = remoteWatch(reachUrls, refreshUrls)
+        val refreshed = Collections.synchronizedList(mutableListOf<String>())
+        val watch = remoteWatch(reachUrls, refreshUrls, refreshed)
 
         watch.tick()
+        // One probe of the runtime answers for the head and the gateway's provider of it; each is refreshed.
         assertEquals(1, reachUrls.count { it.contains("gateway.example.invalid") })
+        assertEquals(setOf("remote", "remote-rt"), refreshed.filter { it.startsWith("remote") }.toSet())
         assertEquals(
             listOf(
                 "GET https://gateway.example.invalid/api/version",
@@ -164,12 +174,15 @@ class LocalRuntimeWatchTest {
         )
 
         refreshUrls.clear()
+        refreshed.clear()
         repeat(REMOTE_SKIP_TICKS) { watch.tick() }
         assertEquals(1, reachUrls.count { it.contains("gateway.example.invalid") })
         assertEquals(emptyList<String>(), refreshUrls.filter { it.contains("gateway.example.invalid") })
+        assertEquals(emptyList<String>(), refreshed.filter { it.startsWith("remote") })
 
         watch.tick()
         assertEquals(2, reachUrls.count { it.contains("gateway.example.invalid") })
+        assertEquals(setOf("remote", "remote-rt"), refreshed.filter { it.startsWith("remote") }.toSet())
         assertEquals(
             listOf("GET https://gateway.example.invalid/props"),
             refreshUrls.filter { it.contains("gateway.example.invalid") },

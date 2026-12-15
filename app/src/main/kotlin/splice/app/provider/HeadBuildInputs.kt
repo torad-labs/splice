@@ -119,15 +119,14 @@ internal class HeadBuildInputs(
         return localProbe.check(provider, bearer, base, lists || head.listsEvery(provider))
     }
 
-    /** A local runtime that answers again, or serves a model it did not at boot, moves the head's window with it
-     *  (#399): the rows it serves now replace the ones held, only when they differ and only when it listed them.
-     *  A runtime that is down or lists nothing keeps the window in force. Whether the rows moved: the gateway's
-     *  provider of the same key reads them too, and the daemon publishes its catalog again when they do. Blocking
-     *  network: never on a request thread. */
-    internal fun refreshLocalModels(key: String, head: HeadConfig, provider: ProviderConfig): Boolean {
+    /** A local runtime that answers again, or serves a model it did not at boot, moves the window of what keeps its
+     *  rows under [key] (#399), a head or the gateway's provider, as [selection] serves it: the rows it serves now
+     *  replace the ones held, only when they differ and only when it listed them. A runtime that is down or lists
+     *  nothing keeps the window in force. Whether the rows moved: the daemon publishes the catalog again when they
+     *  do. Blocking network: never on a request thread. */
+    internal fun refreshLocalModels(key: String, selection: ServingSelection, provider: ProviderConfig): Boolean {
         if (!provider.isLocal || provider.baseUrl.isBlank()) return false
-        val effective = head.servedOn(provider)
-        val found = askRuntime(key, effective, provider, config.getConfig(key)) as? LocalRowsCheck.Checked
+        val found = askRuntime(key, selection, provider, config.getConfig(key)) as? LocalRowsCheck.Checked
         return found != null && localModels.update(key, found.models)
     }
 

@@ -1,12 +1,40 @@
-<section class="pg-band" id="sessions" aria-labelledby="se-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="se-h">Start and stop sessions by name</h2><p class="pg-line">Give a session a name when you start it, and you or another session can check on it, stop it and start it again later, without keeping its terminal open.</p></div>
-<ul class="pg-cards" data-cols="4">
-<li class="pg-card" style="--c:var(--claude)"><h3>Run it in the background</h3><p>Start a named session on the model you want, with its first task, and close the terminal. It keeps working.</p></li>
-<li class="pg-card" style="--c:var(--gpt)"><h3>Check on it any time</h3><p>List your sessions with their state, model and folder, and read what any one of them shows right now.</p></li>
-<li class="pg-card" style="--c:var(--grok)"><h3>Stop it and pick it up later</h3><p>Stop a session when you're done for the day, and start it again on the same conversation tomorrow.</p></li>
-<li class="pg-card" style="--c:var(--muse)"><h3>Let a session start helpers</h3><p>A session can start another one, hand it a task, read its progress and stop it, on its own. If the plan it asked for is at its limit, splice says so and names one that's ready.</p></li>
-</ul>
-<p class="pg-note">Named sessions run on seatd, a small open-source program from the same makers. splice asks before it installs it.</p>
+<section class="pg-band se-band" id="sessions" aria-labelledby="se-h" data-tone="sunk">
+<div class="pg-in se-in" data-reveal>
+<div class="pg-head se-head">
+<h2 class="pg-h2" id="se-h" data-rise style="--i:1">Come back to work in progress</h2>
+<p class="pg-line" data-rise style="--i:2">Give a session a name. You or another agent can check on it, stop it and pick it up again without keeping a terminal open.</p>
+</div>
+<div class="se-story">
+<figure class="se-screen" data-theme="temple" data-reveal>
+  <figcaption>Session excerpts<button type="button" data-replay>Replay</button></figcaption>
+  <div>
+    <code>splice session list</code>
+    <samp class="se-table">
+      <span>SEAT  STATUS   PID <span>  MODEL      WORKDIR</span></span>
+      <span><b>api</b>   working  4201<span>  Grok 4.7   /work/storefront</span></span>
+      <span>docs  idle     4197<span>  GPT-6 Sol  /work/storefront</span></span>
+    </samp>
+  </div>
+  <div>
+    <code>splice session read api</code>
+    <samp>seat=api status=working pid=4201<br>Running request limit tests.</samp>
+  </div>
+  <div>
+    <code>splice session stop api</code>
+    <samp>stopped api (peer revoked)</samp>
+  </div>
+  <div>
+    <code>splice session resume api</code>
+    <samp><b>resumed api</b> (peer attached)</samp>
+  </div>
+</figure>
+<div class="se-notes">
+  <div><h3>Run sessions in the background</h3><p>Start each session on the model you choose. Close the terminal and the work continues.</p></div>
+  <div><h3>Check on a specific change</h3><p>List the sessions by name, model and project folder. Read one agent’s screen without interrupting it.</p></div>
+  <div><h3>Stop for the day</h3><p>Stop a session and resume the same conversation tomorrow. Other sessions can keep running.</p></div>
+  <div><h3>Let an agent bring in help</h3><p>An agent can start a second session, assign it work and follow its progress. If a plan has hit its limit, Splice can suggest another with capacity.</p></div>
+</div>
+</div>
+<p class="pg-note">Named sessions run on <a href="https://torad.ai/seatd">Seatd</a>. Splice asks before installing it.</p>
 </div>
 </section>

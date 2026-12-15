@@ -1,10 +1,43 @@
-<section class="pg-band" id="apps" aria-labelledby="ap-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="ap-h">Use your plans from any app</h2><p class="pg-line">Any app that takes an API key and a base URL can use your plans through splice, and most coding tools now speak the Anthropic API. The model the app picks decides which plan answers.</p></div>
-<dl class="pg-rows">
-<div><dt>On your own machine</dt><dd>Copy splice's address from the console into the app, with the key splice made for your machine. Another computer on your network can <a href="#share">use your plans</a> the same way.</dd></div>
-<div><dt>On a team server</dt><dd>Give each person the server's address and their own key. Their apps see the models that person may use, and their limits and budget apply just as they do in Claude Code.</dd></div>
-<div><dt>Gemini</dt><dd>Gemini runs through Google's Antigravity, inside Claude Desktop.</dd></div>
-</dl>
+<section class="pg-band ap-band" id="apps" aria-labelledby="ap-h">
+<div class="pg-in ap-in" data-reveal>
+<div class="pg-head ap-head">
+<h2 class="pg-h2" id="ap-h" data-rise style="--i:1">Connect other applications</h2>
+<p class="pg-line" data-rise style="--i:2">Apps that support a compatible API and let you set the server address can connect to Splice. Each app chooses which model handles its requests.</p>
+</div>
+<div class="ap-stage" data-rise style="--i:3">
+<input class="ap-r ap-r1" type="radio" name="ap-view" id="ap-r1" autocomplete="off" checked>
+<input class="ap-r ap-r2" type="radio" name="ap-view" id="ap-r2" autocomplete="off">
+<input class="ap-r ap-r3" type="radio" name="ap-view" id="ap-r3" autocomplete="off">
+<div class="ap-tabs" role="radiogroup" aria-label="Where the app runs">
+<label class="ap-tab" for="ap-r1">On your own machine</label>
+<label class="ap-tab" for="ap-r2">On a team server</label>
+<label class="ap-tab" for="ap-r3">Gemini</label>
+</div>
+<div class="ap-panes">
+<div class="ap-pane ap-p1">
+<div class="ap-text"><h3>On your own machine</h3><p>Copy splice's address from the console into the app, with the key splice made for your machine. Another computer on your network can <a href="#share">use your plans</a> the same way.</p></div>
+<figure class="ap-fig" aria-label="An app's settings, drawn with example values">
+<figcaption>An app's settings · example</figcaption>
+<dl class="ap-form"><div><dt>Base URL</dt><dd>splice's address, from the console</dd></div><div><dt>API key</dt><dd class="ap-mask">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</dd></div><div><dt>Model</dt><dd><span class="ap-pick"><i style="--c:var(--gpt)"></i>GPT-6 Sol</span></dd></div></dl>
+<p class="ap-route"><span>App</span><b aria-hidden="true">&rarr;</b><span>splice</span><b aria-hidden="true">&rarr;</b><span class="ap-ans" style="--c:var(--gpt)"><i></i>ChatGPT plan answers</span></p>
+</figure>
+</div>
+<div class="ap-pane ap-p2">
+<div class="ap-text"><h3>On a team server</h3><p>Give each person the server's address and their own key. Their apps see the models that person may use, and their limits and budget apply just as they do in Claude Code.</p></div>
+<figure class="ap-fig" aria-label="A person's models on a team server, drawn with example values">
+<figcaption>One person's key · example</figcaption>
+<dl class="ap-form"><div><dt>Base URL</dt><dd>the team server's address</dd></div><div><dt>API key</dt><dd class="ap-mask">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</dd></div><div><dt>Models this person may use</dt><dd class="ap-list"><span class="ap-pick"><i style="--c:var(--claude)"></i>Opus 5.5</span><span class="ap-pick"><i style="--c:var(--kimi)"></i>Kimi K3</span><span class="ap-pick ap-off"><i style="--c:var(--grok)"></i>Grok 4.7</span></dd></div></dl>
+<p class="ap-route"><span>App</span><b aria-hidden="true">&rarr;</b><span>team server</span><b aria-hidden="true">&rarr;</b><span class="ap-ans" style="--c:var(--kimi)"><i></i>Kimi plan answers</span></p>
+</figure>
+</div>
+<div class="ap-pane ap-p3">
+<div class="ap-text"><h3>Gemini</h3><p>Gemini runs through Google's Antigravity, inside Claude Desktop.</p></div>
+<figure class="ap-fig" aria-label="Gemini's route, drawn">
+<figcaption>Gemini's route</figcaption>
+<ol class="ap-chain"><li>Claude Desktop</li><li>Google's Antigravity</li><li>Gemini</li></ol>
+</figure>
+</div>
+</div>
+</div>
 </div>
 </section>

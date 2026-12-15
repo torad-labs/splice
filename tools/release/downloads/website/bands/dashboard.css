@@ -1,0 +1,19 @@
+/* dashboard (prefix db-): the console's Sessions page as a picture in a Torad window, with the four things it does as rows
+   beside it. The picture comes up into its frame once, as the band enters, and the rows follow it. */
+.db-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); align-items: start; }
+@container pg (min-width: 1000px) { .db-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } .db-shot { position: sticky; top: calc(var(--fr-hh) + var(--fr-sub) + var(--pg-sp-4)); } }
+.db-rows { display: grid; gap: 0; margin: var(--pg-sp-5) 0 0; padding: 0; list-style: none; }
+.db-rows li { position: relative; padding: var(--pg-sp-3) 0 var(--pg-sp-3) var(--pg-sp-4); border-top: 1px solid var(--rule); }
+.db-rows li:last-child { border-bottom: 1px solid var(--rule); }
+.db-rows li::before { content: ""; position: absolute; inset-block: var(--pg-sp-3); inset-inline-start: 0; inline-size: 3px; background: var(--c); border-radius: var(--corner-round); transform-origin: top; transition: transform var(--time-attach) var(--ease-settle); }
+.db-rows h3 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); }
+.db-rows p { margin: var(--step-1) 0 0; font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+.db-shot { margin: 0; min-width: 0; }
+.db-frame { overflow: hidden; background: var(--bench-screen); border: 1px solid var(--rule); border-radius: var(--corner-panel); box-shadow: var(--shadow-lifted); }
+.db-frame img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1440 / 900; }
+.db-shot figcaption { margin-top: var(--pg-sp-2); font: var(--weight-medium) var(--pg-t-1)/1.3 var(--font-mono); color: var(--ink-faint); }
+@media (prefers-reduced-motion: no-preference) {
+  .pg-js .db-in[data-reveal]:not(.is-seen) .db-frame img { scale: 1.06; }
+  .db-frame img { transition: scale 1.4s var(--ease-settle); }
+  .pg-js .db-in[data-reveal]:not(.is-seen) .db-rows li::before { transform: scaleY(0); }
+}

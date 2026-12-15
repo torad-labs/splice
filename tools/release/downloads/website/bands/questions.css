@@ -85,7 +85,7 @@
 .qa-offrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--pg-sp-2) var(--pg-sp-3)}
 .qa-store{display:flex;flex-direction:column;gap:var(--pg-sp-2);min-width:0}
 .qa-cols>.qa-store+.qa-store{border-left:.08rem solid var(--hair)}
-.qa-path{font:500 var(--pg-t-1)/1.3 var(--font-data);color:var(--text-body);white-space:nowrap}
+.qa-path{font:500 var(--pg-t-1)/1.3 var(--font-data);color:var(--text-body);overflow-wrap:anywhere}
 
 /* router */
 .qa-seat{display:inline-flex;align-items:center;gap:var(--pg-sp-2)}
@@ -143,19 +143,10 @@
 .qa-say{display:flex;flex-direction:column;gap:var(--pg-sp-2)}
 .qa-say em{font:500 var(--pg-t-1)/1.3 var(--font-name);font-style:normal;color:var(--text-mute)}
 
-/* reveal: the band's heading, line and list each rise 1.4 rem and fade up from 28% over --t-pop (260 ms) on --e-out, 40 ms apart, once, when
-   the band first scrolls into view (page.js adds is-seen); nothing below moves, since the band keeps its height while its parts wait. */
-@keyframes qa-rise{from{opacity:.28;transform:translateY(1.4rem)}}
-@keyframes qa-fade{from{opacity:.28}}
-@keyframes qa-lift{from{transform:translateY(1.4rem)}}
+/* Lift the questions once, without fading the answers or delaying interaction. */
+@keyframes qa-lift{from{transform:translateY(var(--step-3))}}
 @media (prefers-reduced-motion:no-preference){
-  .pg-js .qa-band [data-reveal]:not(.is-seen) .qa-ev:not(.qa-list){opacity:.28;transform:translateY(1.4rem)}
-  .qa-band [data-reveal].is-seen .qa-ev:not(.qa-list){animation:qa-rise var(--t-pop) var(--e-out) calc(var(--i) * 40ms) backwards}
-  /* the list's own box never moves, so it stands the same distance under the band top whether the band is seen or not (as the Setup window does):
-     the list fades up and its questions rise inside it */
-  .pg-js .qa-band [data-reveal]:not(.is-seen) .qa-list.qa-ev{opacity:.28}
-  .pg-js .qa-band [data-reveal]:not(.is-seen) .qa-list.qa-ev>.qa-q{transform:translateY(1.4rem)}
-  .qa-band [data-reveal].is-seen .qa-list.qa-ev{animation:qa-fade var(--t-pop) var(--e-out) calc(var(--i) * 40ms) backwards}
+  .qa-band [data-reveal].is-seen .qa-ev:not(.qa-list),
   .qa-band [data-reveal].is-seen .qa-list.qa-ev>.qa-q{animation:qa-lift var(--t-pop) var(--e-out) calc(var(--i) * 40ms) backwards}
 }
 
@@ -224,7 +215,7 @@
 /* a command and the plan it runs on, one line across its cell */
 .qa-hop{display:flex;align-items:center;min-width:0}
 .qa-hop .qa-rw{flex:1 1 1.6rem;min-width:1.2rem;margin:0 var(--pg-sp-3)}
-.qa-hop .qa-pc{flex:none}
+.qa-hop .qa-pc{flex:0 1 auto}
 .qa-cols.qa-q4{align-items:center}
 
 /* two steps on the console's rail, drawn across its cell; the second is not taken */

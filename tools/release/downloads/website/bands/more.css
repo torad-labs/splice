@@ -1,0 +1,16 @@
+/* more (prefix mo-): your own models beside the plans. The lead is a drawing of Claude Code through splice to three plans and a
+   GPU, its cables carrying a dot in each provider's colour while the band is on screen; the rest of what splice does stands
+   beside it as five rows with a line icon each. */
+.mo-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); }
+@container pg (min-width: 1000px) { .mo-grid { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); align-items: start; } }
+.mo-fig { margin-top: var(--pg-sp-5); padding: var(--pg-sp-4); color: var(--ink-faint); background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-panel); }
+.mo-fig svg { max-inline-size: 40rem; margin-inline: auto; }
+.mo-fig .pg-tag { color: var(--ink-quiet); }
+.mo-lead .pg-line code { font-family: var(--font-mono); font-size: 0.86em; color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); }
+.mo-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.mo-list li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: var(--pg-sp-3); padding-block: var(--pg-sp-4); border-bottom: 1px solid var(--rule); }
+.mo-ic { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; color: var(--cta-fill); background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-control); transition: background var(--time-answer) var(--ease-settle), border-color var(--time-answer) var(--ease-settle); }
+.mo-ic svg { inline-size: 1.375rem; block-size: 1.375rem; fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; }
+.mo-list li:hover .mo-ic { background: var(--selected-fill); border-color: var(--cta-fill); }
+.mo-list h3 { margin: 0; font: var(--weight-strong) var(--pg-t-3)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); }
+.mo-list p { margin: var(--step-1) 0 0; font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }

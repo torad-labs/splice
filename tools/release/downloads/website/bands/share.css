@@ -25,11 +25,13 @@
 /* ---------- the head: two crisp columns (heading + keep left, one-line command right) across the 108rem frame ---------- */
 .pg-split > .sh-head { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); grid-template-rows: auto auto 1fr; column-gap: var(--pg-cg); align-items: start; }
 .pg-split > .sh-head > :not(.sh-one) { grid-column: 1; }
-.pg-split > .sh-head > .sh-one { grid-column: 2; grid-row: 1 / span 3; align-self: start; }
-.pg-split > .sh-head > .sh-keep { align-self: end; margin-top: var(--pg-sp-4); }
+.pg-split > .sh-head > .sh-one { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+/* what the laptop keeps stands under its command, in the same column, so the two read as one sequence and the heading column is left to its words */
+.pg-split > .sh-head > .sh-keep { grid-column: 2; grid-row: 3; align-self: start; margin-top: var(--pg-sp-4); }
 @container pg (max-width: 899px) {
   .pg-split > .sh-head { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .pg-split > .sh-head > .sh-one { grid-column: 1; grid-row: auto; margin-top: var(--pg-sp-4); }
+  .pg-split > .sh-head > .sh-keep { grid-column: 1; grid-row: auto; }
 }
 
 .sh-term, .sh-keep {
@@ -166,6 +168,7 @@
 .sh-more:has(.sh-rd1:checked) .sh-p1, .sh-more:has(.sh-rd2:checked) .sh-p2, .sh-more:has(.sh-rd3:checked) .sh-p3 { visibility: visible; }
 /* an address breaks only at a slash, a question mark or a comma: each part is held whole */
 .sh-nb { white-space: nowrap; }
+.sh-opt .sh-nb { white-space: normal; overflow-wrap: anywhere; }
 .sh-p2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 @container sh (max-width: 899px) { .sh-p2 { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); } }
 @container sh (max-width: 699px) { .sh-p2 { grid-template-columns: minmax(0, 1fr); } }
@@ -329,3 +332,6 @@
     .sh-map.is-seen .sh-pk { animation-name: sh-loop-v; }
   }
 }
+
+/* the narrowest phones (320 px): the line saying the command is ready may wrap under its name */
+@container pg (max-width: 420px) { .sh-ready li { flex-wrap: wrap; } .sh-rc { margin-left: 0; max-width: 100%; white-space: normal; } }

@@ -158,6 +158,12 @@ describe("splice.torad.ai's website", () => {
     expect(gone).toEqual([]);
   });
 
+  test("the open-source page offers installation and source without a sales pitch", () => {
+    expect(words(page)).not.toMatch(/contact sales/i);
+    expect(page).toContain('href="#setup">Install Splice');
+    expect(page).toContain('href="https://github.com/torad-labs/splice/blob/main/docs/wiki/team-server-mode.md"');
+  });
+
   test("every link the page offered before is still on it", () => {
     const hrefs = new Set([...page.matchAll(/\bhref="([^"]*)"/g)].map((m) => m[1]!.replace(/&amp;/g, "&")));
     expect(KEEP.links!.filter((link) => !hrefs.has(link))).toEqual([]);
@@ -352,11 +358,16 @@ describe("splice.torad.ai's website", () => {
 
   // The product parts are pictures of the console with made-up data, so their Allow, Save or preset buttons do nothing
   // here. A visitor's Tab key never lands on one: every button and field on the page does something (copies, picks
-  // a theme, opens the menu, plays or closes the film), switches a tab or step, or is drawn only and out of the focus
+  // a theme, opens the menu, replays a session, plays or closes the film), switches a tab or step, or is drawn only and out of the focus
   // order.
   test("every button and field on the page does something, or is drawn only and skipped by the Tab key", () => {
     expect(page).toContain("<main");
-    const acts = /\bdata-(copy|theme-choice|menu|film|film-close)\b/;
+    const acts = /\bdata-(copy|theme-choice|menu|film|film-close|replay)\b/;
+    const sessions = bands(page).get("sessions") ?? "";
+    expect(sessions).toContain("data-replay");
+    for (const action of ["list", "read", "stop", "resume"]) {
+      expect(sessions).toContain(`splice session ${action}`);
+    }
     const dead: string[] = [];
     for (const m of page.matchAll(/<(button|input|select|textarea)\b([^>]*)>/g)) {
       const [tag, kind, attrs] = [m[0], m[1]!, m[2]!];

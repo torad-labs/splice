@@ -1,0 +1,25 @@
+/* trust (prefix tr-): what stays in your hands, on Temple ground. A drawn box of the three files splice keeps on your machine,
+   with one wire out to the plan you picked for the session, beside five plain answers. */
+.tr-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); }
+@container pg (min-width: 1000px) { .tr-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; } }
+.tr-fig { display: grid; grid-template-columns: minmax(0, 1fr) var(--pg-sp-5) auto; align-items: center; margin: var(--pg-sp-5) 0 0; }
+.tr-box { padding: var(--pg-sp-3); color: var(--bench-light); background: var(--bench-screen); border: 1px solid var(--die-line); border-radius: var(--corner-panel); box-shadow: var(--shadow-lifted); }
+.tr-bl { display: block; margin-bottom: var(--pg-sp-2); font: var(--weight-strong) var(--pg-t-1)/1 var(--font-sans); letter-spacing: var(--track-small); text-transform: uppercase; color: var(--bench-copy); }
+.tr-box ul { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.tr-box li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--pg-sp-3); padding-block: 0.55rem; border-top: 1px solid var(--die-line); }
+.tr-box code { font: var(--weight-medium) var(--pg-t-1)/1.3 var(--font-mono); overflow-wrap: anywhere; }
+.tr-box i { font: var(--weight-book) var(--pg-t-1)/1.3 var(--font-sans); font-style: normal; color: var(--bench-copy); }
+.tr-wire { position: relative; display: block; block-size: 2px; background: var(--die-edge); }
+.tr-wire i { position: absolute; inset-block-start: -3px; inset-inline-start: 0; inline-size: 8px; block-size: 8px; background: var(--die-face); border-radius: var(--corner-round); }
+.tr-out { display: grid; gap: 0.2rem; padding: var(--pg-sp-3); border: 1px dashed var(--boundary); border-radius: var(--corner-surface); font: var(--weight-strong) var(--pg-t-2)/1.2 var(--font-sans); color: var(--ink-strong); }
+.tr-out small { font: var(--weight-book) var(--pg-t-1)/1.2 var(--font-sans); color: var(--ink-quiet); }
+.tr-rows { display: grid; gap: 0; margin: 0; border-top: 1px solid var(--rule); }
+.tr-rows > div { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: var(--pg-sp-3); padding-block: var(--pg-sp-3); border-bottom: 1px solid var(--rule); }
+.tr-rows dt { font: var(--weight-strong) var(--pg-t-3)/var(--leading-tight) var(--font-sans); color: var(--ink-strong); }
+.tr-rows dd { margin: 0; font: var(--weight-book) var(--pg-t-3)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+.tr-rows code { font-family: var(--font-mono); font-size: 0.86em; color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); overflow-wrap: anywhere; }
+@container pg (max-width: 640px) { .tr-rows > div { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; } .tr-fig { grid-template-columns: minmax(0, 1fr); row-gap: var(--pg-sp-2); } .tr-wire { inline-size: 2px; block-size: var(--pg-sp-4); justify-self: center; } .tr-wire i { inset-block-start: 0; inset-inline-start: -3px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tr-wire i { animation: tr-run 3.2s var(--ease-pass) infinite; }
+}
+@keyframes tr-run { from { translate: 0 0; opacity: 0; } 15%, 85% { opacity: 1; } to { translate: calc(var(--pg-sp-5) - 8px) 0; opacity: 0; } }

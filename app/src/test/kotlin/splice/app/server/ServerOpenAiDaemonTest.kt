@@ -1,7 +1,8 @@
 // Server mode's OpenAI route on a real daemon (docs/specs/server-mode.md, F4, openai-route). splice.toml names a
 // provider that speaks openai-chat and serves its command; an OpenAI-style client with a person's key asks that
 // command for its models and for completions, over the server's listener. What the provider's server is asked, and
-// what the client reads of a stream, are the chat dialect's own here, wired the way the daemon wires them.
+// what the client reads of a stream, are the chat dialect's own here, wired the way the daemon wires them. The models
+// are the door's catalog of the provider, which the daemon publishes from the provider's own list and splice.toml.
 package splice.app.server
 
 import com.sun.net.httpserver.HttpExchange
@@ -10,8 +11,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -104,6 +108,7 @@ open class ServerOpenAiDaemonTest {
             auth = { kind = "api-key", file = "$keyFile" }
             extra_headers = { x-box-team = "blue" }
             forward_headers = ["x-team-tag", "x-test-request"]
+            discovery = { exclude = ["hidden-*"] }
 
             [[providers.box.models]]
             id = "team-model"
@@ -254,9 +259,7 @@ open class ServerOpenAiDaemonTest {
             "Cookie" to "session=abc",
             "x-seat" to "7",
         )
-        val relayed = listOf("chat/completions" to CHAT) +
-            if (route == Route.POOLED) emptyList() else listOf("models" to null)
-        for ((path, body) in relayed) {
+        for ((path, body) in listOf("chat/completions" to CHAT)) {
             val before = asked.size
             val answer = http.send(request(path, body, own = own), HttpResponse.BodyHandlers.ofString())
             assertEquals(200, answer.statusCode(), answer.body())
@@ -270,17 +273,52 @@ open class ServerOpenAiDaemonTest {
         }
     }
 
-    @Test
-    fun `the models list is the provider server's own, for a key holder and no one else`() {
-        val listed = http.send(request("models", body = null), HttpResponse.BodyHandlers.ofString())
-        assertEquals(200, listed.statusCode(), listed.body())
-        assertEquals(MODELS, listed.body())
+    /** The models list a key holder reads once the catalog the daemon publishes holds the provider's model: a pool's
+     *  is published once a member's list has been checked. */
+    private fun listed(): JsonObject = runBlocking {
+        withTimeout(10_000) {
+            var listed: JsonObject? = null
+            while (listed == null) {
+                val answer = http.send(request("models", body = null), HttpResponse.BodyHandlers.ofString())
+                listed = answer.body().takeIf { answer.statusCode() == 200 }
+                    ?.let { Json.parseToJsonElement(it).jsonObject }
+                    ?.takeIf { it.getValue("data").jsonArray.isNotEmpty() }
+                if (listed == null) delay(50.milliseconds)
+            }
+            checkNotNull(listed)
+        }
+    }
 
+    @Test
+    fun `the models list is the door's catalog of the provider, by the ids a completion sends on, for a key holder`() {
         val before = asked.size
+        val body = listed()
+        // Both kinds of client read it: OpenAI's SDKs `object` and each row's `object`, `created` and `owned_by`,
+        // Anthropic's `has_more`, `first_id`, `last_id` and each row's `type`, `display_name` and `created_at`.
+        assertEquals("list", body.getValue("object").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), body["has_more"])
+        val row = body.getValue("data").jsonArray.single().jsonObject
+        // The provider's server lists hidden-model too; its discovery filter keeps it out of the catalog.
+        assertEquals("team-model", row.getValue("id").jsonPrimitive.content)
+        assertEquals("team-model", body.getValue("first_id").jsonPrimitive.content)
+        assertTrue(row.getValue("display_name").jsonPrimitive.content.isNotBlank())
+        assertEquals("model", row.getValue("object").jsonPrimitive.content)
+        assertEquals("model", row.getValue("type").jsonPrimitive.content)
+        assertEquals("box", row.getValue("owned_by").jsonPrimitive.content)
+        assertTrue(row.getValue("created").jsonPrimitive.content.toLong() > 0)
+        assertTrue(row.getValue("created_at").jsonPrimitive.isString)
+        assertEquals(before, asked.size, "the list is the door's catalog, and the provider's server is asked nothing")
+
+        // A model the list holds runs a completion on this route, sent on by the id it is listed by.
+        val completed = http.send(request("chat/completions", CHAT), HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, completed.statusCode(), completed.body())
+        assertEquals(row["id"], Json.parseToJsonElement(asked.last().body).jsonObject["model"])
+
+        val counted = asked.size
         val refused = http.send(request("models", body = null, bearer = null), HttpResponse.BodyHandlers.ofString())
         assertEquals(401, refused.statusCode())
         assertEquals(setOf("error"), Json.parseToJsonElement(refused.body()).jsonObject.keys, refused.body())
-        assertEquals(before, asked.size, "a caller without a key reaches no server")
+        assertEquals(counted, asked.size, "a caller without a key reaches no server")
     }
 
     protected fun assertGrantAndUsage() {
@@ -303,13 +341,10 @@ open class ServerOpenAiDaemonTest {
         assertTrue("splice upgrade" in notice.body(), notice.body())
         assertEquals(before, asked.size, "an upgrade notice never reaches the provider")
         val lookup = request("models/team-model?view=detail", null, limited)
-        val listed = http.send(lookup, HttpResponse.BodyHandlers.ofString())
-        assertEquals(200, listed.statusCode(), listed.body())
-        assertEquals(
-            Json.parseToJsonElement("""{"id":"team-model","object":"model","owned_by":"box"}"""),
-            Json.parseToJsonElement(listed.body()),
-        )
-        if (route != Route.POOLED) assertEquals("/v1/models?view=detail", asked.last().path)
+        val looked = http.send(lookup, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, looked.statusCode(), looked.body())
+        assertEquals(listed().getValue("data").jsonArray.single(), Json.parseToJsonElement(looked.body()))
+        assertEquals(before, asked.size, "a lookup is the door's catalog and reaches no provider")
 
         val completion = """{"model":"team-model","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
         val streamed = http.send(request("chat/completions", completion, limited), HttpResponse.BodyHandlers.ofString())
@@ -360,7 +395,8 @@ class PooledServerOpenAiDaemonTest : ServerOpenAiDaemonTest() {
 }
 
 private const val BOX_KEY = "box-key-never-a-persons"
-private const val MODELS = """{"object":"list","data":[{"id":"team-model","object":"model","owned_by":"box"}]}"""
+private const val MODELS = """{"object":"list","data":[{"id":"team-model","object":"model","owned_by":"box"},""" +
+    """{"id":"hidden-model","object":"model","owned_by":"box"}]}"""
 private const val COMPLETION =
     """{"choices":[{"index":0,"message":{"role":"assistant","content":"from the box"}}],"usage":{"prompt_tokens":7}}"""
 private const val CHAT = """{"model":"team-model","messages":[{"role":"user","content":"hi"}]}"""

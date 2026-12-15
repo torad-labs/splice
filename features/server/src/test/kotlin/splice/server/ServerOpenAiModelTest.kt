@@ -1,7 +1,7 @@
 // The lookup of one model on server mode's OpenAI route (docs/specs/server-mode.md, F4), as an OpenAI-style client
-// makes it before it uses a model (`client.models.retrieve`), over real HTTP on loopback: a key holder gets the model
-// object of a model the command's provider serves, a 404 in OpenAI's error shape for any other id, and nothing without
-// a key. Each test reads what the client gets back and what the provider's server was asked.
+// makes it before it uses a model (`client.models.retrieve`), over real HTTP on loopback: a key holder gets the row of
+// the door's catalog for a model of the command's provider, a 404 in OpenAI's error shape for any other id, and nothing
+// without a key. Each test reads what the client gets back and what the provider's server was asked.
 package splice.server
 
 import kotlinx.serialization.json.Json
@@ -12,7 +12,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -47,22 +46,17 @@ internal class ServerOpenAiModelTest {
     private fun openAiError(refused: HttpResponse<String>): JsonObject = openAiError(refused.body())
 
     @Test
-    fun `a model the provider's server lists is answered with that server's own object for it`() {
+    fun `a model the door's catalog lists is answered with its row, and the provider's server is asked nothing`() {
         val (rig, key) = serve()
         val found = rig.model(key, "team-model")
         assertEquals(200, found.statusCode())
         assertEquals("application/json", found.headers().firstValue("content-type").get().substringBefore(';'))
-        assertEquals(Json.parseToJsonElement(TEAM_MODEL), body(found))
-
-        // It is read out of the server's list, asked as the list is: with the provider's key, never the person's.
-        val asked = box.asked.single()
-        assertEquals("/v1/models", asked.path)
-        assertEquals("Bearer $BOX_KEY", asked.headers["authorization"])
-        assertFalse(asked.headers.values.any { key in it }, "the person's key stays on this machine")
+        assertEquals(Json.parseToJsonElement(CATALOG_MODEL), body(found))
+        assertTrue(box.asked.isEmpty(), "the lookup is the door's, never the provider server's")
     }
 
     @Test
-    fun `an id with a slash is one model's id, and an entry the server lists without its kind says it is a model`() {
+    fun `an id with a slash is one model's id, however the client escapes it`() {
         val (rig, key) = serve()
         // A client writes the slash as it is, or escaped; both name the same model.
         for (spelled in listOf("team/coder-32b", "team%2Fcoder-32b")) {
@@ -109,11 +103,12 @@ internal class ServerOpenAiModelTest {
     }
 
     @Test
-    fun `a list the provider's server refuses is the lookup's answer too, in that server's own words`() {
+    fun `a model the provider's server lists but the door's catalog leaves out is no model of this route`() {
         val (rig, key) = serve()
-        box.listRefuses = 503
-        val refused = rig.model(key, "team-model")
-        assertEquals(503, refused.statusCode())
-        assertEquals("""{"error":{"message":"box says 503"}}""", refused.body())
+        rig.catalog.rows = catalogRows.take(1)
+        val missing = rig.model(key, "team/coder-32b")
+        assertEquals(404, missing.statusCode(), missing.body())
+        assertTrue("team/coder-32b" in openAiError(missing).getValue("message").jsonPrimitive.content)
+        assertTrue(box.asked.isEmpty())
     }
 }

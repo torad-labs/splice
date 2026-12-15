@@ -14,13 +14,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.desktop.record.DesktopPickerRow
 import splice.app.provider.ServedProvider
 import splice.client.desktop.DoorPickerRow
 import splice.client.models.AnthropicTiers
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
+import splice.core.model.ModelListWire
 import splice.core.model.ModelTierSuffix
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFullWindow
@@ -114,6 +114,7 @@ internal class DoorCatalog(
             .toMap()
     }
     private val wire by lazy { DoorModelWire(tiers, newest) }
+    private val listed = ModelListWire()
 
     /** The door's list, as any caller but Claude Desktop discovers it: one per id Desktop asks by, so a Claude model two
      *  providers serve is listed once, on the first. */
@@ -125,17 +126,27 @@ internal class DoorCatalog(
         (door + desktopOnly.served).distinctBy { it.desktopId }
     }
 
-    /** Both paths use the same model-list format, with the one canonical id and deduplicated aliases per model. */
+    /** Both paths use the same model-list format, with the one canonical id and deduplicated aliases per model, in
+     *  Anthropic's shape and OpenAI's at once (ModelListWire), so an OpenAI client pointed at the door reads the same
+     *  list Claude Desktop and Claude Code do. */
     fun discovery(
         first: String? = null,
         surface: ModelDiscovery = ModelDiscovery.GATEWAY,
-    ): JsonObject = buildJsonObject {
+    ): JsonObject {
         val rows = ordered(first, if (surface == ModelDiscovery.DESKTOP) desktop else door)
         val aliases = DoorModelAliases(lineup, rows)
-        put("data", JsonArray(rows.map { wire.discovered(it, surface.id(it), surface, aliases.of(it)) }))
-        put("has_more", false)
-        put("first_id", rows.firstOrNull()?.let(surface::id))
-        put("last_id", rows.lastOrNull()?.let(surface::id))
+        return listed.page(
+            rows.map { listed.row(wire.discovered(it, surface.id(it), surface, aliases.of(it)), it.provider.key) },
+        )
+    }
+
+    /** The door's models as a provider's own route lists them (server mode's OpenAI route, which sends a completion's
+     *  body on to the provider's server as it came, so reads back none of the door's spellings): each by the id its
+     *  provider runs it as ([ServedModel.canonicalId]), with no aliases, in both list shapes. */
+    val forwarded: List<JsonObject> by lazy {
+        served.distinctBy { it.provider.key to it.canonicalId }.map { model ->
+            listed.row(wire.discovered(model, model.canonicalId), model.provider.key)
+        }
     }
 
     /** Desktop's list as [discovery] gives it, each row's id and name: what its picker holds after this discovery. */

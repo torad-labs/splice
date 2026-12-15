@@ -63,13 +63,14 @@ internal class ServerOpenAiHeadersTest {
         handedOn(from = 0, key)
         assertEquals(listOf(WORD_EVENT, DONE_EVENT), rig.stream(key, STREAMED_CHAT, beside).map { it.second })
         handedOn(from = 1, key)
-        assertEquals(BOX_MODELS, rig.models(key, *beside.toTypedArray()).body())
-        handedOn(from = 2, key)
+        // The models list is the door's catalog, so it asks the provider's server nothing and carries it no key.
+        assertEquals(200, rig.models(key, *beside.toTypedArray()).statusCode())
+        assertEquals(2, box.asked.size)
 
         // A key sent as x-api-key, with none as a bearer, is the same key and stays here the same way.
         val asKey = listOf("x-api-key" to key, "x-team-key" to key)
         assertEquals(200, rig.chat(key = null, CHAT, extra = asKey).statusCode())
-        handedOn(from = 3, key)
+        handedOn(from = 2, key)
     }
 
     @Test

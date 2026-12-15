@@ -11,8 +11,10 @@
 //   ANY  /<command>/v1/...         relayed to the head on loopback with this machine's turn key in place of the
 //                                  person's key, and the answer streamed back as it arrives
 //   POST /<command>/v1/chat/completions, GET /<command>/v1/models, GET /<command>/v1/models/<id>
-//                                  an OpenAI-style client's, for a command whose provider speaks openai-chat: relayed
-//                                  to that provider's own server, refusals in OpenAI's error shape (OpenAiRoute)
+//                                  an OpenAI-style client's, for a command whose provider speaks openai-chat: a
+//                                  completion relayed to that provider's own server, the models read from the
+//                                  catalog the door serves (ProviderModelListing), refusals in OpenAI's error shape
+//                                  (OpenAiRoute)
 //   ANY  /server/api/...           the server's own API, for a key whose person is an admin (ServerAdmin)
 //   GET  /server/metrics           each person's traffic, live, as Prometheus text, for an admin's key (F6)
 //   ANY  /server/mod/<name>/...    a mode whose `[modes.<name>] server_routes` is true, told who is asking and never

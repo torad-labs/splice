@@ -2181,15 +2181,20 @@ The snapshot:
 
 ```json
 {
+  "object": "list",
   "data": [
-    { "type": "model", "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "description": "…", "created_at": "2026-11-19T00:00:00Z" },
-    { "type": "model", "id": "claude-grok-4", "display_name": "Grok 4", "description": "…", "created_at": "2026-11-19T00:00:00Z" }
+    { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "description": "…", "created_at": "…",
+      "type": "model", "object": "model", "created": …, "owned_by": "claude" },
+    { "id": "claude-grok-4", "display_name": "Grok 4", "description": "…", "type": "model", "object": "model",
+      "created": 1795046400, "created_at": "2026-11-19T00:00:00Z", "owned_by": "xai" }
   ],
   "has_more": false,
   "first_id": "claude-opus-5-5",
   "last_id": "claude-grok-4"
 }
 ```
+
+Each row is in Anthropic's list shape and OpenAI's at once. A row keeps the date (`created_at`, `created`) and owner (`owned_by`) its provider published, a date published in one shape given in the other too; a row whose provider published no date says `2026-11-19T00:00:00Z` (`1795046400`), a fixed placeholder, and one with no owner names the provider that runs it.
 
 A selector without `claude` or `anthropic` in it is listed as `claude-<selector>`, because Claude Code drops other IDs. The door reads that spelling back as the selector.
 
@@ -2199,6 +2204,7 @@ A selector without `claude` or `anthropic` in it is listed as `claude-<selector>
 - `supports_1m`, `prefer_1m` and `max_input_tokens`.
 - `max_effort_level` and `supports_reasoning`.
 - `capabilities.effort`.
+- `object`, `created`, `created_at` and `owned_by`, as on the terminal key's rows, so an OpenAI client reads the list too.
 - A `thinking` object `{"type": "effort", "effort_options": [{id, name, recommended?}]}` when the provider gave no `thinking`.
 - `runtime` (`max_input_tokens`, `effort_levels`, `default_effort`).
 
@@ -2236,7 +2242,7 @@ Door turns run on the terminal's lane as the network caller. A request that pres
 | any method `/` | `{"machine":"devbox","commands":[]}`: the machine's name and an empty command list. |
 | `GET /door/launch` | What another machine's `claude` launches with: `{"machine","window","model","rows":[{"model","label","command"}],"wallMs"}`. `model` is `null` when no account is signed in. 503 `<machine>'s door opens once its heads are up` while the heads start. |
 | `POST /door/v1/messages`, `POST /door/v1/messages/count_tokens` | A door turn or count, picked by the model the request names. `Content-Type` must be `application/json` (otherwise 400). 503 while the door is still starting. |
-| `GET /door/v1/models` | The models the door serves, as a team's door lists them ([DoorCatalog.kt](../../app/src/main/kotlin/splice/app/desktop/catalog/DoorCatalog.kt)): `{"data":[{"type","id","display_name","max_input_tokens","capabilities"}],"has_more","first_id","last_id"}`, with each model's window and reasoning levels. What another machine's splice discovers for a provider there with `dialect = "anthropic-passthrough"` and `base_url = "http://<machine>:3097/door"`. 503 while the door is still starting. |
+| `GET /door/v1/models` | The models the door serves, as a team's door lists them ([DoorCatalog.kt](../../app/src/main/kotlin/splice/app/desktop/catalog/DoorCatalog.kt)): `{"object":"list","data":[{"type","object","id","display_name","created","created_at","owned_by","max_input_tokens","capabilities"}],"has_more","first_id","last_id"}`, with each model's window and reasoning levels, in Anthropic's list shape and OpenAI's at once. What another machine's splice discovers for a provider there with `dialect = "anthropic-passthrough"` and `base_url = "http://<machine>:3097/door"`. 503 while the door is still starting. |
 | anything else under `/door`, another method on these paths included | 404 `no such path on <machine>'s door`. |
 | any other first path segment | 404 telling the caller the machine shares its door alone, with the line `splice remote add http://<Host>`. |
 
@@ -2301,7 +2307,7 @@ Any other path under `/server/`, or another method on these paths, is a 404. The
 | `POST /door/v1/messages`, `POST /door/v1/messages/count_tokens` | A team turn routed by model, or a count. A count takes no slot but the allowlist still applies. There is no remote `/desktop/v1`; other `/door` paths are 404. | [TeamDoorRoute.kt](../../features/server/src/main/kotlin/splice/server/TeamDoorRoute.kt) |
 | `GET /{command}/launch[?auth=&models=]` | The launch description for a served command. | [HeadCommandRoute.kt](../../features/server/src/main/kotlin/splice/server/HeadCommandRoute.kt); [ShareCatalog.kt](../../features/share/src/main/kotlin/splice/share/ShareCatalog.kt) |
 | `GET /{command}/v1/models`, `POST /{command}/v1/messages`, `POST /{command}/v1/messages/count_tokens` | Relayed to the head (see the head table). A count takes no slot. | [HeadCommandRoute.kt](../../features/server/src/main/kotlin/splice/server/HeadCommandRoute.kt); [HeadEngine.kt](../../features/turns/src/main/kotlin/splice/head/HeadEngine.kt) |
-| `POST /{command}/v1/chat/completions`, `GET /{command}/v1/models`, `GET /{command}/v1/models/{model...}` | Only when the command's provider speaks `openai-chat`. These go straight to the provider, not through the head, and errors are in OpenAI's shape. A completion is always taken here. The `GET`s are taken only without an `anthropic-version` header, so Claude Code's own models `GET` still reaches the head. Model IDs may contain slashes, and an unlisted ID is a 404. | [OpenAiRoute.kt](../../features/server/src/main/kotlin/splice/server/OpenAiRoute.kt); [ModelLookup.kt](../../features/server/src/main/kotlin/splice/server/ModelLookup.kt); [DaemonServer.kt](../../app/src/main/kotlin/splice/app/server/DaemonServer.kt) |
+| `POST /{command}/v1/chat/completions`, `GET /{command}/v1/models`, `GET /{command}/v1/models/{model...}` | Only when the command's provider speaks `openai-chat`. A completion goes straight to the provider, not through the head; the models list and lookup are the provider's rows of the catalog the door serves, by the IDs a completion sends on (503 while the door is still starting). Errors are in OpenAI's shape. A completion is always taken here. The `GET`s are taken only without an `anthropic-version` header, so Claude Code's own models `GET` still reaches the head. Model IDs may contain slashes, and an unlisted ID is a 404. | [OpenAiRoute.kt](../../features/server/src/main/kotlin/splice/server/OpenAiRoute.kt); [ProviderModelListing.kt](../../features/server/src/main/kotlin/splice/server/ProviderModelListing.kt); [DaemonServer.kt](../../app/src/main/kotlin/splice/app/server/DaemonServer.kt) |
 
 ### Native MCP front
 

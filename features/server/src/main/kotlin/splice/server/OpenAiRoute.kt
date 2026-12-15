@@ -50,6 +50,7 @@ internal class OpenAiRoute(
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
     private val notice = OpenAiNotice()
     private val poolModels = PoolModelListing(voice)
+    private val listing = ProviderModelListing(parts, voice)
 
     internal data class Api(val path: String, val model: String? = null) {
         val completion: Boolean get() = path == CHAT_API
@@ -88,22 +89,12 @@ internal class OpenAiRoute(
         }
     }
 
+    /** The command's models, from the catalog the door serves (ProviderModelListing), never from its provider's own
+     *  list: a model listed here is one a completion on this route runs. */
     private suspend fun models(call: ApplicationCall, asked: Asked, api: Api) {
         if (admission.refusesAccess(call, asked.key, asked.command)) return
         if (!asked.command.running()) return catalog.notRunning(call, asked.command.name)
-        modelMetadata(call, asked, api)
-    }
-
-    private suspend fun modelMetadata(call: ApplicationCall, asked: Asked, api: Api) {
-        val pool = parts.upstreams.pool(asked.command)
-        val down = pool?.let(parts.upstreams::noneUp)
-        if (down != null) return poolModels.unavailable(call, down.message, down.retryAfterSeconds)
-        val observed = pool?.let(parts.upstreams::observation)
-        if (pool != null && observed != null) return poolModels.answer(call, observed, api.model, pool.recheckSeconds)
-        watched.turn(call, slot = null) {
-            val body = sent(call, asked.endpoint) ?: return@turn
-            relayed(call, asked, api, NativeRelay(ChatAsk(body, stream = null)))
-        }
+        listing.answer(call, asked.command, api.model)
     }
 
     private suspend fun outdated(call: ApplicationCall, asked: Asked, told: String) {
@@ -121,9 +112,8 @@ internal class OpenAiRoute(
     /** Dispatches the already parsed native request without touching its wire bytes or metering. */
     private suspend fun relayed(call: ApplicationCall, asked: Asked, api: Api, native: NativeRelay) {
         val chat = native.chat
-        val whole = api.model?.let { ModelLookup(it, asked.command.name) } ?: chat.whole
         val every = keepalive?.takeIf { chat.stream != null }
-        val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, whole, every, streamIdleMs, chat.gym)
+        val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, chat.whole, every, streamIdleMs, chat.gym)
         val path = api.path + bound.query(paths.query(call))
         val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
         val way = ProviderWay(

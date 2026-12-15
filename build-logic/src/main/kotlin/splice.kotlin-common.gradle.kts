@@ -32,6 +32,10 @@ kotlin {
 // configurations): a test that compiles on a deprecated API is the next release's broken build.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions.allWarningsAsErrors.set(true)
+    // The Kotlin plugin leaves its incremental switch out of the cache key, yet an incremental compile can keep classes
+    // bound to a method that no longer exists (gradle.properties, kotlin.incremental). Keyed on it, a whole compile
+    // never loads what an incremental one stored, including the entries stored before incremental compiles stopped.
+    inputs.property("kotlin.incremental", providers.gradleProperty("kotlin.incremental").orElse("true"))
 }
 
 detekt {

@@ -9,6 +9,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.gym.protocol.HandoffInbound
 import splice.app.gym.protocol.HandoffWire
 import splice.daemonclient.http.GymControlClient
+import splice.daemonclient.http.GymEnrollIdentity
+import splice.daemonclient.http.GymEnrollReceipt
 import splice.daemonclient.http.GymEnrollReply
 import splice.daemonclient.http.GymStreamOpenReply
 import splice.lifecycle.gym.GymChildExit
@@ -85,16 +87,25 @@ internal class GymSupervisorRun(
         val refusal = enrollment.refusal(request.identity, receipt)
         if (refusal != null) {
             io.abort(refusal)
+            if (refusal == "producer_epoch_changed") episodes.revoke(receipt.episodeId)
         } else {
-            when (val opened = client.openStream(receipt.episodeId)) {
-                is GymStreamOpenReply.Opened -> {
-                    episodes.open(receipt, opened.stream)
-                    if (!io.aborted) io.send(enrollment.frame(request.identity, receipt))
-                }
-                is GymStreamOpenReply.TransportFailure, is GymStreamOpenReply.Unavailable -> {
-                    io.abort("stream_open_failed")
-                    episodes.revoke(receipt.episodeId)
-                }
+            openStream(request.identity, receipt, episodes)
+        }
+    }
+
+    private suspend fun openStream(
+        identity: GymEnrollIdentity,
+        receipt: GymEnrollReceipt,
+        episodes: GymEpisodeTracker,
+    ) {
+        when (val opened = client.openStream(receipt.episodeId)) {
+            is GymStreamOpenReply.Opened -> {
+                episodes.open(receipt, opened.stream)
+                if (!io.aborted) io.send(enrollment.frame(identity, receipt))
+            }
+            is GymStreamOpenReply.TransportFailure, is GymStreamOpenReply.Unavailable -> {
+                io.abort("stream_open_failed")
+                episodes.revoke(receipt.episodeId)
             }
         }
     }

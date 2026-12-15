@@ -99,10 +99,10 @@ internal class GymEvidenceValidator(
     private fun observe(row: EvidenceRecord): Boolean {
         val id = row.text("request_id")
         val binding = row.binding() ?: return false
-        val seen = requests[id]
+        if (row.kind == "request") return begin(id, binding) != null
+        val seen = activeRequest(id, binding)
         return when {
-            row.kind == "request" -> begin(id, binding)
-            seen == null || !seen.active(binding) -> false
+            seen == null -> false
             row.kind == "upstream" -> send(row, seen)
             row.kind == "turn_complete" && row.validEnd() -> {
                 seen.completed = true
@@ -113,11 +113,16 @@ internal class GymEvidenceValidator(
         }
     }
 
-    private fun begin(id: String, binding: RequestBinding): Boolean {
-        if (!gymUuid.matches(id) || id in requests) return false
-        if (!turns.add(binding.turn)) return false
-        requests[id] = Progress(binding)
-        return true
+    private fun begin(id: String, binding: RequestBinding): Progress? {
+        if (!gymUuid.matches(id) || id in requests) return null
+        if (!turns.add(binding.turn)) return null
+        return Progress(binding).also { requests[id] = it }
+    }
+
+    private fun activeRequest(id: String, binding: RequestBinding): Progress? {
+        // A full queue can drop the start ticket without dropping this request's later events.
+        val seen = requests[id] ?: if (hasSeqGap) begin(id, binding) else null
+        return seen?.takeIf { it.active(binding) }
     }
 
     private fun send(row: EvidenceRecord, seen: Progress): Boolean {

@@ -172,6 +172,7 @@ class GymSupervisorIntegrationTest(@param:TempDir private val home: Path) {
             val trial = GymTrial("conflict-409", first = external.id)
             val result = jvm.submit(trial)
             result.refused("binding_unavailable")
+            assertTrue("revoked: 0" in result.report)
             assertTrue("ready ${external.id}" in result.lines)
             assertEquals("", Files.readString(result.output))
             assertTrue("answer-sentinel" in send(external.native(), CHAT_BODY))
@@ -209,15 +210,17 @@ class GymSupervisorIntegrationTest(@param:TempDir private val home: Path) {
 
     @Test
     @EnabledOnOs(OS.LINUX)
-    fun `a new producer epoch withholds the second grant and withdraws the first`() {
-        Endpoint("epoch-change").run { port ->
+    fun `a new producer epoch withholds the second grant and revokes both enrollments`() {
+        val endpoint = Endpoint("epoch-change")
+        endpoint.run { port ->
             mock(port) { jvm ->
                 val trial = GymTrial("second-ready", RUN_UUID, EPISODE_UUID)
                 val result = jvm.submit(trial)
                 result.refused("producer_epoch_changed")
                 assertTrue("cancel ${trial.first}" in result.lines)
                 assertEquals(listOf("grant ${trial.first}"), result.lines.filter { it.startsWith("grant ") })
-                assertTrue("revoked: 1" in result.report)
+                assertEquals(trial.ids.toSet(), endpoint.deleted)
+                assertTrue("revoked: 2" in result.report)
                 assertEquals("", Files.readString(result.output))
             }
         }

@@ -47,12 +47,43 @@ class GymEvidenceValidatorTest {
     }
 
     @Test
+    fun `a dropped start preserves lost coverage but cannot be counted as complete`() {
+        val lost = terminal.replace("complete", "lost")
+        for (gap in listOf(prefix.drop(1), prefix.drop(2))) {
+            val validator = after(gap)
+            assertEquals(EvidenceLineVerdict.Terminal("lost"), validator.accept(lost))
+            assertEquals(EvidenceEofVerdict.Incomplete("lost"), validator.finishAtEof())
+            reject(gap, terminal)
+            reject(gap, lost.replace("\"request_count\":2", "\"request_count\":1"))
+        }
+    }
+
+    @Test
+    fun `a recovered request keeps its binding, ordered sends and single completion`() {
+        reject(listOf(upstream), error.replace("\"decision\":1", "\"decision\":2"))
+        val repeated = upstream.replace("\"seq\":2", "\"seq\":3").replace("000000000131", "000000000139")
+        reject(listOf(upstream), repeated)
+        val duplicate = error.replace("\"seq\":3", "\"seq\":4").replace("000000000132", "000000000139")
+        reject(listOf(upstream, error), duplicate)
+        reject(listOf(error), duplicate)
+    }
+
+    @Test
+    fun `a missing start requires a sequence gap and valid request identifiers`() {
+        reject(emptyList(), upstream.replace("\"seq\":2", "\"seq\":1"))
+        reject(emptyList(), error.replace("\"seq\":3", "\"seq\":1"))
+        reject(emptyList(), upstream.replace("000000000111", "00000000011A"))
+        reject(emptyList(), error.replace("000000000121", "00000000012A"))
+        reject(emptyList(), upstream.replace("\"decision\":1", "\"decision\":4097"))
+        reject(emptyList(), error.replace("\"attempt\":1", "\"attempt\":5"))
+    }
+
+    @Test
     fun `identity, sequence and totals belong to this exact stream`() {
         reject(emptyList(), request.replace("000000000103", "000000000999"))
         reject(listOf(request), upstream.replace("000000000131", "000000000130"))
         reject(listOf(request), upstream.replace("\"seq\":2", "\"seq\":1"))
         reject(listOf(request), upstream.replace("000000000121", "000000000129"))
-        reject(emptyList(), upstream)
         reject(prefix, terminal.replace("\"last_seq\":7", "\"last_seq\":6"))
         reject(prefix, terminal.replace("\"turn_count\":2", "\"turn_count\":1"))
         reject(prefix, terminal.replace("\"upstream_count\":2", "\"upstream_count\":3"))

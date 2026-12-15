@@ -28,6 +28,7 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -92,10 +93,25 @@ class GymSupervisorTest {
     @Test
     fun `a conflicting binding never becomes a grant or a revocation`() {
         val actor = LocalActor()
-        val result = Endpoint("conflict").run(actor)
+        val endpoint = Endpoint("conflict")
+        val result = endpoint.run(actor)
         assertEquals("binding_unavailable", result.abortReason)
         assertEquals("", actor.frames)
         assertTrue(result.revokedEpisodes.isEmpty())
+        assertTrue(endpoint.deleted.isEmpty())
+    }
+
+    @Test
+    fun `a changed producer epoch revokes both enrollments but only grants the first`() {
+        val second = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+        val ready = """{$FRAME,"kind":"ready","ordinal":1}""".replace(EPISODE_UUID, second)
+        val actor = LocalActor(afterGrant = ready)
+        val endpoint = Endpoint("epoch-change")
+        val result = endpoint.run(actor)
+        assertEquals("producer_epoch_changed", result.abortReason)
+        assertEquals(setOf(EPISODE_UUID, second), endpoint.deleted)
+        assertEquals(endpoint.deleted, result.revokedEpisodes)
+        assertFalse(second in actor.frames)
     }
 
     @Test
@@ -110,7 +126,7 @@ class GymSupervisorTest {
 
     @Test
     fun `child EOF revokes its grant and does not write a synthetic terminal`() {
-        val actor = LocalActor(finish = false)
+        val actor = LocalActor(afterGrant = null)
         val result = Endpoint("complete").run(actor)
         assertEquals("child_closed_with_active_episodes", result.abortReason)
         assertEquals(setOf(EPISODE_UUID), result.revokedEpisodes)
@@ -122,7 +138,7 @@ class GymSupervisorTest {
 /** Stand in for Linux only. The HTTP exchange and supervisor are real on every test host. */
 private class LocalActor(
     private val secret: String = KEY,
-    private val finish: Boolean = true,
+    private val afterGrant: String? = """{$FRAME,"kind":"finished"}""",
     private val disconnect: CompletableFuture<String>? = null,
 ) : GymPosixBridge, GymNativeChild, GymEvidenceFile {
     private val woken = CompletableFuture<Unit>()
@@ -130,7 +146,6 @@ private class LocalActor(
     var evidence: String? = null
     var frames = ""
     private val ready = """{$FRAME,"kind":"ready","ordinal":0}"""
-    private val finished = """{$FRAME,"kind":"finished"}"""
     private var next: GymPacketRecvResult = GymPacketRecvResult.Packet(ready.encodeToByteArray())
 
     fun supervise(port: Int): GymSupervisorResult = runBlocking {
@@ -147,7 +162,7 @@ private class LocalActor(
             "chat",
             Path.of("key"),
             Path.of("out"),
-            GymSupervisorScope.BoundedCount(RUN_UUID, 1),
+            GymSupervisorScope.BoundedCount(RUN_UUID, 2),
             GymChildCommand("/fixture", args),
         )
         supervisor.run(config)
@@ -174,8 +189,9 @@ private class LocalActor(
     override fun sendPacket(data: ByteArray): GymPacketSendResult {
         val frame = data.decodeToString()
         frames += frame
-        val canFinish = finish && disconnect == null
-        if (canFinish && "\"grant\"" in frame) next = GymPacketRecvResult.Packet(finished.encodeToByteArray())
+        if (disconnect == null && "\"grant\"" in frame) {
+            afterGrant?.let { next = GymPacketRecvResult.Packet(it.encodeToByteArray()) }
+        }
         return GymPacketSendResult.Sent
     }
 
@@ -197,6 +213,7 @@ private class LocalActor(
 private fun Endpoint.run(actor: LocalActor): GymSupervisorResult = run { actor.supervise(it) }
 
 internal class Endpoint(private val coverage: String) {
+    val deleted = ConcurrentHashMap.newKeySet<String>()
     val body = CompletableFuture<String>()
     val line = """{ $EVIDENCE, $EVENT, "coverage":"$coverage", $COUNTS }""" + "\n"
 
@@ -250,8 +267,10 @@ internal class Endpoint(private val coverage: String) {
                 """{"episode_id":"$EPISODE_UUID","status":"closed"}"""
             }
             else -> {
-                body.complete("")
-                """{"episode_id":"$EPISODE_UUID","status":"revoked"}"""
+                check(call.requestMethod == "DELETE")
+                deleted.add(part)
+                if (part == EPISODE_UUID) body.complete("")
+                """{"episode_id":"$part","status":"revoked"}"""
             }
         }
         call.responseBody.write(reply.encodeToByteArray())

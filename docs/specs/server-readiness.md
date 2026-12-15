@@ -57,7 +57,8 @@ used to answer these observations' rows, or relay the provider server's own list
 they keep the rows a checked-healthy member lists now, which are the ones Chat can be placed on. When all members are
 down, Chat, list, and lookup return 503 naming the upstreams, with `Retry-After`. Otherwise, no known current roster
 returns 503 with `Retry-After`; a known roster listing none of the catalog's rows returns an empty list. Lookup of an
-ID the list doesn't hold returns 404.
+ID the list doesn't hold returns 404 when every ready member's roster is known, or 503 with `Retry-After` while one
+is not.
 
 After the normal grant and model-independent admission checks, pooled Chat first takes a place against
 `inflight_total` and then a refundable `inflight_per_person` place for the effective person (the target on a

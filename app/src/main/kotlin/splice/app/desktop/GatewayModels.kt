@@ -21,13 +21,15 @@ internal class GatewayModels {
     private val discovery = GatewayDiscovery()
 
     /** The gateway's models in [lineup], in its picker's order, each under its one canonical id and carrying its
-     *  deduplicated aliases. */
+     *  deduplicated aliases and what its provider's own list published of it. */
     fun of(lineup: DesktopLineup, catalog: DoorCatalog = DoorCatalog(lineup)): List<GatewayModel> {
         val aliases = DoorModelAliases(lineup, catalog.desktop)
         val byId = catalog.desktop.associate { it.desktopId to aliases.of(it) }
+        val published = catalog.served.flatMap { model -> model.rows.map { model.pickerId(it) to model.fact.source } }
+            .distinctBy { it.first }.toMap()
         return catalog.picker().map { row ->
             val id = discovery.idOf(row.model)
-            GatewayModel(id, row.label, row.described, byId[row.model].orEmpty(), row.command)
+            GatewayModel(id, row.label, row.described, byId[row.model].orEmpty(), row.command, published[row.model])
         }
     }
 

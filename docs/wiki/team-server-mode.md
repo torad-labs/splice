@@ -962,7 +962,7 @@ Set the OpenAI client's base URL to `http://127.0.0.1:3443/v1` and supply its te
 
 ### Native OpenAI models in a pool
 
-The list is the catalog's rows of the pool's provider that a ready member lists now, in the catalog's order. If at least one ready member has a known roster, it returns those rows, an empty list when none is listed. If no ready member has a known roster, it returns 503 with `Retry-After`, as does a completion. An ID lookup returns that ID's row, or 404 when the list doesn't hold it.
+The list is the catalog's rows of the pool's provider that a ready member lists now, in the catalog's order. If at least one ready member has a known roster, it returns those rows, an empty list when none is listed. If no ready member has a known roster, it returns 503 with `Retry-After`, as does a completion. An ID lookup returns that ID's row. An ID the list doesn't hold is a 404 when every ready member's roster is known, or a 503 with `Retry-After` while one isn't.
 
 With authoritative model discovery, pooled Chat Completions require a model ID. Admission and retries can only choose checked-healthy members with a current roster listing that ID. An unknown roster is not evidence that a member serves a model. If all members that serve the model are full, the request is busy even when members for a different model have room. See [native OpenAI routes on a pool](../specs/server-readiness.md#native-openai-routes-on-a-pool) for details.
 

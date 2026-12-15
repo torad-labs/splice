@@ -73,11 +73,12 @@ class ModelCatalogDaemonTest {
     private val grokPort = TestPorts.reserve()
 
     private val claude = ListingProvider(
-        """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","capabilities":{"effort":""" +
+        """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2025-02-19T00:00:00Z",""" +
+            """"capabilities":{"effort":""" +
             """{"low":{"supported":true},"high":{"supported":true},"max":{"supported":true}}}}]}""",
     )
     private val xai = ListingProvider(
-        """{"data":[{"id":"grok-4.7","display_name":"Grok 4.7","description":"xAI's flagship",""" +
+        """{"data":[{"id":"grok-4.7","display_name":"Grok 4.7","description":"xAI's flagship","created":1700000000,""" +
             """"supports_reasoning":true,"default_reasoning_level":"high","extension":{"keep":false},""" +
             """"capabilities":{"reasoning_effort":["low","high"],"pdf_input":{"supported":true}},""" +
             """"thinking":{"type":"effort","always_on":true,"effort_options":[{"id":"low","name":"Low"},""" +
@@ -133,6 +134,16 @@ class ModelCatalogDaemonTest {
         readByBoth(discovery)
         readByBoth(get(terminal, "/door/v1/models"))
         assertEquals(listOf("anthropic", "xai", "xai"), rows.map { it.str("owned_by") })
+        assertEquals(rows.map { it.str("owned_by") }, listed.map { it.str("owned_by") })
+        // A date a provider published, in either shape, is the model's date in both, in every list the door gives.
+        val published = mapOf("claude-opus-5-5" to "2025-02-19T00:00:00Z", "claude-xai--4.7" to "2023-11-14T22:13:20Z")
+        for (list in listOf(rows, listed)) {
+            published.forEach { (id, stamped) ->
+                val row = list.first { it.str("id") == id }
+                assertEquals(stamped, row.str("created_at"), "$row")
+                assertEquals(Instant.parse(stamped).epochSecond, row.getValue("created").jsonPrimitive.long, "$row")
+            }
+        }
 
         providerFacts(rows)
 

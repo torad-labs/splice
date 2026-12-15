@@ -14,14 +14,16 @@ import kotlinx.serialization.json.put
 import splice.core.model.ModelListWire
 
 /** One model a gateway lists: the id a turn names it by, its name in `/model`, the line under it, every other
- *  spelling that resolves to [id] (old prefixes, un-shortened readable names, raw backend ids), and the provider that
- *  runs it, which an OpenAI client reads as its `owned_by`. */
+ *  spelling that resolves to [id] (old prefixes, un-shortened readable names, raw backend ids), the provider that
+ *  runs it, which an OpenAI client reads as its `owned_by` where [published] names no owner, and its provider's own
+ *  row of it, whose date and owner the list keeps (ModelListWire.published). */
 public data class GatewayModel(
     val id: String,
     val displayName: String,
     val description: String,
     val aliases: List<String> = emptyList(),
     val provider: String = "",
+    val published: JsonObject? = null,
 )
 
 public class GatewayDiscovery {
@@ -54,6 +56,7 @@ public class GatewayDiscovery {
 
     private fun row(model: GatewayModel): JsonObject {
         val fields = buildJsonObject {
+            listed.published(model.published).forEach { (key, value) -> put(key, value) }
             put("id", model.id)
             put("display_name", model.displayName)
             put("description", model.description)

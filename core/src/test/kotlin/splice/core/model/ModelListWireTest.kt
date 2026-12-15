@@ -44,6 +44,27 @@ internal class ModelListWireTest {
     }
 
     @Test
+    fun `a date its provider published in one shape is the same instant in the other`() {
+        // Anthropic's list dates a model by `created_at` alone, an OpenAI-compatible one by `created` alone.
+        val anthropic = wire.row(fields("""{"id":"claude-opus-5-5","created_at":"2025-02-19T01:00:00+01:00"}"""), "a")
+        assertEquals(JsonPrimitive("2025-02-19T01:00:00+01:00"), anthropic["created_at"])
+        assertEquals(JsonPrimitive(Instant.parse("2025-02-19T00:00:00Z").epochSecond), anthropic["created"])
+
+        val openAi = wire.row(fields("""{"id":"m","created":1700000000}"""), "box")
+        assertEquals(JsonPrimitive(1_700_000_000), openAi["created"])
+        assertEquals(JsonPrimitive("2023-11-14T22:13:20Z"), openAi["created_at"])
+
+        // A date that is no RFC 3339 time, or one no four-digit year spells, dates nothing: in the shape the provider
+        // left out the row says what a row with no date says.
+        val undated = wire.row(fields("""{"id":"m"}"""), "box")
+        val unreadable = wire.row(fields("""{"id":"m","created_at":"Feb 19, 2025"}"""), "box")
+        assertEquals(undated["created"], unreadable["created"])
+        val distant = wire.row(fields("""{"id":"m","created":1700000000000}"""), "box")
+        assertEquals(JsonPrimitive(1_700_000_000_000), distant["created"])
+        assertEquals(undated["created_at"], distant["created_at"])
+    }
+
+    @Test
     fun `a date or owner in a type its shape does not allow is filled as if it were absent`() {
         val row = wire.row(fields("""{"id":"m","created":"1700000000","created_at":17,"owned_by":null}"""), "box")
         assertFalse((row.getValue("created") as JsonPrimitive).isString)

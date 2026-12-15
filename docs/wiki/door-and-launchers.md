@@ -59,7 +59,7 @@ What the terminal's `GET /door/v1/models` returns, in Anthropic's model-list sha
 }
 ```
 
-Anthropic's clients read `data`, `has_more`, `first_id`, `last_id` and each row's `type`, `id`, `display_name` and `created_at`; OpenAI's read `object` and each row's `object`, `id`, `created` and `owned_by`. A row keeps the `created`, `created_at` and `owned_by` its provider published; where it published none, `owned_by` is the provider that runs the model. Every list the door gives (Desktop's discovery, another machine's, a team's) has the same shape.
+Anthropic's clients read `data`, `has_more`, `first_id`, `last_id` and each row's `type`, `id`, `display_name` and `created_at`; OpenAI's read `object` and each row's `object`, `id`, `created` and `owned_by`. A row keeps the `created`, `created_at` and `owned_by` its provider published, and a date it published in one shape is the same instant in the other. A row whose provider published no date says `2026-11-19T00:00:00Z` (`1795046400`), a fixed placeholder rather than the model's release; one that published no owner names the provider that runs the model. Every list the door gives (Desktop's discovery, another machine's, a team's) has the same shape.
 
 `limit` (1 to 1000, default 1000) and `after_id` page the list. A Claude model is listed by its own id (`claude-opus-5-5`) when the gateway would route that id to the same row; every other model is listed by its selector. Claude Code drops a listed id that names neither `claude` nor `anthropic`, so splice puts `claude-` in front of a selector that lacks both. Claude Desktop's key gets the same models from the same path with Desktop's extra fields (reasoning options, 1M support, family tier); see [Claude Desktop](claude-desktop.md).
 

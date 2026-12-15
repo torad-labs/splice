@@ -45,6 +45,7 @@ import splice.models.discovery.RosterCache
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -228,7 +229,9 @@ internal class ModelRosters(
                         log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
                     }
                 }
-                if (recovered || previous != reading) log("[$key] models: ${listed(answer, provider)}\n")
+                // A price or window tick changes a row, not what is listed: the line is said when the ids change.
+                val relisted = previous?.kept?.models?.map { it.id } != reading.kept.models.map { it.id }
+                if (recovered || relisted) log("[$key] models: ${listed(answer, provider)}\n")
             }
             is Discovery.Unavailable -> fallback(key, provider, answer).let {
                 Observation(it, DiscoveredRoster(it.models, emptyList()))
@@ -256,18 +259,21 @@ internal class ModelRosters(
      *  when the reason does not already say, and why no kept list stood in when none did. */
     private fun fallback(key: String, provider: ProviderConfig, missed: Discovery.Unavailable): KeptRoster.Kept {
         val at = missed.url?.takeUnless { it in missed.reason }?.let { " (asked at $it)" }.orEmpty()
-        val kept = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() } ?: cache.read(
-            key,
-            provider,
-        )
-        val line = "[$key] models: ${missed.reason}$at; ${instead(kept)}\n"
+        val held = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() }
+        val kept = held ?: cache.read(key, provider)
+        // A list read back from disk says when it was last written, so a start that runs on an old one shows it.
+        val written = if (held == null) cache.changedAt(key) else null
+        val line = "[$key] models: ${missed.reason}$at; ${instead(kept, written)}\n"
         if (said.put(key, line) != line) log(line)
         return (kept as? KeptRoster.Kept) ?: KeptRoster.Kept(emptyList())
     }
 
-    private fun instead(kept: KeptRoster): String = when (kept) {
-        is KeptRoster.Kept ->
-            if (kept.models.isEmpty()) NONE_KEPT else "using the ${kept.models.size} it published last"
+    private fun instead(kept: KeptRoster, written: Instant?): String = when (kept) {
+        is KeptRoster.Kept -> when {
+            kept.models.isEmpty() -> NONE_KEPT
+            written == null -> "using the ${kept.models.size} it published last"
+            else -> "using the ${kept.models.size} it published last, kept on disk since $written"
+        }
         KeptRoster.None -> NONE_KEPT
         is KeptRoster.OtherUrl -> "the list kept was published at ${kept.url}, so the picker is splice.toml's rows"
         is KeptRoster.Unreadable -> "${kept.reason}, so the picker is splice.toml's rows"

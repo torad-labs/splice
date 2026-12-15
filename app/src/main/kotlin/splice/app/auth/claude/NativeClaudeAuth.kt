@@ -17,6 +17,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -142,6 +143,7 @@ internal class NativeClaudeAuthRun(
     private val finishesItself = AtomicBoolean(false)
 
     private val ticker: Ticker = ProcessTicker()
+    private val processTree = NativeChildProcessTree(process)
 
     suspend fun await(announcement: NativeAuthAnnouncement): Boolean = coroutineScope {
         val opened = launch(dispatcher) { watchOpened(announcement) }
@@ -261,7 +263,7 @@ internal class NativeClaudeAuthRun(
 
     private fun stopQuietly() {
         HandledFailures.recordResult(
-            Cancellables.runCatchingBestEffort { process.destroyForcibly() },
+            Cancellables.runCatchingBestEffort { processTree.stopForcibly() },
             "auth.native_claude.stop_child",
         )
     }
@@ -271,12 +273,65 @@ internal class NativeClaudeAuthRun(
             process.outputStream.close()
         } finally {
             browser.close()
-            process.destroy()
-            if (!process.waitFor(1, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                check(process.waitFor(1, TimeUnit.SECONDS)) { "native login child did not stop" }
-            }
+            processTree.closeAndAwait()
             process.inputStream.close()
+        }
+    }
+}
+
+/** Tracks and stops a native sign-in child together with any helper subprocesses it spawned, so an orphaned child
+ *  (for example `mkdir` in a shell wrapper) cannot recreate scratch files after the sign-in folder is discarded. */
+private class NativeChildProcessTree(private val process: Process) {
+    private val tracked = CopyOnWriteArrayList<ProcessHandle>()
+
+    fun stopForcibly() {
+        terminate(collect(), force = true)
+    }
+
+    fun closeAndAwait() {
+        terminate(collect(), force = false)
+        if (!process.waitFor(1, TimeUnit.SECONDS)) {
+            terminate(collect(), force = true)
+            check(process.waitFor(1, TimeUnit.SECONDS)) { "native login child did not stop" }
+        }
+        awaitDescendants()
+    }
+
+    private fun collect(): List<ProcessHandle> {
+        try {
+            process.descendants().forEach { handle -> tracked.addIfAbsent(handle) }
+        } catch (failure: UnsupportedOperationException) {
+            HandledFailures.record("auth.native_claude.descendants_unsupported", failure)
+        }
+        return tracked.toList()
+    }
+
+    private fun terminate(descendants: List<ProcessHandle>, force: Boolean) {
+        if (force) {
+            descendants.forEach(ProcessHandle::destroyForcibly)
+            process.destroyForcibly()
+        } else {
+            descendants.forEach(ProcessHandle::destroy)
+            process.destroy()
+        }
+    }
+
+    private fun awaitDescendants() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        for (child in tracked.toList()) {
+            if (!child.isAlive) continue
+            val remaining = (deadline - System.nanoTime()).coerceAtLeast(1L)
+            val exited = Cancellables.runCatchingBestEffort {
+                child.onExit().get(remaining, TimeUnit.NANOSECONDS)
+                true
+            }.getOrDefault(false)
+            if (!exited && child.isAlive) {
+                child.destroyForcibly()
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingBestEffort { child.onExit().get(1, TimeUnit.SECONDS) },
+                    "auth.native_claude.await_descendant",
+                )
+            }
         }
     }
 }

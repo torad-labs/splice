@@ -78,18 +78,25 @@ internal class ClaudeAccountSignIn(
          *  2026 a Cancel answered while the folder it had ended was still on disk (CI, verify jvm-0). */
         val released = CompletableDeferred<Unit>()
 
-        /** Ends it when it is still open: it reads cancelled for [said], and its child is stopped. False for one that
+        /** The terminal failure recorded for this attempt, published in [release] only after its child has stopped and
+         *  its pending folder has been removed so no poller sees a finished state while scratch files remain on disk. */
+        val ending = AtomicReference<Pair<LoginFailure, String>?>(null)
+
+        /** Ends it when it is still open: records the cancellation reason and stops its job. False for one that
          *  already ended, which keeps its own end and whatever it is still finishing (the head's restart). */
         fun end(said: String): Boolean {
-            val before = status.getAndUpdate { it.closed(LoginFailure.CANCELLED, said) }
-            if (before.open) job?.cancel()
-            return before.open
+            if (!status.get().open) return false
+            ending.compareAndSet(null, LoginFailure.CANCELLED to said)
+            job?.cancel()
+            return true
         }
 
-        fun fail(kind: LoginFailure, reason: String): LoginStatus = status.updateAndGet { it.failed(kind, reason) }
+        fun recordFailure(kind: LoginFailure, reason: String) {
+            ending.compareAndSet(null, kind to reason)
+        }
 
-        /** [fail], for an end that must not write over one already reached: a sign-in that landed and is restarting
-         *  its head when the daemon stops is still signed in. */
+        /** Updates status only if still open: a sign-in that landed and is restarting its head when the daemon stops
+         *  is still signed in. */
         fun close(kind: LoginFailure, reason: String): LoginStatus = status.updateAndGet { it.closed(kind, reason) }
 
         /** A line for the daemon's log, written when a sign-in starts and when it ends. It names the sign-in's
@@ -203,17 +210,17 @@ internal class ClaudeAccountSignIn(
                     true
                 }
                 if (finished == null) {
-                    attempt.close(LoginFailure.EXPIRED, "the sign-in page was not finished within 10 minutes")
+                    attempt.recordFailure(LoginFailure.EXPIRED, "the sign-in page was not finished within 10 minutes")
                 }
             }
             outcome.exceptionOrNull()?.let { why ->
                 HandledFailures.record("auth.claude_sign_in.run", why, log)
                 val said = "Claude Code's sign-in stopped unexpectedly (${why::class.simpleName})"
-                attempt.close(LoginFailure.STOPPED, said)
+                attempt.recordFailure(LoginFailure.STOPPED, said)
             }
         } catch (cancelled: CancellationException) {
             // Whoever cancelled it has said why already; only the daemon stopping leaves it open until here.
-            attempt.close(LoginFailure.CANCELLED, STOPPED_WITH_SPLICE)
+            attempt.recordFailure(LoginFailure.CANCELLED, STOPPED_WITH_SPLICE)
             throw cancelled
         }
     }
@@ -222,29 +229,32 @@ internal class ClaudeAccountSignIn(
         val cell = attempt.status
         val child = when (val begun = auth.begin(attempt.pending.directory)) {
             is NativeSignIn.Refused -> {
-                attempt.fail(LoginFailure.CONFIG, begun.reason)
+                attempt.recordFailure(LoginFailure.CONFIG, begun.reason)
                 return
             }
             is NativeSignIn.Running -> begun.run
         }
         attempt.child = child
-        try {
+        val completed = try {
             // The link shown is the one Claude Code hands its browser, which finishes by itself, so no card asks for a
             // code (NativeBrowserCatch). Only a Claude Code that opens no link leaves the printed one, whose page ends
             // in a code to paste back, and then the status says so and every card has the field for it.
-            val completed = child.await { link ->
+            child.await { link ->
                 cell.updateAndGet {
                     val prompt = it.prompt.copy(browserUrl = link.url, pasteBack = link.pasteBack)
                     it.copy(state = LoginState.WAITING, prompt = prompt)
                 }
             }
-            if (completed) {
-                land(attempt.pending, cell, restart)
-            } else {
-                attempt.fail(LoginFailure.NOT_COMPLETED, "Claude Code's sign-in ended without signing in an account")
-            }
         } finally {
             child.close()
+        }
+        if (completed) {
+            land(attempt.pending, cell, restart)
+        } else {
+            attempt.recordFailure(
+                LoginFailure.NOT_COMPLETED,
+                "Claude Code's sign-in ended without signing in an account",
+            )
         }
     }
 
@@ -307,8 +317,9 @@ internal class ClaudeAccountSignIn(
         val pending = attempt.pending
         try {
             synchronized(lock) {
-                attempt.close(LoginFailure.CANCELLED, STOPPED_WITH_SPLICE)
                 if (active.remove(key(pending.head, pending.label), attempt)) folders.discard(pending.directory)
+                val (kind, reason) = attempt.ending.get() ?: (LoginFailure.CANCELLED to STOPPED_WITH_SPLICE)
+                attempt.close(kind, reason)
             }
             val ended = attempt.status.get()
             val how = ended.failure?.let { "${it.kind.wire} (${it.reason})" } ?: ended.state.wire

@@ -3,11 +3,14 @@ package splice.app.gym.supervisor
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.app.control.mount.ConsoleKey
+import splice.app.gym.text
 import splice.core.util.EnvReader
 import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.gym.GymChildExit
@@ -37,8 +40,8 @@ private const val EVIDENCE = """"schema":"splice.gym-requests.v1",$IDENTITY,""" 
 private const val FRAME = """"schema":"qgre.gym.splice-handoff.v1",$IDENTITY"""
 private const val EVENT = """"event_id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","seq":1,"kind":"terminal""""
 private const val COUNTS = """"last_seq":1,"request_count":0,"turn_count":0,"upstream_count":0"""
-private const val RUN_UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-private const val EPISODE_UUID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+internal const val RUN_UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+internal const val EPISODE_UUID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 class GymSupervisorTest {
     @Test
@@ -191,17 +194,19 @@ private class LocalActor(
     override fun close() = Unit
 }
 
-private class Endpoint(private val coverage: String) {
+private fun Endpoint.run(actor: LocalActor): GymSupervisorResult = run { actor.supervise(it) }
+
+internal class Endpoint(private val coverage: String) {
     val body = CompletableFuture<String>()
     val line = """{ $EVIDENCE, $EVENT, "coverage":"$coverage", $COUNTS }""" + "\n"
 
-    fun run(actor: LocalActor): GymSupervisorResult = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+    fun <T> run(test: (Int) -> T): T = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         http.executor = executor
         http.createContext("/api/gym/requests/v1/") { it.use(::serve) }
         http.start()
         try {
-            actor.supervise(http.address.port)
+            test(http.address.port)
         } finally {
             body.complete("")
             http.stop(0)
@@ -214,6 +219,18 @@ private class Endpoint(private val coverage: String) {
         else -> 201
     }
 
+    private fun receipt(call: HttpExchange): String {
+        val support = if (coverage == "unsupported") """false,"reason":"unavailable"""" else """true,"reason":null"""
+        val request = Json.parseToJsonElement(call.requestBody.bufferedReader().readText()).jsonObject
+        val id = request.text("episode_id")
+        val header = if (coverage == "epoch-change" && id != EPISODE_UUID) {
+            EVIDENCE.replace("cccccccc-", "eeeeeeee-").replace(EPISODE_UUID, id)
+        } else {
+            EVIDENCE
+        }
+        return """{$header,"proof":"secret-proof","ingress":"native_chat","supported":$support}"""
+    }
+
     private fun serve(call: HttpExchange) {
         val part = call.requestURI.path.substringAfterLast('/')
         call.sendResponseHeaders(status(part), 0)
@@ -223,14 +240,7 @@ private class Endpoint(private val coverage: String) {
             } else {
                 """{"eligible":true,"key_id":"kid","person":"person","command":"chat"}"""
             }
-            "episodes" -> {
-                val support = if (coverage == "unsupported") {
-                    """false,"reason":"unavailable""""
-                } else {
-                    """true,"reason":null"""
-                }
-                """{$EVIDENCE,"proof":"secret-proof","ingress":"native_chat","supported":$support}"""
-            }
+            "episodes" -> receipt(call)
             "stream" -> {
                 call.responseBody.flush()
                 body.get(10, TimeUnit.SECONDS)

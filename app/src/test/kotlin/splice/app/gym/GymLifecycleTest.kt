@@ -24,6 +24,21 @@ import java.util.concurrent.TimeUnit
 
 private const val READINESS_POLL_MS = 50L
 
+internal fun GymServer.awaitBothMembers() = runBlocking {
+    withTimeout(10_000) {
+        val get = request("/server/readiness", adminKey, listen).build()
+        val model = JsonPrimitive("team-model")
+        while (true) {
+            val answer = client.send(get, HttpResponse.BodyHandlers.ofString())
+            val pool = Json.parseToJsonElement(answer.body()).jsonObject.getValue("pools").jsonArray.single()
+            val members = pool.jsonObject.getValue("members").jsonArray
+            val ready = members.count { (it.jsonObject["models"] as? JsonArray)?.contains(model) == true }
+            if (ready == 2) break
+            delay(READINESS_POLL_MS)
+        }
+    }
+}
+
 class GymLifecycleTest {
     @Test
     fun `a connection refusal between pool probes belongs to the same native request`(@TempDir home: Path) {
@@ -50,21 +65,6 @@ class GymLifecycleTest {
             }
         } finally {
             first.stop()
-        }
-    }
-
-    private fun GymServer.awaitBothMembers() = runBlocking {
-        withTimeout(10_000) {
-            val get = request("/server/readiness", adminKey, listen).build()
-            val model = JsonPrimitive("team-model")
-            while (true) {
-                val answer = client.send(get, HttpResponse.BodyHandlers.ofString())
-                val pool = Json.parseToJsonElement(answer.body()).jsonObject.getValue("pools").jsonArray.single()
-                val members = pool.jsonObject.getValue("members").jsonArray
-                val ready = members.count { (it.jsonObject["models"] as? JsonArray)?.contains(model) == true }
-                if (ready == 2) break
-                delay(READINESS_POLL_MS)
-            }
         }
     }
 

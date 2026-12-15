@@ -422,13 +422,8 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
         models.associateBy { upstream(it.id) } + models.associateBy { raw(it.id) }
 
     init {
-        val named = models.mapNotNull { it.clientModel }
-        require(named.all { it.startsWith(CLIENT_OWN_ID_PREFIX) }) {
-            "client_model names a Claude model the client knows (claude-...), got $named"
-        }
-        require(overrides.size == named.size) {
-            "two rows name one client_model, and modelOverrides maps each Claude model to one row: $named"
-        }
+        val why = ClientModelRows(models).refusal()
+        require(why == null) { "$why: ${models.mapNotNull { it.clientModel }}" }
     }
 
     /** Whether the client resolves [id] as the Claude model its row names. */
@@ -442,6 +437,22 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
     private fun raw(id: String): String = catalog.unwrap(id)
 
     private fun upstream(id: String): String = ModelTierSuffix.strip(raw(id))
+}
+
+/** The one rule [PresentedRows] holds a catalog's rows to, asked as a value so a check of splice.toml (TopologyChecks)
+ *  names it before the daemon builds the catalog. The words name no model, as a finding never repeats a value. */
+internal class ClientModelRows(private val rows: List<ModelEntry>) {
+    /** Why [rows] cannot be presented to the client, or null. */
+    fun refusal(): String? {
+        val named = rows.mapNotNull { it.clientModel }
+        return when {
+            !named.all { it.startsWith(CLIENT_OWN_ID_PREFIX) } ->
+                "client_model names a Claude model the client knows (claude-...)"
+            named.distinct().size != named.size ->
+                "two rows name one client_model, and modelOverrides maps each Claude model to one row"
+            else -> null
+        }
+    }
 }
 
 @Serializable

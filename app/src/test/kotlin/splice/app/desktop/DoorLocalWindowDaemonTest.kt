@@ -20,7 +20,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
@@ -32,6 +31,8 @@ import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.model.ListedRows
+import splice.core.model.ListedWindows
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -135,8 +136,9 @@ class DoorLocalWindowDaemonTest {
             header("Authorization", "Bearer $key")
         }
         assertEquals(200, answer.status.value, answer.bodyAsText())
-        val row = json.parseToJsonElement(answer.bodyAsText()).jsonObject.getValue("data").jsonArray.single().jsonObject
-        return Bonsai(supports1m(desktop) == true, row.getValue("max_input_tokens").jsonPrimitive.long)
+        // Read as discovery reads a model list (ListedRows, ListedWindows).
+        val row = ListedRows.of(json.parseToJsonElement(answer.bodyAsText())).orEmpty().single()
+        return Bonsai(supports1m(desktop) == true, checkNotNull(ListedWindows.context(row)) { "no window in $row" })
     }
 
     /** Waits for Desktop's model list to name bonsai with [expected] as its 1M variant. */

@@ -20,7 +20,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
@@ -33,6 +32,8 @@ import splice.app.desktop.setup.SideBySideDesktop
 import splice.core.auth.RefreshAttempt
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.model.ListedRows
+import splice.core.model.ListedWindows
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -142,10 +143,10 @@ class DoorWindowEditDaemonTest {
             header("Authorization", "Bearer $key")
         }
         assertEquals(200, answer.status.value, answer.bodyAsText())
-        val row = json.parseToJsonElement(answer.bodyAsText()).jsonObject.getValue("data").jsonArray
-            .map { it.jsonObject }
-            .single { it.getValue("id").jsonPrimitive.content == OPUS }
-        return Opus(supports1m(desktop) == true, row.getValue("max_input_tokens").jsonPrimitive.long)
+        // Read as discovery reads a model list (ListedRows, ListedWindows).
+        val rows = ListedRows.of(json.parseToJsonElement(answer.bodyAsText())).orEmpty()
+        val row = rows.single { ListedRows.id(it) == OPUS }
+        return Opus(supports1m(desktop) == true, checkNotNull(ListedWindows.context(row)) { "no window in $row" })
     }
 
     /** Whether Desktop's model list gives Claude Opus 5.5 its 1M variant; null while the list does not name it. */

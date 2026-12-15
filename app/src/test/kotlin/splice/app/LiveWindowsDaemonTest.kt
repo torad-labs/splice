@@ -43,6 +43,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.record.DesktopKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.model.ListedRows
+import splice.core.model.ListedWindows
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
@@ -278,7 +280,7 @@ class LiveWindowsDaemonTest {
             return DoorWindows(
                 published = window(parsed(api.bodyAsText()), "contextWindow"),
                 file = window(parsed(Files.readString(paths.modelCatalogFile)), "contextWindow"),
-                discovery = window(parsed(listed.bodyAsText()), "max_input_tokens", rows = "data"),
+                discovery = listedWindow(listed.bodyAsText()),
             )
         }
 
@@ -294,8 +296,13 @@ class LiveWindowsDaemonTest {
 
         private fun parsed(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
-        private fun window(body: JsonObject, field: String, rows: String = "models"): Long =
-            body[rows]!!.jsonArray.single().jsonObject[field]!!.jsonPrimitive.long
+        private fun window(body: JsonObject, field: String): Long =
+            body["models"]!!.jsonArray.single().jsonObject[field]!!.jsonPrimitive.long
+
+        /** The window the one row of a model list states, read as discovery reads a list (ListedRows,
+         *  ListedWindows). */
+        private fun listedWindow(body: String): Long =
+            checkNotNull(ListedRows.of(Json.parseToJsonElement(body))?.single()?.let(ListedWindows::context)) { body }
     }
 }
 

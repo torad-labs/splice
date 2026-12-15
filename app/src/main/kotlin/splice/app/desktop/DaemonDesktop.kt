@@ -9,6 +9,8 @@
 // (TerminalDoor). Decision 9: `claude` on its head hands the door's models to the door (ClaudeHeadLane).
 package splice.app.desktop
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,6 +22,7 @@ import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.catalog.DoorPoolModels
 import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.GatewayModelPolicyStore
+import splice.app.desktop.catalog.LineupDrift
 import splice.app.desktop.catalog.PublishedCatalog
 import splice.app.desktop.catalog.SelectorAliases
 import splice.app.desktop.harness.DesktopHarnessFile
@@ -58,6 +61,7 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Re-queries Desktop-only providers (such as Antigravity) during an on-demand catalog refresh. */
 internal fun interface DesktopRosterRefresh {
@@ -143,6 +147,13 @@ internal class DaemonDesktop(
     private val io = ProcessDispatchers().io()
     private val publishing = Mutex()
 
+    /** A republish a drifted lineup asked for is running: the next one waits for it to finish. */
+    private val drifting = AtomicBoolean(false)
+
+    /** The daemon's own scope, wired by Daemon before [open]: a door whose lineup drifted republishes on it. */
+    @Volatile
+    internal var background: CoroutineScope? = null
+
     /** The gateway's books of every provider it serves (GatewayBooks), once [open] has run; none before. */
     fun books(): List<splice.app.control.GatewayBooks> = servedProviders?.invoke().orEmpty().mapNotNull { it.books }
 
@@ -166,6 +177,7 @@ internal class DaemonDesktop(
             catalog,
             GatewayModelPolicySource(modelPolicies::get),
             pools,
+            LineupDrift { signedIn, builtFrom -> drifted(signedIn, builtFrom) },
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
@@ -203,6 +215,24 @@ internal class DaemonDesktop(
             val source = lineups ?: return
             source.publish()
             door?.let { publish(it, source.lineup()) }
+        }
+    }
+
+    /** The door read other providers signed in than its catalog was built from: a login went missing or came back
+     *  with no credential file changing, so no roster recheck republished. Published again off the request that
+     *  noticed, one at a time; a door opened without a [background] scope (a test's) only reads on. */
+    private fun drifted(signedIn: Set<String>, builtFrom: Set<String>) {
+        val scope = background ?: return
+        if (!drifting.compareAndSet(false, true)) return
+        val out = (builtFrom - signedIn).sorted()
+        val back = (signedIn - builtFrom).sorted()
+        log("[models] signed in now differs from the published catalog (out: $out, in: $back); publishing again\n")
+        scope.launch {
+            try {
+                republish()
+            } finally {
+                drifting.set(false)
+            }
         }
     }
 

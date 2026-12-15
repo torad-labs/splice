@@ -1,7 +1,9 @@
 package splice.app.desktop.catalog
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers.Unconfined
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -314,6 +316,7 @@ internal class LiveDiscoveryNamingTest {
         providers: List<ServedProvider>,
         explicit: Map<String, String> = emptyMap(),
         unbuilt: Map<String, String> = emptyMap(),
+        drifted: LineupDrift = LineupDrift { _, _ -> },
     ): DesktopProviders {
         val keys = providers.map { it.key } + unbuilt.keys
         return DesktopProviders(
@@ -327,8 +330,32 @@ internal class LiveDiscoveryNamingTest {
             GatewayModelPolicySource {
                 GatewayModelPolicy(providers = keys.associateWith { ProviderModelPolicy(ModelServeMode.ALL) })
             },
+            drifted = drifted,
         )
     }
+
+    // A daemon republishes on its own scope when told of a drift (DaemonDesktop.drifted); this door does the same.
+    @Test
+    fun `a login that goes missing with no credential change leaves the published catalog once a read notices`() =
+        runBlocking {
+            val xai = provider("xai", grok)
+            val republished = CompletableDeferred<Unit>()
+            lateinit var lineups: DesktopProviders
+            lineups = door(
+                listOf(xai),
+                drifted = LineupDrift { _, _ ->
+                    launch {
+                        lineups.publish()
+                        republished.complete(Unit)
+                    }
+                },
+            )
+            val original = lineups.published().ids().single()
+            xai.signedIn = false
+            lineups.lineup()
+            republished.await()
+            lineups.lineup().checkAbsent(original)
+        }
 
     private suspend fun DesktopProviders.published(): DesktopLineup {
         publish()

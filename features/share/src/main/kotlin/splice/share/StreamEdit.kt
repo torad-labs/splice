@@ -6,8 +6,14 @@
 // to know, which keeps a server's wire out of this module: the relay only cuts the stream where SSE ends an event.
 package splice.share
 
+/** The error event that terminates an already-open stream, and the status the ledger should record. */
+public data class StreamRefusal(val status: Int, val event: String)
+
 /** What reads one relayed event stream, event by event. */
 public interface StreamEdit {
+    /** Set by [event] or [ending] instead of returning a normal event. No more events may follow it. */
+    public val refusal: StreamRefusal? get() = null
+
     /** [event], one event of the server's stream without the blank line that ends it, as the client gets it: itself,
      *  another in its place, or null when the client gets none for it. */
     public fun event(event: String): String?
@@ -19,13 +25,15 @@ public interface StreamEdit {
 
 /** The client's side of a stream relayed through [edit]: [wire], fed the server's bytes as they are read. */
 internal class EditedWire(private val wire: QuietWire, private val edit: StreamEdit) {
+    val refusal: StreamRefusal? get() = edit.refusal
+
     // What was read past the last whole event: the start of the next one.
     private var held = ByteArray(0)
 
     /** The next [count] of the server's [bytes]. Every event they complete goes to the client at once. */
     suspend fun write(bytes: ByteArray, count: Int) {
         held += bytes.copyOfRange(0, count)
-        while (true) {
+        while (refusal == null) {
             val blank = blankLine() ?: return
             val event = text(blank.first)
             held = held.copyOfRange(blank.last + 1, held.size)
@@ -39,7 +47,7 @@ internal class EditedWire(private val wire: QuietWire, private val edit: StreamE
     suspend fun end(): Boolean {
         val whole = text(held.size).isEmpty()
         held = ByteArray(0)
-        if (whole) edit.ending()?.let { send(it) }
+        if (whole && refusal == null) edit.ending()?.let { send(it) }
         return whole
     }
 

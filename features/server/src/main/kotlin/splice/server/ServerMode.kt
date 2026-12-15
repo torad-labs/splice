@@ -10,6 +10,7 @@ import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
@@ -40,6 +41,12 @@ public data class ServerReach(
     val adopted: AdoptedBootstrap? = null,
     val gym: NativeGymAdmission? = null,
 )
+
+/** Set before opening the listener. Policy bindings are independent of Gym observation admission. */
+public class NativeChatAccess {
+    @Volatile
+    public var policyResolver: ToolSurfacePolicyResolver? = null
+}
 
 public class ServerMode(
     private val server: ServerConfig,
@@ -93,6 +100,7 @@ public class ServerMode(
     @Volatile
     private var listener: ServerListener? = null
     public val nativeGym: NativeGym? get() = listener?.gym
+    public val nativeChat: NativeChatAccess = NativeChatAccess()
 
     private var transfersOwnership = false
 
@@ -110,7 +118,7 @@ public class ServerMode(
         val admin = AdminReads(books.usageApi, metrics, audit, backup)
         val stores = ListenerStores(keys, people, limits, upstreamApi, books, metrics, admin)
         val opened = ServerListenerWiring(server, stores, io, log, clock, waiter)
-            .build(heads, reach, configDir, signinSecret)
+            .build(heads, reach, configDir, signinSecret, nativeChat)
         opened.gym.admission = reach.gym
         opened.start(address)
         transfersOwnership = reach.adopted?.checkedRetirement == true

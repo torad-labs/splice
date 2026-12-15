@@ -15,6 +15,7 @@ import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpEntryNames
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
+import splice.control.mcp.McpToolSurface
 import splice.control.mcp.RPC_SERVER_ERROR
 import splice.control.mcp.RpcKind
 import splice.core.util.JsonScalars
@@ -27,6 +28,7 @@ private const val COMPACT_RPC_INVALID = -32600
 
 // why: JSON-RPC 2.0 invalid params code for malformed `call_tool` payloads.
 private const val COMPACT_RPC_BAD_PARAMS = -32602
+private const val CALL_METHOD = "tools/call"
 
 /** Serves `/mcp/compact/{name}` for both hosted stdio servers and configured/registered HTTP MCP servers. */
 public class McpCompactHost internal constructor(
@@ -41,18 +43,23 @@ public class McpCompactHost internal constructor(
         data class Http(val target: CompactHttpTarget) : Backend()
     }
 
+    private data class ProjectionKey(val server: String, val digest: String?)
+
     private data class CompactCall(
         val backend: Backend,
         val name: String,
         val sessionId: String?,
         val protocolVersion: String?,
         val entry: McpEntryNames,
-    )
+    ) {
+        val projection = ProjectionKey(name, entry.activeSurface?.policyDigest)
+        val gate = entry.activeSurface?.let { McpToolSurface(name, it) }
+    }
 
     private val codec = JsonRpcCodec()
     private val projector = McpCompactProjector()
     private val httpUpstream = McpCompactHttpUpstream(codec, log, transport)
-    private val projections = ConcurrentHashMap<String, ProjectedTools>()
+    private val projections = ConcurrentHashMap<ProjectionKey, ProjectedTools>()
 
     public suspend fun post(
         name: String,
@@ -70,7 +77,10 @@ public class McpCompactHost internal constructor(
             kind == RpcKind.INVALID -> bad(HttpStatus.BAD_REQUEST, id, COMPACT_RPC_INVALID, "invalid JSON-RPC")
             backend == null ->
                 bad(HttpStatus.NOT_FOUND, id, RPC_SERVER_ERROR, "server '$name' is not available on compact MCP")
-            else -> routeMessage(CompactCall(backend, name, sessionId, protocolVersion, entry), kind, body, msg)
+            else -> {
+                val call = CompactCall(backend, name, sessionId, protocolVersion, entry)
+                routeMessage(call, kind, body, msg)
+            }
         }
     }
 
@@ -82,11 +92,15 @@ public class McpCompactHost internal constructor(
     }
 
     private suspend fun routeMessage(call: CompactCall, kind: RpcKind, body: String, msg: JsonObject): McpReply {
-        if (kind != RpcKind.REQUEST) return dispatchRaw(call, body, msg)
+        if (kind != RpcKind.REQUEST) {
+            // A call without an id is not a compact request. Never proxy it as an unchecked notification.
+            if (call.gate != null && codec.method(msg) == CALL_METHOD) return McpReply(HttpStatus.ACCEPTED, null)
+            return dispatchRaw(call, body, msg)
+        }
         return when (codec.method(msg)) {
             "initialize" -> handleInitialize(call, body, msg)
             "tools/list" -> handleToolsList(call, body, msg)
-            "tools/call" -> handleToolsCall(call, body, msg)
+            CALL_METHOD -> handleToolsCall(call, body, msg)
             else -> dispatchRaw(call, body, msg)
         }
     }
@@ -119,8 +133,10 @@ public class McpCompactHost internal constructor(
         val rawReply = dispatchRaw(call, body, msg)
         val result = rawReply.body?.let(codec::parse)?.get("result") as? JsonObject
         val rawTools = result?.get("tools") as? JsonArray ?: return rawReply
-        val projected = projector.project(call.name, rawTools)
-        projections[call.name] = projected
+        // Hosted backends already filtered the list after their raw cache. HTTP has no such front.
+        val tools = if (call.backend is Backend.Http) call.gate?.visible(rawTools) ?: rawTools else rawTools
+        val projected = projector.project(call.name, tools)
+        projections[call.projection] = projected
         val rewrittenResult = buildJsonObject {
             result.forEach { (k, v) -> if (k != "tools") put(k, v) }
             put("tools", projected.tools)
@@ -139,6 +155,19 @@ public class McpCompactHost internal constructor(
         if (tool != COMPACT_DISPATCH_TOOL && tool != COMPACT_DESCRIBE_TOOL) {
             return dispatchRaw(call, body, msg)
         }
+        val args = params["arguments"] as? JsonObject
+        val denied = call.gate?.refusal(codec, id, args?.get("tool"), describe = tool == COMPACT_DESCRIBE_TOOL)
+        return denied ?: projectCall(call, body, msg, params)
+    }
+
+    private suspend fun projectCall(
+        call: CompactCall,
+        body: String,
+        msg: JsonObject,
+        params: JsonObject,
+    ): McpReply {
+        val id = msg.getValue("id")
+        val tool = JsonScalars.str(params, "name")
         val projected = ensureProjection(call)
         return when {
             projected == null -> bad(
@@ -178,7 +207,7 @@ public class McpCompactHost internal constructor(
         }
         val forwarded = codec.request(
             id,
-            "tools/call",
+            CALL_METHOD,
             buildJsonObject {
                 put("name", unwrapped.toolName)
                 put("arguments", unwrapped.arguments)
@@ -188,16 +217,24 @@ public class McpCompactHost internal constructor(
     }
 
     private suspend fun ensureProjection(call: CompactCall): ProjectedTools? {
-        projections[call.name]?.let { return it }
+        projections[call.projection]?.let { return it }
         val listReq = codec.request(JsonPrimitive("compact-list"), "tools/list", JsonObject(emptyMap()))
         val reply = handleToolsList(call, codec.encode(listReq), listReq)
-        return if (reply.status == HttpStatus.OK) projections[call.name] else null
+        return if (reply.status == HttpStatus.OK) projections[call.projection] else null
     }
 
     private suspend fun dispatchRaw(call: CompactCall, body: String, msg: JsonObject): McpReply =
         when (val backend = call.backend) {
             Backend.Hosted -> host.post(call.name, call.sessionId, body, call.protocolVersion, call.entry)
-            is Backend.Http -> httpUpstream.forward(backend.target, call.sessionId, call.protocolVersion, msg)
+            is Backend.Http -> {
+                val denied = if (call.gate != null && codec.method(msg) == CALL_METHOD) {
+                    val params = msg["params"] as? JsonObject
+                    call.gate.refusal(codec, msg.getValue("id"), params?.get("name"))
+                } else {
+                    null
+                }
+                denied ?: httpUpstream.forward(backend.target, call.sessionId, call.protocolVersion, msg)
+            }
         }
 
     private fun bad(status: Int, id: JsonElement, code: Int, message: String): McpReply =

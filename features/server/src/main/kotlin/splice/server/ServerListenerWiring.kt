@@ -47,6 +47,7 @@ internal class ServerListenerWiring(
         reach: ServerReach,
         configDir: Path,
         signinSecret: String?,
+        nativeChat: NativeChatAccess,
     ): ServerListener {
         val speaker = RelaySpeaker(RefusalVoice(SERVER_ERROR_PREFIX), SERVER_LOG_TAG)
         val served = ServedHeads(heads, server)
@@ -66,7 +67,7 @@ internal class ServerListenerWiring(
         val tls = server.pem(configDir)?.let { PemTls(it).keyStore() }
         val cli = server.signin?.let { signin(it, signinSecret) }
         val browser = browserSignin(cli, reach.env)
-        val optional = OptionalRoutes(ListenerSignins(cli, browser, clock), reach.mods)
+        val optional = OptionalRoutes(ListenerSignins(cli, browser, clock), reach.mods, nativeChat)
         val requests = ServerRequests(server, parts, tls != null, stores.admin, io, log, optional)
         return ServerListener(server, tls, parts.limits.load, requests, log, reach.adopted)
     }

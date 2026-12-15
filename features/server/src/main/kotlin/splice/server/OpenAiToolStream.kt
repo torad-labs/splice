@@ -1,0 +1,231 @@
+package splice.server
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
+import splice.core.wire.HttpStatus
+import splice.share.StreamEdit
+import splice.share.StreamRefusal
+
+private const val DELTA = "delta"
+private const val INDEX = "index"
+private const val DATA = "data:"
+private const val DONE = "[DONE]"
+
+// One budget for all unresolved calls, not a fresh allocation for every index the provider invents.
+private const val PENDING_LIMIT = 64 * 1024
+private const val CALL_LIMIT = 1024
+
+/** Only the tool part of a delta waits. Other choices, text and the provider's usage edit stay live. */
+internal class OpenAiToolStream(
+    private val policy: OpenAiToolCalls,
+    private val prior: StreamEdit?,
+) : StreamEdit {
+    private val choices = mutableMapOf<Int, Choice>()
+    private val output = mutableListOf<String>()
+    private var heldBytes = 0L
+    private var slots = 0
+    private var stopped: StreamRefusal? = null
+    override val refusal: StreamRefusal? get() = stopped ?: prior?.refusal
+
+    override fun event(event: String): String? {
+        val edited = if (prior == null) event else prior.event(event) ?: return null
+        val data = edited.lineSequence().filter { it.startsWith(DATA) }
+            .joinToString("\n") { it.removePrefix(DATA).trim() }
+        return when {
+            data.isEmpty() -> edited
+            data == DONE -> finish(edited)
+            else -> frame(edited, JsonScalars.strictObjectOrNull(Json, data))
+        }
+    }
+
+    override fun ending(): String? = finish(prior?.ending())
+
+    private fun finish(last: String?): String? {
+        choices.values.forEach { it.finish() }
+        last?.let(output::add)
+        return drain()
+    }
+
+    private fun drain(): String? {
+        val result = if (refusal == null && output.isNotEmpty()) output.joinToString("\n\n") else null
+        output.clear()
+        return result
+    }
+
+    private fun frame(original: String, frame: JsonObject?): String? {
+        if (frame == null) {
+            abort("Invalid Chat stream frame")
+            return null
+        }
+        val entries = frame[CHAT_CHOICES] as? JsonArray ?: return original
+        val remaining = entries.mapIndexedNotNull { position, entry -> edit(frame, entry, position) }
+        val carriesUsage = entries.isEmpty() || "usage" in frame
+        if (remaining.isNotEmpty() || carriesUsage) {
+            output += if (remaining == entries) {
+                original
+            } else {
+                "$DATA " + JsonWire.string(JsonObject(frame + (CHAT_CHOICES to JsonArray(remaining))))
+            }
+        }
+        return drain()
+    }
+
+    private fun edit(frame: JsonObject, entry: JsonElement, position: Int): JsonElement? {
+        val choice = entry as? JsonObject ?: return entry
+        val index = JsonScalars.int(choice, INDEX) ?: position
+        val message = choice["message"] as? JsonObject
+        if (message != null && hasTools(message)) abort("Expected a Chat tool delta")
+        val delta = (choice[DELTA] as? JsonObject)?.takeIf(::hasTools)
+        val state = if (delta == null) choices[index] else choices.getOrPut(index) { Choice() }
+        return if (state == null) choice else state.edit(frame, choice, delta)
+    }
+
+    private fun hasTools(delta: JsonObject): Boolean {
+        val tools = delta[TOOL_CALLS]
+        val legacy = delta[FUNCTION_CALL]
+        val modern = if (tools is JsonArray) tools.isNotEmpty() else tools != null && tools !is JsonNull
+        return modern || (legacy != null && legacy !is JsonNull)
+    }
+
+    private fun abort(message: String) {
+        val error = JsonObject(
+            mapOf(
+                "message" to JsonPrimitive(message),
+                "type" to JsonPrimitive("invalid_request_error"),
+                "code" to JsonPrimitive("tool_policy_disallowed"),
+            ),
+        )
+        stopped = StreamRefusal(HttpStatus.FORBIDDEN, "$DATA " + JsonWire.string(JsonObject(mapOf("error" to error))))
+    }
+
+    private inner class Choice {
+        // Legacy function_call has its own slot, distinct from tool_calls[0].
+        private val tools = mutableMapOf<Int?, Slot>()
+
+        fun edit(frame: JsonObject, choice: JsonObject, delta: JsonObject?): JsonObject? {
+            val rest = if (delta == null) choice else split(frame, choice, delta)
+            if (JsonScalars.str(choice, FINISH_REASON) != null) {
+                finish()
+                return policy.finish(rest, tools.values.any { it.allowed == true })
+            }
+            return rest.takeIf { delta == null }
+        }
+
+        private fun split(frame: JsonObject, choice: JsonObject, delta: JsonObject): JsonObject {
+            val chunk = Chunk(frame, choice)
+            val plain = delta - TOOL_CALLS - FUNCTION_CALL
+            if (plain.isNotEmpty()) output.add(chunk.event(JsonObject(plain)))
+            val calls = delta[TOOL_CALLS]
+            if (calls is JsonArray) {
+                calls.forEachIndexed { position, tool ->
+                    add(JsonScalars.int(tool as? JsonObject, INDEX) ?: position, tool, chunk)
+                }
+            } else if (calls != null && calls !is JsonNull) {
+                abort("Invalid Chat tool calls")
+            }
+            delta[FUNCTION_CALL]?.takeUnless { it is JsonNull }?.let { add(null, it, chunk) }
+            return JsonObject(choice + (DELTA to JsonObject(emptyMap())))
+        }
+
+        private fun add(index: Int?, tool: JsonElement, chunk: Chunk) {
+            if (stopped != null) return
+            if (index !in tools) slots++
+            if (tool !is JsonObject || slots > CALL_LIMIT) {
+                abort("Invalid or excessive Chat tool calls")
+                return
+            }
+            val part = if (index == null) FUNCTION_CALL to tool else TOOL_CALLS to JsonArray(listOf(tool))
+            tools.getOrPut(index) { Slot() }.append(tool, chunk, chunk.event(part))
+        }
+
+        fun finish() {
+            tools.values.forEach { it.resolve() }
+        }
+    }
+
+    private inner class Slot {
+        private val names = mutableMapOf<Int, StringBuilder>()
+        private val pending = mutableListOf<String>()
+        private var bytes = 0L
+        private var first: Chunk? = null
+        var allowed: Boolean? = null
+            private set
+
+        fun append(tool: JsonObject, chunk: Chunk, event: String) {
+            if (allowed == false) return
+            val fragments = policy.names(tool)
+            if (allowed == true) {
+                if (fragments.any(String::isNotEmpty)) {
+                    abort("Chat tool name changed after arguments")
+                } else {
+                    output += event
+                }
+                return
+            }
+            if (first == null) first = chunk
+            fragments.forEachIndexed { alias, value ->
+                if (value.isNotEmpty()) names.getOrPut(alias) { StringBuilder() }.append(value)
+            }
+            // An empty arguments string is a common placeholder, not the end of a split name.
+            if (names.isNotEmpty() && argumentsStarted(tool)) resolve()
+            emitOrHold(event)
+        }
+
+        private fun argumentsStarted(tool: JsonObject): Boolean =
+            listOfNotNull(tool["function"] as? JsonObject, tool["custom"] as? JsonObject, tool).any {
+                JsonScalars.strIfString(it["arguments"]).isNotEmpty() ||
+                    JsonScalars.strIfString(it["input"]).isNotEmpty()
+            }
+
+        private fun emitOrHold(event: String) {
+            when (allowed) {
+                true -> output.add(event)
+                false -> Unit
+                null -> {
+                    val size = JsonWire.byteSize(event)
+                    heldBytes += size
+                    bytes += size
+                    if (heldBytes > PENDING_LIMIT) {
+                        abort("Chat tool name exceeded the buffer limit")
+                    } else {
+                        pending += event
+                    }
+                }
+            }
+        }
+
+        fun resolve() {
+            val chunk = first ?: return
+            val notice = policy.denial(names.values.map { it.toString() })
+            allowed = notice == null
+            when {
+                notice == null -> output.addAll(pending)
+                policy.refuses -> abort("Tool call is disallowed by active session tool-surface policy.")
+                else -> output.add(chunk.event("content" to JsonPrimitive(notice)))
+            }
+            heldBytes -= bytes
+            pending.clear()
+            names.clear()
+            first = null
+        }
+    }
+
+    /** Preserve provider metadata, but never duplicate usage or carry another choice's unexamined delta. */
+    private class Chunk(frame: JsonObject, choice: JsonObject) {
+        private val envelope = frame - CHAT_CHOICES - "usage"
+        private val identity = choice.filterKeys { it == INDEX } + (FINISH_REASON to JsonNull)
+
+        fun event(part: Pair<String, JsonElement>): String = event(JsonObject(mapOf(part)))
+
+        fun event(delta: JsonObject): String {
+            val single = JsonObject(identity + (DELTA to delta))
+            return "$DATA " + JsonWire.string(JsonObject(envelope + (CHAT_CHOICES to JsonArray(listOf(single)))))
+        }
+    }
+}

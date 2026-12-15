@@ -7,13 +7,16 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
 import splice.core.pool.UpstreamPool
+import splice.core.turn.ActiveToolSurface
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
 import splice.server.caller.NativeGym
 import splice.server.caller.TurnIdentity
-import splice.server.client.ClientMinimum
 import splice.server.client.OpenAiNotice
 import splice.server.ledger.LedgerTurn
 import splice.server.ledger.ROUTE_CHAT
@@ -27,17 +30,18 @@ import splice.share.OutwardHeaders
 import splice.share.RefusalShape
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
-import kotlin.time.Duration
 
 internal class OpenAiRoute(
     private val parts: ServerParts,
     private val io: CoroutineDispatcher,
     log: LogSink,
-    private val keepalive: Duration?,
-    private val minimum: ClientMinimum,
-    private val streamIdleMs: Long,
+    routing: HeadRouting,
     private val gym: NativeGym? = null,
+    private val access: NativeChatAccess = NativeChatAccess(),
 ) {
+    private val minimum = routing.minimum
+    private val keepalive = routing.keepalive
+    private val streamIdleMs = routing.streamIdleMs
     val voice = RefusalVoice(SERVER_ERROR_PREFIX, RefusalShape.OPENAI)
     private val catalog = ShareCatalog(parts.heads, io, voice)
     private val relay = parts.carriers.relay.speaking(voice)
@@ -109,10 +113,16 @@ internal class OpenAiRoute(
         return bodies.read(call, limits.maxBytes, limits.readTimeoutMs)
     }
 
-    /** Dispatches the already parsed native request without touching its wire bytes or metering. */
+    /** Only bound sessions have a second edit, after the provider has attached its usage readers. */
     private suspend fun relayed(call: ApplicationCall, asked: Asked, api: Api, native: NativeRelay) {
-        val chat = native.chat
-        val every = keepalive?.takeIf { chat.stream != null }
+        val original = native.chat
+        val every = keepalive?.takeIf { original.stream != null }
+        val surface = native.surface
+        val chat = if (surface == null) {
+            original
+        } else {
+            OpenAiToolSurfaceEdits(surface).apply(call, voice, original) ?: return
+        }
         val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, chat.whole, every, streamIdleMs, chat.gym)
         val path = api.path + bound.query(paths.query(call))
         val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
@@ -125,7 +135,8 @@ internal class OpenAiRoute(
             native.turn?.id,
             native.placement,
         )
-        native.turn?.chat = chat
+        // The ledger still reads the provider's meter and the client's original streaming preference.
+        native.turn?.chat = original
         native.turn?.way = way
         try {
             relay.outward(call, ask, way)
@@ -138,6 +149,7 @@ internal class OpenAiRoute(
         val chat: ChatAsk,
         val turn: LedgerTurn? = null,
         val placement: PoolModelTurn? = null,
+        val surface: ActiveToolSurface? = null,
     )
 
     private inner class ChatRelay(
@@ -147,8 +159,19 @@ internal class OpenAiRoute(
     ) : AdmittedRelay {
         private var parsed: ChatAsk? = null
         private var placement: PoolModelTurn? = null
+        private var surface: ActiveToolSurface? = null
+
+        // Admission has verified this key and command. Gym correlation is optional and cannot grant or lift policy.
+        private fun resolve(resolver: ToolSurfacePolicyResolver): ActiveToolSurface? {
+            val headers = call.request.headers
+            val session = headers.getAll(LocalLaunchHeaders.GYM_SESSION)?.singleOrNull() ?: return null
+            val owner = headers.getAll(LAUNCH_OWNER_HEADER)?.singleOrNull() ?: return null
+            val principal = TurnIdentity.of(call, asked.key)
+            return resolver.resolveNative(session, owner, principal.actor.prefix, principal.person, asked.command.name)
+        }
 
         override suspend fun prepare(): TurnPreparation? {
+            surface = access.policyResolver?.let(::resolve)
             val pool = parts.upstreams.pool(asked.command)?.takeIf { parts.upstreams.observation(it) != null }
                 ?: return ordinaryPreparation
             val chat = readChat() ?: return null
@@ -183,7 +206,7 @@ internal class OpenAiRoute(
             val chat = parsed ?: readChat() ?: return
             val observed = gym?.begin(call, asked)?.let { chat.copy(gym = it) } ?: chat
             if (observed.gym != null) turn.chat = observed
-            relayed(call, asked, api, NativeRelay(observed, turn, placement))
+            relayed(call, asked, api, NativeRelay(observed, turn, placement, surface))
         }
     }
 

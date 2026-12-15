@@ -178,6 +178,13 @@ internal data class DesktopLineup(
     fun findDesktopOnly(selector: String): Pair<ServedProvider, DoorModel>? = resolver.findDesktopOnly(selector)
 }
 
+/** Told when the providers signed in now are not the ones the published catalog was built from: a login that went
+ *  missing or came back with no credential file changing (a refresh token refused, a pool's account dropped), which no
+ *  roster recheck sees, so nothing republished and every list kept serving the catalog of before. */
+internal fun interface LineupDrift {
+    operator fun invoke(signedIn: Set<String>, builtFrom: Set<String>)
+}
+
 /** Which of the door's providers a caller may use. */
 internal fun interface ProviderSelection {
     operator fun invoke(provider: ServedProvider): Boolean
@@ -194,6 +201,7 @@ internal class DesktopProviders(
     private val published: PublishedCatalog,
     private val modelPolicy: GatewayModelPolicySource = GatewayModelPolicySource { GatewayModelPolicy() },
     private val poolModels: DoorPoolModels? = null,
+    private val drifted: LineupDrift = LineupDrift { _, _ -> },
 ) {
     /** Only a caller's allowed, configured provider can say that lack of model evidence is transient. */
     fun waiting(
@@ -203,7 +211,12 @@ internal class DesktopProviders(
     ): Pair<ServedProvider, String>? = poolModels?.waiting(lineup, selector, allowed)
 
     /** The door now, with the catalog published last and the live gateway model serving policy. */
-    suspend fun lineup(): DesktopLineup = read().copy(catalog = catalog(), modelPolicy = modelPolicy())
+    suspend fun lineup(): DesktopLineup {
+        val now = read()
+        val signedIn = (now.providers + now.desktopOnly).mapTo(hashSetOf()) { it.key }
+        if (signedIn != published.builtFrom) drifted(signedIn, published.builtFrom)
+        return now.copy(catalog = catalog(), modelPolicy = modelPolicy())
+    }
 
     /** The catalog published last; empty before the first [publish]. */
     fun catalog(): ProviderCatalog = published.current

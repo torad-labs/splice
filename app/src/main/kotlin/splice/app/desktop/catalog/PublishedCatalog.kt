@@ -48,6 +48,12 @@ internal class PublishedCatalog(
     var current: ProviderCatalog = ProviderCatalog()
         private set
 
+    /** The providers [current] was built from: those signed in when it was published. A door that reads other
+     *  providers signed in now has drifted from it (DesktopProviders.lineup). */
+    @Volatile
+    var builtFrom: Set<String> = emptySet()
+        private set
+
     /** The catalog of the providers signed in to [lineup], each provider's models in splice.toml's order, written and
      *  then served. Two publications never interleave, so the file and what is served are the same catalog. */
     suspend fun publish(lineup: DesktopLineup, pendingProviders: Set<String> = emptySet()) = lock.withLock {
@@ -65,6 +71,9 @@ internal class PublishedCatalog(
         val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingProviders) - present
         val next = snapshot(catalog, selectors, missing)
         withContext(io) { file.keep(next) }
+        // Built-from first: a read between the two writes serves the catalog before once more, where the other order
+        // reads this publication as a drift and publishes again.
+        builtFrom = present
         current = catalog
     }
 

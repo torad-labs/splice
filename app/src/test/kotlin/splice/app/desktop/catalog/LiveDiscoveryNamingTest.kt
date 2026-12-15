@@ -1,8 +1,12 @@
 package splice.app.desktop.catalog
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.Unconfined
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -314,6 +318,7 @@ internal class LiveDiscoveryNamingTest {
         providers: List<ServedProvider>,
         explicit: Map<String, String> = emptyMap(),
         unbuilt: Map<String, String> = emptyMap(),
+        drifted: LineupDrift = LineupDrift { _, _ -> },
     ): DesktopProviders {
         val keys = providers.map { it.key } + unbuilt.keys
         return DesktopProviders(
@@ -327,7 +332,54 @@ internal class LiveDiscoveryNamingTest {
             GatewayModelPolicySource {
                 GatewayModelPolicy(providers = keys.associateWith { ProviderModelPolicy(ModelServeMode.ALL) })
             },
+            drifted = drifted,
         )
+    }
+
+    @Test
+    fun `a login that goes missing with no credential change leaves the published catalog once a read notices`() =
+        runBlocking {
+            val xai = provider("xai", grok)
+            val republished = CompletableDeferred<Unit>()
+            val lineups = republishing(listOf(xai), republished)
+            val original = lineups.published().ids().single()
+            xai.signedIn = false
+            lineups.lineup()
+            withTimeout(DRIFT_WAIT_MS) { republished.await() }
+            lineups.lineup().checkAbsent(original)
+        }
+
+    @Test
+    fun `a login that comes back with no credential change joins the published catalog once a read notices`() =
+        runBlocking {
+            val xai = provider("xai", grok).apply { signedIn = false }
+            val republished = CompletableDeferred<Unit>()
+            val lineups = republishing(listOf(xai), republished)
+            lineups.published().checkAbsent("claude-xai--4.7")
+            xai.signedIn = true
+            lineups.lineup()
+            withTimeout(DRIFT_WAIT_MS) { republished.await() }
+            val back = lineups.lineup()
+            assertEquals(setOf("claude-xai--4.7"), back.ids())
+            back.checkRoute("claude-xai--4.7", "xai", grok.id, 128_000)
+        }
+
+    // A daemon republishes on its own scope when told of a drift (DaemonDesktop.drifted); this door does the same.
+    private fun CoroutineScope.republishing(
+        providers: List<ServedProvider>,
+        republished: CompletableDeferred<Unit>,
+    ): DesktopProviders {
+        lateinit var lineups: DesktopProviders
+        lineups = door(
+            providers,
+            drifted = LineupDrift { _, _ ->
+                launch {
+                    lineups.publish()
+                    republished.complete(Unit)
+                }
+            },
+        )
+        return lineups
     }
 
     private suspend fun DesktopProviders.published(): DesktopLineup {
@@ -433,3 +485,6 @@ private class LiveNamingProvider(
 
     override suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) = error("naming test counts no turn")
 }
+
+// How long a test waits for the republish a drift launched, so a door that never notices fails instead of hanging.
+private const val DRIFT_WAIT_MS = 10_000L

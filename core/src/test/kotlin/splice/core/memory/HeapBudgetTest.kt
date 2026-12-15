@@ -22,19 +22,29 @@ class HeapBudgetTest {
     }
 
     @Test
-    fun `the resident allowance and the ledger leave a quarter of the heap free at every size`() {
+    fun `request bodies leave a quarter of a small heap free beside the resident allowance`() {
         val mib = 1024 * 1024L
-        val ledgers = listOf(64L, 256L, 768L, 1024L, 2048L, 16L * 1024).associateWith { heap ->
-            val ledger = HeapBudget(heap * mib).limitBytes
-            val resident = minOf(HEAP_RESIDENT_BYTES, heap * mib / 2)
-            assertTrue(resident + ledger <= heap * mib * 3 / 4, "a $heap MiB heap keeps a quarter beside both")
-            ledger / mib
-        }
+        val shares = listOf(64L, 256L, 768L, 1024L, 2048L, 16L * 1024)
+            .associateWith { heap -> HeapBudget(heap * mib).requests.limitBytes / mib }
         assertEquals(
             mapOf(64L to 16L, 256L to 64L, 768L to 192L, 1024L to 384L, 2048L to 1024L, 16L * 1024 to 8192L),
-            ledgers,
-            "a heap of 1.5 GiB or more keeps its half; a smaller one gives up what the quarter needs",
+            shares,
+            "1.5 GiB or more gives requests the whole ledger; a smaller heap keeps the quarter free",
         )
+    }
+
+    @Test
+    fun `a request's lease is debited from the ledger and returned to it`() {
+        val mib = 1024 * 1024L
+        val budget = HeapBudget(256 * mib)
+        val request = requireNotNull(budget.requests.reserve(60 * mib))
+        assertEquals(68 * mib, budget.available.value)
+        assertNull(budget.requests.reserve(5 * mib), "the request share is full while the ledger is not")
+        val other = requireNotNull(budget.reserve(68 * mib)) { "another owner still takes what the ledger has left" }
+        request.close()
+        other.close()
+        assertEquals(budget.limitBytes, budget.available.value)
+        assertNotNull(budget.requests.reserve(64 * mib), "a returned lease frees the share")
     }
 
     @Test
@@ -55,7 +65,7 @@ class HeapBudgetTest {
 
     @Test
     fun `a read share refuses cumulative reservations and growth without taking the root's remaining heap`() {
-        val root = HeapBudget(400, 100)
+        val root = HeapBudget(256, 100)
         val share = root.readShare()
         val first = requireNotNull(share.reserve(50))
         val second = requireNotNull(share.reserve(25))
@@ -75,7 +85,7 @@ class HeapBudgetTest {
 
     @Test
     fun `a closed read keeps split shared outputs charged until their last explicit owner releases`() {
-        val root = HeapBudget(400, 100)
+        val root = HeapBudget(256, 100)
         val domain = root.readShare()
         val view = domain.readShare()
         val peak = requireNotNull(view.reserve(75))
@@ -98,7 +108,7 @@ class HeapBudgetTest {
 
     @Test
     fun `parallel reads cannot each spend their domain's same free quota`() {
-        val root = HeapBudget(400, 100)
+        val root = HeapBudget(256, 100)
         val domain = root.readShare()
         val views = List(4) { domain.readShare() }
         val executor = Executors.newFixedThreadPool(8)
@@ -121,7 +131,7 @@ class HeapBudgetTest {
 
     @Test
     fun `domains cannot each spend the same free heap`() {
-        val budget = HeapBudget(heapLimitBytes = 400, budgetBytes = 100)
+        val budget = HeapBudget(heapLimitBytes = 256, budgetBytes = 100)
         val state = requireNotNull(budget.reserve(40))
         val trace = requireNotNull(budget.reserve(30))
         assertNull(budget.reserve(31))
@@ -135,7 +145,7 @@ class HeapBudgetTest {
 
     @Test
     fun `handoff never refunds while another owner retains the same objects`() {
-        val budget = HeapBudget(400, 100)
+        val budget = HeapBudget(256, 100)
         val source = requireNotNull(budget.reserve(100))
         val detached = source.share()
         source.close()
@@ -148,7 +158,7 @@ class HeapBudgetTest {
 
     @Test
     fun `failed growth preserves ownership and shrinking returns only the difference`() {
-        val budget = HeapBudget(400, 100)
+        val budget = HeapBudget(256, 100)
         val first = requireNotNull(budget.reserve(60))
         val second = requireNotNull(budget.reserve(40))
         assertFalse(first.resize(61))
@@ -181,7 +191,7 @@ class HeapBudgetTest {
 
     @Test
     fun `partitioning a peak never refunds its retained owner during handoff`() {
-        val budget = HeapBudget(400, 100)
+        val budget = HeapBudget(256, 100)
         val peak = requireNotNull(budget.reserve(100))
         val retained = peak.split(30)
         assertEquals(70, peak.bytes)
@@ -198,7 +208,7 @@ class HeapBudgetTest {
 
     @Test
     fun `a shared peak refuses partition without changing either ownership or capacity`() {
-        val budget = HeapBudget(400, 100)
+        val budget = HeapBudget(256, 100)
         val peak = requireNotNull(budget.reserve(100))
         val shared = peak.share()
         assertThrows(IllegalStateException::class.java) { peak.split(30) }
@@ -214,7 +224,7 @@ class HeapBudgetTest {
 
     @Test
     fun `concurrent admissions cannot overspend`() {
-        val budget = HeapBudget(400, 100)
+        val budget = HeapBudget(256, 100)
         val executor = Executors.newFixedThreadPool(8)
         try {
             val leases = (1..100).map { executor.submit<HeapLease?> { budget.reserve(7) } }

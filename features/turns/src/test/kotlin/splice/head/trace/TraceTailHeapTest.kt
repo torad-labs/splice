@@ -52,9 +52,8 @@ private const val DAY_MS = 86_400_000L
 // why: each body is a megabyte, so a turn's two records are about 2 MB each, the size claudex's are live
 private const val BODY_CHARS = 1 shl 20
 
-// why: the heap each reader runs with here; the store below is about 136 MB of records, past it. A read may spend
-// 24 MiB of this heap's ledger, which the newest three turns fit; the 12 MiB a 64 MiB heap gives a read refuses them.
-private const val CHILD_HEAP = "-Xmx128m"
+// why: the heap each reader runs with here; the store below is about 88 MB of records, past it
+private const val CHILD_HEAP = "-Xmx64m"
 private const val CHILD_SECONDS = 120L
 
 class TraceTailHeapTest {
@@ -116,11 +115,11 @@ class TraceTailHeapTest {
         }
     }
 
-    /** Day one's twenty-two turns, then day two rolled once as a busy day does: its older ten turns in the rolled
+    /** Day one's ten turns, then day two rolled once as a busy day does: its older ten turns in the rolled
      *  half, d2-10 and d2-11 in the live file. The newest three cross from the live file into the rolled half. */
     private fun store(tmp: Path): Path {
         val traceDir = tmp.resolve("trace")
-        write(traceDir, DAY_ONE, (0 until 22).map { "d1-%02d".format(it) })
+        write(traceDir, DAY_ONE, (0 until 10).map { "d1-%02d".format(it) })
         val dayTwo = DAY_ONE + DAY_MS
         write(traceDir, dayTwo, (0 until 10).map { "d2-%02d".format(it) })
         val live = traceDir.resolve("$HEAD-2026-09-19.jsonl")

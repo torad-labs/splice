@@ -39,7 +39,7 @@ internal class ControlServerParts(
         ControlAudit(log),
         log,
         HeapIngress(
-            JvmHeap.budget,
+            JvmHeap.budget.requests,
             { config.getConfig().maxRequestBytes },
             // The control plane is no head: its refusals before a route speak as splice itself.
             AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),

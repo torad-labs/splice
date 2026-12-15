@@ -55,17 +55,14 @@ private val SETTLE_QUIET = 500.milliseconds
 
 class CodeModeRetainedHeapTest {
     @Test
-    fun `concurrent retained admissions complete or refuse in a 512 MiB JVM, charged what they hold`(
+    fun `concurrent retained admissions complete or refuse in a 256 MiB JVM, charged what they hold`(
         @TempDir dir: Path,
     ) {
         val stdout = dir.resolve("retained.stdout")
         val stderr = dir.resolve("retained.stderr")
         val process = ProcessBuilder(
             ProcessHandle.current().info().command().orElse("java"),
-            // The heap whose ledger is the 128 MiB the numbers above were measured against: half of it is the
-            // resident allowance the probe holds, and a quarter stays free. Completions read 21 to 39 here, idle and
-            // as eight probes at once on a loaded box (Dec 15, 2026).
-            "-Xmx512m",
+            "-Xmx256m",
             "-XX:ActiveProcessorCount=4",
             "-XX:+ExitOnOutOfMemoryError",
             "-XX:+HeapDumpOnOutOfMemoryError",
@@ -99,9 +96,9 @@ class CodeModeRetainedHeapTest {
 object CodeModeRetainedHeapProbe {
     @JvmStatic
     fun main(args: Array<String>) {
-        check(Runtime.getRuntime().maxMemory() == 512 * 1024 * 1024L)
+        check(Runtime.getRuntime().maxMemory() == 256 * 1024 * 1024L)
         check(JvmHeap.budget.limitBytes == 128 * 1024 * 1024L)
-        val resident = ByteArray(256 * 1024 * 1024)
+        val resident = ByteArray(128 * 1024 * 1024)
         val registries = List(2) { index ->
             val dir = Path.of(args.single()).resolve("head-$index")
             CodexCodeModeRegistry(

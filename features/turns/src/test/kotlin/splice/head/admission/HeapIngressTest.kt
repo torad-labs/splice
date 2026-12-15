@@ -215,7 +215,7 @@ class HeapIngressTest {
 
     @Test
     fun `a declared refused body receives overload before any continue or body read`() = runBlocking {
-        val heap = HeapBudget(2 * 1024 * 1024, 384 * 1024)
+        val heap = HeapBudget(1024 * 1024, 384 * 1024)
         val hold = requireNotNull(heap.reserve(heap.limitBytes))
         val ingress = HeapIngress(heap, { 32 * 1024 }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null)))
         val server = testServer(ingress) {

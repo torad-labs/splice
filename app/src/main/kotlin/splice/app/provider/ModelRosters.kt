@@ -249,7 +249,7 @@ internal class ModelRosters(
     /** The provider each head's list is asked of, as [resolve] was handed it, so a turn's wait asks the same one. */
     private val providers = ConcurrentHashMap<String, ProviderConfig>()
 
-    /** One ask per head at a time, so an hourly refresh and a recheck never publish out of order. */
+    /** One ask per head at a time, so a refresh and a recheck never publish out of order. */
     private val asking = ConcurrentHashMap<String, Mutex>()
 
     /** Told when a head's credential or the roster it published changes; null until the daemon wires it. */
@@ -260,8 +260,9 @@ internal class ModelRosters(
     @Volatile
     var credentialBeat: CredentialBeat? = null
 
-    /** Each head's last fallback line: the hourly refresh says it again only when it changed. A forwarded Claude login
-     *  and a local runtime are never asked, so their line printed every hour (the field audit, Oct 13). */
+    /** Each head's last fallback line: a later ask says it again only when it changed. A head that answers the
+     *  same way every time (a local runtime with discovery off, a signed-out head) printed its line at every refresh
+     *  (the field audit, Oct 13). */
     private val said = ConcurrentHashMap<String, String>()
 
     /** Each head's listed ids and `listed at` line, as last said: said again when either changes. The line counts

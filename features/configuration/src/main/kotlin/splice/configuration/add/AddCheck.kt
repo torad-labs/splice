@@ -3,6 +3,7 @@
 // (ListedModels).
 package splice.configuration.add
 
+import splice.core.model.ListedWindows
 import splice.core.topology.Dialect
 
 /** [detail] is the sentence the CLI prints and the log keeps. [finding] is what a check that asked an endpoint
@@ -47,26 +48,34 @@ internal sealed class ListedModels {
     /** The dialect has a list but splice holds no credential of its own to ask for it with. */
     data object NoCredential : ListedModels()
 
-    /** [ids] are the rows the endpoint lists. [aliases] maps the other name a listed row answers to (Dialect.undated)
-     *  to that row's id: a row declared under an Anthropic model's undated ID is that listed model, as discovery reads
-     *  it, and not a row of its own, so the count and the ids an add reports stay the endpoint's. */
+    /** [ids] are the rows the endpoint lists. [aliases] maps another name a listed row answers to, one it lists under
+     *  `aliases` or the undated one its dialect lists it under (Dialect.undated), to that row's id: a row declared
+     *  under one is that listed model, as discovery reads it, and not a row of its own, so the count and the ids an add
+     *  reports stay the endpoint's. [maxima] holds the largest window a row accepts as an override, where it names one
+     *  (the Codex backend's max_context_window). */
     data class Listed(
         val ids: List<String>,
         val windows: Map<String, Long> = emptyMap(),
         val aliases: Map<String, String> = emptyMap(),
+        val maxima: Map<String, Long> = emptyMap(),
     ) : ListedModels() {
-        /** Whether [model] is listed, under its own id or the other name a listed row answers to. */
+        /** Whether [model] is listed, under its own id or another name a listed row answers to. */
         fun lists(model: String): Boolean = model in ids || model in aliases
 
         /** The window listed for [model], under its own id or the row its other name names. */
         fun window(model: String): Long? = windows[model] ?: aliases[model]?.let { windows[it] }
 
+        /** The largest window [model] is served: its [window], or up to the override its row names above that, as
+         *  discovery accepts it (ListedWindows.accepted). */
+        fun ceiling(model: String): Long? =
+            window(model)?.let { ListedWindows.accepted(it, maxima[model] ?: aliases[model]?.let(maxima::get)) }
+
         /** These rows with the other name [dialect] lists each under (Dialect.undated). Two snapshots of one model
-         *  answer to one name, and the first listed keeps it. */
+         *  answer to one name, and the first listed keeps it; a name a row lists itself under keeps its row. */
         fun undated(dialect: Dialect): Listed = copy(
-            aliases = ids.mapNotNull { id -> dialect.undated(id)?.takeIf { it !in ids }?.let { it to id } }
-                .distinctBy { it.first }
-                .toMap(),
+            aliases = aliases + ids
+                .mapNotNull { id -> dialect.undated(id)?.takeIf { it !in ids && it !in aliases }?.let { it to id } }
+                .distinctBy { it.first },
         )
     }
 

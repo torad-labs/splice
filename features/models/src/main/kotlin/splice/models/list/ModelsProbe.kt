@@ -6,6 +6,7 @@
 // apply rather than being switched on a provider KEY, because a per-vendor table is the hand-
 // authored list this feature exists to retire. A vendor whose version header differs already
 // declares it in `extra_headers`, and that declaration wins — the same precedence a turn uses.
+// The rule lives in core (ModelListHeaders, 2026-12-15), so `splice add` asks a list with the same headers.
 //
 // A REFUSAL NAMES WHICH REFUSAL IT IS. "The stored credential was rejected" and "splice held no
 // credential to send" are different problems with different fixes, and a 401 alone cannot tell them
@@ -13,8 +14,8 @@
 package splice.models.list
 
 import splice.core.topology.AuthKind
-import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
+import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
@@ -52,26 +53,13 @@ internal class ModelsProbe(
         }
         val bearer = credentials.bearer(provider, key, env)
         val answer = round.answer(asked, headers(provider, bearer), http)
-        return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, bearer != null)))
+        val roster = read(answer, url, provider, key, bearer != null)
+        return ProbedProvider(key, provider, url, ModelList.undated(roster, provider.dialect))
     }
 
     /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
      *  roster's own URL stays the bare one, which is what the kept list is filed under. */
     private fun paged(provider: ProviderConfig, url: String): String = provider.dialect.listPage(url)
-
-    /** Anthropic lists a model under its dated snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID names
-     *  too (Dialect.undated, which `splice add` reads a list by as well). The undated ID joins the row's spellings, so
-     *  a row splice.toml declares under it covers the listing and the picker shows that model once, not twice under
-     *  one name. Every Anthropic-shaped list, whichever credential asked it. */
-    private fun undated(provider: ProviderConfig, roster: UpstreamRoster): UpstreamRoster = when {
-        roster is UpstreamRoster.Published -> UpstreamRoster.Published(
-            roster.models.map { model ->
-                val bare = provider.dialect.undated(model.id)
-                if (bare == null || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
-            },
-        )
-        else -> roster
-    }
 
     /** A Claude account added to the head is asked in the caller's place; the caller's own login never is. The
      *  accounts are asked in the order [credentials] gives them, and one the endpoint refuses (a token revoked, or its
@@ -90,9 +78,9 @@ internal class ModelsProbe(
         if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
         val refusals = mutableListOf<Int>()
         for (login in logins) {
-            val answer = round.answer(asked, headers(provider, null) + login.headers, http)
+            val answer = round.answer(asked, ModelListHeaders.holding(provider, login.headers), http)
             if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
-                return undated(provider, read(answer, url, provider, key, held = true))
+                return ModelList.undated(read(answer, url, provider, key, held = true), provider.dialect)
             }
             login.refused()
             refusals += answer.status
@@ -179,11 +167,5 @@ internal class ModelsProbe(
     }
 
     private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> =
-        ModelList.headers(
-            provider,
-            buildMap {
-                if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) bearer?.let { put("x-api-key", it) }
-                bearer?.let { put("Authorization", "Bearer $it") }
-            },
-        )
+        ModelListHeaders.presenting(provider, bearer)
 }

@@ -74,7 +74,7 @@ class ModelDiscoveryTest {
         val wire = """{"data":[{"id":"image","output_modalities":["image"]},
             {"id":"new","display_name":"New Model","aliases":["new-latest"],"context_length":64000},
             {"id":"another"}]}"""
-        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire)))
+        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire, Dialect.OPENAI_CHAT)))
         val discovered = (answered(wire) as Discovery.Found).models
         assertEquals(listOf("new", "another"), projected.map { it.id })
         assertEquals(discovered, projected)

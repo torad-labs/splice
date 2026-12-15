@@ -32,6 +32,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.model.ListedRows
+import splice.core.model.ListedWindows
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelRates
@@ -61,7 +63,7 @@ internal data class UpstreamModel(
      *  one-`exec` surface), or null when it publishes none (V4-441). */
     public val runtimeMetadata: ModelRuntimeMetadata = ModelRuntimeMetadata(),
 ) {
-    public val id: String = JsonScalars.str(fields, "id") ?: JsonScalars.str(fields, "slug").orEmpty()
+    public val id: String = ListedRows.id(fields).orEmpty()
 
     public val toolMode: String? get() = runtimeMetadata.toolMode
     public val supportsImageDetailOriginal: Boolean get() = runtimeMetadata.supportsImageDetailOriginal
@@ -112,30 +114,21 @@ public enum class RosterMiss {
     NOT_A_LIST,
 }
 
-/** A model-list body to [UpstreamRoster]. Accepts the two envelopes in the wild — `{"data": [...]}`
- *  (OpenAI's shape, which Moonshot and DeepSeek also serve) and `{"models": [...]}` — plus a bare
- *  array, which a `models_url` pointing at a vendor's own shape can answer with — and reads each
- *  row through an alias chain, because `id`/`slug`, `display_name`/`name` and
- *  `context_length`/`context_window`/`max_context_length` are all the same field under four vendors. */
+/** A model-list body to [UpstreamRoster]. The rows, the names each answers to and their windows are read by core's
+ *  rules (ListedRows, ListedWindows), the ones `splice add` reads a list by: either envelope or a bare array, `id` or
+ *  `slug`, and each window under every name a vendor gives it. `display_name`/`name` and the rest are read here. */
 internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknownKeys = true }) {
 
     /** [url] appears only in the failure sentence, so an operator can see WHICH endpoint misbehaved. */
     public fun parse(body: String, url: String): UpstreamRoster =
         // The failure is not collapsed: it is rendered into the Unreadable detail below, which is the
         // operator-facing sentence this whole branch exists to produce.
-        Cancellables.runCatchingCancellable { rows(json.parseToJsonElement(body)) }.fold(
+        Cancellables.runCatchingCancellable { ListedRows.of(json.parseToJsonElement(body)) }.fold(
             onSuccess = { rows -> rows?.let { listed(it, url) } ?: notAList("$url answered without a model list") },
             onFailure = { notAList("$url did not answer with JSON (${SafeFailureText.render(it)})") },
         )
 
     private fun notAList(detail: String) = UpstreamRoster.Unreadable(detail, RosterMiss.NOT_A_LIST)
-
-    /** The rows array under either envelope key, or the body itself when it is a bare array; null when
-     *  it is neither. An element that is not an object stays in, as a row with no id. */
-    private fun rows(root: JsonElement): List<JsonObject>? {
-        val array = root as? JsonArray ?: (root as? JsonObject)?.let { it["data"] ?: it["models"] } as? JsonArray
-        return array?.map { it as? JsonObject ?: JsonObject(emptyMap()) }
-    }
 
     /** A row with no id cannot be picked, so it is left out. A list with rows and NO id among them is a
      *  schema this parser does not read, never an endpoint that serves nothing: read as empty, it would
@@ -153,17 +146,9 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         fields = row,
         label = JsonScalars.str(row, "display_name")?.takeIf(String::isNotBlank)
             ?: JsonScalars.str(row, "name").orEmpty(),
-        window = UpstreamWindow(
-            context = JsonScalars.firstLong(
-                row,
-                "context_length",
-                "context_window",
-                "max_context_length",
-                "max_input_tokens",
-            ),
-            maxContext = JsonScalars.firstLong(row, "max_context_window", "max_input_tokens"),
-        ),
-        aliases = strings(row["aliases"]),
+        // The window names are core's (ListedWindows), so `splice add` checks a declared window against the same one.
+        window = UpstreamWindow(context = ListedWindows.context(row), maxContext = ListedWindows.max(row)),
+        aliases = ListedRows.aliases(row),
         unusable = unusable(row),
         rates = ListedPricing.of(row),
         runtimeMetadata = ModelRuntimeMetadata(
@@ -363,7 +348,7 @@ internal class RosterDiff {
         val aliased = aliasNote(entry.id, upstream)
         // A window between the default and the override ceiling is the vendor's sanctioned opt-in
         // (gpt-6-astra at 872000, measured served at 637k tokens on 2026-09-21), not an overrun.
-        val accepted = maxOf(ceiling, upstream.window.maxContext ?: ceiling)
+        val accepted = ListedWindows.accepted(ceiling, upstream.window.maxContext)
         return when {
             entry.contextWindow > accepted -> RosterRow(
                 id = entry.id,

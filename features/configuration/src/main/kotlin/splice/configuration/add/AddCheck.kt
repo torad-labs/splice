@@ -3,6 +3,8 @@
 // (ListedModels).
 package splice.configuration.add
 
+import splice.core.topology.Dialect
+
 /** [detail] is the sentence the CLI prints and the log keeps. [finding] is what a check that asked an endpoint
  *  found, by name, for a page that words it itself and never matches the sentence. */
 internal data class AddCheck(val name: String, val ok: Boolean, val detail: String, val finding: AddFinding? = null)
@@ -44,7 +46,17 @@ internal sealed class ListedModels {
 
     /** The dialect has a list but splice holds no credential of its own to ask for it with. */
     data object NoCredential : ListedModels()
-    data class Listed(val ids: List<String>, val windows: Map<String, Long> = emptyMap()) : ListedModels()
+    data class Listed(val ids: List<String>, val windows: Map<String, Long> = emptyMap()) : ListedModels() {
+        /** These ids, then the other name [dialect] lists each under (Dialect.undated), with the window known for the
+         *  listed one: a row declared under an Anthropic model's undated ID is listed, as discovery reads it. */
+        fun undated(dialect: Dialect): Listed {
+            val named = ids.mapNotNull { id -> dialect.undated(id)?.let { it to id } }.filter { it.first !in ids }
+            return Listed(
+                (ids + named.map { it.first }).distinct(),
+                windows + named.mapNotNull { (name, id) -> windows[id]?.let { name to it } },
+            )
+        }
+    }
 
     /** These windows with a local runtime's own [served] ones over them: Ollama and LM Studio leave the window out of
      *  /v1/models, so without them every local row read "unchecked". */

@@ -116,6 +116,12 @@ public sealed class Command {
             if (fix) ConfigFixOffer().fixAll() else ConfigPreflight(EnvReader(System::getenv)).check()
     }
 
+    /** Whether this build can run the code mode the person's splice.toml turns on, on this machine (CodeModePreflight):
+     *  install.sh asks the jar it is about to make live. */
+    public data object CheckCodeMode : Command() {
+        override suspend fun run(): Int = DoctorWiring.codeModePreflight().check(EnvReader(System::getenv))
+    }
+
     /** The ports this build would listen on, for a socket manager to hold (ListenerInventory). */
     public data object Listeners : Command() {
         override suspend fun run(): Int = ListenerInventory(EnvReader(System::getenv)).print()

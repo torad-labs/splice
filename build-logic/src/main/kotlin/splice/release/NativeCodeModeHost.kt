@@ -43,6 +43,14 @@ abstract class NativeCodeModeHost : DefaultTask() {
             manifest.copyTo(target.resolve(manifest.name))
             payload.copyTo(target.resolve(payload.name))
         }
+        // Every platform the tree pins a host for, packaged here or not. A build that lacks this machine's host reads
+        // it to tell a build made for another machine (one is pinned, this build left it out) from a machine no host
+        // exists for (an Intel Mac), so `splice doctor` and the installer name a fix only where there is one.
+        val pinned = source.listFiles { directory -> directory.resolve("host.properties").isFile }.orEmpty()
+            .map(File::getName).sorted()
+        val index = output.resolve("splice/codemode/native/platforms")
+        index.parentFile.mkdirs()
+        index.writeText(pinned.joinToString("\n", postfix = "\n"))
         val license = output.resolve("META-INF/licenses/codex-code-mode-host/LICENSE")
         license.parentFile.mkdirs()
         source.resolve("LICENSE").copyTo(license)

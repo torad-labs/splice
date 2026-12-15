@@ -12,6 +12,7 @@ import splice.app.desktop.setup.DesktopLook
 import splice.app.provider.local.JdkLocalHttp
 import splice.app.provider.local.LocalProbeInputs
 import splice.client.wrap.WrappedHead
+import splice.codemode.nativehost.NativeHostArtifact
 import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
@@ -21,15 +22,28 @@ import splice.diagnostics.doctor.ClaudeLaneRead
 import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DoctorCommand
 import splice.diagnostics.doctor.DoctorFixes
+import splice.diagnostics.doctor.ExecutableReads
 import splice.diagnostics.doctor.LocalRuntimeTransport
 import splice.diagnostics.doctor.ToolsRead
+import splice.diagnostics.doctor.codemode.CodeModeHostRead
+import splice.diagnostics.doctor.codemode.CodeModeHostReading
+import splice.diagnostics.doctor.codemode.CodeModePreflight
 import splice.topology.TopologyStatePaths
 
 internal object DoctorWiring {
     private val probeInputs = LocalProbeInputs()
 
+    // Code mode's host in THIS build, asked of the artifact a turn opens it from, so the doctor and a turn agree.
+    private val codeModeHost = CodeModeHostRead {
+        val artifact = NativeHostArtifact()
+        CodeModeHostReading(artifact.availability(), anotherBuildHolds = artifact.pinnedForThisMachine())
+    }
+
     // One doctor for the console's /api/doctor polls, built on the first one.
     private val console by lazy { command() }
+
+    /** `splice check-code-mode`: the same reading, alone, for an installer that asks a jar before it goes live. */
+    fun codeModePreflight(): CodeModePreflight = CodeModePreflight(codeModeHost, TerminalOutput(::println))
 
     fun command(): DoctorCommand = DoctorCommand(
         output = TerminalOutput(::println),
@@ -38,18 +52,21 @@ internal object DoctorWiring {
         local = LocalRuntimeTransport { key, provider, env ->
             JdkLocalHttp(probeInputs.headers(provider, probeInputs.bearer(key, provider, env)))
         },
-        lane = ClaudeLaneRead { topology, env ->
-            val paths = TopologyStatePaths(env).of(topology)
-            val log = LogSink { System.err.print(it) }
-            val wrapped = WrappedHead(UserHome.dir(env)).status().isWrapped
-            ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
-                .copy(desktop = DesktopLook(paths, env, log).reading())
-        },
-        // The optional programs splice works beside (Claude Desktop, agy, Codex, systemd for the MCP hub), read where the
-        // executable keeps them.
-        tools = ToolsRead { topology, env ->
-            CapabilityTools(CapabilityLook(env).read(topology, askSeatd = true)).readings()
-        },
+        reads = ExecutableReads(
+            lane = ClaudeLaneRead { topology, env ->
+                val paths = TopologyStatePaths(env).of(topology)
+                val log = LogSink { System.err.print(it) }
+                val wrapped = WrappedHead(UserHome.dir(env)).status().isWrapped
+                ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
+                    .copy(desktop = DesktopLook(paths, env, log).reading())
+            },
+            // The optional programs splice works beside (Claude Desktop, agy, Codex, systemd for the MCP hub), read
+            // where the executable keeps them.
+            tools = ToolsRead { topology, env ->
+                CapabilityTools(CapabilityLook(env).read(topology, askSeatd = true)).readings()
+            },
+            codeModeHost = codeModeHost,
+        ),
     )
 
     /** The console's /api/doctor body: the `--json` report under the daemon's own environment, reading

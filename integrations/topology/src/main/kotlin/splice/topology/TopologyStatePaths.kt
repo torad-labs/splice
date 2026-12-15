@@ -54,7 +54,9 @@ public class TopologyStatePaths(
         envReader = envReader,
     ).getConfig().controlPort
 
-    private fun onDisk(): Topology? {
+    /** The splice.toml on disk, read without writing a starter; null when it is absent, unreadable or does not parse.
+     *  For a reader that must not write config and has nothing to say about a file boot would refuse. */
+    public fun onDisk(): Topology? {
         val path = TopologyLoader.configPath(envReader)
         if (!Files.exists(path)) return null
         return try {

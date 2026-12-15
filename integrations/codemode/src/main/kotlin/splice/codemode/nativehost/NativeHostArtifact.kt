@@ -21,6 +21,9 @@ public class NativeHostArtifact : AutoCloseable {
     /** Checks only the pinned platform manifest and payload presence, without unpacking or spawning a host. */
     public fun availability(): CodeModeAvailability = readiness.availability()
 
+    /** For a report of an unavailable host: whether a build made for this machine would hold one. */
+    public fun pinnedForThisMachine(): Boolean = readiness.pinnedForThisMachine()
+
     @Synchronized
     public fun resolve(): Path {
         executable?.let { return it }

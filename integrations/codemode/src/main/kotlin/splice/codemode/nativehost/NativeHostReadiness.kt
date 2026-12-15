@@ -9,6 +9,9 @@ import java.util.Properties
 // why: pinned manifests are tiny; 4 KiB bounds preflight resource reads before any host payload is opened.
 private const val MANIFEST_BYTES: Int = 4096
 
+// Where a build keeps each platform's host, and the list of every platform its tree pins one for (NativeCodeModeHost).
+private const val NATIVE_ROOT: String = "splice/codemode/native/"
+
 /** Bounded resource preflight. Payload verification and process startup remain owned by resolve/open. */
 internal class NativeHostReadiness(
     resources: ClassLoader? = Thread.currentThread().contextClassLoader,
@@ -27,9 +30,18 @@ internal class NativeHostReadiness(
 
     fun bundle(): NativeHostBundle = pinned
 
+    /** Whether the tree this artifact was built from pins a host for this machine: a build made for it holds one. False
+     *  on a machine no host targets (an Intel Mac), where no other build helps. */
+    fun pinnedForThisMachine(): Boolean {
+        val machine = architecture()?.let { processor -> system()?.let { "$it-$processor" } } ?: return false
+        val index = loader.getResourceAsStream(NATIVE_ROOT + "platforms")?.use { it.readNBytes(MANIFEST_BYTES) }
+            ?: return false
+        return index.decodeToString().lineSequence().any { it.trim() == machine }
+    }
+
     private fun read(): NativeHostBundle {
         val platform = platform()
-        val root = "splice/codemode/native/$platform/"
+        val root = "$NATIVE_ROOT$platform/"
         val properties = manifest(root, platform)
         verify(properties)
         val sha256 = properties.getProperty("sha256")
@@ -60,17 +72,24 @@ internal class NativeHostReadiness(
     }
 
     private fun platform(): String {
-        val architecture = when (arch.lowercase(Locale.ROOT)) {
-            "amd64", "x86_64" -> "amd64"
-            "aarch64", "arm64" -> "aarch64"
-            else -> throw IOException("Unsupported native code-mode architecture: $arch")
-        }
+        val architecture = architecture() ?: throw IOException("Unsupported native code-mode architecture: $arch")
+        val system = system() ?: throw IOException("Unsupported native code-mode system: $os")
+        return "$system-$architecture"
+    }
+
+    private fun architecture(): String? = when (arch.lowercase(Locale.ROOT)) {
+        "amd64", "x86_64" -> "amd64"
+        "aarch64", "arm64" -> "aarch64"
+        else -> null
+    }
+
+    private fun system(): String? {
         val system = os.lowercase(Locale.ROOT)
         return when {
-            system.startsWith("windows") -> "windows-$architecture"
-            system.startsWith("mac") -> "darwin-$architecture"
-            system.startsWith("linux") -> "linux-$architecture"
-            else -> throw IOException("Unsupported native code-mode system: $os")
+            system.startsWith("windows") -> "windows"
+            system.startsWith("mac") -> "darwin"
+            system.startsWith("linux") -> "linux"
+            else -> null
         }
     }
 }

@@ -10,6 +10,16 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayRead
+import splice.diagnostics.doctor.codemode.CodeModeHostRead
+
+/** What only the executable can read, handed to the doctor together (Dec 15, 2026: one holder, because the doctor's
+ *  constructor was at its parameter ceiling when code mode's host joined the lane and the tools). Each one defaults to
+ *  "nothing reads it", which leaves its rows out. */
+public data class ExecutableReads(
+    val lane: ClaudeLaneRead = ClaudeLaneRead { _, _ -> null },
+    val tools: ToolsRead = ToolsRead { _, _ -> emptyList() },
+    val codeModeHost: CodeModeHostRead = CodeModeHostRead { null },
+)
 
 internal const val CHECK_DAEMON = "daemon"
 internal const val FIX_RESTART = "splice restart"

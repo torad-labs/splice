@@ -927,6 +927,25 @@ if [ "$HAVE_SHIM_NUMBER" -lt "$LINKED_JAVA_SHIM" ] && [ -z "${SPLICE_JAVA:-}" ] 
   exit 1
 fi
 
+# A BUILD MADE FOR ANOTHER MACHINE (Dec 15, 2026). A jar built on a Mac without -Psplice.allPlatforms=true holds the
+# code-mode host of that Mac alone. Installed on a Linux server it passed every check here and every doctor row, and
+# from the next turn each tool call on the ChatGPT provider failed. The jar answers for itself (`check-code-mode`, the
+# readiness a turn asks, against this machine's splice.toml):
+#   exit 3  splice.toml turns code mode on and this jar lacks the host a build for this machine holds. Refused here,
+#           before anything goes live, like a launcher that does not pair: the install it would replace keeps working.
+#   exit 0  with a line when there is something to know and nothing to refuse: no provider has code mode on yet, or no
+#           build holds a host for this machine at all (an Intel Mac), where this jar is as good as any.
+#   other   a jar from before this verb cannot say, and installs as it always did.
+CODE_MODE_EXIT=0
+CODE_MODE_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-code-mode 2>/dev/null </dev/null)" || CODE_MODE_EXIT=$?
+if [ "$CODE_MODE_EXIT" = 3 ]; then
+  printf '%s\n' "$CODE_MODE_SAID" >&2
+  echo "splice: nothing was installed" >&2
+  exit 1
+elif [ "$CODE_MODE_EXIT" = 0 ] && [ -n "$CODE_MODE_SAID" ]; then
+  printf '%s\n' "$CODE_MODE_SAID"
+fi
+
 # 1c. From here to the end of the change this script is the one writer to the install: it holds the lock `splice upgrade`
 #     holds. Taken after the downloads, so a long fetch does not keep an upgrade out, and before the first look at the
 #     live files, which a writer that got in between would change under it.

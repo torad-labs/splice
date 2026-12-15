@@ -13,11 +13,16 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.models.discovery.Discovery
 import splice.models.discovery.ModelDiscovery
+import splice.models.list.AskRound
 import splice.oauth.StoredCredential
 
 /** Where a head's roster comes from: its endpoint and credential, or a live publication that owns membership. */
 internal fun interface HeadModelsSource {
     fun discover(key: String, provider: ProviderConfig): Discovery
+
+    /** [discover] as one ask of [round]: heads and gateway providers that send one endpoint the same request in a round
+     *  share its answer (AskRound). A source with no endpoint of its own (a test's fake) asks alone. */
+    fun discover(key: String, provider: ProviderConfig, round: AskRound): Discovery = discover(key, provider)
 
     /** The credential [discover] presents for [key], as a one-way key that is never logged; null when it presents
      *  none. A head that forwards the caller's own login presents which added account it is asked with instead
@@ -44,6 +49,9 @@ internal class EndpointModels(
     private val discovery = ModelDiscovery(StoredModelCredentials(stored, added))
 
     override fun discover(key: String, provider: ProviderConfig): Discovery = discovery.discover(key, provider, env)
+
+    override fun discover(key: String, provider: ProviderConfig, round: AskRound): Discovery =
+        discovery.discover(key, provider, env, round)
 
     /** A head that forwards the caller's own login is asked with its added accounts, and its turns never run on them,
      *  so it presents which account is tried first and how its token stands (AddedLoginHeaders.watched), never the

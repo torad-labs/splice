@@ -19,6 +19,7 @@ package splice.models.discovery
 import splice.core.model.DiscoveredModel
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import splice.models.list.AskRound
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelsProbe
 import splice.models.list.ProbedProvider
@@ -47,8 +48,14 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     private val probe = ModelsProbe(credentials = credentials)
 
-    /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
-    public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
+    /** Ask the endpoint behind [provider] as head [key] would authenticate to it, as one ask of [round]: a request
+     *  another key of the round sent already is answered by its exchange, and read here as this key's own. */
+    public fun discover(
+        key: String,
+        provider: ProviderConfig,
+        env: EnvReader,
+        round: AskRound = AskRound(),
+    ): Discovery {
         // Hosted pickers can exclude every row without disabling runtime facts such as Codex service tiers.
         if (provider.isLocal && !provider.discovery.enabled(provider)) {
             return Discovery.Unavailable(null, LOCAL_NOT_ASKED, RosterMiss.NOT_ASKED)
@@ -56,7 +63,7 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
             return Discovery.Unavailable(null, NO_STATIC_BASE_URL, RosterMiss.NOT_ASKED)
         }
-        return answer(probe.probe(key, provider, env))
+        return answer(probe.probe(key, provider, env, round))
     }
 
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */

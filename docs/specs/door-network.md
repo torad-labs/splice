@@ -17,8 +17,8 @@ per head; and the tailnet is part of "the network", which reverses the Oct 24 "T
   the door's address, how many models it serves, the one command another machine runs, and the three variables a Claude
   Code without splice runs on it.
 - On another machine: `splice remote add http://<box>` and its plain `claude` runs on the box's door. `/model` lists
-  every model the box serves, labelled `splice · <command> on <box>`. The session runs over that machine's own
-  `~/.claude`, and no credential lands there.
+  every model the box serves, as Claude Code discovers them at the box's door, beside Claude Code's own rows. The
+  session runs over that machine's own `~/.claude`, and no credential lands there.
 - A Claude Code without splice, or Claude Desktop's Code tab, runs on it from the three Bedrock-style variables
   `splice share status` prints: `CLAUDE_CODE_USE_MANTLE=1`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL=http://<box>:3097/door`
   and `AWS_BEARER_TOKEN_BEDROCK=splice-lan`.
@@ -63,9 +63,11 @@ the address names none; `--as <name>` links another command instead of `claude`)
 for the box's models, window and starting model, so a sign-in on the box reaches the next session with no restart, and
 builds the launch `claude` on the door has here (`DoorSession`), with the box's door as the base URL. A box whose door
 lists its models (`listsModels` in the launch) is discovered by Claude Code at `/door/v1/models`, as this machine's own
-door is, so each model carries its window and reasoning levels; a box on a splice from before hands its picker's rows,
-which the launch carries as `modelPicker`. A `[remote.claude]` is asked before this machine's own door and head. A box that can't be reached, or refuses, is said before Claude Code
-starts, naming it and the reason.
+door is: Claude Code reads each model's id, name and description, and a Claude model folds into the built-in row that
+resolves to it. The session's window is the launch's. A box on a splice from before hands its picker's rows, which the
+launch carries as a `modelPicker` that hides Claude Code's own rows and any it discovers. A `[remote.claude]` is asked
+before this machine's own door and head. A box that can't be reached, or refuses, is said before Claude Code starts,
+naming it and the reason.
 
 ### 5. The per-command share is removed
 

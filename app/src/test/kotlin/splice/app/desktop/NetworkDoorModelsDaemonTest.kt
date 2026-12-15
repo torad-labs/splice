@@ -2,17 +2,20 @@
 // serves as it discovers any provider's. A provider there in the anthropic-passthrough dialect whose base_url is this
 // machine's share door (`http://<machine>:3097/door`) asks `{base}/v1/models` with the fixed word every node sends as
 // its bearer; the share listener answers with the list a team's door gives (DoorCatalog), and model discovery reads
-// each model in it by the id, name and window the door lists.
+// each model in it by the id, name and window the door lists. Another machine's `claude` launches on this door to
+// discover the same list, starting on a model in it.
 package splice.app.desktop
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -105,5 +108,22 @@ class NetworkDoorModelsDaemonTest {
         assertEquals(row.getValue("display_name").jsonPrimitive.content, model.label)
         assertEquals(200_000L, row.getValue("max_input_tokens").jsonPrimitive.long)
         assertEquals(200_000L, model.contextWindow)
+    }
+
+    @Test
+    fun `another machine's claude discovers the door's list and starts on a model in it`() {
+        val launch = json.parseToJsonElement(read("/door/launch")).jsonObject
+        assertTrue(launch.getValue("listsModels").jsonPrimitive.boolean, "the launch there leaves /model to discovery")
+        val listed = json.parseToJsonElement(read("/door/v1/models")).jsonObject.getValue("data").jsonArray
+            .map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        val starting = launch.getValue("model").jsonPrimitive.content
+        assertTrue(starting in listed, "$starting is not in the door's list $listed")
+    }
+
+    private fun read(path: String): String {
+        val asked = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$share$path")).GET().build()
+        val answer = http.send(asked, HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, answer.statusCode(), answer.body())
+        return answer.body()
     }
 }

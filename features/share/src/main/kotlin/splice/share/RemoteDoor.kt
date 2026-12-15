@@ -1,7 +1,7 @@
 // NEW: door-network (docs/specs/door-network.md). The launch of `claude` on another machine's door
 // (`[remote.claude] url = "http://<machine>:3097/door"`): asked of that machine at each launch, so a sign-in there
 // reaches the next session here with no restart, and built as `claude` on the door here is (DoorSession), with that
-// machine's door as the Mantle base URL and the fixed word every node sends as its bearer. No credential of that
+// machine's door as the gateway's base URL and the fixed word every node sends as its bearer. No credential of that
 // machine's is held here: it signs every turn with its own accounts. The session runs over the person's own Claude
 // folder. A machine that can't be reached, or refuses, is said before Claude Code starts, naming it and the reason.
 package splice.share
@@ -39,9 +39,9 @@ internal class RemoteDoor(private val http: ShareHttp, private val mark: DoorMar
     }
 
     /** What `claude` here launches with on the door [shared] describes: its window unless this machine pinned one,
-     *  its door as the base URL, and its models as Claude Code discovers them there, each with its window and
-     *  reasoning levels, as on this machine's own door. A machine whose door does not list them yet hands its picker's
-     *  rows instead, which hide whatever Claude Code discovers (`replaceBuiltInOptions`). */
+     *  and its door as the base URL, whose models Claude Code discovers at startup as `claude` on the door here does:
+     *  each one's id, name and description (the window is the launch's). A machine whose door does not list them yet
+     *  hands its picker's rows instead, which hide whatever Claude Code discovers (`replaceBuiltInOptions`). */
     private fun spec(address: RemoteAddress, shared: SharedDoorLaunch, window: Long?): DoorLaunchSpec {
         val rows = if (shared.listsModels) {
             emptyList()

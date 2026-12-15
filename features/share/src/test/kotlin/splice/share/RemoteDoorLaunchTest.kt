@@ -1,18 +1,23 @@
-// NEW: 2026-12-15 — `claude` launched on another machine's door discovers that door's models, with each one's window
-// and reasoning levels, once the door lists them; a machine from before still hands its picker's rows.
+// NEW: 2026-12-15 — `claude` launched on another machine's door discovers that door's models in Claude Code's gateway
+// mode, at that door's address, once the door lists them; a machine from before still hands its picker's rows.
 package splice.share
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudePolicy
+import splice.client.desktop.GATEWAY_BASE_URL
+import splice.client.desktop.GATEWAY_DISCOVERY
 import splice.core.topology.RemoteConfig
 import splice.launch.HeadTrees
 import splice.launch.RemoteLaunch
@@ -62,7 +67,12 @@ class RemoteDoorLaunchTest {
     @Test
     fun `a door that lists its models is discovered, with no picker of rows over it`() {
         lists = true
-        assertFalse("modelPicker" in overlay(), "Claude Code's discovery of the door is the picker")
+        val overlay = Json.parseToJsonElement(overlay()).jsonObject
+        val env = overlay.getValue("env").jsonObject
+        val door = "http://127.0.0.1:${machine.address.port}/door"
+        assertEquals(door, env.getValue(GATEWAY_BASE_URL).jsonPrimitive.content, "Claude Code asks this door's list")
+        assertEquals("1", env.getValue(GATEWAY_DISCOVERY).jsonPrimitive.content)
+        assertFalse("modelPicker" in overlay, "Claude Code's discovery of the door is the picker")
     }
 
     @Test

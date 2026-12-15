@@ -1,6 +1,6 @@
 // NEW: 2026-11-20 — the model catalog's file, StatePaths.modelCatalogFile (`model-catalog.json` in splice's state
-// folder): the catalog as it was last built, written again at every daemon start/restart and whenever a sign-in, a
-// sign-out or a provider's list changes it.
+// folder): the catalog as it was last built, written whenever a daemon start, a sign-in, a sign-out or a provider's
+// list changes what it holds.
 package splice.app.desktop.catalog
 
 import kotlinx.serialization.Serializable
@@ -20,6 +20,9 @@ internal data class SavedCatalog(
     /** IDs only while a configured provider is signed out. Unlike models, these are never served. */
     val signedOut: Map<String, List<String>> = emptyMap(),
 ) {
+    /** This catalog as the file holds it: a model's source (its provider's raw row) is transient and never written. */
+    fun written(): SavedCatalog = copy(models = models.map { it.copy(source = null) })
+
     fun publishedIds(): Map<String, List<String>> =
         selectors.keys.associateWith { emptyList<String>() } + signedOut + models.groupBy({ it.provider }, { it.id })
 }
@@ -32,7 +35,9 @@ internal class CatalogFile(file: Path, private val log: LogSink) :
 
     fun keep(catalog: SavedCatalog) {
         try {
-            update { catalog }
+            // A catalog that differs from the file only in its models' sources would rewrite the same bytes: an
+            // OpenRouter price tick did, every 15 minutes (discovery audit, Dec 15, 2026).
+            update { before -> if (before.written() == catalog.written()) before else catalog }
         } catch (e: IOException) {
             log("[models] the model catalog was not written: ${SafeFailureText.render(e)}\n")
         }

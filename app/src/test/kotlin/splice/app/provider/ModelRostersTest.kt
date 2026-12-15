@@ -55,7 +55,25 @@ class ModelRostersTest {
         val next = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Unavailable(LIST_URL, "HTTP 503") })
         next.resolve(mapOf("xai" to provider))
         assertEquals(chat, next.forHead("xai"))
-        assertTrue(lines.any { "HTTP 503" in it && "published last" in it }, "$lines")
+        assertTrue(lines.any { "HTTP 503" in it && "published last, kept on disk since" in it }, "$lines")
+    }
+
+    @Test
+    fun `a repriced row is quiet, and a changed list or a row it rules out is said`(@TempDir tmp: Path) = runBlocking {
+        var models = listOf(DiscoveredModel("m-1", label = "First"))
+        var ruledOut = 0
+        val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, models, ruledOut) })
+        rosters.resolve(mapOf("xai" to provider))
+        models = listOf(DiscoveredModel("m-1", label = "First, repriced"))
+        rosters.resolve(mapOf("xai" to provider))
+        assertEquals(1, lines.count { "listed at" in it }, "a changed row under the same ids is quiet: $lines")
+        models = models + DiscoveredModel("m-2")
+        rosters.resolve(mapOf("xai" to provider))
+        assertEquals(2, lines.count { "listed at" in it }, "$lines")
+        ruledOut = 1
+        rosters.resolve(mapOf("xai" to provider))
+        val ruled = lines.any { "3 listed at" in it && "1 it marks unusable" in it }
+        assertTrue(ruled, "a row it rules out is said: $lines")
     }
 
     @Test

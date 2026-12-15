@@ -1,6 +1,6 @@
 // NEW: 2026-11-20 — the model catalog's file, StatePaths.modelCatalogFile (`model-catalog.json` in splice's state
-// folder): the catalog as it was last built, written again at every daemon start/restart and whenever a sign-in, a
-// sign-out or a provider's list changes it.
+// folder): the catalog as it was last built, written whenever a daemon start, a sign-in, a sign-out or a provider's
+// list changes what it holds.
 package splice.app.desktop.catalog
 
 import kotlinx.serialization.Serializable

@@ -20,7 +20,9 @@ internal fun interface HeadModelsSource {
     fun discover(key: String, provider: ProviderConfig): Discovery
 
     /** The credential [discover] presents for [key], as a one-way key that is never logged; null when it presents
-     *  none. A source that presents nothing (a test's fake) is never asked again for a changed credential. */
+     *  none. A head that forwards the caller's own login presents which added account it is asked with instead
+     *  (EndpointModels). A source that presents nothing (a test's fake) is never asked again for a changed
+     *  credential. */
     fun presenting(key: String, provider: ProviderConfig): String? = null
 
     /** Null leaves the endpoint in charge. An authoritative empty roster still replaces any kept list. */
@@ -43,14 +45,12 @@ internal class EndpointModels(
 
     override fun discover(key: String, provider: ProviderConfig): Discovery = discovery.discover(key, provider, env)
 
-    /** A head that forwards the caller's own login presents the added account's token it is asked with
-     *  (AddedLoginHeaders.token), so adding an account, or the pool renewing the one asked with, is a changed
-     *  credential the roster recheck asks again for. */
-    override fun presenting(key: String, provider: ProviderConfig): String? {
-        val bearer = when (provider.auth.kind) {
-            AuthKind.Client.wire -> added?.token(key)
-            else -> stored.bearer(provider, key, env)
-        }
-        return bearer?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
+    /** A head that forwards the caller's own login is asked with an added account, and its turns never run on that
+     *  account, so it presents which account that is and whether its token is alive (AddedLoginHeaders.watched), never
+     *  the token: adding an account, or the one asked with dying or coming back alive, is a change the roster recheck
+     *  asks again for, and the pool renewing a live token is none. */
+    override fun presenting(key: String, provider: ProviderConfig): String? = when (provider.auth.kind) {
+        AuthKind.Client.wire -> added?.watched(key)
+        else -> stored.bearer(provider, key, env)?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
     }
 }

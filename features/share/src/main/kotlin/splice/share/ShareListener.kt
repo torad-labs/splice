@@ -108,10 +108,15 @@ public class ShareListener(
             "on another machine, run: splice remote add http://$host"
     }
 
-    /** [rest], the path after `/door`: what another machine reads there, or a turn or a count it posts. */
+    /** [rest], the path after `/door`: what another machine reads there (GET), or a turn or a count it posts (POST).
+     *  Any other method is answered as a path the door does not have, as a team's door answers it (TeamDoorRoute). */
     private suspend fun atDoor(call: ApplicationCall, rest: List<String>) {
         val door = door ?: return ShareErrors.refuse(call, HttpStatus.NOT_FOUND, "$machine runs no door")
-        if (call.request.httpMethod == HttpMethod.Post) doorPost(call, door, rest) else doorRead(call, door, rest)
+        when (call.request.httpMethod) {
+            HttpMethod.Get -> doorRead(call, door, rest)
+            HttpMethod.Post -> doorPost(call, door, rest)
+            else -> notAtDoor(call)
+        }
     }
 
     /** What another machine reads at the door: the launch its `claude` starts with, or the door's models. */

@@ -22,6 +22,15 @@ public object ModelListHeaders {
             putAll(provider.staticHeaders)
         }
 
+    /** What a list [provider] publishes is asked with when splice asks it with an account it holds for a head that
+     *  forwards the caller's own login: the dialect's defaults and the provider's extra_headers, then [login]'s own
+     *  headers (its bearer, and the beta flag that admits an OAuth token), which carry the credential. */
+    public fun holding(provider: ProviderConfig, login: Map<String, String>): Map<String, String> =
+        defaults(provider.dialect).apply {
+            putAll(provider.staticHeaders)
+            putAll(login)
+        }
+
     /** A pool member's list: the pool has already composed its turn headers, the credential included, so only the
      *  dialect's list defaults are filled in under [carried]. */
     public fun filling(dialect: Dialect, carried: Map<String, String>): Map<String, String> =

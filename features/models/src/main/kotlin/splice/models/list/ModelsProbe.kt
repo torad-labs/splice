@@ -78,7 +78,7 @@ internal class ModelsProbe(
         if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
         val refusals = mutableListOf<Int>()
         for (login in logins) {
-            val answer = round.answer(asked, headers(provider, null) + login.headers, http)
+            val answer = round.answer(asked, ModelListHeaders.holding(provider, login.headers), http)
             if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
                 return ModelList.undated(read(answer, url, provider, key, held = true), provider.dialect)
             }

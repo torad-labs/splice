@@ -67,7 +67,7 @@ class TraceHeapShareTest {
 
     @Test
     fun `a failed read closes its admission view`() {
-        val rows = TraceRows(heap = HeapBudget(256, 100))
+        val rows = TraceRows(heap = HeapBudget(400, 100))
         lateinit var view: HeapReservations
         assertThrows(IOException::class.java) {
             rows.withRead { share ->
@@ -80,7 +80,7 @@ class TraceHeapShareTest {
 
     @Test
     fun `a client cancellation closes its admission view without being swallowed`() {
-        val rows = TraceRows(heap = HeapBudget(256, 100))
+        val rows = TraceRows(heap = HeapBudget(400, 100))
         lateinit var view: HeapReservations
         assertThrows(CancellationException::class.java) {
             runBlocking {
@@ -109,7 +109,7 @@ class TraceHeapShareTest {
 
     @Test
     fun `explicit output release restores both the trace domain and process ledger`() {
-        val root = HeapBudget(256, 100)
+        val root = HeapBudget(400, 100)
         val rows = TraceRows(heap = root)
         val before = root.available.value
         lateinit var retained: HeapLease

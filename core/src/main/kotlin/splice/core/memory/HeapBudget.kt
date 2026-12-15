@@ -9,15 +9,21 @@ public const val HEAP_RESIDENT_BYTES: Long = 384 * 1024 * 1024L
 // why: charges are estimates, not live bytes; G1 evacuation and uncharged copies need half the heap.
 private const val HEAP_LEDGER_DIVISOR = 2L
 
+// why: the resident allowance and the ledger together leave a quarter of the heap for what neither counts: the
+// runtime's own objects, the collector's working room and the whole regions G1 gives a large array. At 768 MiB and
+// under the two added up to the whole heap, and a head holding its allowance in full at 256 MiB ran out of heap on
+// bursts of 400 KB to 2 MB requests it had admitted, in 20 to 90% of runs (Dec 15, 2026).
+private const val HEAP_FREE_DIVISOR = 4L
+
 /** Waitable process root. Only bounded read views can close admission; leases keep their actual owner. */
 public class HeapBudget(
     heapLimitBytes: Long,
     budgetBytes: Long = 0L,
 ) : HeapReservations() {
     override val limitBytes: Long = minOf(
-        (heapLimitBytes - minOf(HEAP_RESIDENT_BYTES, heapLimitBytes / 2)).coerceAtLeast(1L),
-        (heapLimitBytes / HEAP_LEDGER_DIVISOR).coerceAtLeast(1L),
-    ).let { if (budgetBytes > 0L) minOf(it, budgetBytes) else it }
+        heapLimitBytes - minOf(HEAP_RESIDENT_BYTES, heapLimitBytes / 2) - heapLimitBytes / HEAP_FREE_DIVISOR,
+        heapLimitBytes / HEAP_LEDGER_DIVISOR,
+    ).coerceAtLeast(1L).let { if (budgetBytes > 0L) minOf(it, budgetBytes) else it }
     private val ledger = HeapLedger(limitBytes)
 
     /** Process availability is sufficient to retry a root reservation, never a saturated child reservation. */

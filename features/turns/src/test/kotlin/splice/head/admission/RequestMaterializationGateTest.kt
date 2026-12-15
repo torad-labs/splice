@@ -26,7 +26,7 @@ class RequestMaterializationGateTest {
     @Test
     fun `a root waiter wakes on child refund while root retains spare capacity`() =
         runTest(UnconfinedTestDispatcher()) {
-            val root = HeapBudget(256, 100)
+            val root = HeapBudget(400, 100)
             val view = root.readShare()
             val held = requireNotNull(view.reserve(75))
             val gate = RequestMaterializationGate(heap = root)
@@ -51,7 +51,7 @@ class RequestMaterializationGateTest {
     }
 
     @Test
-    fun `a small heap reserves half for resident memory`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a small heap keeps half for resident memory and a quarter free`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(256 * MIB))
         val release = CompletableDeferred<Unit>()
         var entered = 0
@@ -64,7 +64,7 @@ class RequestMaterializationGateTest {
             }
         }
         try {
-            assertEquals(9, entered, "128 MiB admits nine 13 MiB materializations")
+            assertEquals(4, entered, "64 MiB admits four 13 MiB materializations")
         } finally {
             release.complete(Unit)
             requests.forEach { it.await() }

@@ -22,7 +22,7 @@ class HeapIngressCloseOrderTest {
 
     @Test
     fun `a route refusal stages close when its reply finishes before request cleanup`() = runBlocking {
-        val heap = HeapBudget(2 * 1024 * 1024, 2 * 1024 * 1024)
+        val heap = HeapBudget(4 * 1024 * 1024, 2 * 1024 * 1024)
         val channel = CompletableFuture<Channel>()
         val finishRoute = CompletableDeferred<Unit>()
         val refusals = AdmissionErrorBody(HeadVoice("splice", loginCommand = null))

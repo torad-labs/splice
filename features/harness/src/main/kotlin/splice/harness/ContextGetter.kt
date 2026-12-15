@@ -96,7 +96,8 @@ internal class ContextGetter(private val heads: GathererHeads, private val run: 
     private fun selector(worker: CapabilityWorker.Builtin, head: GathererHead): String? {
         val catalog = head.launch.catalog ?: return null
         val fast = fast(worker, head) ?: return null
-        return catalog.discoveryRows().firstOrNull { catalog.unwrap(it.id) == fast }?.id ?: catalog.wrap(fast)
+        val live = catalog.live()
+        return live.models.firstOrNull { live.unwrap(it.id) == fast }?.let { live.wrap(it.id) } ?: live.wrap(fast)
     }
 
     /** [worker]'s model as the head's client is handed it, else the model the head's launch names for its fast

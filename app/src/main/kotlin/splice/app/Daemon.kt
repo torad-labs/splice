@@ -41,6 +41,7 @@ import splice.app.head.HeadCapabilities
 import splice.app.head.HeadKeptFiles
 import splice.app.head.HeadMcpServers
 import splice.app.head.HeadModeHooks
+import splice.app.head.HeadModelLists
 import splice.app.head.HeadOthers
 import splice.app.head.HeadProbes
 import splice.app.head.HeadPromptInputs
@@ -407,6 +408,7 @@ public class Daemon(
         controlPlane.prepareModObservations(topology.providers)
         // door-default, decision 9: the head keyed `claude` hands the door's models to their heads once the door opens.
         headServerFactory.others = HeadOthers(desktop.headLane::forHead)
+        headServerFactory.models = HeadModelLists(desktop::headModels)
         val cfg = config.getConfig()
         // TOML feeds ConfigService's topology layer; state/env/runtime override it consistently.
         // Resolved before the head loop so every launch recipe points at the actual listener.

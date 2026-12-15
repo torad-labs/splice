@@ -1,23 +1,17 @@
-// PORT-OF: splice/gateway/head/HeadServer.kt (healthSnapshot's HeadHealth assembly, healthJson,
-// modelsJson, the Json instance) @ 1caedd6 — invariants unchanged: the two read-only reporting
-// routes and the control-plane's passive health snapshot; EVERY catalog model still gets a
-// discovery row. Split out (HD-24) because the reporting plane shares no mutable state with
-// admission or lifecycle. Liveness arrives as the [running] parameter rather than a back-reference
-// to HeadEngine, which owns the route table that calls back into here. The PORT arrives the same way
-// (2026-09-23): it was a constructor Int, the configured number, so a head bound on port 0 reported
-// 0 on /health; HeadEngine owns the bound port and passes it at call time.
+// PORT-OF: splice/gateway/head/HeadServer.kt (healthSnapshot's HeadHealth assembly, healthJson) @ 1caedd6 —
+// invariants unchanged: the read-only reporting routes (/health, /wire) and the control-plane's passive health
+// snapshot. Split out (HD-24) because the reporting plane shares no mutable state with admission or lifecycle.
+// Liveness arrives as the [running] parameter rather than a back-reference to HeadEngine, which owns the route table
+// that calls back into here. The PORT arrives the same way (2026-09-23): it was a constructor Int, the configured
+// number, so a head bound on port 0 reported 0 on /health; HeadEngine owns the bound port and passes it at call time.
 package splice.head
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.GATEWAY_VERSION
 import splice.core.head.GateHealth
 import splice.core.head.GateWatchdog
 import splice.core.head.HeadHealth
-import splice.core.model.DiscoveryRow
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.util.JsonWire
 import splice.head.turn.TurnDriver
@@ -37,8 +31,6 @@ internal class HeadDiagnostics(
     /** The live watchdog tiers; null where no knob is live, and the provider's own budget stands. */
     private val liveWatchdog: LiveWatchdogBudget? = null,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     /** [port] is the one the head listens on (HeadEngine.port), not the configured number. */
     fun healthSnapshot(running: Boolean, port: Int): HeadHealth {
         val counts = driver.healthCounters()
@@ -90,21 +82,4 @@ internal class HeadDiagnostics(
     fun wireJson(last: Int): String? = wireTap?.json(provider.key, last)
 
     fun wireOffJson(): String = WireTapOff.json(provider.key)
-
-    fun modelsJson(): String {
-        // EVERY catalog model gets a discovery row, including the pinned one — Claude Code needs
-        // each id present so its display_name supplies the /model picker + status label (the pinned
-        // model is otherwise missing from the picker). Which rows actually show is curated by the
-        // availableModels allowlist in settings.json, not here.
-        val rows = provider.catalog.discoveryRows()
-        return JsonWire.string(
-            buildJsonObject {
-                put("object", "list")
-                put(
-                    "data",
-                    buildJsonArray { rows.forEach { add(json.encodeToJsonElement(DiscoveryRow.serializer(), it)) } },
-                )
-            },
-        )
-    }
 }

@@ -53,12 +53,14 @@ import splice.client.desktop.GatewayModel
 import splice.client.models.AnthropicTiers
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
+import splice.core.model.ModelCatalog
 import splice.core.speed.SessionSpeeds
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.head.HeadModels
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
@@ -336,6 +338,16 @@ internal class DaemonDesktop(
         val lineup = lineups?.lineup() ?: return emptyList()
         return DoorCatalog(lineup, topology.desktop).door
             .map { GatewayModel(it.desktopId, it.fact.label, it.provider.key) }
+    }
+
+    /** The published catalog's model list for a legacy head on [providerKey] whose own catalog is [headCatalog].
+     *  Returns null before [open], or for a head that forwards each caller's own login (outside the door's catalog),
+     *  so the head answers from its own live catalog in the same dual wire shape. */
+    fun headModels(providerKey: String, headCatalog: ModelCatalog): HeadModels = HeadModels {
+        val source = lineups ?: return@HeadModels null
+        val lineup = source.lineup()
+        if (lineup.leftOut.any { it.provider == providerKey && it.forwardsClientAuth }) return@HeadModels null
+        DoorCatalog(lineup.serving { it.key == providerKey }).forHead(headCatalog)
     }
 
     /** The model list and splice's policy given to every Claude Desktop whose applied configuration points at [door]:

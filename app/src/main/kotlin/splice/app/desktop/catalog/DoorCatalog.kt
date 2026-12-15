@@ -20,6 +20,7 @@ import splice.app.provider.ServedProvider
 import splice.client.desktop.DoorPickerRow
 import splice.client.models.AnthropicTiers
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
+import splice.core.model.ModelCatalog
 import splice.core.model.ModelListWire
 import splice.core.model.ModelTierSuffix
 import splice.core.topology.desktop.DesktopConfig
@@ -86,17 +87,14 @@ internal class DoorCatalog(
     private val codeWindows: DesktopConfig = DesktopConfig(),
 ) {
     private val tiers = AnthropicTiers()
-    private val digits = Regex("\\d+")
-
-    /** Claude's tiers, the one listed first between two models of one version. */
-    private val tierOrder = listOf("fable", "opus", "sonnet", "haiku")
+    private val order = ClaudeOrder(tiers)
 
     /** Each live picker row joins only the published fact of its own provider and upstream model.
      *  Desktop-only providers have a separate listing; no regular client can select them. */
     val gateway: PickerListing by lazy {
         val models = join(lineup.providers, lineup.picker, desktopOnly = false)
         val (claude, others) = models.partition { it.claude != null }
-        PickerListing(lineup.providers, claude.sortedWith(::newestFirst) + others, lineup.modelPolicy)
+        PickerListing(lineup.providers, claude.sortedWith(order::newestFirst) + others, lineup.modelPolicy)
     }
 
     val desktopOnly: PickerListing by lazy {
@@ -110,7 +108,7 @@ internal class DoorCatalog(
     private val newest: Map<String, String> by lazy {
         served.mapNotNull { it.claude }.distinct()
             .groupBy { tiers.tierOf(it) }
-            .mapNotNull { (tier, ids) -> tier?.let { it to ids.maxWith(::newer) } }
+            .mapNotNull { (tier, ids) -> tier?.let { it to ids.maxWith(order::newer) } }
             .toMap()
     }
     private val wire by lazy { DoorModelWire(tiers, newest) }
@@ -147,6 +145,17 @@ internal class DoorCatalog(
         served.distinctBy { it.provider.key to it.canonicalId }.map { model ->
             listed.row(wire.discovered(model, model.canonicalId), model.provider.key)
         }
+    }
+
+    /** The door's models of one legacy head (whose own catalog is [headCatalog]), in both list shapes: each served model
+     *  the head itself accepts, listed under the discovery-wrapped id that head's `/v1/messages` reads back. */
+    fun forHead(headCatalog: ModelCatalog): JsonObject {
+        val live = headCatalog.live()
+        val rows = served
+            .filter { live.contains(it.canonicalId) }
+            .distinctBy { it.canonicalId }
+            .map { model -> listed.row(wire.discovered(model, live.wrap(model.canonicalId)), model.provider.key) }
+        return listed.page(rows)
     }
 
     /** Desktop's list as [discovery] gives it, each row's id and name: what its picker holds after this discovery. */
@@ -236,22 +245,27 @@ internal class DoorCatalog(
         val mark = if (full.window == QuotaFullWindow.FIVE_HOUR) FIVE_HOUR_MARK else SEVEN_DAY_MARK
         return "${model.fact.label}$window · $mark 100%"
     }
+}
 
-    /** Two of Claude's models, the newer version first; of one version, the higher tier first. */
-    private fun newestFirst(a: ServedModel, b: ServedModel): Int {
+/** Orders Claude models newest-version first, and within one version by tier rank. */
+private class ClaudeOrder(private val tiers: AnthropicTiers) {
+    private val digits = Regex("\\d+")
+    private val tierOrder = listOf("fable", "opus", "sonnet", "haiku")
+
+    fun newestFirst(a: ServedModel, b: ServedModel): Int {
         val (x, y) = a.claude.orEmpty() to b.claude.orEmpty()
         return newer(y, x).takeIf { it != 0 } ?: (tierRank(x) - tierRank(y))
     }
 
-    private fun tierRank(claude: String): Int =
-        tierOrder.indexOf(tiers.tierOf(claude)).let { if (it < 0) tierOrder.size else it }
-
     /** Which of two of Claude's models of one tier is newer, by the version numbers in their ids (`claude-opus-5-5`
      *  after `claude-opus-5`, `claude-opus-4-8`). */
-    private fun newer(a: String, b: String): Int {
+    fun newer(a: String, b: String): Int {
         val (x, y) = version(a) to version(b)
         return x.zip(y).firstOrNull { (p, q) -> p != q }?.let { (p, q) -> p.compareTo(q) } ?: x.size.compareTo(y.size)
     }
+
+    private fun tierRank(claude: String): Int =
+        tierOrder.indexOf(tiers.tierOf(claude)).let { if (it < 0) tierOrder.size else it }
 
     private fun version(claude: String): List<Int> = digits.findAll(claude).map { it.value.toInt() }.toList()
 }

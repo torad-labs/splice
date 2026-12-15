@@ -27,6 +27,10 @@ import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.server.caller.GymPrincipal
 import splice.server.caller.NativeGymAdmission
+import splice.server.chat.CHAT_CHOICES
+import splice.server.chat.CHAT_FUNCTION_CALL
+import splice.server.chat.FINISH_REASON
+import splice.server.chat.TOOL_CALLS
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -131,7 +135,7 @@ internal class OpenAiToolSurfaceTest {
         assertEquals(1, message.getValue(TOOL_CALLS).jsonArray.size)
         assertTrue("read" in answer.body() && "hidden" !in answer.body())
         assertEquals("stop", JsonScalars.str(last, FINISH_REASON))
-        assertFalse(FUNCTION_CALL in last.getValue("message").jsonObject)
+        assertFalse(CHAT_FUNCTION_CALL in last.getValue("message").jsonObject)
         assertEquals(List(2) { binding.mode }, evidence.denied)
     }
 
@@ -169,12 +173,12 @@ internal class OpenAiToolSurfaceTest {
         box.events = listOf(
             """data: {"choices":[{"index":0,"delta":{"function_call":{"name":"era"}}}]}""",
             """data: {"choices":[{"index":0,"delta":{"function_call":{"name":"se"}}}]}""",
-            FINISHED.replace(TOOL_CALLS, FUNCTION_CALL),
+            FINISHED.replace(TOOL_CALLS, CHAT_FUNCTION_CALL),
             DONE_EVENT,
         )
         val answer = rig.chat(key, STREAMED_CHAT, extra = session).body()
         assertTrue(ERROR_TEXT in answer && """"finish_reason":"stop"""" in answer, answer)
-        assertFalse(FUNCTION_CALL in answer, answer)
+        assertFalse(CHAT_FUNCTION_CALL in answer, answer)
     }
 
     @Test

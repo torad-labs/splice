@@ -8,13 +8,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
-import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
-import splice.core.turn.Usage
-import splice.core.turn.UsageField
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.head.ClientWindowWitness
@@ -27,22 +24,8 @@ import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
 import splice.http.JsonReply
 import splice.http.SseResponse
-import splice.upstream.sse.WireSink
 import java.io.IOException
 import java.io.Writer
-
-/** Terminal outcome of a turn driven directly into a [WireSink]. */
-public data class DirectTurnOutcome(
-    val hasToolUse: Boolean = false,
-    val incomplete: Boolean = false,
-    val usage: Usage = Usage(reported = UsageField.entries.toSet()),
-    val error: FailureCause? = null,
-)
-
-/** One turn driver emitting blocks into [sink] and returning its terminal outcome. */
-public fun interface DirectTurnDrive {
-    public suspend operator fun invoke(sink: WireSink): DirectTurnOutcome
-}
 
 /** Serves an Anthropic streaming or collected Messages turn via [SseEmitter] / [CollectingTerminal]. */
 public class DirectAnthropicTurn(

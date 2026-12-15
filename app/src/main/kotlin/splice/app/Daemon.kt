@@ -294,6 +294,7 @@ public class Daemon(
             console = controlPlane.console,
         ).also {
             it.turnObservers = controlPlane.modTurns
+            it.policyResolver = controlPlane.gymGrants
             it.credentialAccountNames = controlPlane.credentialAccountNames
             it.sentCredentials = controlPlane.sentCredentials
             it.performance = performance
@@ -362,7 +363,7 @@ public class Daemon(
         statePaths.stateDir,
         topologyDir,
         controlPlane.providerAssembly.upstreamPools,
-    )
+    ).also { it.gym = controlPlane.gymGrants }
 
     /** Claude Desktop's Code tab (docs/specs/desktop-door.md): its door on the control port, and `splice desktop`. */
     private val desktop = DaemonDesktop(
@@ -390,7 +391,12 @@ public class Daemon(
     /** desktop-antigravity: Antigravity, a provider only Claude Desktop runs, once agy says what it offers; never asked
      *  while Antigravity is off: by the console's Desktop harnesses, else splice.toml's `[daemon] antigravity = false`
      *  (desktop-harnesses), read as the daemon starts. */
-    private val antigravity = AntigravityJoin(config, log, enabled = desktop.harnesses.boot())
+    private val antigravity = AntigravityJoin(
+        config,
+        log,
+        enabled = desktop.harnesses.boot(),
+        policies = controlPlane.gymGrants,
+    )
     private val stopLock = Mutex()
     private var stopped = false
 

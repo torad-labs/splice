@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import splice.app.desktop.AntigravityDoorAdapter
 import splice.core.config.ConfigService
 import splice.core.model.ModelCatalog
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -43,6 +44,7 @@ internal class AntigravityJoin(
     private val log: LogSink,
     private val enabled: Boolean = true,
     private val waiter: Waiter = ProcessWaiter(),
+    private val policies: ToolSurfacePolicyResolver? = null,
 ) : ServingProviders {
     private val stateLock = Any()
 
@@ -122,7 +124,7 @@ internal class AntigravityJoin(
                 false
             } else {
                 val engine = doorEngine ?: AntigravityDoorEngine(scope, io, log).also { doorEngine = it }
-                joined = AntigravityProvider(read.catalog, config, engine)
+                joined = AntigravityProvider(read.catalog, config, engine, policies)
                 true
             }
         }
@@ -155,6 +157,7 @@ internal class AntigravityProvider(
     override val catalog: ModelCatalog,
     private val config: ConfigService,
     private val doorEngine: AntigravityDoorEngine? = null,
+    policies: ToolSurfacePolicyResolver? = null,
 ) : ServedProvider {
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
@@ -166,7 +169,7 @@ internal class AntigravityProvider(
     override val maxRequestBytes: Int get() = config.getConfig().maxRequestBytes
     override val requestReadTimeoutMs: Long get() = config.getConfig().requestReadTimeoutMs
     private val voice = RefusalVoice("splice: ")
-    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it) }
+    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it, policies) }
 
     override fun quotaFull(): QuotaFull? = null
 

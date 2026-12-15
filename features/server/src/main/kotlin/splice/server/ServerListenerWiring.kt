@@ -6,6 +6,7 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerSignin
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.server.caller.NativeChatAccess
 import splice.server.load.DrainGate
 import splice.server.metrics.ServerMetrics
 import splice.server.signin.IdTokens

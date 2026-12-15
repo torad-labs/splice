@@ -40,6 +40,7 @@ internal class GymEvidenceValidator(
     private val turns = mutableSetOf<String>()
     private var upstreams = 0L
     private var completions = 0L
+    private var mcpCalls = 0L
     private var lastSeq = 0L
     private var hasSeqGap = false
     private var terminal: String? = null
@@ -72,6 +73,8 @@ internal class GymEvidenceValidator(
         }
     }
 
+    private val acceptsData: Boolean get() = !expectUnsupported && lastSeq <= MAX_DATA
+
     private fun validate(text: String): String? {
         val body = JsonScalars.strictObjectOrNull(Json, text) ?: return "invalid_json"
         val row = EvidenceRecord(body)
@@ -79,7 +82,8 @@ internal class GymEvidenceValidator(
             !matches(row) -> "invalid_envelope"
             !advance(row) -> "invalid_sequence"
             row.kind == "terminal" -> seal(row)
-            expectUnsupported || lastSeq > MAX_DATA -> "unexpected_data"
+            !acceptsData -> "unexpected_data"
+            row.mcpDenial -> observeMcp(row)
             !observe(row) -> "invalid_request_event"
             else -> null
         }
@@ -99,6 +103,14 @@ internal class GymEvidenceValidator(
         if (!gymUuid.matches(event) || !events.add(event)) return false
         hasSeqGap = hasSeqGap || seq > lastSeq + 1
         return (seq > lastSeq && seq <= MAX_DATA + 1).also { lastSeq = seq }
+    }
+
+    private fun observeMcp(row: EvidenceRecord): String? {
+        val count = row.number(DISALLOWED_CALLS) ?: return "invalid_mcp_count"
+        val limit = if (hasSeqGap) MAX_DATA.toLong() else mcpCalls + 1
+        if (count !in (mcpCalls + 1)..limit) return "invalid_mcp_count"
+        mcpCalls = count
+        return null
     }
 
     private fun observe(row: EvidenceRecord): Boolean {
@@ -164,7 +176,7 @@ internal class GymEvidenceValidator(
     }
 
     private fun consistent(coverage: String, totals: List<Long>): Boolean {
-        val calls = toolPolicyDigest?.let { requests.values.sumOf { turn -> turn.calls } }
+        val calls = toolPolicyDigest?.let { mcpCalls + requests.values.sumOf { turn -> turn.calls } }
         val observed = listOfNotNull(requests.size.toLong(), upstreams, completions, calls)
         if (coverage == "lost") return totals.indices.all { totals[it] >= observed[it] }
         if (coverage == "revoked" && calls == null) return true

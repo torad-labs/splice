@@ -30,10 +30,11 @@ private val fields = mapOf(
     TERMINAL to common + setOf("coverage", "last_seq", "request_count", "upstream_count", "turn_count"),
 )
 private val policyFields = setOf(GYM_TOOL_POLICY_DIGEST, DECLARED_TOOLS, FILTERED_TOOLS)
+private val denialFields = setOf(GYM_TOOL_POLICY_DIGEST, ENFORCEMENT_MODE, DISALLOWED_CALLS)
 private val withPolicy = mapOf(
     "request" to request + policyFields,
     UPSTREAM_KIND to fields.getValue(UPSTREAM_KIND),
-    DISALLOWED_EVENT to request + setOf(GYM_TOOL_POLICY_DIGEST, ENFORCEMENT_MODE, DISALLOWED_CALLS),
+    DISALLOWED_EVENT to request + denialFields,
     TURN_COMPLETE to fields.getValue(TURN_COMPLETE) + policyFields + DISALLOWED_CALLS,
     TERMINAL to fields.getValue(TERMINAL) + setOf(GYM_TOOL_POLICY_DIGEST, DISALLOWED_CALLS),
 )
@@ -47,19 +48,24 @@ internal data class RequestBinding(val turn: String, val decision: Long, val att
 /** A borrowed line. Only identifiers and counters survive the call to accept. */
 internal class EvidenceRecord(private val body: JsonObject) {
     val kind = text("kind")
+    val mcpDenial = kind == DISALLOWED_EVENT && text("source") == "mcp"
 
     fun closed(digest: String?): Boolean {
         if (digest == null) return fields[kind] == body.keys
-        if (withPolicy[kind] != body.keys) return false
-        return when {
-            kind == UPSTREAM_KIND -> true
+        val expected = if (mcpDenial) common + denialFields + "source" else withPolicy[kind]
+        if (expected != body.keys) return false
+        return kind == UPSTREAM_KIND || policyRecord(digest)
+    }
+
+    private fun policyRecord(digest: String): Boolean =
+        when {
             text(GYM_TOOL_POLICY_DIGEST) != digest || !digestPattern.matches(digest) -> false
+            mcpDenial -> text(ENFORCEMENT_MODE) == "refuse"
             kind == DISALLOWED_EVENT ->
                 DisallowedToolCallMode.entries.any { it.name.lowercase() == text(ENFORCEMENT_MODE) }
             kind == TERMINAL -> number(DISALLOWED_CALLS) != null
             else -> validCounts()
         }
-    }
 
     private fun validCounts(): Boolean {
         val declared = number(DECLARED_TOOLS) ?: return false

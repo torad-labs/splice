@@ -71,6 +71,9 @@ import splice.head.compaction.CompactionReplay
 import splice.head.compaction.HeldReply
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
+import splice.head.surface.SessionRequest
+import splice.head.surface.SessionSurface
+import splice.head.surface.Shaping
 import splice.head.turn.fallback.HeldModelFallback
 import splice.head.turn.review.AUTO_MODE_REVIEW
 import splice.head.wire.ClientInbound

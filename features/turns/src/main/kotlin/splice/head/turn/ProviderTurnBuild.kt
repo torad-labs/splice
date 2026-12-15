@@ -17,6 +17,7 @@ import splice.core.turn.TurnCompaction
 import splice.head.HeadDeps
 import splice.head.compaction.CompactionReplay
 import splice.head.port.HarnessRequest
+import splice.head.surface.SurfaceBody
 import splice.head.turn.review.AutoModeReview
 import splice.head.turn.review.SideRequest
 import splice.upstream.BuiltTurn

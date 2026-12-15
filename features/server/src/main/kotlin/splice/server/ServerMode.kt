@@ -10,13 +10,13 @@ import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
-import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.server.audit.ServerAudit
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
+import splice.server.caller.NativeChatAccess
 import splice.server.caller.NativeGym
 import splice.server.caller.NativeGymAdmission
 import splice.server.load.ServerLoad
@@ -41,12 +41,6 @@ public data class ServerReach(
     val adopted: AdoptedBootstrap? = null,
     val gym: NativeGymAdmission? = null,
 )
-
-/** Set before opening the listener. Policy bindings are independent of Gym observation admission. */
-public class NativeChatAccess {
-    @Volatile
-    public var policyResolver: ToolSurfacePolicyResolver? = null
-}
 
 public class ServerMode(
     private val server: ServerConfig,

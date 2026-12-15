@@ -1,4 +1,4 @@
-package splice.head.turn
+package splice.head.surface
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +21,7 @@ import splice.core.wire.ClaudeCodeToolChanges
 import splice.core.wire.ToolDefinition
 import splice.core.wire.UnknownBlock
 import splice.head.RefusedRequest
+import splice.head.turn.Preparation
 
 /** Policy belongs to the session; Gym correlation only decides whether it also gets evidence. */
 internal class SessionSurface(
@@ -80,21 +81,21 @@ internal sealed class Shaping {
 }
 
 internal object SurfaceBody {
-    private const val CONTENT = "content"
+    private const val SURFACE_CONTENT = "content"
 
     // A native endpoint can read tool_addition directly, without the dialect lifting it into tools.
     fun declarations(raw: JsonObject, policy: ToolSurfaceRules): JsonObject {
         val messages = raw["messages"] as? JsonArray ?: return raw
         val shaped = messages.mapNotNull { item ->
             val message = item as? JsonObject ?: return@mapNotNull item
-            val blocks = message[CONTENT] as? JsonArray ?: return@mapNotNull item
+            val blocks = message[SURFACE_CONTENT] as? JsonArray ?: return@mapNotNull item
             val kept = blocks.mapNotNull { block ->
                 if (block is JsonObject) declaration(block, policy) else block
             }
             when {
                 kept == blocks -> item
                 kept.isEmpty() && ClaudeCodeToolChanges.carriesChanges(message) -> null
-                else -> JsonObject(message + (CONTENT to JsonArray(kept)))
+                else -> JsonObject(message + (SURFACE_CONTENT to JsonArray(kept)))
             }
         }
         return JsonObject(raw + ("messages" to JsonArray(shaped)))
@@ -103,13 +104,13 @@ internal object SurfaceBody {
     private fun declaration(block: JsonObject, policy: ToolSurfaceRules): JsonObject? {
         val added = ToolChanges.decode(block) as? ToolChanges.Addition
         if (added != null && !policy.isToolAllowed(added.target.name)) return null
-        val content = block[CONTENT] as? JsonArray
+        val content = block[SURFACE_CONTENT] as? JsonArray
         if (content == null || JsonScalars.str(block, "type") != "tool_result") return block
         val kept = content.filterNot {
             val name = (it as? JsonObject)?.let { part -> UnknownBlock(part).loadedTool }
             name != null && !policy.isToolAllowed(name)
         }
-        return if (kept.size == content.size) block else JsonObject(block + (CONTENT to JsonArray(kept)))
+        return if (kept.size == content.size) block else JsonObject(block + (SURFACE_CONTENT to JsonArray(kept)))
     }
 
     fun parse(raw: JsonObject, policy: ToolSurfaceRules?, agent: String? = null): AnthropicTurnBody {

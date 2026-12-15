@@ -1,4 +1,4 @@
-package splice.head.wire
+package splice.head.surface
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.index.WireBlockIndex
@@ -42,7 +42,7 @@ internal class ToolSurfaceGuardSink(
             return calls.hide(JsonScalars.strOrEmpty(contentBlock["id"]), name, contentBlock)
         }
         calls.visible = true
-        if (JsonScalars.str(contentBlock, "type") == TOOL_USE) calls.visibleTool = true
+        if (JsonScalars.str(contentBlock, "type") == GUARDED_TOOL_USE) calls.visibleTool = true
         return client.openRawBlock(contentBlock)
     }
 
@@ -119,7 +119,7 @@ internal class GuardedCalls(private val surface: ActiveToolSurface) {
         val name = JsonScalars.strOrEmpty(block["name"])
         val server = JsonScalars.str(block, "server_name")
         return when (JsonScalars.str(block, "type")) {
-            TOOL_USE, "server_tool_use" -> !surface.policy.isToolAllowed(name)
+            GUARDED_TOOL_USE, "server_tool_use" -> !surface.policy.isToolAllowed(name)
             "mcp_tool_use" -> server == null || !surface.policy.isMcpToolAllowed(server, name)
             else -> false
         }
@@ -130,7 +130,7 @@ internal class GuardedCalls(private val surface: ActiveToolSurface) {
         surface.events?.onDisallowedToolCall(mode)
         val index = Int.MIN_VALUE + hidden.size
         val replay = mode == DisallowedToolCallMode.RETURN_TOOL_ERROR &&
-            (block == null || JsonScalars.str(block, "type") == TOOL_USE)
+            (block == null || JsonScalars.str(block, "type") == GUARDED_TOOL_USE)
         hidden[index] = DeniedTool(id, name, replay, block?.get("input") as? JsonObject)
         return WireBlockIndex(index)
     }
@@ -152,5 +152,7 @@ internal class DeniedTool(val id: String, val name: String, replay: Boolean, pri
     }
 }
 
-private const val TOOL_USE = "tool_use"
+private const val GUARDED_TOOL_USE = "tool_use"
+
+// Bound arguments retained for a denied call; an oversized exchange cannot be replayed safely.
 private const val MAX_REPLAY_CHARS = 256 * 1024

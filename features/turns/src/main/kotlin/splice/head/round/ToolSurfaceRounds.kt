@@ -9,10 +9,10 @@ import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
-import splice.head.turn.ToolErrorContinuation
-import splice.head.wire.GuardedCalls
+import splice.head.surface.GuardedCalls
+import splice.head.surface.ToolErrorContinuation
+import splice.head.surface.ToolSurfaceGuardSink
 import splice.head.wire.StatusGate
-import splice.head.wire.ToolSurfaceGuardSink
 import splice.upstream.RoundBody
 import splice.upstream.RoundResult
 import splice.upstream.ToolSearchWire
@@ -109,4 +109,5 @@ internal class ToolSurfaceRounds(
     }
 }
 
+// Allow correction after a tool error but bound a provider that keeps attempting the same denied action.
 private const val MAX_ABSORBED = 2

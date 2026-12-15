@@ -34,8 +34,8 @@ private const val RPC_NO_SUCH_RESOURCE = -32002
 
 /** Answers a client's POST for a server [servers] holds, and nothing for a name it does not hold. */
 public class InProcessMcpHost(
-    private val servers: InProcessMcp,
     private val activeSurface: ActiveToolSurface? = null,
+    private val servers: InProcessMcp,
 ) {
     private val codec = JsonRpcCodec()
 

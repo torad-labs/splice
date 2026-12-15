@@ -1,4 +1,4 @@
-package splice.server
+package splice.server.chat
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -12,13 +12,15 @@ import splice.core.wire.HttpStatus
 import splice.share.StreamEdit
 import splice.share.StreamRefusal
 
-private const val DELTA = "delta"
-private const val INDEX = "index"
-private const val DATA = "data:"
-private const val DONE = "[DONE]"
+private const val CHAT_DELTA = "delta"
+private const val CHAT_INDEX = "index"
+private const val CHAT_SSE_DATA = "data:"
+private const val CHAT_SSE_DONE = "[DONE]"
 
 // One budget for all unresolved calls, not a fresh allocation for every index the provider invents.
 private const val PENDING_LIMIT = 64 * 1024
+
+// Bound independent call slots even when a stream sends no argument bytes.
 private const val CALL_LIMIT = 1024
 
 /** Only the tool part of a delta waits. Other choices, text and the provider's usage edit stay live. */
@@ -35,11 +37,11 @@ internal class OpenAiToolStream(
 
     override fun event(event: String): String? {
         val edited = if (prior == null) event else prior.event(event) ?: return null
-        val data = edited.lineSequence().filter { it.startsWith(DATA) }
-            .joinToString("\n") { it.removePrefix(DATA).trim() }
+        val data = edited.lineSequence().filter { it.startsWith(CHAT_SSE_DATA) }
+            .joinToString("\n") { it.removePrefix(CHAT_SSE_DATA).trim() }
         return when {
             data.isEmpty() -> edited
-            data == DONE -> finish(edited)
+            data == CHAT_SSE_DONE -> finish(edited)
             else -> frame(edited, JsonScalars.strictObjectOrNull(Json, data))
         }
     }
@@ -70,7 +72,7 @@ internal class OpenAiToolStream(
             output += if (remaining == entries) {
                 original
             } else {
-                "$DATA " + JsonWire.string(JsonObject(frame + (CHAT_CHOICES to JsonArray(remaining))))
+                "$CHAT_SSE_DATA " + JsonWire.string(JsonObject(frame + (CHAT_CHOICES to JsonArray(remaining))))
             }
         }
         return drain()
@@ -78,17 +80,17 @@ internal class OpenAiToolStream(
 
     private fun edit(frame: JsonObject, entry: JsonElement, position: Int): JsonElement? {
         val choice = entry as? JsonObject ?: return entry
-        val index = JsonScalars.int(choice, INDEX) ?: position
+        val index = JsonScalars.int(choice, CHAT_INDEX) ?: position
         val message = choice["message"] as? JsonObject
         if (message != null && hasTools(message)) abort("Expected a Chat tool delta")
-        val delta = (choice[DELTA] as? JsonObject)?.takeIf(::hasTools)
+        val delta = (choice[CHAT_DELTA] as? JsonObject)?.takeIf(::hasTools)
         val state = if (delta == null) choices[index] else choices.getOrPut(index) { Choice() }
         return if (state == null) choice else state.edit(frame, choice, delta)
     }
 
     private fun hasTools(delta: JsonObject): Boolean {
         val tools = delta[TOOL_CALLS]
-        val legacy = delta[FUNCTION_CALL]
+        val legacy = delta[CHAT_FUNCTION_CALL]
         val modern = if (tools is JsonArray) tools.isNotEmpty() else tools != null && tools !is JsonNull
         return modern || (legacy != null && legacy !is JsonNull)
     }
@@ -101,7 +103,8 @@ internal class OpenAiToolStream(
                 "code" to JsonPrimitive("tool_policy_disallowed"),
             ),
         )
-        stopped = StreamRefusal(HttpStatus.FORBIDDEN, "$DATA " + JsonWire.string(JsonObject(mapOf("error" to error))))
+        val event = "$CHAT_SSE_DATA " + JsonWire.string(JsonObject(mapOf("error" to error)))
+        stopped = StreamRefusal(HttpStatus.FORBIDDEN, event)
     }
 
     private inner class Choice {
@@ -119,18 +122,18 @@ internal class OpenAiToolStream(
 
         private fun split(frame: JsonObject, choice: JsonObject, delta: JsonObject): JsonObject {
             val chunk = Chunk(frame, choice)
-            val plain = delta - TOOL_CALLS - FUNCTION_CALL
+            val plain = delta - TOOL_CALLS - CHAT_FUNCTION_CALL
             if (plain.isNotEmpty()) output.add(chunk.event(JsonObject(plain)))
             val calls = delta[TOOL_CALLS]
             if (calls is JsonArray) {
                 calls.forEachIndexed { position, tool ->
-                    add(JsonScalars.int(tool as? JsonObject, INDEX) ?: position, tool, chunk)
+                    add(JsonScalars.int(tool as? JsonObject, CHAT_INDEX) ?: position, tool, chunk)
                 }
             } else if (calls != null && calls !is JsonNull) {
                 abort("Invalid Chat tool calls")
             }
-            delta[FUNCTION_CALL]?.takeUnless { it is JsonNull }?.let { add(null, it, chunk) }
-            return JsonObject(choice + (DELTA to JsonObject(emptyMap())))
+            delta[CHAT_FUNCTION_CALL]?.takeUnless { it is JsonNull }?.let { add(null, it, chunk) }
+            return JsonObject(choice + (CHAT_DELTA to JsonObject(emptyMap())))
         }
 
         private fun add(index: Int?, tool: JsonElement, chunk: Chunk) {
@@ -140,7 +143,7 @@ internal class OpenAiToolStream(
                 abort("Invalid or excessive Chat tool calls")
                 return
             }
-            val part = if (index == null) FUNCTION_CALL to tool else TOOL_CALLS to JsonArray(listOf(tool))
+            val part = if (index == null) CHAT_FUNCTION_CALL to tool else TOOL_CALLS to JsonArray(listOf(tool))
             tools.getOrPut(index) { Slot() }.append(tool, chunk, chunk.event(part))
         }
 
@@ -219,13 +222,14 @@ internal class OpenAiToolStream(
     /** Preserve provider metadata, but never duplicate usage or carry another choice's unexamined delta. */
     private class Chunk(frame: JsonObject, choice: JsonObject) {
         private val envelope = frame - CHAT_CHOICES - "usage"
-        private val identity = choice.filterKeys { it == INDEX } + (FINISH_REASON to JsonNull)
+        private val identity = choice.filterKeys { it == CHAT_INDEX } + (FINISH_REASON to JsonNull)
 
         fun event(part: Pair<String, JsonElement>): String = event(JsonObject(mapOf(part)))
 
         fun event(delta: JsonObject): String {
-            val single = JsonObject(identity + (DELTA to delta))
-            return "$DATA " + JsonWire.string(JsonObject(envelope + (CHAT_CHOICES to JsonArray(listOf(single)))))
+            val single = JsonObject(identity + (CHAT_DELTA to delta))
+            val frame = JsonObject(envelope + (CHAT_CHOICES to JsonArray(listOf(single))))
+            return "$CHAT_SSE_DATA " + JsonWire.string(frame)
         }
     }
 }

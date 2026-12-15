@@ -15,7 +15,7 @@ internal class GymSessionPolicies : ToolSurfacePolicyResolver {
         val binding = grant.binding
         if (grant.episode.reason != null) return
         val active = ActiveToolSurface(policy, checkNotNull(grant.toolPolicyDigest))
-        sessions[binding.session] = Binding(binding.principal, binding.owner, active)
+        sessions[binding.session] = Binding(binding.principal, binding.owner, active, binding.episode)
     }
 
     override fun resolve(sessionId: String): ActiveToolSurface? =
@@ -33,5 +33,14 @@ internal class GymSessionPolicies : ToolSurfacePolicyResolver {
         return binding.surface.takeIf { binding.principal == principal && binding.owner == launchOwner }
     }
 
-    private data class Binding(val principal: GymPrincipal?, val owner: String, val surface: ActiveToolSurface)
+    // MCP has no server-key principal. Native grants additionally bind their launch owner.
+    fun mcp(sessionId: String?, launchOwner: String?): Binding? =
+        sessionId?.let(sessions::get)?.takeIf { it.principal == null || it.owner == launchOwner }
+
+    data class Binding(
+        val principal: GymPrincipal?,
+        val owner: String,
+        val surface: ActiveToolSurface,
+        val episodeId: String,
+    )
 }

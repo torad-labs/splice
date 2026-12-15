@@ -3,6 +3,7 @@ package splice.app.gym
 import io.ktor.http.Headers
 import io.ktor.server.application.ApplicationCall
 import splice.app.control.ConsolePorts
+import splice.control.mcp.McpPolicyLookup
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.turn.GymHeaders
 import splice.core.turn.GymRequestObservation
@@ -101,6 +102,13 @@ internal class GymGrants(
 
     private fun lookup(headers: Headers): GymGrant? =
         headers.getAll(GymHeaders.GYM_EPISODE_ID)?.singleOrNull()?.let(active::get)
+
+    val mcp = McpPolicyLookup { session, owner, _ ->
+        policies.mcp(session, owner)?.let { binding ->
+            val episode = find(binding.episodeId)?.takeIf { it.accepting() }
+            binding.surface.copy(events = episode)
+        }
+    }
 
     fun find(id: String): GymEpisode? = active[id]?.episode
 

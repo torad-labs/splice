@@ -8,6 +8,7 @@ import splice.core.turn.GymOutcome
 import splice.core.turn.GymRequestObservation
 import splice.core.turn.GymTransport
 import splice.core.turn.ObservedUsage
+import splice.core.turn.ToolSurfaceEventSink
 import splice.core.turn.ToolSurfaceTurnMetrics
 
 // Give settled rows time to arrive without making a management close wait for inference indefinitely.
@@ -20,7 +21,7 @@ internal class GymEpisode(
     private val launcher: GymLauncher,
     capacity: Int,
     val reason: String?,
-) {
+) : ToolSurfaceEventSink {
     private val delivery = GymDelivery(this, capacity)
     private val settled = CompletableDeferred<Unit>()
     private val seen = mutableSetOf<String>()
@@ -34,6 +35,7 @@ internal class GymEpisode(
     private var upstreams = 0
     private var turns = 0
     private var denied = 0
+    private var mcpDenied = 0
     private val awaitingShape = mutableSetOf<Turn>()
 
     @Synchronized
@@ -111,7 +113,15 @@ internal class GymEpisode(
         }
     }
 
-    private fun offer(request: GymRequest, fact: GymFact) {
+    // MCP runs between model turns. Never invent a request or borrow a concurrent turn's identity.
+    @Synchronized
+    override fun onDisallowedToolCall(mode: DisallowedToolCallMode) {
+        if (!accepting() || stream.toolPolicyDigest == null) return
+        denied++
+        offer(null, GymFact.Denied(mode, ++mcpDenied))
+    }
+
+    private fun offer(request: GymRequest?, fact: GymFact) {
         if (seq >= MAX_DATA) {
             lost = true
             return

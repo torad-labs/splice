@@ -14,6 +14,7 @@ import splice.head.port.HarnessEnd
 import splice.head.port.HarnessTurn
 import splice.head.port.Held
 import splice.head.port.TurnHarness
+import splice.head.surface.SurfaceBody
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.retry.InflightGate

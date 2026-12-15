@@ -1,10 +1,10 @@
-package splice.head.turn
+package splice.head.surface
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.head.wire.DeniedTool
+import splice.head.turn.TurnInputs
 import splice.upstream.RoundBody
 
 /** Only a round whose entire answer was withheld can be replayed as a tool exchange. For translated

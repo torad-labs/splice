@@ -51,7 +51,11 @@ internal data class PeerParts(
     val mail: PeerMail? get() = services.services().mail
 }
 
-internal class PeersMount(parts: PeerParts, private val guard: ControlGuard) {
+internal class PeersMount(
+    parts: PeerParts,
+    private val guard: ControlGuard,
+    policies: splice.control.mcp.McpPolicyLookup? = null,
+) {
     private val rate = PeerSendRate()
     private val limits = PeerLimits(parts.store)
     private val manage = PeerManagementRoutes(parts, rate, limits)
@@ -61,7 +65,7 @@ internal class PeersMount(parts: PeerParts, private val guard: ControlGuard) {
     private val sending = PeerSendRoute(parts, rate, limits)
     private val limit = PeerLimitRoute(parts, limits)
     private val codex = PeerCodexRoutes(parts)
-    private val tools = PeerMcpTools(parts, sending, self)
+    private val tools = PeerMcpTools(parts, sending, self, policies)
 
     suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe): LaunchRecipe {
         if (!subscribe(caller)) return recipe

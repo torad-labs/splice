@@ -1,18 +1,29 @@
 package splice.control.mcp
 
+import io.ktor.http.Headers
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.client.mcp.MCP_HEAD_HEADER
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
+import splice.core.client.SESSION_HEADER
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 
+// JSON-RPC server error reserved for a tool unavailable under the session policy.
 private const val POLICY_DENIED = -32003
 
 /** Resolve a trusted launch binding. The MCP transport's resumable session id is deliberately not an input. */
 public fun interface McpPolicyLookup {
     public fun resolve(sessionId: String?, launchOwner: String?, head: String?): ActiveToolSurface?
+
+    public fun forRequest(headers: Headers, peerSession: String? = null): ActiveToolSurface? {
+        val sessions = listOfNotNull(peerSession, headers[LocalLaunchHeaders.GYM_SESSION], headers[SESSION_HEADER])
+        return sessions.firstNotNullOfOrNull { resolve(it, headers[LAUNCH_OWNER_HEADER], headers[MCP_HEAD_HEADER]) }
+    }
 }
 
 /** Per-request view of a server. Neither the cached child answer nor the transport session owns this policy. */

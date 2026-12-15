@@ -18,6 +18,7 @@ import splice.head.pipeline.TurnPipeline
 import splice.head.round.RoundUsage
 import splice.head.round.RunnerSignals
 import splice.head.round.ToolSurfaceRounds
+import splice.head.surface.ToolErrorContinuation
 import splice.head.transport.EmptyReasoningRun
 import splice.head.transport.TurnAccountHandoff
 import splice.head.transport.TurnAccountLabel

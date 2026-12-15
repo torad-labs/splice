@@ -105,7 +105,7 @@ internal class ControlServer(
 
     /** The nine ports ControlPlane wires after construction — see [ConsolePorts], which carries the
      *  discipline they share and why they left this file (V4-161). Read at CALL time, never captured. */
-    public val ports: ConsolePorts = ConsolePorts()
+    public val ports: ConsolePorts get() = runtime.ports
 
     internal fun wirePerformance(performance: splice.app.observability.PerfTelemetry) {
         projects.requestTags?.let { performance.inspection.projects = it }
@@ -187,7 +187,7 @@ internal class ControlServer(
         guard.peers?.let { store ->
             // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
             // the store the guard admits from was read with (ControlServerParts).
-            PeersWiring(config.statePaths.envReader).mount(store, source, guard, log) { peerServices }
+            PeersWiring(config.statePaths.envReader, ports.gym.mcp).mount(store, source, guard, log) { peerServices }
         }
     }
 

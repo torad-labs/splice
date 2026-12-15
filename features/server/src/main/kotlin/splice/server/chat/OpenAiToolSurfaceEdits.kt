@@ -1,4 +1,4 @@
-package splice.server
+package splice.server.chat
 
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
@@ -13,12 +13,13 @@ import splice.core.turn.ToolShapeOutcome
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
+import splice.server.ChatAsk
 import splice.share.RefusalVoice
 import splice.share.WholeAnswer
 import splice.share.WholeEdit
 
 internal const val TOOL_CALLS = "tool_calls"
-internal const val FUNCTION_CALL = "function_call"
+internal const val CHAT_FUNCTION_CALL = "function_call"
 internal const val FINISH_REASON = "finish_reason"
 internal const val CHAT_CHOICES = "choices"
 
@@ -67,7 +68,7 @@ internal class OpenAiToolCalls(private val surface: ActiveToolSurface) {
 
     fun finish(choice: JsonObject, kept: Boolean): JsonObject =
         when (JsonScalars.str(choice, FINISH_REASON)) {
-            TOOL_CALLS, FUNCTION_CALL ->
+            TOOL_CALLS, CHAT_FUNCTION_CALL ->
                 if (kept) choice else JsonObject(choice + (FINISH_REASON to JsonPrimitive("stop")))
             else -> choice
         }
@@ -100,13 +101,13 @@ private class OpenAiToolAnswer(
         val message = choice["message"] as? JsonObject ?: return choice
         val notices = mutableListOf<String>()
         val tools = (message[TOOL_CALLS] as? JsonArray).orEmpty().filter { permitted(it, notices) }
-        val legacy = message[FUNCTION_CALL]?.takeUnless { it is JsonNull }
+        val legacy = message[CHAT_FUNCTION_CALL]?.takeUnless { it is JsonNull }
         val keepLegacy = legacy != null && permitted(legacy, notices)
         if (notices.isEmpty()) return choice
         denied.addAll(notices)
         val edited = message.toMutableMap()
         if (tools.isEmpty()) edited.remove(TOOL_CALLS) else edited[TOOL_CALLS] = JsonArray(tools)
-        if (!keepLegacy) edited.remove(FUNCTION_CALL)
+        if (!keepLegacy) edited.remove(CHAT_FUNCTION_CALL)
         edited["content"] = append(message["content"], notices.joinToString("\n"))
         val updated = JsonObject(choice + ("message" to JsonObject(edited)))
         return calls.finish(updated, tools.isNotEmpty() || keepLegacy)

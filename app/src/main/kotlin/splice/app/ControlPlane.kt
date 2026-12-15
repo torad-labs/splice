@@ -184,7 +184,9 @@ internal class ControlPlane(
     /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
     internal val personMcpNames = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
     internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
-    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp)
+    private val ports = splice.app.control.ConsolePorts()
+    internal val gymGrants get() = ports.gym
+    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp, gymGrants.mcp)
     private val health = ControlHealth(topology, clientVersions, mcp)
 
     internal val modSessions = stores.modSessions
@@ -304,6 +306,7 @@ internal class ControlPlane(
                 ServedTargets { desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
             ),
             runtime = ControlRuntime(
+                ports = ports,
                 launchService = launcher,
                 shutdownDaemon = shutdownDaemon,
                 sessions = sessions,
@@ -355,7 +358,6 @@ internal class ControlPlane(
         srv.ports.compaction = compactionInstructions
         srv.ports.claudeLogins = claudeLogin.owner
         srv.ports.serverMode = serverMode
-        serverMode?.bindGym(srv.ports.gym)
         srv.ports.desktop = desktop
         srv.ports.gatewayBooks = splice.app.control.GatewayBooksSource { desktop?.books().orEmpty() }
         srv.ports.modes = modes

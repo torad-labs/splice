@@ -58,6 +58,7 @@ internal class HeadServerFactory(
 
     /** The daemon installs its offer-only observer before assembling provider runtimes or heads. */
     internal var turnObservers: TurnObservers = NoTurnObservers
+    internal var policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null
 
     /** Assigned before any head is assembled; the callback reads the login owner at request time. */
     internal var credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null }
@@ -199,6 +200,7 @@ internal class HeadServerFactory(
             slotInstructions = console?.slots,
             compactionTail = compactionTail,
             harness = capabilities.forHead(key, log),
+            policyResolver = policyResolver,
         ),
         reports = HeadDeps.HeadReports(
             events = console?.forHead(key) ?: NoHeadEvents,

@@ -5,6 +5,7 @@ package splice.server
 
 import splice.core.server.ServerModRoutes
 import splice.server.budget.BudgetGate
+import splice.server.caller.NativeChatAccess
 import splice.server.ledger.TurnLedger
 import splice.share.ShareRelay
 import splice.share.SharedHeads

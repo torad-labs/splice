@@ -153,6 +153,7 @@ internal class GymTicket(val seq: Int, val request: GymRequest?, val fact: GymFa
             put("seq", seq)
             put("kind", fact.kind)
             request?.fields(this)
+            if (request == null && fact is GymFact.Denied) put("source", "mcp")
             if (fact !is GymFact.Send) stream.toolPolicyDigest?.let { put(GYM_TOOL_POLICY_DIGEST, it) }
             fact.fields(this)
             if (fact is GymFact.Seal) put("last_seq", seq)

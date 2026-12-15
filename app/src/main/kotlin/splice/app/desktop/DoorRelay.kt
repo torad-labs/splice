@@ -37,7 +37,7 @@ internal class DoorRelay(
         val turn = GatewayTurn(
             ask.asking(route.upstream),
             caller.named,
-            caller.window(),
+            ask.callerWindow ?: caller.window(),
             asked = askedModel,
             requestWindow = caller.requestWindowOf(ask),
         )

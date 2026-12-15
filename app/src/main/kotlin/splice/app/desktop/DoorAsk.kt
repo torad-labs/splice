@@ -16,6 +16,7 @@ internal data class DoorAsk(
     val appWindow: ClientWindow? = null,
     val appMode: Boolean = false,
     val autoModeReview: Boolean = false,
+    val callerWindow: Long? = null,
 ) {
     /** Whether this is Claude Code's model check: one token, not streamed (desktop-door.md's table). It is sent at
      *  start-up, where no one reads the answer, and before a model switch, where a failure refuses the switch. */

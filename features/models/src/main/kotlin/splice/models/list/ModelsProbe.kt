@@ -50,10 +50,7 @@ internal class ModelsProbe(
         val url = provider.rosterUrl
         val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
-            // a Claude account added to the head is asked in the caller's place; the caller's own login never is
-            val held = credentials.heldLogin(key) ?: return unpublished(key, provider, url, NONE_HELD + url)
-            val answer = http(asked, headers(provider, null) + held)
-            return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, held = true)))
+            return ProbedProvider(key, provider, url, held(key, provider, url, asked))
         }
         val bearer = credentials.bearer(provider, key, env)
         val answer = http(asked, headers(provider, bearer))
@@ -83,8 +80,36 @@ internal class ModelsProbe(
         else -> roster
     }
 
-    private fun unpublished(key: String, provider: ProviderConfig, url: String, why: String) =
-        ProbedProvider(key, provider, url, UpstreamRoster.Unpublished(why))
+    /** A Claude account added to the head is asked in the caller's place; the caller's own login never is. The
+     *  accounts are asked in the order [credentials] gives them, and one the endpoint refuses (a token revoked, or its
+     *  account removed, before its expiry) passes the ask to the next: one refused account held the head on its kept
+     *  list until that token expired while another held one Anthropic accepts. Only a refusal passes it on; any other
+     *  answer is the endpoint's own, and the next account would be given the same. */
+    private fun held(key: String, provider: ProviderConfig, url: String, asked: String): UpstreamRoster {
+        val logins = credentials.heldLogins(key)
+        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url)
+        val refusals = mutableListOf<Int>()
+        for (login in logins) {
+            val answer = http(asked, headers(provider, null) + login.headers)
+            if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
+                return undated(provider, read(answer, url, provider, key, held = true))
+            }
+            login.refused()
+            refusals += answer.status
+        }
+        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals))
+    }
+
+    /** The line when every added account it was asked with is refused: how many it was asked with, since an expired
+     *  account is not asked while another is held, and what renews one. */
+    private fun refusedEvery(url: String, key: String, statuses: List<Int>): String {
+        val accounts = if (statuses.size == 1) "the Claude account" else "the ${statuses.size} Claude accounts"
+        return "$url refused $accounts added to splice for '$key' that it was asked with " +
+            "(HTTP ${statuses.distinct().joinToString(", ")}); a turn on one renews its token, and one whose " +
+            "renewal fails needs signing in again on splice's accounts page"
+    }
+
+    private fun refuses(status: Int): Boolean = status == HttpStatus.UNAUTHORIZED || status == HttpStatus.FORBIDDEN
 
     private fun read(
         answer: ModelsAnswer,
@@ -117,8 +142,7 @@ internal class ModelsProbe(
         held: Boolean,
     ): UpstreamRoster = when {
         answer.status == HttpStatus.OK -> parser.parse(answer.body, url)
-        answer.status != HttpStatus.UNAUTHORIZED && answer.status != HttpStatus.FORBIDDEN ->
-            UpstreamRoster.Unreadable("HTTP ${answer.status} from $url")
+        !refuses(answer.status) -> UpstreamRoster.Unreadable("HTTP ${answer.status} from $url")
         held -> UpstreamRoster.Unreadable(
             "$url refused the stored credential (HTTP ${answer.status}); ${fix(provider, key)}",
         )
@@ -134,9 +158,6 @@ internal class ModelsProbe(
         val expired = credentials.expiresAtMs(provider)?.takeIf { it <= clock() }
         return when {
             provider.auth.isApiKey -> "set ${provider.auth.effectiveApiKeyEnv(key)} with `splice key set`"
-            provider.auth.kind == AuthKind.Client.wire ->
-                "no Claude account added to splice for '$key' holds a token Anthropic accepts; a turn on one " +
-                    "renews it, and one whose renewal fails needs signing in again on splice's accounts page"
             expired != null ->
                 "the stored token expired at ${Instant.ofEpochMilli(expired)}; the head refreshes it on its " +
                     "first turn, with no login needed"

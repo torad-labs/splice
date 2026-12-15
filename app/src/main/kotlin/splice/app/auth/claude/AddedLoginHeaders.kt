@@ -7,18 +7,31 @@
 // FIXED: 2026-12-15 — the oldest added account's token was sent even after it expired. The pool renews only the
 // accounts it serves turns on, so an idle oldest account kept a dead token while newer ones held live ones, and every
 // ask drew a 401: torad-server's Claude list sat on a copy kept from Dec 6. The first account whose token is still
-// alive is asked with now. EndpointModels.presenting watches which account that is and whether its token is alive, so
+// alive is asked with now. EndpointModels.presenting watches which account that is and how its token stands, so
 // adding an account, or the one asked with dying or coming back alive, asks again at the next recheck. The pool
 // renewing a live token is not watched: the same account lists the same models, and the head's turns run on the
 // caller's own login, so a renewal must not re-ask, republish, or hold a turn that arrives before the next recheck.
+//
+// FIXED: 2026-12-15 — a token alive by its expiry can still be refused: revoked, or its account removed at
+// Anthropic. The list was asked with that one account alone, so the head sat on its kept list until the token's
+// expiry while other accounts held tokens Anthropic accepts. Every account the ask can use is handed over in order,
+// the probe passes a refused one on to the next, and a refused one is tried last until its folder holds another
+// token. The recheck watches the account tried first, so learning a refusal moves it once and the next recheck finds
+// it where it was, and a refused account renewed or signed in again is tried first again at the next recheck. A file
+// that names no expiry is tried after every live one: the pool reads it as holding no credential
+// (ClaudeFolderDocument), so it serves no turn on it and never renews it.
 package splice.app.auth.claude
 
+import splice.core.auth.CredentialKey
+import splice.core.auth.Credentials
 import splice.core.util.WallClock
+import splice.models.list.HeldLogin
 import splice.models.roster.DeclaredHeads
 import splice.usage.quota.CLAUDE_OAUTH_BETA
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
-/** The headers that present a Claude account added to a head, for asking what Anthropic serves it. */
+/** The Claude accounts added to a head, as the logins its list is asked with. */
 internal class AddedLoginHeaders(
     stateDir: Path,
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
@@ -27,32 +40,80 @@ internal class AddedLoginHeaders(
     private val accounts = ClaudeRouteAccounts(ClaudeAccountFolders(stateDir), declared)
     private val facts = ClaudeLoginFactsReader()
 
-    /** The token of the account [head]'s list is asked with, as a request presents it; null when no added account
-     *  holds one. Read at probe time only; the token never enters a log or a view. */
-    fun of(head: String): Map<String, String>? {
-        val token = asked(head)?.lease?.token ?: return null
-        return mapOf(AUTHORIZATION to "Bearer $token", ANTHROPIC_BETA to CLAUDE_OAUTH_BETA)
-    }
+    /** The token Anthropic last refused in each account folder, keyed one way. Held in memory only: after a restart
+     *  each refused account is asked once more before it is passed over again. */
+    private val refused = ConcurrentHashMap<Path, String>()
 
-    /** What the roster recheck watches for [head]: the folder of the account its list is asked with and whether that
-     *  account's token is alive, never the token; null when no added account holds one. A renewal of a live token
-     *  leaves it as it was. */
-    fun watched(head: String): String? = asked(head)?.let { "${it.directory} alive=${it.alive}" }
+    /** The accounts [head]'s list is asked with, in the order they are tried; empty when no added account holds a
+     *  token. Read at probe time only; a token never enters a log or a view. */
+    fun of(head: String): List<HeldLogin> = asked(head).map { AddedLogin(it, refused) }
 
-    /** [head]'s first added account, in the pool's oldest-first order, whose token is still alive; with none alive,
-     *  the one that expires last, whose refusal then says no account holds a live token. A provider the gateway serves
-     *  under its own key is asked with an account of a head that serves it (ClaudeRouteAccounts). */
-    private fun asked(head: String): AskedAccount? {
+    /** What the roster recheck watches for [head]: the folder of the account tried first and how its token stands,
+     *  never the token; null when no added account holds one. A renewal of a live token leaves it as it was. */
+    fun watched(head: String): String? = asked(head).firstOrNull()?.let { "${it.directory} ${it.standing}" }
+
+    /** [head]'s accounts in the order they are tried: those whose token is alive, in the pool's oldest-first order,
+     *  then any whose file names no expiry, then any whose token Anthropic refused. With none of those, the one that
+     *  expires last alone, whose refusal then says so. A provider the gateway serves under its own key is asked with
+     *  the accounts of a head that serves it (ClaudeRouteAccounts). */
+    private fun asked(head: String): List<AskedAccount> {
         val at = now()
         val held = accounts.of(head).mapNotNull { account ->
-            facts.lease(account.directory)?.let { AskedAccount(account.directory, it, it.alive(at)) }
+            facts.lease(account.directory)?.let { lease -> read(account.directory, lease, at) }
         }
-        return held.firstOrNull(AskedAccount::alive) ?: held.maxByOrNull { it.lease.expiresAtMs ?: Long.MIN_VALUE }
+        val tried = held.filter { it.standing != Standing.EXPIRED }.sortedBy(AskedAccount::standing)
+        return tried.ifEmpty { listOfNotNull(held.maxByOrNull { it.lease.expiresAtMs ?: Long.MIN_VALUE }) }
+    }
+
+    /** The account [directory] holds [lease] for, and how that token stands at [at]. */
+    private fun read(directory: Path, lease: ClaudeTokenLease, at: Long): AskedAccount {
+        val key = CredentialKey.fromCredentials(Credentials.Bearer(lease.token))
+        val standing = when {
+            lease.expired(at) -> Standing.EXPIRED
+            key != null && refused[directory] == key -> Standing.REFUSED
+            lease.alive(at) -> Standing.LIVE
+            else -> Standing.UNDATED
+        }
+        return AskedAccount(directory, lease, key, standing)
     }
 }
 
-/** An added account's folder, the token it holds, and whether that token was alive when it was read. */
-private data class AskedAccount(val directory: Path, val lease: ClaudeTokenLease, val alive: Boolean)
+/** How an added account's token stands for an ask, in the order accounts are tried. */
+private enum class Standing {
+    /** Alive by the expiry its file names. */
+    LIVE,
+
+    /** Its file names no expiry, which the pool reads as no credential. */
+    UNDATED,
+
+    /** Anthropic refused this very token before its expiry. */
+    REFUSED,
+
+    /** Past its expiry: tried only when no account holds anything else. */
+    EXPIRED,
+}
+
+/** An added account's folder, the token it holds keyed one way beside it, and how that token stood when it was read. */
+private data class AskedAccount(
+    val directory: Path,
+    val lease: ClaudeTokenLease,
+    val key: String?,
+    val standing: Standing,
+)
+
+/** One added account as a login to ask with. Its refusal is filed under its folder with the token keyed one way, so a
+ *  later read of that folder tells the very token Anthropic refused from one it renewed or signed in again since. */
+private class AddedLogin(
+    private val account: AskedAccount,
+    private val refusals: MutableMap<Path, String>,
+) : HeldLogin {
+    override val headers: Map<String, String> =
+        mapOf(AUTHORIZATION to "Bearer ${account.lease.token}", ANTHROPIC_BETA to CLAUDE_OAUTH_BETA)
+
+    override fun refused() {
+        account.key?.let { refusals[account.directory] = it }
+    }
+}
 
 // The headers an OAuth login rides in on Anthropic's API: the bearer, and the beta flag that admits it.
 private const val AUTHORIZATION = "Authorization"

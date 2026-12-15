@@ -63,7 +63,7 @@ internal object AddModelChecks {
     }
 
     private fun checkedListed(models: List<String>, listed: ListedModels.Listed, authoritative: Boolean): AddCheck {
-        val missing = models.filterNot { it in listed.ids }
+        val missing = models.filterNot(listed::lists)
         val shown = listed.ids.take(LISTED_SHOWN)
         return when {
             models.isEmpty() ->
@@ -84,14 +84,14 @@ internal object AddModelChecks {
     /** Check advertised limits and name every declared row whose limit could not be checked: by the local runtime's
      *  [unchecked] reason when it never answered, never as the provider listing no size. */
     fun windows(models: List<ModelEntry>, listed: ListedModels, unchecked: String? = null): AddCheck {
-        val windows = (listed as? ListedModels.Listed)?.windows.orEmpty()
-        val oversized = models.any { row -> windows[row.id]?.let { row.contextWindow > it } == true }
+        val known = listed as? ListedModels.Listed
+        val oversized = models.any { row -> known?.window(row.id)?.let { row.contextWindow > it } == true }
         // The rows no size could be checked for share one reason, so it is said once, after their names: four Claude
         // rows said "unchecked: provider lists no window size" four times on one line (Nov 11, 2026).
-        val blind = models.filter { windows[it.id] == null }.map { it.id }
+        val blind = models.filter { known?.window(it.id) == null }.map { it.id }
         val why = unchecked ?: "provider lists no window size"
         val detail = models.mapNotNull { row ->
-            val served = windows[row.id]
+            val served = known?.window(row.id)
             when {
                 served == null -> "${blind.joinToString(", ")} unchecked: $why".takeIf { row.id == blind.first() }
                 row.contextWindow > served -> "${row.id} declares ${row.contextWindow}, provider serves $served"

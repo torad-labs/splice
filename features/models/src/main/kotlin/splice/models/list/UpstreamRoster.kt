@@ -87,10 +87,29 @@ internal sealed class UpstreamRoster {
     data class Published(public val models: List<UpstreamModel>) : UpstreamRoster()
 
     /** This provider shape has no list to ask for; [reason] says why, in the operator's terms. */
-    data class Unpublished(public val reason: String) : UpstreamRoster()
+    data class Unpublished(public val reason: String, public val miss: RosterMiss) : UpstreamRoster()
 
     /** There is a list, and it could not be read: unreachable, refused, or not a model list. */
-    data class Unreadable(public val detail: String) : UpstreamRoster()
+    data class Unreadable(public val detail: String, public val miss: RosterMiss) : UpstreamRoster()
+}
+
+/** Why a provider's list was not had, by what can bring it. The daemon asks a missed list again a beat later only when
+ *  asking again can: an endpoint that did not answer. Asked again, the others answer the same way until a credential
+ *  or splice.toml changes, and the daemon rereads credentials on a beat of their own. */
+public enum class RosterMiss {
+    /** Not asked: the provider is configured not to be (a local runtime with discovery off, no static base_url), or the
+     *  request cannot be made (a URL that does not parse, a header the client refuses). */
+    NOT_ASKED,
+
+    /** No credential to ask with, or the endpoint refused the one sent (HTTP 401, 403). */
+    CREDENTIAL,
+
+    /** The endpoint did not answer, or answered that it cannot now: no answer in time, nothing listening, a connection
+     *  that failed, HTTP 5xx or 429. */
+    ENDPOINT,
+
+    /** The endpoint answered with no list this parser reads: another HTTP status, a body that is not a model list. */
+    NOT_A_LIST,
 }
 
 /** A model-list body to [UpstreamRoster]. Accepts the two envelopes in the wild — `{"data": [...]}`
@@ -105,11 +124,11 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         // The failure is not collapsed: it is rendered into the Unreadable detail below, which is the
         // operator-facing sentence this whole branch exists to produce.
         Cancellables.runCatchingCancellable { rows(json.parseToJsonElement(body)) }.fold(
-            onSuccess = { rows ->
-                rows?.let { listed(it, url) } ?: UpstreamRoster.Unreadable("$url answered without a model list")
-            },
-            onFailure = { UpstreamRoster.Unreadable("$url did not answer with JSON (${SafeFailureText.render(it)})") },
+            onSuccess = { rows -> rows?.let { listed(it, url) } ?: notAList("$url answered without a model list") },
+            onFailure = { notAList("$url did not answer with JSON (${SafeFailureText.render(it)})") },
         )
+
+    private fun notAList(detail: String) = UpstreamRoster.Unreadable(detail, RosterMiss.NOT_A_LIST)
 
     /** The rows array under either envelope key, or the body itself when it is a bare array; null when
      *  it is neither. An element that is not an object stays in, as a row with no id. */
@@ -124,7 +143,7 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
     private fun listed(rows: List<JsonObject>, url: String): UpstreamRoster {
         val models = rows.map(::model).filter { it.id.isNotBlank() }
         return if (rows.isNotEmpty() && models.isEmpty()) {
-            UpstreamRoster.Unreadable("$url listed ${rows.size} rows, none with an id or slug this parser reads")
+            notAList("$url listed ${rows.size} rows, none with an id or slug this parser reads")
         } else {
             UpstreamRoster.Published(models)
         }

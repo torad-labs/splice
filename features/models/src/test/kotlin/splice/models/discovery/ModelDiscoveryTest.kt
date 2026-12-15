@@ -22,6 +22,7 @@ import splice.core.util.EnvReader
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelList
 import splice.models.list.ProbedProvider
+import splice.models.list.RosterMiss
 import splice.models.list.UpstreamRoster
 import splice.models.list.UpstreamRosterParser
 import java.net.InetSocketAddress
@@ -99,8 +100,9 @@ class ModelDiscoveryTest {
         val garbled = answered("<html>sign in</html>")
         assertTrue(garbled is Discovery.Unavailable, "got $garbled")
         assertEquals(LIST_URL, (garbled as Discovery.Unavailable).url)
-        val unpublished = ProbedProvider("test", remote, LIST_URL, UpstreamRoster.Unpublished("no list"))
-        assertEquals(Discovery.Unavailable(LIST_URL, "no list"), discovery.answer(unpublished))
+        val noList = UpstreamRoster.Unpublished("no list", RosterMiss.CREDENTIAL)
+        val unpublished = ProbedProvider("test", remote, LIST_URL, noList)
+        assertEquals(Discovery.Unavailable(LIST_URL, "no list", RosterMiss.CREDENTIAL), discovery.answer(unpublished))
     }
 
     @Test
@@ -109,6 +111,7 @@ class ModelDiscoveryTest {
         val answer = discovery.discover("test", local, env)
         assertTrue(answer is Discovery.Unavailable)
         assertNull((answer as Discovery.Unavailable).url)
+        assertEquals(RosterMiss.NOT_ASKED, answer.miss, "only a change to splice.toml asks it")
         assertTrue(credentialReads.isEmpty(), "a local runtime's list names a file, so nothing is asked of it")
     }
 

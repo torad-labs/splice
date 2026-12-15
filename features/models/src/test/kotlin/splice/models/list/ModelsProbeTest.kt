@@ -123,6 +123,38 @@ class ModelsProbeTest {
         assertTrue((other as UpstreamRoster.Unreadable).detail.contains("404"))
     }
 
+    // The daemon asks a missed list again a beat later only when asking again can bring it (ModelRosters): an endpoint
+    // that did not answer, or answered that it cannot now. A refused credential is refused again until it changes, and
+    // any other answer is the one the endpoint gives every time it is asked.
+    @Test
+    fun `each miss says whether asking again can bring the list`() {
+        val remote = provider()
+        val down = mapOf(
+            "HTTP 500" to ModelsAnswer.Answered(500, ""),
+            "HTTP 503" to ModelsAnswer.Answered(503, ""),
+            "HTTP 429" to ModelsAnswer.Answered(429, ""),
+            "nothing listening" to ModelsAnswer.NotListening("connection refused"),
+            "no answer in time" to ModelsAnswer.Failed("no answer within 10 s", sent = true),
+        )
+        down.forEach { (what, answer) -> assertEquals(RosterMiss.ENDPOINT, missOf(roster(remote, answer)), what) }
+        val local = roster(provider(baseUrl = LOCAL_BASE), ModelsAnswer.NotListening("connection refused"))
+        assertEquals(RosterMiss.ENDPOINT, missOf(local), "a local runtime that is not running yet")
+        assertEquals(RosterMiss.CREDENTIAL, missOf(roster(remote, ModelsAnswer.Answered(401, ""))))
+        assertEquals(RosterMiss.CREDENTIAL, missOf(roster(remote, ModelsAnswer.Answered(403, ""))))
+        val forwarding = roster(provider(kind = "client"), ok(EMPTY_LIST))
+        assertEquals(RosterMiss.CREDENTIAL, missOf(forwarding), "no Claude account is added to ask with")
+        assertEquals(RosterMiss.NOT_A_LIST, missOf(roster(remote, ModelsAnswer.Answered(404, ""))))
+        assertEquals(RosterMiss.NOT_A_LIST, missOf(roster(remote, ok("<html>sign in</html>"))))
+        val unparsed = ModelsAnswer.Failed("the URL does not parse", sent = false)
+        assertEquals(RosterMiss.NOT_ASKED, missOf(roster(remote, unparsed)))
+    }
+
+    private fun missOf(roster: UpstreamRoster): RosterMiss? = when (roster) {
+        is UpstreamRoster.Published -> null
+        is UpstreamRoster.Unpublished -> roster.miss
+        is UpstreamRoster.Unreadable -> roster.miss
+    }
+
     // 2026-09-22: a responses provider publishes too — the Codex backend with a client version, an
     // api-key one at `{base}/models` (UpstreamRosterTest pins both URLs).
     @Test
@@ -157,7 +189,7 @@ class ModelsProbeTest {
         // The defect this pins: every throwable used to arrive as null, so a malformed models_url on
         // a loopback provider printed "this local runtime is not running" and sent the operator to
         // restart a process that was already up.
-        val failed = ModelsAnswer.Failed("no protocol: api.example.test/models")
+        val failed = ModelsAnswer.Failed("no protocol: api.example.test/models", sent = false)
         val local = roster(provider(baseUrl = LOCAL_BASE), failed)
         assertTrue(local is UpstreamRoster.Unreadable, "a transport fault is a fault, local or not")
         val detail = (local as UpstreamRoster.Unreadable).detail

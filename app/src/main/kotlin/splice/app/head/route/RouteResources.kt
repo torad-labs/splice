@@ -53,7 +53,7 @@ internal class RouteResources(
             // 2026-07-24). Per-head lets a slow upstream sit low while a fast one stays high.
             gate = gateFor(ctx.key, scope),
             liveTurns = liveTurnsFor(ctx.key),
-            // Fix 3 (Oct 27): a turn waits for this head's list to follow the credential it is sent with (ModelRosters).
+            // Fix 3 (Oct 27): the turn after a sign-in waits for that sign-in's list of this head (ModelRosters).
             models = HeadDeps.CurrentModels { ctx.roster.discovered.awaitCurrent(ctx.key) },
             // a turn through the door runs on the Claude accounts added to splice, never on the person's own login
             held = AddedClaudeLogins(),

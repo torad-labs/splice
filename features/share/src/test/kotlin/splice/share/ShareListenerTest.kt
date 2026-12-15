@@ -33,6 +33,10 @@ internal class ShareListenerTest {
         override suspend fun answer(call: ApplicationCall, counting: Boolean) {
             call.respondText(if (counting) "counted" else "answered")
         }
+
+        override suspend fun models(call: ApplicationCall) {
+            call.respondText("{\"data\":[]}")
+        }
     }
 
     private fun listening(withDoor: Boolean = true) {

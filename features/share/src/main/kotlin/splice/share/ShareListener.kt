@@ -4,7 +4,8 @@
 // signed in here.
 //
 //   GET  /                                  what this machine offers: its name, and no command of its own
-//   GET  /door/launch, POST /door/v1/...    the door (door-network, ShareDoor): every model this machine serves,
+//   GET  /door/launch, GET /door/v1/models,
+//   POST /door/v1/...                       the door (door-network, ShareDoor): every model this machine serves,
 //                                           picked by the model a request names
 //
 // The per-command share (docs/specs/lan-share.md) is gone. Any other first path segment is a 404 in the Anthropic
@@ -53,6 +54,7 @@ public class ShareListener(
     private val json = Json { encodeDefaults = true }
     private val doorMessages = listOf(HEAD_API_ROOT, DOOR_MESSAGES_SEGMENT)
     private val doorCount = doorMessages + DOOR_COUNT_SEGMENT
+    private val doorModels = listOf(HEAD_API_ROOT, DOOR_MODELS_SEGMENT)
 
     @Volatile
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
@@ -106,17 +108,31 @@ public class ShareListener(
             "on another machine, run: splice remote add http://$host"
     }
 
-    /** [rest], the path after `/door`: the launch another machine's `claude` reads, or a turn or a count. */
+    /** [rest], the path after `/door`: what another machine reads there, or a turn or a count it posts. */
     private suspend fun atDoor(call: ApplicationCall, rest: List<String>) {
         val door = door ?: return ShareErrors.refuse(call, HttpStatus.NOT_FOUND, "$machine runs no door")
-        val posted = call.request.httpMethod == HttpMethod.Post
-        val turn = rest == doorMessages || rest == doorCount
-        when {
-            !posted && rest == listOf(HEAD_LAUNCH_ROUTE) -> doorLaunch(call, door)
-            posted && turn -> doorTurn(call, door, counting = rest == doorCount)
-            else -> ShareErrors.refuse(call, HttpStatus.NOT_FOUND, "no such path on $machine's door")
+        if (call.request.httpMethod == HttpMethod.Post) doorPost(call, door, rest) else doorRead(call, door, rest)
+    }
+
+    /** What another machine reads at the door: the launch its `claude` starts with, or the door's models. */
+    private suspend fun doorRead(call: ApplicationCall, door: ShareDoor, rest: List<String>) {
+        when (rest) {
+            listOf(HEAD_LAUNCH_ROUTE) -> doorLaunch(call, door)
+            doorModels -> door.models(call)
+            else -> notAtDoor(call)
         }
     }
+
+    /** A turn or a count another machine posts to the door. */
+    private suspend fun doorPost(call: ApplicationCall, door: ShareDoor, rest: List<String>) {
+        when (rest) {
+            doorMessages, doorCount -> doorTurn(call, door, counting = rest == doorCount)
+            else -> notAtDoor(call)
+        }
+    }
+
+    private suspend fun notAtDoor(call: ApplicationCall) =
+        ShareErrors.refuse(call, HttpStatus.NOT_FOUND, "no such path on $machine's door")
 
     /** A turn, or a count when [counting], posted to the door: its body must be JSON, as every turn's here must. */
     private suspend fun doorTurn(call: ApplicationCall, door: ShareDoor, counting: Boolean) {
@@ -160,6 +176,9 @@ private const val SHARE_BIND_HOST = "0.0.0.0"
 // The paths after `/door` that a turn and a count are posted to, as Claude Code's Mantle dialect posts them.
 private const val DOOR_MESSAGES_SEGMENT = "messages"
 private const val DOOR_COUNT_SEGMENT = "count_tokens"
+
+// The path after `/door` another machine's discovery reads the door's models from.
+private const val DOOR_MODELS_SEGMENT = "models"
 
 // why: a stop lets requests already in the listener finish for a second before it closes; a relayed turn still
 // streaming is cut, and the other machine's Claude Code retries it as it retries any cut turn.

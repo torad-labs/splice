@@ -40,6 +40,10 @@ internal class ShareDoorTest {
         override suspend fun answer(call: ApplicationCall, counting: Boolean) {
             call.respondText(if (counting) "counted" else "answered")
         }
+
+        override suspend fun models(call: ApplicationCall) {
+            call.respondText("{\"data\":[]}")
+        }
     }
 
     private fun listening(withDoor: Boolean) {
@@ -73,6 +77,13 @@ internal class ShareDoorTest {
         assertEquals(200, status)
         val read = Json.decodeFromString(SharedDoorLaunch.serializer(), body)
         assertEquals(launch, read)
+    }
+
+    @Test
+    fun `another machine reads the door's models from its v1 models`() {
+        listening(withDoor = true)
+        assertEquals(200 to "{\"data\":[]}", send("/door/v1/models"))
+        assertEquals(404, send("/door/v1/models", post = true).first)
     }
 
     @Test

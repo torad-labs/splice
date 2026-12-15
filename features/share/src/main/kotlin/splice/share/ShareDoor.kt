@@ -7,6 +7,8 @@
 //   GET  /door/launch                     what the other machine's `claude` launches with (SharedDoorLaunch)
 //   POST /door/v1/messages[?beta=true]    a turn, run by the door as it runs the terminal's
 //   POST /door/v1/messages/count_tokens   a count, the same way
+//   GET  /door/v1/models                  the models it serves, listed as the door lists them, so another
+//                                         machine's splice discovers them as it discovers any provider's
 //
 // The daemon that runs the door implements this; the share module only routes to it.
 package splice.share
@@ -22,6 +24,10 @@ public interface ShareDoor {
 
     /** A turn ([counting] false) or a count from another machine, answered as the door answers the terminal's. */
     public suspend fun answer(call: ApplicationCall, counting: Boolean)
+
+    /** The models this machine's door serves, in Anthropic's /v1/models shape with each one's window and reasoning
+     *  levels: what another machine's provider pointed at this door discovers. */
+    public suspend fun models(call: ApplicationCall)
 }
 
 /** What a launch of `claude` on another machine is built from: the [machine] that serves it, the [window] its

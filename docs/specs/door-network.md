@@ -31,10 +31,12 @@ per head; and the tailnet is part of "the network", which reverses the Oct 24 "T
 
 ### 1. The door is a path of the share listener
 
-`/door/launch` (GET) and `/door/v1/messages`, `/door/v1/messages/count_tokens` (POST) on the share listener. No head
-may be offered under the name `door`. Every request passes the share listener's admission first, then, for a turn, the
-JSON-only rule every turn there has. A daemon with no door answers 404 naming the machine; a door whose heads are still
-starting answers 503 saying when it opens.
+`GET /door/launch`, `GET /door/v1/models`, `POST /door/v1/messages` and `POST /door/v1/messages/count_tokens` on the
+share listener; any other method there is a 404. No head may be offered under the name `door`. Every request passes the
+share listener's admission first, then, for a turn, the JSON-only rule every turn there has. A daemon with no door
+answers 404 naming the machine; a door whose heads are still starting answers 503 saying when it opens.
+`/door/v1/models` is the list a team's door gives (DoorCatalog), so a provider on another machine whose `base_url` is
+this door discovers its models as it discovers any provider's.
 
 ### 2. Who may reach it: where a request comes from
 

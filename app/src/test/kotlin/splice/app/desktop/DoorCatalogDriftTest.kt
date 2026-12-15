@@ -1,8 +1,8 @@
 // The door's model catalog and Claude Desktop's model list kept in step with the logins the door serves, on fixture
 // providers whose login and catalog build the test turns: a login that drifts with no credential change is published
 // at the next credential beat on a door nothing reads, `/api/models` reads through the same check as the door's own
-// lists, and a catalog that cannot be built is said once and leaves the door on the catalog before until a provider
-// signs in or out.
+// lists, a catalog that cannot be built is said once and leaves the door on the catalog before until a provider
+// signs in or out, and a publication whose caller hangs up midway still runs to its end.
 package splice.app.desktop
 
 import io.ktor.client.HttpClient
@@ -15,10 +15,13 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +29,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -60,6 +64,8 @@ import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 internal class DoorCatalogDriftTest {
     @TempDir
@@ -126,6 +132,23 @@ internal class DoorCatalogDriftTest {
         }
         assertEquals(setOf("xai", "xai-alt"), catalogProviders())
         assertEquals(1, logged.count { CATALOG_FAILURE in it }, logged.toString())
+    }
+
+    @Test
+    fun `a publication whose caller hangs up midway still reaches the catalog and Desktop's list`() = door {
+        alt.signedIn = false
+        val build = xai.holdNextBuild()
+        // Asked as a turn waiting on a new credential's list asks, and that turn's client hangs up while the catalog
+        // is being built.
+        val caller = republishFromCall()
+        assertTrue(withContext(Dispatchers.IO) { build.entered.await(WAIT_MS, TimeUnit.MILLISECONDS) })
+        caller.cancel()
+        build.released.countDown()
+        awaitUntil("the catalog and Desktop's list leave the provider signed out") {
+            credentialBeat.beat()
+            catalogProviders() == setOf("xai") && desktopModels() == setOf(XAI)
+        }
+        assertEquals(listOf(XAI), doorModels())
     }
 
     private fun door(block: suspend DriftDoor.() -> Unit) = runBlocking {
@@ -209,6 +232,10 @@ private class DriftDoor(tmp: Path) {
         baseUrl = "http://127.0.0.1:${server.engine.resolvedConnectors().first().port}"
     }
 
+    /** A republish asked from a call its caller can hang up on (a turn waiting on a new credential's list, a console
+     *  refresh), as that call's own job. */
+    fun republishFromCall(): Job = scope.launch { daemon.republish() }
+
     /** The model names Claude Desktop's applied configuration lists (`inferenceModels`), read at its launch. */
     fun desktopModels(): Set<String> {
         val config = json.parseToJsonElement(Files.readString(configFile)).jsonObject
@@ -267,8 +294,21 @@ private class TurnedProvider(override val key: String, model: ModelEntry) : Serv
     @Volatile
     var faulty = false
 
+    /** Set, a build of the catalog waits here once it has begun, until the test lets it go. */
+    @Volatile
+    private var held: BuildGate? = null
+
+    /** The next build of the catalog, held inside once it has begun until [BuildGate.released] counts down. */
+    fun holdNextBuild(): BuildGate = BuildGate().also { held = it }
+
     override val reasoningEffort: Boolean?
-        get() = if (faulty) error("a fault in the catalog build") else null
+        get() {
+            held?.let { build ->
+                build.entered.countDown()
+                check(build.released.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "the held build was never let go" }
+            }
+            return if (faulty) error("a fault in the catalog build") else null
+        }
 
     override fun quotaFull(): QuotaFull? = null
 
@@ -278,6 +318,12 @@ private class TurnedProvider(override val key: String, model: ModelEntry) : Serv
     override suspend fun serve(call: ApplicationCall, turn: GatewayTurn) = error("the drift test serves no turn")
 
     override suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) = error("the drift test counts no turn")
+}
+
+/** Where a held catalog build stands: [entered] once it has begun, and it goes on once [released] counts down. */
+private class BuildGate {
+    val entered = CountDownLatch(1)
+    val released = CountDownLatch(1)
 }
 
 private const val CONFIG_ID = "5d1c2b3a-4e5f-4a6b-8c7d-0e1f2a3b4c5d"

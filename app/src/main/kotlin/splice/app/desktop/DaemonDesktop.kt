@@ -10,6 +10,7 @@
 package splice.app.desktop
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -192,9 +193,6 @@ internal class DaemonDesktop(
         withContext(io) { harnesses.publish() }
         this.lineups = lineups
         rosters.credentialChanged = CredentialChanged { republish() }
-        rosters.credentialBeat = CredentialBeat {
-            said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
-        }
         val door = "http://127.0.0.1:$controlPort$DOOR_PATH"
         // A selector, by the prefixes the gateway reads as one provider's; an Anthropic ID never is one, whatever a
         // prefix looks like, since it is the person's own pick.
@@ -212,6 +210,11 @@ internal class DaemonDesktop(
             this.door = door
             publish(door, lineups.lineup())
         }
+        // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
+        // provider, said every provider signed in had drifted, and published a second time.
+        rosters.credentialBeat = CredentialBeat {
+            said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
+        }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
         val callers = listOf(DesktopCaller(key, records, log), terminal)
@@ -225,10 +228,16 @@ internal class DaemonDesktop(
      *  changed (a sign-in, a sign-out, a key set), or Antigravity joined. Nothing before [open]. One publication at a
      *  time, catalog and Desktop's settings together, so the last one written is always read from the newest state. */
     suspend fun republish() {
-        publishing.withLock {
-            val source = lineups ?: return
-            publishCatalog(source)
-            door?.let { publish(it, source.lineup()) }
+        // Run to its end whoever asked. A turn waiting on a new credential's list (ModelRosters.awaitCurrent) and a
+        // console refresh ask from a call their caller can hang up on; cut off there, the publication left the catalog
+        // and Desktop's list of before while PublishedCatalog.builtFor already named the providers of now, so no read
+        // or beat asked for it again.
+        withContext(NonCancellable) {
+            publishing.withLock {
+                val source = lineups ?: return@withLock
+                publishCatalog(source)
+                door?.let { publish(it, source.lineup()) }
+            }
         }
     }
 

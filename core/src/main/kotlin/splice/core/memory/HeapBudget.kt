@@ -27,9 +27,10 @@ public class HeapBudget(
     ).let { if (budgetBytes > 0L) minOf(it, budgetBytes) else it }
     private val ledger = HeapLedger(limitBytes)
 
-    /** What the listeners admit request bodies against: the part of this ledger that leaves a quarter of the heap
+    /** What the listeners admit requests against together: the part of this ledger that leaves a quarter of the heap
      *  free beside the resident allowance. At 1.5 GiB and over the ledger's half already leaves that quarter, so
-     *  there this is the whole ledger. A lease taken here is debited from the ledger too, and is not waited for. */
+     *  there this is the whole ledger. A lease taken here is debited from the ledger too, is held as long as its
+     *  request is, and is not waited for. */
     public val requests: HeapReservations = HeapReadView(
         HeapLedger(
             minOf(

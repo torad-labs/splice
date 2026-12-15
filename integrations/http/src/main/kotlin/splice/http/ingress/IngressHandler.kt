@@ -46,6 +46,8 @@ internal class IngressHandler(
     /** Asked for at every chunk; null means no bound here. */
     private val readIdleMs: IngressReadIdleMs? = null,
     private val errorBody: IngressErrorBody? = null,
+    /** What request bodies are admitted against together; [heap] itself where the listener was given no share. */
+    private val bodies: HeapReservations = heap,
 ) : SimpleChannelInboundHandler<HttpObject>(false) {
     private var silence: ScheduledFuture<*>? = null
     private var growing: ChunkedBody? = null
@@ -115,7 +117,10 @@ internal class IngressHandler(
             weight > capacity ->
                 IngressRequest(null, HttpStatus.CONTENT_TOO_LARGE, Decline.Unfit(weight, limit = capacity))
             else -> {
-                val lease = if (ownership.admitted) heap.reserve(weight, HeapCategory.INGRESS) else null
+                // A body that alone outweighs the share is admitted against the ledger, as every body was before the
+                // share: the share bounds a burst of bodies that fit it and turns no single body away.
+                val from = if (weight > bodies.limitBytes) heap else bodies
+                val lease = if (ownership.admitted) from.reserve(weight, HeapCategory.INGRESS) else null
                 IngressRequest(lease, if (lease == null) HttpStatus.OVERLOADED else null)
             }
         }

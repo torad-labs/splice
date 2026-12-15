@@ -80,10 +80,11 @@ public class HeadServer(
         turns.admission,
         turns.countTokens,
         HeapIngress(
-            deps.seams.requestMaterializationGate.heap.requests,
+            deps.seams.requestMaterializationGate.heap,
             deps.policy.maxRequestBytes,
             AdmissionErrorBody(voice),
             deps.seams.requestMaterializationGate.limitBytes,
+            bodies = deps.seams.requestMaterializationGate.heap.requests,
         ),
     )
 

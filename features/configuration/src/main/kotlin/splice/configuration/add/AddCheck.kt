@@ -3,6 +3,8 @@
 // (ListedModels).
 package splice.configuration.add
 
+import splice.core.topology.Dialect
+
 /** [detail] is the sentence the CLI prints and the log keeps. [finding] is what a check that asked an endpoint
  *  found, by name, for a page that words it itself and never matches the sentence. */
 internal data class AddCheck(val name: String, val ok: Boolean, val detail: String, val finding: AddFinding? = null)
@@ -44,7 +46,29 @@ internal sealed class ListedModels {
 
     /** The dialect has a list but splice holds no credential of its own to ask for it with. */
     data object NoCredential : ListedModels()
-    data class Listed(val ids: List<String>, val windows: Map<String, Long> = emptyMap()) : ListedModels()
+
+    /** [ids] are the rows the endpoint lists. [aliases] maps the other name a listed row answers to (Dialect.undated)
+     *  to that row's id: a row declared under an Anthropic model's undated ID is that listed model, as discovery reads
+     *  it, and not a row of its own, so the count and the ids an add reports stay the endpoint's. */
+    data class Listed(
+        val ids: List<String>,
+        val windows: Map<String, Long> = emptyMap(),
+        val aliases: Map<String, String> = emptyMap(),
+    ) : ListedModels() {
+        /** Whether [model] is listed, under its own id or the other name a listed row answers to. */
+        fun lists(model: String): Boolean = model in ids || model in aliases
+
+        /** The window listed for [model], under its own id or the row its other name names. */
+        fun window(model: String): Long? = windows[model] ?: aliases[model]?.let { windows[it] }
+
+        /** These rows with the other name [dialect] lists each under (Dialect.undated). Two snapshots of one model
+         *  answer to one name, and the first listed keeps it. */
+        fun undated(dialect: Dialect): Listed = copy(
+            aliases = ids.mapNotNull { id -> dialect.undated(id)?.takeIf { it !in ids }?.let { it to id } }
+                .distinctBy { it.first }
+                .toMap(),
+        )
+    }
 
     /** These windows with a local runtime's own [served] ones over them: Ollama and LM Studio leave the window out of
      *  /v1/models, so without them every local row read "unchecked". */

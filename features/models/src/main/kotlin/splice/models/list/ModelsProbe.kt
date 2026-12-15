@@ -24,13 +24,6 @@ import java.time.Instant
 private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
     "splice to ask with: "
 
-// why: Anthropic's /v1/models answers 20 rows unless asked for more, so past 20 models the oldest fell off the list;
-// 1000 is the largest page it serves (docs: "Defaults to 20. Ranges from 1 to 1000").
-private const val ANTHROPIC_PAGE_LIMIT = 1_000
-
-// A release date at the end of an Anthropic model ID (`-20251001`).
-private val RELEASE_DATE = Regex("-\\d{8}$")
-
 /** One provider's answer, with the URL that produced it so the operator can re-run it by hand. */
 internal data class ProbedProvider(
     val key: String,
@@ -57,24 +50,19 @@ internal class ModelsProbe(
         return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, bearer != null)))
     }
 
-    /** An Anthropic list is asked for its largest page. A models_url that already names a limit keeps its own, and the
+    /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
      *  roster's own URL stays the bare one, which is what the kept list is filed under. */
-    private fun paged(provider: ProviderConfig, url: String): String = when {
-        provider.dialect != Dialect.ANTHROPIC_PASSTHROUGH || "limit=" in url -> url
-        '?' in url -> "$url&limit=$ANTHROPIC_PAGE_LIMIT"
-        else -> "$url?limit=$ANTHROPIC_PAGE_LIMIT"
-    }
+    private fun paged(provider: ProviderConfig, url: String): String = provider.dialect.listPage(url)
 
     /** Anthropic lists a model under its dated snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID names
-     *  too. The undated ID joins the row's spellings, so a row splice.toml declares under it covers the listing and the
-     *  picker shows that model once, not twice under one name. Every Anthropic-shaped list, whichever credential
-     *  asked it. */
+     *  too (Dialect.undated, which `splice add` reads a list by as well). The undated ID joins the row's spellings, so
+     *  a row splice.toml declares under it covers the listing and the picker shows that model once, not twice under
+     *  one name. Every Anthropic-shaped list, whichever credential asked it. */
     private fun undated(provider: ProviderConfig, roster: UpstreamRoster): UpstreamRoster = when {
-        provider.dialect != Dialect.ANTHROPIC_PASSTHROUGH -> roster
         roster is UpstreamRoster.Published -> UpstreamRoster.Published(
             roster.models.map { model ->
-                val bare = model.id.replace(RELEASE_DATE, "")
-                if (bare == model.id || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
+                val bare = provider.dialect.undated(model.id)
+                if (bare == null || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
             },
         )
         else -> roster

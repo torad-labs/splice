@@ -136,7 +136,8 @@ internal class AddChecks(
         // or an API-key passthrough endpoint does: the key would fail the first request too.
         val refusesCredential = provider.dialect == Dialect.OPENAI_CHAT || passthrough
         val url = provider.rosterUrl
-        val reply = http("GET", url, credentials.bearer(provider, key, env), null)
+        // Asked as `splice models` and the daemon ask it: an Anthropic list for its largest page (Dialect.listPage).
+        val reply = http("GET", provider.dialect.listPage(url), credentials.bearer(provider, key, env), null)
         return when {
             reply == null -> ListedModels.Unreadable(
                 "nothing answers at $url",
@@ -148,13 +149,14 @@ internal class AddChecks(
                 blocking = refusesCredential && reply.status in listOf(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN),
                 AddFinding(AddCause.HTTP_STATUS, reply.status, url),
             )
-            else -> parsedList(reply.body, url)
+            else -> parsedList(reply.body, url, provider.dialect)
         }
     }
 
     /** Both envelopes in the wild: `{"data": [...]}` (OpenAI-compatible) and `{"models": [...]}` (the Codex backend,
-     *  which names a row by `slug`). */
-    private fun parsedList(body: String, url: String): ListedModels =
+     *  which names a row by `slug`). A model [dialect] lists under a dated ID answers to its undated one too, as it
+     *  does in discovery. */
+    private fun parsedList(body: String, url: String, dialect: Dialect): ListedModels =
         Cancellables.runCatchingCancellable {
             val root = json.parseToJsonElement(body).jsonObject
             val entries = ((root["data"] ?: root["models"]) as? JsonArray).orEmpty()
@@ -165,7 +167,7 @@ internal class AddChecks(
                     ?.takeIf { it > 0 } ?: return@mapNotNull null
                 id to window
             }.toMap()
-            ListedModels.Listed(entries.mapNotNull { rowId(it.jsonObject) }, windows)
+            ListedModels.Listed(entries.mapNotNull { rowId(it.jsonObject) }, windows).undated(dialect)
         }.fold(
             onSuccess = { it },
             onFailure = {

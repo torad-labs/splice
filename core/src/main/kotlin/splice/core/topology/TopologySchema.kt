@@ -61,7 +61,31 @@ public enum class Dialect {
 
     @SerialName("anthropic-passthrough")
     ANTHROPIC_PASSTHROUGH,
+    ;
+
+    /** Where a model list this dialect publishes at [url] is asked: an Anthropic list for its largest page. [url]
+     *  stays what a kept list is filed under (ProviderConfig.rosterUrl), and one that already names a limit keeps its
+     *  own. `splice models`, the daemon's discovery and `splice add` all ask by this one rule. */
+    public fun listPage(url: String): String = when {
+        this != ANTHROPIC_PASSTHROUGH || "limit=" in url -> url
+        '?' in url -> "$url&limit=$ANTHROPIC_PAGE_LIMIT"
+        else -> "$url?limit=$ANTHROPIC_PAGE_LIMIT"
+    }
+
+    /** The other name a model this dialect lists as [id] answers to, or null. Anthropic lists a model under its dated
+     *  snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID (`claude-haiku-4-5`) names too, so a row
+     *  declared under the undated one is the listed model, to discovery and to `splice add` alike. */
+    public fun undated(id: String): String? =
+        id.replace(RELEASE_DATE, "").takeIf { this == ANTHROPIC_PASSTHROUGH && it != id }
 }
+
+// why: Anthropic's /v1/models answers 20 rows unless asked for more, so past 20 models the oldest fell off the list;
+// 1000 is the largest page it serves (docs: "Defaults to 20. Ranges from 1 to 1000"). Moved from ModelsProbe on
+// 2026-12-15 so `splice add`, in a module that cannot see the models feature, asks the same page.
+private const val ANTHROPIC_PAGE_LIMIT = 1_000
+
+// A release date at the end of an Anthropic model ID (`-20251001`).
+private val RELEASE_DATE = Regex("-\\d{8}$")
 
 /** Wire spelling of [Dialect]: the @SerialName on the enum, not a second table. */
 public object DialectWires {

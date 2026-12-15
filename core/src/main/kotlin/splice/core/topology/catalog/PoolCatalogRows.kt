@@ -14,7 +14,7 @@ internal class PoolCatalogRows(
 ) {
     private val allowed = head.models?.mapTo(HashSet()) { ModelTierSuffix.strip(it.id) }
     private val published = live.filter { provider.discovery.admits(it.id) && allowed(it) }
-    private val declared = provider.models.associateBy { ModelTierSuffix.strip(it.id) }
+    private val declared = DeclaredPoolRows(provider).byModel
 
     // The declared row each published id renders: the first of its spellings that a row declares.
     private val authored: Map<String, ModelEntry> = published.mapNotNull { listed ->

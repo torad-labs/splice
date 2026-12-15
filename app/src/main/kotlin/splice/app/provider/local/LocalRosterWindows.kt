@@ -10,11 +10,8 @@ internal class LocalRosterWindows(private val published: HeadDiscoveredModels) :
     private val windows = ConcurrentHashMap<String, List<DiscoveredModel>>()
     private val joined = ConcurrentHashMap<String, Joined>()
 
-    /** Whether [models] moved what [key] held. */
-    fun update(key: String, models: List<DiscoveredModel>): Boolean {
-        if (windows[key] == models) return false
-        windows[key] = models
-        return true
+    fun update(key: String, models: List<DiscoveredModel>) {
+        if (windows[key] != models) windows[key] = models
     }
 
     fun legacyRows(key: String): List<DiscoveredModel> = windows[key].orEmpty()

@@ -206,7 +206,7 @@ internal class DesktopProviders(
     /** The door now, with the catalog published last and the live gateway model serving policy. */
     suspend fun lineup(): DesktopLineup {
         val now = read()
-        drift((now.providers + now.desktopOnly).mapTo(hashSetOf()) { it.key })
+        drift(now.providers + now.desktopOnly)
         return now.copy(catalog = published.current, modelPolicy = modelPolicy())
     }
 
@@ -218,13 +218,13 @@ internal class DesktopProviders(
         return published.current
     }
 
-    /** The providers signed in now checked against those the published catalog was built for, by their logins alone,
-     *  with no list built. The daemon checks on the credential recheck's beat (ModelRosters) as well as at each read:
-     *  on a door nothing reads, a login that drifted left Desktop's model list, which it reads only at launch, on the
-     *  providers of before until a request came in. */
+    /** The providers signed in now and their windows checked against what the published catalog was built from, by
+     *  their logins and catalogs alone, with no list built. The daemon checks on the credential recheck's beat
+     *  (ModelRosters) as well as at each read: on a door nothing reads, a login that drifted, or a window splice.toml
+     *  or a local runtime moved (a catalog read is what re-reads splice.toml, TopologyWindows), left Desktop's model
+     *  list, which it reads only at launch, on the catalog of before until a request came in. */
     suspend fun check() {
-        val signedIn = serving().filter { it.login() == ProviderLogin.Ready }.mapTo(hashSetOf()) { it.key }
-        drift(desktopOnly().mapTo(signedIn) { it.key })
+        drift(serving().filter { it.login() == ProviderLogin.Ready } + desktopOnly())
     }
 
     /** The catalog of the providers signed in now, built, written and served from here on. */
@@ -258,9 +258,10 @@ internal class DesktopProviders(
         )
     }
 
-    private fun drift(signedIn: Set<String>) {
-        val builtFor = published.builtFor
-        if (signedIn != builtFor) drifted(signedIn, builtFor)
+    private fun drift(signedIn: List<ServedProvider>) {
+        val now = signedIn.associate { it.key to published.windowsOf(it) }
+        val builtFrom = published.builtFrom
+        if (now != builtFrom) drifted(now, builtFrom)
     }
 
     private fun modelsOf(provider: ServedProvider): List<DoorModel> {

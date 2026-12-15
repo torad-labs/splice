@@ -115,7 +115,8 @@ class DoorLocalWindowDaemonTest {
             awaitSupports1m(desktop, expected = false)
             assertEquals(Bonsai(supports1m = false, window = BOOT_WINDOW), bonsai(paths, desktop))
 
-            // Nothing reads the door now: only the daemon's watch of the runtime, every 5 s, can notice.
+            // Nothing reads the door now: the daemon's watch of the runtime (every 5 s) reads the new window, and the
+            // drift check on its credential beat (every 2 s) publishes it.
             runtime.window = RELOADED_WINDOW
             awaitSupports1m(desktop, expected = true)
             assertEquals(Bonsai(supports1m = true, window = RELOADED_WINDOW), bonsai(paths, desktop))

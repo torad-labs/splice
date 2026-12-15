@@ -24,6 +24,7 @@ import splice.app.desktop.catalog.DoorPoolModels
 import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.GatewayModelPolicyStore
 import splice.app.desktop.catalog.LineupDrift
+import splice.app.desktop.catalog.ProviderWindows
 import splice.app.desktop.catalog.PublishedCatalog
 import splice.app.desktop.catalog.SelectorAliases
 import splice.app.desktop.harness.DesktopHarnessFile
@@ -166,8 +167,8 @@ internal class DaemonDesktop(
 
     /** The door on [controlPort], serving [providers], with the model catalog of the providers signed in now published
      *  before any route serves it, and again whenever [rosters] ask a provider's list with a new credential or a login
-     *  drifts from it, which [rosters]' credential beat checks too. Claude Desktop's lists also carry [desktopOnly]'s
-     *  models, which only its launcher runs (desktop-antigravity). */
+     *  or a context window drifts from it, which [rosters]' credential beat checks too. Claude Desktop's lists also
+     *  carry [desktopOnly]'s models, which only its launcher runs (desktop-antigravity). */
     suspend fun open(
         providers: ServingProviders,
         desktopOnly: ServingProviders,
@@ -185,7 +186,7 @@ internal class DaemonDesktop(
             catalog,
             GatewayModelPolicySource(modelPolicies::get),
             pools,
-            LineupDrift { signedIn, builtFor -> drifted(signedIn, builtFor) },
+            LineupDrift { now, builtFrom -> drifted(now, builtFrom) },
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
@@ -212,7 +213,7 @@ internal class DaemonDesktop(
         }
         // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
         // provider, said every provider signed in had drifted, and published a second time.
-        rosters.credentialBeats += CredentialBeat {
+        rosters.credentialBeat = CredentialBeat {
             said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
@@ -230,7 +231,7 @@ internal class DaemonDesktop(
     suspend fun republish() {
         // Run to its end whoever asked. A turn waiting on a new credential's list (ModelRosters.awaitCurrent) and a
         // console refresh ask from a call their caller can hang up on; cut off there, the publication left the catalog
-        // and Desktop's list of before while PublishedCatalog.builtFor already named the providers of now, so no read
+        // and Desktop's list of before while PublishedCatalog.builtFrom already named the providers of now, so no read
         // or beat asked for it again.
         withContext(NonCancellable) {
             publishing.withLock {
@@ -243,7 +244,7 @@ internal class DaemonDesktop(
 
     /** The catalog built again from the providers signed in now. One that cannot be built (a fault in the build: a disk
      *  that refuses the file is CatalogFile's to say) is said once, and the door and Desktop's list go on with the
-     *  catalog before. The providers it was built for are kept all the same (PublishedCatalog.builtFor), so no read
+     *  catalog before. What it was built from is kept all the same (PublishedCatalog.builtFrom), so no read
      *  asks for it again until a provider signs in or out; thrown, it was a republish and an UNCAUGHT trace at every
      *  read. */
     private suspend fun publishCatalog(source: DesktopProviders) =
@@ -261,15 +262,22 @@ internal class DaemonDesktop(
         if (failing.put(what, why) != why) log("[models] $what: $why\n")
     }
 
-    /** The door read other providers signed in than its catalog was built for: a login went missing or came back
-     *  with no credential file changing, so no roster recheck republished. Published again off the read or the beat
+    /** The door read other providers signed in, or other windows, than its catalog was built from: a login went
+     *  missing or came back with no credential file changing, or a context window moved (an edit to splice.toml, a
+     *  window a local runtime serves), and no roster recheck republished. Published again off the read or the beat
      *  that noticed, one at a time; a door opened without a [background] scope (a test's) only reads on. */
-    private fun drifted(signedIn: Set<String>, builtFor: Set<String>) {
+    private fun drifted(now: Map<String, ProviderWindows>, builtFrom: Map<String, ProviderWindows>) {
         val scope = background ?: return
         if (!drifting.compareAndSet(false, true)) return
-        val out = (builtFor - signedIn).sorted()
-        val back = (signedIn - builtFor).sorted()
-        log("[models] signed in now differs from the published catalog (out: $out, in: $back); publishing again\n")
+        val out = (builtFrom.keys - now.keys).sorted()
+        val back = (now.keys - builtFrom.keys).sorted()
+        val what = if (out.isEmpty() && back.isEmpty()) {
+            val moved = now.filter { (key, windows) -> builtFrom[key] != windows }.keys.sorted()
+            "the context windows of $moved differ from the published catalog"
+        } else {
+            "signed in now differs from the published catalog (out: $out, in: $back)"
+        }
+        log("[models] $what; publishing again\n")
         // Cleared on completion, not in a finally: a launch the scope cancels before it starts runs no finally.
         scope.launch { republish() }.invokeOnCompletion { drifting.set(false) }
     }

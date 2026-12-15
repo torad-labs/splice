@@ -19,8 +19,9 @@
 // THE GATEWAY'S PROVIDERS FOLLOW TOO (Dec 15, 2026). Only heads were attached, so the door, Claude Desktop's model
 // list and the published catalog (PublishedCatalog), which all read the providers the gateway serves, kept a provider's
 // boot windows until a restart, though `PUT /api/topology` answered a window-only edit with `restart_required: false`.
-// A served provider attaches under its config layer's key (`providers.<name>`), and an edit that moves any window in
-// force is told to [TopologyWindows.onMoved], on which the daemon publishes the catalog again.
+// A served provider attaches under its config layer's key (`providers.<name>`). The published catalog follows through
+// its drift check (DesktopProviders.check, LineupDrift), which reads every served provider's catalog, and so this file,
+// on the credential beat and at each read, and publishes again when a window differs from the one it was built with.
 //
 // NEVER-BELOW-STATUS-QUO: a file that does not parse, a head whose new declaration fails catalogFor,
 // a head or provider no longer declared, and a local runtime that refuses a window all keep the
@@ -36,7 +37,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WindowsMoved
 import splice.app.provider.local.LocalProbeInputs
 import splice.app.provider.local.LocalRowsCheck
 import splice.core.compaction.CompactionInstructions
@@ -153,10 +153,6 @@ internal class TopologyWindows(
      *  holds re-reads until every head has attached. A read meanwhile answers what the daemon booted with. */
     @Volatile
     var assembling: Boolean = false
-
-    /** Told when an edit moved windows in force, after the line that says so; null until the daemon wires it. */
-    @Volatile
-    var onMoved: WindowsMoved? = null
 
     private val heads = ConcurrentHashMap<String, Head>()
     private val lock = Any()
@@ -281,7 +277,6 @@ internal class TopologyWindows(
             pending.toMap()
         }
         moved.forEach(log::invoke)
-        if (moved.isNotEmpty()) onMoved?.moved()
         asks.forEach { (key, merged) -> ask(key, merged, digest, declared) }
     }
 
@@ -336,7 +331,6 @@ internal class TopologyWindows(
                 }
             }
             log(said)
-            if (published.get().live[key] === merged) onMoved?.moved()
         }
     }
 

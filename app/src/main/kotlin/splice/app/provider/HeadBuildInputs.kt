@@ -122,12 +122,12 @@ internal class HeadBuildInputs(
     /** A local runtime that answers again, or serves a model it did not at boot, moves the window of what keeps its
      *  rows under [key] (#399), a head or the gateway's provider, as [selection] serves it: the rows it serves now
      *  replace the ones held, only when they differ and only when it listed them. A runtime that is down or lists
-     *  nothing keeps the window in force. Whether the rows moved: the daemon publishes the catalog again when they
-     *  do. Blocking network: never on a request thread. */
-    internal fun refreshLocalModels(key: String, selection: ServingSelection, provider: ProviderConfig): Boolean {
-        if (!provider.isLocal || provider.baseUrl.isBlank()) return false
-        val found = askRuntime(key, selection, provider, config.getConfig(key)) as? LocalRowsCheck.Checked
-        return found != null && localModels.update(key, found.models)
+     *  nothing keeps the window in force. The published catalog follows on its drift check (DesktopProviders.check).
+     *  Blocking network: never on a request thread. */
+    internal fun refreshLocalModels(key: String, selection: ServingSelection, provider: ProviderConfig) {
+        if (!provider.isLocal || provider.baseUrl.isBlank()) return
+        val found = askRuntime(key, selection, provider, config.getConfig(key)) as? LocalRowsCheck.Checked ?: return
+        localModels.update(key, found.models)
     }
 
     /** Resolve one head's build inputs against ITS OWN effective config. Heads share a single
@@ -159,8 +159,7 @@ internal class HeadBuildInputs(
         val route = HeadFallbacks(declared).routes()[name] ?: return null
         val layer = "$PROVIDER_LAYER_PREFIX$name"
         val inputs = Inputs(build.key, route.selection, route.provider, config.getConfig(layer), layer)
-        val served = servedWindows.applied(name, build.key, inputs.provider)
-        return inputs.catalog(served, modelSource(build.key, inputs.head, inputs.provider))
+        return inputs.served(servedWindows, modelSource(build.key, inputs.head, inputs.provider)).second
     }
 
     private fun headInputs(
@@ -182,6 +181,14 @@ internal class HeadBuildInputs(
         val cfg: SpliceConfig,
         val configKey: String,
     ) {
+        /** The provider with the window it serves ([windows], cp-window) and the catalog it gives over [source]'s
+         *  rows: one derivation for boot ([build]) and the window re-read of the gateway's provider
+         *  ([servedCatalog]). */
+        fun served(windows: ServedWindows, source: HeadDiscoveredModels): Pair<ProviderConfig, ModelCatalog> {
+            val served = windows.applied(head.provider, key, provider)
+            return served to catalog(served, source)
+        }
+
         fun catalog(served: ProviderConfig, source: HeadDiscoveredModels): ModelCatalog {
             val roster = source.rosterFor(key)
             return served.catalogFor(
@@ -218,8 +225,7 @@ internal class HeadBuildInputs(
             totalCap = headCfg.upstreamTimeoutMs.milliseconds,
             stallReanchor = stallReanchorFor(resolvedProvider, headCfg),
         )
-        val served = servedWindows.applied(resolvedHead.provider, key, resolvedProvider)
-        val catalog = inputs.catalog(served, source)
+        val (served, catalog) = inputs.served(servedWindows, source)
         val selection = resolvedHead.takeIf { it.selectsFirstModel || catalog.client.publishedOnly }
         return ProviderBuild(
             key = key,

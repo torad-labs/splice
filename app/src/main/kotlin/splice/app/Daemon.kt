@@ -59,7 +59,6 @@ import splice.app.modes.ModeTools
 import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WindowsMoved
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
 import splice.client.desktop.DesktopAppConfig
@@ -187,18 +186,6 @@ public class Daemon(
     private val compactionInstructions =
         CompactionInstructions(topology.compaction, topologyDir, log = log)
 
-    /** A context window in force moved: an edit to splice.toml, or the window a local runtime serves. The published
-     *  catalog, the door's lists and Claude Desktop's model list carry the windows of the providers the gateway serves,
-     *  so they are published again, off the read or the watch that noticed; one that moved only a head's republishes
-     *  the same catalog, which Desktop's files are not rewritten for. */
-    private val windowsMoved = WindowsMoved { controlPlane.probeScope.launch { desktop.republish() } }
-
-    /** What the watch of each local runtime does when one answers: re-read the window it serves (#399), and publish the
-     *  catalog again when that moved it. */
-    private val localWindows = LocalWindowRefresh { key, selection, provider ->
-        if (controlPlane.buildInputs.refreshLocalModels(key, selection, provider)) windowsMoved.moved()
-    }
-
     /** V4-162: the context windows splice.toml declares, re-read while the daemon runs, and the
      *  version the control plane publishes as running. Hoisted above [controlPlane], which reports
      *  it; its catalogs resolve through [buildInputs] at re-read time, after start() built the heads. */
@@ -218,10 +205,7 @@ public class Daemon(
                 buildInputs.servedCatalog(build, declared)
         },
         log,
-    ).also {
-        it.compaction = compactionInstructions
-        it.onMoved = windowsMoved
-    }
+    ).also { it.compaction = compactionInstructions }
 
     private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
     private val controlPlane = ControlPlane(
@@ -455,7 +439,12 @@ public class Daemon(
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds
         // that head's port; controlPlane.start below binds the control port, so it must run after.
         val failed = assembleHeads(controlPort, legacySolo, traces)
-        headProbes.startRuntimeWatch(topology, controlPlane.probeScope, log, localWindows)
+        headProbes.startRuntimeWatch(
+            topology,
+            controlPlane.probeScope,
+            log,
+            LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
+        )
         controlPlane.remoteCommands = share.remotes(
             RemoteTrees(launchSpecFactory::remoteTrees),
             launchSpecFactory.remotePolicy(),

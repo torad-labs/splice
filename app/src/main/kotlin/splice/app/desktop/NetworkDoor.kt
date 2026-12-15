@@ -63,13 +63,13 @@ internal class NetworkDoor : ShareDoor {
     }
 
     override suspend fun answer(call: ApplicationCall, counting: Boolean) {
-        val open = opened ?: return voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, STARTING)
+        val open = opened ?: return voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, NETWORK_DOOR_STARTING)
         open.door.answerAs(call, open.caller, counting)
     }
 
     /** The door's models as a team's door lists them (TeamDoor), from the lineup another machine's turns run on. */
     override suspend fun models(call: ApplicationCall) {
-        val open = opened ?: return voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, STARTING)
+        val open = opened ?: return voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, NETWORK_DOOR_STARTING)
         JsonReply(HttpStatusCode.OK, DoorCatalog(open.lane.lineup()).discovery().toString()).send(call)
     }
 
@@ -91,4 +91,4 @@ internal fun interface PickerRows {
 internal const val NETWORK_ERROR_PREFIX = "splice door: "
 
 // What another machine is told before this machine's door has opened.
-private const val STARTING = "this machine's door $DOOR_STARTING"
+private const val NETWORK_DOOR_STARTING = "this machine's door $DOOR_STARTING"

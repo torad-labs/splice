@@ -213,7 +213,7 @@ internal class LiveDiscoveryNamingTest {
     }
 
     @Test
-    fun `a selector a declared provider owns is never served by another provider's raw id while its owner is away`() =
+    fun `a selector or readable name a provider owns is never served by another provider's raw id while it is away`() =
         runBlocking {
             // A provider passing another door's models through lists them by that door's selectors.
             val passThrough = provider("torad", ModelEntry("claude-xai--4.7", contextWindow = 500_000))
@@ -222,6 +222,10 @@ internal class LiveDiscoveryNamingTest {
             assertNull(away.find("claude-xai--4.7"))
             val unbuilt = door(listOf(passThrough), unbuilt = mapOf("xai" to "unavailable")).published()
             assertNull(unbuilt.find("claude-xai--4.7"))
+            // A readable name outside the provider's own prefix (codex publishes claude-oai--) is reserved the same way.
+            val codexAway = provider("codex", grok.copy(id = "gpt-6.2-sol")).apply { signedIn = false }
+            val oaiThrough = provider("torad", ModelEntry("claude-oai--6.2-sol", contextWindow = 400_000))
+            assertNull(door(listOf(codexAway, oaiThrough)).published().find("claude-oai--6.2-sol"))
             val (served, row) = requireNotNull(away.find("claude-torad--claude-xai--4.7"))
             assertEquals("torad" to "claude-xai--4.7", served.key to row.upstream)
             door(listOf(provider("xai", grok), passThrough)).published()

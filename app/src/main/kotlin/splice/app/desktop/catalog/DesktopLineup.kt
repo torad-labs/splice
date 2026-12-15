@@ -36,6 +36,9 @@ internal data class LeftOut(
     val reason: String,
     /** Whether it forwards the caller's own Claude login: it is `claude`, whose models are Claude's. */
     val forwardsClientAuth: Boolean = false,
+    /** The provider itself when splice built it, holding the names it last published, so they stay its own while it is
+     *  away (LineupResolver). Never routed to. */
+    val served: ServedProvider? = null,
 )
 
 /** Providers launched only by Desktop and their models, kept out of terminal and network routes. */
@@ -211,7 +214,10 @@ internal class DesktopProviders(
         val leftOut = mutableListOf<LeftOut>()
         serving().forEach { provider ->
             when (val login = provider.login()) {
-                is ProviderLogin.Missing -> leftOut += LeftOut(provider.key, login.reason, provider.forwardsClientAuth)
+                is ProviderLogin.Missing -> {
+                    published.resume(provider)
+                    leftOut += LeftOut(provider.key, login.reason, provider.forwardsClientAuth, served = provider)
+                }
                 ProviderLogin.Ready -> {
                     providers += provider
                     models += modelsOf(provider)

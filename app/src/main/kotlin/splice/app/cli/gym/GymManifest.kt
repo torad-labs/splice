@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonObject
 import splice.app.gym.protocol.HandoffWire
 import splice.app.gym.supervisor.GymSupervisorScope
 import splice.core.turn.GYM_EPISODE_FIELD
+import splice.core.turn.GYM_TOOL_POLICY
+import splice.core.turn.ToolSurfacePolicy
 import splice.core.util.JsonScalars
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,7 +19,9 @@ private const val EPISODES = "episodes"
 private const val IDS = "episode_ids"
 private const val ORDINAL = "ordinal"
 
-internal class GymManifest(private val runId: String) {
+internal class GymManifest(private val runId: String, private val cliPolicy: ToolSurfacePolicy? = null) {
+    private var defaultPolicy = cliPolicy
+    private val policies = mutableMapOf<String, ToolSurfacePolicy>()
     private val pins = mutableMapOf<String, ULong?>()
 
     fun allowList(path: String?, flags: List<String>): GymSupervisorScope.AllowList {
@@ -26,7 +30,7 @@ internal class GymManifest(private val runId: String) {
             val ordinal = if (':' in flag) requireNotNull(HandoffWire.ordinal(flag.substringAfter(':'))) else null
             add(flag.substringBefore(':'), ordinal)
         }
-        return GymSupervisorScope.AllowList(runId, pins)
+        return GymSupervisorScope.AllowList(runId, pins, defaultPolicy, policies)
     }
 
     private fun read(path: Path) {
@@ -36,7 +40,8 @@ internal class GymManifest(private val runId: String) {
         val document = requireNotNull(JsonScalars.strictObjectOrNull(Json, text))
         require(JsonScalars.strIfString(document["run_id"]) == runId) { "Wrong manifest run" }
         val field = if (IDS in document) IDS else EPISODES
-        require(document.keys == setOf("run_id", field)) { "Unexpected manifest fields" }
+        require(document.keys - GYM_TOOL_POLICY == setOf("run_id", field)) { "Unexpected manifest fields" }
+        if (GYM_TOOL_POLICY in document) defaultPolicy = policy(document)
         val entries = requireNotNull(document[field] as? JsonArray)
         require(entries.isNotEmpty()) { "Empty manifest" }
         for (entry in entries) {
@@ -50,9 +55,16 @@ internal class GymManifest(private val runId: String) {
 
     private fun episode(entry: JsonObject) {
         val fields = if (ORDINAL in entry) setOf(GYM_EPISODE_FIELD, ORDINAL) else setOf(GYM_EPISODE_FIELD)
-        require(entry.keys == fields) { "Unexpected episode fields" }
+        require(entry.keys - GYM_TOOL_POLICY == fields) { "Unexpected episode fields" }
         val ordinal = if (ORDINAL in entry) requireNotNull(HandoffWire.ordinal(entry[ORDINAL])) else null
-        add(JsonScalars.strIfString(entry[GYM_EPISODE_FIELD]), ordinal)
+        val id = JsonScalars.strIfString(entry[GYM_EPISODE_FIELD])
+        add(id, ordinal)
+        if (GYM_TOOL_POLICY in entry) policies[id] = policy(entry)
+    }
+
+    private fun policy(document: JsonObject): ToolSurfacePolicy {
+        require(cliPolicy == null) { "Cannot combine manifest tool_policy with a command-line policy" }
+        return GymPolicyOptions.parse(document[GYM_TOOL_POLICY])
     }
 
     private fun add(id: String, ordinal: ULong?) {

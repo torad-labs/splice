@@ -4,7 +4,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import splice.core.turn.GYM_TOOL_POLICY
+import splice.core.turn.ToolPolicyParseResult
+import splice.core.turn.ToolSurfacePolicy
+import splice.core.turn.ToolSurfacePolicyCodec
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 import splice.server.caller.GymPrincipal
 
 // Absorb ordinary bursts without allocating the maximum queue for every episode.
@@ -16,8 +21,11 @@ internal const val MAX_CAPACITY = 4096L
 // Allow opaque owner and account identifiers, not arbitrary documents.
 private const val MAX_BINDING_LENGTH = 256
 
-/** Strict, flat control document. An unrecognized ingress cannot become a new observation authority. */
-internal class GymEnrollment private constructor(private val body: JsonObject) {
+/** Strict control document. An unrecognized ingress cannot become a new observation authority. */
+internal class GymEnrollment private constructor(
+    private val body: JsonObject,
+    val toolPolicy: ToolSurfacePolicy? = null,
+) {
     val run: String = string("run_id")
     val episode: String = string("episode_id")
     val ingress: String = string("ingress")
@@ -62,8 +70,21 @@ internal class GymEnrollment private constructor(private val body: JsonObject) {
         fun validField(value: String): Boolean =
             value.isNotBlank() && value.length <= MAX_BINDING_LENGTH && value.none(Char::isISOControl)
 
-        fun parse(text: String): GymEnrollment? = JsonScalars.strictObjectOrNull(Json, text)
-            ?.let { GymEnrollment(it) }?.takeIf { it.valid() }
+        fun parse(text: String): GymEnrollment? {
+            val body = JsonScalars.strictObjectOrNull(Json, text) ?: return null
+            val binding = when {
+                GYM_TOOL_POLICY in body -> withPolicy(body)
+                JsonWire.byteSize(text) <= GYM_LINE_BYTES -> GymEnrollment(body)
+                else -> null
+            }
+            return binding?.takeIf { it.valid() }
+        }
+
+        private fun withPolicy(body: JsonObject): GymEnrollment? =
+            when (val parsed = ToolSurfacePolicyCodec.parse(body[GYM_TOOL_POLICY])) {
+                is ToolPolicyParseResult.Valid -> GymEnrollment(body, parsed.policy)
+                is ToolPolicyParseResult.Invalid -> null
+            }
     }
 }
 
@@ -71,5 +92,5 @@ internal const val NATIVE = "native_chat"
 internal const val GYM_MESSAGES = "messages"
 internal val gymUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 private val ingressName = Regex("[a-z][a-z0-9_]{0,31}")
-private val common = setOf("run_id", "episode_id", "launcher_pid", "ingress", "queue_capacity")
+private val common = setOf("run_id", "episode_id", "launcher_pid", "ingress", "queue_capacity", GYM_TOOL_POLICY)
 private val nativeFields = setOf("session_id", "launch_owner", "command", "key_id", "person")

@@ -13,6 +13,7 @@ internal class GymEvidenceReader(private val io: GymRunIo, receipt: GymEnrollRec
         receipt.episodeId,
         receipt.producerEpoch,
         expectUnsupported = !receipt.supported,
+        toolPolicyDigest = receipt.toolPolicyDigest,
     )
 
     suspend fun drain(stream: GymEventStream): EvidenceEofVerdict? = stream.use {

@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.gym.GymSuperviseArgs
+import splice.core.turn.DisallowedToolCallMode
+import splice.core.turn.ToolSurfacePolicy
 import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -149,6 +151,74 @@ class GymSupervisorArgsTest {
             ),
             GymSupervisorEnv.clean(EnvReader(ambient::get), "sensitive"),
         )
+    }
+
+    @Test
+    fun `inline policy options are strict repeatable only for patterns and stay out of child arguments`() {
+        val inline = listOf(
+            "--allow-tool", "Read", "--allow-tool", "Scan*", "--deny-tool", "Write", "--deny-tool", "Delete",
+            "--max-tool-result-bytes", "32", "--compact-tool-results", "--strip-disallowed-from-request", "false",
+            "--disallowed-call-mode", "return_tool_error",
+        )
+        val config = GymSuperviseArgs.parse(options + bounded + inline + child)
+        val expected = ToolSurfacePolicy(
+            listOf("Read", "Scan*"),
+            listOf("Write", "Delete"),
+            false,
+            32,
+            true,
+            DisallowedToolCallMode.RETURN_TOOL_ERROR,
+        )
+        assertEquals(expected, config.scope.toolPolicy(FIRST))
+        assertEquals(listOf("/bin/qgre-gym") + child.drop(1), config.child.argv)
+        for (bad in listOf(
+            inline + "--compact-tool-results",
+            listOf("--strip-disallowed-from-request", "False"),
+            listOf("--disallowed-call-mode", "unknown"),
+            listOf("--max-tool-result-bytes", "16777217"),
+            listOf("--allow-tool", " "),
+            listOf("--compact-tool-results", "yes"),
+        )) reject(options + bounded + bad + child)
+    }
+
+    @Test
+    fun `policy files are strict bounded and mutually exclusive with inline flags`(@TempDir dir: Path) {
+        val file = dir.resolve("policy.json")
+        val flags = options + bounded + listOf("--tool-policy-file", file.toString())
+        val policy = """{"allow_tools":[]}"""
+        Files.writeString(file, policy.padEnd(65_536))
+        val scope = GymSuperviseArgs.parse(flags + child).scope
+        assertEquals(ToolSurfacePolicy(emptyList()), scope.toolPolicy(FIRST))
+        reject(flags + listOf("--allow-tool", "Read") + child)
+        for (bad in listOf(
+            policy.padEnd(65_537),
+            """{"allow_tools":[],"allow_tools":null}""",
+            """{"unknown":0}""",
+        )) {
+            Files.writeString(file, bad)
+            reject(flags + child)
+        }
+    }
+
+    @Test
+    fun `episode policies replace the manifest default and never shadow CLI flags`(@TempDir dir: Path) {
+        val file = dir.resolve("manifest.json")
+        val flags = options + listOf("--manifest", file.toString())
+        val body = """{"run_id":"$RUN_ID","tool_policy":{"deny_tools":["Write"]},"episodes":[
+            {"episode_id":"$FIRST"},{"episode_id":"$SECOND","tool_policy":{"allow_tools":[]}}]}"""
+        Files.writeString(file, body)
+        val scope = GymSuperviseArgs.parse(flags + child).scope
+        assertEquals(ToolSurfacePolicy(denyTools = listOf("Write")), scope.toolPolicy(FIRST))
+        assertEquals(ToolSurfacePolicy(emptyList()), scope.toolPolicy(SECOND))
+        reject(flags + listOf("--allow-tool", "Read") + child)
+        for (bad in listOf(
+            body.replace("allow_tools", "allow"),
+            body.replace("deny_tools", "deny"),
+            body.replace("""{"allow_tools":[]}""", "null"),
+        )) {
+            Files.writeString(file, bad)
+            reject(flags + child)
+        }
     }
 
     private fun reject(args: List<String>) {

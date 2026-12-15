@@ -3,10 +3,12 @@ package splice.app.gym
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.GymOutcome
 import splice.core.turn.GymRequestObservation
 import splice.core.turn.GymTransport
 import splice.core.turn.ObservedUsage
+import splice.core.turn.ToolSurfaceTurnMetrics
 
 // Give settled rows time to arrive without making a management close wait for inference indefinitely.
 private const val GYM_DRAIN_MS = 5_000L
@@ -31,6 +33,8 @@ internal class GymEpisode(
     private var requests = 0
     private var upstreams = 0
     private var turns = 0
+    private var denied = 0
+    private val awaitingShape = mutableSetOf<Turn>()
 
     @Synchronized
     fun accepting(): Boolean = live() && !closing && reason == null
@@ -38,24 +42,54 @@ internal class GymEpisode(
     @Synchronized
     fun begin(request: GymRequest): GymRequestObservation? {
         if (!accepting() || request.id in seen) return null
-        if (seq >= MAX_DATA) {
+        // Starts waiting for counts still consume the episode's admission budget.
+        if (seq + awaitingShape.size >= MAX_DATA) {
             lost = true
             return null
         }
         seen.add(request.id)
         requests++
-        offer(request, GymFact.Start)
-        return Turn(request)
+        val turn = Turn(request)
+        // A policied turn publishes its start with shaping counts before its first other fact.
+        if (stream.toolPolicyDigest == null) offer(request, GymFact.Start(null)) else awaitingShape.add(turn)
+        return turn
     }
 
     private inner class Turn(private val request: GymRequest) : GymRequestObservation {
         private var ordinal = 0
         private var ended = false
+        private var calls = 0
+        private var metrics: ToolSurfaceTurnMetrics? = null
         private val active: Boolean get() = !ended && !sealed && live()
+
+        fun start(applied: ToolSurfaceTurnMetrics? = null) {
+            val digest = stream.toolPolicyDigest ?: return
+            if (!awaitingShape.remove(this)) return
+            metrics = applied ?: ToolSurfaceTurnMetrics(digest, 0, 0)
+            offer(request, GymFact.Start(metrics))
+        }
+
+        override fun onToolSurfaceApplied(metrics: ToolSurfaceTurnMetrics) {
+            synchronized(this@GymEpisode) {
+                if (!active || stream.toolPolicyDigest == null) return
+                val valid = metrics.filteredToolsCount in 0..metrics.declaredToolsCount
+                if (!valid || metrics.policyDigest != stream.toolPolicyDigest) lost = true else start(metrics)
+            }
+        }
+
+        override fun onDisallowedToolCall(mode: DisallowedToolCallMode) {
+            synchronized(this@GymEpisode) {
+                if (!active || stream.toolPolicyDigest == null) return
+                start()
+                denied++
+                offer(request, GymFact.Denied(mode, ++calls))
+            }
+        }
 
         override fun upstream(transport: GymTransport, status: Int?, elapsedMs: Long) {
             synchronized(this@GymEpisode) {
                 if (!active) return
+                start()
                 upstreams++
                 if (++ordinal > MAX_UPSTREAM) {
                     lost = true
@@ -68,9 +102,10 @@ internal class GymEpisode(
         override fun completed(outcome: GymOutcome, usage: ObservedUsage?) {
             synchronized(this@GymEpisode) {
                 if (!active) return
+                start()
                 ended = true
                 turns++
-                offer(request, GymFact.End(outcome, usage))
+                offer(request, GymFact.End(outcome, usage, metrics, calls))
                 if (closing && turns == requests) settled.complete(Unit)
             }
         }
@@ -98,6 +133,7 @@ internal class GymEpisode(
             synchronized(this) {
                 closed = live()
                 if (closed) {
+                    awaitingShape.toList().forEach { it.start() }
                     interrupted = requests != turns
                     sealed = true
                     seq++ // the terminal has its own slot, even if the data queue is full
@@ -112,6 +148,7 @@ internal class GymEpisode(
     fun revoke(): Deferred<Unit>? {
         revoked = true
         seen.clear()
+        awaitingShape.clear()
         settled.complete(Unit)
         return delivery.revoke()
     }
@@ -133,7 +170,8 @@ internal class GymEpisode(
             interrupted -> "interrupted"
             else -> "complete"
         }
-        return GymTicket(seq, null, GymFact.Seal(coverage, requests, upstreams, turns))
+        val calls = stream.toolPolicyDigest?.let { denied }
+        return GymTicket(seq, null, GymFact.Seal(coverage, requests, upstreams, turns, calls))
     }
 
     @Synchronized

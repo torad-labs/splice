@@ -16,7 +16,11 @@ internal const val GYM_USAGE =
     "supervise --gym <path> --server-origin <http://loopback:port> --command <segment>\n" +
         "  --inference-key-file <path> --output <path> --run-id <uuid>\n" +
         "  (--episode-id <uuid>[:ordinal]... | --manifest <path> | --max-episodes N [--max-ordinal N])\n" +
-        "  [--queue-capacity N] [--work-dir <path>] -- run-model|eval-model --splice-correlation --decision-events ..."
+        "  [--queue-capacity N] [--work-dir <path>]\n" +
+        "  [--tool-policy-file <path> | --allow-tool <pattern>... --deny-tool <pattern>...\n" +
+        "   --max-tool-result-bytes N --compact-tool-results --strip-disallowed-from-request true|false\n" +
+        "   --disallowed-call-mode refuse|return_tool_error]\n" +
+        "  -- run-model|eval-model --splice-correlation --decision-events ..."
 
 internal class GymCommand(private val env: EnvReader = EnvReader(System::getenv)) {
     suspend fun run(args: List<String>): Int {

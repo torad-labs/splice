@@ -1,6 +1,7 @@
 package splice.daemonclient.http
 
 import splice.core.turn.GYM_SCHEMA
+import splice.core.turn.ToolSurfacePolicy
 
 /** Only the verified identity travels on to enrollment, never the native key. */
 public sealed class GymKeyVerifyReply {
@@ -36,6 +37,7 @@ public data class GymEnrollRequest(
     public val launcherPid: Long,
     public val queueCapacity: Int,
     public val ingress: String = "native_chat",
+    public val toolPolicy: ToolSurfacePolicy? = null,
 )
 
 /** A validated v1 receipt. Support and a refusal reason are mutually exclusive by construction. */
@@ -46,6 +48,7 @@ public data class GymEnrollReceipt(
     public val proof: String,
     public val ingress: String,
     public val reason: String?,
+    public val toolPolicyDigest: String? = null,
 ) {
     public val schema: String get() = GYM_SCHEMA
     public val supported: Boolean get() = reason == null

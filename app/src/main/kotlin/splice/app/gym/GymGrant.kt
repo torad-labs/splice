@@ -10,8 +10,10 @@ import splice.core.client.AGENT_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.client.PARENT_AGENT_HEADER
+import splice.core.turn.GYM_TOOL_POLICY_DIGEST
 import splice.core.turn.GymHeaders
 import splice.core.turn.GymRequestObservation
+import splice.core.turn.ToolSurfacePolicy
 import splice.head.observe.ObservedCredentials
 import splice.launch.LaunchNotice
 import splice.server.caller.GymPrincipal
@@ -34,6 +36,8 @@ internal class GymGrant(
     val binding: GymEnrollment,
     val episode: GymEpisode,
 ) {
+    val toolPolicy: ToolSurfacePolicy? = binding.toolPolicy
+    val toolPolicyDigest: String? = episode.stream.toolPolicyDigest
     private val proof = Base64.getUrlEncoder().withoutPadding()
         .encodeToString(ByteArray(PROOF_BYTES).also(random::nextBytes))
     private var launchOwner: String? = null
@@ -45,6 +49,7 @@ internal class GymGrant(
         put("ingress", binding.ingress)
         put("supported", episode.reason == null)
         put("reason", episode.reason?.let(::JsonPrimitive) ?: JsonNull)
+        toolPolicyDigest?.let { put(GYM_TOOL_POLICY_DIGEST, it) }
     }
 
     @Synchronized

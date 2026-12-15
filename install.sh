@@ -472,14 +472,47 @@ remove_staging() {
   STAGING_DIRS=()
 }
 
-# settle_publication — the install is whole: the slots it replaced are not needed back, and nothing is left to undo.
+# prune_releases — remove old release folders and stale debris under releases/ that neither `current` nor `previous`
+# points to, matching UpgradeLayout.prunable. Runs only after commit (MUTATING=0) so a failed install never drops a
+# slot before rollback can restore it.
+prune_releases() {
+  local keep_current="" keep_previous="" entry name pid
+  if [ -L "$CURRENT_LINK" ]; then keep_current="$(readlink "$CURRENT_LINK")"; fi
+  if [ -L "$PREVIOUS_LINK" ]; then keep_previous="$(readlink "$PREVIOUS_LINK")"; fi
+  plain_slot_name "$keep_current" || return 0
+  for entry in "$REL"/* "$REL"/.*; do
+    [ -e "$entry" ] || continue
+    [ ! -L "$entry" ] || continue
+    [ -d "$entry" ] || continue
+    name="${entry##*/}"
+    case "$name" in
+      . | .. | current | previous) continue ;;
+    esac
+    if [ "$name" = "$keep_current" ] || { [ -n "$keep_previous" ] && [ "$name" = "$keep_previous" ]; }; then
+      continue
+    fi
+    case "$name" in
+      .staging-*)
+        pid="${name#.staging-}"
+        case "$pid" in
+          '' | *[!0-9]*) ;;
+          *) if kill -0 "$pid" 2>/dev/null; then continue; fi ;;
+        esac
+        ;;
+    esac
+    rm -rf "$entry" || echo "splice: warning: could not remove old release $entry" >&2
+  done
+}
+
+# settle_publication — the install is whole: the slots it replaced are not needed back, older unreferenced releases are
+# pruned, and nothing is left to undo.
 settle_publication() {
   local i=0 aside
   while [ "$i" -lt "${#SET_ASIDE_DIRS[@]}" ]; do
     aside="${SET_ASIDE_DIRS[$i]}"
     if [ -n "$aside" ] && [ -e "$aside" ]; then
       rm -rf "$aside" ||
-        echo "splice: warning: could not remove $aside; splice upgrade removes it with the other old releases" >&2
+        echo "splice: warning: could not remove $aside; the next install or splice upgrade removes it" >&2
     fi
     i=$((i + 1))
   done
@@ -487,6 +520,7 @@ settle_publication() {
     rm -rf "$JAVA_HOME_ASIDE" ||
       echo "splice: warning: could not remove $JAVA_HOME_ASIDE" >&2
   fi
+  prune_releases
   SET_ASIDE_DIRS=()
   SET_ASIDE_SLOTS=()
   MADE_SLOTS=()

@@ -6,6 +6,7 @@ import splice.app.auth.claude.AddedLoginHeaders
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.model.DiscoveredRoster
+import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
@@ -35,13 +36,21 @@ internal class EndpointModels(
     private val env: EnvReader = EnvReader(System::getenv),
     log: LogSink = LogSink(DaemonLog::write),
     /** The Claude accounts added to each head: a head that forwards the caller's own login is asked with one. */
-    added: AddedLoginHeaders? = null,
+    private val added: AddedLoginHeaders? = null,
 ) : HeadModelsSource {
     private val stored = StoredCredential(log = log)
     private val discovery = ModelDiscovery(StoredModelCredentials(stored, added))
 
     override fun discover(key: String, provider: ProviderConfig): Discovery = discovery.discover(key, provider, env)
 
-    override fun presenting(key: String, provider: ProviderConfig): String? =
-        stored.bearer(provider, key, env)?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
+    /** A head that forwards the caller's own login presents the added account's token it is asked with
+     *  (AddedLoginHeaders.token), so adding an account, or the pool renewing the one asked with, is a changed
+     *  credential the roster recheck asks again for. */
+    override fun presenting(key: String, provider: ProviderConfig): String? {
+        val bearer = when (provider.auth.kind) {
+            AuthKind.Client.wire -> added?.token(key)
+            else -> stored.bearer(provider, key, env)
+        }
+        return bearer?.let { CredentialKey.fromCredentials(Credentials.Bearer(it)) }
+    }
 }

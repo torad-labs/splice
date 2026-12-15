@@ -23,7 +23,16 @@ private data class NativeCredentialDocument(val claudeAiOauth: NativeToken? = nu
 
 @Serializable
 @JsonIgnoreUnknownKeys
-private data class NativeToken(val accessToken: String? = null)
+private data class NativeToken(val accessToken: String? = null, val expiresAt: Long? = null)
+
+/** An added account's access token and the expiry Claude Code wrote beside it, null when the file names none. */
+internal data class ClaudeTokenLease(val token: String, val expiresAtMs: Long?) {
+    /** True while the token can still be sent; an expiry the file does not state is taken as live. */
+    fun alive(now: Long): Boolean = expiresAtMs == null || expiresAtMs > now
+
+    /** The token is a secret; the expiry is not. */
+    override fun toString(): String = "ClaudeTokenLease(<redacted>, expiresAtMs=$expiresAtMs)"
+}
 
 /** The digest is an internal join only. The account route receives identity and windows, never this key. */
 internal data class ClaudeLoginFacts(
@@ -76,10 +85,15 @@ internal class ClaudeLoginFactsReader(
 
     /** The access token a CONFIG DIR's credential file holds, or null when it holds none that splice can read.
      *  Read at send and probe time only; the value never enters a log, a view or another type. */
-    fun token(configDir: Path): String? =
+    fun token(configDir: Path): String? = lease(configDir)?.token
+
+    /** [token]'s token with the expiry Claude Code wrote beside it, for a caller choosing among added accounts. */
+    fun lease(configDir: Path): ClaudeTokenLease? {
         // As identity(), and no fact about a token may reach a log.
-        decoded<NativeCredentialDocument>(configDir.resolve(CREDENTIALS_JSON))
-            ?.claudeAiOauth?.accessToken?.takeIf { it.isNotBlank() }
+        val oauth = decoded<NativeCredentialDocument>(configDir.resolve(CREDENTIALS_JSON))?.claudeAiOauth
+        val token = oauth?.accessToken?.takeIf { it.isNotBlank() } ?: return null
+        return ClaudeTokenLease(token, oauth.expiresAt)
+    }
 
     /** A stored display alias is metadata only; neither credential files nor stable pool ids are renamed. */
     fun displayName(record: Path): String? =

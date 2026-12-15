@@ -119,6 +119,9 @@ internal class ModelsProbe(
         val expired = credentials.expiresAtMs(provider)?.takeIf { it <= clock() }
         return when {
             provider.auth.isApiKey -> "set ${provider.auth.effectiveApiKeyEnv(key)} with `splice key set`"
+            provider.auth.kind == AuthKind.Client.wire ->
+                "no Claude account added to splice for '$key' holds a token Anthropic accepts; a turn on one " +
+                    "renews it, and one whose renewal fails needs signing in again on splice's accounts page"
             expired != null ->
                 "the stored token expired at ${Instant.ofEpochMilli(expired)}; the head refreshes it on its " +
                     "first turn, with no login needed"

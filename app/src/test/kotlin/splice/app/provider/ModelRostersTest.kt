@@ -22,7 +22,6 @@ import splice.core.util.LogSink
 import splice.models.discovery.Discovery
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 private const val LIST_URL = "https://api.example.test/v1/models"
@@ -149,32 +148,46 @@ class ModelRostersTest {
                 Discovery.Found(LIST_URL, chat),
             ),
         )
-        val asked = AtomicInteger()
-        val source = HeadModelsSource { _, _ ->
-            asked.incrementAndGet()
+        val beat = HeldBeat()
+        val rosters = heldRosters(tmp, beat) {
             synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
         }
-        val beat = HeldBeat()
-        val rosters = ModelRosters(
-            StatePaths(baseOverride = tmp),
-            log,
-            source,
-            deadline = 5.seconds,
-            ticker = beat,
-            credentialTicker = HeldBeat(),
-        )
         val heads = mapOf("xai" to provider)
         rosters.resolve(heads)
-        assertEquals(1, asked.get())
         val loop = launch { rosters.start(this, heads).join() }
         assertEquals(10_000L, beat.waiting(), "a missed endpoint is asked again one short beat later")
         assertEquals(20_000L, beat.beat(), "missed again, it waits twice as long")
-        assertEquals(2, asked.get())
+        assertEquals(emptyList<DiscoveredModel>(), rosters.forHead("xai"))
         assertEquals(870_000L, beat.beat(), "once it answers, the next ask is the refresh")
-        assertEquals(3, asked.get())
         assertEquals(chat.map { it.id }, rosters.forHead("xai").map { it.id })
         loop.cancel()
     }
+
+    @Test
+    fun `an endpoint that stays down is asked a handful of times, then once per refresh`(@TempDir tmp: Path) =
+        runBlocking {
+            val beat = HeldBeat()
+            val rosters = heldRosters(tmp, beat) { Discovery.Unavailable(LIST_URL, "HTTP 503") }
+            val heads = mapOf("xai" to provider)
+            rosters.resolve(heads)
+            val loop = launch { rosters.start(this, heads).join() }
+            val waits = listOf(beat.waiting()) + List(8) { beat.beat() }
+            assertEquals(
+                listOf(10_000L, 20_000L, 40_000L, 80_000L, 160_000L, 320_000L, 270_000L, 900_000L, 900_000L),
+                waits,
+                "the retries double until the refresh, which asks every head, takes them over",
+            )
+            loop.cancel()
+        }
+
+    private fun heldRosters(tmp: Path, beat: HeldBeat, answer: () -> Discovery) = ModelRosters(
+        StatePaths(baseOverride = tmp),
+        log,
+        HeadModelsSource { _, _ -> answer() },
+        deadline = 5.seconds,
+        ticker = beat,
+        credentialTicker = HeldBeat(),
+    )
 
     @Test
     fun `a source that throws is that head's no-answer, never a failed start`(@TempDir tmp: Path) = runBlocking {

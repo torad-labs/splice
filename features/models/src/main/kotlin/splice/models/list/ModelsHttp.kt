@@ -1,10 +1,10 @@
 // NEW: 2026-09-22 — the one network seam `splice models` uses, and its JDK implementation.
 //
-// A SEPARATE SEAM FROM `splice add`'s (AddHttp) ON PURPOSE: this one carries arbitrary request
-// HEADERS, because the two dialects that publish a list want different ones — an
-// anthropic-passthrough endpoint expects `x-api-key` and `anthropic-version`, an openai-chat one a
-// bearer. Widening AddHttp would have put that requirement on every check `splice add` runs, which
-// is unrelated code.
+// A SEPARATE SEAM FROM `splice add`'s (AddHttp) ON PURPOSE. Both carry the request headers a dialect
+// wants — an anthropic-passthrough endpoint expects `x-api-key` and `anthropic-version`, an
+// openai-chat one a bearer — and both take them from core's ModelListHeaders (AddHttp has since
+// 2026-12-15, when `splice add`'s bare bearer was refused by Anthropic). What keeps them apart is
+// the answer, below.
 //
 // IT RETURNS THREE ANSWERS, NOT TWO, AND THAT IS THE WHOLE POINT OF THE TYPE. AddHttp returns null
 // for every throwable, so "nothing is listening" and "that URL does not parse" arrive identical.

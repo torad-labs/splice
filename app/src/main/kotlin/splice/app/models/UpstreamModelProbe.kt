@@ -6,6 +6,7 @@ import splice.app.server.CheckHttp
 import splice.app.server.PoolReadiness
 import splice.core.topology.ProviderConfig
 import splice.core.topology.UpstreamConfig
+import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.Cancellables
 import splice.core.wire.HttpStatus
 import splice.models.list.ListedModel
@@ -35,9 +36,11 @@ internal class UpstreamModelProbe(
     /** Null is a failed sample, distinct from a successful empty list. No credential or response diagnostics leave. */
     suspend fun sample(url: String): List<ListedModel>? = withTimeoutOrNull(timeout.toMillis()) {
         Cancellables.runCatchingBestEffort {
-            val client = http.with(ModelList.headers(provider.dialect, readiness.headers()))
-            val reply = runInterruptible { client("GET", url, null) }
-            if (reply?.status == HttpStatus.OK) ModelList.rows(reply.body) else null
+            val client = http.with(ModelListHeaders.filling(provider.dialect, readiness.headers()))
+            // Asked and read as discovery asks and reads a list: an Anthropic one for its largest page, each dated ID
+            // answering to its undated one too (Dialect.listPage, Dialect.undated). [url] stays the bare one.
+            val reply = runInterruptible { client("GET", provider.dialect.listPage(url), null) }
+            if (reply?.status == HttpStatus.OK) ModelList.rows(reply.body, provider.dialect) else null
         }.getOrNull()
     }
 }

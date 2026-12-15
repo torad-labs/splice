@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.accounts.status.CredentialPresence
+import splice.core.model.ListedWindows
 import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
@@ -19,6 +20,7 @@ import splice.core.topology.AuthKindRegistry
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -81,7 +83,7 @@ internal class AddChecks(
     /** The well-known local runtime endpoints that answer a model list right now, in the order they are probed.
      *  A runtime the operator started elsewhere is not found; it still takes --base-url. */
     fun localEndpoints(): List<String> =
-        LOCAL_RUNTIME_ENDPOINTS.filter { http("GET", "$it/models", null, null)?.status == HTTP_OK }
+        LOCAL_RUNTIME_ENDPOINTS.filter { http("GET", "$it/models", emptyMap(), null)?.status == HTTP_OK }
 
     /** The candidate file must parse as a topology before anyone is asked to sign in. */
     fun parses(text: String): Result<Topology> = Cancellables.runCatchingCancellable { TopologyLoader.parse(text) }
@@ -117,7 +119,7 @@ internal class AddChecks(
     /** Any HTTP answer counts — an unauthenticated 401 still proves the endpoint is there. V4-266: so
      *  the line says that, not the status, which beside a green tick read as a failure (a 403). */
     fun reachable(baseUrl: String): AddCheck {
-        val reply = http("GET", baseUrl, null, null)
+        val reply = http("GET", baseUrl, emptyMap(), null)
         val detail = if (reply != null) "reachable at $baseUrl" else "nothing answers at $baseUrl"
         val silent = AddFinding(AddCause.NO_ANSWER, at = baseUrl).takeIf { reply == null }
         return AddCheck("base url", reply != null, detail, silent)
@@ -136,8 +138,10 @@ internal class AddChecks(
         // or an API-key passthrough endpoint does: the key would fail the first request too.
         val refusesCredential = provider.dialect == Dialect.OPENAI_CHAT || passthrough
         val url = provider.rosterUrl
-        // Asked as `splice models` and the daemon ask it: an Anthropic list for its largest page (Dialect.listPage).
-        val reply = http("GET", provider.dialect.listPage(url), credentials.bearer(provider, key, env), null)
+        // Asked as `splice models` and the daemon ask it: an Anthropic list for its largest page (Dialect.listPage),
+        // with the key where the dialect carries it and the provider's own extra_headers winning (ModelListHeaders).
+        val headers = ModelListHeaders.presenting(provider, credentials.bearer(provider, key, env))
+        val reply = http("GET", provider.dialect.listPage(url), headers, null)
         return when {
             reply == null -> ListedModels.Unreadable(
                 "nothing answers at $url",
@@ -154,8 +158,8 @@ internal class AddChecks(
     }
 
     /** Both envelopes in the wild: `{"data": [...]}` (OpenAI-compatible) and `{"models": [...]}` (the Codex backend,
-     *  which names a row by `slug`). A model [dialect] lists under a dated ID answers to its undated one too, as it
-     *  does in discovery. */
+     *  which names a row by `slug`). A row's window is read under every name discovery reads it by (ListedWindows),
+     *  and a model [dialect] lists under a dated ID answers to its undated one too, as it does in discovery. */
     private fun parsedList(body: String, url: String, dialect: Dialect): ListedModels =
         Cancellables.runCatchingCancellable {
             val root = json.parseToJsonElement(body).jsonObject
@@ -163,8 +167,7 @@ internal class AddChecks(
             val windows = entries.mapNotNull { element ->
                 val row = element.jsonObject
                 val id = rowId(row) ?: return@mapNotNull null
-                val window = (JsonScalars.long(row, "context_length") ?: JsonScalars.long(row, "context_window"))
-                    ?.takeIf { it > 0 } ?: return@mapNotNull null
+                val window = ListedWindows.context(row)?.takeIf { it > 0 } ?: return@mapNotNull null
                 id to window
             }.toMap()
             ListedModels.Listed(entries.mapNotNull { rowId(it.jsonObject) }, windows).undated(dialect)
@@ -208,7 +211,8 @@ internal class AddChecks(
                 },
             )
         }
-        val reply = http("POST", provider.baseUrl.trimEnd('/') + "/chat/completions", bearer, body.toString())
+        val sent = mapOf("Authorization" to "Bearer $bearer")
+        val reply = http("POST", provider.baseUrl.trimEnd('/') + "/chat/completions", sent, body.toString())
         val detail = reply?.let { "HTTP ${it.status} (${it.body.length} bytes)" } ?: "no answer from the endpoint"
         val finding = reply?.let { AddFinding(AddCause.HTTP_STATUS, it.status) } ?: AddFinding(AddCause.NO_ANSWER)
         return AddCheck("live turn", reply?.status == HTTP_OK, detail, finding.takeIf { reply?.status != HTTP_OK })

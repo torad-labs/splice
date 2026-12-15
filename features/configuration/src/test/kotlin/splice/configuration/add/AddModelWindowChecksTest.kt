@@ -15,7 +15,10 @@ import java.nio.file.Path
 class AddModelWindowChecksTest {
     @Test
     fun `every declared row is capped by the provider list, not just the pinned model`(@TempDir home: Path) {
-        listOf("context_length", "context_window").forEach { field -> assertOversizedRowRefused(field, home) }
+        // Under every name discovery reads a window by (ListedWindows): Anthropic states it as max_input_tokens.
+        listOf("context_length", "context_window", "max_context_length", "max_input_tokens").forEach { field ->
+            assertOversizedRowRefused(field, home)
+        }
     }
 
     private fun assertOversizedRowRefused(field: String, home: Path) = UserHome.within(home) {

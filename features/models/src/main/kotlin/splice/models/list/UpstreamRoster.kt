@@ -32,6 +32,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.model.ListedWindows
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelRates
@@ -153,16 +154,8 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         fields = row,
         label = JsonScalars.str(row, "display_name")?.takeIf(String::isNotBlank)
             ?: JsonScalars.str(row, "name").orEmpty(),
-        window = UpstreamWindow(
-            context = JsonScalars.firstLong(
-                row,
-                "context_length",
-                "context_window",
-                "max_context_length",
-                "max_input_tokens",
-            ),
-            maxContext = JsonScalars.firstLong(row, "max_context_window", "max_input_tokens"),
-        ),
+        // The window names are core's (ListedWindows), so `splice add` checks a declared window against the same one.
+        window = UpstreamWindow(context = ListedWindows.context(row), maxContext = ListedWindows.max(row)),
         aliases = strings(row["aliases"]),
         unusable = unusable(row),
         rates = ListedPricing.of(row),

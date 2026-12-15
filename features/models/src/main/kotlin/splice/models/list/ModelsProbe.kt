@@ -6,6 +6,7 @@
 // apply rather than being switched on a provider KEY, because a per-vendor table is the hand-
 // authored list this feature exists to retire. A vendor whose version header differs already
 // declares it in `extra_headers`, and that declaration wins — the same precedence a turn uses.
+// The rule lives in core (ModelListHeaders, 2026-12-15), so `splice add` asks a list with the same headers.
 //
 // A REFUSAL NAMES WHICH REFUSAL IT IS. "The stored credential was rejected" and "splice held no
 // credential to send" are different problems with different fixes, and a 401 alone cannot tell them
@@ -13,8 +14,8 @@
 package splice.models.list
 
 import splice.core.topology.AuthKind
-import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
+import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
@@ -179,11 +180,5 @@ internal class ModelsProbe(
     }
 
     private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> =
-        ModelList.headers(
-            provider,
-            buildMap {
-                if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) bearer?.let { put("x-api-key", it) }
-                bearer?.let { put("Authorization", "Bearer $it") }
-            },
-        )
+        ModelListHeaders.presenting(provider, bearer)
 }

@@ -103,6 +103,28 @@ class AddListedModelsTest {
 
     private val anthropicKey = provider(Dialect.ANTHROPIC_PASSTHROUGH, "https://api.anthropic.test")
 
+    /** Anthropic's list as it gates it: the key read from `x-api-key`, and [version] in `anthropic-version`; anything
+     *  else is refused as Anthropic refuses it. */
+    private fun anthropicRequiring(version: String) = AddHttp { method, url, headers, body ->
+        val sent = headers.mapKeys { (name, _) -> name.lowercase() }
+        if (sent["x-api-key"] == "synthetic-key" && sent["anthropic-version"] == version) {
+            anthropicList(method, url, headers, body)
+        } else {
+            AddHttpReply(401, """{"type":"error","error":{"type":"authentication_error"}}""")
+        }
+    }
+
+    @Test
+    fun `an anthropic list is asked with the key and version Anthropic wants, the provider's own version winning`() {
+        val defaults = AddChecks(TerminalOutput { }, anthropicRequiring("2023-06-01"))
+        val asked = defaults.modelsListed(listOf("claude-haiku-4-5"), defaults.listedModels(anthropicKey, "a", env))
+        assertTrue(asked.ok, asked.detail)
+        val pinned = anthropicKey.copy(extraHeaders = mapOf("anthropic-version" to "2099-01-01"))
+        val own = AddChecks(TerminalOutput { }, anthropicRequiring("2099-01-01"))
+        val pinnedAsked = own.modelsListed(listOf("claude-haiku-4-5"), own.listedModels(pinned, "a", env))
+        assertTrue(pinnedAsked.ok, pinnedAsked.detail)
+    }
+
     private fun anthropicVerdict(model: String): AddCheck {
         val checks = AddChecks(TerminalOutput { }, anthropicList)
         return checks.modelsListed(listOf(model), checks.listedModels(anthropicKey, "anthropic", env))

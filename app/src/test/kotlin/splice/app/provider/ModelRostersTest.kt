@@ -3,12 +3,14 @@
 // temporary state directory, because surviving a restart is the cache's whole job.
 package splice.app.provider
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.HeadModelsSource
+import splice.app.roster.HeldBeat
 import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
@@ -134,6 +136,58 @@ class ModelRostersTest {
             val stuck = lines.single { it.startsWith("[stuck] models:") }
             assertTrue(stuck.startsWith("[stuck] models: no answer within") && "(asked at $LIST_URL)" in stuck, stuck)
         }
+
+    @Test
+    fun `an endpoint that did not answer is asked again a beat later, then less often, until it answers`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val answers = ArrayDeque<Discovery>(
+            listOf(
+                Discovery.Unavailable(LIST_URL, "HTTP 503"),
+                Discovery.Unavailable(LIST_URL, "HTTP 503"),
+                Discovery.Found(LIST_URL, chat),
+            ),
+        )
+        val beat = HeldBeat()
+        val rosters = heldRosters(tmp, beat) {
+            synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
+        }
+        val heads = mapOf("xai" to provider)
+        rosters.resolve(heads)
+        val loop = launch { rosters.start(this, heads).join() }
+        assertEquals(10_000L, beat.waiting(), "a missed endpoint is asked again one short beat later")
+        assertEquals(20_000L, beat.beat(), "missed again, it waits twice as long")
+        assertEquals(emptyList<DiscoveredModel>(), rosters.forHead("xai"))
+        assertEquals(870_000L, beat.beat(), "once it answers, the next ask is the refresh")
+        assertEquals(chat.map { it.id }, rosters.forHead("xai").map { it.id })
+        loop.cancel()
+    }
+
+    @Test
+    fun `an endpoint that stays down is asked a handful of times, then once per refresh`(@TempDir tmp: Path) =
+        runBlocking {
+            val beat = HeldBeat()
+            val rosters = heldRosters(tmp, beat) { Discovery.Unavailable(LIST_URL, "HTTP 503") }
+            val heads = mapOf("xai" to provider)
+            rosters.resolve(heads)
+            val loop = launch { rosters.start(this, heads).join() }
+            val waits = listOf(beat.waiting()) + List(8) { beat.beat() }
+            assertEquals(
+                listOf(10_000L, 20_000L, 40_000L, 80_000L, 160_000L, 320_000L, 270_000L, 900_000L, 900_000L),
+                waits,
+                "the retries double until the refresh, which asks every head, takes them over",
+            )
+            loop.cancel()
+        }
+
+    private fun heldRosters(tmp: Path, beat: HeldBeat, answer: () -> Discovery) = ModelRosters(
+        StatePaths(baseOverride = tmp),
+        log,
+        HeadModelsSource { _, _ -> answer() },
+        deadline = 5.seconds,
+        ticker = beat,
+        credentialTicker = HeldBeat(),
+    )
 
     @Test
     fun `a source that throws is that head's no-answer, never a failed start`(@TempDir tmp: Path) = runBlocking {

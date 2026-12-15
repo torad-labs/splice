@@ -61,9 +61,10 @@ internal class HeldBeat : Ticker {
     /** The interval the loop asked to wait, once it waits. */
     suspend fun waiting(): Long = waiting.receive()
 
-    suspend fun beat() {
+    /** Beats once and returns the interval the loop asks to wait next, once it waits again. */
+    suspend fun beat(): Long {
         beats.send(true)
-        waiting.receive()
+        return waiting.receive()
     }
 }
 

@@ -43,4 +43,24 @@ class PooledClientModelTest {
         assertEquals(mapOf("claude-sonnet-4-6" to "bonsai-a"), pooled.presented.overrides)
         assertEquals(131_072, pooled.contextWindowFor("bonsai-b"))
     }
+
+    @Test
+    fun `a published id that renders another declared row does not take this row's Claude model`() {
+        val haiku = ModelEntry("bonsai-2-9b", contextWindow = 65_536, clientModel = "claude-haiku-4-5")
+        val two = provider.copy(models = provider.models + haiku)
+        val live = listOf(
+            DiscoveredModel("bonsai-x", aliases = listOf("bonsai-2-27b", "bonsai-2-9b")),
+            DiscoveredModel("bonsai-y", aliases = listOf("bonsai-2-9b")),
+        )
+        val pooled = two.catalogFor(
+            GatewayProviderRoute("box", two, publishedOnly = true).selection,
+            discovered = live,
+            liveDiscovered = live,
+            publishedOnly = true,
+        )
+        assertEquals(
+            mapOf("claude-sonnet-4-6" to "bonsai-x", "claude-haiku-4-5" to "bonsai-y"),
+            pooled.presented.overrides,
+        )
+    }
 }

@@ -34,6 +34,24 @@ Relative to `/api/gym/requests/v1/episodes`:
   Launcher exit or incarnation mismatch retires the grant too. There is **no revocation
   terminal**. EOF without a terminal is incomplete, not evidence of the reason.
 
+### Who runs Gym
+
+At enrollment, `GymLauncher` validates an **already-running** local process. It checks liveness,
+the OS user and the process incarnation (`startInstant()`). Splice does not launch Gym or deliver
+the binding, proof or headers to it.
+
+`native_chat` requires both of these external components:
+
+* An independently trusted local supervisor holds the management key (`Door.MANAGEMENT_KEY`)
+  out of band. It enrolls the episode, passes only the short-lived episode binding and proof to
+  the actor, reads the stream and closes or revokes the episode. **Never give Gym the management
+  key.**
+* A compatible Gym caller sends the correlation headers on each request, and its receiver
+  consumes the stream relayed by the supervisor.
+
+Neither Splice's `/door` launcher nor stock Gym provides these components. A `/door` `messages`
+launch does **not** enroll, bind or cover `native_chat`.
+
 ### Binding and inference
 
 Both supported paths require an exact, single copy of each of these local headers:

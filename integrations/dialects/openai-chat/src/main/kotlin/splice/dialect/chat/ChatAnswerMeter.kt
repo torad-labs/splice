@@ -55,7 +55,10 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
             return ServedTokens(read.inputTokens, read.cachedTokens, read.outputTokens)
         }
 
+    @Volatile
     private var sawChoice = false
+
+    @Volatile
     private var invalid = false
 
     override val validAnswer: Boolean get() = sawChoice && !invalid

@@ -26,7 +26,8 @@ class GymRoutesTest {
         @TempDir home: Path,
     ) = GymServer(home).run {
         val episode = GymClient(this, "responses")
-        send(request(API, key), episode.form, 401)
+        listOf(key, console).forEach { send(request(API, it), episode.form, 401) }
+        send(request(API), episode.form.padEnd(16 * 1024 + 1), 400)
         send(request(API), episode.form.dropLast(1) + ""","extra":1}""", 400)
         send(request(API), episode.form.dropLast(1) + ""","ingress":"lan"}""", 400)
         val daemon = ProcessHandle.current().pid().toString()
@@ -35,9 +36,11 @@ class GymRoutesTest {
         assertEquals("false", grant.text("supported"))
         assertEquals("unsupported_ingress", grant.text("reason"))
         send(request(API), episode.form, 409)
-        send(request("${episode.path}/stream", key), status = 401)
-        send(request("${episode.path}/close", key), "", 401)
-        send(request(episode.path, key).DELETE(), status = 401)
+        listOf(key, console).forEach { token ->
+            send(request("${episode.path}/stream", token), status = 401)
+            send(request("${episode.path}/close", token), "", 401)
+            send(request(episode.path, token).DELETE(), status = 401)
+        }
         val only = episode.close().single()
         assertEquals("unsupported", only.text("coverage"))
         assertEquals("0", only.text("upstream_count"))
@@ -80,6 +83,24 @@ class GymRoutesTest {
         assertEquals("ok", rows[2].text("outcome"))
         privacy(this, episode, rows)
     }
+
+    @Test
+    fun `delegated inference succeeds but cannot use the target person's native grant`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            assertEquals("true", episode.enroll().text("supported"))
+            val form = """{"person":"service@example.invalid","kind":"service","allowed_targets":["$PERSON"]}"""
+            val issued = send(request("/server/api/keys", key, listen), form, 201)
+            val service = Json.parseToJsonElement(issued).jsonObject.text("key")
+            val delegated = episode.native()
+                .setHeader("Authorization", "Bearer $service")
+                .header("X-Splice-On-Behalf-Of", PERSON)
+            assertTrue("answer-sentinel" in send(delegated, CHAT_BODY))
+            val rows = episode.close()
+            assertEquals("complete", rows.single().text("coverage"))
+            assertEquals("0", rows.single().text("request_count"))
+            privacy(this, episode, rows)
+        }
 
     @Test
     fun `a native throttle ends the first request and the client retry starts a fresh turn`(@TempDir home: Path) =

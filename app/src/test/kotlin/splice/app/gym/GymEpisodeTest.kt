@@ -2,8 +2,10 @@ package splice.app.gym
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -45,7 +47,7 @@ class GymEpisodeTest {
     }
 
     @Test
-    fun `revocation waits for the one released write and erases queued facts including a seal`() = episode { stream ->
+    fun `revocation cancels a blocked write and erases queued facts including a seal`() = episode { stream ->
         val output = StringBuilder()
         val turn = checkNotNull(stream.begin(request()))
         turn.completed(GymOutcome.OK, ObservedUsage(4, 2, 0, 0))
@@ -58,15 +60,13 @@ class GymEpisodeTest {
             }
         }
         val ack = async(start = CoroutineStart.UNDISPATCHED) { stream.revoke()?.await() }
-        assertFalse(ack.isCompleted)
-        resume.complete(Unit)
         ack.await()
         val atAck = output.toString()
+        resume.complete(Unit)
         turn.upstream(GymTransport.HTTP, 200, 0)
         pump.await()
         assertEquals(atAck, output.toString())
-        assertEquals(1, atAck.trim().lines().size)
-        assertFalse("terminal" in atAck || "turn_complete" in atAck)
+        assertEquals("", atAck)
     }
 
     @Test
@@ -81,7 +81,7 @@ class GymEpisodeTest {
 
             override suspend fun finish() {
                 flushing.complete(Unit)
-                flushed.await()
+                withContext(NonCancellable) { flushed.await() }
             }
         }
         val pump = async(start = CoroutineStart.UNDISPATCHED) { stream.pump(sink) }
@@ -92,6 +92,42 @@ class GymEpisodeTest {
         ack.await()
         pump.await()
         assertTrue(output.isEmpty())
+    }
+
+    @Test
+    fun `revoking a reserved subscription waits for empty framing before acknowledgement`() = episode { stream ->
+        checkNotNull(stream.begin(request())).completed(GymOutcome.OK, null)
+        stream.close()
+        val ack = async(start = CoroutineStart.UNDISPATCHED) { stream.revoke()?.await() }
+        assertFalse(ack.isCompleted)
+        val output = StringBuilder()
+        val sink = object : GymWrite {
+            override suspend fun invoke(line: ByteArray) {
+                output.append(line.decodeToString())
+            }
+
+            override suspend fun finish() {
+                assertFalse(ack.isCompleted)
+                output.append("EOF")
+            }
+        }
+        stream.pump(sink)
+        ack.await()
+        assertEquals("EOF", output.toString())
+    }
+
+    @Test
+    fun `a failed response before body startup releases revocation and forbids late framing`() = episode { stream ->
+        val ack = async(start = CoroutineStart.UNDISPATCHED) { stream.revoke()?.await() }
+        stream.responseEnded()
+        ack.await()
+        val sink = object : GymWrite {
+            override suspend fun invoke(line: ByteArray): Unit = error("late data")
+
+            override suspend fun finish(): Unit = error("late framing")
+        }
+        stream.pump(sink)
+        assertNull(stream.begin(request()))
     }
 
     @Test
@@ -135,8 +171,8 @@ class GymEpisodeTest {
             val launcher = checkNotNull(GymLauncher.Capture.of(process.pid()))
             val stream = GymStream(request().id, request().id, request().id)
             val episode = GymEpisode(stream, launcher, 2, null)
-            assertTrue(episode.subscribe())
-            assertFalse(episode.subscribe())
+            checkNotNull(episode.subscribe())
+            assertNull(episode.subscribe())
             withTimeout(10_000) { block(episode) }
         } finally {
             process.destroyForcibly().waitFor()

@@ -26,7 +26,7 @@ public class NativeGym internal constructor(
     private val clock: Clock,
 ) {
     @Volatile
-    public var admission: NativeGymAdmission? = null
+    internal var admission: NativeGymAdmission? = null
 
     public suspend fun allowed(binding: GymPrincipal): Boolean {
         if (!recognized(binding)) return false

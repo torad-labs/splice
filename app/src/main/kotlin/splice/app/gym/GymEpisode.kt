@@ -22,7 +22,6 @@ internal class GymEpisode(
     private val delivery = GymDelivery(this, capacity)
     private val settled = CompletableDeferred<Unit>()
     private val seen = mutableSetOf<String>()
-    private var subscribed = false
     private var revoked = false
     private var closing = false
     private var sealed = false
@@ -123,11 +122,9 @@ internal class GymEpisode(
     }
 
     @Synchronized
-    fun subscribe(): Boolean {
-        if (subscribed || !live()) return false
-        subscribed = true
-        return true
-    }
+    fun subscribe(): Deferred<Unit>? = if (live()) delivery.subscribe() else null
+
+    fun responseEnded() = delivery.responseEnded()
 
     private fun terminal(): GymTicket {
         val coverage = when {

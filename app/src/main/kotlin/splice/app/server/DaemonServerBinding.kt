@@ -16,6 +16,7 @@ import splice.server.ServerReach
 import splice.server.TeamGateway
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
+import splice.server.caller.NativeGymAdmission
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
@@ -28,6 +29,7 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
+    val gym: NativeGymAdmission,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */
@@ -51,7 +53,7 @@ internal class DaemonServerBinding(
         val folder = stateDir.resolve(SERVER_STATE)
         val env = EnvReader(System::getenv)
         val io = ProcessDispatchers().io()
-        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted)
+        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted, attached.gym)
         ServerBackupStore(
             topology.server.backup,
             folder,

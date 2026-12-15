@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import splice.app.Daemon
 import splice.app.cli.server.ServerCommand
+import splice.app.control.mount.ConsoleKey
 import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
@@ -45,6 +46,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
     val listen = TestPorts.reserve()
     private val paths = StatePaths(baseOverride = home.resolve("state"), envReader = EnvReader { null })
     val mgmt = MgmtKey(paths).get()
+    val console = ConsoleKey(MgmtKey(paths)).get()
     val client: HttpClient = HttpClient.newHttpClient()
     lateinit var key: String
     val launcher: Process = ProcessBuilder("sleep", "180").start()

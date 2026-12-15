@@ -32,10 +32,7 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
         }
         val stream = GymStream(binding.run, binding.episode, epoch)
         val episode = GymEpisode(stream, launcher, binding.capacity, reason)
-        val grant = GymGrant(binding, episode)
-        if (!install(grant, launcher)) return null
-        if (reason == null && binding.ingress == NATIVE) server?.admission = this
-        return grant
+        return GymGrant(binding, episode).takeIf { install(it, launcher) }
     }
 
     private suspend fun nativeReason(binding: GymEnrollment, server: NativeGym?): String? = when {

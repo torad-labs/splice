@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.server.ChatBoxServer
+import splice.core.client.FOREGROUND_OWNER_ENV
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
@@ -106,6 +107,67 @@ class GymLifecycleTest {
                 send(request(episode.path).DELETE())
                 send(episode.native(2), CHAT_BODY)
                 assertNull(input.readLine())
+            }
+        }
+
+    @Test
+    fun `a consumer leaving midstream retires the grant without sealing it`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            episode.enroll()
+            send(episode.native(), CHAT_BODY)
+            episode.stream().use { input ->
+                val kinds = List(3) { Json.parseToJsonElement(input.readLine()).jsonObject.text("kind") }
+                assertEquals(listOf("request", "upstream", "turn_complete"), kinds)
+            }
+            val get = request("${episode.path}/stream").build()
+            runBlocking {
+                withTimeout(10_000) {
+                    while (true) {
+                        val status = client.send(get, HttpResponse.BodyHandlers.discarding()).statusCode()
+                        if (status == 404) break
+                        assertEquals(409, status)
+                        delay(READINESS_POLL_MS)
+                    }
+                }
+            }
+            assertTrue("answer-sentinel" in send(episode.native(2), CHAT_BODY))
+            send(request("${episode.path}/close"), "", 404)
+        }
+
+    @Test
+    fun `live server stop and start keeps the enrolled native session`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            assertEquals("true", episode.enroll().text("supported"))
+            send(episode.native(), CHAT_BODY)
+            val stop = send(request("/api/server/stop"), "{}")
+            assertEquals("true", Json.parseToJsonElement(stop).jsonObject.text("stopped"))
+            val start = send(request("/api/server/start"), "{}")
+            assertEquals("true", Json.parseToJsonElement(start).jsonObject.text("started"))
+            assertTrue("answer-sentinel" in send(episode.native(2), CHAT_BODY))
+            val rows = episode.close()
+            val ends = rows.filter { it.text("kind") == "turn_complete" }
+            assertEquals(listOf("1", "2"), ends.map { it.text("attempt") })
+            assertEquals(listOf("ok", "ok"), ends.map { it.text("outcome") })
+            assertEquals("complete", rows.last().text("coverage"))
+        }
+
+    @Test
+    fun `a native enrollment cannot borrow a stored launch owner from another process`(@TempDir home: Path) =
+        GymServer(home).run {
+            val owner = launch().text(FOREGROUND_OWNER_ENV)
+            val episode = GymClient(this)
+            val other = ProcessBuilder("sleep", "60").start()
+            try {
+                val form = episode.form.replace(episode.owner, owner)
+                    .replace("\"launcher_pid\":${launcher.pid()}", "\"launcher_pid\":${other.pid()}")
+                val denied = enroll(form)
+                assertEquals("false", denied.text("supported"))
+                assertEquals("owner_mismatch", denied.text("reason"))
+                assertEquals("unsupported", episode.close().single().text("coverage"))
+            } finally {
+                other.destroyForcibly().waitFor()
             }
         }
 

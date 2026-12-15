@@ -72,9 +72,15 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
 
     private suspend fun stream(call: ApplicationCall) {
         val episode = grants.find(call.parameters[EPISODE].orEmpty()) ?: return missing(call)
-        if (!episode.subscribe()) return error(call, HttpStatusCode.Conflict, "stream_unavailable")
-        call.response.header(HttpHeaders.CacheControl, "no-store")
-        call.respond(GymContent(call, episode, grants))
+        val drained = episode.subscribe() ?: return error(call, HttpStatusCode.Conflict, "stream_unavailable")
+        try {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respond(GymContent(call, episode, grants))
+            drained.await()
+        } finally {
+            grants.retire(episode.stream.episode)
+            episode.responseEnded()
+        }
     }
 
     private suspend fun close(call: ApplicationCall) {
@@ -131,8 +137,6 @@ private class GymContent(
             }
         } catch (closed: IOException) {
             HandledFailures.record("gym.stream_closed", closed)
-        } finally {
-            grants.retire(episode.stream.episode)
         }
     }
 }

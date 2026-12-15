@@ -15,7 +15,7 @@ internal object GymTurnEnd {
         val outcome = when {
             tag == OutcomeTag.OK.wire -> GymOutcome.OK
             tag in empty -> GymOutcome.EMPTY
-            OutcomeTags.isStopped(tag) || tag == OutcomeTag.CANCELLED.wire -> GymOutcome.STOPPED
+            OutcomeTags.isStopped(tag) -> GymOutcome.STOPPED
             else -> GymOutcome.ERROR
         }
         request.completed(outcome, usage(counts))

@@ -355,6 +355,7 @@ internal class ControlPlane(
         srv.ports.compaction = compactionInstructions
         srv.ports.claudeLogins = claudeLogin.owner
         srv.ports.serverMode = serverMode
+        serverMode?.bindGym(srv.ports.gym)
         srv.ports.desktop = desktop
         srv.ports.gatewayBooks = splice.app.control.GatewayBooksSource { desktop?.books().orEmpty() }
         srv.ports.modes = modes

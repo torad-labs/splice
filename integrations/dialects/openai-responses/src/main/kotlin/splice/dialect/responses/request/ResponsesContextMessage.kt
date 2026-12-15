@@ -23,7 +23,7 @@ public object ResponsesContextMessage {
     public fun item(text: String): JsonObject = buildJsonObject {
         put("type", "message")
         put("role", "developer")
-        put(CONTENT, text)
+        put("content", text)
     }
 
     public fun isContext(item: JsonObject?): Boolean =
@@ -45,7 +45,7 @@ public object ResponsesContextMessage {
         val kept = items.filter { item ->
             val message = item as? JsonObject
             if (message == null || !isContext(message)) return@filter true
-            val content = message[CONTENT]
+            val content = message["content"]
             val repeat = content == previous
             previous = content
             if (repeat) dropped = true
@@ -54,5 +54,3 @@ public object ResponsesContextMessage {
         return if (dropped) JsonArray(kept) else items
     }
 }
-
-private const val CONTENT = "content"

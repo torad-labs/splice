@@ -99,6 +99,8 @@ heads.*.rates.*.ultrafast_output
 heads.*.system_prompt	
 heads.*.system_prompt_file	
 heads.*.system_prompt_mode	append,replace,strip
+heads.*.system_prompt_strip	
+heads.*.system_prompt_strip_file	
 launch	
 launch.profiles	
 launch.profiles.*.claude_json	
@@ -233,6 +235,8 @@ providers.*.served_window.url
 providers.*.system_prompt	
 providers.*.system_prompt_file	
 providers.*.system_prompt_mode	append,replace,strip
+providers.*.system_prompt_strip	
+providers.*.system_prompt_strip_file	
 providers.*.upstreams	
 providers.*.upstreams[].health_path	
 providers.*.upstreams[].name	

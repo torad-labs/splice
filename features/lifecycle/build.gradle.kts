@@ -61,3 +61,24 @@ val buildSeatdExchange by tasks.registering(Exec::class) {
     )
 }
 tasks.processResources { from(buildSeatdExchange) }
+
+// Cross-compile both Linux targets on either build host. The actor travels only on the existing
+// test-fixtures edge (including :app tests), never via processResources or the runtime classpath.
+val gymSources = layout.projectDirectory.dir("src/native/gym-supervisor")
+val gymResources = layout.buildDirectory.dir("generated/gym-supervisor")
+val gymTestResources = layout.buildDirectory.dir("generated/gym-supervisor-test")
+val buildGymSupervisor = tasks.register<Exec>("buildGymSupervisor") {
+    mustRunAfter(buildSeatdExchange) // Share the checksum-verified compiler cache, not simultaneous downloads.
+    inputs.dir(gymSources)
+    outputs.dirs(gymResources, gymTestResources)
+    commandLine(
+        "bash",
+        gymSources.file("build.sh").asFile,
+        gymResources.get().asFile,
+        exchangeCompiler.get().metadata.installationPath.asFile,
+        layout.buildDirectory.dir("zig-toolchain").get().asFile,
+        gymTestResources.get().asFile,
+    )
+}
+sourceSets.main { resources.srcDir(files(gymResources).builtBy(buildGymSupervisor)) }
+sourceSets.testFixtures { resources.srcDir(files(gymTestResources).builtBy(buildGymSupervisor)) }

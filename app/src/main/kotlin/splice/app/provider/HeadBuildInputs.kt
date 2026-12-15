@@ -15,6 +15,7 @@ import splice.app.provider.local.LocalProbeInputs
 import splice.app.provider.local.LocalRosterWindows
 import splice.app.provider.local.LocalRowsCheck
 import splice.core.config.ConfigService
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.SpliceConfig
 import splice.core.model.DiscoveredModel
 import splice.core.model.HeadDiscoveredModels
@@ -22,7 +23,9 @@ import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
+import splice.core.topology.Topology
 import splice.core.topology.gateway.GatewayProviderRoute
+import splice.core.topology.gateway.HeadFallbacks
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
@@ -118,13 +121,14 @@ internal class HeadBuildInputs(
 
     /** A local runtime that answers again, or serves a model it did not at boot, moves the head's window with it
      *  (#399): the rows it serves now replace the ones held, only when they differ and only when it listed them.
-     *  A runtime that is down or lists nothing keeps the window in force. Blocking network: never on a request
-     *  thread. */
-    internal fun refreshLocalModels(key: String, head: HeadConfig, provider: ProviderConfig) {
-        if (!provider.isLocal || provider.baseUrl.isBlank()) return
+     *  A runtime that is down or lists nothing keeps the window in force. Whether the rows moved: the gateway's
+     *  provider of the same key reads them too, and the daemon publishes its catalog again when they do. Blocking
+     *  network: never on a request thread. */
+    internal fun refreshLocalModels(key: String, head: HeadConfig, provider: ProviderConfig): Boolean {
+        if (!provider.isLocal || provider.baseUrl.isBlank()) return false
         val effective = head.servedOn(provider)
-        val found = askRuntime(key, effective, provider, config.getConfig(key)) as? LocalRowsCheck.Checked ?: return
-        localModels.update(key, found.models)
+        val found = askRuntime(key, effective, provider, config.getConfig(key)) as? LocalRowsCheck.Checked
+        return found != null && localModels.update(key, found.models)
     }
 
     /** Resolve one head's build inputs against ITS OWN effective config. Heads share a single
@@ -148,6 +152,17 @@ internal class HeadBuildInputs(
     /** A gateway route has a provider layer but no head on which legacy port or pin knobs can act. */
     internal fun gatewayContext(key: String, route: GatewayProviderRoute, layer: String): ProviderBuild =
         build(Inputs(key, route.selection, route.provider, config.getConfig(layer), layer))
+
+    /** The catalog [gatewayContext] gives [build]'s provider when splice.toml reads [declared], as the one derivation
+     *  its boot and the window re-read (TopologyWindows) both reach; null once the file no longer declares it. */
+    internal fun servedCatalog(build: ProviderBuild, declared: Topology): ModelCatalog? {
+        val name = build.head.provider
+        val route = HeadFallbacks(declared).routes()[name] ?: return null
+        val layer = "$PROVIDER_LAYER_PREFIX$name"
+        val inputs = Inputs(build.key, route.selection, route.provider, config.getConfig(layer), layer)
+        val served = servedWindows.applied(name, build.key, inputs.provider)
+        return inputs.catalog(served, modelSource(build.key, inputs.head, inputs.provider))
+    }
 
     private fun headInputs(
         key: String,
@@ -250,15 +265,6 @@ internal class HeadBuildInputs(
         val served = servedWindows.applied(head.provider, key, inputs.provider)
         return inputs.catalog(served, modelSource(key, inputs.head, served))
     }
-
-    /** The provider head [key]'s turns dial — the legacy knob remap applied exactly as
-     *  [providerContext] applies it — so discovery asks the endpoint the head will actually use. */
-    internal fun effectiveProvider(
-        key: String,
-        providerCfg: ProviderConfig,
-        legacyKnobsGovern: Boolean = true,
-    ): ProviderConfig =
-        if (legacyKnobsGovern) resolveProviderConfig(providerCfg, config.getConfig(key)) else providerCfg
 
     /** V4-116: is the MID-OUTPUT STALL RE-ANCHOR tier armed for THIS head?
      *

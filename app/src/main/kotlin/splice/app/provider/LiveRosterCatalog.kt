@@ -7,6 +7,12 @@ import splice.core.model.ModelCatalog
 import splice.core.model.PublishedRates
 import splice.core.model.RateTable
 
+/** Told once a window in force moved: an edit to splice.toml re-read (TopologyWindows), or the rows a local runtime
+ *  serves (HeadBuildInputs.refreshLocalModels). */
+internal fun interface WindowsMoved {
+    fun moved()
+}
+
 /** The same provider/head join as boot, cached until an input changes: the roster, the declared windows, or the
  *  price table in use, which a row with no card of its own takes its price from. No endpoint or disk I/O here. */
 internal class LiveRosterCatalog(

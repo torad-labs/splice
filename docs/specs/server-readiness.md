@@ -52,13 +52,12 @@ configured model. Do not compare generation numbers across daemon restarts.
 
 ## Native OpenAI routes on a pool
 
-For a provider with a live pool, native `/v1/models` and model lookup read these same observations, in pool then
-upstream row order, considering checked-healthy members only. The first original upstream row for each ID supplies its
-public fields. When all members are down, Chat, list, and lookup return 503 naming the upstreams, with
-`Retry-After`. Otherwise, no known current roster returns 503 with `Retry-After`; a known union with no rows
-returns an empty list. Lookup of an absent ID returns 404 when all ready member rosters are known, or
-503 with `Retry-After` when coverage is incomplete. Providers without a pool, or with model discovery explicitly
-disabled, keep their native metadata relay.
+Native `/v1/models` and model lookup list the provider's rows of the model catalog the door serves (Dec 15, 2026; they
+used to answer these observations' rows, or relay the provider server's own list). For a provider with a live pool
+they keep the rows a checked-healthy member lists now, which are the ones Chat can be placed on. When all members are
+down, Chat, list, and lookup return 503 naming the upstreams, with `Retry-After`. Otherwise, no known current roster
+returns 503 with `Retry-After`; a known roster listing none of the catalog's rows returns an empty list. Lookup of an
+ID the list doesn't hold returns 404.
 
 After the normal grant and model-independent admission checks, pooled Chat first takes a place against
 `inflight_total` and then a refundable `inflight_per_person` place for the effective person (the target on a

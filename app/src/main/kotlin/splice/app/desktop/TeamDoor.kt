@@ -89,6 +89,11 @@ internal class TeamDoor : TeamGateway {
         JsonReply(HttpStatusCode.OK, DoorCatalog(lineup).discovery().toString()).send(call)
     }
 
+    override suspend fun providerModels(serves: ProviderFilter): List<JsonObject>? {
+        val open = opened ?: return null
+        return DoorCatalog(open.providers.lineup().serving { open.allows(it, serves) }).forwarded
+    }
+
     /** [call]'s body as a JSON object, under the widest bound a served provider takes; null once [call] is answered. */
     private suspend fun read(call: ApplicationCall, voice: RefusalVoice, lineup: DesktopLineup): JsonObject? {
         val widest = lineup.providers.maxByOrNull { it.maxRequestBytes }

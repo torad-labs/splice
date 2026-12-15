@@ -116,8 +116,9 @@ internal class ServerOpenAiPoolTest {
         assertEquals(listOf(false, true), pool.readings().map { it.healthy })
         // The server counts the completion out once its answer is written, which can be just after the client reads it.
         rig.await("an ended completion is in flight nowhere") { pool.readings().all { it.inflight == 0 } }
-        // The models list is asked where a completion would be.
-        assertEquals(BOX_MODELS, rig.models(key).body())
+        // The models list is the door's catalog of the provider, whichever of its servers is up.
+        val listed = Json.parseToJsonElement(rig.models(key).body()).jsonObject.getValue("data").jsonArray
+        assertEquals(catalogRows, listed.map { it.jsonObject })
     }
 
     @Test

@@ -7,6 +7,7 @@
 package splice.server
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.serialization.json.JsonObject
 import splice.share.RefusalVoice
 
 /** The gateway the team listener serves a team's turns on. */
@@ -27,6 +28,12 @@ public interface TeamGateway {
     /** The models a person may pick, as a gateway client's `GET /v1/models` reads them: those of the providers
      *  [serves] says this server serves and this person may use. */
     public suspend fun models(call: ApplicationCall, voice: RefusalVoice, serves: ProviderFilter)
+
+    /** The models of the one provider [serves] names, as an OpenAI-style client lists them on that provider's own
+     *  route (`GET /<command>/v1/models`, OpenAiRoute): the rows of the catalog the door serves for it, each a row of
+     *  both list shapes, by the id that route sends on to the provider's server, which gets a request's body as it
+     *  came. Empty while the door serves that provider no model; null while the door is not open. */
+    public suspend fun providerModels(serves: ProviderFilter): List<JsonObject>? = null
 }
 
 /** Whether a provider, by its key and every name an operator may call it (its key, and the command or key of a head

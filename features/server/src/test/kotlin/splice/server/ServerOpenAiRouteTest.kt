@@ -6,6 +6,7 @@ package splice.server
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -68,17 +69,36 @@ internal class ServerOpenAiRouteTest {
     }
 
     @Test
-    fun `the models list is the provider server's own, asked with the provider's key and never the person's`() {
+    fun `the models list is the door's catalog of the command's provider, which an OpenAI or Anthropic SDK reads`() {
         val rig = serve()
         val key = rig.keyFor("ola@example.com")
         val listed = rig.models(key)
-        assertEquals(200, listed.statusCode())
-        assertEquals(BOX_MODELS, listed.body())
-        val asked = box.asked.single()
-        assertEquals("/v1/models", asked.path)
-        assertEquals("Bearer $BOX_KEY", asked.headers["authorization"])
-        assertEquals("blue", asked.headers["x-box-team"])
-        assertFalse(asked.headers.values.any { key in it }, "the person's key stays on this machine")
+        assertEquals(200, listed.statusCode(), listed.body())
+        assertEquals("application/json", listed.headers().firstValue("content-type").get().substringBefore(';'))
+        val body = Json.parseToJsonElement(listed.body()).jsonObject
+        // OpenAI's SDKs read `object` and `data`; Anthropic's read `data`, `has_more`, `first_id` and `last_id`.
+        assertEquals("list", text(body, "object"))
+        assertEquals(catalogRows, body.getValue("data").jsonArray.map { it.jsonObject })
+        assertEquals(false, body.getValue("has_more").jsonPrimitive.boolean)
+        assertEquals("team-model", text(body, "first_id"))
+        assertEquals("team/coder-32b", text(body, "last_id"))
+        assertTrue(box.asked.isEmpty(), "the list is the door's, never the provider server's")
+
+        // A model the list holds is one a completion on this route runs, sent on by the id it is listed by.
+        val completed = rig.chat(key, CHAT)
+        assertEquals(200, completed.statusCode(), completed.body())
+        val sent = Json.parseToJsonElement(box.asked.single().body).jsonObject
+        assertEquals(body.getValue("first_id"), sent.getValue("model"))
+    }
+
+    @Test
+    fun `before the door has published its catalog the models list is refused 503 in OpenAI's shape`() {
+        val rig = serve()
+        rig.catalog.rows = null
+        val refused = rig.models(rig.keyFor("ola@example.com"))
+        assertEquals(503, refused.statusCode(), refused.body())
+        assertTrue("not published" in text(openAiError(refused), "message"), refused.body())
+        assertTrue(box.asked.isEmpty())
     }
 
     @Test

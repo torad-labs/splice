@@ -1,12 +1,14 @@
 // What the OpenAI route's tests stand on (docs/specs/server-mode.md, F4, openai-route): a scripted server in the
-// provider's place that speaks OpenAI's chat API, a head that answers Claude Code's own routes, and server mode opened
-// over both the way the daemon opens it (ServerRig). The chat dialect's part (what a request goes on as, and how its
-// stream is read) is the daemon's to bring, so here it is stood in for by the plainest one that can be told apart on
-// the wire.
+// provider's place that speaks OpenAI's chat API, a head that answers Claude Code's own routes, the door's model
+// catalog the route lists, and server mode opened over them the way the daemon opens it (ServerRig). The chat
+// dialect's part (what a request goes on as, and how its stream is read) is the daemon's to bring, so here it is stood
+// in for by the plainest one that can be told apart on the wire, and what the catalog holds is the daemon's to build
+// (its own tests).
 package splice.server
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +24,8 @@ import splice.core.topology.ServerLimits
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.ServedNoticeText
 import splice.core.util.LogSink
+import splice.core.wire.HttpStatus
+import splice.share.RefusalVoice
 import splice.share.StreamEdit
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
@@ -80,9 +84,6 @@ internal class ScriptedBox(private val name: String) {
     /** While set, a completion is hung up on with nothing answered. */
     @Volatile var hangsUp = false
 
-    /** The status the models list is refused with; null answers it. */
-    @Volatile var listRefuses: Int? = null
-
     /** Headers of the server's own on every answer it gives, a refusal included: a cookie, a request id. */
     @Volatile var replies: Map<String, String> = emptyMap()
 
@@ -110,10 +111,7 @@ internal class ScriptedBox(private val name: String) {
         if (exchange.requestURI.path.endsWith("/models")) models(exchange) else completion(exchange, body)
     }
 
-    private fun models(exchange: HttpExchange) {
-        val refused = listRefuses
-        if (refused == null) whole(exchange, BOX_MODELS) else whole(exchange, said(refused), refused)
-    }
+    private fun models(exchange: HttpExchange) = whole(exchange, BOX_MODELS)
 
     private fun completion(exchange: HttpExchange, body: String) {
         prefill?.await(GATE_SECONDS, TimeUnit.SECONDS)
@@ -156,6 +154,28 @@ internal class ScriptedBox(private val name: String) {
     }
 }
 
+/** The door's model catalog as the OpenAI route reads it (TeamGateway.providerModels): [rows] are the door's rows of
+ *  the provider `box`, which the head `team` (`claude-team`) runs, so a grant may call it by any of those names, and a
+ *  filter that names none of them gets none of its rows. Null [rows] is a door not open yet. It serves no turn. */
+internal class CatalogStandIn(@Volatile var rows: List<JsonObject>? = catalogRows) : TeamGateway {
+    override suspend fun routed(
+        call: ApplicationCall,
+        voice: RefusalVoice,
+        counting: Boolean,
+        serves: ProviderFilter,
+        mayInspectPending: ProviderFilter,
+    ): RoutedTeamTurn? {
+        voice.refuse(call, HttpStatus.NOT_FOUND, NO_TEAM_DOOR)
+        return null
+    }
+
+    override suspend fun models(call: ApplicationCall, voice: RefusalVoice, serves: ProviderFilter) =
+        voice.refuse(call, HttpStatus.NOT_FOUND, NO_TEAM_DOOR)
+
+    override suspend fun providerModels(serves: ProviderFilter): List<JsonObject>? =
+        rows?.let { listed -> if (serves("box", setOf("box", "team", "claude-team"))) listed else emptyList() }
+}
+
 /** A provider that speaks openai-chat, as the daemon describes one to the listener: its `extra_headers` say
  *  `x-box-team: blue`. A request goes on as it was sent, and the stream of one that asked for a stream is read by
  *  [UsageHidden]. */
@@ -194,7 +214,9 @@ internal class OpenAiRig(
     /** What a test sets in `[server]` beyond the limits: its keepalive, its client table, its aliases. */
     configured: (ServerConfig) -> ServerConfig = { it },
 ) {
-    private val rig = ServerRig(log = log, upstreams = upstreams, waiter = waiter)
+    /** The door's catalog the route lists `claude-team`'s models from; a test sets its rows. */
+    val catalog = CatalogStandIn()
+    private val rig = ServerRig(log = log, upstreams = upstreams, waiter = waiter, gateway = catalog)
     val port = rig.port
     private val http = HttpClient.newHttpClient()
 
@@ -345,6 +367,15 @@ internal const val TEAM_MODEL = """{"id":"team-model","object":"model","owned_by
 internal const val BOX_MODELS =
     """{"object":"list","data":[$TEAM_MODEL,{"id":"team/coder-32b","owned_by":"box"}]}"""
 
+// The door's catalog of the provider `box`, as the daemon lists it on the OpenAI route: each row by the id a completion
+// sends on, in Anthropic's list shape and OpenAI's at once (ModelListWire).
+internal const val CATALOG_MODEL = """{"id":"team-model","display_name":"Team Model","type":"model",""" +
+    """"object":"model","created":1795046400,"created_at":"2026-11-19T00:00:00Z","owned_by":"box"}"""
+internal const val CATALOG_CODER = """{"id":"team/coder-32b","display_name":"Coder 32B","type":"model",""" +
+    """"object":"model","created":1795046400,"created_at":"2026-11-19T00:00:00Z","owned_by":"box"}"""
+internal val catalogRows: List<JsonObject> =
+    listOf(CATALOG_MODEL, CATALOG_CODER).map { Json.parseToJsonElement(it).jsonObject }
+
 internal const val HEAD_MODELS = """{"data":[{"type":"model","id":"claude-team--team-model"}],"has_more":false}"""
 internal const val HEAD_NO_ROUTE = """{"type":"error","error":{"type":"not_found_error","message":"head: no route"}}"""
 
@@ -354,6 +385,9 @@ internal const val HEAD_REQUEST_ID = "req-head-1"
 internal const val CHAT = """{"model":"team-model","messages":[{"role":"user","content":"hi"}]}"""
 internal const val STREAMED_CHAT =
     """{"model":"team-model","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
+
+// What the catalog's stand-in says to a turn or a list on the team's door, which it does not serve.
+internal const val NO_TEAM_DOOR = "this test's door serves no turn"
 
 // A scripted server's own error: its name, and the status it refuses with.
 private const val OWN_ERROR = """{"error":{"message":"%s says %d"}}"""

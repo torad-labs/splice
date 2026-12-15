@@ -140,6 +140,15 @@ internal class DoorCatalog(
         )
     }
 
+    /** The door's models as a provider's own route lists them (server mode's OpenAI route, which sends a completion's
+     *  body on to the provider's server as it came, so reads back none of the door's spellings): each by the id its
+     *  provider runs it as ([ServedModel.canonicalId]), with no aliases, in both list shapes. */
+    val forwarded: List<JsonObject> by lazy {
+        served.distinctBy { it.provider.key to it.canonicalId }.map { model ->
+            listed.row(wire.discovered(model, model.canonicalId), model.provider.key)
+        }
+    }
+
     /** Desktop's list as [discovery] gives it, each row's id and name: what its picker holds after this discovery. */
     fun desktopRead(first: String? = null): List<DesktopPickerRow> =
         ordered(first).map { DesktopPickerRow(it.desktopId, it.fact.label) }

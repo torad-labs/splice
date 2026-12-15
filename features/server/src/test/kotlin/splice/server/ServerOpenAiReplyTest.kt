@@ -57,7 +57,7 @@ internal class ServerOpenAiReplyTest {
         assertNoneOfItsOwn(streamed, "a streamed completion")
 
         val listed = rig.models(key)
-        assertEquals(BOX_MODELS, listed.body())
+        assertEquals(200, listed.statusCode(), listed.body())
         assertEquals("application/json", typeOf(listed))
         assertNoneOfItsOwn(listed, "the models list")
     }

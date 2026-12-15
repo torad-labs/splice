@@ -189,7 +189,8 @@ keepalive_seconds = 10
   upstream is still prefilling; tokens are relayed as they come. A non-streamed turn answers one JSON body.
 - `/<command>/v1/chat/completions` and `/<command>/v1/models` serve OpenAI-style clients with the same keys and
   limits. `stream_options.include_usage` is always asked of the upstream; the usage chunk reaches the client only
-  when it asked.
+  when it asked. The models are the command's provider's rows of the catalog the door serves, by the IDs a
+  completion sends on (Dec 15, 2026; before, the route relayed the provider server's own list).
 
 To serve native Chat without a head, name the OpenAI Chat provider itself:
 
@@ -204,7 +205,7 @@ commands = ["box"]
 
 With the `[providers.box]` pool above, no `base_url` or `[heads.box]` is needed. An OpenAI client sends its
 server key to `/v1/models` or `/v1/chat/completions`; the server uses the provider's own credentials and live pool.
-The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows.
+The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows: the list is the catalog's rows those members list.
 `/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
 
 [Gym request evidence](gym-requests-v1.md) is optional and local. Native Chat requires a separate
@@ -223,7 +224,7 @@ What F4's reviewers found outside its items' words was built next as the feature
   event in OpenAI's shape and no `[DONE]`, and a JSON answer is a 502 with OpenAI's error body.
 - The client gets the upstream's status, body, content type and, on a refusal, its `Retry-After`, and none of the
   provider's own response headers. Usage on a finish chunk reaches only a client that asked for it.
-- `GET /<command>/v1/models/<id>` answers the provider's own object, or a 404 in OpenAI's error shape.
+- `GET /<command>/v1/models/<id>` answers the catalog's row for that model, or a 404 in OpenAI's error shape.
 - A streamed chat completion is kept alive through a long prefill as a streamed turn is, however many wait at once.
 
 ### F5 ledger-rows, ledger-reports and ledger-export (`ledger.test.ts`, `reports.test.ts`, `export.test.ts`)

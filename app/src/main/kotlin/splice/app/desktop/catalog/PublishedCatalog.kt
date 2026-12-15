@@ -20,6 +20,13 @@ import splice.models.catalog.ProviderCatalog
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.AntigravityModelMetadata
 
+/** Told when the providers signed in now are not the ones the published catalog was built for: a login that went
+ *  missing or came back with no credential file changing (a refresh token refused, a pool's account dropped), which no
+ *  roster recheck sees, so nothing republished and every list kept serving the catalog of before. */
+internal fun interface LineupDrift {
+    operator fun invoke(signedIn: Set<String>, builtFor: Set<String>)
+}
+
 /** The catalog published last ([current]), kept in [file]. */
 internal class PublishedCatalog(
     private val file: CatalogFile,
@@ -48,16 +55,22 @@ internal class PublishedCatalog(
     var current: ProviderCatalog = ProviderCatalog()
         private set
 
-    /** The providers [current] was built from: those signed in when it was published. A door that reads other
-     *  providers signed in now has drifted from it (DesktopProviders.lineup). */
+    /** The providers the last publication was built for: those signed in when it began, kept before any of its work
+     *  can fail. A door that reads other providers signed in now has drifted from it (DesktopProviders). A publication
+     *  that failed keeps them too, so the same providers ask for no other until they change: the same build fails the
+     *  same way, and one that left the providers of before here was asked for again at every read. */
     @Volatile
-    var builtFrom: Set<String> = emptySet()
+    var builtFor: Set<String> = emptySet()
         private set
 
     /** The catalog of the providers signed in to [lineup], each provider's models in splice.toml's order, written and
      *  then served. Two publications never interleave, so the file and what is served are the same catalog. */
     suspend fun publish(lineup: DesktopLineup, pendingProviders: Set<String> = emptySet()) = lock.withLock {
         val providers = lineup.providers + lineup.desktopOnly
+        val present = providers.mapTo(hashSetOf()) { it.key }
+        // Kept first: a read while this publication runs serves the catalog before once more, where a read that
+        // compared it with the providers of before took this publication for a drift and asked for another.
+        builtFor = present
         providers.forEach(::resume)
         val signedIn = providers.map { provider ->
             CatalogSource(provider.key, provider.catalog.live(), provider.effortVocabulary, provider.reasoningEffort)
@@ -67,13 +80,9 @@ internal class PublishedCatalog(
         val selectors = signedIn.associate { source ->
             source.provider to source.catalog.names.overridesFor(active[source.provider].orEmpty().toSet())
         }.filterValues { it.isNotEmpty() }
-        val present = providers.mapTo(hashSetOf()) { it.key }
         val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingProviders) - present
         val next = snapshot(catalog, selectors, missing)
         withContext(io) { file.keep(next) }
-        // Built-from first: a read between the two writes serves the catalog before once more, where the other order
-        // reads this publication as a drift and publishes again.
-        builtFrom = present
         current = catalog
     }
 

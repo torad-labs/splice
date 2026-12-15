@@ -110,8 +110,9 @@ internal class DesktopService(
         }
     }
 
-    /** The model catalog published last, as `model-catalog.json` holds it, for `/api/models`. */
-    fun catalog(): JsonObject =
+    /** The model catalog published last, as `model-catalog.json` holds it, for `/api/models`, once the providers signed
+     *  in now are checked against it as every list the door gives is (DesktopProviders.catalog). */
+    suspend fun catalog(): JsonObject =
         catalogJson.encodeToJsonElement(ProviderCatalog.serializer(), providers.catalog()).jsonObject
 
     /** Live door lineup for gateway administration routes. */

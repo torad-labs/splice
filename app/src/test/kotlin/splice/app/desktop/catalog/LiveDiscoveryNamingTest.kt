@@ -20,9 +20,11 @@ import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.model.CatalogWindows
 import splice.core.model.ClientModelNames
+import splice.core.model.ClientModelPolicy
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.model.ReadableIds
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
 import splice.models.catalog.GatewayModelPolicy
@@ -230,6 +232,25 @@ internal class LiveDiscoveryNamingTest {
             assertEquals("torad" to "claude-xai--4.7", served.key to row.upstream)
             door(listOf(provider("xai", grok), passThrough)).published()
                 .checkRoute("claude-xai--4.7", "xai", grok.id, 128_000)
+        }
+
+    @Test
+    fun `a readable name restored from the last publication stays reserved while its provider is away`() =
+        runBlocking {
+            val policy = ClientModelPolicy(readable = ReadableIds("claude-k--", strip = "kimi-"), dynamicRoster = true)
+            val k3 = ModelEntry("kimi-k3", contextWindow = 256_000)
+            val before = LiveNamingProvider("kimi", ModelCatalog("claude-kimi--", listOf(k3), 32_000, client = policy))
+            door(listOf(before)).published()
+            val name = before.catalog.names.nameOf("kimi-k3")
+            assertEquals("claude-k--k3", name)
+            // After a restart the signed-out provider lists nothing: only model-catalog.json still holds its names.
+            val away = LiveNamingProvider("kimi", ModelCatalog("claude-kimi--", emptyList(), 32_000, client = policy))
+                .apply { signedIn = false }
+            val through = provider("torad", ModelEntry(name, contextWindow = 256_000))
+            val lineup = door(listOf(away, through)).published()
+            assertNull(lineup.find(name))
+            // A team caller allowed both providers reads the same door through serving().
+            assertNull(lineup.serving { true }.find(name))
         }
 
     private suspend fun checkReentry(original: String, previousSecond: String? = null) {

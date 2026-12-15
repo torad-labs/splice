@@ -65,7 +65,7 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     // door passed through another) never takes it. A provider splice could not build is reserved by its prefix alone.
     private fun reserved(selector: String): Boolean =
         lineup.named(selector) != null ||
-            readable(lineup.providers + lineup.leftOut.mapNotNull { it.served }, selector) != null
+            readable(lineup.providers + lineup.leftOut.map(LeftOut::served), selector) != null
 
     private fun readable(providers: List<ServedProvider>, selector: String): AliasedSelector? =
         providers.firstNotNullOfOrNull { provider ->

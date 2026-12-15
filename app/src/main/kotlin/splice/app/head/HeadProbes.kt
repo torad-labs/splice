@@ -96,8 +96,8 @@ internal class HeadProbes : HeadProbeReadings {
         startsOpen = false
     }
 
-    /** V4-417: starts the background probe of every local head's runtime. Off the request path: nothing
-     *  that reads the answer ever asks a runtime. */
+    /** V4-417: starts the background probe of every local runtime [topology] runs, a head's or the gateway's
+     *  provider's. Off the request path: nothing that reads the answer ever asks a runtime. */
     internal fun startRuntimeWatch(
         topology: Topology,
         probeScope: CoroutineScope,

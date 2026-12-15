@@ -8,6 +8,7 @@ import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.app.control.GatewayRoutes
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
+import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServedTarget
@@ -25,11 +26,18 @@ import splice.head.ProviderRuntime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** A provider's gateway build with its catalog's windows following splice.toml from then on (TopologyWindows.attach,
+ *  in the daemon). */
+internal fun interface FollowedWindows {
+    fun follow(ctx: ProviderBuild, provider: String): ProviderBuild
+}
+
 internal class ServedProviderAssembly(
     private val topology: Topology,
     private val buildInputs: HeadBuildInputs,
     private val managedHeadFactory: ManagedHeadFactory,
     private val log: LogSink,
+    private val windows: FollowedWindows = FollowedWindows { ctx, _ -> LiveRosterCatalog(ctx).attached() },
 ) : ServingProviders, GatewayRoutes {
     private val keys = BooksKeys(topology)
     private val logins = ProviderLogins()
@@ -75,7 +83,7 @@ internal class ServedProviderAssembly(
         // the provider's own overrides, apart from every head key: the gateway reads no head block
         val layer = "$PROVIDER_LAYER_PREFIX$provider"
         val ctx = buildInputs.gatewayContext(key, selection, layer)
-        val live = LiveRosterCatalog(ctx).attached()
+        val live = windows.follow(ctx, provider)
         val route = managedHeadFactory.assembleRoute(live, layer, trace)
         route.runtime.open()
         runtimes += route.runtime

@@ -12,6 +12,12 @@
 // never as ready (Models showed a down runtime Ready before the first tick). A dead loop that froze its
 // last answer would keep calling a recovered runtime silent (or a dead one fine), so a death drops the
 // answer and the loop is started again one interval later.
+//
+// THE GATEWAY'S RUNTIMES TOO (Dec 15, 2026). The gateway serves every provider, and keeps a provider's rows under its
+// books key (BooksKeys): the head's key when a head of the provider's own name runs it, the provider's otherwise. The
+// watch refreshed heads alone, so a local provider with no head, or whose head goes by another name, kept the window
+// its runtime served at boot on the door and in Claude Desktop's list. Such a provider is probed and refreshed here
+// under its books key as well. What a runtime reads as for the console and /health is still kept for heads alone.
 package splice.app.probe
 
 import kotlinx.coroutines.CancellationException
@@ -23,16 +29,21 @@ import kotlinx.coroutines.launch
 import splice.app.cli.status.LocalRuntimeReach
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
+import splice.core.topology.gateway.GatewayProviderRoute
+import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.LogSink
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
 import java.util.concurrent.atomic.AtomicReference
 
-/** What the watch does for each local runtime that answers: re-read the window it serves (#399). */
+/** What the watch does for each local runtime that answers: re-read the window it serves (#399), under the key the
+ *  head or the gateway's provider keeps its rows by, as [selection] serves it. */
 internal fun interface LocalWindowRefresh {
-    fun refresh(key: String, head: HeadConfig, provider: ProviderConfig)
+    fun refresh(key: String, selection: ServingSelection, provider: ProviderConfig)
 }
 
 internal class LocalRuntimeWatch(
@@ -47,6 +58,20 @@ internal class LocalRuntimeWatch(
     private val ticker: Ticker = ProcessTicker(),
 ) {
     private val silent = AtomicReference<Map<String, String>?>(null)
+
+    /** The heads whose runtime is watched: a head on a pool provider (`[server.upstreams]`) has no one runtime. */
+    private val heads: Map<String, HeadConfig> =
+        topology.heads.filterValues { it.provider !in topology.server.upstreams }
+
+    /** The local providers the gateway keeps under a key no head here has, by that key: one with no head, or one
+     *  whose head goes by another name. A head of the provider's own name shares its key, and its refresh is the
+     *  provider's. */
+    private val served: Map<String, GatewayProviderRoute> = BooksKeys(topology).let { keys ->
+        HeadFallbacks(topology).routes()
+            .filter { (name, route) -> route.provider.isLocal && name !in topology.server.upstreams }
+            .mapKeys { (name, _) -> keys.forProvider(name) }
+            .filterKeys { it !in heads }
+    }
 
     // The scope the loop runs in, kept so a loop that died is started again in it.
     @Volatile
@@ -70,7 +95,7 @@ internal class LocalRuntimeWatch(
      *  otherwise. A reader shows these as checking, never as answering or not. */
     fun unread(): Set<String> {
         if (silent.get() != null) return emptySet()
-        return topology.heads.filterValues { topology.providers[it.provider]?.isLocal == true }.keys
+        return heads.filterValues { topology.providers[it.provider]?.isLocal == true }.keys
     }
 
     fun start(scope: CoroutineScope): Job {
@@ -115,14 +140,25 @@ internal class LocalRuntimeWatch(
     }
 
     /** A runtime that answers is asked again what it serves, so a runtime that came up after the daemon, or
-     *  loaded a model since boot, moves its head's window instead of keeping the boot answer (#399).
-     *  Remote `local = true` runtimes refresh only on remote ticks (#703). */
+     *  loaded a model since boot, moves its head's window, and the gateway's provider's, instead of keeping the boot
+     *  answer (#399). Remote `local = true` runtimes refresh only on remote ticks (#703). */
     private fun refreshAnswering(silentNow: Map<String, String>, includeRemote: Boolean) {
-        topology.heads.forEach { (key, head) ->
+        heads.forEach { (key, head) ->
             val provider = topology.providers[head.provider]?.takeIf { it.isLocal } ?: return@forEach
-            val due = includeRemote || reach.isLoopback(provider.baseUrl)
-            if (due && key !in silentNow) windows.refresh(key, head, provider)
+            refreshDue(key, head.servedOn(provider), provider, silentNow, includeRemote)
         }
+        served.forEach { (key, route) -> refreshDue(key, route.selection, route.provider, silentNow, includeRemote) }
+    }
+
+    private fun refreshDue(
+        key: String,
+        selection: ServingSelection,
+        provider: ProviderConfig,
+        silentNow: Map<String, String>,
+        includeRemote: Boolean,
+    ) {
+        val due = includeRemote || reach.isLoopback(provider.baseUrl)
+        if (due && key !in silentNow) windows.refresh(key, selection, provider)
     }
 
     /** One probe of every local runtime, then a line for each runtime that changed. Exposed for tests,
@@ -130,14 +166,15 @@ internal class LocalRuntimeWatch(
     internal fun tick() {
         val includeRemote = ticks % remoteEveryTicks == 0L
         ticks++
-        val runtimes = topology.heads.mapNotNull { (key, head) -> topology.providers[head.provider]?.let { key to it } }
-        val probed = reach.notAnswering(runtimes.toMap(), includeRemote = includeRemote)
-        val previous = silent.get().orEmpty()
-        val now = if (includeRemote) probed else mergeUnprobedRemote(probed, previous)
+        val ofHeadKeys = heads.mapNotNull { (key, head) -> topology.providers[head.provider]?.let { key to it } }
+        val runtimes = ofHeadKeys.toMap() + served.mapValues { it.value.provider }
+        val probed = reach.notAnswering(runtimes, includeRemote = includeRemote)
+        val ofHeads = probed.filterKeys { it in heads }
+        val now = if (includeRemote) ofHeads else mergeUnprobedRemote(ofHeads, silent.get().orEmpty())
         val before = silent.getAndSet(now).orEmpty()
         if (dead) log("[daemon] local runtime watch running again.\n")
         dead = false
-        refreshAnswering(now, includeRemote)
+        refreshAnswering(probed + now, includeRemote)
         now.filterKeys { it !in before }.forEach { (head, endpoint) ->
             log("[$head] runtime not answering on $endpoint; the console reads the head as down.\n")
         }
@@ -150,7 +187,7 @@ internal class LocalRuntimeWatch(
         probed: Map<String, String>,
         previous: Map<String, String>,
     ): Map<String, String> = probed + previous.filterKeys { key ->
-        val provider = topology.heads[key]?.let { topology.providers[it.provider] }
+        val provider = heads[key]?.let { topology.providers[it.provider] }
         provider != null && provider.isLocal && !reach.isLoopback(provider.baseUrl)
     }
 }

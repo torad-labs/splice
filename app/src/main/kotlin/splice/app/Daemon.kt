@@ -33,6 +33,7 @@ import splice.app.desktop.setup.DesktopOwnMcp
 import splice.app.desktop.setup.DesktopPolicyOverrides
 import splice.app.desktop.setup.DesktopProfileSync
 import splice.app.desktop.setup.SpliceDesktopMcp
+import splice.app.head.FollowedWindows
 import splice.app.head.HEAD_STOP_BUDGET_MS
 import splice.app.head.HeadAgentTools
 import splice.app.head.HeadBoot
@@ -57,6 +58,7 @@ import splice.app.modes.ModeServerRoutes
 import splice.app.modes.ModeTools
 import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
+import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
 import splice.client.desktop.DesktopAppConfig
@@ -71,6 +73,7 @@ import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.retired.RetiredHeads
+import splice.core.topology.HeadConfig
 import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
@@ -190,7 +193,17 @@ public class Daemon(
         topologyPath,
         topology,
         topologyDigest,
-        HeadCatalogs { key, head, provider, legacy -> buildInputs.catalogFor(key, head, provider, legacy) },
+        object : HeadCatalogs {
+            override fun catalogFor(
+                key: String,
+                head: HeadConfig,
+                provider: ProviderConfig,
+                legacyKnobsGovern: Boolean,
+            ) = buildInputs.catalogFor(key, head, provider, legacyKnobsGovern)
+
+            override fun servedCatalogFor(build: ProviderBuild, declared: Topology) =
+                buildInputs.servedCatalog(build, declared)
+        },
         log,
     ).also { it.compaction = compactionInstructions }
 
@@ -327,7 +340,15 @@ public class Daemon(
     )
 
     /** Every provider in splice.toml, served by the gateway on its own, with no head (gateway-no-heads). */
-    private val providers = ServedProviderAssembly(topology, buildInputs, managedHeadFactory, log)
+    private val providers = ServedProviderAssembly(
+        topology,
+        buildInputs,
+        managedHeadFactory,
+        log,
+        FollowedWindows { ctx, provider ->
+            topologyWindows.attach(ctx, legacyKnobsGovern = false, servedAs = "$PROVIDER_LAYER_PREFIX$provider")
+        },
+    )
 
     /** LAN share: the commands this machine runs on another's heads, and the listener that offers its own. */
     private val share = DaemonShare(topology, log, statePaths.stateDir)
@@ -417,11 +438,9 @@ public class Daemon(
         // immediately POSTs /launch/<head> does not race a still-binding head (503 head is not
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds
         // that head's port; controlPlane.start below binds the control port, so it must run after.
-        val failed = assembleHeads(controlPort, legacySolo)
-        // After the heads, which build the shared books first: one runtime per provider, serving the gateway.
-        providers.open(traces)
+        val failed = assembleHeads(controlPort, legacySolo, traces)
         headProbes.startRuntimeWatch(
-            topology.copy(heads = topology.heads.filterValues { it.provider !in topology.server.upstreams }),
+            topology,
             controlPlane.probeScope,
             log,
             LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
@@ -491,9 +510,6 @@ public class Daemon(
         }
     }
 
-    /** Assembles every head and starts each one as it is built (HeadBoot). #525: the first heads serve before the
-     *  last is assembled, and no re-read of splice.toml runs until every head has attached to it. */
-
     private fun declaredHeads(): DeclaredHeads = DeclaredHeads {
         topology.heads.mapValues { (_, head) ->
             val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
@@ -512,7 +528,13 @@ public class Daemon(
     private fun rosterProviders(legacySolo: Set<String>): Map<String, ProviderConfig> =
         topology.heads.mapNotNull { (key, head) ->
             val declared = topology.providers[head.provider] ?: return@mapNotNull null
-            val effective = buildInputs.effectiveProvider(key, declared, legacyKnobsGovern = key in legacySolo)
+            // The provider the head's turns dial, the legacy knob remap applied as its build applies it, so discovery
+            // asks the endpoint the head will actually use.
+            val effective = if (key in legacySolo) {
+                buildInputs.resolveProviderConfig(declared, config.getConfig(key))
+            } else {
+                declared
+            }
             key to effective.copy(picker = head.picker ?: effective.picker)
         }.toMap().let { heads ->
             heads + providers.rosterProviders().mapValues { (key, provider) ->
@@ -527,7 +549,15 @@ public class Daemon(
         key.takeIf { head.servedOn(provider).selectsFirstModel }
     }
 
-    private suspend fun assembleHeads(controlPort: Int, legacySolo: Set<String>): Map<String, String> {
+    /** Assembles every head and starts each one as it is built (HeadBoot), then the gateway's providers over the books
+     *  the heads built first, one runtime each ([traces], the trace keys a removed head left kept). #525: the first
+     *  heads serve before the last is assembled, and no re-read of splice.toml runs until every head and every served
+     *  provider has attached to it. */
+    private suspend fun assembleHeads(
+        controlPort: Int,
+        legacySolo: Set<String>,
+        traces: Set<String>,
+    ): Map<String, String> {
         topologyWindows.assembling = true
         try {
             return headBoot.assembleDaemonHeads(topology, statePaths, heads, log) { key, head, providerCfg ->
@@ -536,7 +566,7 @@ public class Daemon(
                 // V4-162: attached before assembly, so every holder of the catalog (provider, launch spec,
                 // statusline) reads the windows splice.toml declares NOW.
                 managedHeadFactory.assembleHead(topologyWindows.attach(ctx, legacy), controlPort)
-            }
+            }.also { providers.open(traces) }
         } finally {
             topologyWindows.assembling = false
         }

@@ -15,6 +15,7 @@ import splice.app.provider.local.LocalProbeInputs
 import splice.app.provider.local.LocalRosterWindows
 import splice.app.provider.local.LocalRowsCheck
 import splice.core.config.ConfigService
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.SpliceConfig
 import splice.core.model.DiscoveredModel
 import splice.core.model.HeadDiscoveredModels
@@ -22,7 +23,9 @@ import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
+import splice.core.topology.Topology
 import splice.core.topology.gateway.GatewayProviderRoute
+import splice.core.topology.gateway.HeadFallbacks
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
@@ -116,14 +119,14 @@ internal class HeadBuildInputs(
         return localProbe.check(provider, bearer, base, lists || head.listsEvery(provider))
     }
 
-    /** A local runtime that answers again, or serves a model it did not at boot, moves the head's window with it
-     *  (#399): the rows it serves now replace the ones held, only when they differ and only when it listed them.
-     *  A runtime that is down or lists nothing keeps the window in force. Blocking network: never on a request
-     *  thread. */
-    internal fun refreshLocalModels(key: String, head: HeadConfig, provider: ProviderConfig) {
+    /** A local runtime that answers again, or serves a model it did not at boot, moves the window of what keeps its
+     *  rows under [key] (#399), a head or the gateway's provider, as [selection] serves it: the rows it serves now
+     *  replace the ones held, only when they differ and only when it listed them. A runtime that is down or lists
+     *  nothing keeps the window in force. The published catalog follows on its drift check (DesktopProviders.check).
+     *  Blocking network: never on a request thread. */
+    internal fun refreshLocalModels(key: String, selection: ServingSelection, provider: ProviderConfig) {
         if (!provider.isLocal || provider.baseUrl.isBlank()) return
-        val effective = head.servedOn(provider)
-        val found = askRuntime(key, effective, provider, config.getConfig(key)) as? LocalRowsCheck.Checked ?: return
+        val found = askRuntime(key, selection, provider, config.getConfig(key)) as? LocalRowsCheck.Checked ?: return
         localModels.update(key, found.models)
     }
 
@@ -149,6 +152,16 @@ internal class HeadBuildInputs(
     internal fun gatewayContext(key: String, route: GatewayProviderRoute, layer: String): ProviderBuild =
         build(Inputs(key, route.selection, route.provider, config.getConfig(layer), layer))
 
+    /** The catalog [gatewayContext] gives [build]'s provider when splice.toml reads [declared], as the one derivation
+     *  its boot and the window re-read (TopologyWindows) both reach; null once the file no longer declares it. */
+    internal fun servedCatalog(build: ProviderBuild, declared: Topology): ModelCatalog? {
+        val name = build.head.provider
+        val route = HeadFallbacks(declared).routes()[name] ?: return null
+        val layer = "$PROVIDER_LAYER_PREFIX$name"
+        val inputs = Inputs(build.key, route.selection, route.provider, config.getConfig(layer), layer)
+        return inputs.served(servedWindows, modelSource(build.key, inputs.head, inputs.provider)).second
+    }
+
     private fun headInputs(
         key: String,
         head: HeadConfig,
@@ -168,6 +181,14 @@ internal class HeadBuildInputs(
         val cfg: SpliceConfig,
         val configKey: String,
     ) {
+        /** The provider with the window it serves ([windows], cp-window) and the catalog it gives over [source]'s
+         *  rows: one derivation for boot ([build]) and the window re-read of the gateway's provider
+         *  ([servedCatalog]). */
+        fun served(windows: ServedWindows, source: HeadDiscoveredModels): Pair<ProviderConfig, ModelCatalog> {
+            val served = windows.applied(head.provider, key, provider)
+            return served to catalog(served, source)
+        }
+
         fun catalog(served: ProviderConfig, source: HeadDiscoveredModels): ModelCatalog {
             val roster = source.rosterFor(key)
             return served.catalogFor(
@@ -204,8 +225,7 @@ internal class HeadBuildInputs(
             totalCap = headCfg.upstreamTimeoutMs.milliseconds,
             stallReanchor = stallReanchorFor(resolvedProvider, headCfg),
         )
-        val served = servedWindows.applied(resolvedHead.provider, key, resolvedProvider)
-        val catalog = inputs.catalog(served, source)
+        val (served, catalog) = inputs.served(servedWindows, source)
         val selection = resolvedHead.takeIf { it.selectsFirstModel || catalog.client.publishedOnly }
         return ProviderBuild(
             key = key,
@@ -250,15 +270,6 @@ internal class HeadBuildInputs(
         val served = servedWindows.applied(head.provider, key, inputs.provider)
         return inputs.catalog(served, modelSource(key, inputs.head, served))
     }
-
-    /** The provider head [key]'s turns dial — the legacy knob remap applied exactly as
-     *  [providerContext] applies it — so discovery asks the endpoint the head will actually use. */
-    internal fun effectiveProvider(
-        key: String,
-        providerCfg: ProviderConfig,
-        legacyKnobsGovern: Boolean = true,
-    ): ProviderConfig =
-        if (legacyKnobsGovern) resolveProviderConfig(providerCfg, config.getConfig(key)) else providerCfg
 
     /** V4-116: is the MID-OUTPUT STALL RE-ANCHOR tier armed for THIS head?
      *

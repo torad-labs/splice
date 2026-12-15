@@ -132,8 +132,10 @@ class LocalRuntimeWatchTest {
         return LocalRuntimeWatch(
             topology = mixed,
             log = LogSink { logged += it },
-            windows = LocalWindowRefresh { _, head, provider ->
-                probeInputs.check(provider, "secret", provider.catalogFor(head))
+            // The gateway keeps remote-rt's rows under its own key (no head is named remote-rt), so the runtime is
+            // refreshed for it too. Only the head's asks go to the runtime here, so their order reads plainly.
+            windows = LocalWindowRefresh { key, selection, provider ->
+                if (key in mixed.heads) probeInputs.check(provider, "secret", provider.catalogFor(selection))
             },
             reach = LocalRuntimeReach(
                 http = LocalHttp { _, url, _ ->
@@ -152,6 +154,7 @@ class LocalRuntimeWatchTest {
         val watch = remoteWatch(reachUrls, refreshUrls)
 
         watch.tick()
+        // One probe of the runtime answers for the head and the gateway's provider of it.
         assertEquals(1, reachUrls.count { it.contains("gateway.example.invalid") })
         assertEquals(
             listOf(

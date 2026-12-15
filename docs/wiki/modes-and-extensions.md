@@ -6,6 +6,9 @@ Extend what every session can do without touching the client: **modes** give the
 
 [What is what](#what-is-what) · [Modes](#modes) · [Install an external mode](#install-an-external-mode) · [Turning a mode on and off](#turning-a-mode-on-and-off) · [Door hooks](#door-hooks) · [Modes that ship](#modes-that-ship) · [TypeScript mods](#typescript-mods) · [Capabilities](#capabilities) · [Code mode for ChatGPT](#code-mode-for-chatgpt) · [Logs and failures](#logs-storage-and-how-failures-are-reported)
 
+[Gym request evidence](../specs/gym-requests-v1.md) is a separate, opt-in management stream for
+bound local turns. A mod, label or manifest cannot enable it. It does not change `requesttags`.
+
 ## What is what
 
 Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console's Splice Mods window does not list TypeScript mods, but Console Sessions draws the rows a mod adds.

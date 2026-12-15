@@ -220,6 +220,7 @@ internal class TurnPreparation(
         )
         // The request names its session in metadata.user_id; the header carries the same id and stands in when the body
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
+        splice.head.observe.GymDoor.parsed(call, parsed.sessionId)
         val asked = RefusedRequest(parsed.typed.model, parsed.sessionId ?: headerSession, parsed.typed.stream, inbound)
         // door-default, decision 9: a model of another head is that head's to answer, before this head reads anything
         // else of the request.
@@ -311,7 +312,10 @@ internal class TurnPreparation(
     private fun inbound(call: ApplicationCall, body: String): ClientInbound = ClientInbound(
         method = call.request.httpMethod.value,
         path = call.request.uri,
-        headers = HeaderRedaction.redact(call.request.headers.entries().associate { (k, v) -> k to v.joinToString() }),
+        headers = HeaderRedaction.redact(
+            call.request.headers.entries().filterNot { splice.core.turn.GymHeaders.reserved(it.key) }
+                .associate { (k, v) -> k to v.joinToString() },
+        ),
         body = body,
     )
 

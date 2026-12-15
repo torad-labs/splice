@@ -207,6 +207,11 @@ server key to `/v1/models` or `/v1/chat/completions`; the server uses the provid
 The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows.
 `/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
 
+[Gym request evidence](gym-requests-v1.md) is optional and local. Native Chat requires a separate
+management grant bound to that server principal, command, launcher and session. A team key alone,
+delegation or remote connection cannot opt in. `x-splice-gym-*` is reserved even on unobserved
+requests and may not appear in `forward_headers`. This does not change the `requesttags` mod.
+
 What F4's reviewers found outside its items' words was built next as the feature `server-hardening`
 (`messages-key.test.ts`, `openai-cut.test.ts`, `openai-reply.test.ts`, `openai-model.test.ts`,
 `openai-keepalive.test.ts`):

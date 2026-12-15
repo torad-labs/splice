@@ -159,6 +159,7 @@ internal class HeadAdmission(
         // (PreDriveRefusals.refusePrepared).
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
+        admitted.perf.gym = splice.head.observe.GymDoor.begin(call, meta.scope.sessionId)
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a
         // request the head received and answered — a trace that skipped it would show a client
         // retrying for no visible reason. Null for every head whose trace is off.

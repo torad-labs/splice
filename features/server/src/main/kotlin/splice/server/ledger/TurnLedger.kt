@@ -123,6 +123,7 @@ internal class TurnLedger(
      *  The status is the one the answer was given under, which a stream opened before it no longer says. */
     fun ended(call: ApplicationCall, turn: LedgerTurn) {
         val status = AnsweredStatus.of(call) ?: HttpStatus.OK
+        turn.chat?.gym?.let { GymChatEnd.complete(it, turn, status) }
         val durationMs = turn.since(parts.clock.millis())
         val row = scope.launch(start = CoroutineStart.LAZY) {
             val served = turn.served?.let { word(turn.id, it) }

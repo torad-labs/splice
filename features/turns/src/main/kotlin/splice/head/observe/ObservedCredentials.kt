@@ -6,12 +6,17 @@ import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.PARENT_AGENT_HEADER
 import splice.core.client.SESSION_HEADER
+import splice.core.turn.GymHeaders
 import splice.upstream.transport.HeaderRedaction
+
+private val nonCredentials = setOf(SESSION_HEADER, GymHeaders.CLIENT_ATTEMPT, GymHeaders.DECISION)
 
 /** Match turn credentials against outward metadata without exposing them through the observation port. */
 public class ObservedCredentials internal constructor(headers: Headers) {
     private val words = headers.entries().flatMap { (name, values) ->
-        if (!name.equals(SESSION_HEADER, ignoreCase = true) && HeaderRedaction.isSecret(name)) {
+        // Private numeric ordinals are not credentials. Treating "1" as a secret would erase
+        // unrelated session IDs and model names from existing mod events.
+        if (name.lowercase() !in nonCredentials && HeaderRedaction.isSecret(name)) {
             values.flatMap { fragments(name, it) }
         } else {
             emptyList()

@@ -36,6 +36,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import splice.core.client.LocalLaunchHeaders
 import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.config.TurnKey
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
@@ -111,12 +112,29 @@ public class ShareRelay(
         var server = way.next()
         while (server != null) {
             val request = request(call, server.target, ask.body, own) { it in ask.headers.carried }
-            val sent = send(request, held, server.name)
+            val sent = outwardSend(request, held, server.name, ask.gym)
             val failure = sent.exceptionOrNull() ?: return Sent.Answered(sent.getOrThrow(), server.name)
             if (!failures.neverConnected(failure)) return Sent.Silent(silent(server.name))
             server = way.next()
         }
         return Sent.Silent(way.noneTook())
+    }
+
+    /** Only an actual provider send owns an ordinal, including a failed connection before failover. */
+    private suspend fun outwardSend(
+        request: HttpRequest,
+        held: HeldAnswer,
+        who: String,
+        gym: splice.core.turn.GymRequestObservation?,
+    ): Result<HttpResponse<AnswerBody>> {
+        if (gym == null) return send(request, held, who)
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        var status: Int? = null
+        try {
+            return send(request, held, who).also { status = it.getOrNull()?.statusCode() }
+        } finally {
+            gym.upstream(splice.core.turn.GymTransport.HTTP, status, started.elapsedNow().inWholeMilliseconds)
+        }
     }
 
     /** [turn] on its head, under the head's own body limits. */
@@ -160,12 +178,17 @@ public class ShareRelay(
         }
         val request = HttpRequest.newBuilder(target).method(call.request.httpMethod.value, publisher)
         call.request.headers.forEach { name, values ->
-            val passed = name.lowercase().let { it !in notForwarded && rides(it) }
+            val key = name.lowercase()
+            val passed = forwards(key) && rides(key)
             if (passed) values.forEach { request.header(name, it) }
         }
-        signed.forEach { (name, value) -> request.setHeader(name, value) }
+        signed.forEach { (name, value) ->
+            if (!LocalLaunchHeaders.privateHeader(name)) request.setHeader(name, value)
+        }
         return request.build()
     }
+
+    private fun forwards(name: String): Boolean = name !in notForwarded && !LocalLaunchHeaders.privateHeader(name)
 
     /** [request] sent to [who], as the client hears the head or the control plane named, and the answer given to
      *  [call]. */

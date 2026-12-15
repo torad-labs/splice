@@ -15,6 +15,7 @@ package splice.app.control
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
 import splice.server.ServerMode
+import splice.server.caller.NativeGymAdmission
 
 /**
  * Live count of heads that failed to ASSEMBLE or start — a gauge, read fresh per request.
@@ -102,6 +103,9 @@ internal data class ServerLifecycleOutcome(
 internal interface ServerModeSource {
     /** The running server mode, or null when this daemon has none. */
     fun mode(): ServerMode?
+
+    /** The local control listener owns enrollment across live server-mode restarts. */
+    fun bindGym(admission: NativeGymAdmission) = Unit
 
     /** Why [mode] is null, in words an operator can act on. */
     fun absent(): String

@@ -6,6 +6,12 @@ package splice.core.server
 
 /** One relayed answer as it has been read so far. */
 public interface AnswerReading {
+    /** Inclusive, measured whole-turn counters. Missing measurements are not ledger defaults. */
+    public val measuredUsage: splice.core.turn.ObservedUsage? get() = null
+
+    /** A provider error envelope or malformed answer cannot prove a genuinely empty generation. */
+    public val validAnswer: Boolean get() = false
+
     /** The tokens the server billed, or null while it reported none. */
     public val tokens: ServedTokens?
 

@@ -12,7 +12,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.server.AnswerReading
 import splice.core.server.ServedTokens
 import splice.core.server.TurnSpeed
+import splice.core.turn.ObservedUsage
 import splice.core.turn.UsageField
+import splice.core.turn.UsageMeasure
 import splice.core.util.JsonScalars
 import java.time.Clock
 
@@ -53,17 +55,41 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
             return ServedTokens(read.inputTokens, read.cachedTokens, read.outputTokens)
         }
 
+    @Volatile
+    private var sawChoice = false
+
+    @Volatile
+    private var invalid = false
+
+    override val validAnswer: Boolean get() = sawChoice && !invalid
+
+    override val measuredUsage: ObservedUsage?
+        get() {
+            val read = usage.toUsage()
+            if (!read.measured.containsAll(required)) return null
+            return ObservedUsage(read.inputTokens, read.outputTokens, read.cachedTokens, 0L)
+        }
+
     override val speed: TurnSpeed? get() = usage.speed
 
     /** A whole answer, read once it has come. */
     public fun whole(body: ByteArray) {
-        json.objectOf(String(body))?.let(::frame)
+        parse(String(body))
         finished = true
     }
 
     /** One frame's data, as the stream carried it. */
     internal fun data(data: String) {
-        if (data == CHAT_DONE) ended = true else json.objectOf(data)?.let(::frame)
+        if (data == CHAT_DONE) {
+            ended = true
+        } else if (data.isNotBlank()) {
+            parse(data)
+        }
+    }
+
+    private fun parse(text: String) {
+        val obj = json.objectOf(text)
+        if (obj == null) invalid = true else frame(obj)
     }
 
     /** The server closed its stream cleanly, with or without `[DONE]`. */
@@ -72,6 +98,7 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
     }
 
     private fun frame(frame: JsonObject) {
+        if (frame["error"] is JsonObject) invalid = true
         JsonScalars.str(frame, FRAME_MODEL)?.let { model = it }
         usage.usage(frame)
         reported = reported || usage.toUsage().reported.any { it == UsageField.INPUT || it == UsageField.OUTPUT }
@@ -94,6 +121,7 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
     private fun speaks(frame: JsonObject): Boolean {
         val choice = (frame[FRAME_CHOICES] as? JsonArray)?.firstOrNull() as? JsonObject ?: return false
         val said = (choice[CHOICE_DELTA] ?: choice[CHOICE_MESSAGE]) as? JsonObject ?: return false
+        sawChoice = true
         return said.any { (field, value) -> field in MODEL_FIELDS && carries(value) }
     }
 
@@ -106,6 +134,7 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
 }
 
 // The fields of a frame the meter reads, and those of a choice's delta or message that carry the model's own output.
+private val required = setOf(UsageMeasure.INPUT, UsageMeasure.OUTPUT, UsageMeasure.CACHE_READ)
 private const val FRAME_MODEL = "model"
 private const val CHOICE_DELTA = "delta"
 private const val CHOICE_MESSAGE = "message"

@@ -331,6 +331,10 @@ can run rig's installer.
 | `<state>/mods/run/<name>.json` and an empty `<name>.lock` | The PIDs and start times of the mod host and its guardian, and the lock that gives one start of the mod its turn | Private directory (0700), record 0600 | The record is replaced on the next start. The empty lock file is retained so simultaneous starts use the same lock | `ModRunFiles.kt`, `ModStartLock.kt` |
 | `~/.claude/skills/splice/` (or `<dir>/splice/` with `--dir`) and `~/.agents/skills/{splice,splice-peer,splice-mods,splice-desktop-policy}/` | The bundled Splice Claude Code plugin (`splice@skills-dir`: `.claude-plugin/plugin.json`, `.splice-managed`, and the `splice`, `splice-peer`, `splice-mods` and `splice-desktop-policy` skills with their references, including bundled `contract.ts` and `ccd-policy.json`) and standalone agent skills, tagged with `.splice-managed` / `<!-- splice-managed: splice-plugin -->` so user-authored files are never replaced | Readable (0644) | Laid by `splice install --all`, `splice plugin install`, and `splice upgrade --aftercare` (each also prunes a retired Splice-managed `splice-usage` folder); removed by `splice uninstall --all` and `splice plugin uninstall` (only when Splice's marker/sentinel is present) | `SplicePlugin.kt` |
 
+[Gym request evidence](../specs/gym-requests-v1.md) is off by default. Only a local management
+grant can open its bounded in-memory stream. It writes no evidence file, survives no restart, and
+strips `x-splice-gym-*` before provider requests. It is independent of the `requesttags` mod.
+
 ## Mods
 
 A mod is a folder of TypeScript you install with `splice mod install`. Splice runs each enabled mod in its own Bun

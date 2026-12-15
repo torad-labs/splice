@@ -25,6 +25,7 @@ import splice.http.listen.AdoptedBootstrap
 import splice.observability.served.ServedMetricsExport
 import splice.server.ServerMode
 import splice.server.TeamGateway
+import splice.server.caller.NativeGymAdmission
 import java.nio.file.Path
 
 internal class DaemonServer(
@@ -74,6 +75,14 @@ internal class DaemonServer(
         pools.capEach(topology.server.limits.inflightPerUpstream)
     }
 
+    // Server mode can start before the control listener, and restart while the same grants are live.
+    @Volatile
+    private var gym: NativeGymAdmission? = null
+
+    override fun bindGym(admission: NativeGymAdmission) {
+        gym = admission
+    }
+
     override fun mode(): ServerMode? = running
 
     override fun absent(): String = down
@@ -93,7 +102,9 @@ internal class DaemonServer(
         mods: ServerModRoutes? = null,
         adopted: AdoptedBootstrap? = null,
     ) {
-        val captured = ServerAttachments(heads, served, gateway, mods)
+        val captured = ServerAttachments(heads, served, gateway, mods) { call, principal ->
+            gym?.admit(call, principal)
+        }
         attachments = captured
         val address = currentTopology.server.address ?: return
         if (adopted != null) adoptedListener = AdoptedListener(address, adopted)

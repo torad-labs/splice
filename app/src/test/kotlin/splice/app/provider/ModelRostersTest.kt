@@ -57,9 +57,10 @@ class ModelRostersTest {
     }
 
     @Test
-    fun `a list whose ids did not change is not said again`(@TempDir tmp: Path) = runBlocking {
+    fun `a repriced row is quiet, and a changed list or a row it rules out is said`(@TempDir tmp: Path) = runBlocking {
         var models = listOf(DiscoveredModel("m-1", label = "First"))
-        val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, models) })
+        var ruledOut = 0
+        val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, models, ruledOut) })
         rosters.resolve(mapOf("xai" to provider))
         models = listOf(DiscoveredModel("m-1", label = "First, repriced"))
         rosters.resolve(mapOf("xai" to provider))
@@ -67,6 +68,10 @@ class ModelRostersTest {
         models = models + DiscoveredModel("m-2")
         rosters.resolve(mapOf("xai" to provider))
         assertEquals(2, lines.count { "listed at" in it }, "$lines")
+        ruledOut = 1
+        rosters.resolve(mapOf("xai" to provider))
+        val ruled = lines.any { "3 listed at" in it && "1 it marks unusable" in it }
+        assertTrue(ruled, "a row it rules out is said: $lines")
     }
 
     @Test

@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
 import splice.app.auth.HeadModelsSource
+import splice.app.logStamp
 import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
@@ -45,7 +46,8 @@ import splice.models.discovery.RosterCache
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
-import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -132,6 +134,10 @@ internal class ModelRosters(
     /** Each head's last fallback line: the hourly refresh says it again only when it changed. A forwarded Claude login
      *  and a local runtime are never asked, so their line printed every hour (the field audit, Oct 13). */
     private val said = ConcurrentHashMap<String, String>()
+
+    /** Each head's listed ids and `listed at` line, as last said: said again when either changes. The line counts
+     *  the rows the endpoint rules out, which are not among those ids, so a row it newly marks unusable is said too. */
+    private val listedSaid = ConcurrentHashMap<String, Pair<List<String>, String>>()
     private val boundary = DaemonBoundary()
 
     /** What [key]'s provider published most recently, or last published when it did not answer. Empty
@@ -229,9 +235,11 @@ internal class ModelRosters(
                         log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
                     }
                 }
-                // A price or window tick changes a row, not what is listed: the line is said when the ids change.
-                val relisted = previous?.kept?.models?.map { it.id } != reading.kept.models.map { it.id }
-                if (recovered || relisted) log("[$key] models: ${listed(answer, provider)}\n")
+                // A price or window tick changes a row, not what is listed, and is not said.
+                val line = "[$key] models: ${listed(answer, provider)}\n"
+                val listing = reading.kept.models.map { it.id } to line
+                val relisted = listedSaid.put(key, listing) != listing
+                if (recovered || relisted) log(line)
             }
             is Discovery.Unavailable -> fallback(key, provider, answer).let {
                 Observation(it, DiscoveredRoster(it.models, emptyList()))
@@ -261,18 +269,20 @@ internal class ModelRosters(
         val at = missed.url?.takeUnless { it in missed.reason }?.let { " (asked at $it)" }.orEmpty()
         val held = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() }
         val kept = held ?: cache.read(key, provider)
-        // A list read back from disk says when it was last written, so a start that runs on an old one shows it.
-        val written = if (held == null) cache.changedAt(key) else null
-        val line = "[$key] models: ${missed.reason}$at; ${instead(kept, written)}\n"
+        // A list read back from disk says when it was last written, in daemon.log's own clock and shape, so a start
+        // that runs on an old one shows it.
+        val written = if (held == null) cache.writtenAt(key) else null
+        val since = written?.let { LocalDateTime.ofInstant(it, ZoneId.systemDefault()) }
+        val line = "[$key] models: ${missed.reason}$at; ${instead(kept, since)}\n"
         if (said.put(key, line) != line) log(line)
         return (kept as? KeptRoster.Kept) ?: KeptRoster.Kept(emptyList())
     }
 
-    private fun instead(kept: KeptRoster, written: Instant?): String = when (kept) {
+    private fun instead(kept: KeptRoster, since: LocalDateTime?): String = when (kept) {
         is KeptRoster.Kept -> when {
             kept.models.isEmpty() -> NONE_KEPT
-            written == null -> "using the ${kept.models.size} it published last"
-            else -> "using the ${kept.models.size} it published last, kept on disk since $written"
+            since == null -> "using the ${kept.models.size} it published last"
+            else -> "using the ${kept.models.size} it published last, kept on disk since ${logStamp.format(since)}"
         }
         KeptRoster.None -> NONE_KEPT
         is KeptRoster.OtherUrl -> "the list kept was published at ${kept.url}, so the picker is splice.toml's rows"

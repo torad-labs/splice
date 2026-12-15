@@ -24,7 +24,6 @@ import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.nio.file.Files
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 
 public class RosterCache(
     private val statePaths: StatePaths,
@@ -39,15 +38,15 @@ public class RosterCache(
         SecureFile.writeAtomic0600(statePaths.modelRosterFile(headKey), text)
     }
 
-    /** When [headKey]'s kept list was last written, to the minute, or null when none is kept: how old a list standing
-     *  in for a silent endpoint is. A list is rewritten only when it changes, so this is when it last changed. */
-    public fun changedAt(headKey: String): Instant? {
+    /** When [headKey]'s kept list was last written, or null when none is kept: how old a list standing in for a silent
+     *  endpoint is. A run writes the first list it is answered and each change after it, so the endpoint answered with
+     *  this list then, and may have again since. */
+    public fun writtenAt(headKey: String): Instant? {
         val file = statePaths.modelRosterFile(headKey)
         if (!Files.isRegularFile(file)) return null
         return Cancellables.runCatchingCancellable { Files.getLastModifiedTime(file).toInstant() }
             .onFailure { HandledFailures.record("models.roster_cache.changed_at", it) }
             .getOrNull()
-            ?.truncatedTo(ChronoUnit.MINUTES)
     }
 
     /** What [headKey]'s endpoint last published for the URL [provider] is asked at now, or which of

@@ -133,7 +133,11 @@ internal data class DesktopLineup(
         return copy(
             providers = serving,
             models = models.filter { it.provider in kept },
-            leftOut = leftOut.filter { allowed(it.served) },
+            // Only the resolver's ownership check reads leftOut here: a provider this caller may not use, or one that is away,
+            // still owns its selectors and readable names, so none of them reaches another provider's raw id.
+            leftOut = leftOut + providers.filterNot { allowed(it) }.map {
+                LeftOut(it.key, NOT_OFFERED_HERE, it.forwardsClientAuth, served = it)
+            },
             catalog = ProviderCatalog(catalog.models.filter { it.provider in kept }),
             exclusive = DesktopOnly(desktop, desktopModels.filter { it.provider in kept }),
         )
@@ -245,3 +249,6 @@ internal class DesktopProviders(
         }
     }
 }
+
+/** Why a provider is left out of one caller's view of the door: it serves, but not to this caller. */
+private const val NOT_OFFERED_HERE = "not offered to this caller"

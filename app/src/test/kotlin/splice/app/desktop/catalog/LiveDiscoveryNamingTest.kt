@@ -253,6 +253,16 @@ internal class LiveDiscoveryNamingTest {
             assertNull(lineup.serving { true }.find(name))
         }
 
+    @Test
+    fun `a caller not offered a provider never gets its readable names from another provider's raw id`() = runBlocking {
+        val codex = provider("codex", grok.copy(id = "gpt-6.2-sol"))
+        val passThrough = provider("torad", ModelEntry("claude-oai--6.2-sol", contextWindow = 400_000))
+        val team = door(listOf(codex, passThrough)).published().serving { it.key == "torad" }
+        assertNull(team.find("claude-oai--6.2-sol"))
+        val (served, row) = requireNotNull(team.find("claude-torad--claude-oai--6.2-sol"))
+        assertEquals("torad" to "claude-oai--6.2-sol", served.key to row.upstream)
+    }
+
     private suspend fun checkReentry(original: String, previousSecond: String? = null) {
         val hidden = provider("xai", grok).apply { signedIn = false }
         val beforeRestart = door(listOf(hidden))

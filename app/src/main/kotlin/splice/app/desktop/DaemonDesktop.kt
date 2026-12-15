@@ -147,7 +147,8 @@ internal class DaemonDesktop(
     private val io = ProcessDispatchers().io()
     private val publishing = Mutex()
 
-    /** A republish a drifted lineup asked for is running: the next one waits for it to finish. */
+    /** A republish a drifted lineup asked for is on its way: a drift read meanwhile asks for none, and a read after it
+     *  asks again if the door still differs. */
     private val drifting = AtomicBoolean(false)
 
     /** The daemon's own scope, wired by Daemon before [open]: a door whose lineup drifted republishes on it. */
@@ -227,13 +228,8 @@ internal class DaemonDesktop(
         val out = (builtFrom - signedIn).sorted()
         val back = (signedIn - builtFrom).sorted()
         log("[models] signed in now differs from the published catalog (out: $out, in: $back); publishing again\n")
-        scope.launch {
-            try {
-                republish()
-            } finally {
-                drifting.set(false)
-            }
-        }
+        // Cleared on completion, not in a finally: a launch the scope cancels before it starts runs no finally.
+        scope.launch { republish() }.invokeOnCompletion { drifting.set(false) }
     }
 
     /** Re-writes the current model list and policy into every Desktop library pointing at [door], including newly

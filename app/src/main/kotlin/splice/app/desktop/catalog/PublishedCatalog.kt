@@ -71,8 +71,10 @@ internal class PublishedCatalog(
         val missing = (lineup.leftOut.mapTo(hashSetOf()) { it.provider } + pendingProviders) - present
         val next = snapshot(catalog, selectors, missing)
         withContext(io) { file.keep(next) }
-        current = catalog
+        // Built-from first: a read between the two writes serves the catalog before once more, where the other order
+        // reads this publication as a drift and publishes again.
         builtFrom = present
+        current = catalog
     }
 
     /** Only a missing login keeps its last IDs in reserve. Removing the provider releases them. */

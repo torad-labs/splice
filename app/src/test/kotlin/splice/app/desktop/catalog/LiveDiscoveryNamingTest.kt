@@ -259,6 +259,10 @@ internal class LiveDiscoveryNamingTest {
         val passThrough = provider("torad", ModelEntry("claude-oai--6.2-sol", contextWindow = 400_000))
         val team = door(listOf(codex, passThrough)).published().serving { it.key == "torad" }
         assertNull(team.find("claude-oai--6.2-sol"))
+        // One that is away and not offered keeps them the same way.
+        val away = provider("codex", grok.copy(id = "gpt-6.2-sol")).apply { signedIn = false }
+        val awayTeam = door(listOf(away, passThrough)).published().serving { it.key == "torad" }
+        assertNull(awayTeam.find("claude-oai--6.2-sol"))
         val (served, row) = requireNotNull(team.find("claude-torad--claude-oai--6.2-sol"))
         assertEquals("torad" to "claude-oai--6.2-sol", served.key to row.upstream)
     }

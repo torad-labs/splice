@@ -124,8 +124,8 @@ internal data class DesktopLineup(
     }
 
     /** The door as it stands for a caller that may use only the providers [allowed] says: those providers, their models,
-     *  the catalog rows of those models, and the allowed providers left out, whose names stay theirs, so every list and
-     *  every route read from it serves no other. */
+     *  and the catalog rows of those models. Every provider away or not offered to this caller is left out, so
+     *  its names stay its own and every list and every route read from it serves no other. */
     fun serving(allowed: ProviderSelection): DesktopLineup {
         val serving = providers.filter { allowed(it) }
         val desktop = desktopOnly.filter { allowed(it) }

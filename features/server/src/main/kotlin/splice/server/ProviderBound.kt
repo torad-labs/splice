@@ -20,6 +20,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.URLDecodeException
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.server.application.ApplicationCall
+import splice.core.client.LocalLaunchHeaders
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.share.OutwardHeaders
@@ -31,8 +32,9 @@ internal class ProviderBound(keys: ServerKeys, private val log: LogSink) {
     /** The headers [call]'s request carries to a provider's server: of the caller's own the ones among [forwarded],
      *  the names its `forward_headers` lists, and the provider's [own] headers as they stand now. */
     fun headers(call: ApplicationCall, forwarded: List<String>, own: Map<String, String>): OutwardHeaders {
-        val named = keyFree(call, forwarded)
-        return OutwardHeaders(named + keyFree(call, bodyType), own.filterKeys { it.lowercase() !in named })
+        val named = keyFree(call, forwarded.filterNot(LocalLaunchHeaders::privateHeader))
+        val signed = own.filterKeys { it.lowercase() !in named && !LocalLaunchHeaders.privateHeader(it) }
+        return OutwardHeaders(named + keyFree(call, bodyType), signed)
     }
 
     /** [sent], a request's query with its `?`, as it goes on: as the client wrote it, less any parameter that holds

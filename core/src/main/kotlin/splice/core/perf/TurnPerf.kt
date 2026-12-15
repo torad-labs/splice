@@ -56,6 +56,9 @@ public class TurnPerf(
     /** Bound at admission, before the drive starts. Null keeps turn observation entirely off. */
     public var observed: ObservedTurn? = null
 
+    /** Local, independent of mod subscriptions and of whether perf rows are retained. */
+    public var gym: splice.core.turn.GymRequestObservation? = null
+
     /** What the client has been shown so far: not a counter, so it never reaches the row. */
     public val wire: WireFacts = WireFacts()
 

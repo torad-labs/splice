@@ -8,6 +8,7 @@ import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.pool.UpstreamPool
+import splice.core.turn.GymHeaders
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
@@ -36,6 +37,7 @@ internal class OpenAiRoute(
     private val keepalive: Duration?,
     private val minimum: ClientMinimum,
     private val streamIdleMs: Long,
+    private val gym: NativeGym? = null,
 ) {
     val voice = RefusalVoice(SERVER_ERROR_PREFIX, RefusalShape.OPENAI)
     private val catalog = ShareCatalog(parts.heads, io, voice)
@@ -70,7 +72,12 @@ internal class OpenAiRoute(
     }
 
     /** An authenticated route target. The same command governs grants, caps, the live pool and the ledger. */
-    internal data class Asked(val key: ServerKey, val command: ServedCommand, val endpoint: ChatEndpoint)
+    internal data class Asked(
+        val key: ServerKey,
+        val command: ServedCommand,
+        val endpoint: ChatEndpoint,
+        val delegated: Boolean = false,
+    )
 
     suspend fun answer(call: ApplicationCall, asked: Asked, api: Api) {
         if (api.completion) {
@@ -117,7 +124,7 @@ internal class OpenAiRoute(
         val chat = native.chat
         val whole = api.model?.let { ModelLookup(it, asked.command.name) } ?: chat.whole
         val every = keepalive?.takeIf { chat.stream != null }
-        val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, whole, every, streamIdleMs)
+        val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, whole, every, streamIdleMs, chat.gym)
         val path = api.path + bound.query(paths.query(call))
         val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
         val way = ProviderWay(
@@ -185,7 +192,9 @@ internal class OpenAiRoute(
 
         override suspend fun relay(turn: LedgerTurn) {
             val chat = parsed ?: readChat() ?: return
-            relayed(call, asked, api, NativeRelay(chat, turn, placement))
+            val observed = gym?.begin(call, asked)?.let { chat.copy(gym = it) } ?: chat
+            turn.chat = observed
+            relayed(call, asked, api, NativeRelay(observed, turn, placement))
         }
     }
 
@@ -196,7 +205,8 @@ internal class OpenAiRoute(
         return bound.headers(call, forwarded, own.filterKeys { !reservedActor(it) })
     }
 
-    private fun reservedActor(name: String): Boolean = name.equals(ON_BEHALF_OF_HEADER, ignoreCase = true)
+    private fun reservedActor(name: String): Boolean =
+        GymHeaders.reserved(name) || name.equals(ON_BEHALF_OF_HEADER, ignoreCase = true)
 }
 
 private const val CHAT_API = "/chat/completions"

@@ -106,6 +106,7 @@ internal class UpstreamRequest(
                 onStreamStart()
             }
             val result = statement.execute { response ->
+                timing?.httpStatus = response.status.value
                 timing?.headersDelivered()
                 executeResponse(response, ctx, accepted, handler, wire)
             }

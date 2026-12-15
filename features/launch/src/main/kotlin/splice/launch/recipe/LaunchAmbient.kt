@@ -9,6 +9,7 @@ import io.ktor.server.application.ApplicationCall
 import splice.client.desktop.GATEWAY_HEADERS
 import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
 import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
@@ -66,7 +67,7 @@ internal class LaunchAmbient(private val envReader: EnvReader) {
         val drop = if (stripNoHold) planted + NO_HOLD_HEADER else planted
         val theirs = given.orEmpty().lines().filter { line ->
             val name = line.substringBefore(':').trim().lowercase()
-            line.isNotBlank() && name !in drop && name !in ownNames
+            line.isNotBlank() && name !in drop && name !in ownNames && !LocalLaunchHeaders.privateHeader(name)
         }
         val wall = listOfNotNull(wallMs?.let { "$CLIENT_WALL_HEADER: $it" })
         return mapOf(GATEWAY_HEADERS to (theirs + wall + own).joinToString("\n"))

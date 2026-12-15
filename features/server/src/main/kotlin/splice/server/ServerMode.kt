@@ -89,6 +89,7 @@ public class ServerMode(
 
     @Volatile
     private var listener: ServerListener? = null
+    public val nativeGym: NativeGym? get() = listener?.gym
 
     private var transfersOwnership = false
 

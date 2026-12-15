@@ -270,6 +270,7 @@ internal class HeadAdmission(
             accountQuota = running,
             voice = voice,
         )
+        admitted.perf.gym = splice.head.observe.GymDoor.begin(call, meta.scope.sessionId)
         if (prepared.stream) driver.stream(call, inputs) else driver.collect(call, inputs)
     }
 

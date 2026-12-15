@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import splice.core.GATEWAY_VERSION
 import splice.core.capability.Capability
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
 import splice.core.mode.ModeSetting
 import splice.core.model.ReadableIds
 import splice.core.prompt.SystemPromptMode
@@ -149,10 +150,13 @@ public class ForwardHeaders(configured: List<String>) {
         configured.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)
 
     /** The names that can never ride on, as the table wrote them. A finding at boot, so none is dropped quietly. */
-    public val refused: List<String> get() = names.filter { it.lowercase() in NEVER_FORWARDED }
+    public val refused: List<String> get() = names.filter { forbidden(it) }
 
     /** The names that do ride on, lowercase. */
-    public val carried: List<String> get() = names.map(String::lowercase).filterNot { it in NEVER_FORWARDED }
+    public val carried: List<String> get() = names.map(String::lowercase).filterNot(::forbidden)
+
+    private fun forbidden(name: String): Boolean =
+        name.lowercase() in NEVER_FORWARDED || LocalLaunchHeaders.privateHeader(name)
 
     /** The boot finding for provider [key] when its table names a header that never rides on, so the name refuses boot
      *  with every other finding instead of being dropped while the file reads as if it forwarded it. */

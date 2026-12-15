@@ -25,7 +25,10 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
     private var previousFragmentAt: Long? = null
 
     public fun finish(outcome: String) {
-        if (recordLegacy) perf.upstream.beforeFinish(attempt)
+        if (recordLegacy) {
+            perf.gym?.upstream(splice.core.turn.GymTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
+            perf.upstream.beforeFinish(attempt)
+        }
         observations?.finish(outcome)
     }
 

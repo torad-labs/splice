@@ -268,6 +268,40 @@ class ResponsesWsTimingTest {
 
 class ResponsesWsPrefillRunnerTest {
     @Test
+    fun `a local correlation header reaches neither websocket frame nor handshake and prefill is not a send`() =
+        runBlocking {
+            val rig = Rig(webSocketPrefill = true) { round ->
+                if (round == 0) {
+                    val warm = """{"id":"warm","status":"completed","output":[]}"""
+                    listOf("""{"type":"response.completed","response":$warm}""")
+                } else {
+                    listOf(completed("answer"))
+                }
+            }
+            val body = """{"model":"ordinary","instructions":"guide","tools":[
+                {"type":"function","name":"lookup","parameters":{"type":"object"},"strict":false}],
+                "input":[{"role":"user","content":"task"}]}"""
+            val headers = mapOf("X-SpLiCe-GyM-Future" to "private-sentinel")
+            val perf = TurnPerf { 1L }
+            val observed = mutableListOf<String>()
+            perf.gym = object : splice.core.turn.GymRequestObservation {
+                override fun upstream(transport: splice.core.turn.GymTransport, status: Int?, elapsedMs: Long) {
+                    observed += "$transport:$status"
+                }
+
+                override fun completed(outcome: splice.core.turn.GymOutcome, usage: splice.core.turn.ObservedUsage?) =
+                    Unit
+            }
+            val ask = rig.runner.attempt(body, meta(), headers, Credentials.Bearer("tok", "acct"), perf)
+            requireNotNull(ask).events.toList()
+            assertTrue("generate" in rig.sent.first())
+            assertTrue("previous_response_id" in rig.sent.last())
+            assertFalse("private-sentinel" in rig.sent.toString())
+            assertFalse("private-sentinel" in rig.handshakes.toString())
+            assertEquals(listOf("WS:null"), observed)
+        }
+
+    @Test
     fun `an endpoint may keep additional-tools-only warmup without warming ordinary requests`() = runBlocking {
         val bodies = listOf(
             """{"model":"ordinary","instructions":"guide","input":[{"role":"user","content":"task"}]}""",

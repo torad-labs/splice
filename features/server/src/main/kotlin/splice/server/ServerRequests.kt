@@ -146,10 +146,11 @@ internal class ServerRequests(
 
     /** How long a streamed answer may fall silent after its first word before it is ended; 0 waits however long. */
     private val streamIdleMs = TimeUnit.SECONDS.toMillis(server.streamIdleSeconds.toLong())
-    private val openAi = OpenAiRoute(parts, io, log, keepalive, minimum, streamIdleMs)
+    private val targets = ServerTargets(server, parts, io)
+    val gym = NativeGym(parts, targets, addresses, identity.clock)
+    private val openAi = OpenAiRoute(parts, io, log, keepalive, minimum, streamIdleMs, gym)
     private val routing = HeadRouting(voice, catalog, admission, watched, minimum, keepalive, streamIdleMs)
     private val heads = HeadCommandRoute(parts, routing, log)
-    private val targets = ServerTargets(server, parts, io)
     private val commands = OrdinaryCommandRoutes(targets, parts, openAi, heads, teamDoor, voice)
     private val delegated = DelegatedTurnRoute(parts, targets, keyAdmission, drain, openAi, heads, teamDoor)
     private val profile = ProfileRoute(server, parts.heads, io, addresses, secure = secure)

@@ -112,7 +112,7 @@ internal class DelegatedTurnRoute(
         command: ServedCommand,
         endpoint: ChatEndpoint,
     ): InferenceRelay = InferenceRelay { actor ->
-        openAi.answer(call, OpenAiRoute.Asked(actor, command, endpoint), api)
+        openAi.answer(call, OpenAiRoute.Asked(actor, command, endpoint, delegated = true), api)
     }
 }
 

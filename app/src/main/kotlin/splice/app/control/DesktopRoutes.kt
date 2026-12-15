@@ -74,6 +74,7 @@ internal class DesktopRoutes(
         listOf(DOOR_PATH, DESKTOP_PATH).forEach { at ->
             route.post("$at/v1/messages") {
                 val desktop = atDoor(call) ?: return@post
+                if (at == DOOR_PATH) ports.gym.attach(call)
                 desktop.door.messages(call)
             }
             route.post("$at/v1/messages/count_tokens") {

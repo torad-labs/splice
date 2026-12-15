@@ -9,6 +9,7 @@ import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.perf.WsAttemptTiming
+import splice.core.turn.GymHeaders
 import splice.core.turn.TurnMeta
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -51,7 +52,7 @@ internal class ResponsesWsPrefiller(
         val clientMetadata = metadata.forTurn(
             context.request,
             context.headers,
-            context.meta.upstreamHeaders.snapshot(),
+            context.meta.upstreamHeaders.snapshot().filterKeys { !GymHeaders.reserved(it) },
         )
         var accepted = false
         try {

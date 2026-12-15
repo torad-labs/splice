@@ -15,11 +15,12 @@ import splice.sessions.teams.TeamRuleBinding
 internal class LaunchSessions(val source: SessionSource?, private val ports: ConsolePorts, val statePaths: StatePaths) {
     /** Only this daemon's own door can receive a grant. Remote recipes and browser keys get no proof. */
     fun proof(guard: ControlGuard): LaunchProof = LaunchProof { call, recipe ->
-        val tags = ports.modRunner?.events?.tags ?: return@LaunchProof null
         val door = "http://127.0.0.1:${call.request.local.localPort}$DOOR_PATH"
         if (recipe.env[GATEWAY_BASE_URL] != door || !guard.managementOwner(call)) return@LaunchProof null
         val owner = recipe.env[FOREGROUND_OWNER_ENV] ?: return@LaunchProof null
-        ports.modLaunches?.stored(owner)?.launch?.let(tags::claim)
+        val launch = ports.modLaunches?.stored(owner)?.launch ?: return@LaunchProof null
+        val tagged = ports.modRunner?.events?.tags?.claim(launch)
+        ports.gym.claim(launch, tagged) ?: tagged
     }
 
     val activity: ForegroundToolActivity = ForegroundToolActivity { call -> ports.turns.foreground?.record(call) }

@@ -21,6 +21,20 @@ private const val KEPT = "x-request-id"
 private const val KEPT_VALUE = "req-01HQ"
 
 class HeaderRedactionTest {
+    @Test
+    fun `local correlation is private by prefix even for provider and credential headers`() {
+        val name = "X-SpLiCe-GyM-Future"
+        val value = "private-sentinel"
+        val headers = mapOf(name to value, "x-splice-gym-proof" to value)
+        val credentials = splice.core.auth.Credentials.ApiKey(value, "x-splice-gym-api", "")
+        val sent = UpstreamHeaders.compose(credentials, headers)
+        assertFalse(sent.keys.any { it.startsWith("x-splice-gym-", true) })
+        assertFalse(value in HeaderRedaction.redact(headers).toString())
+        assertFalse(value in HeaderRedaction.redactText("""{"$name":"$value"}"""))
+        val config = splice.core.topology.ForwardHeaders(headers.keys.toList())
+        assertTrue(config.carried.isEmpty())
+        assertEquals(headers.keys, config.refused.toSet())
+    }
 
     @Test
     fun `every credential-class name is redacted, whatever its casing or vendor prefix`() {

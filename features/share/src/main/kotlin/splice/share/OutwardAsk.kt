@@ -24,6 +24,7 @@ public data class OutwardAsk(
     val whole: WholeEdit? = null,
     val keepalive: Duration? = null,
     val streamIdleMs: Long = 0L,
+    val gym: splice.core.turn.GymRequestObservation? = null,
 )
 
 /** What a request to a server that is no head of this machine carries: of the caller's own headers the ones named

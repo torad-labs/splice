@@ -340,10 +340,6 @@ public data class ModelCatalog(
         return entry?.shownName() ?: id
     }
 
-    /** /v1/models rows: every catalog model, wrapped, with display_name for the picker. */
-    public fun discoveryRows(): List<DiscoveryRow> =
-        live().models.map { DiscoveryRow(id = wrap(it.id), displayName = it.shownName()) }
-
     /** settings.json availableModels allowlist — UNWRAPPED ids. */
     public fun availableModelIds(): List<String> = live().models.map { it.id }
 
@@ -454,14 +450,6 @@ internal class ClientModelRows(private val rows: List<ModelEntry>) {
         }
     }
 }
-
-@Serializable
-public data class DiscoveryRow(
-    val id: String,
-    @SerialName("display_name") val displayName: String,
-    val type: String = "model",
-    val created: Long = 0,
-)
 
 /** The readable names splice.toml gives a head's models in place of the ones ClientModelNames makes: [prefix] and the
  *  model without [strip] (`readable = { prefix = "claude-xai--", strip = "grok-" }` names grok-4.7 `claude-xai--4.7`).

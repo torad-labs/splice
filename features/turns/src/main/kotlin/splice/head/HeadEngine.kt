@@ -71,17 +71,23 @@ private const val WRITE_TIMEOUT_S = 60
  *  width the ratchet refuses. */
 internal data class HeadListen(val port: Int, val adopted: AdoptedBootstrap? = null)
 
+/** The route handlers [HeadEngine] dispatches to once a call clears [ClientAuth]. */
+internal data class HeadHandlers(
+    val diagnostics: HeadDiagnostics,
+    val models: HeadModelListing,
+    val admission: HeadAdmission,
+    val countTokens: CountTokens,
+)
+
 /** The head's Ktor/Netty listener: POST /v1/messages EXACTLY, POST /v1/messages/count_tokens,
- *  GET /v1/models (discovery-wrapped) and GET /health {ok,port,version}. */
+ *  GET /v1/models (from the published catalog when wired) and GET /health {ok,port,version}. */
 internal class HeadEngine(
     private val listen: HeadListen,
     /** The ONE thing this collaborator needs from the head (V4-105 item 3): it read `deps.log` and
      *  nothing else, so it depended on a 25-parameter bundle to write a line. */
     private val log: LogSink,
-    private val diagnostics: HeadDiagnostics,
+    private val handlers: HeadHandlers,
     private val clientAuth: ClientAuth,
-    private val admission: HeadAdmission,
-    private val countTokens: CountTokens,
     private val ingress: HeapIngress,
 ) : ActiveCalls {
     @Volatile
@@ -117,7 +123,7 @@ internal class HeadEngine(
             Netty,
             serverConfig {
                 module {
-                    admission.observeRequests(this)
+                    handlers.admission.observeRequests(this)
                     ingress.install(this)
                     install(SSE)
                     // v0.4.0: a DNS-rebinding page is refused before routing (ClientAuth.admitsHost).
@@ -185,19 +191,19 @@ internal class HeadEngine(
      *  takes the head's client auth before its handler, and so before admission, sees the call. */
     private fun routes(route: Route, callDispatcher: CoroutineDispatcher) {
         route.get("/health") {
-            call.respondText(diagnostics.healthJson(port), ContentType.Application.Json)
+            call.respondText(handlers.diagnostics.healthJson(port), ContentType.Application.Json)
         }
         route.get("/v1/models") {
             clientAuth.guarded(call, Door.CALLER) {
-                call.respondText(diagnostics.modelsJson(), ContentType.Application.Json)
+                call.respondText(handlers.models.json(), ContentType.Application.Json)
             }
         }
         route.get("/wire") { clientAuth.guarded(call, Door.OPERATOR) { wire(call) } }
         route.post("/v1/messages") {
-            val arrivalAt = admission.arrivalTime()
+            val arrivalAt = handlers.admission.arrivalTime()
             calls.track(call) {
                 withContext(callDispatcher) {
-                    clientAuth.guarded(call, Door.UPSTREAM) { admission.handleMessages(call, arrivalAt) }
+                    clientAuth.guarded(call, Door.UPSTREAM) { handlers.admission.handleMessages(call, arrivalAt) }
                 }
             }
         }
@@ -206,7 +212,7 @@ internal class HeadEngine(
         route.post("/v1/messages/count_tokens") {
             calls.track(call) {
                 withContext(callDispatcher) {
-                    clientAuth.guarded(call, Door.CALLER) { countTokens.handleCountTokens(call) }
+                    clientAuth.guarded(call, Door.CALLER) { handlers.countTokens.handleCountTokens(call) }
                 }
             }
         }
@@ -235,10 +241,10 @@ internal class HeadEngine(
      *  read as "nothing left this head". */
     private suspend fun wire(call: ApplicationCall) {
         val last = call.request.queryParameters["last"]?.toIntOrNull() ?: 0
-        val payload = diagnostics.wireJson(last)
+        val payload = handlers.diagnostics.wireJson(last)
         if (payload == null) {
             call.respondText(
-                diagnostics.wireOffJson(),
+                handlers.diagnostics.wireOffJson(),
                 ContentType.Application.Json,
                 HttpStatusCode.NotFound,
             )

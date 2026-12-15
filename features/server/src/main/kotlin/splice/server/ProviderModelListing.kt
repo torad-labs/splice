@@ -35,7 +35,8 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
         val refusal = pool?.let(::refusal)
         if (refusal != null) return pools.unavailable(call, refusal.message, refusal.retryAfterSeconds)
         val observed = pool?.let(parts.upstreams::observation)
-        val rows = rows(command, observed) ?: return voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, DOOR_NOT_OPEN)
+        val rows = rows(command, observed)
+            ?: return pools.unavailable(call, DOOR_NOT_OPEN, parts.limits.load.retryAfterSeconds)
         val body = if (id == null) listed.page(rows) else rows.firstOrNull { JsonScalars.str(it, "id") == id }
         when {
             body != null -> call.respondText(JsonWire.string(body), ContentType.Application.Json)

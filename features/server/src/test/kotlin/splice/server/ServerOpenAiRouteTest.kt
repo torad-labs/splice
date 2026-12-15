@@ -92,12 +92,15 @@ internal class ServerOpenAiRouteTest {
     }
 
     @Test
-    fun `before the door has published its catalog the models list is refused 503 in OpenAI's shape`() {
-        val rig = serve()
+    fun `before the door publishes its catalog models and lookup return 503 with Retry-After`() {
+        val rig = serve(ServerLimits(busyRetryAfter = 7))
         rig.catalog.rows = null
-        val refused = rig.models(rig.keyFor("ola@example.com"))
-        assertEquals(503, refused.statusCode(), refused.body())
-        assertTrue("not published" in text(openAiError(refused), "message"), refused.body())
+        val key = rig.keyFor("ola@example.com")
+        for (refused in listOf(rig.models(key), rig.model(key, "team-model"))) {
+            assertEquals(503, refused.statusCode(), refused.body())
+            assertEquals("7", refused.headers().firstValue("retry-after").orElse(null), refused.body())
+            assertTrue("not published" in text(openAiError(refused), "message"), refused.body())
+        }
         assertTrue(box.asked.isEmpty())
     }
 

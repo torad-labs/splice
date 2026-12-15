@@ -9,11 +9,13 @@ import splice.app.provider.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.compaction.SessionProject
 import splice.core.config.UserHome
+import splice.core.model.ModelCatalog
 import splice.core.topology.Dialect
 import splice.core.topology.ProjectConfig
 import splice.core.topology.ProviderConfig
 import splice.dialect.responses.ResponsesStandingPrompt
 import splice.head.HeadDeps
+import splice.head.HeadModels
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
 import splice.provider.openai.ApiKeyAuthProvider
@@ -55,6 +57,11 @@ internal class HeadServing(
 /** The requests each head hands to other heads, by the head's key. */
 internal fun interface HeadOthers {
     fun forHead(key: String): OtherHeads
+}
+
+/** The published catalog's model list each legacy head serves on `GET /v1/models`. */
+internal fun interface HeadModelLists {
+    fun forHead(provider: String, catalog: ModelCatalog): HeadModels
 }
 
 /** One head's view of the daemon's credential resolver: it names through that resolver and reports each sent digest

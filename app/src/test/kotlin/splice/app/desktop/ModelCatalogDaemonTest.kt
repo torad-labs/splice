@@ -30,6 +30,7 @@ import splice.core.auth.RefreshAttempt
 import splice.core.config.FileHeldKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.config.TurnKey
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
 import splice.topology.TopologyLoader
@@ -92,6 +93,7 @@ class ModelCatalogDaemonTest {
 
     private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
     private val mgmt by lazy { MgmtKey(statePaths).get() }
+    private val turnKey by lazy { TurnKey(MgmtKey(statePaths)).get() }
     private val terminal by lazy { FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get() }
     private val desktop by lazy { DesktopKey(statePaths.desktopKeyFile, {}).get() }
 
@@ -146,6 +148,7 @@ class ModelCatalogDaemonTest {
         }
 
         providerFacts(rows)
+        legacyHeadLists()
 
         // The file and /api/models are the same snapshot, and the file holds no credential.
         val file = Files.readString(statePaths.modelCatalogFile)
@@ -160,6 +163,31 @@ class ModelCatalogDaemonTest {
         assertTrue(desktop.all { splice.core.model.ClientModelNames.kept(it.str("model")) })
         val picker = get(mgmt, "/api/claude").getValue("models").jsonArray.map { it.jsonObject }
         assertEquals(rows.map { it.str("display_name") }, picker.map { it.str("label") })
+    }
+
+    /** Legacy heads serve GET /v1/models from the same published catalog, in both list shapes. */
+    private suspend fun legacyHeadLists() {
+        val grokHead = getAt(grokPort, turnKey, "/v1/models")
+        readByBoth(grokHead)
+        val grokRows = grokHead.getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("claude-grok--grok-4.7", "claude-grok--grok-mini"), grokRows.map { it.str("id") })
+        assertEquals(listOf("xai", "xai"), grokRows.map { it.str("owned_by") })
+        val grokRow = grokRows.first { it.str("id") == "claude-grok--grok-4.7" }
+        assertEquals("Grok 4.7", grokRow.str("display_name"))
+        assertEquals("xAI's flagship", grokRow.str("description"))
+        assertEquals("2023-11-14T22:13:20Z", grokRow.str("created_at"))
+        assertEquals(1700000000L, grokRow.getValue("created").jsonPrimitive.long)
+        assertEquals("high", grokRow.str("max_effort_level"))
+
+        val claudeHead = getAt(claudePort, turnKey, "/v1/models")
+        readByBoth(claudeHead)
+        val claudeRow = claudeHead.getValue("data").jsonArray.single().jsonObject
+        assertEquals("claude-anthropic--claude-opus-5-5", claudeRow.str("id"))
+        assertEquals("Claude Opus 5.5", claudeRow.str("display_name"))
+        assertEquals("anthropic", claudeRow.str("owned_by"))
+        assertEquals("2025-02-19T00:00:00Z", claudeRow.str("created_at"))
+        val expectedEpoch = Instant.parse("2025-02-19T00:00:00Z").epochSecond
+        assertEquals(expectedEpoch, claudeRow.getValue("created").jsonPrimitive.long)
     }
 
     /** [list] carries what Anthropic's SDKs read of a model list (`data`, `has_more`, `first_id`, `last_id`, and each
@@ -234,6 +262,8 @@ class ModelCatalogDaemonTest {
         assertEquals(file.getValue("models"), get(mgmt, "/api/models").getValue("models"))
         val picker = get(mgmt, "/api/claude").getValue("models").jsonArray.map { it.jsonObject.str("label") }
         assertEquals(listOf("Claude Opus 5.5", "Claude Sonnet 5 5", "Grok 4.7 Fast", "Grok Mini"), picker)
+        val grokAfter = getAt(grokPort, turnKey, "/v1/models").getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals("Grok 4.7 Fast", grokAfter.first { it.str("id") == "claude-grok--grok-4.7" }.str("display_name"))
     }
 
     /** A daemon started on [toml] over this test's state, [checks] run against it, and stopped. */
@@ -263,8 +293,10 @@ class ModelCatalogDaemonTest {
     }
 
     /** [path] on the control port, asked with [key]: the terminal's for the door, the management key for /api. */
-    private suspend fun get(key: String, path: String): JsonObject {
-        val response = client.get("http://127.0.0.1:$controlPort$path") { header("Authorization", "Bearer $key") }
+    private suspend fun get(key: String, path: String): JsonObject = getAt(controlPort, key, path)
+
+    private suspend fun getAt(port: Int, key: String, path: String): JsonObject {
+        val response = client.get("http://127.0.0.1:$port$path") { header("Authorization", "Bearer $key") }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
         return json.parseToJsonElement(body).jsonObject

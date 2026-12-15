@@ -106,7 +106,7 @@ class LiveRosterReadersTest {
 
     private fun assertReaders(catalog: ModelCatalog, price: TurnPrice) {
         assertTrue(catalog.contains(NEW_MODEL), "turn admission must see the refreshed roster")
-        assertTrue(catalog.discoveryRows().any { it.id == catalog.wrap(NEW_MODEL) }, "/v1/models")
+        assertTrue(catalog.live().models.any { catalog.wrap(it.id) == catalog.wrap(NEW_MODEL) }, "/v1/models")
         assertEquals("New synthetic", catalog.labelFor(NEW_MODEL), "status line name")
         assertEquals(256_000L, catalog.contextWindowFor(NEW_MODEL))
         val counters = mapOf(

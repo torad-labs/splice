@@ -51,6 +51,12 @@
 # none, because it looks like work.
 
 [[groups]]
+signature = "suspend ()->JsonObject?"
+dated = "2026-12-15"
+names = ["HeadModels", "UsageFields"]
+reason = """HeadModels (features/turns HeadModels.kt) reads the daemon's published model catalog page for a legacy head's GET /v1/models route, returning null before the door opens or for a client-auth head outside the door's catalog so the head falls back to its own live catalog. UsageFields (features/usage MuseQuota.kt) fetches a provider account's quota usage payload for rate-limit and quota tracking. The two live in unrelated modules and serve opposite planes: wiring UsageFields into HeadModels would serve quota telemetry as a model catalog list, and wiring HeadModels into UsageFields would feed a model list into quota parsing."""
+
+[[groups]]
 signature = "()->JsonObject"
 dated = "2026-11-06"
 names = [

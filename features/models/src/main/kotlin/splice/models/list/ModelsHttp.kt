@@ -12,6 +12,14 @@
 // over a malformed `models_url` or a TLS failure, telling the operator to start a process that is
 // already running. A transport fault keeps its rendered reason; only a refused connection is
 // absence. (Raised in review of this file, 2026-09-22.)
+//
+// ONE ASK PER REQUEST A ROUND (Dec 15, 2026). The daemon asks every head and every gateway provider at once, and a
+// head and the provider it serves under another key send one endpoint the same request: torad-server asked six
+// vendors twice per refresh, and the two answers of one endpoint in one refresh could disagree (one timed out, the
+// other got a 503). An AskRound sends each request once and hands its answer to every ask of the round that sends it.
+// Only the answer is shared, never what an ask makes of it, so a key's dialect, remedy, filters and kept list are its
+// own. The request is the identity, not the provider's config, because the request is what decides the answer: a key
+// whose legacy knobs, models_url, extra headers or credential differ sends another request and is asked for itself.
 package splice.models.list
 
 import splice.core.util.Cancellables
@@ -26,6 +34,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 
 // why: matches `splice add`'s probe budget (AddHttp.PROBE_TIMEOUT_S). This verb asks every provider
@@ -90,5 +100,38 @@ internal class JdkModelsHttp(private val client: HttpClient = HttpClient.newHttp
         chain.any { it is SSLException } -> "the TLS connection failed"
         chain.any { it is URISyntaxException } -> "the URL does not parse"
         else -> null
+    }
+}
+
+/** One round of model-list asks: a daemon start, a refresh, a recheck. Asks that send one endpoint the same request
+ *  (the same URL and headers, the credential among them) in a round are answered by one exchange. A round keeps its
+ *  answers only while it runs: the next round asks again. */
+public class AskRound {
+    private val asked = ConcurrentHashMap<AskedRequest, CompletableFuture<ModelsAnswer?>>()
+
+    /** [http]'s answer to [url] with [headers], sent once in this round. An ask cut short before its answer came
+     *  (its head's deadline, the daemon's stop) leaves nothing to share, and an ask waiting on it sends the request
+     *  itself. */
+    internal fun answer(url: String, headers: Map<String, String>, http: ModelsHttp): ModelsAnswer {
+        val request = AskedRequest(url, headers)
+        val mine = CompletableFuture<ModelsAnswer?>()
+        val first = asked.putIfAbsent(request, mine) ?: return send(request, mine, http)
+        // Blocks this ask's thread, which is off every request path and bounded by its own deadline.
+        return first.get() ?: answer(url, headers, http)
+    }
+
+    private fun send(request: AskedRequest, mine: CompletableFuture<ModelsAnswer?>, http: ModelsHttp): ModelsAnswer {
+        var answered: ModelsAnswer? = null
+        try {
+            return http(request.url, request.headers).also { answered = it }
+        } finally {
+            if (answered == null) asked.remove(request, mine)
+            mine.complete(answered)
+        }
+    }
+
+    /** Held only while the round runs. Its headers carry the credential, so it never prints them. */
+    private data class AskedRequest(val url: String, val headers: Map<String, String>) {
+        override fun toString(): String = "AskedRequest($url)"
     }
 }

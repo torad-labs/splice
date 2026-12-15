@@ -43,14 +43,15 @@ internal class ModelsProbe(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
 
-    fun probe(key: String, provider: ProviderConfig, env: EnvReader): ProbedProvider {
+    /** [round] answers a request another ask of the round already sent (AskRound); alone, every request is sent. */
+    fun probe(key: String, provider: ProviderConfig, env: EnvReader, round: AskRound = AskRound()): ProbedProvider {
         val url = provider.rosterUrl
         val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
-            return ProbedProvider(key, provider, url, held(key, provider, url, asked))
+            return ProbedProvider(key, provider, url, held(key, provider, url, asked, round))
         }
         val bearer = credentials.bearer(provider, key, env)
-        val answer = http(asked, headers(provider, bearer))
+        val answer = round.answer(asked, headers(provider, bearer), http)
         return ProbedProvider(key, provider, url, undated(provider, read(answer, url, provider, key, bearer != null)))
     }
 
@@ -76,13 +77,20 @@ internal class ModelsProbe(
      *  accounts are asked in the order [credentials] gives them, and one the endpoint refuses (a token revoked, or its
      *  account removed, before its expiry) passes the ask to the next: one refused account held the head on its kept
      *  list until that token expired while another held one Anthropic accepts. Only a refusal passes it on; any other
-     *  answer is the endpoint's own, and the next account would be given the same. */
-    private fun held(key: String, provider: ProviderConfig, url: String, asked: String): UpstreamRoster {
+     *  answer is the endpoint's own, and the next account would be given the same. Each account's request is one ask of
+     *  [round], so a gateway provider asked with the same accounts shares its answers. */
+    private fun held(
+        key: String,
+        provider: ProviderConfig,
+        url: String,
+        asked: String,
+        round: AskRound,
+    ): UpstreamRoster {
         val logins = credentials.heldLogins(key)
         if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
         val refusals = mutableListOf<Int>()
         for (login in logins) {
-            val answer = http(asked, headers(provider, null) + login.headers)
+            val answer = round.answer(asked, headers(provider, null) + login.headers, http)
             if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
                 return undated(provider, read(answer, url, provider, key, held = true))
             }

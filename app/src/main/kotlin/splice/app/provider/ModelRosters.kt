@@ -50,6 +50,7 @@ import splice.core.util.SafeFailureText
 import splice.models.discovery.Discovery
 import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
+import splice.models.list.AskRound
 import splice.models.list.RosterMiss
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
@@ -154,16 +155,20 @@ internal class ModelRosters(
 
     /** Ask every head's provider at once — [heads] maps a head key to the provider AS THAT HEAD
      *  RESOLVES IT (legacy knobs applied), because that is the endpoint its turns dial — and hold the
-     *  answers. With no argument, re-asks every provider already resolved. Never throws for a provider's sake. */
+     *  answers. With no argument, re-asks every provider already resolved. Never throws for a provider's sake.
+     *  Keys that send one endpoint the same request are answered by one exchange (AskRound), each reading it as its
+     *  own: a head and the gateway provider it serves under another key ask one endpoint with one credential. */
     suspend fun resolve(heads: Map<String, ProviderConfig> = providers.toMap()) {
-        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true) } } }
+        val round = AskRound()
+        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true, round) } } }
     }
 
     /** Ask again, at once, each head whose credential changed since its list was asked: a sign-in, another account's,
      *  a sign-out, a key set or replaced. A head whose credential is unchanged is not asked here; a list whose endpoint
      *  did not answer is asked again by the roster timer (RosterRefreshSchedule). */
     suspend fun recheck(heads: Map<String, ProviderConfig>) {
-        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = false) } } }
+        val round = AskRound()
+        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = false, round) } } }
     }
 
     /** A turn's wait, for the turn after a sign-in. A head whose list was asked with no credential it could use rereads
@@ -178,7 +183,7 @@ internal class ModelRosters(
         val provider = providers[key] ?: return
         val before = askedWith[key]
         if (before != null && before !in NO_USABLE_CREDENTIAL) return
-        if (before != credentialOf(key, provider)) refresh(key, provider, always = false)
+        if (before != credentialOf(key, provider)) refresh(key, provider, always = false, AskRound())
     }
 
     /** Start after the initial [resolve]: the roster timer (RosterRefreshSchedule), and the recheck of every head's
@@ -205,14 +210,14 @@ internal class ModelRosters(
 
     /** The credential is read before the ask, which reads it again: one that changes in between is asked twice, never
      *  missed. Its key is recorded only once the list it asked for is published (see [askedWith]). */
-    private suspend fun refresh(key: String, provider: ProviderConfig, always: Boolean) {
+    private suspend fun refresh(key: String, provider: ProviderConfig, always: Boolean, round: AskRound) {
         providers[key] = provider
         val changed = asking.computeIfAbsent(key) { Mutex() }.withLock {
             val now = credentialOf(key, provider)
             val before = askedWith[key]
             val previous = byHead[key]
             if (always || before != now) {
-                val observed = modelsFor(key, provider)
+                val observed = modelsFor(key, provider, round)
                 if (previous != observed) byHead[key] = observed
                 askedWith[key] = now
             }
@@ -235,9 +240,9 @@ internal class ModelRosters(
             }
         } ?: CREDENTIAL_UNREADABLE
 
-    private suspend fun modelsFor(key: String, provider: ProviderConfig): Observation {
+    private suspend fun modelsFor(key: String, provider: ProviderConfig, round: AskRound): Observation {
         val answer = withTimeoutOrNull(deadline) {
-            runInterruptible(ProcessDispatchers().io()) { ask(key, provider) }
+            runInterruptible(ProcessDispatchers().io()) { ask(key, provider, round) }
         } ?: Discovery.Unavailable(provider.rosterUrl, "no answer within $deadline", RosterMiss.ENDPOINT)
         return when (answer) {
             is Discovery.Found -> Observation(
@@ -277,8 +282,8 @@ internal class ModelRosters(
     /** A failure reading the credential or the answer is this head's no-answer, never the daemon's
      *  failed start. Rendered safe: a credential file's parse error can quote the file. Nothing was asked, and a
      *  credential that could not be read is asked again once it can be (the credential recheck). */
-    private fun ask(key: String, provider: ProviderConfig): Discovery =
-        boundary.runCatchingDaemonBoundary { source.discover(key, provider) }
+    private fun ask(key: String, provider: ProviderConfig, round: AskRound): Discovery =
+        boundary.runCatchingDaemonBoundary { source.discover(key, provider, round) }
             .getOrElse { failure ->
                 Discovery.Unavailable(null, "could not ask (${SafeFailureText.render(failure)})", RosterMiss.NOT_ASKED)
             }

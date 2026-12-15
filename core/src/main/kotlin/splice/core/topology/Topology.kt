@@ -286,6 +286,11 @@ public data class ProviderConfig(
     @SerialName("system_prompt") val systemPrompt: String? = null,
     @SerialName("system_prompt_file") val systemPromptFile: String? = null,
     @SerialName("system_prompt_mode") val systemPromptMode: SystemPromptMode? = null,
+    /** A strip pattern list (inline, or a file, never both) the gateway and every head on this provider apply BEFORE
+     *  the standing prompt above, so the provider can delete paragraphs from the client's field and still append its
+     *  own text or the shipped one (HeadConfig.systemPromptStripFor). A head that sets its own pair wins. */
+    @SerialName("system_prompt_strip") val systemPromptStrip: String? = null,
+    @SerialName("system_prompt_strip_file") val systemPromptStripFile: String? = null,
     /** gateway-no-heads: knobs the gateway reads for this provider, as a head's `[heads.KEY.overrides]` are read for its head
      *  (upstreamTimeoutMs and the like). A head on this provider takes them beneath its own, so one value written here
      *  serves every head on it. Each key is checked at `providers.KEY.overrides` by the knobs the daemon knows. */

@@ -371,6 +371,7 @@ Source: TokenCost.kt (TomlRates, lines 168-212); SpeedRates.kt; HeadConfig.kt (l
 | `overrides` | map of knob to string | empty | knobs for this head only, section 4 |
 | `system_prompt` / `system_prompt_file` | string | absent | standing text on every turn of a session (not on Claude Code's side requests, which carry no tools, or its auto-mode review); never both. A relative file is beside splice.toml |
 | `system_prompt_mode` | string | `"append"` | `"append"`, `"replace"` or `"strip"` (a list of regex, one paragraph each) |
+| `system_prompt_strip` / `system_prompt_strip_file` | string | absent (the provider's) | a strip pattern list applied before the prompt above, so one table can strip and append; never both |
 | `rates` | map of id to rates | absent | this head's own cards, section 5.6 |
 
 A tier no row declares is not offered at launch, so Claude Code's built-in requests on it (titling,

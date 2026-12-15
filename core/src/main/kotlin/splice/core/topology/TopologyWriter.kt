@@ -469,6 +469,16 @@ private class TopologyChecks(
             val field = if (head.systemPromptFile != null) "system_prompt_file" else "system_prompt"
             refusal { head.systemPromptFor(key, dir).resolve() }?.let { TopologyFinding("heads.$key.$field", it) }
         }
+        // A strip key the head build would refuse (both set, an unreadable file, no pattern, a bad regex). A provider's
+        // serves the gateway and every head on it that sets none, so it is checked on the provider's table.
+        val stripRefusal = { table: String, served: ServingSelection, key: String ->
+            val field = if (served.systemPromptStripFile != null) "system_prompt_strip_file" else "system_prompt_strip"
+            refusal { served.systemPromptStripFor(key, dir)?.resolve() }?.let { TopologyFinding("$table.$field", it) }
+        }
+        val strips = topology.heads.mapNotNull { (key, head) -> stripRefusal("heads.$key", head, key) } +
+            topology.providers.mapNotNull { (key, provider) ->
+                stripRefusal("providers.$key", ServingSelection.Gateway(key, provider, "", ""), key)
+            }
         val projects = topology.projects.flatMap { (root, project) ->
             val own = refusal { SystemPromptLayers(HeadSystemPrompt(), mapOf(root to project)) }
             val perHead = if (own != null) {
@@ -481,7 +491,7 @@ private class TopologyChecks(
             }
             listOfNotNull(own?.let { TopologyFinding("projects.$root", it) }) + perHead
         }
-        return heads + projects
+        return heads + strips + projects
     }
 
     /** Section 7 under the fail-closed law: the [compaction] table built the way the daemon builds it, so a table its

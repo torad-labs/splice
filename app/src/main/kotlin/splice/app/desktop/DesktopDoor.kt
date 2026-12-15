@@ -125,7 +125,8 @@ internal class DesktopDoor(
         val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        toProvider.send(call, caller, route, windows.resolve(headers, ask, lineup, route), counting)
+        val resolved = windows.resolve(headers, ask, lineup, route).copy(callerWindow = caller.window(lineup))
+        toProvider.send(call, caller, route, resolved, counting)
     }
 
     /** Routes a `desktopOnly` (Antigravity) model for Claude Desktop Chat turns, while refusing Claude Code CLI

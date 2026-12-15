@@ -10,7 +10,8 @@ events, turn-wide attempt numbers, authorization and FIFO do not change.
 Use the management bearer **only** on the existing loopback control listener. The console key,
 a server or inference key, a label, a manifest, a PID or the correlation headers cannot grant
 observation. No mod installation or additional listener is involved. Keep the enrollment reply
-private. There is no evidence file, durable queue, replay, restart recovery or handover.
+private. The daemon holds no evidence file or durable queue. There is no replay, restart
+recovery or handover.
 
 Relative to `/api/gym/requests/v1/episodes`:
 
@@ -34,23 +35,73 @@ Relative to `/api/gym/requests/v1/episodes`:
   Launcher exit or incarnation mismatch retires the grant too. There is **no revocation
   terminal**. EOF without a terminal is incomplete, not evidence of the reason.
 
-### Who runs Gym
+### Local native Chat supervisor
 
-At enrollment, `GymLauncher` validates an **already-running** local process. It checks liveness,
-the OS user and the process incarnation (`startInstant()`). Splice does not launch Gym or deliver
-the binding, proof or headers to it.
+On Linux x86-64 and aarch64, [`splice gym supervise`](../wiki/cli-reference.md#splice-gym-supervise)
+runs one explicitly approved, handoff-aware Gym executable. It is a foreground companion,
+not the daemon, a proxy or a provider. It never reads conversations, forwards model requests
+or launches a provider. This contract does not cover live provider runs, other platforms,
+stock callers without this protocol, or a `/door` launch in place of native Chat.
 
-`native_chat` requires both of these external components:
+The operator chooses the executable, literal arguments, run and episode bounds, private key
+file, output path, one local Chat command and one trusted loopback HTTP origin. **Trust both
+the executable and the inference listener**: the child receives an ordinary inference key
+and runs as the operator, not in a sandbox. The two ports have different roles. Only the
+supervisor uses the management key, on the configured control port. It never includes that
+key, its path or a control descriptor in the handoff. The native child inherits standard
+I/O and the private socket, not open control, key or output handles. It gets only the
+allowlisted OS environment and loopback proxy exclusions, never ambient provider credentials.
 
-* An independently trusted local supervisor holds the management key (`Door.MANAGEMENT_KEY`)
-  out of band. It enrolls the episode, passes only the short-lived episode binding and proof to
-  the actor, reads the stream and closes or revokes the episode. **Never give Gym the management
-  key.**
-* A compatible Gym caller sends the correlation headers on each request, and its receiver
-  consumes the stream relayed by the supervisor.
+Before creating output or starting the child, the supervisor refuses management and console
+keys locally. **POST** `/api/gym/requests/v1/native-key/verify` uses the management bearer,
+a closed JSON body `{"key":"…","command":"…"}` and a no-store response. A 200
+`{"eligible":true,"key_id":"…","person":"…","command":"…"}` identifies an active,
+ordinary, **non-admin** server key permitted to use that exact Chat command. A 200
+`{"eligible":false,"reason":"…"}` refuses with `invalid_or_inactive_key`, `non_ordinary_key`,
+`admin_key_forbidden`, `command_unavailable` or `server_unavailable`. Browser and service
+keys cannot qualify. A refusal, malformed reply or transport error stops the launch.
+Enrollment and inference admission recheck the principal; verification grants no access.
 
-Neither Splice's `/door` launcher nor stock Gym provides these components. A `/door` `messages`
-launch does **not** enroll, bind or cover `native_chat`.
+The supervisor creates the immediate output directory if needed (0700), or requires it to
+be owned by the caller and 0700. It opens a new 0600 file exclusively, without following
+a symlink or replacing a file. Validated UTF-8 evidence lines are written unchanged, with
+their LF. Concurrent episodes may interleave: group by run, episode and producer epoch,
+not file position. The supervisor syncs the file at teardown. A failure can leave a prefix;
+never treat the existence of the file as evidence of complete coverage.
+
+### Handoff: qgre.gym.splice-handoff.v1
+
+The child inherits **fd 5**, one end of an unnamed `AF_UNIX SOCK_SEQPACKET` socket pair.
+One datagram is one strict UTF-8 JSON object, at most 16,384 bytes. Reject duplicate,
+missing or extra fields, truncation and ancillary descriptors. Every frame has exactly
+`schema:"qgre.gym.splice-handoff.v1"`, `kind`, `run_id:UUID`, `episode_id:UUID` and
+the additional fields below. UUIDs use the evidence format.
+
+| Direction | Kind | Additional fields |
+| --- | --- | --- |
+| Gym to supervisor | `ready` | `ordinal`: unsigned JSON integer 0–18446744073709551615, canonical decimal, never quoted |
+| Gym to supervisor | `finished` | None |
+| Supervisor to Gym | `grant` | `server_origin`, `command`, `session_id`, `launch_owner`, `proof`, `authorization` (all strings; authorization is the ordinary key itself) |
+| Supervisor to Gym | `unsupported` | `reason`: 1–64 lowercase ASCII letters, digits or underscores |
+| Supervisor to Gym | `cancel` | None |
+
+For each admitted `ready`, the supervisor enrolls its own PID (the daemon checks user,
+liveness and process incarnation), a fresh session UUID and a random launch owner shared
+only within this invocation. The first receipt pins the producer epoch. The stream opens
+**before** grant; no first event is needed. For unsupported enrollment, the supervisor
+withholds both proof and authorization, opens and closes the episode and reads its single
+zero-count unsupported terminal and EOF before replying. No `finished` is due for that reply.
+
+Each granted episode accepts one matching `finished`. The supervisor closes it once and
+drains through both terminal and clean EOF while other episodes continue. Interrupted or
+lost coverage stays in the file and fails the run. A gap can explain missing upstream
+ordinals under lost coverage, never complete coverage. Invalid frames, an out-of-scope or
+repeated assignment, failed enrollment, epoch change, broken stream, invalid evidence,
+write failure or child exit with an open grant aborts the run. The supervisor attempts
+`cancel` for open grants, revokes only its own pending bindings and drains without exporting
+further records during revocation. It terminates and reaps the child. No invented terminal,
+no inference of revocation from EOF, no retry of uncertain enrollment, no DELETE of a
+conflicting 409 binding and no resume.
 
 ### Binding and inference
 
@@ -68,7 +119,7 @@ Agents and parent agents are excluded.
   on `POST /door/v1/messages`. A launch opting out is not eligible. No installed mods are needed.
 * **native_chat**: enroll `key_id` (the non-secret server key prefix), `person`, `command`,
   `launch_owner` (opaque nonblank local owner) and `session_id` (UUID). This is a separate
-  management binding, **not** a door launch. The live server must recognize the ordinary key,
+  management binding, **not** a door launch. The live server must recognize the ordinary non-admin key,
   person and permitted Chat command. An existing launch record must match the launcher.
   On direct loopback `POST /<command>/v1/chat/completions`, send the matching single
   `x-splice-launch-owner` and `x-splice-session-id`. Normal authentication and turn admission

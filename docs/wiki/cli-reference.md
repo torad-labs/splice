@@ -20,6 +20,7 @@ Every verb the parser accepts, grouped by what you are doing. `splice <verb> --h
 | Live availability | `accounts [--available] [--json]` | [`splice accounts`](#splice-accounts) |
 | Launch Claude Code | `launch claude` and its seat flags, `--fail-if-exhausted` | [`splice launch claude`](#splice-launch-claude) |
 | Launch Claude Desktop | `launch claude-desktop` | [Side-by-side Desktop](#side-by-side-desktop-splice-launch-claude-desktop) |
+| Local Gym evidence | `gym supervise` | [`splice gym supervise`](#splice-gym-supervise) |
 | Seats | `session list\|read\|screen\|stop\|resume` | [`splice session`](#splice-session) |
 | Claude Desktop | `desktop [--json]`, `desktop on\|off\|rotate-key\|credential\|launch\|acp\|wrapper`, the managed-policy offer | [Claude Desktop](#claude-desktop-splice-desktop) |
 | The `claude` command | `claude`, `claude door\|head\|retire\|restore\|check` | [The `claude` lane](#the-claude-lane-splice-claude) |
@@ -391,6 +392,44 @@ Starts a second, isolated Claude Desktop named "Claude (Splice)" on splice's doo
 5. **Launch.** Starts Desktop and returns 0 without waiting. On Linux it adds `--class=ai.torad.claude-splice` and sets `XDG_CONFIG_HOME=<profile>`, `CHROME_DESKTOP=ai.torad.claude-splice.desktop` and `CLAUDE_SPLICE_DESKTOP=1`. On macOS it adds `--user-data-dir=<profile>/Claude-3p` and sets `CLAUDE_SPLICE_DESKTOP=1`. It prints `splice: launching Claude (Splice) on <door> (profile <dir>)`.
 
 Any word after `splice launch` other than `claude` or `claude-desktop` prints usage and exits 2. Source: [LaunchCommand.kt](../../app/src/main/kotlin/splice/app/cli/launch/LaunchCommand.kt), [SideBySideDesktop.kt](../../app/src/main/kotlin/splice/app/desktop/setup/SideBySideDesktop.kt), [SideBySideRecovery.kt](../../app/src/main/kotlin/splice/app/desktop/setup/SideBySideRecovery.kt).
+
+### `splice gym supervise`
+
+Run an approved, handoff-aware Gym child against a trusted local Chat listener on Linux
+x86-64 or aarch64. The Splice daemon and server must already be running. This is not a
+provider test or a way to start the server. The child receives the ordinary inference key;
+choose an executable and loopback listener you trust.
+
+```sh
+splice gym supervise --gym /opt/gym/qgre-gym \
+  --server-origin http://127.0.0.1:3100 --command chat \
+  --inference-key-file private/inference.key --output private/requests.jsonl \
+  --run-id "$run" --episode-id "$episode:0" \
+  -- run-model --splice-correlation --decision-events decisions.jsonl
+```
+
+Use fresh lowercase UUIDv4 values for `run` and `episode`. Choose exactly one scope:
+
+* Repeat `--episode-id UUID[:ordinal]` and/or supply `--manifest PATH`. The strict UTF-8 JSON
+  manifest (at most 1 MiB) is `{"run_id":"…","episodes":[{"episode_id":"…","ordinal":0}]}`
+  (ordinal optional) or `{"run_id":"…","episode_ids":["…"]}`. The run must match.
+* For generated IDs, use `--max-episodes N` (1–10000) and optionally `--max-ordinal M`
+  (inclusive, defaults to N). Ordinals are unsigned 64-bit integers. Neither an episode ID
+  nor an ordinal can be reused, even after a trial finishes.
+
+Use only `http://127.0.0.1:PORT` or `http://[::1]:PORT` (1–65535, no leading zeros or
+trailing slash). The command is one segment of 1–128 ASCII letters, digits, dots, underscores
+or hyphens, not `.` or `..`. Supply an owner-only regular file with a single ordinary,
+non-admin server key, never a credential in arguments. The evidence file must not exist;
+its immediate directory must be yours and 0700 or absent. Output is 0600. The child's
+decision events are separate from this file.
+
+Optional `--work-dir PATH` sets the child's working directory; `--queue-capacity N` selects
+1–4096 records per episode (default 1024). Arguments after `--` go directly to Gym, without
+a shell. Start with `run-model` or `eval-model` and include both `--splice-correlation` and
+`--decision-events`. Exit 2 means invalid usage or manifest; 1 means refusal, abort,
+incomplete coverage or unsuccessful child exit. Exit 0 can include explicitly unsupported
+episodes: check the reported counts and [evidence protocol](../specs/gym-requests-v1.md).
 
 ### `splice session`
 

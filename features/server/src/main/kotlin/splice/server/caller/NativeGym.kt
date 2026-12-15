@@ -4,8 +4,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import splice.core.turn.GymRequestObservation
 import splice.server.HeadCommand
+import splice.server.KeyVerdict
 import splice.server.OpenAiRoute
 import splice.server.ServedCommand
+import splice.server.ServerKey
 import splice.server.ServerParts
 import splice.server.routing.ServerTarget
 import splice.server.routing.ServerTargets
@@ -13,6 +15,13 @@ import java.time.Clock
 
 /** The public, non-secret key identifier is its unique prefix, never the key or its hash. */
 public data class GymPrincipal(val keyId: String, val person: String, val command: String)
+
+/** Management preflight returns public binding fields or a fixed reason, never the credential. */
+public sealed class NativeKeyVerdict {
+    public data class Eligible(val keyId: String, val person: String, val command: String) : NativeKeyVerdict()
+
+    public data class Refused(val reason: String) : NativeKeyVerdict()
+}
 
 public fun interface NativeGymAdmission {
     public fun admit(call: ApplicationCall, principal: GymPrincipal): GymRequestObservation?
@@ -23,10 +32,32 @@ public class NativeGym internal constructor(
     private val parts: ServerParts,
     private val targets: ServerTargets,
     private val addresses: ClientAddresses,
+    private val adminAccess: AdminAccess,
     private val clock: Clock,
 ) {
     @Volatile
     internal var admission: NativeGymAdmission? = null
+
+    /** Check a candidate without recording use or retiring older sign-in keys on its device. */
+    public suspend fun verifyKey(secret: String, command: String): NativeKeyVerdict {
+        val key = verified(secret)
+        return when {
+            key == null || key.refusalAt(clock.millis()) != null -> NativeKeyVerdict.Refused("invalid_or_inactive_key")
+            !key.ordinary -> NativeKeyVerdict.Refused("non_ordinary_key")
+            adminAccess.names(key.person) -> NativeKeyVerdict.Refused("admin_key_forbidden")
+            !allowed(GymPrincipal(key.prefix, key.person, command)) -> NativeKeyVerdict.Refused("command_unavailable")
+            // An imported hash and its public labels are supplied independently. Do not disclose a mislabeled key.
+            listOf(key.prefix, key.person, command).any { secret in it } ->
+                NativeKeyVerdict.Refused("invalid_or_inactive_key")
+            else -> NativeKeyVerdict.Eligible(key.prefix, key.person, command)
+        }
+    }
+
+    private fun verified(secret: String): ServerKey? = when (val verdict = parts.keys.verify(secret)) {
+        is KeyVerdict.Admitted -> verdict.key
+        KeyVerdict.Unknown -> parts.keys.nonOrdinary(secret)
+        is KeyVerdict.Revoked, is KeyVerdict.Expired -> null
+    }
 
     public suspend fun allowed(binding: GymPrincipal): Boolean {
         if (!recognized(binding)) return false
@@ -36,8 +67,13 @@ public class NativeGym internal constructor(
 
     private fun recognized(binding: GymPrincipal): Boolean {
         val key = parts.keys.list(binding.person).singleOrNull { it.prefix == binding.keyId } ?: return false
-        return key.ordinary && key.refusalAt(clock.millis()) == null
+        return eligible(key)
     }
+
+    private fun eligible(key: ServerKey): Boolean =
+        key.ordinary &&
+            !adminAccess.names(key.person) &&
+            key.refusalAt(clock.millis()) == null
 
     private suspend fun chatCommand(name: String): ServedCommand? = when (val target = targets.resolve(name)) {
         is ServerTarget.Direct -> target.command
@@ -47,7 +83,7 @@ public class NativeGym internal constructor(
 
     internal fun begin(call: ApplicationCall, asked: OpenAiRoute.Asked): GymRequestObservation? {
         val port = admission ?: return null
-        if (asked.delegated || !asked.key.ordinary) return null
+        if (asked.delegated || !eligible(asked.key)) return null
         return if (local(call)) {
             port.admit(call, GymPrincipal(asked.key.prefix, asked.key.person, asked.command.name))
         } else {

@@ -89,9 +89,7 @@ class GymRoutesTest {
         GymServer(home).run {
             val episode = GymClient(this)
             assertEquals("true", episode.enroll().text("supported"))
-            val form = """{"person":"service@example.invalid","kind":"service","allowed_targets":["$PERSON"]}"""
-            val issued = send(request("/server/api/keys", key, listen), form, 201)
-            val service = Json.parseToJsonElement(issued).jsonObject.text("key")
+            val service = serviceKey()
             val delegated = episode.native()
                 .setHeader("Authorization", "Bearer $service")
                 .header("X-Splice-On-Behalf-Of", PERSON)

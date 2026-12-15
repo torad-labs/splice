@@ -23,10 +23,11 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
     private var stopped = false
     private val loopback = setOf("127.0.0.1", "::1", "0:0:0:0:0:0:0:1")
 
+    val nativeGym: NativeGym? get() = ports.serverMode?.mode()?.nativeGym
+
     suspend fun enroll(binding: GymEnrollment, launcher: GymLauncher): GymGrant? {
-        val server = ports.serverMode?.mode()?.nativeGym
         val reason = when (binding.ingress) {
-            NATIVE -> nativeReason(binding, server)
+            NATIVE -> nativeReason(binding, nativeGym)
             GYM_MESSAGES -> if (ports.modLaunches == null) "launch_unavailable" else null
             else -> "unsupported_ingress"
         }

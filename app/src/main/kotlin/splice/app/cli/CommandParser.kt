@@ -275,6 +275,10 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         splice.app.cli.plugin.PLUGIN_USAGE,
         CommandFactory { a -> Command.Plugin(a.drop(1)) },
     ),
+    "gym" to CommandRegistration(
+        splice.app.cli.gym.GYM_USAGE,
+        CommandFactory { a -> Command.Gym(a.drop(1)) },
+    ),
     // Nov 15, 2026: server mode (docs/specs/server-mode.md); its nouns and verbs are its command's to parse.
     "server" to CommandRegistration(
         splice.app.cli.server.SERVER_USAGE,

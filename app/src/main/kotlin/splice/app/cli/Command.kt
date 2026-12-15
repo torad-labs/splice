@@ -73,6 +73,11 @@ public sealed class Command {
 
     /** `splice server <key|person> <verb>`: the keys and the people of a team's front door
      *  (docs/specs/server-mode.md). */
+    public data class Gym(val args: List<String>) : Command() {
+        override suspend fun run(): Int = splice.app.cli.gym.GymCommand().run(args)
+        override fun toString(): String = "Gym(redacted)"
+    }
+
     public data class Server(val args: List<String>) : Command() {
         override suspend fun run(): Int = splice.app.cli.server.ServerCommand().run(args)
     }

@@ -1,5 +1,9 @@
 package splice.core.turn
 
+/** Shared by control receipts and evidence records, on both sides of the loopback connection. */
+public const val GYM_SCHEMA: String = "splice.gym-requests.v1"
+public const val GYM_EPISODE_FIELD: String = "episode_id"
+
 /** Local correlation only. The entire namespace is private, including unknown future names. */
 public object GymHeaders {
     private const val GYM_PREFIX = "x-splice-gym-"

@@ -24,6 +24,21 @@ import java.util.concurrent.TimeUnit
 
 private const val READINESS_POLL_MS = 50L
 
+internal fun GymServer.awaitBothMembers() = runBlocking {
+    withTimeout(10_000) {
+        val get = request("/server/readiness", adminKey, listen).build()
+        val model = JsonPrimitive("team-model")
+        while (true) {
+            val answer = client.send(get, HttpResponse.BodyHandlers.ofString())
+            val pool = Json.parseToJsonElement(answer.body()).jsonObject.getValue("pools").jsonArray.single()
+            val members = pool.jsonObject.getValue("members").jsonArray
+            val ready = members.count { (it.jsonObject["models"] as? JsonArray)?.contains(model) == true }
+            if (ready == 2) break
+            delay(READINESS_POLL_MS)
+        }
+    }
+}
+
 class GymLifecycleTest {
     @Test
     fun `a connection refusal between pool probes belongs to the same native request`(@TempDir home: Path) {
@@ -53,21 +68,6 @@ class GymLifecycleTest {
         }
     }
 
-    private fun GymServer.awaitBothMembers() = runBlocking {
-        withTimeout(10_000) {
-            val get = request("/server/readiness", key, listen).build()
-            val model = JsonPrimitive("team-model")
-            while (true) {
-                val answer = client.send(get, HttpResponse.BodyHandlers.ofString())
-                val pool = Json.parseToJsonElement(answer.body()).jsonObject.getValue("pools").jsonArray.single()
-                val members = pool.jsonObject.getValue("members").jsonArray
-                val ready = members.count { (it.jsonObject["models"] as? JsonArray)?.contains(model) == true }
-                if (ready == 2) break
-                delay(READINESS_POLL_MS)
-            }
-        }
-    }
-
     @Test
     fun `a client leaving before provider headers stops one native request without a bill`(@TempDir home: Path) =
         GymServer(home).run {
@@ -91,6 +91,19 @@ class GymLifecycleTest {
                 assertEquals(JsonNull, rows[2]["usage"])
             } finally {
                 release.countDown()
+            }
+        }
+
+    @Test
+    fun `stream headers arrive before inference and the open subscription receives its records`(@TempDir home: Path) =
+        GymServer(home).run {
+            val episode = GymClient(this)
+            assertEquals("true", episode.enroll().text("supported"))
+            episode.stream().use { input ->
+                send(episode.native(), CHAT_BODY)
+                send(request("${episode.path}/close"), "")
+                val kinds = GymDecoder.read(input.readText()).map { it.text("kind") }
+                assertEquals(listOf("request", "upstream", "turn_complete", "terminal"), kinds)
             }
         }
 

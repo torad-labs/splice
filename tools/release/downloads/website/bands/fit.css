@@ -1,0 +1,10 @@
+/* fit (prefix ft-): who splice is for, said plainly at the left, and the three cases it is not for as a ruled list at the right.
+   The not-for list is a reading list, not a row of cards: a rule between cases, an open circle (a thing left out) before each. */
+.ft-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); }
+@container pg (min-width: 1000px) { .ft-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; } .ft-for { position: sticky; top: calc(var(--fr-hh) + var(--fr-sub) + var(--pg-sp-4)); } }
+.ft-k { margin: 0 0 var(--pg-sp-3); font: var(--weight-strong) var(--pg-t-1)/1.2 var(--font-sans); letter-spacing: var(--track-small); text-transform: uppercase; color: var(--ink-faint); }
+.ft-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.ft-list li { position: relative; padding: var(--pg-sp-4) 0 var(--pg-sp-4) 2.25rem; border-bottom: 1px solid var(--rule); }
+.ft-list li::before { content: ""; position: absolute; inset-block-start: calc(var(--pg-sp-4) + 0.2em); inset-inline-start: 0; inline-size: 1.125rem; block-size: 1.125rem; border: 2px solid var(--boundary); border-radius: var(--corner-round); }
+.ft-list h3 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); text-wrap: balance; }
+.ft-list p { margin: var(--pg-sp-1) 0 0; font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }

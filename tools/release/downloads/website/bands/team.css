@@ -32,7 +32,7 @@
 #teams .tm-seats .now .obj { min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
 .tm-seats .now svg { margin-top: .2em; }
 /* a member's standing instruction: one quoted line under its command */
-.tm-say { margin: var(--pg-sp-2) 0 0; font: italic 400 var(--pg-t-1)/1.35 var(--font-name); color: var(--text-body); }
+.tm-say { margin: var(--pg-sp-2) 0 0; font: var(--weight-book) var(--pg-t-1)/1.35 var(--font-name); color: var(--text-body); }
 
 /* the messages: a plate under the members, the thread across it */
 .tm-talk { min-width: 0; display: flex; flex-direction: column; gap: var(--pg-sp-3); }

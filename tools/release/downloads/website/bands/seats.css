@@ -1,0 +1,125 @@
+/* A single, selectable session transcript. The four commands play in order and then rest. */
+.se-story {
+  display: grid;
+  gap: var(--pg-sp-5) var(--pg-cg);
+  align-items: center;
+  min-inline-size: 0;
+  margin-top: var(--pg-sp-6);
+}
+
+.se-screen {
+  display: grid;
+  gap: var(--pg-sp-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--step-3) var(--layout-inset) var(--layout-inset);
+  color: var(--ink-strong);
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: var(--corner-surface);
+}
+
+.se-screen figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--step-2);
+  padding-bottom: var(--step-3);
+  color: var(--ink-quiet);
+  font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans);
+  border-bottom: 1px solid var(--rule);
+}
+
+.se-screen button {
+  min-block-size: var(--target);
+  padding-inline: var(--step-3);
+  color: var(--cta-fill);
+  font: inherit;
+  cursor: pointer;
+  visibility: hidden;
+  background: transparent;
+  border: 0;
+  border-radius: var(--corner-control);
+}
+
+.se-screen button:is(:focus-visible, :hover) { background: var(--glass-track); }
+.se-screen > div {
+  min-inline-size: 0;
+  font: var(--weight-book) clamp(var(--type-body), 1.1vw, var(--type-page))/1.6 var(--font-mono);
+}
+
+.se-screen code,
+.se-screen samp {
+  display: block;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.se-screen code {
+  position: relative;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  overflow: clip;
+}
+
+.se-screen code::before { content: "$ "; color: var(--pig-vermilion); }
+.se-screen samp { color: var(--ink-quiet); }
+.se-screen b { color: var(--pig-verdigris); font-weight: var(--weight-strong); }
+.se-table > span { display: block; white-space: pre-wrap; }
+.se-table > span:first-child { color: var(--ink-strong); }
+/* Use the first three columns of the excerpt when a terminal row cannot fit. */
+@container pg (max-width: 490px) {
+  .se-table > span > span { display: none; }
+  .se-screen code { text-wrap: balance; }
+}
+.se-notes { display: grid; gap: var(--pg-sp-4); }
+.se-notes h3 {
+  margin: 0;
+  font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans);
+  letter-spacing: var(--track-title);
+  color: var(--ink-strong);
+  text-wrap: balance;
+}
+.se-notes p {
+  margin: var(--pg-sp-1) 0 0;
+  font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans);
+  color: var(--ink-quiet);
+  text-wrap: pretty;
+}
+
+@container pg (min-width: 980px) {
+  .se-story { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+}
+@container pg (max-width: 600px) {
+  .se-screen figcaption { font-size: var(--type-body); }
+  .se-screen button { padding-inline: var(--step-1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="still"]) .se-screen.is-seen[data-playable] button { visibility: visible; }
+  .se-screen div:nth-of-type(2) { --turn: 1; }
+  .se-screen div:nth-of-type(3) { --turn: 2; }
+  .se-screen div:nth-of-type(4) { --turn: 3; }
+  :root:not([data-motion="still"]) .se-screen.is-seen code::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+    pointer-events: none;
+    background: var(--ground);
+    border-inline-start: var(--step-1) solid transparent;
+    animation: se-type calc(var(--time-attach) + var(--time-answer)) steps(24) forwards;
+    animation-delay: calc(var(--turn, 0) * var(--time-draw));
+  }
+  :root:not([data-motion="still"]) .se-screen.is-seen samp {
+    animation: se-response var(--time-attach) var(--ease-settle) both;
+    animation-delay: calc(var(--turn, 0) * var(--time-draw) + var(--time-attach) + var(--time-answer));
+  }
+}
+@keyframes se-type {
+  from, 99% { border-color: var(--pig-vermilion); }
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@keyframes se-response {
+  from { opacity: 0; transform: translateY(var(--arrive-rise)); }
+}

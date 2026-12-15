@@ -87,7 +87,7 @@
      --splice-chart-1..6       the parts of a whole split by something that is neither an outcome nor a provider.
    Everything else is ink: --text for what matters, --text-body for what supports it, --text-mute for what labels it. */
 /* dark: the night wall of the film and the page */
-:root, [data-theme="night"] {
+:root, [data-theme="night"], [data-theme="temple"] {
   --wall: var(--splice-ground); --wall-low: var(--splice-ground-low);
   --obj: var(--splice-card); --obj-high: var(--splice-card-high); --obj-sunk: var(--splice-card-sunk);
   --ink: var(--splice-ink);           /* outline on the night */
